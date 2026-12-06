@@ -131,7 +131,7 @@ const solve = ({ lower, upper, limit, fractional }: Option.Option.Value<ReturnTy
     const found = Option.match(available, {
         onNone: () => ({ count: most, length: minimum }),
         onSome: (units) => {
-            const fitting = Math.max(0, Math.min(most, Math.floor(units / minimum)));
+            const fitting = Number.clamp(Math.floor(units / minimum), { minimum: 0, maximum: most });
             if (fitting === 0 || units === globalThis.Number.POSITIVE_INFINITY) {
                 return { count: fitting, length: maximum };
             }
@@ -139,7 +139,7 @@ const solve = ({ lower, upper, limit, fractional }: Option.Option.Value<ReturnTy
                 const count = Math.min(fitting, Math.ceil(units / maximum));
                 return { count, length: Math.min(maximum, units / count) };
             }
-            return Array.makeBy(fitting, (index) => index + 1).reduce(
+            return Array.range(1, fitting).reduce(
                 (best, count) => {
                     const length = Math.min(maximum, Math.floor(units / count));
                     return count * length > best.count * best.length ? { count, length } : best;
@@ -196,9 +196,9 @@ const kashidaMechanisms = (justification: Justification, rank: number) => {
     const places = reach(justification, elongation.places, stretched, rank).length;
     const capacity = stretched
         ? Math.min(places, Option.getOrElse(elongation.limit, Function.constant(places))) * elongation.upper * nuqta
-        : Option.match(
-              Option.flatMap(tatweelAdvance(justification.face), (extender) => solve(elongation, places, nuqta, extender, Option.some(globalThis.Number.POSITIVE_INFINITY))),
-              { onNone: Function.constant(0), onSome: Struct.get('width') },
+        : tatweelAdvance(justification.face).pipe(
+              Option.flatMap((extender) => solve(elongation, places, nuqta, extender, Option.some(globalThis.Number.POSITIVE_INFINITY))),
+              Option.match({ onNone: Function.constant(0), onSome: Struct.get('width') }),
           );
     return [
         {

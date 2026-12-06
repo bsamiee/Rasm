@@ -2,7 +2,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { readToolCatalog } from '@rasm/adobe-installation/tool-catalog';
-import { Array, Effect, Option } from 'effect';
+import { Effect, Option } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -12,15 +12,7 @@ const ILLUSTRATOR = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Illustra
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const declared = (product: typeof PHOTOSHOP, tool: string) =>
-    Effect.map(readToolCatalog(product).pipe(Effect.provide(layer)), (rows) =>
-        Option.getOrUndefined(
-            Option.map(
-                Array.findFirst(rows, ([key]) => key === tool),
-                ([, held]) => held,
-            ),
-        ),
-    );
+const declared = (product: typeof PHOTOSHOP, tool: string) => Effect.map(readToolCatalog(product).pipe(Effect.provide(layer)), (rows) => rows.find(([key]) => key === tool)?.[1]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -35,6 +27,7 @@ describe(readToolCatalog, () => {
             assert.deepStrictEqual(held, expected);
         }),
     );
+
     it.effect.each([
         { tool: 'Adobe Brush Tool', source: "Illustrator's catalog shipped in the same bundle" },
         { tool: '', source: 'a catalog item outside the tool techniques' },

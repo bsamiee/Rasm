@@ -55,10 +55,10 @@ const update = ({ _obj: owner, ...held }: typeof ActionObject.Type, [key, ...bel
     const unmatched = Result.fail(Unmatched.of({ subject: `option of ${owner}`, query: Option.some(key), candidates: Record.keys(held) }));
     return Array.match(below, {
         onEmpty: () =>
-            Object.hasOwn(held, key)
-                ? Result.fromOption(
-                      Option.flatMap(leaf(value), ({ write }): Option.Option<unknown> => write(to)),
-                      () => new Cause.IllegalArgumentError(`option ${key} of ${owner} holds ${Formatter.format(value)}, received ${typeof to}`),
+            Record.has(held, key)
+                ? leaf(value).pipe(
+                      Option.flatMap(({ write }): Option.Option<unknown> => write(to)),
+                      Result.fromOption(() => new Cause.IllegalArgumentError(`option ${key} of ${owner} holds ${Formatter.format(value)}, received ${typeof to}`)),
                   )
                 : unmatched,
         onNonEmpty: (deeper) => (Schema.is(ActionObject)(value) ? Result.map(update(value, deeper, to), (inner) => ({ ...value, [Array.headNonEmpty(deeper)]: inner })) : unmatched),
@@ -70,11 +70,11 @@ const toolbar = {
     changes: Stream.unwrap(Notifications.useSync(Struct.get('changes'))),
     options: {
         describe: (at: typeof InterfaceDescription.Locator.Type) => Effect.map(Photoshop.property(ToolOptions), ({ currentToolOptions }) => controls(currentToolOptions, at)),
-        operate: (tool: string, path: Array.NonEmptyReadonlyArray<string>, to: unknown) =>
-            Photoshop.property(ToolOptions).pipe(
-                Effect.flatMap(({ currentToolOptions, currentToolOptions: { _obj: owner } }) => Effect.map(Effect.fromResult(update(currentToolOptions, path, to)), (value) => ({ _obj: owner, [Array.headNonEmpty(path)]: value }))),
-                Effect.flatMap((options) => Photoshop.modal(`option ${path.join(' ')} of tool ${tool}`, () => Photoshop.play([{ _obj: 'set', _target: [{ _ref: tool }], to: options }]))),
-            ),
+        operate: Effect.fnUntraced(function* (tool: string, path: Array.NonEmptyReadonlyArray<string>, to: unknown) {
+            const { currentToolOptions } = yield* Photoshop.property(ToolOptions);
+            const options = { ...Struct.pick(currentToolOptions, ['_obj']), [Array.headNonEmpty(path)]: yield* Effect.fromResult(update(currentToolOptions, path, to)) };
+            return yield* Photoshop.modal(`option ${path.join(' ')} of tool ${tool}`, () => Photoshop.play([{ _obj: 'set', _target: [{ _ref: tool }], to: options }]));
+        }),
     },
     pointer: Effect.map(Notifications.use(Struct.get('operations')), (operations) => ({ operations })),
     canvas,

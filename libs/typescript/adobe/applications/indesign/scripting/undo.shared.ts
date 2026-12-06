@@ -43,7 +43,7 @@ const undoStep = Effect.fnUntraced(function* <A, E, R>(host: Host & Pick<typeof 
     const { app, SaveOptions } = host;
     const [opened, outcome, sync] = [app.documents.everyItem().id, yield* Deferred.make<A, E | HostError>(), Effect.runSyncWith(yield* Effect.context<R>())];
     const close = (id: number) => Effect.sync(() => app.documents.itemByID(id).close(SaveOptions.NO));
-    yield* Effect.try({ try: () => runInUndoStep(host, () => sync(Effect.andThen(Deferred.into(body, outcome), Deferred.await(outcome))), label), catch: HostError.refused(label) }).pipe(Effect.catch((error) => Deferred.fail(outcome, error)));
+    yield* Effect.try({ try: () => runInUndoStep(host, () => sync(body.pipe(Deferred.into(outcome), Effect.andThen(Deferred.await(outcome)))), label), catch: HostError.refused(label) }).pipe(Effect.catch((error) => Deferred.fail(outcome, error)));
     return yield* Deferred.await(outcome).pipe(Effect.onError(() => Effect.forEach(Array.difference(app.documents.everyItem().id, opened), close, { discard: true })));
 });
 

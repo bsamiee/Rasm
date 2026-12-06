@@ -539,7 +539,7 @@ const buildBrowserSdkLayer = Effect.fnUntraced(function* (options: BrowserOption
         ...(Option.isNone(tracesSdk) ? undefined : { tracerProvider: tracesSdk.value.provider, ...(tracesSdk.value.propagator === undefined ? undefined : { propagator: tracesSdk.value.propagator }) }),
         ...(Option.isNone(logsSdk) ? undefined : { loggerProvider: logsSdk.value }),
     };
-    const flushTargets = [...Option.toArray(logsSdk), ...Option.toArray(Option.map(tracesSdk, Struct.get('provider'))), ...Option.toArray(metrics)];
+    const flushTargets = [...Option.toArray(logsSdk), ...tracesSdk.pipe(Option.map(Struct.get('provider')), Option.toArray), ...Option.toArray(metrics)];
     const lifecycle = createLifecycle(state, activeInstrumentations, deps, session, flushTargets, flushTimeout);
     yield* Effect.addFinalizer(() => lifecycle.close);
     if (options.enabled !== false) {

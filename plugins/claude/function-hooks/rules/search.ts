@@ -1,6 +1,6 @@
-import { Policy } from '@rasm/agent-policy/policy';
+import { Policy, type Verdict } from '@rasm/agent-policy/policy';
 import type { Invocation } from '@rasm/shell/invocation';
-import { Array, Effect, Filter, Option, Record, String, Struct } from 'effect';
+import { Array, Effect, Filter, Function, Option, Record, String, Struct } from 'effect';
 import { covers, execute } from '#/rules/rule';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,11 +30,7 @@ const walkers = {
         nul: ['-print0'],
         terminated: true,
         capped: (words: Array.NonEmptyReadonlyArray<string>) => Array.make('/bin/sh', '-c', `"$@" | head -n ${perResult + 1}`, 'sh', ...words),
-        batch: ({ terminator }: Clause) =>
-            Option.map(
-                Option.flatMap(terminator, ({ node }) => node),
-                (word) => Policy.Verdict.Edit({ apply: (editor) => [editor.replace(word, ['+'])] }),
-            ),
+        batch: ({ terminator }: Clause) => Option.flatMap(terminator, ({ node }) => node).pipe(Option.map((word) => Policy.Verdict.Edit({ apply: (editor) => [editor.replace(word, ['+'])] }))),
         instead: 'end it with {} + where the command takes many paths, else narrow the search',
     },
 } as const;
@@ -44,16 +40,10 @@ const walkers = {
 const parseExec = ({ words, inner }: Invocation, bound: Bound) => {
     const head = Option.flatMap(Array.head(bound.values), ({ node }) => node);
     const command = Array.findFirst(inner, (nested) => Option.exists(Option.all([nested.head, head]), ([run, written]) => run === written));
-    const given = Option.getOrElse(
-        Option.map(command, ({ words: run }) => run),
-        Array.empty<Invocation['words'][number]>,
-    );
+    const given = Option.match(command, { onNone: Array.empty<Invocation['words'][number]>, onSome: Struct.get('words') });
     const fed = given.flatMap(({ field }, at) => (field.pieces.some((piece) => piece._tag === 'Unknown' && piece.origin._tag === 'Input') ? [at] : []));
     const trailing = Array.isReadonlyArrayNonEmpty(given) && fed.length === 1 && fed[0] === given.length - 1 && Array.lastNonEmpty(given).field.pieces.length === 1;
-    const program = Option.getOrElse(
-        Option.flatMap(command, ({ name }) => name),
-        () => '',
-    );
+    const program = command.pipe(Option.flatMap(Struct.get('name')), Option.getOrElse(Function.constant('')));
     const terminator = Option.filter(Array.get(words, words.indexOf(Option.getOrElse(Array.last(bound.values), () => bound.spelled)) + 1), (word) => word.spells(';'));
     return { bound, program, batches: trailing && BATCHABLE.has(program), terminator };
 };
@@ -72,13 +62,12 @@ const search = new Policy({
                         .filter((bound) => bound.spells(...walker.each))
                         .map((bound) => parseExec(invocation, bound))
                         .filter(({ terminator }) => !walker.terminated || Option.isSome(terminator));
-                    const batched = clauses.map((clause) => (clause.batches ? walker.batch(clause) : Option.none()));
+                    const batched: readonly Option.Option<Verdict>[] = clauses.map((clause) => (clause.batches ? walker.batch(clause) : Option.none()));
                     const among = (names: readonly string[]) => invocation.flags.filter((bound) => bound.spells(...names));
                     const dropped = new Set([...among(walker.execs).flatMap((bound) => [bound.spelled, ...bound.values, ...Option.toArray(parseExec(invocation, bound).terminator)]), ...among(walker.nul).map(({ spelled }) => spelled)]);
                     const words = Option.filter(Option.all(invocation.words.filter((word) => !dropped.has(word)).map(({ text }) => text)), Array.isArrayNonEmpty);
                     const folder = Option.filter(invocation.cwd, () => batched.some(Option.isNone) && !invocation.has('-delete', '-ok', '-okdir', '-fprint', '-fprint0', '-fls'));
-                    const found = yield* Effect.transposeOption(Option.map(Option.all([words, folder]), ([given, at]) => execute(at)(walker.capped(given))));
-                    const flood = Option.exists(Option.flatten(found), (stdout) => stdout.split('\n').filter(String.isNonEmpty).length > perResult);
+                    const flood = yield* Option.match(Option.all([words, folder]), { onNone: () => Effect.succeed(false), onSome: ([given, at]) => execute(at)(walker.capped(given)).pipe(Effect.map(Option.exists((stdout) => stdout.split('\n').filter(String.isNonEmpty).length > perResult))) });
                     return Array.zip(clauses, batched).flatMap(([{ bound, program: spawned }, batch]) =>
                         Option.match(batch, {
                             onSome: (verdict) => [verdict],

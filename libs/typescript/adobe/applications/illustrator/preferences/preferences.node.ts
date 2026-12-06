@@ -1,6 +1,6 @@
 import { PreferencesFolder } from '@rasm/adobe-installation/preferences';
 import type { Installation } from '@rasm/macos-automation/application/installation';
-import { Effect, FileSystem, Formatter, Function, Option, Path, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Effect, FileSystem, Formatter, Function, Option, Path, Record, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ const RunConfig = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unkn
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const entries = (tokens: Iterator<RegExpExecArray, undefined>): Readonly<Record<string, Value>> => Object.fromEntries(Iterator.from({ next: () => pair(tokens) }));
+const entries = (tokens: Iterator<RegExpExecArray, undefined>): Readonly<Record<string, Value>> => Record.fromEntries(Iterator.from({ next: () => pair(tokens) }));
 const pair = (tokens: Iterator<RegExpExecArray, undefined>): IteratorResult<readonly [string, Value], undefined> => {
     const head = tokens.next().value;
     const name = head?.groups?.['name'];
@@ -49,8 +49,8 @@ const pair = (tokens: Iterator<RegExpExecArray, undefined>): IteratorResult<read
 const readPreferences = Effect.fnUntraced(function* (product: Parameters<typeof PreferencesFolder.files>[0] & Pick<Installation, 'version'>) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const ran = Option.match(product.version, { onNone: () => Function.constFalse, onSome: (version) => Record.has(version) });
-    const configs = yield* Effect.filter(yield* PreferencesFolder.files(product, '*/.runConfig'), (file) => Effect.map(Effect.flatMap(files.readFileString(file), Schema.decodeEffect(RunConfig)), ran));
-    return yield* Effect.forEach(configs, (file) => Effect.map(Effect.flatMap(files.readFileString(path.join(path.dirname(file), 'Adobe Illustrator Prefs')), Schema.decodeEffect(Prefs)), ({ plugin }) => ({ folder: path.dirname(file), plugin })));
+    const configs = yield* Effect.filter(yield* PreferencesFolder.files(product, '*/.runConfig'), (file) => files.readFileString(file).pipe(Effect.flatMap(Schema.decodeEffect(RunConfig)), Effect.map(ran)));
+    return yield* Effect.forEach(configs, (file) => files.readFileString(path.join(path.dirname(file), 'Adobe Illustrator Prefs')).pipe(Effect.flatMap(Schema.decodeEffect(Prefs)), Effect.map(Struct.assign({ folder: path.dirname(file) }))));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

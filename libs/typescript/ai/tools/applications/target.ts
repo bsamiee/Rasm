@@ -65,7 +65,7 @@ class State extends Data.Class<{
         const ended = Option.filter(this.held, ({ instance }) => HashSet.has(left, instance));
         return new State({
             held: Option.isSome(ended) ? Option.none() : this.held,
-            named: Option.orElse(Option.map(ended, Struct.get('bundle')), () => this.named),
+            named: Option.firstSomeOf([Option.map(ended, Struct.get('bundle')), this.named]),
             attached: this.attached,
             seen: HashMap.removeMany(this.seen, left),
             holds: this.holds.filter(({ instance }) => !HashSet.has(left, instance)),
@@ -113,7 +113,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
                 stream: Stream.make(HashMap.fromIterable(gone)),
                 route: (left, state) => {
                     const target = Context.get(state, Key);
-                    const ended = HashMap.filter(HashMap.union(target.seen, HashMap.fromIterable(Option.toArray(target.held).map(({ instance, bundle }) => [instance, bundle] as const))), (_, instance) => HashMap.has(left, instance));
+                    const ended = HashMap.union(target.seen, HashMap.fromIterable(Option.toArray(target.held).map(({ instance, bundle }) => [instance, bundle] as const))).pipe(HashMap.filter((_, instance) => HashMap.has(left, instance)));
                     const lines = Iterator.from(ended)
                         .map(([, bundle]) => ({ head: [Option.match(Record.get(bundles, bundle), { onNone: () => path(new URL(bundle)), onSome: Struct.get('name') }), Instance.State.cases.exited.fields._tag.schema.literal], facts: ['during server restart'] }))
                         .toArray();
@@ -153,7 +153,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
             const follow = (instance: Instance['instance']) =>
                 SubscriptionRef.changes(plan).pipe(
                     Stream.takeWhile(({ rows: listed }) => Record.has(listed, instance)),
-                    Stream.map(({ connection, rows: listed, modes, attempts: counts }) => Option.zipWith(HashMap.get(modes, instance), Record.get(listed, instance), (mode, row) => ({ connection, mode, attempt: attemptOf(counts, instance), row }))),
+                    Stream.map(({ connection, rows: listed, modes, attempts: counts }) => HashMap.get(modes, instance).pipe(Option.zipWith(Record.get(listed, instance), (mode, row) => ({ connection, mode, attempt: attemptOf(counts, instance), row })))),
                     Stream.dropWhile(Option.isNone),
                     Stream.changesWith(Option.makeEquivalence(Equivalence.mapInput(Equivalence.Struct({ connection: Equivalence.Number, mode: Equivalence.String, attempt: Equivalence.Number }), Struct.pick(['connection', 'mode', 'attempt'])))),
                     Stream.runForEach(Option.match({ onNone: () => release(instance), onSome: ({ row, mode, attempt }) => watch(row, mode, attempt) })),
@@ -162,7 +162,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
             yield* Stream.zipLatestAll(served.states(Key), SubscriptionRef.changes(server.running), server.connected, SubscriptionRef.changes(attempts)).pipe(
                 Stream.runForEach(([targets, listed, connection, counts]) => {
                     const modes = modesOf(targets, listed);
-                    return SubscriptionRef.set(plan, { connection, rows: Instance.running(listed), modes, attempts: counts }).pipe(Effect.andThen(Effect.forEach(HashMap.keys(modes), (instance) => FiberMap.run(fibers, instance, { onlyIfMissing: true })(follow(instance)), { discard: true })));
+                    return SubscriptionRef.set(plan, { connection, rows: Instance.running(listed), modes, attempts: counts }).pipe(Effect.andThen(Effect.forEach(modes, ([instance]) => FiberMap.run(fibers, instance, { onlyIfMissing: true })(follow(instance)), { discard: true })));
                 }),
                 Effect.forkScoped,
             );
@@ -175,9 +175,9 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
                               return [next, HashMap.set(counts, instance, next)] as const;
                           })
                         : 0;
-                    return yield* Stream.zipLatest(SubscriptionRef.changes(replies), SubscriptionRef.changes(server.running)).pipe(
+                    return yield* Stream.zipLatestAll(SubscriptionRef.changes(replies), SubscriptionRef.changes(server.running)).pipe(
                         Stream.map(([held, listed]) => ({
-                            reply: Option.filter(HashMap.get(held, instance), isWantedReply(wanted)),
+                            reply: held.pipe(HashMap.get(instance), Option.filter(isWantedReply(wanted))),
                             listed: Record.has(Instance.byInstance(listed), instance),
                             alive: Record.has(Instance.running(listed), instance),
                         })),
@@ -198,7 +198,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const attemptOf = (counts: HashMap.HashMap<Instance['instance'], number>, instance: Instance['instance']) => Option.getOrElse(HashMap.get(counts, instance), () => 0);
+const attemptOf = (counts: HashMap.HashMap<Instance['instance'], number>, instance: Instance['instance']) => HashMap.get(counts, instance).pipe(Option.getOrElse(() => 0));
 const isWantedReply =
     (wanted: number) =>
     ({ mode, attempt }: { readonly mode: typeof Instance.ObservationMode.Type; readonly attempt: number }) =>
@@ -224,16 +224,17 @@ const attach = <E, R>(lookup: (catalog: ApplicationCatalog['Service']) => (given
     });
 const open = (application: string, given: Omit<Tool.ParametersEncoded<typeof Tools.applications>, 'action' | 'application'> = {}) => Report.toolCall(Tools.applications, { action: 'open', application, ...given });
 const reportStanding = (name: string) => (found: Option.Option<Instance>) => {
-    const lines: readonly Report['rows'][number][] = Option.match(Option.map(found, Struct.get('state')), {
+    const lines: readonly Report['rows'][number][] = Option.match(found, {
         onNone: () => [{ head: [name, 'not running'] }],
-        onSome: Instance.State.match({
-            exited: ({ _tag }) => [{ head: [name, _tag], call: open(name) }],
-            failed: Array.empty<Report['rows'][number]>,
-            running: ({ status, windows }) => [
-                ...windows.filter(Struct.get('prompting')).map(({ kind = 'window', title }) => ({ head: [name, 'prompting', String.noCase()(kind), ...Array.fromNullishOr(title).map(Report.quoted)] })),
-                ...Instance.State.Status.matchOrElse(status, { unresponsive: (standing) => [{ head: [name, standing._tag], facts: Instance.State.Status.facts(standing) }] }, Array.empty<Report['rows'][number]>),
-            ],
-        }),
+        onSome: ({ state }) =>
+            Instance.State.match(state, {
+                exited: ({ _tag }) => [{ head: [name, _tag], call: open(name) }],
+                failed: Array.empty<Report['rows'][number]>,
+                running: ({ status, windows }) => [
+                    ...windows.filter(Struct.get('prompting')).map(({ kind = 'window', title }) => ({ head: [name, 'prompting', String.noCase()(kind), ...Array.fromNullishOr(title).map(Report.quoted)] })),
+                    ...Instance.State.Status.matchOrElse(status, { unresponsive: (standing) => [{ head: [name, standing._tag], facts: Instance.State.Status.facts(standing) }] }, Array.empty<Report['rows'][number]>),
+                ],
+            }),
     });
     return Array.isReadonlyArrayEmpty(lines) ? Result.failVoid : Result.succeed(new Report({ rows: lines }).render());
 };
@@ -277,17 +278,11 @@ const current = Effect.gen(function* () {
     const { held, named } = target;
     const found = Option.flatMap(held, ({ bundle, instance }) => Option.zipWith(Record.get(listed, bundle), Record.get(Instance.running(rows), instance), (row, seen) => ({ row, seen })));
     const aimed = yield* Effect.fromOption(found, () => {
-        const last = Option.flatMap(
-            Option.orElse(Option.map(held, Struct.get('bundle')), () => named),
-            (bundle) => Record.get(listed, bundle),
-        );
+        const last = Option.flatMap(Option.firstSomeOf([Option.map(held, Struct.get('bundle')), named]), (bundle) => Record.get(listed, bundle));
         const matched = Option.flatMap(last, Function.flow(target.matching(rows), Struct.get('matched'), Array.head));
-        const standing = Option.match(Option.map(matched, Struct.get('state')), {
-            onNone: () => 'not running',
-            onSome: Instance.State.matchOrElse({ failed: ({ failure }) => failure.message }, ({ _tag }) => _tag),
-        });
+        const standing = Option.match(matched, { onNone: () => 'not running', onSome: ({ state }) => Instance.State.matchOrElse(state, { failed: ({ failure }) => failure.message }, ({ _tag }) => _tag) });
         const own = Record.filter(listed, ({ drivenBy }) => Option.isNone(drivenBy));
-        const shown = rows.filter(({ state }) => Instance.State.matchOrElse(state, { running: ({ windows, statusItems }) => windows.some(Struct.get('presented')) || Option.exists(Option.flatMap(Option.fromUndefinedOr(statusItems), Result.getSuccess), Number.isGreaterThan(0)) }, Function.constFalse));
+        const shown = rows.filter(({ state }) => Instance.State.matchOrElse(state, { running: ({ windows, statusItems }) => windows.some(Struct.get('presented')) || Option.fromUndefinedOr(statusItems).pipe(Option.flatMap(Result.getSuccess), Option.exists(Number.isGreaterThan(0))) }, Function.constFalse));
         const [shownNames, rest] = Array.splitAt(Array.dedupe(shown.flatMap(({ url }) => Option.toArray(Record.get(own, url.href))).map(Struct.get('name'))), 5);
         const names = Array.isReadonlyArrayEmpty(rest) ? shownNames : [...shownNames, Report.format.count(rest.length, { other: 'more' })];
         const report = Option.match(last, {
@@ -298,29 +293,23 @@ const current = Effect.gen(function* () {
     });
     const live = Schema.is(Instance.Watched)(aimed.seen)
         ? aimed.seen
-        : yield* Effect.flatMap(
-              Effect.serviceOption(Watches),
-              Option.match({
-                  onSome: (watched) => watched(aimed.seen.instance),
-                  onNone: () =>
-                      SubscriptionRef.changes(running).pipe(
-                          Stream.map((latest) => Record.get(Instance.running(latest), aimed.seen.instance)),
-                          Stream.takeWhile(Option.isSome),
-                          Stream.filterMap((present) => Result.fromOption(Option.filter(present, Schema.is(Instance.Watched)), Function.constVoid)),
-                          Stream.runHead,
-                          Effect.flatMap((watched) => Effect.fromOption(watched, () => new Cause.NoSuchElementError(`instance ${aimed.seen.instance} ended before its watch`))),
-                      ),
-              }),
-          );
+        : yield* Option.match(yield* Effect.serviceOption(Watches), {
+              onSome: (watched) => watched(aimed.seen.instance),
+              onNone: () =>
+                  SubscriptionRef.changes(running).pipe(
+                      Stream.map((latest) => Record.get(Instance.running(latest), aimed.seen.instance)),
+                      Stream.takeWhile(Option.isSome),
+                      Stream.filterMap((present) => present.pipe(Option.filter(Schema.is(Instance.Watched)), Result.fromOption(Function.constVoid))),
+                      Stream.runHead,
+                      Effect.flatMap((watched) => Effect.fromOption(watched, () => new Cause.NoSuchElementError(`instance ${aimed.seen.instance} ended before its watch`))),
+                  ),
+          });
     yield* hold([Hold.Using({ instance: live.instance })]);
     return { row: aimed.row, live };
 });
 const blocking = (name: string, find: (rows: readonly Instance[]) => Option.Option<Instance>) => Effect.map(AutomationClient, ({ running }) => SubscriptionRef.changes(running).pipe(Stream.map(find), Stream.filterMap(reportStanding(name))));
 const ends = Effect.flatMap(Effect.all([Server.Handle.use((handle) => handle.get(Key)), ApplicationCatalog.use(Struct.get('byBundle'))]), ([{ held }, bundles]) =>
-    Option.match(
-        Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => ({ name, instance }))),
-        { onNone: () => Effect.succeed(Stream.never), onSome: ({ name, instance }) => blocking(name, (rows) => Record.get(Instance.byInstance(rows), instance)) },
-    ),
+    Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => ({ name, instance }))).pipe(Option.match({ onNone: () => Effect.succeed(Stream.never), onSome: ({ name, instance }) => blocking(name, (rows) => Record.get(Instance.byInstance(rows), instance)) })),
 );
 const path = (url: string | URL) =>
     Result.getOrElse(

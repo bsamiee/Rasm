@@ -41,6 +41,7 @@ it.effect(
         assert.deepStrictEqual(Record.map(found, Struct.get('name')), NAMED);
     }),
 );
+
 it.effect(
     'refuses words two products share, naming each, and words no listed name holds',
     Effect.fnUntraced(function* () {
@@ -48,6 +49,7 @@ it.effect(
         assert.deepStrictEqual({ shared: shared.candidates, none: Option.getOrUndefined(none.query) }, { shared: ['Adobe Acrobat', 'Acrobat Distiller'], none: 'Lightroom' });
     }),
 );
+
 it.effect(
     'prefers an attached bundle on its form name or identifier while keeping bare product names on the first listed form',
     Effect.fnUntraced(function* () {

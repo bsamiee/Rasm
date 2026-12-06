@@ -324,7 +324,7 @@ const toChildProcessHandle = Effect.fnUntraced(function* (session: Effect.Succes
                 return;
             }
             yield* session.signal(killOptions?.killSignal ?? 'SIGTERM').pipe(Effect.mapError(mapHandleError('kill')));
-            if (killOptions?.forceKillAfter !== undefined && Option.isNone(yield* Effect.timeoutOption(Effect.exit(exitStatus), killOptions.forceKillAfter))) {
+            if (killOptions?.forceKillAfter !== undefined && Option.isNone(yield* exitStatus.pipe(Effect.exit, Effect.timeoutOption(killOptions.forceKillAfter)))) {
                 yield* Effect.ignore(session.signal('SIGKILL'));
             }
         }),
@@ -380,7 +380,7 @@ const resolveOutput = (name: 'stdout' | 'stderr', output: ChildProcess.CommandOp
             ignore: () => Effect.succeed((raw: Stream.Stream<Uint8Array, PlatformError.PlatformError>) => raw.pipe(Stream.runDrain, Effect.ignore, Effect.forkScoped, Effect.as(Stream.empty))),
         }),
         Match.when(Predicate.isString, (mode) => PlatformError.badArgument({ module: 'ChildProcessSpawner', method: 'spawn', description: `SSH spawner does not support ${name} mode '${mode}'` })),
-        Match.orElse((sink) => Effect.succeed((raw: Stream.Stream<Uint8Array, PlatformError.PlatformError>) => Effect.succeed(Stream.transduce(raw, sink)))),
+        Match.orElse((sink) => Effect.succeed((raw: Stream.Stream<Uint8Array, PlatformError.PlatformError>) => raw.pipe(Stream.transduce(sink), Effect.succeed))),
     );
 };
 const buildRemoteWords = (cmd: ChildProcess.StandardCommand, format: Host['shell']): Effect.Effect<Array.NonEmptyReadonlyArray<CommandLine.Word>, PlatformError.PlatformError> => {
@@ -449,17 +449,8 @@ const spawnPipeline = Effect.fnUntraced(function* (command: ChildProcess.PipedCo
         }),
     );
     const lastHandle = Array.lastNonEmpty(handles);
-    const exitStatus = yield* Effect.raceFirst(
-        Deferred.await(failure),
-        lastHandle.exitStatus.pipe(
-            Effect.tap(() => Fiber.awaitAll(feeders)),
-            Effect.filterOrElse(
-                () => !Deferred.isDoneUnsafe(failure),
-                () => Deferred.await(failure),
-            ),
-        ),
-    ).pipe(Effect.cached);
-    const isRunning = Effect.suspend(() => (Deferred.isDoneUnsafe(failure) ? Effect.as(Deferred.await(failure), false) : lastHandle.isRunning));
+    const exitStatus = yield* failure.pipe(Deferred.await, Effect.raceFirst(lastHandle.exitStatus.pipe(Effect.tap(Fiber.awaitAll(feeders)), Effect.tap(failure.pipe(Deferred.poll, Effect.flatMap(Option.getOrElse(Function.constant(Effect.void))))))), Effect.cached);
+    const isRunning = Effect.suspend(() => (Deferred.isDoneUnsafe(failure) ? failure.pipe(Deferred.await, Effect.as(false)) : lastHandle.isRunning));
     const kill = (killOptions?: ChildProcess.KillOptions) => Effect.forEach(handles.toReversed(), (handle) => Effect.ignore(handle.kill(killOptions)), { discard: true });
     const unref = Effect.map(
         Effect.forEach(handles, (handle) => handle.unref),
@@ -470,7 +461,7 @@ const spawnPipeline = Effect.fnUntraced(function* (command: ChildProcess.PipedCo
 const pump = Effect.fnUntraced(
     function* (pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>, target: Socket.Socket) {
         const writer = yield* target.writer;
-        return yield* Effect.forever(Effect.flatMap(pull, writer.writeAll));
+        return yield* pull.pipe(Effect.flatMap(writer.writeAll), Effect.forever);
     },
     Effect.scoped,
     Effect.catchReason('SocketError', 'SocketCloseError', (reason, error) => (reason.code === 1000 ? Effect.void : error)),

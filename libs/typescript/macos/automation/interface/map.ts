@@ -97,7 +97,7 @@ const Interned = Schema.Struct({ conditions: Schema.Array(Element.Condition), ..
         encode: SchemaGetter.transform(({ container, controls }) => {
             const conditions = Array.dedupe([...container.scopes.flatMap(Struct.get('atoms')), ...Array.getSomes(Record.values(controls).map(Struct.get('presence'))).flatMap(({ with: seen, against }) => [...seen, ...against])]);
             const positions = HashMap.fromIterable(conditions.map((atom, at) => [atom, at] as const));
-            const place = Array.flatMap((atom: typeof Element.Condition.Type) => Option.toArray(HashMap.get(positions, atom)));
+            const place = Array.flatMap((atom: typeof Element.Condition.Type) => positions.pipe(HashMap.get(atom), Option.toArray));
             return {
                 conditions,
                 container: { ...container, scopes: container.scopes.map((scope) => ({ ...scope, atoms: place(scope.atoms) })) },
@@ -241,12 +241,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
         );
         const lead = Option.map(cause, (by) => ({
             ...by,
-            stats: record(
-                Option.map(
-                    Array.findFirst(last.openers, (prior) => prior.container === by.container && prior.control === by.control),
-                    Struct.get('stats'),
-                ),
-            ),
+            stats: Array.findFirst(last.openers, (prior) => prior.container === by.container && prior.control === by.control).pipe(Option.map(Struct.get('stats')), record),
         }));
         const kept: Container = {
             container: {
@@ -256,7 +251,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
                     Array.dedupeWith([...Option.toArray(lead), ...last.openers], (left, right) => left.container === right.container && left.control === right.control),
                     HISTORY.openers,
                 ),
-                stats: record(Option.map(held, (prior) => prior.container.stats)),
+                stats: Option.map(held, (prior) => prior.container.stats).pipe(record),
                 scopes: [{ at: read.at, atoms: scope }, ...last.scopes].filter((reading) => HashSet.has(pending, reading.at)),
             },
             controls,
@@ -274,23 +269,15 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
     learn(described: InterfaceDescription): readonly [InterfaceDescription, InterfaceMap] {
         const { builds, options: stored } = this.application;
         const build = Array.head(builds);
-        const held = HashMap.fromIterable(
-            Option.getOrElse(
-                Option.flatMap(build, (at) => Record.get(stored, at)),
-                Array.empty,
-            ),
-        );
+        const held = Option.flatMap(build, (at) => Record.get(stored, at)).pipe(Option.getOrElse(Array.empty), HashMap.fromIterable);
         const seen = described.containers
             .flatMap(Struct.get('controls'))
             .flatMap(({ value, options = [] }) => (value?._tag === 'text' ? options.filter(({ label }) => label === value.value) : []))
             .map(({ locator, ...stated }) => [locator, stated] as const);
         const learned = HashMap.union(held, HashMap.fromIterable(seen));
-        const fresh = seen.some(([locator, stated]) => !Option.contains(HashMap.get(held, locator), stated));
-        const taught = Option.map(
-            Option.filter(build, () => fresh),
-            (at) => new InterfaceMap({ containers: this.containers, application: { ...this.application, options: { ...Record.filter(stored, (_, under) => builds.includes(under)), [at]: Array.fromIterable(learned) } } }),
-        );
-        const enrich = controlOptions.modifyAll((option) => ({ ...option, ...Option.getOrUndefined(HashMap.get(learned, option.locator)) }));
+        const fresh = seen.some(([locator, stated]) => !held.pipe(HashMap.get(locator), Option.contains(stated)));
+        const taught = fresh ? Option.map(build, (at) => new InterfaceMap({ containers: this.containers, application: { ...this.application, options: { ...Record.filter(stored, (_, under) => builds.includes(under)), [at]: Array.fromIterable(learned) } } })) : Option.none();
+        const enrich = controlOptions.modifyAll((option) => ({ ...option, ...learned.pipe(HashMap.get(option.locator), Option.getOrUndefined) }));
         return [InterfaceDescription.make(describedControls.modifyAll(Array.map(enrich))(described)), Option.getOrElse(taught, () => this)];
     }
 
@@ -398,7 +385,7 @@ class Session {
             if (Array.isReadonlyArrayEmpty(changes)) {
                 return;
             }
-            const counts = Object.fromEntries(
+            const counts = Record.fromEntries(
                 Map.groupBy(changes, Struct.get('_tag'))
                     .entries()
                     .map(([tag, group]) => [tag, group.length]),
@@ -511,12 +498,12 @@ const reconcileAbsent = (
 ) => {
     const recent = Array.take(builds, 2);
     const absent = Record.filter(stored, (control, locator) => !Record.has(shapes, locator) && !moved.has(locator) && !Option.exists(control.retired, (under) => !recent.includes(under)));
-    const scopesAt = Array.reduce(scopes, HashMap.empty<typeof opened, readonly (typeof Element.Condition.Type)[]>(), (acc, { at, atoms }) => HashMap.set(acc, at, [...Option.getOrElse(HashMap.get(acc, at), Array.empty), ...atoms]));
+    const scopesAt = Array.reduce(scopes, HashMap.empty<typeof opened, readonly (typeof Element.Condition.Type)[]>(), (acc, { at, atoms }) => HashMap.set(acc, at, [...acc.pipe(HashMap.get(at), Option.getOrElse(Array.empty)), ...atoms]));
     return Record.map(absent, (control, locator) => {
         if (Option.isSome(control.retired) || truncated) {
             return { control, changes: [] };
         }
-        const seeded = Option.getOrUndefined(control.presence) ?? { with: Option.getOrElse(HashMap.get(scopesAt, control.stats.last), Array.empty), against: [] };
+        const seeded = Option.getOrUndefined(control.presence) ?? { with: scopesAt.pipe(HashMap.get(control.stats.last), Option.getOrElse(Array.empty)), against: [] };
         const explained = Array.isReadonlyArrayNonEmpty(Array.intersection(Array.difference(scope, seeded.with).map(conditionSubject), seeded.with.map(conditionSubject)));
         const unexplained = explained ? control.stats.unexplained : Array.take(Array.prepend(control.stats.unexplained, opened), RETIREMENT.misses);
         const retiring = !explained && (!Equal.equals(control.stats.verified, build) || (!control.stats.persistent && unexplained.length >= RETIREMENT.misses && Array.dedupe(unexplained).length >= RETIREMENT.revisions));
@@ -556,7 +543,7 @@ const makeStore = Effect.gen(function* () {
         Effect.forkScoped,
     );
     return {
-        use: <A, E>(watched: Watched, use: (opened: Effect.Success<ReturnType<typeof InterfaceMap.open>>) => Effect.Effect<A, E>) => Effect.scoped(Effect.flatMap(acquire(watched), use)),
+        use: <A, E>(watched: Watched, use: (opened: Effect.Success<ReturnType<typeof InterfaceMap.open>>) => Effect.Effect<A, E>) => acquire(watched).pipe(Effect.flatMap(use), Effect.scoped),
         read: Effect.fnUntraced(
             function* (bundle: string) {
                 const rows = yield* Table.select(applications, { bundle: [bundle] });

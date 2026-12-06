@@ -36,14 +36,14 @@ const Library = ({ assets, portfolio, onPlace }: { readonly assets: Assets['Serv
         <section className="library">
             <header>
                 <h3>Library</h3>
-                <span>{format.count(Object.keys(assets).length, { one: 'file', other: 'files' })}</span>
+                <span>{format.count(Record.size(assets), { one: 'file', other: 'files' })}</span>
             </header>
             <div className="library-layout">
                 <GridList
                     aria-label="Source files"
                     className="library-files"
                     data-chosen={Option.isSome(selected) || undefined}
-                    items={Object.values(assets)}
+                    items={Record.values(assets)}
                     onSelectionChange={(keys) =>
                         choose(
                             Array.findFirst(Record.keys(assets), (id) => keys !== 'all' && keys.has(id)),

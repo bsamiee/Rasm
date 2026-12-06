@@ -60,10 +60,10 @@ const environment = (cwd: string = import.meta.dirname) =>
     );
 const shell = (command: string, agent: Action['agent'] = Option.none()): Action => ({ _tag: 'Shell', call: command, agent, command, run: 'foreground' });
 const printed = (command: string, cwd: string) =>
-    ChildProcessSpawner.ChildProcessSpawner.use((spawner) => Effect.scoped(Effect.flatMap(spawner.spawn(ChildProcess.make('/bin/bash', ['-c', command], { cwd, env: variables, extendEnv: false })), (handle) => Effect.all([handle.all.pipe(Stream.decodeText, Stream.mkString), handle.exitCode]))));
+    ChildProcessSpawner.ChildProcessSpawner.use((spawner) => Effect.flatMap(spawner.spawn(ChildProcess.make('/bin/bash', ['-c', command], { cwd, env: variables, extendEnv: false })), (handle) => Effect.all([handle.all.pipe(Stream.decodeText, Stream.mkString), handle.exitCode])).pipe(Effect.scoped));
 const held = (entered: Deferred.Deferred<void>, later: MutableRef.MutableRef<boolean>) =>
     new Policy({
-        held: { program: 'true', decide: () => Effect.as(Effect.andThen(Deferred.succeed(entered, undefined), Effect.never), []) },
+        held: { program: 'true', decide: () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never), Effect.as([])) },
         later: {
             program: 'true',
             decide: () =>
@@ -78,7 +78,7 @@ const heard = (policy: Policy, agent: Option.Option<string>) => Effect.map(polic
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(Layer.provideMerge(Layer.effect(Shell, Shell.make({ processor })), layer), { excludeTestServices: true })('policy', (suite) => {
+it.layer(Shell.make({ processor }).pipe(Layer.effect(Shell), Layer.provideMerge(layer)), { excludeTestServices: true })('policy', (suite) => {
     suite.effect.each(respelled)('$name', ({ row, asked }) =>
         Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;

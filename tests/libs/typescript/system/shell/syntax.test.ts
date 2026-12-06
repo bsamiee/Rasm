@@ -45,7 +45,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('syntax', (suite) => {
             ] as const;
             const observed = yield* Effect.forEach(
                 rows,
-                ({ source, completion }) => Effect.all([Effect.map(Effect.flip(shell.read(source, { dialect: localized[charset].bash })), Struct.get('reason')), oracle.shell('bash', source, charsets[charset]), oracle.shell('bash', `${source}${completion}`, charsets[charset])]),
+                ({ source, completion }) => Effect.all([shell.read(source, { dialect: localized[charset].bash }).pipe(Effect.flip, Effect.map(Struct.get('reason'))), oracle.shell('bash', source, charsets[charset]), oracle.shell('bash', `${source}${completion}`, charsets[charset])]),
                 { concurrency: 'unbounded' },
             );
             assert.deepStrictEqual(

@@ -1,5 +1,5 @@
 import avsc from 'avsc';
-import { DateTime, Match, Option, pipe, Predicate, Record, Result, Schema } from 'effect';
+import { DateTime, Function, Match, Option, pipe, Predicate, Record, Result, Schema } from 'effect';
 import { CloudEventError } from '#/error';
 import { CloudEvent } from '#/event';
 
@@ -137,7 +137,7 @@ const unwrapDataRecord = (record: unknown): unknown => {
 };
 
 const readOptionalString = (attrs: Readonly<Record<string, unknown>>, name: string): Result.Result<string | undefined, CloudEventError> => {
-    const raw = Object.hasOwn(attrs, name) ? attrs[name] : undefined;
+    const raw = Record.has(attrs, name) ? attrs[name] : undefined;
     if (raw === undefined || raw === null) {
         return Result.succeed(undefined);
     }
@@ -249,11 +249,7 @@ const decodeEvent = (input: Uint8Array): Result.Result<CloudEvent, CloudEventErr
                 if (datacontenttype === undefined || !CloudEvent.isJsonMediaType(datacontenttype)) {
                     return Option.some(bytes);
                 }
-                const parsed = pipe(
-                    Result.try(() => utf8Decoder.decode(bytes)),
-                    Result.flatMap(decodeJsonText),
-                );
-                return Option.some(Result.getOrElse(parsed, () => bytes));
+                return Result.try(() => utf8Decoder.decode(bytes)).pipe(Result.flatMap(decodeJsonText), Result.getOrElse(Function.constant(bytes)), Option.some);
             }),
             Match.when(Array.isArray, (items) => Option.some(items.map(unwrapDataRecord))),
             Match.when(Predicate.isObject, (record) => Option.some(Record.map(record, (entry) => (Predicate.isObject(entry) ? unwrapDataRecord(entry) : entry)))),

@@ -32,6 +32,7 @@ layer(Libsql.layer({ url: 'file::memory:' }), { buildPerTest: true, excludeTestS
     reconciling(it, store);
     rows(it, store, { exactReal: false });
     storage(it, store);
+
     it.effect(
         'rolls back a failed atomic batch and opens via Libsql.layerConfig',
         Effect.fnUntraced(function* () {

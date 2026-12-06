@@ -75,7 +75,7 @@ class Machine extends Data.Class<{
         const [name, ...labels] = String.split(host, '.');
         const [zone, row] = [labels.join('.'), Record.get<string, Row>(hosts, host)];
         const roles = Option.match(row, { onNone: () => [Role.Apps({ owner: local.owner })], onSome: Struct.get('roles') });
-        const dialed = Option.getOrUndefined(Option.map(row, () => ({ host: `ssh://root@${name}` })));
+        const dialed = Option.isSome(row) ? { host: `ssh://root@${name}` } : undefined;
         const pulling = UndefinedOr.map(hub, (rows) => [{ address: 'registry-1.docker.io', username: rows.DOCKERHUB_USERNAME, password: rows.DOCKERHUB_TOKEN }, ...(roles.some(Role.$is('Runner')) ? running : [])]);
         const provider = new Provider(host, { ...dialed, registryAuth: pulling });
         const located = Option.map(row, ({ address }) => [address, getZoneOutput({ filter: { name: zone } }).zoneId] as const).pipe(
@@ -94,7 +94,7 @@ class Machine extends Data.Class<{
     routed(service: string, port: number, extra: Readonly<Record<string, string>> = {}) {
         const address = `${service}.${this.zone}`;
         const stated = { 'traefik.enable': 'true', [`traefik.http.routers.${service}.rule`]: `Host(\`${address}\`)`, [`traefik.http.routers.${service}.entrypoints`]: Machine.entrypoint, [`traefik.http.services.${service}.loadbalancer.server.port`]: `${port}`, ...extra };
-        const named = Option.toArray(Option.map(this.remote, ({ zoneId, target }) => new DnsRecord(address, { zoneId, name: address, type: 'CNAME', content: target, ttl: 1, proxied: false })));
+        const named = Option.toArray(this.remote).map(({ zoneId, target }) => new DnsRecord(address, { zoneId, name: address, type: 'CNAME', content: target, ttl: 1, proxied: false }));
         return { address, named, labels: Record.collect(stated, (label, value) => ({ label, value })) };
     }
 
@@ -179,7 +179,7 @@ const proxied = Function.memoize((machine: Machine) => {
                 onSome: () => ['TRAEFIK_CERTIFICATESRESOLVERS_ACME_ACME_STORAGE=/var/lib/traefik/acme.json', 'TRAEFIK_CERTIFICATESRESOLVERS_ACME_ACME_TLSCHALLENGE=true', `TRAEFIK_ENTRYPOINTS_${secure}_HTTP_TLS_CERTRESOLVER=acme`],
             }),
         ],
-        ports: Object.values(entrypoints).map((port) => ({ internal: port, external: port })),
+        ports: Record.values(entrypoints).map((port) => ({ internal: port, external: port })),
         mounts: [
             { type: 'bind', source: '/var/run', target: '/var/run', readOnly: true },
             { type: 'volume', source: machine.kept('traefik'), target: '/var/lib/traefik' },
@@ -233,7 +233,7 @@ const bucketed = (name: string, storage: ReturnType<typeof stored>, buckets: Eff
             { id: 'abort', abortIncompleteMultipartUpload: { daysAfterInitiation: Math.ceil(Duration.toDays(abortMultipartUpload)) } },
             ...Record.collect(expire, (prefix, age) => ({ id: `expire ${prefix}*`, ...(prefix === '' ? {} : { filter: { prefix } }), expiration: { days: Math.ceil(Duration.toDays(age)) } })),
         ];
-        const cors = Option.toArray(Option.zipWith(s3, Record.get(allowed, bucket), (s3Provider, corsRules) => new aws.s3.BucketCorsConfiguration(bucket, { bucket: made.bucket, corsRules }, { provider: s3Provider })));
+        const cors = Option.zipWith(s3, Record.get(allowed, bucket), (s3Provider, corsRules) => new aws.s3.BucketCorsConfiguration(bucket, { bucket: made.bucket, corsRules }, { provider: s3Provider })).pipe(Option.toArray);
         return { arn: made.arn, configured: [new minio.S3BucketLifecycle(bucket, { bucket: made.bucket, rules }, { provider }), ...cors].map(({ id }) => id) };
     });
     const account = new minio.IamServiceAccount(name, { targetUser: storage.user, policy: jsonStringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: ['s3:*'], Resource: created.flatMap(({ arn }) => [arn, interpolate`${arn}/*`]) }] }) }, { provider });
@@ -293,7 +293,7 @@ const hosted = (machine: Machine, { owner }: Data.TaggedEnum.Args<Role, 'Apps'>,
     const [port, { guard, forwarded }] = [9091, Machine];
     const { address, named, labels } = machine.routed(guard, port, {
         [`traefik.http.middlewares.${guard}-check.forwardauth.address`]: `http://${guard}:${port}/api/authz/forward-auth`,
-        [`traefik.http.middlewares.${guard}-check.forwardauth.authResponseHeaders`]: Object.values(forwarded).join(','),
+        [`traefik.http.middlewares.${guard}-check.forwardauth.authResponseHeaders`]: Record.values(forwarded).join(','),
         ...Record.mapEntries(forwarded, (header) => [`traefik.http.middlewares.${guard}-strip.headers.customrequestheaders.${header}`, '']),
         [`traefik.http.middlewares.${guard}.chain.middlewares`]: `${guard}-strip,${guard}-check`,
     });
@@ -391,7 +391,7 @@ curl -fsS -H "Authorization: Bearer $(cat "${folder}/.token")" -d '{"name":"${ma
                     const instance = new remote.Command(
                         `${machine.name}-runner-${label}`,
                         { connection, addPreviousOutputInEnv: false, logging: 'stderr', create: installation, delete: removed, stdin: secret(rows.GITHUB_TOKEN), triggers: [tailnet(machine).nodeId] },
-                        { dependsOn: [kept], deleteBeforeReplace: true, customTimeouts: Struct.Record(['create', 'update', 'delete'], `${Duration.toMinutes(Duration.sum(runner.drained, Duration.minutes(15)))}m`) },
+                        { dependsOn: [kept], deleteBeforeReplace: true, customTimeouts: Struct.Record(['create', 'update', 'delete'], `${runner.drained.pipe(Duration.sum(Duration.minutes(15)), Duration.toMinutes)}m`) },
                     );
                     return { [label]: instance.id, engines: Array.map(engines, (version) => machine.tagged(`ghcr.io/epicgames/unreal-engine:dev-slim-${version}`, { customTimeouts: { create: '2h', update: '2h' } })) };
                 },

@@ -14,7 +14,7 @@ class RateLimit extends RpcMiddleware.Service<RateLimit>()('@rasm/rpc/middleware
         const { key, ...limiterOptions } = options;
         return Layer.effect(
             RateLimit,
-            Effect.map(RateLimiter.RateLimiter, (limiter) =>
+            RateLimiter.RateLimiter.useSync((limiter) =>
                 Effect.fnUntraced(function* (effect, context) {
                     const { delay } = yield* Effect.catchReasons(limiter.consume({ ...limiterOptions, key: key?.(context) ?? context.rpc._tag }), 'RateLimiterError', {
                         RateLimitExceeded: ({ retryAfter }) => RpcError.of({ _tag: 'RateLimited', retryAfter }, context.rpc._tag),

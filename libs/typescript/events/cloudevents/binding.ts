@@ -249,8 +249,8 @@ const decodeBinary = (config: BindingConfig, headers: Readonly<Record<string, un
             }),
         );
 
-        const decodeRequired = (name: string) => Result.flatMap(Result.fromOption(Option.fromUndefinedOr(matchedAttrs.get(name)), CloudEventError.invalidEnvelope(name, `missing required ${config.prefix}${name} header`)), (raw) => decodeStringHeader(name, raw, config));
         const decodeOptional = (name: string) => Result.transposeMapOption(Option.fromUndefinedOr(matchedAttrs.get(name)), (raw) => decodeStringHeader(name, raw, config));
+        const decodeRequired = (name: string) => decodeOptional(name).pipe(Result.flatMap(Result.fromOption(CloudEventError.invalidEnvelope(name, `missing required ${config.prefix}${name} header`))));
 
         if (matchedAttrs.has('datacontenttype') && !config.mapDataContentTypeToPrefix) {
             return yield* Result.fail(CloudEventError.invalidAttribute('datacontenttype', `${config.prefix}datacontenttype is forbidden; use ${config.contentTypeKey}`)());
@@ -284,15 +284,11 @@ const decodeBinary = (config: BindingConfig, headers: Readonly<Record<string, un
         const headerDataContentType = findHeaderValue(headers, config.contentTypeKey, config).pipe(Option.filter(Predicate.isString), Option.map(String.trim), Option.filter(String.isNonEmpty), Option.getOrUndefined);
         const datacontenttype = prefixedDataContentType ?? headerDataContentType;
 
-        const payload = yield* Result.transposeMapOption(
-            Option.filter(Option.fromUndefinedOr(body), (bytes) => bytes.byteLength > 0),
-            (bytes) => {
+        const payload = yield* Option.fromUndefinedOr(body).pipe(
+            Option.filter((bytes) => bytes.byteLength > 0),
+            Result.transposeMapOption((bytes) => {
                 if (datacontenttype === undefined) {
-                    const parsed = pipe(
-                        Result.try(() => utf8Decoder.decode(bytes)),
-                        Result.flatMap(decodeJsonText),
-                    );
-                    return Result.succeed<unknown>(Result.getOrElse(parsed, () => bytes));
+                    return Result.try(() => utf8Decoder.decode(bytes)).pipe(Result.flatMap(decodeJsonText), Result.getOrElse(Function.constant(bytes)), Result.succeed);
                 }
                 if (CloudEvent.isJsonMediaType(datacontenttype)) {
                     return pipe(
@@ -310,7 +306,7 @@ const decodeBinary = (config: BindingConfig, headers: Readonly<Record<string, un
                     });
                 }
                 return Result.succeed<unknown>(bytes);
-            },
+            }),
         );
 
         return yield* CloudEvent.make({

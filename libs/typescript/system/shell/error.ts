@@ -29,7 +29,7 @@ class ShellError extends Schema.TaggedError<ShellError, { readonly brand: unique
                 ...ShellError.fields.reason.matchOrElse(
                     reason,
                     {
-                        Syntax: ({ offset, incomplete }) => [...(incomplete ? ['incomplete'] : []), ...Option.toArray(Option.map(offset, (at) => `offset ${at}`))],
+                        Syntax: ({ offset, incomplete }) => [...(incomplete ? ['incomplete'] : []), ...Option.toArray(offset).map((at) => `offset ${at}`)],
                         Construction: ({ hole, kind }) => [String.toLowerCase(kind), `hole ${hole}`],
                         Edit: ({ offset, kind }) => [String.toLowerCase(kind), `offset ${offset}`],
                     },

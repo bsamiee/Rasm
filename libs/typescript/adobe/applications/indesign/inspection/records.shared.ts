@@ -1,6 +1,6 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import type indesign from 'adobe:indesign';
-import { Effect, Option, Schema, Struct } from 'effect';
+import { Effect, Number, Option, Schema, Struct } from 'effect';
 import { Color, Gradient, MixedInk, MixedInkGroup, Swatch, Tint } from '#/color/records.shared';
 import { Document, Layer, Link, MasterSpread, Page, Spread } from '#/document/records.shared';
 import { PreflightProcess } from '#/preflight/records.shared';
@@ -17,7 +17,7 @@ class Slice extends Schema.Class<Slice, { readonly brand: unique symbol }>('Slic
     static readonly Every = Slice.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 
     of<A>(items: readonly A[]): readonly A[] {
-        return items.slice(this.offset, Option.getOrUndefined(Option.map(this.limit, (limit) => this.offset + limit)));
+        return items.slice(this.offset, this.limit.pipe(Option.map(Number.sum(this.offset)), Option.getOrUndefined));
     }
 }
 class Application extends Schema.TaggedClass<Application, { readonly brand: unique symbol }>()('Application', {

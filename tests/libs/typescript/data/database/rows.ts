@@ -117,7 +117,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
             yield* Catalog.reconcile(catalog);
             yield* Table.insert(readers, [{ id: 'a', favorite: null }]);
             yield* Table.insert(books, [{ id: 'b', authorId: 'a' }]);
-            const faults = yield* Effect.forEach([sql`INSERT INTO books ${sql.insert({ id: 'c', authorId: 'missing' })}`, sql`UPDATE authors SET favorite = 'missing' WHERE id = 'a'`], (write) => Effect.map(Effect.flip(write), store.fault));
+            const faults = yield* Effect.forEach([sql`INSERT INTO books ${sql.insert({ id: 'c', authorId: 'missing' })}`, sql`UPDATE authors SET favorite = 'missing' WHERE id = 'a'`], (write) => write.pipe(Effect.flip, Effect.map(store.fault)));
             assert.deepStrictEqual({ faults, pending: yield* pending(catalog) }, { faults: [store.reference, store.reference], pending: { statements: [], concurrent: [] } });
         }),
     );

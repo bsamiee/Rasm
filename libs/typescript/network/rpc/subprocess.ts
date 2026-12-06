@@ -75,7 +75,7 @@ const startStderrCollector = (stderr: Handle['stderr'], tailLimit: number, drain
         onStderr === undefined ? Stream.runDrain : Stream.runForEach((chunk) => Effect.suspend(() => onStderr(chunk)).pipe(Effect.catchCauseIf(Predicate.not(Cause.hasInterruptsOnly), (cause) => Effect.ignoreCause(Effect.failCause(cause), { log: 'Unhandled', message: 'Subprocess onStderr failed' })))),
         Effect.ignoreCause,
         Effect.forkScoped({ startImmediately: true }),
-        Effect.map((fiber) => (tailLimit > 0 ? Effect.timeoutOption(Fiber.await(fiber), drainTimeout).pipe(Effect.andThen(Effect.sync(() => tail))) : Effect.succeed(EMPTY_BYTES))),
+        Effect.map((fiber) => (tailLimit > 0 ? fiber.pipe(Fiber.await, Effect.timeoutOption(drainTimeout), Effect.andThen(Effect.sync(() => tail))) : Effect.succeed(EMPTY_BYTES))),
     );
 };
 
@@ -127,7 +127,7 @@ const openProcess = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Hand
     );
     const readStderrTail = yield* startStderrCollector(stderr, tailLimit, drainTimeout, onStderr);
     const exitFiber = exitCode === undefined ? undefined : yield* startExitWatcher(exitCode, readStderrTail);
-    const read = yield* Stream.toPull(Stream.interruptWhen(stdout, closed.pipe(Deferred.await, Effect.ignore)));
+    const read = yield* stdout.pipe(Stream.interruptWhen(closed.pipe(Deferred.await, Effect.ignore)), Stream.toPull);
     const entry: ActiveProcess = { outgoing, close, writeFailure: readWriteFailure(stdinError, closed) };
     yield* Scope.addFinalizer(scope, TxRef.update(active, (held) => (held === entry ? undefined : held)).pipe(Effect.andThen(close(closeError(1006)))));
     yield* TxRef.set(active, entry);
@@ -193,8 +193,8 @@ const makeProtocol = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Han
         };
     });
     const writer = Effect.map(channel.writer, ({ write, writeAll }) => ({
-        write: (chunk: Uint8Array | string | Socket.CloseEvent) => Effect.raceFirst(Deferred.await(terminal), write(chunk)),
-        writeAll: (chunks: Array.NonEmptyReadonlyArray<Uint8Array | string>) => Effect.raceFirst(Deferred.await(terminal), writeAll(chunks)),
+        write: (chunk: Uint8Array | string | Socket.CloseEvent) => terminal.pipe(Deferred.await, Effect.raceFirst(write(chunk))),
+        writeAll: (chunks: Array.NonEmptyReadonlyArray<Uint8Array | string>) => terminal.pipe(Deferred.await, Effect.raceFirst(writeAll(chunks))),
     }));
     const basePolicy =
         socketOptions.retryPolicy ??

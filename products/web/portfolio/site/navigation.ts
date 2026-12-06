@@ -27,7 +27,7 @@ const read = (hash: string): Option.Option<Place> => {
     const text = hash.slice(1) || top.id;
     return Array.findFirst([top, work], ({ id }) => id === text).pipe(Option.orElse(() => Option.map(Schema.decodeOption(Position)(new URLSearchParams(text)), Place.Project)));
 };
-const project = (place: Option.Option<Place>) => Option.map(Option.filter(place, Place.$is('Project')), Struct.get('project'));
+const project = (place: Option.Option<Place>) => place.pipe(Option.filter(Place.$is('Project')), Option.map(Struct.get('project')));
 const visit = (place: Place, mode: NavigationHistoryBehavior) => {
     const target = href(place);
     history.scrollRestoration = Place.$is('Project')(place) ? 'manual' : 'auto';
@@ -117,7 +117,7 @@ const fragment = Atom.make((get) => {
     return location.hash;
 }).pipe(Atom.withServerValue(() => ''));
 const entries = Atom.make((get) => new Map(get(shown).entries.map((entry) => [entry.id, entry] as const)));
-const position = Atom.make((get) => Option.filter(Option.filter(read(get(fragment)), Place.$is('Project')), ({ project: id }) => get(entries).has(id)));
+const position = Atom.make((get) => Option.filter(read(get(fragment)), Place.$is('Project')).pipe(Option.filter(({ project: id }) => get(entries).has(id))));
 const activeEntry = Atom.make((get) => Option.map(get(position), Struct.get('project'))).pipe(Atom.withServerValue(() => Option.none()));
 const shownComposition = (entry: Entry | undefined, stated: Composition['id'] | undefined) =>
     Array.findFirst(entry?.compositions ?? [], ({ id }) => id === stated).pipe(
@@ -125,7 +125,7 @@ const shownComposition = (entry: Entry | undefined, stated: Composition['id'] | 
         Option.map(Struct.get('id')),
     );
 const selectedComposition = Atom.family((id: Entry['id']) =>
-    Atom.make((get) => shownComposition(get(entries).get(id), Option.getOrUndefined(Option.filter(get(position), ({ project: current }) => current === id))?.composition ?? get(selections)[id])).pipe(Atom.withServerValue((get) => shownComposition(get(entries).get(id), undefined))),
+    Atom.make((get) => shownComposition(get(entries).get(id), Option.filter(get(position), ({ project: current }) => current === id).pipe(Option.getOrUndefined)?.composition ?? get(selections)[id])).pipe(Atom.withServerValue((get) => shownComposition(get(entries).get(id), undefined))),
 );
 const selectComposition = Atom.writable(Function.constVoid, (context, { project: id, composition }: Position) => {
     visit(Place.Project({ project: id, composition }), 'push');

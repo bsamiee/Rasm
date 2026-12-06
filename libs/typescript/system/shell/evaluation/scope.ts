@@ -36,7 +36,7 @@ class Scope extends Data.Class<{
                 (held: string) => /^[1-9]\d*$/u.test(held),
                 (place) => Option.match(this.positional, { onNone: () => unknown, onSome: (given) => given[Number(place) - 1] ?? Binding.Unset() }),
             ),
-            Match.orElse(() => Option.getOrElse(HashMap.get(this.variables, name), () => this.unlisted)),
+            Match.orElse(() => HashMap.get(this.variables, name).pipe(Option.getOrElse(() => this.unlisted))),
         );
     }
 

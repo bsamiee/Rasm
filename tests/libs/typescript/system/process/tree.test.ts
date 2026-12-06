@@ -76,10 +76,7 @@ describe(ProcessTree, () => {
 
             const sub = tree.subtree(10);
             assertTrue(Option.isSome(sub));
-            assert.deepStrictEqual(
-                sub.value.processes.map(({ pid }) => pid).toSorted((a, b) => a - b),
-                [10, 20, 30],
-            );
+            assert.deepStrictEqual(sub.value.processes.map(({ pid }) => pid).toSorted(Number.Order), [10, 20, 30]);
             assert.strictEqual(Duration.toMillis(sub.value.cpu), 12_250 + (3600 + 120 + 3) * 1000 + 5000);
             assertNone(tree.subtree(999));
 
@@ -191,7 +188,7 @@ describe(ProcessTree, () => {
         'treats lsof exit 1 with empty stderr as empty, fails on exit 2, stderr, signal, or non-missing stat error, and skips spawn on empty inputs',
         Effect.fnUntraced(function* () {
             const spawned = yield* Ref.make(0);
-            const neverSpawn = ChildProcessSpawner.make(() => Effect.as(Ref.update(spawned, Number.increment), makeHandle('', '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) })));
+            const neverSpawn = ChildProcessSpawner.make(() => spawned.pipe(Ref.update(Number.increment), Effect.as(makeHandle('', '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }))));
             const emptyTreeWrites = yield* new ProcessTree({ processes: [] }).openWrites().pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, neverSpawn), Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})));
             const emptyPathWrites = yield* ProcessTree.openWrites(['/no/such/file']).pipe(
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, neverSpawn),

@@ -50,11 +50,7 @@ class Renderer extends Context.Service<Renderer>()('@rasm/iconography/renderer',
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const subjectOf = (master: Master): string =>
-    Option.getOrElse(
-        Option.orElse(master.sourcePath, () => master.baseDir),
-        () => 'svg',
-    );
+const subjectOf = (master: Master): string => Option.firstSomeOf([master.sourcePath, master.baseDir]).pipe(Option.getOrElse(() => 'svg'));
 
 const selectMaster = (source: Master | Icon, frame: Frame = INTRINSIC) => {
     const master = Icon.resolve(source, Option.getOrUndefined(Frame.targetWidth(frame)));

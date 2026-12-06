@@ -127,10 +127,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                     const bridge = `${moduleKey()}/${yield* random.uuidV7()}`;
                     const posted = yield* notification.watch([bridge, 'com.apple.system.lowpowermode', ...names]);
                     yield* acquirePressureSource(method, bridge);
-                    return Stream.concat(
-                        Stream.fromEffect(read),
-                        Stream.mapEffect(posted, () => read),
-                    ).pipe(Stream.changes);
+                    return read.pipe(Stream.fromEffect, Stream.concat(Stream.mapEffect(posted, () => read)), Stream.changes);
                 }),
             );
         const pressureChanges = observe('pressureChanges', [notify.kIOSystemLoadAdvisoryNotifyName, thermal], pressure);

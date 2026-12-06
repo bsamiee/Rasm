@@ -72,8 +72,8 @@ const stroke = Effect.fnUntraced(function* (document: Document, tool: ToolType, 
     yield* Effect.tryPromise({ try: () => added.strokePath(tool, pressured), catch: HostError.refused(`strokePath of path ${name} with ${tool}`) });
 }, Effect.scoped);
 const canvas = {
-    view: Effect.sync(() => Option.fromNullishOr(app.activeDocument)).pipe(
-        Effect.flatMap((document) => Effect.transposeOption(Option.map(document, () => Photoshop.property(View, 'document')))),
+    view: Photoshop.property(View, 'document').pipe(
+        Effect.when(Effect.sync(() => Predicate.isNotNullish(app.activeDocument))),
         Effect.map(
             Option.map(
                 ({
@@ -106,11 +106,11 @@ const canvas = {
         );
         const drawn = { document, points, mode, bounds: yield* Effect.orDie(Schema.decodeUnknownEffect(Bounded)(span(points))) };
         const { member, carries, run } = yield* Effect.fromOption(
-            Option.orElse(
+            Option.firstSomeOf([
                 Option.map(Option.liftPredicate(classId, painting), (tool): Pick<Route, 'member' | 'carries'> & { readonly run: Effect.Effect<void, HostError> } => ({ member: `PathItem.strokePath ${tool}`, carries: [], run: stroke(document, tool, points, pressured) })),
-                () => Option.map(Record.get(routes, classId), (route) => ({ ...Struct.pick(route, ['member', 'carries']), run: Effect.tryPromise({ try: () => route.draw(drawn), catch: HostError.refused(`${route.member} with ${classId}`) }) })),
-            ),
-            () => Unmatched.of({ subject: 'tool Photoshop draws through a member', query: Option.some(classId), candidates: [...Object.values(constants.ToolType), ...Record.keys(routes)] }),
+                Option.map(Record.get(routes, classId), (route) => ({ ...Struct.pick(route, ['member', 'carries']), run: Effect.tryPromise({ try: () => route.draw(drawn), catch: HostError.refused(`${route.member} with ${classId}`) }) })),
+            ]),
+            () => Unmatched.of({ subject: 'tool Photoshop draws through a member', query: Option.some(classId), candidates: [...Record.values(constants.ToolType), ...Record.keys(routes)] }),
         );
         yield* Photoshop.modal(title, (context) => Photoshop.history(title, context, run));
         return {

@@ -73,7 +73,7 @@ const record = (node: SchemaAST.Objects, value: object, skipped: readonly Proper
                   Option.filter((property) => !(Predicate.isNullish(property) || nothing(property))),
                   Option.map((property) => [name, pickValue(type, property)] as const),
               );
-    return Object.fromEntries([...(isReferenced ? Object.entries(referenceUnsafe(value)) : []), ...Array.getSomes(Array.map(node.propertySignatures, read))]);
+    return { ...(isReferenced ? referenceUnsafe(value) : {}), ...Object.fromEntries(Array.getSomes(Array.map(node.propertySignatures, read))) };
 };
 const list = (node: SchemaAST.Arrays, value: unknown) => {
     const items: unknown = collection(value) ? value.everyItem().getElements() : value;
@@ -124,7 +124,7 @@ const properties = Effect.fnUntraced(function* (object: InDesignDOMObject<unknow
 const saved = (object: InDesignDOMObject<unknown>) =>
     InDesign.useSync(({ declaration }) =>
         Record.filterMap(declaration(object.constructorName).fields, ({ settable }, name) =>
-            settable && name !== PROPERTIES && Option.isNone(unavailable(object, name, false)) ? Result.fromOption(Option.filter(Option.liftThrowable((): unknown => Reflect.get(object, name))(), Predicate.not(nothing)), Function.constVoid) : Result.failVoid,
+            settable && name !== PROPERTIES && Option.isNone(unavailable(object, name, false)) ? Option.liftThrowable((): unknown => Reflect.get(object, name))().pipe(Option.filter(Predicate.not(nothing)), Result.fromOption(Function.constVoid)) : Result.failVoid,
         ),
     );
 const file = (owner: InDesignDOMObject<unknown>, field: string) =>
@@ -160,7 +160,7 @@ const decode =
                             kinds,
                             Effect.fnUntraced(function* (kind: string) {
                                 const { isEnumeration } = yield* InDesign;
-                                return yield* Effect.flip(Effect.map(isEnumeration(kind) ? member(kind, text) : object(kind, text, target), Array.of));
+                                return yield* (isEnumeration(kind) ? member(kind, text) : object(kind, text, target)).pipe(Effect.map(Array.of), Effect.flip);
                             }),
                         ).pipe(
                             Effect.map((missed) => Unmatched.of({ subject: missed.map(({ subject }) => subject).join(' or '), query: Option.some(text), candidates: missed.flatMap(({ candidates }) => candidates) })),
@@ -182,7 +182,7 @@ const decodeWrites = Effect.fnUntraced(function* (target: InDesignDOMObject<unkn
         Effect.fnUntraced(function* ([field, value]: readonly [string, unknown]) {
             const refused = HostError.refused(`${specifier} ${field}`);
             yield* Predicate.hasProperty(target, field) ? Effect.void : Unmatched.of({ subject: `field of ${specifier}`, query: Option.some(field), candidates: Record.keys(fields) });
-            yield* Effect.transposeOption(Option.map(unavailable(target, field, !isPlain(value)), refused));
+            yield* unavailable(target, field, !isPlain(value)).pipe(Option.map(refused), Effect.transposeOption);
             const inner: unknown = isPlain(value) ? yield* Effect.try({ try: (): unknown => Reflect.get(target, field), catch: refused }) : undefined;
             if (isPlain(value) && domObject(inner)) {
                 return Array.map(yield* decodeWrites(inner, value), ([name, write]) => [`${field}.${name}`, write] as const);
@@ -195,7 +195,7 @@ const decodeWrites = Effect.fnUntraced(function* (target: InDesignDOMObject<unkn
 const write: {
     (values: Record.ReadonlyRecord<string, unknown>): (target: InDesignDOMObject<unknown>) => Effect.Effect<Effect.Effect<readonly string[], HostError>, Failure, InDesign>;
     (target: InDesignDOMObject<unknown>, values: Record.ReadonlyRecord<string, unknown>): Effect.Effect<Effect.Effect<readonly string[], HostError>, Failure, InDesign>;
-} = Function.dual(2, (target: InDesignDOMObject<unknown>, values: Record.ReadonlyRecord<string, unknown>) => Effect.map(decodeWrites(target, values), (writes) => Effect.validate(writes, ([name, written]) => Effect.sandbox(Effect.as(written, name))).pipe(Effect.catch(failAll))));
+} = Function.dual(2, (target: InDesignDOMObject<unknown>, values: Record.ReadonlyRecord<string, unknown>) => Effect.map(decodeWrites(target, values), (writes) => Effect.validate(writes, ([name, written]) => written.pipe(Effect.as(name), Effect.sandbox)).pipe(Effect.catch(failAll))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

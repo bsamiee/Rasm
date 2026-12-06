@@ -11,7 +11,7 @@ type Template = ReturnType<Shell['Service']['script']>;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const special = ["'", '"', '$', '`', '\\', '\n', '\nEOF\n', 'EOF', ' ', '\t', '\n\t', '*', '?', '[', ']', '~', '!', '{', '}', ',', '..', '#', ';', '&', '|', '<', '>', '(', ')', '=', '-', '+', '%', '^', 'a', 'é', '𝄞', '$(rec x)', `\${x}`, '\\\n', 'y=1'] as const;
-const unit = Arbitrary.filter(Arbitrary.schema(Schema.Union([Schema.Literals(special), Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1))])), (text) => !text.includes('\0') && text.isWellFormed());
+const unit = Arbitrary.schema(Schema.Union([Schema.Literals(special), Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1))]).check(Schema.makeFilter((text) => !text.includes('\0') && text.isWellFormed())));
 const value = Arbitrary.map(Arbitrary.array(unit, { maxLength: 12 }), (units) => units.join(''));
 const lined = Arbitrary.filter(value, (text) => !`<${text}>`.split('\n').some((line) => line === 'EOF' || line.startsWith('\t')));
 const posixy = Arbitrary.map(Arbitrary.array(Arbitrary.schema(Schema.Literals([',', '..', '.', 'a', '1', '-', '+', '/', '@', ':', '_'])), { maxLength: 6 }), (units) => units.join(''));

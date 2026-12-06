@@ -32,9 +32,9 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
     static readonly justificationAlternates = 'jalt';
     static readonly Choice = Schema.Struct({ cluster: Schema.Int, glyph: Schema.Int, feature: Schema.String });
     static readonly of = Effect.fn('Layout.of')(function* ({ handle, sfnt, names }: Pick<Member, 'handle' | 'sfnt' | 'names'>, tables: Tables, data: Uint8Array) {
-        const gsub = Option.map(
-            Option.filter(Record.get(tables.directory.tables, 'GSUB'), ({ length }) => length > 0),
-            ({ offset, length }) => new DataView(data.buffer, data.byteOffset + offset, length),
+        const gsub = Record.get(tables.directory.tables, 'GSUB').pipe(
+            Option.filter(({ length }) => length > 0),
+            Option.map(({ offset, length }) => new DataView(data.buffer, data.byteOffset + offset, length)),
         );
         const records = yield* Effect.try({ try: () => featureRecords(handle, names, gsub), catch: TypographyError.unreadable('GSUB FeatureParams') });
         const substituting = records.filter(({ table, tag }) => table === 'GSUB' && (tag === Layout.justificationAlternates || CHOOSABLE.test(tag) || STYLISTIC.test(tag)));

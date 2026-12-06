@@ -132,7 +132,7 @@ class EventCatalog<const Defs extends readonly AnyEventDefinition[]> {
                 if (envelope.type !== options.type) {
                     return yield* CloudEventError.invalidAttribute('type', `expected ${options.type}, received ${envelope.type}`)();
                 }
-                const decodedData = yield* Effect.fromResult(Result.mapError(decodeData(envelope.data, parseOptions), EventCatalog.#toDataError));
+                const decodedData = yield* decodeData(envelope.data, parseOptions).pipe(Result.mapError(EventCatalog.#toDataError), Effect.fromResult);
                 const decodedExtensions = extSchema === undefined ? envelope.extensions : yield* Effect.fromResult(Extensions.read(extSchema, envelope, parseOptions));
                 const typedEnvelope = decodedData === undefined ? envelope.withoutData() : yield* Effect.fromResult(envelope.withData(decodedData));
                 return {
@@ -153,7 +153,7 @@ class EventCatalog<const Defs extends readonly AnyEventDefinition[]> {
                 if (event.type !== options.type) {
                     return yield* CloudEventError.invalidAttribute('type', `expected ${options.type}, received ${event.type}`)();
                 }
-                const encodedData = event.hasData ? yield* Effect.fromResult(Result.mapError(encodeData(event.data, parseOptions), EventCatalog.#toDataError)) : undefined;
+                const encodedData = event.hasData ? yield* encodeData(event.data, parseOptions).pipe(Result.mapError(EventCatalog.#toDataError), Effect.fromResult) : undefined;
                 const withEncodedData = event.hasData ? yield* Effect.fromResult(event.withData(encodedData)) : event;
                 if (extSchema === undefined) {
                     return withEncodedData;

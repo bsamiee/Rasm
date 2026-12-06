@@ -39,7 +39,7 @@ const Checks = Schema.Struct({ id: Schema.String }).pipe(Schema.Array, Schema.fr
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const served = (address: NetAddress.InetAddress) => Effect.map(Effect.fromResult(NetAddress.toUrl(address)), ({ href }) => href);
+const served = (address: NetAddress.InetAddress) => Effect.fromResult(NetAddress.toUrl(address)).pipe(Effect.map(({ href }) => href));
 
 const endpoint = Effect.gen(function* () {
     const listening = Context.get(yield* Layer.build(layerServer(createServer, { host: '127.0.0.1', port: 0 })), HttpServer.HttpServer);

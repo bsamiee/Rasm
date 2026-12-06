@@ -5,7 +5,7 @@ import { AxeBuilder } from '@axe-core/playwright';
 import { layer } from '@effect/platform-node/NodeServices';
 import { getOutputsForTargetAndConfiguration, readCachedProjectGraph, readJsonFile, workspaceRoot } from '@nx/devkit';
 import { interpolate, readNxJsonFromDisk } from '@nx/devkit/internal';
-import { type BrowserContext, chromium, defineConfig, expect, type Page, test, type TestInfo, type Worker } from '@playwright/test';
+import { type BrowserContext, chromium, defineConfig, expect, type Page, type PlaywrightTestConfig, test, type TestInfo, type Worker } from '@playwright/test';
 import { Array, Cause, Duration, Effect, FileSystem, Function, Option, Predicate, Record, Schema, type Scope, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -132,7 +132,7 @@ const files = (context: BrowserContext) => context.route(`${FILES}/**`, (route) 
 const branded = Effect.fnUntraced(function* ({ folder, root }: { readonly folder: string; readonly root: string }) {
     const fs = yield* FileSystem.FileSystem;
     const manifest = yield* Effect.flatMap(fs.readFileString(join(folder, 'manifest.json')), Schema.decodeUnknownEffect(Unpacked));
-    const messages = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(manifest.default_locale), (locale) => Effect.flatMap(fs.readFileString(join(folder, '_locales', locale, 'messages.json')), Schema.decodeUnknownEffect(Messages))));
+    const messages = yield* Option.map(Option.fromUndefinedOr(manifest.default_locale), (locale) => Effect.flatMap(fs.readFileString(join(folder, '_locales', locale, 'messages.json')), Schema.decodeUnknownEffect(Messages))).pipe(Effect.transposeOption);
     const named = Option.flatMap(Option.fromNullishOr(/^__MSG_(?<key>\w+)__$/u.exec(manifest.name)?.groups?.['key']), (key) => Option.flatMap(messages, Record.get(key)));
     return { name: Option.match(named, { onNone: () => manifest.name, onSome: ({ message }) => message }), mark: hosted(pathToFileURL(join(root, 'icons', 'mark.svg')).href) };
 });
@@ -210,19 +210,17 @@ const config = (home: string) => {
         reporter: [['html', { open: 'never' }]],
         timeout: Duration.toMillis(Duration.minutes(15)),
         use: { trace: 'retain-on-failure', screenshot: 'only-on-failure' },
-        ...Option.getOrUndefined(
-            Option.map(folder, (at) => ({
-                projects: [
-                    { name: 'test' },
-                    {
-                        name: 'media',
-                        testMatch: '**/*.media.ts',
-                        outputDir: join(at, 'media'),
-                        use: { deviceScaleFactor: 2, colorScheme: 'light', locale: 'en-US', timezoneId: 'UTC', trace: 'off', screenshot: 'off' },
-                    },
-                ],
-            })),
-        ),
+        ...Option.map(folder, (at): Pick<PlaywrightTestConfig, 'projects'> => ({
+            projects: [
+                { name: 'test' },
+                {
+                    name: 'media',
+                    testMatch: '**/*.media.ts',
+                    outputDir: join(at, 'media'),
+                    use: { deviceScaleFactor: 2, colorScheme: 'light', locale: 'en-US', timezoneId: 'UTC', trace: 'off', screenshot: 'off' },
+                },
+            ],
+        })).pipe(Option.getOrUndefined),
     });
 };
 
@@ -246,7 +244,7 @@ const loaded = test.extend<{ readonly extension: Extension }, { readonly built: 
                 const nodes = Array.getSomes((graph.dependencies[name] ?? []).map(({ target }) => Option.fromNullishOr(graph.nodes[target])));
                 const targets = nodes.flatMap((node) => Record.keys(Record.filter(node.data.targets ?? {}, ({ outputs }) => outputs !== undefined)).map((target) => [node, target] as const));
                 const outputs = targets.flatMap(([node, target]) => getOutputsForTargetAndConfiguration({ project: node.name, target }, {}, node).map((at) => ({ folder: join(workspaceRoot, at), root: join(workspaceRoot, node.data.root) })));
-                const builds = Array.dedupeWith(outputs, (one, other) => one.folder === other.folder).filter(({ folder }) => Option.isSome(Option.flatMap(Option.liftPredicate(join(folder, 'manifest.json'), existsSync), (file) => Schema.decodeOption(Unpacked)(readFileSync(file, 'utf-8')))));
+                const builds = Array.dedupeWith(outputs, (one, other) => one.folder === other.folder).filter(({ folder }) => Option.exists(Option.liftPredicate(join(folder, 'manifest.json'), existsSync), (file) => Option.isSome(Schema.decodeOption(Unpacked)(readFileSync(file, 'utf-8')))));
                 const built = yield* Option.filter(Array.head(builds), () => builds.length === 1).pipe(Effect.fromOption(() => new Cause.UnknownError(builds, `${name} reads ${builds.length} unpacked Manifest V3 extensions from the outputs its dependencies declare, and a suite loads exactly one`)));
                 yield* Effect.promise(() => use(built));
             }).pipe(Effect.runPromise),
@@ -279,7 +277,7 @@ const loaded = test.extend<{ readonly extension: Extension }, { readonly built: 
             yield* Effect.addFinalizer(() => Effect.forEach(new Set(launched.pages()).difference(open), closed, { discard: true }));
             yield* Effect.promise(() => use(launched));
         }).pipe(Effect.scoped, Effect.runPromise),
-    extension: ({ context }, use) => Effect.runPromise(Effect.flatMap(attached(context), (extension) => Effect.promise(() => use(extension)))),
+    extension: ({ context }, use) => Effect.flatMap(attached(context), (extension) => Effect.promise(() => use(extension))).pipe(Effect.runPromise),
 });
 
 const media = (color: string, scenes: Array.NonEmptyReadonlyArray<Scene> & { readonly length: 1 | 2 | 3 | 4 | 5 }) => {

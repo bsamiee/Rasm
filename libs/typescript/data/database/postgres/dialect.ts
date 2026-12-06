@@ -100,7 +100,7 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
     grants: Schema.Record(Schema.String, Schema.Array(Schema.String)),
     columns: Schema.Array(PgAttribute),
     checks: Schema.Array(Schema.Struct({ name: Schema.String, definition: Schema.String, columns: Schema.Array(Schema.String) })),
-    references: Schema.Array(Schema.Struct({ name: Schema.String, columns: Schema.NonEmptyArray(Schema.String), target: Schema.String, onDelete: Schema.Literals(Object.values(confdeltype)).transform(Record.keys(confdeltype)) })),
+    references: Schema.Array(Schema.Struct({ name: Schema.String, columns: Schema.NonEmptyArray(Schema.String), target: Schema.String, onDelete: Schema.Literals(Record.values(confdeltype)).transform(Record.keys(confdeltype)) })),
     invalid: Schema.Array(Schema.String),
     unenforced: Schema.Array(Schema.String),
     indexes: Schema.Array(
@@ -181,7 +181,7 @@ const acquireAdvisoryLock = (sql: SqlClient.SqlClient, run: (statement: Statemen
 const exclusive =
     (singleConnection: boolean): NonNullable<Engine['Service']['exclusive']> =>
     (sql, effect) =>
-        Effect.scoped(Effect.andThen(singleConnection ? acquireAdvisoryLock(sql, (statement) => statement.unprepared) : Effect.flatMap(sql.reserve, (connection) => acquireAdvisoryLock(sql, runOnConnection(connection))), effect));
+        (singleConnection ? acquireAdvisoryLock(sql, (statement) => statement.unprepared) : Effect.flatMap(sql.reserve, (connection) => acquireAdvisoryLock(sql, runOnConnection(connection)))).pipe(Effect.andThen(effect), Effect.scoped);
 const runConcurrently = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, session: readonly { readonly name: string; readonly value: string }[], steps: Array.NonEmptyReadonlyArray<{ readonly statement: Statement.Statement<object>; readonly observed: readonly Statement.Statement<object>[] }>) {
     const names = session.map(Struct.get('name'));
     const connection = yield* sql.reserve;
@@ -190,7 +190,7 @@ const runConcurrently = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, s
         sql`SELECT set_config(name, reset_val, false) FROM pg_settings WHERE name = ANY(${names}::text[])`.pipe(run, ignoreConnectionError),
     );
     yield* acquireAdvisoryLock(sql, run);
-    return yield* Effect.forEach(steps, ({ statement, observed: checks }) => Effect.when(run(statement), Effect.map(Effect.forEach(checks, run), Array.every(Array.isReadonlyArrayNonEmpty))), { discard: true });
+    return yield* Effect.forEach(steps, ({ statement, observed: checks }) => statement.pipe(run, Effect.when(Effect.map(Effect.forEach(checks, run), Array.every(Array.isReadonlyArrayNonEmpty)))), { discard: true });
 }, Effect.scoped);
 const anonymousBlock = (sql: SqlClient.SqlClient, statements: readonly Statement.Statement<object>[]) => sql`DO ${sql.literal(Reconciliation.literal(['BEGIN', ...statements.map((statement) => `${statement.compile(true)[0]};`), 'END'].join(' ')))}`;
 const alignNamed = <W extends { readonly name: string; readonly parts: readonly string[] }, L extends { readonly name: string }>(wanted: readonly W[], live: readonly L[], previousIdentifier: MatchedPgTable['previousIdentifier'], fits: (row: L, item: W) => boolean) => {
@@ -473,7 +473,7 @@ const searchPg = (extension: Effect.Effect<string, SqlError.SqlError | Schema.Sc
         const body = textSearchDocument(sql, searchable);
         const plan = Table.Tokenizer.$match(searchable.tokenizer, {
             Trigram: () => ({
-                score: Effect.map(Effect.provideService(extension, SqlClient.SqlClient, sql), (namespace) => sql`${sql.literal(namespace)}.word_similarity(${text}, ${body})`),
+                score: Effect.provideService(extension, SqlClient.SqlClient, sql).pipe(Effect.map((namespace) => sql`${sql.literal(namespace)}.word_similarity(${text}, ${body})`)),
                 source: table,
                 filter: sql`(${body}) ILIKE ${pattern} AND (${sql.or(searchable.columns.map(({ name }) => sql`${sql(name)} ILIKE ${pattern}`))})`,
                 mark: (part: string, open: string, close: string) => sql`regexp_replace(${sql(part)}, ${`***=${text}`}, ${`${open.replaceAll('\\', String.raw`\\`)}\\&${close.replaceAll('\\', String.raw`\\`)}`}, 'gi')`,

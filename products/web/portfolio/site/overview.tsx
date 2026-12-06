@@ -49,7 +49,7 @@ const Overview = ({ title, compositions, selected, onSelect }: { readonly title:
                                         <CompositionGrid active={false} composition={composition} presentation="thumbnail" renderMedia />
                                         <div className="overview-label">
                                             <span className="eyebrow">{ordinal}</span>
-                                            {Option.getOrNull(Option.map(caption, (text) => <span>{text}</span>))}
+                                            {Option.match(caption, { onNone: () => null, onSome: (text) => <span>{text}</span> })}
                                         </div>
                                     </GridListItem>
                                 );

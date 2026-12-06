@@ -306,13 +306,13 @@ const makeRateLimiter = <ESign>(rateLimiter: RateLimiterOptions) => {
     );
     const limited = HttpClient.withRateLimiter(dispatch, {
         ...rateLimiter,
-        key: rateLimiter.key ?? ((request) => Option.match(HttpClientRequest.toUrl(request), { onNone: () => request.url, onSome: Struct.get('origin') })),
+        key: rateLimiter.key ?? ((request) => request.pipe(HttpClientRequest.toUrl, Option.match({ onNone: () => request.url, onSome: Struct.get('origin') }))),
         failsWith: 'HttpClientError',
     });
     return (http: HttpClient.HttpClient.With<HttpClientError.HttpClientError | ESign | WebhookError>) => HttpClient.transformResponse(limited, Effect.provideService(Attempt, http));
 };
 
-const withManualRedirect = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.flatMap(Effect.serviceOption(FetchHttpClient.RequestInit), (init) => Effect.provideService(effect, FetchHttpClient.RequestInit, { ...Option.getOrUndefined(init), redirect: 'manual' }));
+const withManualRedirect = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => Effect.serviceOption(FetchHttpClient.RequestInit).pipe(Effect.flatMap((init) => Effect.provideService(effect, FetchHttpClient.RequestInit, { ...Option.getOrUndefined(init), redirect: 'manual' })));
 
 const signWith = <ESign>(signer: Signer<ESign>, id: string, body: Uint8Array, request?: { readonly method?: string | undefined; readonly url?: string | undefined; readonly headers?: Headers.Headers | undefined }): Effect.Effect<Headers.Headers, ESign> =>
     Effect.flatMap(DateTime.now, (now) => signer({ id, method: request?.method ?? 'POST', url: request?.url ?? Delivery.defaultUrl, headers: request?.headers ?? Headers.empty, body, now }));

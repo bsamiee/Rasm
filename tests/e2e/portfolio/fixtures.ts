@@ -7,7 +7,7 @@ import { OWNER, type Published, platform, published, served } from '#/served';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const site = test.extend<{ readonly owner: Page }, { readonly site: { readonly origin: string; readonly publish: (shown: Published) => Promise<void>; readonly reset: () => Promise<void> } }>({
-    site: [resource(Effect.map(Effect.provide(served, platform), ({ origin, reset }) => ({ origin, publish: (shown: Published) => Effect.runPromise(Effect.provide(published(origin, shown), platform)), reset: () => Effect.runPromise(reset) }))), { scope: 'worker' }],
+    site: [resource(Effect.map(Effect.provide(served, platform), ({ origin, reset }) => ({ origin, publish: (shown: Published) => published(origin, shown).pipe(Effect.provide(platform), Effect.runPromise), reset: () => Effect.runPromise(reset) }))), { scope: 'worker' }],
     baseURL: ({ site: { origin } }, use) => use(origin),
     owner: ({ browser, baseURL }, use) =>
         Effect.acquireDisposable(Effect.promise(() => browser.newContext({ extraHTTPHeaders: OWNER, ...(baseURL !== undefined && { baseURL }) }))).pipe(

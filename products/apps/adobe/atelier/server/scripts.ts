@@ -59,12 +59,12 @@ const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Eff
     const dictionaries = yield* Cache.makeWith(({ href }: { readonly href: string; readonly version: Option.Option<string> }) => server.dictionary({ url: new URL(href) }), { capacity: 128, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
     const route = Effect.fnUntraced(function* (row: Listed) {
         const app = Array.findFirst(Struct.keys(UxpManifest.hosts), (key) => UxpManifest.hosts[key].product === row.product);
-        const listed = yield* Effect.updateContext(Effect.transposeOption(Option.map(app, UxpPackage.listInstalled)), (current: Context.Context<never>) => Context.merge(platform, current));
+        const listed = yield* Effect.updateContext(app.pipe(Option.map(UxpPackage.listInstalled), Effect.transposeOption), (current: Context.Context<never>) => Context.merge(platform, current));
         const plugged = Option.getOrElse(listed, Array.empty)
             .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
             .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(row.version, Order.isGreaterThanOrEqualTo(ProductRegistry.VersionOrder)(hostMinVersion)));
         const uxp = Record.get(UXP, row.product);
-        const stated = yield* Effect.when(Cache.get(dictionaries, { href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }), Effect.succeed(Option.isSome(uxp) || !plugged));
+        const stated = yield* dictionaries.pipe(Cache.get({ href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }), Effect.when(Effect.succeed(Option.isSome(uxp) || !plugged)));
         const command = Option.flatMap(stated, ({ script }) => script);
         const parameters = Option.toArray(command).flatMap(Struct.get('parameters'));
         const commands = Option.toArray(stated).flatMap(({ command: entries }) => entries.map(Struct.get('name')));

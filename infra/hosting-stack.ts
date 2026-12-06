@@ -84,7 +84,7 @@ const containerStack = ({ app, limits, node, environment, host, owner }: { reado
         const reference = new StackReference(`${getOrganization()}/${getProject()}/${host}`);
         const machine = Machine.on(host, Option.some(reference.requireOutput('network')), Option.getOrUndefined(hub));
         const hasAccess = Array.isReadonlyArrayNonEmpty(app.access.allowedEmails);
-        const identityEnv = yield* hasAccess ? Effect.orDie(Identity.encodeEnv({ _tag: 'ForwardAuth', ...Machine.forwarded, logout: `https://${Machine.guard}.${machine.zone}/logout` }, Option.getOrUndefined(Option.map(owner, Array.of)))) : Effect.succeed({});
+        const identityEnv = yield* hasAccess ? Effect.orDie(Identity.encodeEnv({ _tag: 'ForwardAuth', ...Machine.forwarded, logout: `https://${Machine.guard}.${machine.zone}/logout` }, owner.pipe(Option.map(Array.of), Option.getOrUndefined))) : Effect.succeed({});
         const bucketEnv = Record.isEmptyRecord(projected.buckets)
             ? {}
             : (() => {

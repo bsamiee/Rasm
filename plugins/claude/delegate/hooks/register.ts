@@ -5,7 +5,7 @@ import { mount } from '@rasm/claude-code/mount';
 import { ProcessTree } from '@rasm/process/tree';
 import { Shell } from '@rasm/shell/shell';
 import type { AgentReportResult, Frozen, On, SessionMessage, ToolCallInput, ToolCallResult, TurnStepInput } from 'claude-code';
-import { Array, ByteSize, Cache, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, Predicate, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
+import { Array, ByteSize, Cache, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, Predicate, Record, Result, Schedule, Schema, Stream, Struct, Tuple } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -66,7 +66,7 @@ class Runner extends Context.Service<
         Effect.gen(function* () {
             const [engine, path, data] = yield* Effect.all([Engine, Path.Path, Config.String('CLAUDE_PLUGIN_DATA')]);
             const { tool, agent } = yield* Option.all({ tool: Record.get(engine.plugin.tools, 'run'), agent: Record.get(engine.plugin.agents, 'run') }).pipe(Effect.fromOption, Effect.orDie);
-            const types = yield* Cache.makeWith((id: string) => Effect.map(Effect.orElseSucceed(engine.agents, Record.empty), Record.get(id)), {
+            const types = yield* Cache.makeWith((id: string) => engine.agents.pipe(Effect.orElseSucceed(Record.empty), Effect.map(Record.get(id))), {
                 capacity: Number.POSITIVE_INFINITY,
                 timeToLive: (exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Duration.infinity : Duration.zero),
             });
@@ -75,12 +75,12 @@ class Runner extends Context.Service<
                 tool,
                 agent,
                 runner: (loop: Option.Option<string>) =>
-                    Effect.map(Effect.transposeOption(Option.map(loop, (id) => Cache.get(types, id))), (found) =>
-                        found.pipe(
-                            Option.flatten,
-                            Option.filter(({ type }) => type === agent),
-                            Option.map(Struct.get('id')),
-                        ),
+                    loop.pipe(
+                        Option.map((id) => Cache.get(types, id)),
+                        Effect.transposeOption,
+                        Effect.map(Option.flatten),
+                        Effect.map(Option.filter(({ type }) => type === agent)),
+                        Effect.map(Option.map(Struct.get('id'))),
                     ),
             };
         }),
@@ -108,7 +108,7 @@ const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<
         { reason: 'compound or multi-statement command', holds: Array.isReadonlyArrayNonEmpty(top) && !isSimpleCall && !top.some(({ stage }) => Option.isSome(stage)) && !top.some(({ background }) => background) },
         { reason: 'program named at run time', holds: top.some(({ name }) => Option.isNone(name)) },
     ].flatMap(({ reason, holds }) => (holds ? [reason] : []));
-    const files = Array.dedupe(top.flatMap((invocation) => [...invocation.writes, ...invocation.words.map(Struct.get('field'))].flatMap(({ text }) => Option.toArray(Option.map(text, opened.path.resolve)))));
+    const files = Array.dedupe(top.flatMap((invocation) => [...invocation.writes, ...invocation.words.map(Struct.get('field'))].flatMap(({ text }) => text.pipe(Option.map(opened.path.resolve), Option.toArray))));
     const invoked = Option.flatMap(Array.head(top), (invocation) => Option.map(invocation.name, (program) => Command.make({ program, words: Array.getSomes(Array.drop(invocation.words, 1).map(Struct.get('text'))) })));
     return { script, exec: opened.exec, cwd, refused, files, command: Option.filter(invoked, () => Array.isReadonlyArrayEmpty(refused)) };
 });
@@ -164,7 +164,7 @@ const summarize = (text: string): readonly Report['rows'][number][] =>
     );
 const readAnswers = Effect.fnUntraced(function* (files: readonly string[], start: DateTime.Utc, cwd: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const since = DateTime.toDate(DateTime.startOf(start, 'second'));
+    const since = start.pipe(DateTime.startOf('second'), DateTime.toDate);
     const fresh = yield* Effect.filterMapEffect(files, (file) =>
         Effect.match(fs.stat(file), {
             onFailure: () => Result.failVoid,
@@ -173,7 +173,7 @@ const readAnswers = Effect.fnUntraced(function* (files: readonly string[], start
     );
     return yield* Effect.forEach(fresh, ({ file, size }) => {
         const relative = path.relative(cwd, file);
-        const shown = Option.getOrElse(Option.as(path.resolveWithin(cwd, relative), relative), () => file);
+        const shown = Option.match(path.resolveWithin(cwd, relative), { onNone: () => file, onSome: () => relative });
         return Effect.map(ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes) ? Effect.asSome(fs.readFileString(file)) : Effect.succeedNone, (text) => ({ head: ['answer'], value: shown, facts: [ByteSize.format(size)], rows: Option.match(text, { onNone: Array.empty, onSome: summarize }) }));
     });
 });
@@ -199,22 +199,22 @@ const execute = Effect.fnUntraced(function* (run: typeof Run.Type, agent: string
         ),
     );
     const exited = child.exitCode.pipe(
-        Effect.flatMap((code) => Effect.map(code === 0 ? Effect.succeedNone : Effect.map(Fiber.join(output), ([, last]) => last), (stderr) => Ending.Exited({ code, stderr }))),
+        Effect.flatMap((code) => Effect.map(code === 0 ? Effect.succeedNone : output.pipe(Fiber.join, Effect.map(Tuple.get(1))), (stderr) => Ending.Exited({ code, stderr }))),
         Effect.catch(({ message }) => Effect.succeed(Ending.Failed({ reason: message }))),
     );
-    const ending = yield* Effect.raceAll([exited, Effect.as(Effect.sleep(run.limit), Ending.Limit()), watchQuiet(child.pid)]);
+    const ending = yield* Effect.raceAll([exited, run.limit.pipe(Effect.sleep, Effect.as(Ending.Limit())), watchQuiet(child.pid)]);
     const end = yield* DateTime.now;
     const { state, rows } = yield* Ending.$match(ending, {
-        Exited: ({ code, stderr }) => Effect.map(readAnswers(parsed.files, start, parsed.cwd), (written) => ({ state: `exit ${code}`, rows: [...written, ...Option.toArray(Option.map(stderr, (line) => ({ head: ['stderr'], value: line })))] })),
+        Exited: ({ code, stderr }) => Effect.map(readAnswers(parsed.files, start, parsed.cwd), (written) => ({ state: `exit ${code}`, rows: [...written, ...Option.toArray(stderr).map((line) => ({ head: ['stderr'], value: line }))] })),
         Failed: ({ reason }) => Effect.succeed({ state: 'failed', rows: [{ head: ['reason'], value: reason }] }),
         Limit: () => Effect.succeed({ state: 'ended at limit', rows: [] }),
         Quiet: ({ sample: { cpu, write } }) =>
             Effect.succeed({
                 state: 'ended quiet',
-                rows: [{ head: ['cpu'], value: Report.format.duration(cpu), facts: [`unchanged over ${Report.format.duration(QUIET.after)}`] }, ...Option.toArray(Option.map(write, ({ path: file, modified }) => ({ head: ['last write'], value: DateTime.formatIso(modified), facts: [file] })))],
+                rows: [{ head: ['cpu'], value: Report.format.duration(cpu), facts: [`unchanged over ${Report.format.duration(QUIET.after)}`] }, ...Option.toArray(write).map(({ path: file, modified }) => ({ head: ['last write'], value: DateTime.formatIso(modified), facts: [file] }))],
             }),
     });
-    return report({ head: ['run'], value: command.label, facts: [state, Report.format.duration(DateTime.distance(start, end))], rows: [...Option.toArray(Option.map(command.model, (model) => ({ head: ['model'], value: model }))), ...rows] });
+    return report({ head: ['run'], value: command.label, facts: [state, Report.format.duration(DateTime.distance(start, end))], rows: [...Option.toArray(command.model).map((model) => ({ head: ['model'], value: model })), ...rows] });
 }, Effect.scoped);
 const answer = Effect.fnUntraced(function* (e: Frozen<TurnStepInput>, agent: string) {
     const [engine, { tool }] = yield* Effect.all([Engine, Runner]);
@@ -225,15 +225,9 @@ const answer = Effect.fnUntraced(function* (e: Frozen<TurnStepInput>, agent: str
               Effect.map((input) => ({ answer: '', toolUses: [{ name: tool, input }] })),
           )
         : Effect.succeed({
-              answer: Option.getOrElse(
-                  Option.flatMapNullishOr(
-                      Array.findLast(
-                          messages.flatMap(({ toolUses }) => toolUses),
-                          (use) => use.tool === tool,
-                      ),
-                      Struct.get('text'),
-                  ),
-                  () => report({ head: ['run'], value: 'no verdict' }),
+              answer: Array.findLast(messages.flatMap(Struct.get('toolUses')), (use) => use.tool === tool).pipe(
+                  Option.flatMapNullishOr(Struct.get('text')),
+                  Option.getOrElse(() => report({ head: ['run'], value: 'no verdict' })),
               ),
               toolUses: [],
           });
@@ -255,19 +249,16 @@ function register(on: On) {
         layer,
         hooks: {
             'turn.step': (e, next) =>
-                Channel.unwrap(
-                    Effect.flatMap(
-                        Runner.use(({ runner }) => runner(Option.fromUndefinedOr(e.agentId))),
-                        Option.match({ onNone: () => Effect.succeed(next(e)), onSome: (agent) => Effect.map(answer(e, agent), next.reply) }),
-                    ),
-                ),
+                Effect.gen(function* () {
+                    return yield* Option.match(yield* Runner.use(({ runner }) => runner(Option.fromUndefinedOr(e.agentId))), { onNone: () => Effect.succeed(next(e)), onSome: (agent) => Effect.map(answer(e, agent), next.reply) });
+                }).pipe(Channel.unwrap),
             'agent.report': (e, next) =>
                 Effect.flatMap(Runner, ({ agent: runner }) =>
                     e.subagentType === runner
                         ? Effect.flatMap(closeRecord(e.agentId), (verdict) =>
-                              Option.match(
-                                  Option.filter(verdict, () => e.status === 'stopped' && e.text === ''),
-                                  { onNone: () => next(e), onSome: (text) => Effect.succeed<AgentReportResult>({ text }) },
+                              verdict.pipe(
+                                  Option.filter(() => e.status === 'stopped' && e.text === ''),
+                                  Option.match({ onNone: () => next(e), onSome: (text) => Effect.succeed<AgentReportResult>({ text }) }),
                               ),
                           )
                         : next(e),
@@ -279,11 +270,9 @@ function register(on: On) {
                 input: Run,
                 description: `Runs one outside agent command (codex exec, agy -p, any CLI agent) as a background agent and returns its agent id at once. The agent reports exit, time, model, each file the run wrote with its fields, and a failed run's last stderr line. A run ends at its limit, after ${Report.format.duration(QUIET.after)} with no CPU use and no write to its open files, or at TaskStop with the agent id`,
                 isDeferred: true,
-                run: (input, e) =>
-                    Effect.flatMap(
-                        Runner.use(({ runner }) => runner(Option.fromUndefinedOr(e.agentId))),
-                        Option.match({ onNone: () => launch(input, e), onSome: (id) => Effect.map(execute(input, id), (result): ToolCallResult => ({ result })) }),
-                    ),
+                run: Effect.fnUntraced(function* (input, e) {
+                    return yield* Option.match(yield* Runner.use(({ runner }) => runner(Option.fromUndefinedOr(e.agentId))), { onNone: () => launch(input, e), onSome: (id) => Effect.map(execute(input, id), (result): ToolCallResult => ({ result })) });
+                }),
             },
         },
         agents: {

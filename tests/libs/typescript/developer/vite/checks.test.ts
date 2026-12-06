@@ -52,6 +52,7 @@ describe('rolldown warnings the checks refuse', () => {
         { code: 'SHIMMED_EXPORT', options: { shimMissingExports: true, output: { format: 'es' } }, modules: { entry: "import { missing } from 'a';\nconsole.log(missing);\n", a: 'export const b = 1;\n' } },
     ])('reports $code as a warning a build survives, and fails the build on it under the checks', async ({ code, options, modules }) => {
         const plain = built(modules, options, []);
+
         await expect(plain.result).resolves.toBeDefined();
         expect(plain.logged).toContain(code);
         await expect(built(modules, options, [checks()]).result).rejects.toMatchObject({ errors: [{ code }] });
@@ -59,6 +60,7 @@ describe('rolldown warnings the checks refuse', () => {
 
     it('keeps EVAL a warning and emits the chunk', async () => {
         const { result, logged } = built({ entry: "console.log(eval('1'));\n" }, { output: { format: 'es' } }, [checks()]);
+
         await expect(result).resolves.toMatchObject({ output: [{ type: 'chunk' }] });
         expect(logged).toContain('EVAL');
     });

@@ -57,7 +57,7 @@ const extractCallHeaders = (args: readonly unknown[], stripHeader: string | unde
         return { headers: rawHeaders, callArgs: nextHeaders === rawHeaders ? args : [first, { ...options, headers: nextHeaders }, ...rest] };
     }
     const input = Predicate.isIterable(rawHeaders) ? [...rawHeaders] : rawHeaders;
-    const headers = Option.getOrUndefined(Option.map(decodeHeaderInput(input), Headers.fromInput));
+    const headers = decodeHeaderInput(input).pipe(Option.map(Headers.fromInput), Option.getOrUndefined);
     if (headers === undefined) {
         return { headers: undefined, callArgs: args };
     }

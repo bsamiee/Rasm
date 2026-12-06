@@ -41,7 +41,7 @@ const stacks = Command.make(
         const deploy = action === 'deploy' ? Option.some({ production, rows: yield* Effect.flatMap(read('deploy'), Schema.decodeEffect(Deployed)) }) : Option.none();
         const root = relative(workspaceRoot, process.cwd()) || '.';
         const programs = Option.match(deploy, {
-            onNone: () => Effect.map(Effect.flatMap(read('dev'), Schema.decodeEffect(Installed)), (rows) => [[{ stackName: local.host, program: installed(rows) }]]),
+            onNone: () => Effect.flatMap(read('dev'), Schema.decodeEffect(Installed)).pipe(Effect.map((rows) => [[{ stackName: local.host, program: installed(rows) }]])),
             onSome: ({ rows }) => Effect.map(identified, (identity) => [[{ stackName: identity.project, program: repositoryStack(identity, rows) }], Record.collect(hosts, (host) => ({ stackName: host, program: provisioned(host, identity, rows) }))]),
         });
         const hosted = Effect.try({ try: () => Record.findFirst(readCachedProjectGraph().nodes, ({ data }) => data.root === root), catch: (cause) => new Cause.UnknownError(cause, `${root} has no cached Nx project graph, which an nx run writes`) }).pipe(

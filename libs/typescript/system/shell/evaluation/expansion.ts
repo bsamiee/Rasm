@@ -347,7 +347,7 @@ const render = (parameter: Parameter, frame: Frame, scope: Scope, exp?: ParamExp
         Unset: () => [...(strict ? [Chunk.Refusal({ origin: parameter.origin, certain: true })] : []), ...(quoted || site.single ? [emit('', frame, exp)] : [])],
         Scalar: (text) => [emit(text, frame, exp)],
         List: (items, spread) => {
-            const glue = spread && site.single && dialect.variant === LangVariant.LangBash ? Option.some(' ') : Option.map(separators(scope), (ifs) => [...ifs][0] ?? '');
+            const glue = spread && site.single && dialect.variant === LangVariant.LangBash ? Option.some(' ') : separators(scope).pipe(Option.map((ifs) => [...ifs][0] ?? ''));
             const joined = (write: (text: string) => Chunk) => Option.match(glue, { onNone: () => Chunk.Unknown({ origin: Origin.Variable({ name: 'IFS', origins: HashSet.empty() }), certain: true, many: false }), onSome: (between) => write(items.join(between)) });
             return Match.value({ single: site.single, quoted, spread, empty: Array.isReadonlyArrayEmpty(items) }).pipe(
                 Match.when({ single: true }, () => [joined((text) => emit(text, frame, exp))]),
@@ -467,7 +467,7 @@ const expandTilde = (lit: Lit, next: Option.Option<WordPart>, scope: Scope, { zs
         Match.when({ tilde: false }, () => Option.none()),
         Match.when({ open: true, zsh: false }, () => Option.none()),
         Match.when({ open: true, slashed: false }, () => Option.some(user).pipe(home, Option.some)),
-        Match.when({ user: '' }, () => Option.some(Option.match(scope.text('HOME'), { onNone: () => home(Option.none()), onSome: (value) => [quote(value)] }))),
+        Match.when({ user: '' }, () => scope.text('HOME').pipe(Option.match({ onNone: () => home(Option.none()), onSome: (value) => [quote(value)] }), Option.some)),
         Match.when({ user: '+' }, () => Option.some(stacked('PWD'))),
         Match.when({ user: '-' }, () => Option.some(stacked('OLDPWD'))),
         Match.when({ user: (name: string) => /^[+-](?!\d+$)/u.test(name) }, () => Option.some([quote(prefix)])),
@@ -478,7 +478,7 @@ const expandTilde = (lit: Lit, next: Option.Option<WordPart>, scope: Scope, { zs
 const expandPart = (part: WordPart, trailing: readonly string[], scope: Scope, frame: Frame): Step => {
     const { site, quoted } = frame;
     const secret = frame.secret(part);
-    const substituted = (node: WordPart) => Origin.Substitution({ programs: Option.getOrElse(HashMap.get(scope.substitutions, node), Array.empty<string>) });
+    const substituted = (node: WordPart) => Origin.Substitution({ programs: scope.substitutions.pipe(HashMap.get(node), Option.getOrElse(Array.empty<string>)) });
     return Match.value(part).pipe(
         Match.discriminatorsExhaustive('type')({
             Lit: ({ value }): Step => [
@@ -645,18 +645,18 @@ const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Di
 };
 const gather = (chunks: readonly Chunk[]): Draft => ({ segments: chunks.filter((chunk): chunk is Segment => chunk._tag === 'Unknown' || (chunk._tag === 'Text' && chunk.text !== '')), certain: true });
 const equate = (draft: Draft, { site, dialect }: Frame): readonly [Draft, readonly Chunk[]] =>
-    Option.match(
-        Option.filter(dialect.options.equals && !site.single ? Option.some(Array.dropWhile(draft.segments, Predicate.not(Chunk.$is('Text')))) : Option.none(), (written) =>
-            Option.exists(Array.head(written), (segment) => segment._tag === 'Text' && segment.glob && !segment.quoted && segment.text.startsWith('=') && (segment.text.length > 1 || written.length > 1)),
-        ),
-        {
+    Option.liftPredicate(
+        Array.dropWhile(draft.segments, Predicate.not(Chunk.$is('Text'))),
+        (written) => dialect.options.equals && !site.single && Option.exists(Array.head(written), (segment) => segment._tag === 'Text' && segment.glob && !segment.quoted && segment.text.startsWith('=') && (segment.text.length > 1 || written.length > 1)),
+    ).pipe(
+        Option.match({
             onNone: () => [draft, []],
             onSome: (written) => {
                 const named = Option.filter(spell(written), () => !written.some((segment) => segment._tag === 'Text' && segment.secret));
                 const origin = Origin.Command({ name: Option.map(named, (whole) => whole.slice(1)) });
                 return [{ segments: [Chunk.Unknown({ origin, certain: true, many: false })], certain: draft.certain }, [Chunk.Refusal({ origin, certain: false })]];
             },
-        },
+        }),
     );
 const settle = ({ segments }: Draft, { site }: Frame): Field => {
     const active = segments.flatMap((segment) => (segment._tag === 'Text' && segment.glob ? [segment.text] : [])).join('');

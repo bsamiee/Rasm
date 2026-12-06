@@ -167,6 +167,7 @@ const surviving = Effect.fnUntraced(function* (ages: readonly number[]) {
 
 const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> | Server>) => {
     reconciling(it, store);
+
     it.effect(
         'stores each schema kind in the ClickHouse type that holds every value of it, collections included',
         Effect.fnUntraced(function* () {
@@ -206,6 +207,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
             );
         }),
     );
+
     it.effect.prop(
         'stores integers under any bounds in the narrowest ClickHouse integer type whose range holds both, refusing the next value past a bound that type can hold',
         { bounds: Bounds },
@@ -216,7 +218,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
             const past = [minimum - 1n, maximum + 1n].filter((value) => value >= range.minimum && value <= range.maximum);
             yield* Catalog.reconcile(declared([bounded]));
             yield* Effect.all([written('low', minimum), written('high', maximum)]);
-            const refused = yield* Effect.forEach(past, (value) => Effect.map(Effect.flip(written('past', value)), store.fault));
+            const refused = yield* Effect.forEach(past, (value) => written('past', value).pipe(Effect.flip, Effect.map(store.fault)));
             assert.deepStrictEqual(
                 { stored: yield* sql`SELECT toTypeName(value) AS type, toString(min(value)) AS low, toString(max(value)) AS high, count() AS rows FROM bounded GROUP BY type`, refused },
                 { stored: [{ type: range.type, low: minimum.toString(), high: maximum.toString(), rows: 2 }], refused: past.map(() => store.check) },
@@ -224,6 +226,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
         }),
         sampled(store, 24),
     );
+
     it.effect(
         'builds a table as MergeTree keyed and sorted by its key, and versions, expiry, partitions, and codecs as declared',
         Effect.fnUntraced(function* () {
@@ -245,6 +248,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
             });
         }),
     );
+
     it.effect(
         'changes an expiry and removes a codec in place, keeping rows',
         Effect.fnUntraced(function* () {
@@ -261,6 +265,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
             );
         }),
     );
+
     it.effect(
         'adds an ordered projection and range and membership skip indexes to a stored table, and drops retired ones',
         Effect.fnUntraced(function* () {
@@ -288,6 +293,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
             );
         }),
     );
+
     it.effect.each(refusals)(
         'refuses $label',
         Effect.fnUntraced(function* ({ table, finding }) {
@@ -295,6 +301,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
             assert.deepStrictEqual({ refused: refused._tag === 'ReconciliationError' ? refused.findings : refused, tables: yield* store.tables }, { refused: [finding], tables: [] });
         }),
     );
+
     it.effect(
         'keeps a table and its rows when a rebuild fails, and holds the declared table alone after the next reconcile',
         Effect.fnUntraced(function* () {
@@ -308,6 +315,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
             assert.deepStrictEqual({ failed: store.fault(failed), left, settled: yield* Effect.all({ tables: store.tables, stored: stored('people') }) }, { failed: '6', left: [row], settled: { tables: ['people'], stored: [row] } });
         }),
     );
+
     it.effect(
         'inserts, selects with ranges and exclusions, counts, checks existence, streams typed rows, and refuses non-positive MergeTree expiries',
         Effect.fnUntraced(function* () {

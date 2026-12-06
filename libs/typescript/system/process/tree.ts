@@ -1,4 +1,4 @@
-import { Array, Data, DateTime, Duration, Effect, FileSystem, Function, Graph, Option, Order, Result, String, Struct } from 'effect';
+import { Array, Data, DateTime, Duration, Effect, FileSystem, Function, Graph, Option, Order, pipe, Result, String, Struct } from 'effect';
 import { run } from '#/run';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -35,7 +35,7 @@ class ProcessTree extends Data.Class<{
     static readonly openWrites = Effect.fn('ProcessTree.openWrites')(function* (paths: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
         const existing = yield* Effect.filter(Array.dedupe(paths), fs.exists, { concurrency: 'unbounded' });
-        return yield* readOpenWrites(Option.map(Option.liftPredicate(existing, Array.isReadonlyArrayNonEmpty), (files) => ['--', ...files]));
+        return yield* pipe(existing, Option.liftPredicate(Array.isReadonlyArrayNonEmpty), Option.map(Array.prepend('--')), readOpenWrites);
     });
 
     get cpu() {
@@ -43,27 +43,21 @@ class ProcessTree extends Data.Class<{
     }
 
     openWrites() {
-        return readOpenWrites(Option.map(Option.liftPredicate(this.processes, Array.isReadonlyArrayNonEmpty), (processes) => ['-b', '-p', processes.map(Struct.get('pid')).join(',')])).pipe(Effect.withSpan('ProcessTree.openWrites'));
+        return Option.map(Option.liftPredicate(this.processes, Array.isReadonlyArrayNonEmpty), (processes) => Array.make('-b', '-p', processes.map(Struct.get('pid')).join(','))).pipe(readOpenWrites, Effect.withSpan('ProcessTree.openWrites'));
     }
 
     get(pid: number) {
-        return Graph.getNode(indexOf(this), pid);
+        return this.pipe(indexOf, Graph.getNode(pid));
     }
 
     subtree(pid: number) {
         const graph = indexOf(this);
-        return Option.map(Graph.getNode(graph, pid), () => new ProcessTree({ processes: graph.pipe(Graph.dfs({ start: [pid] }), Graph.values, Array.fromIterable) }));
+        return Graph.getNode(graph, pid).pipe(Option.map(() => new ProcessTree({ processes: graph.pipe(Graph.dfs({ start: [pid] }), Graph.values, Array.fromIterable) })));
     }
 
     ancestor(pid: number, predicate: (process: ProcessTree['processes'][number]) => boolean) {
         const graph = indexOf(this);
-        return Option.flatMap(Graph.getNode(graph, pid), () =>
-            graph.pipe(
-                Graph.dfs({ start: [pid], direction: 'incoming' }),
-                Graph.values,
-                Array.findFirst((process) => process.pid !== pid && predicate(process)),
-            ),
-        );
+        return Graph.getNode(graph, pid).pipe(Option.flatMap(() => Array.findFirst(graph.pipe(Graph.dfs({ start: [pid], direction: 'incoming' }), Graph.values), (process) => process.pid !== pid && predicate(process))));
     }
 }
 

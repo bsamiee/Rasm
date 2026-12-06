@@ -35,8 +35,8 @@ const linked = Peer.listen(Asked, { path: PATH, origin: ORIGIN, peer: Identity, 
 const listening = Effect.fnUntraced(function* (port: number, serialization: Layer.Layer<RpcSerialization.RpcSerialization> = RpcSerialization.layerJson) {
     const ready = yield* Deferred.make<Effect.Success<typeof linked>>();
     const listener = Peer.listen(Asked, { path: PATH, origin: ORIGIN, peer: Identity, key: Struct.get('name') }).pipe(Effect.provide(serialization));
-    const routes = Layer.effectDiscard(Effect.flatMap(listener, (links) => Deferred.succeed(ready, links)));
-    const services = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }), served(createServer, { port })));
+    const routes = Effect.flatMap(listener, (links) => Deferred.succeed(ready, links)).pipe(Layer.effectDiscard);
+    const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port })), Layer.build);
     const bound = yield* Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address);
     return { links: yield* Deferred.await(ready), port: bound.port };
 });
@@ -60,9 +60,9 @@ const dialing = Effect.fnUntraced(function* (
         return socket;
     });
     const peer = Ref.update(dials, Number.increment).pipe(Effect.andThen(Deferred.succeed(read, undefined)), Effect.andThen(identity));
-    const handlers = Asked.toLayer({ instance: () => Effect.succeed(instance), notices: () => Rpc.fork(Deferred.succeed(opened, undefined).pipe(Effect.as(Stream.fromQueue(notices)), Stream.unwrap)), crash: () => Effect.die('handler died') });
+    const handlers = Asked.toLayer({ instance: () => Effect.succeed(instance), notices: () => Deferred.succeed(opened, undefined).pipe(Effect.as(Stream.fromQueue(notices)), Stream.unwrap, Rpc.fork), crash: () => Effect.die('handler died') });
     yield* Layer.build(Peer.dial(Asked, { url: new URL(PATH, `ws://${host}:${port}`), redial: REDIAL, peer, concurrency: 1 }).pipe(Layer.provide([handlers, sockets, serialization])));
-    const closed = Effect.promise(() => Promise.all(MutableRef.get(closes))).pipe(Effect.flatMap(Effect.forEach((event) => Schema.decodeUnknownEffect(Closed)(event))), Effect.map(Array.map(([{ code }]) => code)));
+    const closed = Effect.suspend(() => Effect.forEach(closes.current, (close) => Effect.promise(Function.constant(close)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Closed))), { concurrency: 'unbounded' })).pipe(Effect.map(Array.map(([{ code }]) => code)));
     return { dials: Ref.get(dials), read: Deferred.await(read), opened: Deferred.await(opened), notices, closed };
 });
 const upgraded = (port: number, origin: Readonly<Record<string, string>>) =>
@@ -142,7 +142,7 @@ describe(Peer.listen, () => {
             yield* Effect.timeoutOrElse(peer.opened, { duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, 'the notice stream never opened on the dialing peer')) });
             const died = yield* Effect.exit(client.crash());
             yield* Queue.offer(peer.notices, 'after');
-            const notices = yield* Effect.timeoutOrElse(Fiber.join(heard), { duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, 'the notice offered after the dead call never arrived')) });
+            const notices = yield* heard.pipe(Fiber.join, Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, 'the notice offered after the dead call never arrived')) }));
             assert.deepStrictEqual([Exit.isFailure(died) && Cause.hasDies(died.cause), notices], [true, ['after']]);
         }),
     );
@@ -178,8 +178,8 @@ describe(Peer.listen, () => {
         Effect.fnUntraced(function* () {
             const anon = Peer.listen(Asked, { path: PATH }).pipe(Effect.provide(RpcSerialization.layerJson));
             const ready = yield* Deferred.make<Effect.Success<typeof anon>>();
-            const routes = Layer.effectDiscard(Effect.flatMap(anon, (links) => Deferred.succeed(ready, links)));
-            const services = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }), served(createServer, { port: 0 })));
+            const routes = Effect.flatMap(anon, (links) => Deferred.succeed(ready, links)).pipe(Layer.effectDiscard);
+            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port: 0 })), Layer.build);
             const [{ port }, links] = yield* Effect.all([Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address), Deferred.await(ready)]);
             const handlers = Asked.toLayer({ instance: () => Effect.succeed('anon'), notices: () => Stream.empty, crash: () => Effect.void });
             yield* Layer.build(Peer.dial(Asked, { url: new URL(PATH, `ws://127.0.0.1:${port}`), redial: REDIAL }).pipe(Layer.provide([handlers, Socket.layerWebSocketConstructorGlobal, RpcSerialization.layerJson])));
@@ -205,8 +205,8 @@ describe(Peer.listen, () => {
                         Effect.asVoid,
                     ),
             }).pipe(Effect.provide(RpcSerialization.layerJson));
-            const routes = Layer.effectDiscard(Effect.flatMap(listener, (links) => Deferred.succeed(ready, links)));
-            const services = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }), served(createServer, { port: 0 })));
+            const routes = Effect.flatMap(listener, (links) => Deferred.succeed(ready, links)).pipe(Layer.effectDiscard);
+            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port: 0 })), Layer.build);
             const [{ port }, links] = yield* Effect.all([Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address), Deferred.await(ready)]);
 
             const denied = yield* upgraded(port, { origin: ORIGIN, 'x-token': 'wrong' });
@@ -247,7 +247,7 @@ describe(Peer.dial, () => {
         Effect.fnUntraced(function* () {
             const peer = yield* dialing(1, 'broken', { identity: Effect.fail(new Cause.UnknownError(undefined, 'host module absent')) });
             yield* peer.read;
-            yield* TestClock.adjust(Duration.times(REDIAL, 1000));
+            yield* REDIAL.pipe(Duration.times(1000), TestClock.adjust);
             assert.strictEqual(yield* peer.dials, 1);
         }),
     );

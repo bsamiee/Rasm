@@ -150,19 +150,8 @@ const isOpaque = (state: Instance['state'], source: Capture['source'], index: Op
     const listed = windows(state);
     const described = watched || Option.isSome(index);
     if (source._tag === 'element') {
-        const owner = Option.map(
-            Option.flatMap(index, (held) => InterfaceIndex.get(held, source.ref)),
-            ({ containers }) => Array.lastNonEmpty(containers),
-        );
-        const undescribed =
-            described &&
-            Option.match(
-                Option.flatMapNullishOr(owner, ({ window }) => window),
-                {
-                    onNone: () => listed.some(({ presented, container }) => presented && container === undefined),
-                    onSome: (at) => listed.some(({ number, container }) => number === at && container === undefined),
-                },
-            );
+        const owner = Option.flatMap(index, (held) => InterfaceIndex.get(held, source.ref)).pipe(Option.map(({ containers }) => Array.lastNonEmpty(containers)));
+        const undescribed = described && Option.flatMapNullishOr(owner, Struct.get('window')).pipe(Option.match({ onNone: () => listed.some(({ presented, container }) => presented && container === undefined), onSome: (at) => listed.some(({ number, container }) => number === at && container === undefined) }));
         return undescribed || Option.exists(owner, isSparseContainer);
     }
     const targeted = source._tag === 'windows' ? listed.filter(({ number }) => source.numbers.includes(number)) : listed.filter(({ presented, frame }) => presented && intersects(frame, source.frame));
@@ -180,7 +169,7 @@ const capture = Effect.fnUntraced(function* (snapshot: Instance, source: Capture
     const numbers: readonly number[] = asked._tag === 'still' && source._tag === 'windows' ? source.numbers : [];
     const named = captions(state);
     const [taken, unread] = Array.partition(read, (each, at) => Result.mapError(each, (failure) => ({ failure, number: Option.fromUndefinedOr(numbers[at]) })));
-    const subjects = source._tag === 'windows' ? unread.flatMap(({ number }) => Option.toArray(Option.map(number, (held) => (named[`${held}`] ?? [`${held}`]).join(' ')))) : crop;
+    const subjects = source._tag === 'windows' ? unread.flatMap(({ number }) => Option.toArray(number).map((held) => (named[`${held}`] ?? [`${held}`]).join(' '))) : crop;
     const reasons = Array.dedupe(unread.map(({ failure }) => failure.message));
     const lines: Parameters<typeof emitFrames>[0] = [
         ...formatFrames({ instance, state, before: snapshot.state, viewed }, source, taken, crop),
@@ -229,7 +218,7 @@ const document = Effect.fnUntraced(function* (id: string, mode: Parameters<typeo
 const View = {
     run: Effect.fnUntraced(function* ({ of = 'front', id, in: within, annotations = false, text, seconds, frames: limit, into }: Tool.Parameters<typeof Tools.viewWithObject>) {
         const target = yield* Effect.cached(Target.current);
-        const read = yield* Effect.cached(Effect.flatMap(target, (aim) => InterfaceIndex.read(aim)));
+        const read = yield* target.pipe(Effect.flatMap(InterfaceIndex.read), Effect.cached);
         const annotated = yield* Effect.when(read, Effect.succeed(annotations && of !== 'document' && of !== 'object'));
         const labels = Option.toArray(annotated)
             .flatMap(InterfaceIndex.list)
@@ -270,7 +259,7 @@ const View = {
             Match.orElse(
                 Effect.fnUntraced(function* ([x, y, wide, high]: readonly [number, number, number, number]) {
                     const aim = yield* target;
-                    const [viewed, window] = yield* Effect.all([Server.Handle.use((handle) => handle.get(FrameStore)), Effect.transposeOption(Option.map(Option.fromUndefinedOr(within), (at) => InterfaceIndex.reach(aim, at)))]);
+                    const [viewed, window] = yield* Effect.all([Server.Handle.use((handle) => handle.get(FrameStore)), Option.map(Option.fromUndefinedOr(within), (at) => InterfaceIndex.reach(aim, at)).pipe(Effect.transposeOption)]);
                     const place = point(viewed, { ...aim.live, window });
                     const [origin, corner] = yield* Effect.fromResult(Result.all([place([x, y]), place([x + wide, y + high], 'corner')]));
                     return yield* capture(aim.live, { _tag: 'region', frame: [origin.at, [corner.at[0] - origin.at[0], corner.at[1] - origin.at[1]]] }, mode, [`crop [${[x, y, wide, high].join(',')}]`]);

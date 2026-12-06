@@ -76,7 +76,7 @@ const statFile = (target: string, key: string, operation: typeof StorageError.Op
             return Option.some({
                 key,
                 size: ByteSize.bytes(stats.size),
-                ...Option.getOrUndefined(Option.map(Mime.getType(key), (contentType) => ({ contentType }))),
+                ...Option.match(Mime.getType(key), { onNone: () => ({}), onSome: (contentType) => ({ contentType }) }),
                 etag: `W/"${stats.size.toString(16)}-${stats.mtimeNs.toString(16)}"`,
                 ...(lastModified === undefined ? {} : { lastModified }),
             });

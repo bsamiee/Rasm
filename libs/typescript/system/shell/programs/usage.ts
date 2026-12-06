@@ -70,12 +70,12 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
     flag(spelling: string): Option.Option<Flag> {
         const { spellings } = index(this);
         const abbreviates = Option.contains(this.abbreviates, true) && spelling.startsWith('--');
-        return Option.orElse(Trie.get(spellings, spelling), () => (abbreviates ? pipe(Trie.valuesWithPrefix(spellings, spelling), Array.dedupe, Option.liftPredicate(Predicate.isTupleOf(1)), Option.map(Array.headNonEmpty)) : Option.none()));
+        return Trie.get(spellings, spelling).pipe(Option.orElse(() => (abbreviates ? pipe(Trie.valuesWithPrefix(spellings, spelling), Array.dedupe, Option.liftPredicate(Predicate.isTupleOf(1)), Option.map(Array.headNonEmpty)) : Option.none())));
     }
 
     command(word: string): Option.Option<Usage> {
         const { commands, descend } = index(this);
-        return Option.map(HashMap.get(commands, word), descend);
+        return commands.pipe(HashMap.get(word), Option.map(descend));
     }
 
     value(flag: Pick<Flag, 'spellings'>): Option.Option<typeof Slot.Type> {

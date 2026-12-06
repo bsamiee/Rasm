@@ -170,7 +170,7 @@ const resolveCandidates = (bundle: string, agent: typeof Agent.Type): readonly s
     if (Option.isSome(bundled)) {
         return [join(bundle, bundled.value)];
     }
-    const program = Option.firstSomeOf([nonEmpty(agent.program), nonEmpty(Option.flatMap(agent.programArguments, Array.head))]);
+    const program = Option.firstSomeOf([nonEmpty(agent.program), agent.programArguments.pipe(Option.flatMap(Array.head), nonEmpty)]);
     return Option.match(program, { onNone: () => [], onSome: resolveArgumentPath });
 };
 const closeFd = Option.liftThrowable(closeSync);

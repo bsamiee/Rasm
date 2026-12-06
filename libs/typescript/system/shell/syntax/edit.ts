@@ -159,13 +159,13 @@ class Editor {
     before(word: Word, content: Replacement): Edit {
         const { tree } = this.script;
         const at = tree.start(word);
-        return refuse(at)(Result.flatMap(this.#argument(word, content), (fragment) => this.#kept(tree.path(word).slice(0, -1), Array.of(insert(at, wrapFragment(fragment, '', ' '))))));
+        return Result.flatMap(this.#argument(word, content), (fragment) => this.#kept(tree.path(word).slice(0, -1), Array.of(insert(at, wrapFragment(fragment, '', ' '))))).pipe(refuse(at));
     }
 
     after(word: Word, content: Replacement): Edit {
         const { tree } = this.script;
         const at = tree.end(word);
-        return refuse(at)(Result.flatMap(this.#argument(word, content), (fragment) => this.#kept(tree.path(word).slice(0, -1), Array.of(insert(at, wrapFragment(fragment, ' ', ''))))));
+        return Result.flatMap(this.#argument(word, content), (fragment) => this.#kept(tree.path(word).slice(0, -1), Array.of(insert(at, wrapFragment(fragment, ' ', ''))))).pipe(refuse(at));
     }
 
     assign(stmt: Stmt, name: string, value: CommandLine.Word): Edit {
@@ -308,14 +308,8 @@ class Editor {
         const closing = nextNewline === -1 ? source.length : nextNewline;
         const all = Option.getOrElse(listed, Array.empty<Stmt>);
         const adjoins = (low: number, high: number) => !source.slice(low, high).includes('\n');
-        const next = Option.filter(
-            Option.map(Array.get(all, all.indexOf(stmt) + 1), (held) => tree.start(held)),
-            (found) => adjoins(to, found),
-        );
-        const previous = Option.filter(
-            Option.map(Array.get(all, all.indexOf(stmt) - 1), (held) => tree.visible(held)),
-            (found) => adjoins(found, from),
-        );
+        const next = Option.map(Array.get(all, all.indexOf(stmt) + 1), (held) => tree.start(held)).pipe(Option.filter((found) => adjoins(to, found)));
+        const previous = Option.map(Array.get(all, all.indexOf(stmt) - 1), (held) => tree.visible(held)).pipe(Option.filter((found) => adjoins(found, from)));
         return refuse(start)(
             Match.value({
                 listed: Option.isSome(listed),
@@ -383,10 +377,7 @@ class Editor {
 
     #requote(word: Word, units: readonly Unit[], change: Change): Result.Result<readonly Change[], Refused> {
         const { tree, source, dialect } = this.script;
-        const anchor = Option.orElse(
-            Option.map(Array.get(units, change.start), ({ start, container }) => ({ point: start, container })),
-            () => Option.map(Array.last(units), ({ end, container }) => ({ point: end, container })),
-        );
+        const anchor = Option.map(Array.get(units, change.start), ({ start, container }) => ({ point: start, container })).pipe(Option.orElse(() => Option.map(Array.last(units), ({ end, container }) => ({ point: end, container }))));
         return Result.gen(this, function* () {
             const { point, container } = yield* Result.fromOption(anchor, () => ({ kind: 'Position' as const }));
             const offset = point - tree.start(container);
@@ -554,10 +545,7 @@ const quote = (quoting: Option.Option<Quoting>, content: Content, dialect: Diale
         const { words, listed } = content;
         const commands = Option.exists(quoting, (held) => held._tag === 'Unquoted' && held.command);
         const spelled = yield* Result.mapError(Result.all(words.map((word, at) => (commands && at === 0 ? CommandLine.join([word]) : CommandLine.quote(word)))), (cause): Refused => ({ kind: 'Value', cause }));
-        const fitted = yield* Result.fromOption(
-            Option.filter(quoting, (held) => !listed || (held._tag === 'Unquoted' && held.whole)),
-            () => ({ kind: 'Position' as const }),
-        );
+        const fitted = yield* Option.filter(quoting, (held) => !listed || (held._tag === 'Unquoted' && held.whole)).pipe(Result.fromOption(() => ({ kind: 'Position' as const })));
         const raw = words.map(reveal);
         const texts = Quoting.$match(fitted, {
             Unquoted: ({ whole, command }) => Array.zip(spelled, raw).map(([text, plain], at) => (text === plain && (!whole || Option.isSome(dialect.alias(text, command && at === 0))) ? `'${text}'` : text)),
@@ -577,11 +565,8 @@ const quote = (quoting: Option.Option<Quoting>, content: Content, dialect: Diale
 // --- [TEMPLATE]
 
 const evaluates = Effect.fnUntraced(function* (programs: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>, words: readonly Arguments['code'][number][], target: Word): Effect.fn.Return<boolean, ShellError> {
-    const program = Option.map(
-        Option.flatMap(Array.head(words), (held) => held.text),
-        (name) => name.slice(name.lastIndexOf('/') + 1),
-    );
-    const { code, commands, flags } = Arguments.parse(Option.flatten(yield* Effect.transposeOption(Option.map(program, programs))), words, Field.known('/'));
+    const program = Option.flatMap(Array.head(words), (held) => held.text).pipe(Option.map((name) => name.slice(name.lastIndexOf('/') + 1)));
+    const { code, commands, flags } = Arguments.parse(Option.flatten(yield* program.pipe(Option.map(programs), Effect.transposeOption)), words, Field.known('/'));
     const holds = ({ node }: Arguments['code'][number]) => Option.exists(node, (word) => word === target);
     const attached = flags.some(({ spelled, values }) => holds(spelled) && values.some((value) => code.includes(value)));
     return code.some(holds) || attached || Option.isSome(yield* Effect.findFirst(commands.filter(Array.some(holds)), (list) => evaluates(programs, list, target)));
@@ -593,7 +578,7 @@ const argvOf = (command: Node, literal: (word: Word) => Option.Option<string>, h
         Match.when({ type: 'DeclClause' }, ({ variant, args }) => [
             spell(Option.fromNullishOr(variant?.value), Option.none()),
             ...args.map(({ name, value }, at) => {
-                const assigned = Option.map(Option.flatMap(Option.fromNullOr(value), literal), (text) => (name === null ? text : `${name.value}=${text}`));
+                const assigned = Option.flatMap(Option.fromNullOr(value), literal).pipe(Option.map((text) => (name === null ? text : `${name.value}=${text}`)));
                 return spell(assigned, at === held ? target : Option.fromNullOr(value));
             }),
         ]),
@@ -634,18 +619,10 @@ const scriptWords = (script: Script): Option.Option<Fragment> => {
     const { tree } = script;
     const plain = Option.filter(Array.head(tree.syntax.stmts), (stmt) => tree.syntax.stmts.length === 1 && stmt.redirs.length === 0 && stmt.comments.length === 0 && !stmt.background && !stmt.negated && !stmt.coprocess);
     const args = Option.flatMap(plain, ({ cmd }) => (cmd?.type === 'CallExpr' && cmd.assigns.length === 0 ? Option.some(cmd.args) : Option.none()));
-    return Option.map(
-        Option.flatMap(args, (words) => Option.all([Array.head(words), Array.last(words)])),
-        ([first, last]) => sliceFragment(script, tree.located(first.start), tree.located(last.end)),
-    );
+    return Option.flatMap(args, (words) => Option.all([Array.head(words), Array.last(words)])).pipe(Option.map(([first, last]) => sliceFragment(script, tree.located(first.start), tree.located(last.end))));
 };
 const contentOf = (content: Replacement): Result.Result<Content, Refused> =>
-    content instanceof Script
-        ? Result.fromOption(
-              Option.map(scriptWords(content), (fragment) => Content.Source({ fragment, command: true })),
-              () => ({ kind: 'Position' as const }),
-          )
-        : Result.succeed(Content.Words({ words: content, listed: content.length !== 1 }));
+    content instanceof Script ? scriptWords(content).pipe(Option.match({ onNone: () => Result.fail({ kind: 'Position' as const }), onSome: (fragment) => Result.succeed(Content.Source({ fragment, command: true })) })) : Result.succeed(Content.Words({ words: content, listed: content.length !== 1 }));
 const group = (script: Script, list: boolean): Fragment => {
     const { tree } = script;
     const lined = tree.heredocs.length > 0 || tree.has('Comment');

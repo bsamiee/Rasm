@@ -234,8 +234,7 @@ const registerHostObservables = Effect.fnUntraced(function* (meterProvider: Mete
     const services = yield* Effect.context<never>();
     const existing = yield* Effect.serviceOption(OsCounters);
     const files = Option.isNone(existing) && process.platform === 'linux' ? yield* Effect.serviceOption(FileSystem.FileSystem) : Option.none();
-    const counters = Option.isSome(files) ? Option.some(Context.get(yield* OsCounters.linux.pipe(Layer.build, Effect.provideService(FileSystem.FileSystem, files.value)), OsCounters)) : existing;
-    const service = Option.getOrUndefined(counters);
+    const service = Option.isSome(files) ? yield* OsCounters.linux.pipe(Layer.build, Effect.provideService(FileSystem.FileSystem, files.value), Effect.map(Context.get(OsCounters))) : Option.getOrUndefined(existing);
     const meter = meterProvider.getMeter('@rasm/telemetry');
     const signal = yield* Effect.abortSignal;
     if (collectProcess) {

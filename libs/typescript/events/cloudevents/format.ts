@@ -145,7 +145,7 @@ const decodeJsonInput = (input: Uint8Array | string, format: string): Result.Res
 const encodeJson = (value: unknown, format: string): Result.Result<string, CloudEventError> => Result.mapError(encodeJsonText(value), CloudEventError.formatError(format, 'failed to serialize JSON'));
 
 const readOptionalStringAttr = (obj: Readonly<Record<string, unknown>>, name: string): Result.Result<string | undefined, CloudEventError> => {
-    const raw = Object.hasOwn(obj, name) ? obj[name] : undefined;
+    const raw = Record.has(obj, name) ? obj[name] : undefined;
     if (raw === undefined || raw === null) {
         return Result.succeed(undefined);
     }
@@ -215,8 +215,8 @@ const fromJsonObject = (input: unknown): Result.Result<CloudEvent, CloudEventErr
             }),
             Result.all,
         );
-        const hasDataOwn = Object.hasOwn(input, 'data');
-        const hasBase64Own = Object.hasOwn(input, 'data_base64');
+        const hasDataOwn = Record.has(input, 'data');
+        const hasBase64Own = Record.has(input, 'data_base64');
         if (hasDataOwn && hasBase64Own) {
             return yield* Result.fail(CloudEventError.invalidEnvelope('data', 'data and data_base64 are mutually exclusive')());
         }
@@ -427,7 +427,7 @@ const protobufFormat = {
 
     encode: (event: CloudEvent): Result.Result<Uint8Array, CloudEventError> => Result.flatMap(toProtoEventObject(event), (message) => Result.mapError(encodeProtoEventMessage(message), mapProtoError(PROTOBUF_MEDIA_TYPE))),
 
-    decode: (input: Uint8Array): Result.Result<CloudEvent, CloudEventError> => Result.flatMap(Result.mapError(decodeProtoEventMessage(input), mapProtoError(PROTOBUF_MEDIA_TYPE)), fromProtoEventObject),
+    decode: (input: Uint8Array): Result.Result<CloudEvent, CloudEventError> => decodeProtoEventMessage(input).pipe(Result.mapError(mapProtoError(PROTOBUF_MEDIA_TYPE)), Result.flatMap(fromProtoEventObject)),
 
     encodeBatch: (events: readonly CloudEvent[]): Result.Result<Uint8Array, CloudEventError> =>
         pipe(

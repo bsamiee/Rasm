@@ -103,7 +103,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
             const [scheme, environment] = yield* Effect.all([Server.scheme(name), Effect.context<Command.Environment>()]);
             return yield* root(scheme).pipe(
                 Command.withSubcommands([call]),
-                Command.withGlobalFlags([...Object.values(Settings), ...settings]),
+                Command.withGlobalFlags([...Record.values(Settings), ...settings]),
                 Command.run({ version: manifest.version }),
                 Effect.provideService(CliOutput.Formatter, CliOutput.defaultFormatter({ globalFlags: 'summary' })),
                 Effect.provideService(CliOutput.Presenter, callPresenter(call.name, help, environment)),
@@ -190,10 +190,12 @@ const closeStoppedIdle = (servers: readonly { readonly server: NodeHttpServer }[
 const serveHttp = Effect.fnUntraced(function* <E, R>(manifest: Parameters<typeof Server.layerHttp>[0], settings: Omit<Parameters<typeof Server.layerHttp>[1], 'draining'>, appLayer: Layer.Layer<never, E, R>, descriptors: Option.Option<readonly number[]>, gracefulShutdownTimeout: Option.Option<Duration.Duration>) {
     const [httpServices, draining] = yield* Effect.all([Layer.build(layerHttpServices), Deferred.make<void>()]);
     const handler = yield* HttpRouter.toHttpEffect(Server.layerHttp(manifest, { ...settings, draining }, appLayer)).pipe(Effect.provideContext(httpServices));
-    const listening = yield* Option.match(Option.filter(descriptors, Array.isReadonlyArrayNonEmpty), {
-        onSome: (fds) => Effect.succeed(Array.map(fds, fdListenOption)),
-        onNone: () => AddressResolver.AddressResolver.use((resolver) => Effect.map(resolver.resolve(settings.address), Array.map(inetListenOption))).pipe(Effect.provide(Layer.provide(addressResolver, dns))),
-    });
+    const listening = yield* Option.filter(descriptors, Array.isReadonlyArrayNonEmpty).pipe(
+        Option.match({
+            onSome: (fds) => Effect.succeed(Array.map(fds, fdListenOption)),
+            onNone: () => AddressResolver.AddressResolver.use((resolver) => Effect.map(resolver.resolve(settings.address), Array.map(inetListenOption))).pipe(Effect.provide(Layer.provide(addressResolver, dns))),
+        }),
+    );
     const servers = Array.map(listening, (listen) => ({ listen, server: createServer() }));
     const closeIdle = closeStoppedIdle(servers);
     yield* Effect.acquireRelease(
@@ -214,7 +216,7 @@ const serveHttp = Effect.fnUntraced(function* <E, R>(manifest: Parameters<typeof
         yield* Effect.provideService(HttpServer.logAddress, HttpServer.HttpServer, http);
     });
     yield* Effect.forEach(servers, startServer, { discard: true });
-    yield* Effect.addFinalizer(() => Effect.asVoid(Deferred.succeed(draining, undefined)));
+    yield* Effect.addFinalizer(() => Deferred.succeed(draining, undefined).pipe(Effect.asVoid));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -155,7 +155,7 @@ const createIsolateInitializer = <R, E>(layer: Layer.Layer<R, E, Env>) => {
         return Effect.runPromiseWith(schedulerContext)(
             Effect.gen(function* () {
                 const scope = yield* Scope.make();
-                const built = yield* Effect.exit(Layer.buildWithScope(Layer.provideMerge(layer, isolateBase), scope));
+                const built = yield* layer.pipe(Layer.provideMerge(isolateBase), Layer.buildWithScope(scope), Effect.exit);
                 const exit = Exit.map(built, (context) => ({ context, usesIsolateConfig: Context.get(context, ConfigProvider.ConfigProvider) === baseConfig }));
                 attempt.exit = exit;
                 if (state.current === attempt) {
@@ -333,7 +333,7 @@ const createWorker = <R, E, AF = never, EF = never, HE = never, HGE = never, ES 
                               captured.routerContext = yield* Effect.context<never>();
                           }),
                       );
-                      const http = yield* HttpRouter.toHttpEffect(Layer.provideMerge(captureContext, fetchRoutes).pipe(Layer.provide(HttpServer.layerServices)));
+                      const http = yield* captureContext.pipe(Layer.provideMerge(fetchRoutes), Layer.provide(HttpServer.layerServices), HttpRouter.toHttpEffect);
                       const usesIsolateConfig = Context.get(captured.routerContext, ConfigProvider.ConfigProvider) === isolateConfigProvider;
                       return buildWebFetcher(http, captured.routerContext, usesIsolateConfig, baseMiddleware, handlers.fetchMiddleware);
                   }),

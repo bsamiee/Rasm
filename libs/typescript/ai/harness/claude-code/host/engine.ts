@@ -56,7 +56,7 @@ function makeEngine(
         }
     }, Semaphore.withPermit(notifyPermits));
     const appendUserMessage = (text: string, agent: Option.Option<string>) => {
-        const target = Option.getOrUndefined(Option.map(agent, (agentId) => ({ agentId })));
+        const target = Option.match(agent, { onNone: () => ({}), onSome: (agentId) => ({ agentId }) });
         return Effect.asVoid(call('session.append', Option.getOrElse(agent, Function.constant('main')), () => $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] }, ...target }), Struct.get('deny')));
     };
     const updateBand = (group: string, shown: Record.ReadonlyRecord<string, string>) =>
@@ -96,7 +96,7 @@ function makeEngine(
         Semaphore.withPermit(bandPermits),
         Effect.catchCause((cause) => Effect.logWarning('band clear failed', cause)),
     );
-    const isRunning = (agent: Option.Option<string>) => Effect.map(SubscriptionRef.get(turns), HashSet.has(agent));
+    const isRunning = (agent: Option.Option<string>) => turns.pipe(SubscriptionRef.get, Effect.map(HashSet.has(agent)));
     const sendMessage = Effect.fnUntraced(function* (text: string, agent: Option.Option<string>) {
         if (yield* isRunning(agent)) {
             return yield* appendUserMessage(text, agent);

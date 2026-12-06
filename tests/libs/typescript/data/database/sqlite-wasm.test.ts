@@ -52,6 +52,7 @@ layer(SqliteWasm.layerMemory().pipe(Layer.provide(wasmFetch)), { buildPerTest: t
     reconciling(it, store);
     rows(it, store, { fulltext: false, exactReal: false });
     storage(it, store, { fulltext: false });
+
     it.effect(
         'opens an in-memory database via SqliteWasm.layerMemoryConfig',
         Effect.fnUntraced(function* () {

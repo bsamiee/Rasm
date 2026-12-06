@@ -65,7 +65,7 @@ class OperationMetrics<Count extends Metric.Counter<number> | undefined = undefi
 
     record(elapsed: Duration.Duration, exit: Exit.Exit<unknown, unknown>, attributes?: Metric.Metric.AttributeSet): Effect.Effect<void> {
         const merged = { ...this.#attributes, ...attributes, ...this.#exitAttributes(exit) };
-        const update = this.count === undefined ? Metric.update(this.duration, elapsed) : Effect.andThen(Metric.update(this.count, 1), Metric.update(this.duration, elapsed));
+        const update = this.count === undefined ? Metric.update(this.duration, elapsed) : this.count.pipe(Metric.update(1), Effect.andThen(Metric.update(this.duration, elapsed)));
         return Effect.updateService(update, Metric.CurrentMetricAttributes, (current) => ({ ...current, ...merged }));
     }
 

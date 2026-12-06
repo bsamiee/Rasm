@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { readShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Array, Effect, HashMap, Option, Stream } from 'effect';
+import { Effect, HashMap, Stream } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,15 +13,7 @@ const INDESIGN = { url: pathToFileURL(`${FIXTURES}Applications/Adobe InDesign 20
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const declared = readShortcuts(INDESIGN).pipe(Effect.provide(layer));
-const stated = (tool: string) =>
-    Effect.map(declared, ({ rows }) =>
-        Option.getOrUndefined(
-            Option.map(
-                Array.findFirst(rows, ([key]) => key === tool),
-                ([, held]) => held,
-            ),
-        ),
-    );
+const stated = (tool: string) => Effect.map(declared, ({ rows }) => rows.find(([key]) => key === tool)?.[1]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -38,11 +30,13 @@ describe(readShortcuts, () => {
             assert.deepStrictEqual(held, expected);
         }),
     );
+
     it.effect('leaves out an action bound in the text context alone', () =>
         Effect.map(stated('42248'), (held) => {
             assert.isUndefined(held);
         }),
     );
+
     it.effect('leaves a toolbar description whole where the shortcuts key none of its tools', () =>
         Effect.gen(function* () {
             const [described, { rows }] = yield* Effect.all([

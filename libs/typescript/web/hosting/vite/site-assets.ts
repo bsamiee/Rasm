@@ -474,17 +474,14 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
                     return;
                 }
                 const fiber = getRuntime().runFork(
-                    Effect.map(Effect.exit(built), (exit) => {
+                    Effect.gen(function* () {
+                        const exit = yield* Effect.exit(built);
+                        const asset = Exit.isSuccess(exit) ? Option.getOrUndefined(Record.get(exit.value.assets, pathname)) : undefined;
                         if (response.writableEnded || response.destroyed) {
                             return;
                         }
-                        if (Exit.isFailure(exit)) {
-                            next(Cause.squash(exit.cause));
-                            return;
-                        }
-                        const asset = Option.getOrUndefined(Record.get(exit.value.assets, pathname));
                         if (asset === undefined) {
-                            next();
+                            next(Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined);
                             return;
                         }
                         response

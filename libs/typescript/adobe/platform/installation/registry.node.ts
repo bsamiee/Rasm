@@ -22,7 +22,7 @@ class ProductRegistry extends Context.Service<ProductRegistry, string>()('@rasm/
     static readonly fromInstallations = Effect.fnUntraced(function* (offered: readonly Installation[]) {
         const [files, path, registry] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ProductRegistry]);
         const rows = yield* findProducts().pipe(Effect.provide(SqliteNode.layer({ filename: registry, readonly: true })), Effect.when(files.exists(registry)));
-        const registered = Record.fromIterableBy(Option.getOrElse(rows, Array.empty), Struct.get('executable'));
+        const registered = rows.pipe(Option.toArray, Array.flatten, Record.fromIterableBy(Struct.get('executable')));
         const listed = yield* Effect.forEach(
             offered.filter(({ version }) => Option.isSome(version)),
             Effect.fnUntraced(function* (installation) {
@@ -32,7 +32,7 @@ class ProductRegistry extends Context.Service<ProductRegistry, string>()('@rasm/
                     ...installation,
                     product: Option.match(row, { onNone: () => installation.identifier, onSome: Struct.get('product') }),
                     channel: Option.map(row, Struct.get('channel')),
-                    build: Option.orElse(Option.flatMap(row, Struct.get('build')), () => installation.build),
+                    build: Option.flatMap(row, Struct.get('build')).pipe(Option.orElse(() => installation.build)),
                 };
             }),
         );

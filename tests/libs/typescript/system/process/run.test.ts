@@ -66,7 +66,7 @@ describe(run, () => {
         'applies defaults without clobbering piped stages or explicit caller options and propagates trace context',
         Effect.fnUntraced(function* () {
             const captured = yield* Ref.make<readonly ChildProcess.Command[]>([]);
-            const spawner = ChildProcessSpawner.make((command) => Effect.as(Ref.update(captured, Array.append(command)), makeHandle({ exitStatus: Effect.succeed({ _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }) })));
+            const spawner = ChildProcessSpawner.make((command) => captured.pipe(Ref.update(Array.append(command)), Effect.as(makeHandle({ exitStatus: Effect.succeed({ _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }) }))));
             const span = Tracer.externalSpan({ traceId: '0123456789abcdef0123456789abcdef', spanId: '0123456789abcdef', sampled: true });
             const pipeline = ChildProcess.make('producer').pipe(ChildProcess.pipeTo(ChildProcess.make('consumer'), { from: 'stderr' }));
             const fdPipe = ChildProcess.make('producer').pipe(ChildProcess.pipeTo(ChildProcess.make('consumer'), { to: 'fd3' }));

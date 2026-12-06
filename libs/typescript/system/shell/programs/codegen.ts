@@ -40,7 +40,7 @@ if (import.meta.main) {
                 const next = ByteSize.isGreaterThan(sum, limit) ? { chunk: held.chunk + 1, bytes } : { chunk: held.chunk, bytes: sum };
                 return [next, { file: `chunk${next.chunk}`, name, usage }];
             });
-            const chunks = yield* Effect.forEach(Record.toEntries(Array.groupBy(placed, Struct.get('file'))), ([file, held]) => Effect.map(Effect.orDie(Schema.encodeEffect(Written)({ version, groups, programs: Record.fromIterableWith(held, ({ name, usage }) => [name, usage]) })), (text) => ({ file, text })));
+            const chunks = yield* Effect.forEach(Record.toEntries(Array.groupBy(placed, Struct.get('file'))), ([file, held]) => Effect.orDie(Schema.encodeEffect(Written)({ version, groups, programs: Record.fromIterableWith(held, ({ name, usage }) => [name, usage]) })).pipe(Effect.map((text) => ({ file, text }))));
             const index = [...chunks.map(({ file }) => `import ${file} from '#/usage/${file}.json' with { type: 'json' };`), '', divider('CONSTANTS'), '', `const chunks = [${chunks.map(Struct.get('file')).join(', ')}] as const;`, '', divider('EXPORTS'), '', 'export { chunks };', ''].join('\n');
             yield* fs.remove('usage', { recursive: true, force: true });
             yield* fs.makeDirectory('usage', { recursive: true });

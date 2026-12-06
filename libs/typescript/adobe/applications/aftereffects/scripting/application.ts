@@ -58,7 +58,7 @@ const bracket = (subject: string, { begin, end }: Record.ReadonlyRecord<'begin' 
     AfterEffects.use(({ app }) => Effect.acquireRelease(Effect.try({ try: () => begin(app), catch: HostError.refused(subject) }), () => Effect.ignore(Effect.try({ try: () => end(app), catch: HostError.refused(subject) }), { log: 'Debug' })));
 const suppressDialogs = bracket('dialog suppression', { begin: (app) => app.beginSuppressDialogs(), end: (app) => app.endSuppressDialogs(false) });
 const undoGroup = (label: string) => bracket(`undo group ${label}`, { begin: (app) => app.beginUndoGroup(label), end: (app) => app.endUndoGroup() });
-const execute = (code: string, label: string) => AfterEffects.use(({ containment }) => UxpHost.execute(containment, code, (call) => Effect.scoped(Effect.andThen(undoGroup(label), call))));
+const execute = (code: string, label: string) => AfterEffects.use(({ containment }) => UxpHost.execute(containment, code, (call) => undoGroup(label).pipe(Effect.andThen(call), Effect.scoped)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

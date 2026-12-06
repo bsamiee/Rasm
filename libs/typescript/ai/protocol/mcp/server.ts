@@ -68,7 +68,7 @@ const sameRows = Schema.toEquivalence(HandlesApi.Rows.fields.items);
 const CurrentHandle = Context.Reference<Option.Option<TxSubscriptionRef.TxSubscriptionRef<HandleState>>>('@rasm/mcp/server/CurrentHandle', { defaultValue: Option.none });
 const activeHandle = CurrentHandle.pipe(Effect.flatMap(Effect.fromOption), Effect.orDie);
 const handleState = {
-    get: <A>(key: Context.Reference<A>) => Effect.map(Effect.flatMap(activeHandle, TxSubscriptionRef.get), ({ state }) => Context.get(state, key)),
+    get: <A>(key: Context.Reference<A>) => activeHandle.pipe(Effect.flatMap(TxSubscriptionRef.get), Effect.map(Struct.get('state')), Effect.map(Context.get(key))),
     update: <A>(key: Context.Reference<A>, change: (current: A) => A) => Effect.flatMap(activeHandle, (slot) => TxSubscriptionRef.update(slot, (before) => ({ ...before, state: Context.add(before.state, key, change(Context.get(before.state, key))) }))),
     set: <A>(key: Context.Reference<A>, value: A) => handleState.update(key, () => value),
     modify: <A, B>(key: Context.Reference<A>, change: (current: A) => readonly [B, A]) =>
@@ -105,7 +105,7 @@ class Server extends Context.Service<
     static readonly Handle = Handle;
     static readonly protocols = Option.getOrThrow(
         Option.liftPredicate(
-            Array.sortWith(Object.values(McpProtocol), (adapter: McpProtocol.ProtocolAdapter) => adapter.protocolVersion, Order.flip(Order.String)),
+            Array.sortWith(Record.values(McpProtocol), (adapter: McpProtocol.ProtocolAdapter) => adapter.protocolVersion, Order.flip(Order.String)),
             Array.isArrayNonEmpty,
         ),
     );
@@ -115,7 +115,7 @@ class Server extends Context.Service<
     static readonly RowChange = RowChange;
     static readonly orInternalError = Effect.mapError(({ message }: Error) => McpSchema.InternalError.make({ message }));
     static readonly toolkit = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown> }>>(toolkit: Toolkit.Toolkit<Tools>, options?: Parameters<typeof ToolCall.register<Tools>>[1]) =>
-        Layer.provide(Layer.effectDiscard(Effect.andThen(Server, ToolCall.register(toolkit, options))), handleMiddleware.layer);
+        Server.pipe(Effect.andThen(ToolCall.register(toolkit, options)), Layer.effectDiscard, Layer.provide(handleMiddleware.layer));
     static readonly layer = Effect.fnUntraced(function* (options: Parameters<typeof openServerState>[0]) {
         const state = yield* openServerState(options);
         const service = Server.of({
@@ -125,7 +125,10 @@ class Server extends Context.Service<
             persist: (stored, reference, schema) => persistHandle(state, stored, reference, schema),
             drain: drainHandles(state),
             notifyListChanged: notifyVisibilityChanges(state),
-            bind: Effect.scoped(Effect.map(issueHandle(state), ({ id }) => ({ handle: id }))),
+            bind: issueHandle(state).pipe(
+                Effect.map(({ id }) => ({ handle: id })),
+                Effect.scoped,
+            ),
             poll: (handle, query) => pollHandle(state, handle, query),
             press: (handle, pressed) => pressHandle(state, handle, pressed),
             release: (handle) => releaseHandle(state, handle),
@@ -133,12 +136,15 @@ class Server extends Context.Service<
         return Context.make(McpServer.McpServer, wrapServer(state)).pipe(Context.add(Server, service));
     }, Layer.effectContext);
     static readonly layerStdio = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], settings: Parameters<typeof buildServerOptions>[1], app: Layer.Layer<never, E, R>) =>
-        Layer.unwrap(Effect.map(buildServerOptions(manifest, settings, app), ({ options }) => McpServer.layerStdio(options))).pipe(Layer.provideMerge(McpServer.McpServer.layer));
+        buildServerOptions(manifest, settings, app).pipe(Effect.map(Struct.get('options')), Effect.map(McpServer.layerStdio), Layer.unwrap, Layer.provideMerge(McpServer.McpServer.layer));
     static readonly layerHttp = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], { address, hosts, ...settings }: Parameters<typeof buildServerOptions>[1] & { readonly address: Host.HostPort; readonly hosts: readonly string[] }, app: Layer.Layer<never, E, R>) => {
         const [names, bound] = [['localhost', ...Array.map(NetAddress.loopbackAddresses, NetAddress.formatUrlHost)], Host.formatHostPort(address)];
         const allowed = new Set([...hosts, ...names, bound]);
         const allowedOrigins = Array.cartesianWith(['http', 'https'], [...hosts, ...Array.map([...hosts, ...names], (name) => `${name}:${address.port}`), bound], (scheme, host) => `${scheme}://${host}`);
-        const transport = Layer.unwrap(Effect.map(buildServerOptions(manifest, settings, app), ({ options, served }) => Layer.merge(McpServer.layerHttp({ ...options, path: '/', allowSessionTermination: true, allowedOrigins }), handlesApiLayer(served))));
+        const transport = buildServerOptions(manifest, settings, app).pipe(
+            Effect.map(({ options, served }) => Layer.merge(McpServer.layerHttp({ ...options, path: '/', allowSessionTermination: true, allowedOrigins }), handlesApiLayer(served))),
+            Layer.unwrap,
+        );
         return Layer.merge(transport.pipe(Layer.provideMerge(McpServer.McpServer.layer)), hostValidation(allowed));
     };
 }
@@ -156,10 +162,7 @@ const operationMetrics = OperationMetrics.make({
     exitAttributes: Exit.match({
         onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: 'tool_error' } : {}),
         onFailure: (cause) => ({
-            [ATTR_ERROR_TYPE]: Option.match(Option.filter(Cause.findErrorOption(cause), isCodedError), {
-                onNone: () => OperationMetrics.errorType(cause),
-                onSome: ({ code }) => `${code}`,
-            }),
+            [ATTR_ERROR_TYPE]: cause.pipe(Cause.findErrorOption, Option.filter(isCodedError), Option.match({ onNone: () => OperationMetrics.errorType(cause), onSome: ({ code }) => `${code}` })),
         }),
     }),
 });
@@ -213,7 +216,7 @@ const buildServerOptions = Effect.fnUntraced(function* <E, R>(
     app: Layer.Layer<never, E, R>,
 ) {
     const server = yield* McpServer.McpServer;
-    const built = yield* Layer.build(Layer.provideMerge(app, Server.layer({ scheme: manifest.name, ...settings })));
+    const built = yield* app.pipe(Layer.provideMerge(Server.layer({ scheme: manifest.name, ...settings })), Layer.build);
     const served = Context.get(built, Server);
     yield* Effect.addFinalizer(() => served.drain);
     const shown = yield* Effect.filter([...server.tools, ...server.resources, ...server.resourceTemplates, ...server.prompts], ({ annotations }) => Context.get(annotations, Server.Visibility));
@@ -237,7 +240,7 @@ const invalidParamsResult = ({ message }: McpSchema.InvalidParams) => Effect.suc
 const formatCallExit = (exit: CallExit) =>
     Exit.match(exit, {
         onSuccess: (result) => (isInputRequired(result) ? McpSchema.CallToolResult.make({ isError: true, content: [textBlock('client input: asked, call the tool again')] }) : result),
-        onFailure: (cause) => (Cause.hasInterruptsOnly(cause) ? McpSchema.CallToolResult.make({ content: [textBlock('interrupted: server restarted, outcome unread')] }) : McpSchema.CallToolResult.make({ isError: true, content: Array.map(Cause.prettyErrors(cause), ({ message }) => textBlock(message)) })),
+        onFailure: (cause) => (Cause.hasInterruptsOnly(cause) ? McpSchema.CallToolResult.make({ content: [textBlock('interrupted: server restarted, outcome unread')] }) : McpSchema.CallToolResult.make({ isError: true, content: Cause.prettyErrors(cause).map(({ message }) => textBlock(message)) })),
     });
 const applyRoute =
     (limit: number, sequence: number, routed: Routed, woken: boolean) =>
@@ -315,7 +318,7 @@ const endCall = (row: TxSubscriptionRef.TxSubscriptionRef<HandleState>, limit: n
             const completed = Option.filter(Option.all({ exit: after.exit, own: after.detached }), () => Option.isNone(before.exit) || Option.isNone(before.detached));
             if (Option.isSome(completed)) {
                 const { exit, own } = completed.value;
-                if (Exit.isFailure(exit) && Option.exists(Cause.findErrorOption(exit.cause), Cause.isNoSuchElementError)) {
+                if (Exit.isFailure(exit) && exit.cause.pipe(Cause.findErrorOption, Option.exists(Cause.isNoSuchElementError))) {
                     yield* TxSubscriptionRef.update(row, removeRunning(own.call));
                     return;
                 }
@@ -388,7 +391,10 @@ const encodeHandle = (persisted: Ref.Ref<Record.ReadonlyRecord<string, (state: C
 const interruptRestored =
     (limit: number, nextSequence: Effect.Effect<number>) =>
     ({ row, ...call }: { readonly row: TxSubscriptionRef.TxSubscriptionRef<HandleState>; readonly call: number; readonly tool: string }) =>
-        Effect.tx(Effect.flatMap(nextSequence, (at) => TxSubscriptionRef.update(row, recordCompletion(limit, at, call, Exit.interrupt()))));
+        nextSequence.pipe(
+            Effect.flatMap((at) => TxSubscriptionRef.update(row, recordCompletion(limit, at, call, Exit.interrupt()))),
+            Effect.tx,
+        );
 const openServerState = Effect.fnUntraced(function* ({
     scheme,
     retention,
@@ -431,25 +437,23 @@ const openServerState = Effect.fnUntraced(function* ({
     const handleProperties = Record.map(handleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
     return { scheme, limit, budget, within, retentionText, server, scope, live, handles, nextSequence, random, crypto, key, draining, persisted, pressers, visibilitySnapshot, handleArgument, handleProperties };
 });
-const findHandle = (state: ServerState, known: string) => Effect.flatMap(RcMap.getOption(state.handles, known), Effect.fromOption);
+const findHandle = (state: ServerState, known: string) => state.handles.pipe(RcMap.getOption(known), Effect.flatMap(Effect.fromOption));
 const issueHandle = (state: ServerState) => Effect.flatMap(state.random.uuidV7(), (id) => RcMap.get(state.handles, id));
 const releaseHandle = (state: ServerState, handle: string) => Effect.scoped(findHandle(state, handle)).pipe(Effect.andThen(TxSubscriptionRef.update(state.live, Record.remove(handle))), Effect.andThen(RcMap.invalidate(state.handles, handle)));
 const unsealState = (state: ServerState, tool: string, sealed: string) =>
-    Effect.provideContext(
-        Effect.mapBoth(Jwt.decrypt(ResumedState, sealed, state.key, { audience: tool }), {
-            onFailure: () => McpSchema.InvalidParams.make({ message: 'requestState: not issued for this tool here, call again without it' }),
-            onSuccess: ({ claims }) => claims,
-        }),
-        state.crypto,
+    Jwt.decrypt(ResumedState, sealed, state.key, { audience: tool }).pipe(Effect.mapBoth({ onFailure: () => McpSchema.InvalidParams.make({ message: 'requestState: not issued for this tool here, call again without it' }), onSuccess: Struct.get('claims') }), Effect.provideContext(state.crypto));
+const visibilityServices = Effect.fnUntraced(function* (state: ServerState, subject: Readonly<Record<string, string>>, { annotations, services = Context.empty() }: Pick<Parameters<McpServer.McpServer['Service']['addResource']>[0], 'annotations' | 'services'>) {
+    const check = annotations.pipe(
+        Context.get(Server.Visibility),
+        Effect.tapCause((cause) => Effect.annotateLogs(Effect.logError('visibility check failed', cause), subject)),
+        Server.orInternalError,
     );
-const visibilityServices = (state: ServerState, subject: Readonly<Record<string, string>>, { annotations, services = Context.empty() }: Pick<Parameters<McpServer.McpServer['Service']['addResource']>[0], 'annotations' | 'services'>) => {
-    const check = Server.orInternalError(Effect.tapCause(Context.get(annotations, Server.Visibility), (cause) => Effect.annotateLogs(Effect.logError('visibility check failed', cause), subject)));
-    return Effect.map(Layer.buildWithScope(McpServer.visibility(() => check).layer, state.scope), (gated) => Context.merge(services, gated));
-};
+    return Context.merge(services, yield* Layer.buildWithScope(McpServer.visibility(() => check).layer, state.scope));
+});
 const exposeTool = (state: ServerState) => (tool: McpSchema.Tool) => McpSchema.Tool.make({ ...Struct.omit(tool, ['outputSchema']), inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, ...state.handleProperties } } });
 const admitTool = (state: ServerState) => (tool: McpSchema.Tool) => {
     const reserved = Record.keys(state.handleProperties).filter((field) => Record.has(tool.inputSchema.properties ?? {}, field));
-    return Array.isReadonlyArrayNonEmpty(reserved) ? Effect.as(Effect.annotateLogs(Effect.logError(`unregistered, server adds ${reserved.join(', ')} to every tool`), { [ATTR_GEN_AI_TOOL_NAME]: tool.name }), false) : Effect.succeed(true);
+    return Array.isReadonlyArrayNonEmpty(reserved) ? Effect.logError(`unregistered, server adds ${reserved.join(', ')} to every tool`).pipe(Effect.annotateLogs({ [ATTR_GEN_AI_TOOL_NAME]: tool.name }), Effect.as(false)) : Effect.succeed(true);
 };
 const rollbackMissingCall = (state: ServerState, id: string, row: TxSubscriptionRef.TxSubscriptionRef<HandleState>, wanted: Option.Option<string>) => (error: unknown) =>
     Cause.isNoSuchElementError(error)
@@ -466,7 +470,10 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
 ): Effect.Effect<CallOutcome, E, McpSchema.McpRequestContext> =>
     Effect.gen(function* () {
         const [{ handle: given }, request] = yield* Effect.all([Effect.mapError(Schema.decodeEffect(state.handleArgument)(payload), ({ issue }) => ToolCall.invalidParams(issue)), McpSchema.McpRequestContext]);
-        const resumed = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(request.requestState), (sealed) => unsealState(state, toolName, sealed)));
+        const resumed = yield* Option.fromUndefinedOr(request.requestState).pipe(
+            Option.map((sealed) => unsealState(state, toolName, sealed)),
+            Effect.transposeOption,
+        );
         const wanted = Option.firstSomeOf([Option.map(resumed, Struct.get('handle')), Option.fromUndefinedOr(given)]);
         const { id, row, fibers } = yield* Option.match(wanted, {
             onNone: () => issueHandle(state),
@@ -491,19 +498,19 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
         const tick = SubscriptionRef.updateAndGet(pace, Struct.evolve({ last: Number.increment, offset: Number.increment })).pipe(Effect.flatMap(({ last }) => notify({ progress: last })));
         const keepAlive = Option.match(token, { onNone: () => Stream.empty, onSome: () => pace.pipe(SubscriptionRef.changes, Stream.debounce(Duration.minutes(1)), Stream.mapEffect(Function.constant(tick)), Stream.drain) });
         const ended = Stream.runHead(Stream.mergeAll([Stream.map(ends, Option.some), Effect.sleep(state.within).pipe(Effect.as(Option.none<string>()), Stream.fromEffect), keepAlive], { concurrency: 'unbounded' }));
-        const awaitRunning = Effect.map(TxSubscriptionRef.get(row), Struct.get('running')).pipe(Effect.flatMap(Effect.forEach((each) => (each.call < call ? Effect.raceFirst(Fiber.await(each.fiber), Stream.runHead(each.ends)) : Effect.void), { concurrency: 'unbounded', discard: true })));
+        const awaitRunning = row.pipe(TxSubscriptionRef.get, Effect.map(Struct.get('running')), Effect.flatMap(Effect.forEach((each) => (each.call < call ? each.fiber.pipe(Fiber.await, Effect.raceFirst(Stream.runHead(each.ends))) : Effect.void), { concurrency: 'unbounded', discard: true })));
         const answer = Effect.zipWith(invoke(Record.remove(payload, 'handle')), Ref.get(blocks), (outcome, more) => (isInputRequired(outcome) ? outcome : McpSchema.CallToolResult.make({ ...Struct.omit(outcome, ['structuredContent']), content: [...flattenContent(outcome), ...more] }))).pipe(
             Effect.raceFirst(Deferred.await(asked)),
             Effect.provideService(ToolCall, {
                 add: (block) => Ref.update(blocks, Array.append(block)),
                 progress: (report) => SubscriptionRef.modify(pace, ({ offset }) => [Struct.evolve(report, { progress: Number.sum(offset), total: UndefinedOr.map(Number.sum(offset)) }), { last: report.progress + offset, offset }]).pipe(Effect.flatMap(notify)),
-                input: (required) => Effect.andThen(Deferred.succeed(asked, required), Effect.never),
+                input: (required) => asked.pipe(Deferred.succeed(required), Effect.andThen(Effect.never)),
                 returnEarly: (stream) => SubscriptionRef.update(early, Array.append(stream)),
                 awaitRunning,
                 call,
             }),
             Effect.provideService(CurrentHandle, Option.some(row)),
-            Effect.updateService(McpSchema.McpRequestContext, (context) => ({ ...context, requestState: Option.getOrUndefined(Option.flatMap(resumed, Struct.get('state'))) })),
+            Effect.updateService(McpSchema.McpRequestContext, (context) => ({ ...context, requestState: resumed.pipe(Option.flatMap(Struct.get('state')), Option.getOrUndefined) })),
             Effect.scoped,
         );
         const fiber = yield* answer.pipe(
@@ -517,7 +524,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
         yield* Effect.when(detach, Effect.succeed(Option.isSome(returned)));
         const outcome = yield* Option.match(returned, {
             onNone: () => Fiber.join(fiber).pipe(Effect.tapError(rollbackMissingCall(state, id, row, wanted))),
-            onSome: (text) => Effect.succeed(McpSchema.CallToolResult.make({ content: Array.map(Option.toArray(text), textBlock) })),
+            onSome: (text) => Effect.succeed(McpSchema.CallToolResult.make({ content: text.pipe(Option.toArray, Array.map(textBlock)) })),
         });
         if (isInputRequired(outcome)) {
             const sealed = yield* Jwt.encrypt(ResumedState, { handle: id, issued: Option.isSome(issued), state: Option.fromUndefinedOr(outcome.requestState), aud: toolName }, state.key).pipe(Effect.provideContext(state.crypto), Effect.orDie);
@@ -530,10 +537,11 @@ const wrapServer = (state: ServerState): McpServer.McpServer['Service'] =>
         ...state.server,
         addTool: (options) => {
             const handle = (payload: Record.ReadonlyRecord<string, unknown>) => runToolCall(state, options.tool.name, payload, (args) => Effect.catchTag(options.handle(args), 'InvalidParams', invalidParamsResult));
-            return Effect.when(
-                Effect.flatMap(visibilityServices(state, { [ATTR_GEN_AI_TOOL_NAME]: options.tool.name }, options), (services) => state.server.addTool({ ...options, tool: exposeTool(state)(options.tool), handle, services })),
-                admitTool(state)(options.tool),
-            ).pipe(Effect.asVoid);
+            return visibilityServices(state, { [ATTR_GEN_AI_TOOL_NAME]: options.tool.name }, options).pipe(
+                Effect.flatMap((services) => state.server.addTool({ ...options, tool: exposeTool(state)(options.tool), handle, services })),
+                Effect.when(admitTool(state)(options.tool)),
+                Effect.asVoid,
+            );
         },
         addToolSource: (options) =>
             state.server.addToolSource({
@@ -576,10 +584,7 @@ const persistHandle = Effect.fnUntraced(function* <A, RD, RE>(state: ServerState
     const snapshots = yield* Effect.all(Record.map(rows, TxSubscriptionRef.get));
     const rawPending = Record.filterMap(snapshots, (slot) => Result.fromOption(Record.get(slot.pending, stored), Function.constVoid));
     const decode = (json: Schema.Json) =>
-        Effect.matchEffect(Effect.provideContext(Schema.decodeEffect(codec)(json), context), {
-            onFailure: (error) => Effect.as(Effect.annotateLogs(Effect.logWarning('stored handle state undecodable, default kept', error), { key: stored }), Option.none<A>()),
-            onSuccess: Effect.succeedSome,
-        });
+        Schema.decodeEffect(codec)(json).pipe(Effect.provideContext(context), Effect.matchEffect({ onFailure: (error) => Effect.logWarning('stored handle state undecodable, default kept', error).pipe(Effect.annotateLogs({ key: stored }), Effect.as(Option.none<A>())), onSuccess: Effect.succeedSome }));
     const decoded = yield* Effect.all(Record.map(rawPending, decode));
     yield* Effect.all(
         Record.collect(Record.intersection(rows, decoded, Tuple.make), (_, [row, value]) => TxSubscriptionRef.update(row, applyPersisted(stored, reference, value))),
@@ -614,12 +619,15 @@ const pollHandle = Effect.fnUntraced(function* (state: ServerState, handle: stri
             }
             return yield* Option.match(pollSnapshot(turn, { rows, idle })(slot), {
                 onNone: () => Effect.txRetry,
-                onSome: ([answer, next]) => Effect.as(TxSubscriptionRef.set(row, next), answer),
+                onSome: ([answer, next]) => row.pipe(TxSubscriptionRef.set(next), Effect.as(answer)),
             });
         }),
     );
-    const answered = yield* taken.pipe(Effect.timeoutOption(Duration.seconds(wait)), Effect.raceFirst(Effect.as(Deferred.await(state.draining), Option.none())));
-    return yield* Option.match(answered, { onNone: () => Effect.map(TxSubscriptionRef.get(row), (slot) => ({ notices: [], rows: slot.rows })), onSome: Effect.succeed });
+    const unanswered = row.pipe(
+        TxSubscriptionRef.get,
+        Effect.map((slot) => ({ notices: [], rows: slot.rows })),
+    );
+    return yield* taken.pipe(Effect.timeoutOrElse({ duration: Duration.seconds(wait), orElse: () => unanswered }), Effect.raceFirst(state.draining.pipe(Deferred.await, Effect.andThen(unanswered))));
 }, Effect.scoped);
 const pressHandle = Effect.fnUntraced(function* (state: ServerState, handle: string, pressed: string) {
     const { row } = yield* findHandle(state, handle);
@@ -627,7 +635,10 @@ const pressHandle = Effect.fnUntraced(function* (state: ServerState, handle: str
     if (!slot.rows.items.some((item) => item.key === pressed)) {
         return yield* new Cause.NoSuchElementError();
     }
-    return yield* Effect.mapError(Effect.flip(Effect.forEach(sources, (run) => Effect.flip(run(pressed)))), (misses) => new Cause.UnknownError(misses, `row ${pressed}: press unanswered`));
+    return yield* Effect.forEach(sources, (run) => Effect.flip(run(pressed))).pipe(
+        Effect.flip,
+        Effect.mapError((misses) => new Cause.UnknownError(misses, `row ${pressed}: press unanswered`)),
+    );
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

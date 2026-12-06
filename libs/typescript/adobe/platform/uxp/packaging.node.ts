@@ -49,7 +49,7 @@ const planInstall = Effect.fnUntraced(function* ({ id, name, version, host }: ty
         const row = { ...previous, hostMinVersion: SemVer.format(host.minVersion), name, path: `${LOCAL_PLUGINS}/External/${folderName}`, pluginId: id, status: 'enabled', type: 'uxp', versionString: SemVer.format(version) };
         return { file: registryFile, text: applyEdits(text, modify(text, ['plugins', index], row, {})) };
     });
-    const earlier = [...folders.filter((each) => each.startsWith(`${id}_`)).map((each) => path.join(externalFolder, each)), ...Option.toArray(Option.flatMapNullishOr(existing, ([row]) => row.path?.replace(LOCAL_PLUGINS, () => path.dirname(externalFolder)))), path.join(root, 'CEP', 'extensions', id)];
+    const earlier = [...folders.filter((each) => each.startsWith(`${id}_`)).map((each) => path.join(externalFolder, each)), ...Option.toArray(existing.pipe(Option.flatMapNullishOr(([row]) => row.path?.replace(LOCAL_PLUGINS, () => path.dirname(externalFolder))))), path.join(root, 'CEP', 'extensions', id)];
     return { target, registry, earlier: Array.dedupe(earlier).filter((entryPath) => path.relative(entryPath, target) !== '') };
 });
 const listInstalled = Effect.fnUntraced(function* (app: UxpManifest['host']['app']) {

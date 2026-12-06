@@ -217,7 +217,7 @@ class TypeScriptDeclarations {
                     new API({
                         cwd: '/',
                         fs: { directoryExists: serverFS.useOS, fileExists: serverFS.useOS, getAccessibleEntries: serverFS.useOS, readFile: serverFS.useOS, realpath: serverFS.identity, stat: serverFS.fakeStat, writeFile: serverFS.error, removeFile: serverFS.error },
-                        tsserverPath: Option.getOrUndefined(Option.map(compiler, Struct.get('executable'))),
+                        tsserverPath: compiler.pipe(Option.map(Struct.get('executable')), Option.getOrUndefined),
                     }),
             ),
         ).pipe(Effect.map((api) => new TypeScriptDeclarations(api, resolved, libraries)));
@@ -262,7 +262,7 @@ class TypeScriptDeclarations {
                             })
                             .toArray();
                     }),
-                catalog: yield* Effect.cached(Effect.map(reader, (loaded) => loaded.catalog())),
+                catalog: yield* Effect.cached(reader.pipe(Effect.map((loaded) => loaded.catalog()))),
                 model: Effect.map(reader, (loaded) => loaded.model()),
             };
         });

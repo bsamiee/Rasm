@@ -99,7 +99,12 @@ class Upstream<P = unknown> extends Data.Class<
         readonly refresh: Duration.Input;
     }): Stream.Stream<readonly Upstream<Target>[], never, R | HttpClient.HttpClient | SecureRandom.SecureRandom> => {
         const { key, endpoint, presence = Stream.succeed(true), refresh } = options;
-        const connect = Effect.flatMap(endpoint, (at) => Effect.mapError(Effect.flip(Effect.forEach(PROTOCOLS, connectProtocol(at))), (failures) => new Cause.UnknownError(failures, `${key}: no MCP protocol answered, ${Array.map(failures, Struct.get('message')).join('; ')}`)));
+        const connect = Effect.flatMap(endpoint, (at) =>
+            Effect.forEach(PROTOCOLS, connectProtocol(at)).pipe(
+                Effect.flip,
+                Effect.mapError((failures) => new Cause.UnknownError(failures, `${key}: no MCP protocol answered, ${Array.map(failures, Struct.get('message')).join('; ')}`)),
+            ),
+        );
         const liveStream = Effect.gen(function* () {
             const [connection, stale, services] = yield* Effect.all([RcRef.make({ acquire: connect, idleTimeToLive: Duration.infinity }), Queue.dropping<void>(1), Effect.context<SecureRandom.SecureRandom>()]);
             const invalidateDisconnected = ({ reason }: McpClientError.McpClientError) => (isDisconnected(reason) ? RcRef.invalidate(connection) : Effect.void);
@@ -117,7 +122,7 @@ class Upstream<P = unknown> extends Data.Class<
                 Stream.flatMap(
                     Result.match({
                         onFailure: (cause) => Stream.fromEffectDrain(Effect.logWarning(`${key}: no answer, last listing stays`, cause)),
-                        onSuccess: (listing) => Stream.fromEffect(Effect.as(Effect.logInfo(`${key}: answering`), [buildHttpUpstream(options, run, stale, listing)])),
+                        onSuccess: (listing) => Effect.logInfo(`${key}: answering`).pipe(Effect.as([buildHttpUpstream(options, run, stale, listing)]), Stream.fromEffect),
                     }),
                 ),
             );
@@ -214,7 +219,7 @@ const reconcilePrimitive = <A, P>({ items, key, current, add }: Primitive<A, P>,
         );
         yield* Record.isEmptyRecord(conflicts) ? Effect.void : Effect.logError(`${Report.format.list(Record.keys(conflicts))}: unregistered, held by this server`);
         const fresh = Record.filterMap(byKey, ([[source, item]], at) =>
-            Option.contains(Option.map(Record.get(previous, at), Struct.get('item')), item) ? Result.failVoid : Result.succeed({ item, annotations: Context.merge(source.annotations, Context.make(Server.Visibility, Effect.map(Ref.get(routes), Record.has(at)))) }),
+            Record.get(previous, at).pipe(Option.map(Struct.get('item')), Option.contains(item)) ? Result.failVoid : Result.succeed({ item, annotations: Context.merge(source.annotations, Context.make(Server.Visibility, routes.pipe(Ref.get, Effect.map(Record.has(at))))) }),
         );
         yield* Effect.all([Ref.set(routes, Record.map(byKey, Array.map(Tuple.get(0)))), Ref.update(entries, (kept) => ({ ...kept, ...fresh }))]);
         yield* Effect.forEach(Record.values(fresh), ({ item, annotations }) => add(forward, item, annotations), { discard: true });

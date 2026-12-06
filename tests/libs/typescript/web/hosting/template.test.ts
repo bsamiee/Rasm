@@ -80,7 +80,7 @@ it.effect(
         const drawn = yield* Deferred.make<string>();
         const { headers, text } = yield* renderPage(Deferred.await(drawn), { 'script-src': ["'self'"], 'connect-src': ["'self'"] });
         const policy = yield* Effect.fromNullishOr(headers.get('content-security-policy'));
-        const nonce = yield* Effect.fromOption(Option.flatMap(String.match(/'nonce-(?<nonce>[^']+)'/u)(policy), Array.get(1)));
+        const nonce = yield* String.match(/'nonce-(?<nonce>[^']+)'/u)(policy).pipe(Option.flatMap(Array.get(1)), Effect.fromOption);
         yield* Deferred.succeed(drawn, 'Sheet A-101');
         const held = Array.dedupe(
             (yield* Stream.mkString(text))

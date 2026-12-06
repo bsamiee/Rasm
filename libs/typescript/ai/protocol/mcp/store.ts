@@ -97,7 +97,7 @@ class HandleStore {
             Stream.merge(
                 Stream.make(rows),
                 Stream.mergeAll(
-                    Array.map(Record.values(rows), (row) => Stream.changesWith(TxSubscriptionRef.changesStream(row), unchanged)),
+                    Array.map(Record.values(rows), (row) => row.pipe(TxSubscriptionRef.changesStream, Stream.changesWith(unchanged))),
                     { concurrency: 'unbounded' },
                 ),
             );

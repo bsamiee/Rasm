@@ -1,6 +1,6 @@
 import { layer as platform } from '@effect/platform-node/NodeServices';
 import { Shell } from '@rasm/shell/shell';
-import { Array, Cause, Config, Context, Effect, FileSystem, Layer, Option, Path, Record, Redacted, Schema } from 'effect';
+import { Array, Cause, Config, Context, Effect, FileSystem, Layer, Option, Path, Record, Redacted, Schema, String } from 'effect';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
 
@@ -18,15 +18,10 @@ const Count = Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const records = (fields: readonly string[]): readonly { readonly cwd: string; readonly program: string; readonly args: readonly string[]; readonly input: string }[] =>
-    Option.match(
-        Option.flatMap(
-            Option.filter(Array.head(fields), (head) => head !== ''),
-            Schema.decodeUnknownOption(Count),
-        ),
-        {
-            onNone: () => [],
-            onSome: (count) => [{ cwd: fields[1] ?? '', program: fields[2] ?? '', args: fields.slice(3, 3 + count), input: fields[3 + count] ?? '' }, ...records(fields.slice(4 + count))],
-        },
+    Array.head(fields).pipe(
+        Option.filter(String.isNonEmpty),
+        Option.flatMap(Schema.decodeUnknownOption(Count)),
+        Option.match({ onNone: () => [], onSome: (count) => [{ cwd: fields[1] ?? '', program: fields[2] ?? '', args: fields.slice(3, 3 + count), input: fields[3 + count] ?? '' }, ...records(fields.slice(4 + count))] }),
     );
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -76,7 +71,7 @@ class Oracle extends Context.Service<Oracle>()('@rasm/test-shell/oracle', {
         return { environment, fixture: files, located, run, shell, written, zshenv };
     }),
 }) {
-    static readonly layer = Layer.provideMerge(Layer.effect(this, this.make), platform);
+    static readonly layer = this.make.pipe(Layer.effect(this), Layer.provideMerge(platform));
 }
 
 class Dialects extends Context.Service<Dialects>()('@rasm/test-shell/oracle/Dialects', {
@@ -88,7 +83,7 @@ class Dialects extends Context.Service<Dialects>()('@rasm/test-shell/oracle/Dial
         return { probed, named: inherited, localized };
     }),
 }) {
-    static readonly layer = Layer.provideMerge(Layer.effect(this, this.make), Layer.provideMerge(Layer.effect(Shell, Shell.make({ processor })), Oracle.layer));
+    static readonly layer = this.make.pipe(Layer.effect(this), Layer.provideMerge(Shell.make({ processor }).pipe(Layer.effect(Shell), Layer.provideMerge(Oracle.layer))));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

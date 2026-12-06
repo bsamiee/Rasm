@@ -55,7 +55,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     static readonly #released = new FinalizationRegistry<Identity>((identity) => {
         Option.match(Face.#held(identity), { onNone: () => MutableHashMap.remove(Face.#opened, identity), onSome: Function.constVoid });
     });
-    static readonly #held = (identity: Identity) => Option.flatMap(MutableHashMap.get(Face.#opened, identity), (opened) => Option.fromUndefinedOr(opened.deref()));
+    static readonly #held = (identity: Identity) => MutableHashMap.get(Face.#opened, identity).pipe(Option.flatMapNullishOr((opened) => opened.deref()));
     static readonly open = Effect.fn('Face.open')(function* (source: FontSource, instance: typeof Face.Instance.Type = Face.Instance.make({})) {
         const identity = { digest: hash('sha256', source.data), selection: source.postscriptName, instance };
         const held = Face.#held(identity);
@@ -97,7 +97,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             min,
             default: fallback,
             max,
-            value: Number.clamp({ minimum: min, maximum: max })(Option.getOrElse(Record.get(requested, tag), Function.constant(fallback))),
+            value: Record.get(requested, tag).pipe(Option.getOrElse(Function.constant(fallback)), Number.clamp({ minimum: min, maximum: max })),
             hidden: (flags & AxisFlags.HIDDEN) !== 0,
         }));
         const rounded = Record.fromIterableWith(axes, ({ tag, value }) => [tag, Names.spelled(value)]);

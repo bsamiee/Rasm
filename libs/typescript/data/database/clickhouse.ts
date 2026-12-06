@@ -159,7 +159,7 @@ const alterStatement = (sql: SqlClient.SqlClient, target: Statement.Fragment, cl
 const compileParts = Effect.fnUntraced(function* ({ declared: { columns }, ddl: { definitions, indexes } }: Effect.Success<ReturnType<typeof Reconciliation.ddl>>[number]) {
     const sql = yield* SqlClient.SqlClient;
     const maps = new Map(
-        Object.values(columns)
+        Record.values(columns)
             .filter(({ collection }) => Option.exists(collection, Column.Collection.$is('Map')))
             .map(({ name }) => [name, sql`mapKeys(${sql(name)})`]),
     );
@@ -187,7 +187,7 @@ const buildTableMetadata = ({ key, mergeTree: { version, expires, codecs } }: Ta
     parts: wanted.map(Struct.pick(['kind', 'name', 'digest', 'columns'])),
 });
 const recodeColumns = (sql: SqlClient.SqlClient, { columns, mergeTree }: Table, held: TableMetadata['codecs']) =>
-    Array.filterMap(Object.values(columns), ({ name }) => {
+    Array.filterMap(Record.values(columns), ({ name }) => {
         const codec = Record.get(mergeTree.codecs, name);
         return Equal.equals(codec, Record.get(held, name)) ? Result.failVoid : Result.succeed(sql`MODIFY COLUMN ${sql(name)} ${sql.literal(Option.match(codec, { onNone: () => 'REMOVE CODEC', onSome: (chain) => `CODEC(${chain.join(', ')})` }))}`);
     });
@@ -279,7 +279,7 @@ const ddlDialect: Omit<Engine['Service'], 'names' | 'plan' | 'execute'> = {
     rename: (sql, from, to) => sql`RENAME TABLE ${sql(from)} TO ${to}`,
     comment: (sql, _, identity) => ({ trailing: [sql`COMMENT ${stringLiteral(sql, Formatter.formatJson(identity))}`] }),
     refusals: ({ name: tableName, columns, indexes, references, mergeTree: { expires, version, codecs } }) => {
-        const all = Object.values(columns);
+        const all = Record.values(columns);
         const sources = new Set(Array.filterMap(all, ({ generated }) => (Option.isSome(generated) && Column.Generated.$is('Path')(generated.value) ? Result.succeed(generated.value.from) : Result.failVoid)));
         const expiring = Option.map(expires, Struct.get('column'));
         return [

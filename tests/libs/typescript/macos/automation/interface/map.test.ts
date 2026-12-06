@@ -356,7 +356,7 @@ describe(InterfaceMap, () => {
                     return yield* map.present;
                 }),
             ).pipe(Effect.provide(opened));
-            const read = yield* Effect.scoped(Effect.flatMap(InterfaceMap.open('com.adobe.InDesign', 'en'), ({ present }) => present)).pipe(Effect.provide(Layer.fresh(opened)));
+            const read = yield* InterfaceMap.open('com.adobe.InDesign', 'en').pipe(Effect.flatMap(Struct.get('present')), Effect.scoped, Effect.provide(Layer.fresh(opened)));
             assert.deepStrictEqual(Record.keys(written.containers).toSorted(), [DIALOG, LAYOUT].toSorted());
             assert.deepStrictEqual(read, written);
         }, Effect.provide(services)),
@@ -399,8 +399,8 @@ describe(InterfaceMap, () => {
         'reads a store holding a document an earlier shape wrote as if that document were absent, and writes it in the current shape at its next sighting',
         Effect.fnUntraced(function* () {
             const [opened, observed] = yield* Effect.all([store, newDocument]);
-            const recalled = Effect.scoped(Effect.flatMap(InterfaceMap.open('com.adobe.InDesign', 'en'), ({ present }) => present));
-            const sighted = (reads: typeof observed) => Effect.scoped(Effect.flatMap(InterfaceMap.open('com.adobe.InDesign', 'en'), ({ observe }) => Effect.forEach(reads, observe)));
+            const recalled = InterfaceMap.open('com.adobe.InDesign', 'en').pipe(Effect.flatMap(Struct.get('present')), Effect.scoped);
+            const sighted = (reads: typeof observed) => Effect.flatMap(InterfaceMap.open('com.adobe.InDesign', 'en'), ({ observe }) => Effect.forEach(reads, observe)).pipe(Effect.scoped);
             const [written, aged] = yield* Effect.gen(function* () {
                 const sql = yield* SqlClient.SqlClient;
                 yield* sighted(observed);
@@ -420,6 +420,7 @@ describe(InterfaceMap, () => {
             assert.deepStrictEqual(rewritten.containers[DIALOG]?.controls[UNITS]?.label, Option.some({ text: 'Units' }), 'the dialog sighted again reads back with its label in the current shape');
         }, Effect.provide(services)),
     );
+
     it.effect(
         'starts a write at the route that last passed read-back in this build, keeps every route that failed there, and starts over once the build changes',
         Effect.fnUntraced(function* () {
@@ -453,6 +454,7 @@ describe(InterfaceMap, () => {
             assert.strictEqual(passed.prove({ at: { container: DIALOG, control: '["AXButton","Missing"]' }, from: 'accessibility', outcome: Result.fail(new Error('gone')) }), passed, 'a proof for a control the map never read leaves the map as it was');
         }),
     );
+
     it.effect(
         'learns no route from a step whose Accessibility call went unanswered, whose instance exited, or whose state was unchanged',
         Effect.fnUntraced(function* () {

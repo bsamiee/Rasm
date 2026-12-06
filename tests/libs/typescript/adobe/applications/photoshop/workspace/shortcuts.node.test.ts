@@ -14,18 +14,11 @@ const PHOTOSHOP = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Photoshop 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const declared = Effect.map(readShortcuts(PHOTOSHOP).pipe(Effect.provideService(PreferencesFolder, `${FIXTURES}Preferences`), Effect.provide(layer)), ({ rows, toolbar }) => ({ tools: HashMap.fromIterable(rows), toolbar }));
-const folded = Effect.fnUntraced(function* (current: { readonly id: string; readonly label: string }, listed: Option.Option<readonly { readonly id: string; readonly label: string; readonly help?: string }[]> = Option.none()) {
-    const [described, tools] = yield* Effect.all([InterfaceDescription.fromToolbar({ current: Effect.succeed(current), ...Option.getOrUndefined(Option.map(listed, (each) => ({ listed: Effect.succeed(each) }))), select: () => Effect.void, changes: Stream.empty }).describe({}), declared]);
+const folded = Effect.fnUntraced(function* (current: { readonly id: string; readonly label: string }, listed?: readonly { readonly id: string; readonly label: string; readonly help?: string }[]) {
+    const [described, tools] = yield* Effect.all([InterfaceDescription.fromToolbar({ current: Effect.succeed(current), ...(listed !== undefined && { listed: Effect.succeed(listed) }), select: () => Effect.void, changes: Stream.empty }).describe({}), declared]);
     const folding = InterfaceDescription.applyTools(described, { tools: tools.tools, toolbar: tools.toolbar.flat() });
-    const choice = Array.findFirst(Array.flatMap(folding.containers, Struct.get('controls')), ({ kind }) => kind === 'choice');
-    const options = Array.map(
-        Option.getOrElse(
-            Option.flatMap(choice, (control) => Option.fromUndefinedOr(control.options)),
-            Array.empty,
-        ),
-        ({ locator, ...facts }) => [Array.lastNonEmpty(locator)[1], facts] as const,
-    );
-    return { tools, value: Option.getOrUndefined(Option.flatMap(choice, ({ value }) => Option.fromUndefinedOr(value))), options, pointer: folding.pointer };
+    const choice = Array.flatMap(folding.containers, Struct.get('controls')).find(({ kind }) => kind === 'choice');
+    return { tools, value: choice?.value, options: (choice?.options ?? []).map(({ locator, ...facts }) => [Array.lastNonEmpty(locator)[1], facts] as const), pointer: folding.pointer };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -38,14 +31,16 @@ describe(readShortcuts, () => {
         { tool: '$srmt', expected: { label: 'Single Row Marquee Tool' } },
     ])('states $tool from its active shortcut set', ({ tool, expected }) =>
         Effect.map(declared, ({ tools }) => {
-            assert.deepStrictEqual(Option.getOrUndefined(HashMap.get(tools, tool)), expected);
+            assert.deepStrictEqual(tools.pipe(HashMap.get(tool), Option.getOrUndefined), expected);
         }),
     );
+
     it.effect('leaves out a tool of the Select and Mask taskspace', () =>
         Effect.map(declared, ({ tools }) => {
             assert.isFalse(HashMap.has(tools, '$SLre'));
         }),
     );
+
     it.effect('groups the toolbar slots of its toolbar file by charID', () =>
         Effect.map(declared, ({ toolbar }) => {
             assert.strictEqual(toolbar.length, 22);
@@ -75,15 +70,13 @@ describe('readShortcuts folded into a toolbar description', () => {
             assert.strictEqual(options.length, new Set(tools.toolbar.flat()).size);
         }),
     );
+
     it.effect('keeps the label and help a host lists, filling a label equal to its key and each unstated shortcut', () =>
         Effect.map(
-            folded(
+            folded({ id: '$slbr', label: '$slbr' }, [
+                { id: '$pntb', label: 'Pinsel', help: 'Malt mit der Vordergrundfarbe' },
                 { id: '$slbr', label: '$slbr' },
-                Option.some([
-                    { id: '$pntb', label: 'Pinsel', help: 'Malt mit der Vordergrundfarbe' },
-                    { id: '$slbr', label: '$slbr' },
-                ]),
-            ),
+            ]),
             ({ value, options, pointer }) => {
                 assert.deepStrictEqual(options.slice(0, 2), [
                     ['$pntb', { label: 'Pinsel', help: 'Malt mit der Vordergrundfarbe', shortcut: { key: 'b', modifiers: [] } }],

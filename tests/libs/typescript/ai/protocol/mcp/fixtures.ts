@@ -87,11 +87,7 @@ class Probe extends Context.Service<Probe>()('@rasm/test-mcp/fixtures/Probe', {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const served = ({ calls }: Probe['Service']) => {
-    const called = <A, E, R>(name: string, answer: Effect.Effect<A, E, R>) =>
-        Effect.andThen(
-            Ref.update(calls, (held) => [...held, name]),
-            answer,
-        );
+    const called = <A, E, R>(name: string, answer: Effect.Effect<A, E, R>) => calls.pipe(Ref.update(Array.append(name)), Effect.andThen(answer));
     const image = McpSchema.ImageContent.make({ data: Uint8Array.fromBase64(PNG), mimeType: 'image/png' });
     const added = (name: string, blocks: readonly McpSchema.ContentBlock[]) =>
         called(
@@ -132,11 +128,11 @@ const registered = Effect.fnUntraced(function* ({ watched, versions }: Probe['Se
         schema: Templated,
         changes: SubscriptionRef.changes(versions),
         completion: { id: () => Effect.succeed([...IDS]) },
-        content: (_, id) => Effect.map(SubscriptionRef.get(versions), (held) => ({ id, templateTest: true as const, data: `Data for ID: ${id}`, version: held[id] ?? 0 })),
+        content: (_, id) => SubscriptionRef.get(versions).pipe(Effect.map((held) => ({ id, templateTest: true as const, data: `Data for ID: ${id}`, version: held[id] ?? 0 }))),
     });
 });
 
-const app = (probe: Probe['Service']) => Layer.merge(Layer.provide(Server.toolkit(Served), served(probe)), Layer.effectDiscard(registered(probe)));
+const app = (probe: Probe['Service']) => Server.toolkit(Served).pipe(Layer.provide(served(probe)), Layer.merge(Layer.effectDiscard(registered(probe))));
 
 const registrations = Layer.mergeAll(
     McpServer.toolkit(Tools).pipe(Layer.provide(Tools.toLayer({ echo: ({ value }) => Effect.succeed({ echoed: value }), secret: () => Effect.succeed('secret'), test_simple_text: () => Effect.succeed('upstream') }))),
@@ -183,9 +179,9 @@ const opened = Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapte
     yield* Effect.addFinalizer(() => Effect.promise(dispose));
     const stateless = Predicate.isTagged(protocol.runtime, 'Stateless');
     const post = (body: unknown, { method = 'POST', headers = {} }: Sent = {}) =>
-        Effect.flatMap(Effect.orDie(Schema.encodeUnknownEffect(Json)(body)), (text) => Effect.promise(() => handler(new Request(ENDPOINT, { method, headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', ...headers }, body: text }))));
+        Effect.orDie(Schema.encodeUnknownEffect(Json)(body)).pipe(Effect.flatMap((text) => Effect.promise(() => handler(new Request(ENDPOINT, { method, headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', ...headers }, body: text })))));
     const enveloped = ({ method, params = {}, ...rest }: Message & { readonly method: string }) => {
-        const meta = Option.getOrUndefined(Option.map(Schema.decodeUnknownOption(Meta)(params), ({ _meta }) => _meta));
+        const meta = Option.getOrUndefined(Schema.decodeUnknownOption(Meta)(params))?._meta;
         const named = Record.get(ROUTED, method).pipe(
             Option.flatMap((key) => Record.get(params, key)),
             Option.filter(Predicate.isString),
@@ -212,12 +208,12 @@ const opened = Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapte
     const answer = (method: string, params?: Record.ReadonlyRecord<string, unknown>, id?: string | number) => Effect.flatMap(call(method, params, id), (all) => Effect.fromNullishOr(all.at(-1)));
     const tool = (name: string, given: Record.ReadonlyRecord<string, unknown> = {}, extra: Record.ReadonlyRecord<string, unknown> = {}) => answer('tools/call', { name, arguments: given, ...extra });
     const request = (path: string, init?: RequestInit) => Effect.promise(() => handler(new Request(new URL(path, ENDPOINT), init)));
-    return { probe, post, request, messages, initialize, send: (message: Message) => send(held, message), call, answer, tool, called: (name: string, given?: Record.ReadonlyRecord<string, unknown>) => Effect.map(Effect.flatMap(tool(name, given), Schema.decodeUnknownEffect(Called)), Struct.get('result')) };
+    return { probe, post, request, messages, initialize, send: (message: Message) => send(held, message), call, answer, tool, called: (name: string, given?: Record.ReadonlyRecord<string, unknown>) => tool(name, given).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Called)), Effect.map(Struct.get('result'))) };
 });
 
 const names = (client: McpTest.Client) => Effect.map(client.listTools(), ({ tools }) => Array.map(tools, Struct.get('name')));
 const relisted = <A, E>(client: McpTest.Client, read: Effect.Effect<A, E>, done: Predicate.Predicate<A>) =>
-    Stream.concat(Stream.succeed('initial'), Stream.filter(Stream.map(Stream.fromQueue(client.notifications), Struct.get('method')), String.endsWith('/list_changed'))).pipe(
+    Stream.concat(Stream.succeed('initial'), Stream.fromQueue(client.notifications).pipe(Stream.map(Struct.get('method')), Stream.filter(String.endsWith('/list_changed')))).pipe(
         Stream.mapEffect(() => read),
         Stream.filter(done),
         Stream.runHead,

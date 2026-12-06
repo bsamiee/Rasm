@@ -38,7 +38,7 @@ const programs = new Policy({
                 decide: (invocation: Invocation) => {
                     const inline = invocation.arguments.collect('code').flatMap(({ words }) => Array.take(words, 1).map(({ text }) => text));
                     const fed = invocation.stdin._tag === 'Text' && Option.exists(invocation.arguments.input, ({ roles }) => roles.includes('code')) ? [invocation.stdin.text] : [];
-                    const written = Option.getOrElse(Option.map(Option.all([...inline, ...fed]), Array.join('\n')), () => '');
+                    const written = Option.match(Option.all([...inline, ...fed]), { onNone: () => '', onSome: Array.join('\n') });
                     return effects.test(written.replaceAll(stringLiteral, '""')) ? [Policy.Verdict.Deny({ subject: `${program} inline code`, reason: 'runs commands or deletes files, unjudged', values: { instead: 'run each as its own shell command' } })] : [];
                 },
             },
@@ -76,11 +76,9 @@ const programs = new Policy({
         program: 'sdef',
         decide: Effect.fnUntraced(function* (sdef, { cwd, path }) {
             const bundles = Array.getSomes(sdef.operands.map(({ word }) => word.text)).map((given) => path.resolve(cwd, given));
-            const plists = yield* Effect.forEach(bundles, (bundle) => execute(cwd)(['plutil', '-convert', 'json', '-o', '-', '--', path.join(bundle, 'Contents', 'Info.plist')]));
+            const plists = yield* Effect.forEach(bundles, (bundle) => execute(cwd)(['plutil', '-convert', 'json', '-o', '-', '--', path.join(bundle, 'Contents', 'Info.plist')]).pipe(Effect.map(Option.flatMap(Schema.decodeOption(InfoPlist)))));
             return Array.zip(bundles, plists)
-                .filter(([, stdout]) =>
-                    Option.exists(Option.flatMap(stdout, Schema.decodeOption(InfoPlist)), ({ CFBundlePackageType = 'APPL', OSAScriptingDefinition, OSAScriptingDefinitionIsDynamic }) => CFBundlePackageType === 'APPL' && (OSAScriptingDefinition === undefined || OSAScriptingDefinitionIsDynamic === true)),
-                )
+                .filter(([, info]) => Option.exists(info, ({ CFBundlePackageType = 'APPL', OSAScriptingDefinition, OSAScriptingDefinitionIsDynamic }) => CFBundlePackageType === 'APPL' && (OSAScriptingDefinition === undefined || OSAScriptingDefinitionIsDynamic === true)))
                 .map(([bundle]) =>
                     Policy.Verdict.Deny({
                         subject: `sdef ${bundle}`,

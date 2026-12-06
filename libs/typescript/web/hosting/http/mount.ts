@@ -100,7 +100,7 @@ const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Recor
     ]);
     const tracerFilter = Layer.effect(
         HttpMiddleware.TracerDisabledWhen,
-        Effect.map(HttpMiddleware.TracerDisabledWhen, (existing) => (request: HttpServerRequest.HttpServerRequest) => existing(request) || Option.exists(HttpServerRequest.toURL(request), ({ pathname }) => disabledPaths.has(pathname))),
+        HttpMiddleware.TracerDisabledWhen.useSync((existing) => (request: HttpServerRequest.HttpServerRequest) => existing(request) || Option.exists(HttpServerRequest.toURL(request), ({ pathname }) => disabledPaths.has(pathname))),
     );
     const resolved = Record.map(app.env, (binding, variable) =>
         WebApp.Binding.$match(binding, {

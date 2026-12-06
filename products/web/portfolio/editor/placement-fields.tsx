@@ -1,7 +1,7 @@
 import { Choice } from '@rasm/react-controls/choice';
 import { Field } from '@rasm/react-controls/field';
 import { MenuButton } from '@rasm/react-controls/menu-button';
-import { Match, Option, Record, String, Struct } from 'effect';
+import { Match, Record, String, Struct } from 'effect';
 import type { ReactNode } from 'react';
 import { choiceLayout, descriptionLabel, joinDetails, sheetLabel } from '#/media/labels';
 import { Asset, type Assets } from '#/model/asset';
@@ -17,7 +17,7 @@ const framings = [
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const present = <K extends 'caption' | 'alt' | 'description'>(key: K, input: string) => Option.getOrUndefined(Option.map(Option.liftPredicate(input, String.isNonEmpty), (text) => Record.singleton(key, text)));
+const present = <K extends 'caption' | 'alt' | 'description'>(key: K, input: string) => (String.isNonEmpty(input) ? Record.singleton(key, input) : undefined);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -66,7 +66,7 @@ const PlacementFields = ({ value, assets, onChange, children }: { readonly value
                         <MenuButton
                             aria-label="Video poster"
                             onAction={({ asset }) => onChange({ ...film, poster: asset })}
-                            options={Object.values(assets)
+                            options={Record.values(assets)
                                 .filter(Asset.guards.image)
                                 .map((asset) => ({ id: asset.id, label: asset.name, asset }))}
                         >

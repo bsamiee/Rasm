@@ -3,7 +3,7 @@ import { AlgorithmRegistry, getCrypto, parseCertificate as parseCertificateBlob,
 import { run } from '@rasm/process/run';
 import { Array, DateTime, Duration, Effect, flow, Option, Order, pipe, Record, Redacted, Result, Schema, String, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { Host as Address, NetAddress } from 'effect/net';
+import { Host as Address } from 'effect/net';
 import { SshError } from '#/error';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -134,7 +134,7 @@ const resolveValidBefore = Effect.fnUntraced(function* (afterInstant: DateTime.D
     if (!Duration.isFinite(span)) {
         return maxUint64;
     }
-    const beforeSec = BigInt(DateTime.toEpochSeconds(DateTime.addDuration(afterInstant, span)));
+    const beforeSec = BigInt(afterInstant.pipe(DateTime.addDuration(span), DateTime.toEpochSeconds));
     return beforeSec > afterSec ? beforeSec : yield* keyError('validity window must span at least one second')();
 });
 const decodeLegacySignature = UndefinedOr.liftThrowable((signature: Uint8Array, rule: { readonly algos: readonly string[]; readonly scalarBytes?: number }) => {
@@ -313,9 +313,9 @@ const SshKey = {
             readonly timeout?: Duration.Input | undefined;
         },
     ) {
-        const target = yield* Effect.fromResult(Result.orElse(NetAddress.ipFromString(host), () => Address.domainNameFromString(host))).pipe(Effect.mapError(SshError.of({ _tag: 'Protocol', detail: 'invalid host' }, host)));
-        const port = yield* Effect.fromResult(Result.transposeMapOption(Option.fromUndefinedOr(options?.port), (value) => (Schema.is(Schema.Port)(value) && value > 0 ? Result.succeed(value) : Result.fail(SshError.of({ _tag: 'Protocol', detail: 'invalid port' }, host)()))));
-        const timeout = yield* Effect.fromResult(Result.transposeMapOption(Option.fromUndefinedOr(options?.timeout), (input) => Result.fromOption(Option.filter(Duration.fromInput(input), Duration.isPositive), SshError.of({ _tag: 'Protocol', detail: 'invalid timeout' }, host))));
+        const target = yield* Address.hostFromString(host).pipe(Effect.fromResult, Effect.mapError(SshError.of({ _tag: 'Protocol', detail: 'invalid host' }, host)));
+        const port = yield* Result.transposeMapOption(Option.fromUndefinedOr(options?.port), (value) => (Schema.is(Schema.Port)(value) && value > 0 ? Result.succeed(value) : Result.fail(SshError.of({ _tag: 'Protocol', detail: 'invalid port' }, host)()))).pipe(Effect.fromResult);
+        const timeout = yield* Result.transposeMapOption(Option.fromUndefinedOr(options?.timeout), (input) => Duration.fromInput(input).pipe(Option.filter(Duration.isPositive), Result.fromOption(SshError.of({ _tag: 'Protocol', detail: 'invalid timeout' }, host)))).pipe(Effect.fromResult);
         const seconds = pipe(timeout, Option.filter(Duration.isFinite), Option.map(flow(Duration.toSeconds, Math.ceil, Order.clamp(Order.Number)({ minimum: 1, maximum: 2_147_483_647 }))));
         const types = options?.types === undefined ? [] : Array.dedupe(options.types);
         const args = Array.make('ssh-keyscan', '-q', ...Option.match(port, { onNone: () => [], onSome: (value) => ['-p', `${value}`] }), ...(types.length > 0 ? ['-t', types.join(',')] : []), ...Option.match(seconds, { onNone: () => [], onSome: (value) => ['-T', `${value}`] }), '--', Address.formatHost(target));

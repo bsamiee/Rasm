@@ -147,7 +147,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
             const [ssh, host] = yield* Effect.all([Ssh.make(folder), Schema.decodeEffect(Host)({ ...baseHost, user, identity: { _tag: 'Key', file, certificate } })]);
             const control = host.controlPath(path, folder);
             const configResult = yield* Effect.option(ssh.configure(host));
-            const read = yield* Effect.transposeOption(Option.map(configResult, () => resolveConfig(['-F', host.configPath(path, folder), 'somehost'])));
+            const read = yield* configResult.pipe(Option.as(resolveConfig(['-F', host.configPath(path, folder), 'somehost'])), Effect.transposeOption);
             const sunPathLimit = sunPath[process.platform] ?? 0;
             assert.deepStrictEqual(
                 Option.map(read, Struct.pick(['user', 'identityfile', 'certificatefile', 'controlpath', 'userknownhostsfile'])),

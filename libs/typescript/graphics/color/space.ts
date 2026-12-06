@@ -80,7 +80,7 @@ const ensureRegistered = () => {
         return;
     }
     Record.values(SPACES)
-        .filter((space) => !Object.hasOwn(ColorSpace.registry, space.id))
+        .filter((space) => !Record.has(ColorSpace.registry, space.id))
         .forEach((space) => {
             ColorSpace.register(space);
         });
@@ -100,7 +100,7 @@ const describe = (id: (typeof Id)['Type']) => {
         id,
         cssId: space.cssId,
         name: space.name,
-        coords: Object.keys(space.coords),
+        coords: Record.keys(space.coords),
         isPolar: space.isPolar,
         isUnbounded: space.isUnbounded,
         white: [wx, wy, wz] as readonly [number, number, number],

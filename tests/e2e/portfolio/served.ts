@@ -104,10 +104,10 @@ const served = Effect.gen(function* () {
         stdout: 'ignore',
         stderr: 'ignore',
     });
-    yield* Effect.raceFirst(
-        Effect.retry(Effect.timeout(HttpClient.filterStatusOk(client).get(new URL(WebApp.probes.readiness, origin)), '1 second'), { schedule: Schedule.spaced('100 millis') }),
-        Effect.flatMap(server.exitCode, (code) => new Cause.UnknownError(code, `${product} exits ${code} before it answers ${WebApp.probes.readiness}`)),
-    ).pipe(Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`${product} answers no ${WebApp.probes.readiness} at ${origin} within 20 seconds`) }));
+    const probe = Effect.timeout(HttpClient.filterStatusOk(client).get(new URL(WebApp.probes.readiness, origin)), '1 second').pipe(Effect.retry({ schedule: Schedule.spaced('100 millis') }));
+    yield* Effect.raceFirst(probe, server.exitCode.pipe(Effect.flatMap((code) => new Cause.UnknownError(code, `${product} exits ${code} before it answers ${WebApp.probes.readiness}`)))).pipe(
+        Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`${product} answers no ${WebApp.probes.readiness} at ${origin} within 20 seconds`) }),
+    );
     const reset = Effect.gen(function* () {
         const held = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(database, { timeout: 5000 })));
         const { script } = yield* Schema.decodeUnknownEffect(Cleared)(held.prepare(`SELECT group_concat(format('DELETE FROM "%w"', name), ';') AS script FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'`).get());

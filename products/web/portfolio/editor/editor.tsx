@@ -28,7 +28,7 @@ import { preview } from '#/site/state';
 
 const unsaved = Atom.make((get) => {
     const leaving = new AbortController();
-    if (Option.exists(AsyncResult.value(get(draft)), ({ portfolio: edited, saved }) => edited !== saved) || get(Uploader.pending).length > 0) {
+    if (AsyncResult.value(get(draft)).pipe(Option.exists(({ portfolio: edited, saved }) => edited !== saved)) || get(Uploader.pending).length > 0) {
         globalThis.addEventListener('beforeunload', (event) => event.preventDefault(), { signal: leaving.signal });
     }
     get.addFinalizer(() => leaving.abort());
@@ -114,14 +114,14 @@ const DraftEditor = (state: Atom.Success<typeof draft>) => {
         Match.when({ reloading: true }, () => 'Loading latest draft…'),
         Match.when({ saving: true }, () => 'Saving…'),
         Match.when({ changed: true }, () => 'Unsaved draft'),
-        Match.orElse(() => Option.match(AsyncResult.value(operation), { onNone: () => 'Private draft', onSome: (saved) => (saved.publish ? 'Draft saved and published' : 'Draft saved. Published work unchanged') })),
+        Match.orElse(() => operation.pipe(AsyncResult.value, Option.match({ onNone: () => 'Private draft', onSome: (saved) => (saved.publish ? 'Draft saved and published' : 'Draft saved. Published work unchanged') }))),
     );
     const current = (id: Entry['id']) => Array.findFirst(state.portfolio.entries, (item) => item.id === id);
     const idle = { last: Option.none<Entry['id']>(), placing: undefined, entering: undefined };
     const { last, placing, entering } = Workspace.$match(view, {
         Entries: (listing) => ({ ...idle, last: listing.last }),
-        Place: ({ entry, asset }) => ({ ...idle, placing: Option.getOrUndefined(Option.map(current(entry), (found) => ({ entry: found, asset }))) }),
-        Entry: ({ entry, composition }) => ({ ...idle, entering: Option.getOrUndefined(Option.map(current(entry), (found) => ({ entry: found, composition }))) }),
+        Place: ({ entry, asset }) => ({ ...idle, placing: Option.map(current(entry), (found) => ({ entry: found, asset })).pipe(Option.getOrUndefined) }),
+        Entry: ({ entry, composition }) => ({ ...idle, entering: Option.map(current(entry), (found) => ({ entry: found, composition })).pipe(Option.getOrUndefined) }),
     });
     return (
         <>

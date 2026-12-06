@@ -65,6 +65,7 @@ layer(served, { excludeTestServices: true })('presigned requests to S3', (it) =>
             );
         }),
     );
+
     it.effect(
         'assembles an object from presigned create, part, list, and complete requests',
         Effect.fnUntraced(function* () {
@@ -76,6 +77,7 @@ layer(served, { excludeTestServices: true })('presigned requests to S3', (it) =>
             assert.deepStrictEqual({ listed: Array.from(parts.text.matchAll(listed), (match) => match.groups?.['part']), completed: [completed.status, completed.code], assembled: yield* stat(key) }, { listed: ['1'], completed: [200, Option.none()], assembled: Option.some({ size: 34, mime }) });
         }),
     );
+
     it.effect(
         'removes a multipart upload with the parts it holds',
         Effect.fnUntraced(function* () {

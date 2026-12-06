@@ -55,7 +55,7 @@ class OsCounters extends Context.Service<
 >()('@rasm/telemetry/os-counters/OsCounters') {
     static readonly linux = Layer.effect(
         OsCounters,
-        Effect.map(FileSystem.FileSystem, (files) => ({
+        FileSystem.FileSystem.useSync((files) => ({
             interfaces: ignoreMissing(files.readFileString('/proc/net/dev')).pipe(Effect.map(Option.match({ onNone: Array.empty, onSome: parseProcNetDev }))),
             memory: readLinuxMemory(files),
             process: readLinuxProcess(files),

@@ -24,6 +24,7 @@ layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(services)), 
     reconciling(it, store);
     rows(it, store);
     storage(it, store);
+
     it.effect(
         'reopens a database file in a created folder with its rows and a table named under the prefix D1 reserves',
         Effect.fnUntraced(function* () {
@@ -55,6 +56,7 @@ layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(services)), 
             );
         }, Effect.provide(services)),
     );
+
     it.effect(
         'hashes equivalent catalogs identically regardless of table, column, or retired ordering',
         Effect.fnUntraced(function* () {
@@ -107,6 +109,7 @@ layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(services)), 
             assert.notStrictEqual(left, distinct);
         }),
     );
+
     it.effect(
         'opens URI and unnamed databases via SqliteNode.layerConfig and defers Table.watch invalidation until commit',
         Effect.fnUntraced(function* () {

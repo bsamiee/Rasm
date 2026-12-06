@@ -61,7 +61,7 @@ const receiver = Layer.unwrap(
             Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => new Cause.TimeoutError(`@rasm/hooks answers no ${WebApp.probes.readiness} on port ${port} within 30 seconds`) }),
             Effect.raceFirst(exited),
         );
-        return Layer.merge(Layer.succeed(HttpClient.HttpClient, client), PgClient.layer({ url: Redacted.make(database.getConnectionUri()) }));
+        return client.pipe(Layer.succeed(HttpClient.HttpClient), Layer.merge(PgClient.layer({ url: Redacted.make(database.getConnectionUri()) })));
     }),
 ).pipe(Layer.provide([layerNodeHttpOptions({ keepAlive: true }), services]));
 
@@ -79,6 +79,7 @@ layer(receiver, { excludeTestServices: true })('webhook receiver', (it) => {
             assert.deepStrictEqual(yield* added(posted(body, signed(now + offset, body, secret))), { answered: status, added: worked ? [{ id: digest(body), state: 'completed', attempts: 1 }] : [] });
         }),
     );
+
     it.effect(
         'answers a delivery a sender repeats after its work without working it again',
         Effect.fnUntraced(function* () {

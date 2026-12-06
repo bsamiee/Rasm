@@ -258,7 +258,7 @@ const reconcile = (snapshot: typeof ObservedSchema.Type, sql: SqlClient.SqlClien
             )
             .map((edge, index) => ({ ...edge, index })),
     });
-    const rebuiltSet = new Set(Graph.values(Graph.dfs(rebuildGraph, { start: Graph.findNodes(rebuildGraph, Struct.get('needsRebuild')) })));
+    const rebuiltSet = new Set(rebuildGraph.pipe(Graph.dfs({ start: Graph.findNodes(rebuildGraph, Struct.get('needsRebuild')) }), Graph.values));
     const [rebuilds, unbuilt] = Array.partition(
         tables,
         Filter.fromPredicate((entry) => rebuiltSet.has(entry)),

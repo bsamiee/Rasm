@@ -228,20 +228,20 @@ const substitution =
     ([name, substitute]: Pair) =>
         [name, { text: substitute, global }] as const;
 const listings: Readonly<Record<string, (call: CallExpr, literal: (word: Word | null | undefined) => Option.Option<string>) => readonly Pair[]>> = {
-    builtin: ({ args }, literal) => (Predicate.isTupleOf(2)(args) && Option.contains(literal(args[0]), 'enable') ? Option.toArray(Option.map(literal(args[1]), (name): Pair => [name, ''])) : []),
+    builtin: ({ args }, literal) => (Predicate.isTupleOf(2)(args) && Option.contains(literal(args[0]), 'enable') ? Option.toArray(literal(args[1])).map((name): Pair => [name, '']) : []),
     option: ({ args }, literal) => (Predicate.isTupleOf(2)(args) ? Option.toArray(Option.all([literal(args[0]), literal(args[1])])) : []),
     variable: ({ assigns }) => assigns.flatMap(({ name }) => (name === null ? [] : [[name.value, '']])),
     alias: ({ args, assigns }, literal) => {
         const assigned = assigns.map(({ name, value }) => Option.map(literal(value), (written): Pair => [name?.value ?? '', written]));
         const spelled = Option.map(literal(args[1]), (pair): Pair => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)]);
-        return Option.toArray(Option.filter(Option.firstSomeOf([...assigned, spelled]), ([name]) => identifier.test(name)));
+        return Option.toArray(Option.firstSomeOf([...assigned, spelled])).filter(([name]) => identifier.test(name));
     },
 };
 const ask = Effect.fnUntraced(function* (at: Parameters<typeof Dialect.probe>[0]) {
     const names = Array.dedupe(['IFS', 'OLDPWD', ...Record.keys(at.environment).filter((name) => identifier.test(name))]);
     const snippets = Record.values(features).map(([snippet]) => snippet);
     const { stdout: output } = yield* run([at.shell, '-c', report, at.shell, at.source ?? '', sentinel.format, ...snippets, '', ...names], { env: at.environment, extendEnv: false, within: at.timeout });
-    return yield* Effect.fromOption(Option.map(String.lastIndexOf(output, sentinel.text), (offset) => output.slice(offset + sentinel.text.length)));
+    return yield* Option.map(String.lastIndexOf(output, sentinel.text), (offset) => output.slice(offset + sentinel.text.length)).pipe(Effect.fromOption);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

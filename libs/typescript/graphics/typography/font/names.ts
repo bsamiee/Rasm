@@ -49,8 +49,7 @@ class Names extends Data.Class<{ readonly handle: Face; readonly entries: readon
     }
     generated(variations: Record.ReadonlyRecord<string, number>) {
         const nameLength = 127;
-        const named = Option.bind(Option.bindTo(this.prefix, 'prefix'), 'name', ({ prefix }) => Schema.encodeOption(Names.Generated)({ prefix, variations }));
-        return Option.map(named, ({ prefix, name }) => (name.length > nameLength ? `${prefix}-${sha1(new TextEncoder().encode(name)).toHex()}...` : name));
+        return Option.flatMap(this.prefix, (prefix) => Option.map(Schema.encodeOption(Names.Generated)({ prefix, variations }), (name) => (name.length > nameLength ? `${prefix}-${sha1(new TextEncoder().encode(name)).toHex()}...` : name)));
     }
 }
 

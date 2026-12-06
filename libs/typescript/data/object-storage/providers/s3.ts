@@ -14,7 +14,7 @@ import {
     type ServiceInputTypes,
     type ServiceOutputTypes,
 } from '@aws-sdk/client-s3';
-import { Array, ByteSize, Config, DateTime, Effect, Option, Redacted, type Scope, Stream } from 'effect';
+import { Array, ByteSize, Config, DateTime, Effect, Option, Redacted, type Scope, Stream, UndefinedOr } from 'effect';
 import { isSha256Base64 } from 'partial-content';
 import { s3Store } from 'partial-content/s3';
 import { StorageError } from '#/error';
@@ -129,7 +129,7 @@ const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters
                     credentials: {
                         accessKeyId: Redacted.value(accessKeyId),
                         secretAccessKey: Redacted.value(secretAccessKey),
-                        ...Option.getOrUndefined(Option.map(sessionToken, (token) => ({ sessionToken: Redacted.value(token) }))),
+                        ...Option.match(sessionToken, { onNone: () => ({}), onSome: (token) => ({ sessionToken: Redacted.value(token) }) }),
                     },
                 }),
         ),
@@ -147,7 +147,7 @@ const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters
         ...ObjectStorage.sigV4(bucket, { endpoint, publicEndpoint, region, accessKeyId, secretAccessKey, sessionToken }),
         head,
         get: Effect.fnUntraced(function* (key, options = {}) {
-            const range = Option.getOrUndefined(Option.map(Option.fromUndefinedOr(options.range), ({ start, end }) => (end === undefined ? `bytes=${start}-` : `bytes=${start}-${end}`)));
+            const range = UndefinedOr.map(options.range, ({ start, end }) => (end === undefined ? `bytes=${start}-` : `bytes=${start}-${end}`));
             const result = yield* send('get', new GetObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED', Range: range, IfMatch: options.ifMatch }), key);
             const info = objectInfo(key, result.ContentRange === undefined ? result : { ...result, ChecksumSHA256: undefined });
             if (result.Body === undefined) {
@@ -238,11 +238,9 @@ const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters
             return Option.getOrElse(yield* head(destinationKey), () => objectInfo(destinationKey, { ...result.CopyObjectResult, ContentLength: source?.ContentLength, ContentType: contentType, ContentEncoding: source?.ContentEncoding, Metadata: metadata }));
         }),
         list: ({ prefix, delimiter, limit } = {}) =>
-            Stream.unwrap(
-                Effect.map(Effect.abortSignal, (abortSignal) =>
-                    Stream.fromAsyncIterable(paginateListObjectsV2({ client, stopOnSameToken: true, ...(limit === undefined ? {} : { pageSize: Math.min(limit, S3_BATCH_LIMIT) }) }, { Bucket: bucket, Prefix: prefix, Delimiter: delimiter }, { abortSignal }), s3Error('list', prefix)),
-                ),
-            ).pipe(
+            Effect.abortSignal.pipe(
+                Effect.map((abortSignal) => Stream.fromAsyncIterable(paginateListObjectsV2({ client, stopOnSameToken: true, ...(limit === undefined ? {} : { pageSize: Math.min(limit, S3_BATCH_LIMIT) }) }, { Bucket: bucket, Prefix: prefix, Delimiter: delimiter }, { abortSignal }), s3Error('list', prefix))),
+                Stream.unwrap,
                 Stream.map((page) => [...(page.Contents ?? []).flatMap((item) => (item.Key === undefined ? [] : [{ _tag: 'Object' as const, info: objectInfo(item.Key, item) }])), ...(page.CommonPrefixes ?? []).flatMap((item) => (item.Prefix === undefined ? [] : [{ _tag: 'Prefix' as const, prefix: item.Prefix }]))]),
                 Stream.flattenIterable,
             ),

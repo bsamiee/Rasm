@@ -50,11 +50,9 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
 
     static readonly group = <R extends Rpc.Any>(rpcs: RpcGroup.RpcGroup<R>) => UxpPeer.Events.merge(rpcs.middleware(Dialogs));
     static readonly dialogs = <R>(effect: Effect.Effect<unknown, HostError, Scope.Scope | R>) =>
-        Layer.effect(Dialogs)(
-            Effect.map(Effect.context<R>(), (services) => {
-                const suppress = Effect.updateContext(effect, (scope: Context.Context<Scope.Scope>) => Context.merge(services, scope));
-                return (request) => Effect.scoped(Effect.andThen(suppress, request));
-            }),
+        Effect.context<R>().pipe(
+            Effect.map((services) => Dialogs.of((request) => Effect.updateContext(effect, (scope: Context.Context<Scope.Scope>) => Context.merge(services, scope)).pipe(Effect.andThen(request), Effect.scoped))),
+            Layer.effect(Dialogs),
         );
     static readonly listener = (origin: string | Predicate.Predicate<Option.Option<string>> = UxpPeer.origin) => ({
         path: UxpPeer.path,

@@ -87,7 +87,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                 HttpRouter.add('POST', Session.paths.signOut, signOutHandler),
                 Layer.effect(
                     Headers.CurrentRedactedNames,
-                    Effect.map(Headers.CurrentRedactedNames, (existing) => Array.dedupe([...existing, ...redactedHeaders])),
+                    Headers.CurrentRedactedNames.useSync((existing) => Array.dedupe([...existing, ...redactedHeaders])),
                 ),
             );
             return { read: resolveUser(read), allowed, routes };
@@ -132,7 +132,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
     // --- [LAYERS]
 
     static readonly layer = (allowedEmails: readonly string[] = [], options?: { readonly development?: boolean }) => Layer.effect(Identity, Identity.make(allowedEmails, options));
-    static readonly routes = Layer.unwrap(Effect.map(Identity, Struct.get('routes')));
+    static readonly routes = Identity.pipe(Effect.map(Struct.get('routes')), Layer.unwrap);
 
     // --- [READERS]
 

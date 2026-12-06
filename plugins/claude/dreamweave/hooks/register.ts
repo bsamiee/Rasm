@@ -1,5 +1,5 @@
 import type { Action } from '@rasm/agent-policy/action';
-import { Policy } from '@rasm/agent-policy/policy';
+import { Policy, type Verdict } from '@rasm/agent-policy/policy';
 import { Report } from '@rasm/agent-report';
 import { enforce } from '@rasm/claude-code/enforcement';
 import { Engine } from '@rasm/claude-code/engine';
@@ -97,7 +97,7 @@ const told = (memories: Ref.Ref<readonly Memory[]>, read: Ref.Ref<Opened>) =>
     Effect.fnUntraced(function* (agent: Agent, reach: Reach) {
         const [held, opened] = yield* Effect.all([Ref.get(memories), Ref.get(read)]);
         yield* Ref.update(read, HashSet.union(HashSet.fromIterable(held.filter(({ file }) => reach.paths.includes(file)).map(({ memory }) => ({ agent, memory })))));
-        return held.flatMap((each) => {
+        return held.flatMap((each): readonly Verdict<'Read'>[] => {
             const said = { subject: `memory ${each.memory}`, next: Report.toolCall('Read', { file_path: each.file }) };
             return Match.value({
                 refused: !HashSet.has(opened, { agent, memory: each.memory }) && (ran(each.refuse.programs, reach) || calls(each.refuse.tools, reach)),
@@ -130,7 +130,7 @@ function register(on: On) {
     const state: { root?: string } = {};
     const [memories, read, lock] = [Ref.makeUnsafe<readonly Memory[]>([]), Ref.makeUnsafe<Opened>(HashSet.empty()), Semaphore.makeUnsafe(1)];
     const queued = Semaphore.withPermit(lock);
-    const refreshed = (root: string) => Effect.tap(queued(regenerate(root, memories)), () => Engine.use((engine) => engine.invalidate('prompt.context')));
+    const refreshed = (root: string) => regenerate(root, memories).pipe(queued, Effect.tap(Engine.use((engine) => engine.invalidate('prompt.context'))));
     mount(
         on,
         {
@@ -177,14 +177,7 @@ function register(on: On) {
                     yield* Engine.use((engine) => engine.deliver(Engine.Delivery.Note({ text: report, agent: Option.none() })));
                     return answer;
                 }),
-                'classic.PostCompact': (e, next) =>
-                    Effect.andThen(
-                        Ref.update(
-                            read,
-                            HashSet.filter((entry) => !Equal.equals(entry.agent, Option.fromUndefinedOr(e.agent_id))),
-                        ),
-                        next(e),
-                    ),
+                'classic.PostCompact': (e, next) => read.pipe(Ref.update(HashSet.filter((entry) => !Equal.equals(entry.agent, Option.fromUndefinedOr(e.agent_id)))), Effect.andThen(next(e))),
             },
         },
         skills,

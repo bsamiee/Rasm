@@ -155,7 +155,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
         if (!Duration.isFinite(duration) || Duration.isGreaterThan(duration, maximum)) {
             return StorageError.of({ reason: { _tag: 'Unsupported', detail: Duration.isFinite(duration) ? `signed URL expiry exceeds ${Duration.format(maximum)}` : 'signed URL expiry must be finite' }, operation: 'sign', key });
         }
-        return Effect.succeed(Duration.max(duration, SIGN_EXPIRY.minimum));
+        return duration.pipe(Duration.max(SIGN_EXPIRY.minimum), Effect.succeed);
     };
     static readonly clampRange = (key: string, range: { readonly start: number; readonly end?: number }, totalSize: ByteSize.ByteSize): Effect.Effect<{ readonly start: number; readonly end: number; readonly length: number }, StorageError> => {
         if (!isValidRange(range)) {
@@ -231,7 +231,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
         });
         return { endpoint, sign } as const;
     };
-    static readonly layer = <E = never, R = never>(build: Effect.Effect<Backend, E, R | Scope.Scope>) => Layer.effect(ObjectStorage, Effect.flatMap(build, ObjectStorage.make));
+    static readonly layer = <E = never, R = never>(build: Effect.Effect<Backend, E, R | Scope.Scope>) => build.pipe(Effect.flatMap(ObjectStorage.make), Layer.effect(ObjectStorage));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

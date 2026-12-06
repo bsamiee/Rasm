@@ -93,13 +93,13 @@ const encodeSwatch = (swatch: (typeof Palette.Swatch)['Type'], extensionKey?: st
     };
 };
 
-const encodeSwatches = (swatches: readonly (typeof Palette.Swatch)['Type'][], extensionKey?: string) => Object.fromEntries(swatches.map((swatch) => [swatch.name, encodeSwatch(swatch, extensionKey)]));
+const encodeSwatches = (swatches: readonly (typeof Palette.Swatch)['Type'][], extensionKey?: string) => Record.fromIterableWith(swatches, (swatch) => [swatch.name, encodeSwatch(swatch, extensionKey)]);
 
 const encode = (palette: Palette, options?: { readonly pretty?: boolean; readonly extensionKey?: string }): Result.Result<string, ColorError> => {
     const root: Record<string, unknown> = {
         ...(palette.name === undefined ? {} : { $description: palette.name }),
         ...encodeSwatches(palette.swatches, options?.extensionKey),
-        ...Object.fromEntries(palette.groups.map((group) => [group.name, { $type: 'color', ...encodeSwatches(group.swatches, options?.extensionKey) }])),
+        ...Record.fromIterableWith(palette.groups, (group) => [group.name, { $type: 'color', ...encodeSwatches(group.swatches, options?.extensionKey) }]),
     };
     return Schema.encodeResult(options?.pretty === false ? JsonDocument : JsonDocumentPretty)(root).pipe(Result.mapError(codecFail('failed to encode DTCG JSON', 'dtcg')));
 };
@@ -120,14 +120,14 @@ const decodeSwatchToken = (name: string, raw: Readonly<Record<PropertyKey, unkno
 
 const collectGroupSwatches = (node: Readonly<Record<PropertyKey, unknown>>, prefix: string, inheritedType: string | undefined, subject: string, extensionKey?: string): Result.Result<readonly (typeof Palette.Swatch)['Type'][], ColorError> => {
     const groupType = Predicate.isString(node['$type']) ? node['$type'] : inheritedType;
-    const entries = Object.entries(node).filter(([key]) => !key.startsWith('$'));
+    const entries = Record.toEntries(node).filter(([key]) => !key.startsWith('$'));
     return Result.all(
         entries.map(([key, value]) => {
             if (!Predicate.isReadonlyObject(value)) {
                 return Result.fail(codecFail(`invalid DTCG entry ${key}`, subject)());
             }
             const name = prefix.length === 0 ? key : `${prefix}.${key}`;
-            return Object.hasOwn(value, '$value') ? Result.map(decodeSwatchToken(name, value, groupType, subject, extensionKey), EffectArray.of) : collectGroupSwatches(value, name, groupType, subject, extensionKey);
+            return Record.has(value, '$value') ? Result.map(decodeSwatchToken(name, value, groupType, subject, extensionKey), EffectArray.of) : collectGroupSwatches(value, name, groupType, subject, extensionKey);
         }),
     ).pipe(Result.map((lists) => lists.flat()));
 };
@@ -136,7 +136,7 @@ const decodeTopEntry = (key: string, value: unknown, rootType: string | undefine
     if (!Predicate.isReadonlyObject(value)) {
         return Result.fail(codecFail(`invalid top-level entry ${key}`, subject)());
     }
-    return Object.hasOwn(value, '$value')
+    return Record.has(value, '$value')
         ? Result.map(decodeSwatchToken(key, value, rootType, subject, extensionKey), (swatch) => ({ _tag: 'swatch' as const, swatch }))
         : Result.map(collectGroupSwatches(value, '', rootType, subject, extensionKey), (swatches) => ({ _tag: 'group' as const, group: Palette.Group.make({ name: key, swatches }) }));
 };

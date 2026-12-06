@@ -100,11 +100,11 @@ const mounting = (requested: Ref.Ref<readonly string[]>, mount: (at: string) => 
         Effect.gen(function* () {
             const given = commandLine(command);
             yield* Ref.update(requested, Array.append(given.join(' ')));
-            yield* Effect.transposeOption(Option.map(Array.get(given, given.indexOf('--mountPoint') + 1).pipe(Option.filter(() => given.includes('attach'))), mount));
+            yield* Option.filter(Array.get(given, given.indexOf('--mountPoint') + 1), () => given.includes('attach')).pipe(Option.map(mount), Effect.transposeOption);
             return exited;
         }),
     );
-const unspawned = (requested: Ref.Ref<readonly string[]>, refused: PlatformError.PlatformError) => ChildProcessSpawner.make((command) => Effect.andThen(Ref.update(requested, Array.append(commandLine(command).join(' '))), refused));
+const unspawned = (requested: Ref.Ref<readonly string[]>, refused: PlatformError.PlatformError) => ChildProcessSpawner.make((command) => requested.pipe(Ref.update(Array.append(commandLine(command).join(' '))), Effect.andThen(refused)));
 const readDefinition = Effect.fnUntraced(function* (name: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const folder = yield* fs.makeTempDirectoryScoped();
@@ -184,7 +184,7 @@ it.layer(layer)('ExtendScript object model', (methods) => {
         Effect.fnUntraced(function* () {
             const [fs, requested] = yield* Effect.all([FileSystem.FileSystem, Ref.make<readonly string[]>([])]);
             const [folder, refused] = [yield* fs.makeTempDirectoryScoped(), PlatformError.systemError({ _tag: 'NotFound', module: 'ChildProcess', method: 'spawn' })];
-            const failed = yield* Effect.flip(Effect.provideService(readDeclarations(HOST, folder), ChildProcessSpawner.ChildProcessSpawner, unspawned(requested, refused)));
+            const failed = yield* readDeclarations(HOST, folder).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, unspawned(requested, refused)), Effect.flip);
             assert.deepStrictEqual([failed, Array.map(yield* Ref.get(requested), (argv) => argv.endsWith('.dmg'))], [refused, [true]]);
         }, Effect.scoped),
     );
@@ -196,7 +196,7 @@ it.layer(layer)('ExtendScript object model', (methods) => {
             const folder = yield* fs.makeTempDirectoryScoped();
             const mount = (at: string) =>
                 Effect.andThen(fs.makeDirectory(path.dirname(path.join(at, PAYLOAD)), { recursive: true }), Stream.fromIterable(Array.map(DECLARATIONS, (member) => Zip.file(member, '<dictionary/>'))).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.run(fs.sink(path.join(at, PAYLOAD))), Effect.orDie));
-            const failed = yield* Effect.flip(Effect.provideService(readDeclarations(HOST, folder), ChildProcessSpawner.ChildProcessSpawner, mounting(requested, mount)));
+            const failed = yield* readDeclarations(HOST, folder).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, mounting(requested, mount)), Effect.flip);
             const [attach, eject] = yield* Ref.get(requested);
             assert.instanceOf(failed, Cause.UnknownError);
             assert.deepStrictEqual(

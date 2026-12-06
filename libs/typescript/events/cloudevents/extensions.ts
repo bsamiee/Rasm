@@ -86,13 +86,13 @@ const compose: ComposeExtensions = (first: ExtensionStruct, ...rest: readonly Ex
 const read = <S extends SyncExtensionSpec>(spec: S, event: CloudEvent, options?: SchemaAST.ParseOptions): Result.Result<S['Type'], CloudEventError> =>
     pipe(
         event.extensions,
-        Record.filterMap((value, key) => (Object.hasOwn(spec.fields, key) ? Result.succeed(DateTime.isDateTime(value) ? DateTime.formatIso(value) : value) : Result.failVoid)),
+        Record.filterMap((value, key) => (Record.has(spec.fields, key) ? Result.succeed(DateTime.isDateTime(value) ? DateTime.formatIso(value) : value) : Result.failVoid)),
         Schema.decodeResult(spec, options),
         Result.mapError((error) => CloudEventError.invalidAttribute(Struct.keys(spec.fields).join(','), error.message)(error)),
     );
 
 const readOptional = <S extends SyncExtensionSpec>(spec: S, event: CloudEvent, options?: SchemaAST.ParseOptions): Result.Result<Option.Option<S['Type']>, CloudEventError> =>
-    Struct.keys(spec.fields).some((key) => Object.hasOwn(event.extensions, key)) ? Result.map(read(spec, event, options), Option.some) : Result.succeedNone;
+    Struct.keys(spec.fields).some((key) => Record.has(event.extensions, key)) ? Result.map(read(spec, event, options), Option.some) : Result.succeedNone;
 
 const write =
     <S extends SyncExtensionSpec>(spec: S, values: S['Type'], options?: SchemaAST.ParseOptions) =>

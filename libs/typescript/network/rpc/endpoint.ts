@@ -159,7 +159,7 @@ class Endpoint<Rpcs extends Rpc.Any> {
 
     #makeClient<E, R>(protocol: Layer.Layer<RpcClient.Protocol, E, R | RpcSerialization.RpcSerialization>, makeOptions: ClientMakeOptions) {
         return Effect.gen({ self: this }, function* () {
-            const context = yield* Layer.build(Layer.provide(protocol, this.#serialization));
+            const context = yield* protocol.pipe(Layer.provide(this.#serialization), Layer.build);
             const client = yield* RpcClient.make(this.group, makeOptions).pipe(Effect.provide(context));
             return this.#onRequest === undefined ? client : Telemetry.wrapClient(client);
         });

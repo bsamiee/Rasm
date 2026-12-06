@@ -51,7 +51,7 @@ const Path = Schema.Union([Schema.Struct({ steps: Schema.Array(Step) }), Schema.
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const walked = (specifier: string) => Effect.flatMap(Effect.orDie(Schema.decodeEffect(Specifier.FromString)(specifier)), (parsed) => HELD.resolve(parsed));
+const walked = (specifier: string) => Effect.orDie(Schema.decodeEffect(Specifier.FromString)(specifier)).pipe(Effect.flatMap((parsed) => HELD.resolve(parsed)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

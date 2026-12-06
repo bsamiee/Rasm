@@ -13,15 +13,7 @@ const ILLUSTRATOR = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Illustra
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const declared = readShortcuts(ILLUSTRATOR).pipe(Effect.provideService(PreferencesFolder, `${FIXTURES}Preferences`), Effect.provide(layer));
-const stated = (tool: string) =>
-    Effect.map(declared, ({ rows }) =>
-        Option.getOrUndefined(
-            Option.map(
-                Array.findFirst(rows, ([key]) => key === tool),
-                ([, held]) => held,
-            ),
-        ),
-    );
+const stated = (tool: string) => Effect.map(declared, ({ rows }) => rows.find(([key]) => key === tool)?.[1]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -37,6 +29,7 @@ describe(readShortcuts, () => {
             assert.deepStrictEqual(held, expected);
         }),
     );
+
     it.effect('leaves out menu commands', () =>
         Effect.map(declared, ({ rows }) => {
             assert.notInclude(Array.map(rows, Tuple.get(0)), 'cut2');

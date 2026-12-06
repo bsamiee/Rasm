@@ -14,7 +14,7 @@ import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/s
 import { findUxpLogs } from '@rasm/uxp/logs';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Cache, Cause, Config, Context, Duration, Effect, Exit, FileSystem, HashMap, Layer, Option, Predicate, Record } from 'effect';
+import { Array, Cache, Cause, Config, Context, Duration, Effect, Exit, FileSystem, Function, HashMap, Layer, Option, Predicate, Record } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
 
@@ -56,7 +56,7 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
             logs: (row: Listed) => Effect.provideService(findUxpLogs(row), FileSystem.FileSystem, files),
             route: Effect.fnUntraced(function* <P extends { readonly application: UxpPeer['application'] }>(peers: Array.NonEmptyReadonlyArray<P>) {
                 const [handle, known] = yield* Effect.all([Server.Handle.current, catalog.byBundle]);
-                const targeted = yield* Effect.transposeOption(Option.map(handle, (state) => state.get(Target)));
+                const targeted = yield* Effect.transposeOption(handle.pipe(Option.map((state) => state.get(Target))));
                 const selected = Option.flatMap(targeted, (state) => state.held);
                 const target = selected.pipe(
                     Option.flatMap(({ bundle }) => Record.get(known, bundle)),
@@ -78,10 +78,10 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const read = Effect.fnUntraced(function* (row: Listed) {
-    const [shortcuts, catalogued] = yield* Effect.all([Effect.transposeOption(Option.map(Record.get(SHORTCUTS, row.product), (reader) => reader(row))), readToolCatalog(row)], { concurrency: 'unbounded' });
+    const [shortcuts, catalogued] = yield* Effect.all([Record.get(SHORTCUTS, row.product).pipe(Option.map(Function.apply(row)), Effect.transposeOption), readToolCatalog(row)], { concurrency: 'unbounded' });
     const found = Option.getOrUndefined(shortcuts);
     const declaration: ToolSpecs = {
-        tools: Array.reduce([...(found?.rows ?? []), ...catalogued], HashMap.empty<string, HashMap.HashMap.Value<ToolSpecs['tools']>>(), (acc, [key, tool]) => HashMap.set(acc, key, { ...tool, ...Option.getOrUndefined(HashMap.get(acc, key)) })),
+        tools: Array.reduce([...(found?.rows ?? []), ...catalogued], HashMap.empty<string, HashMap.HashMap.Value<ToolSpecs['tools']>>(), (acc, [key, tool]) => HashMap.set(acc, key, { ...tool, ...acc.pipe(HashMap.get(key), Option.getOrUndefined) })),
         ...(found?.toolbar === undefined ? {} : { toolbar: found.toolbar }),
     };
     return declaration;

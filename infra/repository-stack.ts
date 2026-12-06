@@ -38,14 +38,14 @@ const Release = Schema.String.check(Schema.isPattern(/^[0-9.]+$/u));
 const Feed = Schema.TemplateLiteralParser(['SPARKLE_FEED_URL = ', Schema.URLFromString]);
 const Form = Schema.String.pipe(
     Schema.decodeTo(Schema.Unknown, {
-        decode: SchemaGetter.transformEffect((text: string, options) => Effect.mapError(Effect.fromResult(Yaml.parse(text)), (cause) => new SchemaIssue.InvalidValue({ expected: 'YAML', cause }, text, options))),
+        decode: SchemaGetter.transformEffect((text: string, options) => Effect.fromResult(Yaml.parse(text)).pipe(Effect.mapError((cause) => new SchemaIssue.InvalidValue({ expected: 'YAML', cause }, text, options)))),
         encode: SchemaGetter.forbiddenEncoding,
     }),
     Schema.decodeTo(Schema.Struct({ description: Schema.NonEmptyString, labels: Schema.NonEmptyArray(Schema.Literals(Struct.keys(palette))) })),
 );
 const Runner = Schema.String.pipe(
     Schema.decodeTo(Schema.Unknown, {
-        decode: SchemaGetter.transformEffect((text: string, options) => Effect.mapError(Effect.fromResult(Toml.parse(text)), (cause) => new SchemaIssue.InvalidValue({ expected: 'TOML', cause }, text, options))),
+        decode: SchemaGetter.transformEffect((text: string, options) => Effect.fromResult(Toml.parse(text)).pipe(Effect.mapError((cause) => new SchemaIssue.InvalidValue({ expected: 'TOML', cause }, text, options)))),
         encode: SchemaGetter.forbiddenEncoding,
     }),
     Schema.decodeTo(Schema.Struct({ bootstrap: Schema.Struct({ users: Schema.Record(Schema.String, Schema.Unknown) }) })),
@@ -89,7 +89,7 @@ const repositoryStack = Effect.fnUntraced(function* (
     const environments = Record.map(identities, (_, environment) => new RepositoryEnvironment(`${name}-${environment}`, { repository, environment }).environment);
     const synced = { integration: '51df65fc-7097-4d4d-a4ca-308ce2a5918a', project: doppler, syncTarget: 'repo', repoName: repository, deleteBehavior: 'delete_from_target' };
     const bucket = new R2Bucket(`${name}-updates`, { accountId, name: `${name.toLowerCase()}-updates` }, { protect: true });
-    const [tags, deployer] = [Array.dedupe(Object.values(hosts).flatMap((row) => row.tags)), 'tag:deploy'];
+    const [tags, deployer] = [Array.dedupe(Record.values(hosts).flatMap((row) => row.tags)), 'tag:deploy'];
     const policy = {
         tagOwners: Record.fromIterableWith([...tags, deployer], (tag) => [tag, ['autogroup:admin']]),
         grants: [{ src: ['*'], dst: ['*'], ip: ['*'] }],

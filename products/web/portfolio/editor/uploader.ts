@@ -39,7 +39,7 @@ const Destination = Data.taggedEnum<Destination>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hasPendingHero = (queued: Readonly<Record<string, UppyFile<UploadMeta, Body>>>) => Object.values(queued).some((item) => Destination.$is('Hero')(item.meta.destination) && item.progress.uploadComplete !== true);
+const hasPendingHero = (queued: Readonly<Record<string, UppyFile<UploadMeta, Body>>>) => Record.values(queued).some((item) => Destination.$is('Hero')(item.meta.destination) && item.progress.uploadComplete !== true);
 const unreadableMessage = Match.type<string>().pipe(
     Match.when(Match.is(...PdfAsset.fields.mime.literals), () => 'Browser cannot read PDF. Remove it and add new export'),
     Match.when(Match.is(...VideoAsset.fields.mime.literals), () => 'Browser cannot play video. Remove it and add H.264 MP4 or VP9 WebM export'),
@@ -153,7 +153,7 @@ const uppy = Atom.make((get) => {
     get.mount(preprocessing);
     return instance;
 }).pipe(Atom.keepAlive);
-const files = MediaUploader.select(rawUppy, ({ files: queued }) => Object.values(queued)).pipe(Atom.withEquality(Equivalence.Array(Equivalence.strictEqual<UppyFile<UploadMeta, Body>>())));
+const files = MediaUploader.select(rawUppy, ({ files: queued }) => Record.values(queued)).pipe(Atom.withEquality(Equivalence.Array(Equivalence.strictEqual<UppyFile<UploadMeta, Body>>())));
 const pending = Atom.make((get) => Array.filterMap(get(files), (file) => (file.progress.uploadComplete === true ? Result.failVoid : Result.succeed(file.meta.destination)))).pipe(Atom.withEquality(Equivalence.Array(Equivalence.strictEqual<Destination>())));
 const Uploader = { Destination, destination, uppy, files, pending } as const;
 

@@ -42,7 +42,7 @@ const preflight = Effect.fn('preflight')(function* (targets: readonly Document[]
             const finished = Option.isNone(profile) ? Option.flatMap(live, flow(readAggregated, Result.getSuccess)) : Option.none();
             const waited = Effect.acquireRelease(Effect.try({ try: () => app.preflightProcesses.add(target, chosen), catch: refused }), (process) => Effect.orDie(Effect.try({ try: () => process.remove(), catch: refused }))).pipe(
                 Effect.tap((process) => Effect.try({ try: () => process.waitForProcess(), catch: refused })),
-                Effect.flatMap((process) => Effect.fromResult(Result.mapError(readAggregated(process), refused))),
+                Effect.flatMap(flow(readAggregated, Result.mapError(refused), Effect.fromResult)),
                 Effect.scoped,
             );
             return yield* Effect.all({ targetObject: reference(target), appliedProfile: reference(chosen), aggregatedResults: Option.match(finished, { onSome: Effect.succeed, onNone: () => waited }) });

@@ -147,8 +147,8 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Aut
     const routed = Event.match({
         installations: listings.set,
         instances: onResult('instances', snapshots.set),
-        changed: onResult('event', (event) => Effect.asVoid(PubSub.publish(changes, event))),
-        observed: (report) => Effect.asVoid(PubSub.publish(observations, report)),
+        changed: onResult('event', (event) => changes.pipe(PubSub.publish(event), Effect.asVoid)),
+        observed: (report) => observations.pipe(PubSub.publish(report), Effect.asVoid),
         session: onResult('session', (value) => SubscriptionRef.set(sessionRef, Option.some(value))),
     });
     const subscription = client.subscribe().pipe(Stream.catchIf(Predicate.mapInput(Predicate.not(Schema.is(Socket.SocketOpenError)), Struct.get('reason')), (error) => Stream.fromEffectDrain(Effect.logWarning('server connection ended, resubscribing', error))));
@@ -165,7 +165,7 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Aut
         ),
         Effect.forkScoped,
     );
-    const ended = Effect.andThen(Fiber.join(pushing), Effect.never);
+    const ended = pushing.pipe(Fiber.join, Effect.andThen(Effect.never));
     const [listing, instances] = yield* Effect.raceFirst(Effect.all([listings.ready, snapshots.ready]), ended);
     return {
         ...client,

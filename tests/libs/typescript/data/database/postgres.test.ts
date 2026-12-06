@@ -94,7 +94,7 @@ class Postgres extends Context.Service<Postgres, { readonly container: StartedPo
     static readonly role = Effect.fnUntraced(function* (label: string) {
         const [sql, { name, connected }] = yield* Effect.all([SqlClient.SqlClient, Database]);
         const role = `${name}_${label}`;
-        yield* Effect.acquireRelease(sql`CREATE ROLE ${sql(role)} LOGIN PASSWORD ${sql.literal(`'${role}'`)}`, () => Effect.orDie(Effect.andThen(sql`DROP OWNED BY ${sql(role)}`, sql`DROP ROLE ${sql(role)}`)));
+        yield* Effect.acquireRelease(sql`CREATE ROLE ${sql(role)} LOGIN PASSWORD ${sql.literal(`'${role}'`)}`, () => sql`DROP OWNED BY ${sql(role)}`.pipe(Effect.andThen(sql`DROP ROLE ${sql(role)}`), Effect.orDie));
         return { role, client: Pg.layer({ url: connected(role, role) }) };
     });
 }
@@ -131,6 +131,7 @@ const mapped = SqlSchema.findAll({
 const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database> | Postgres>) => {
     reconciling(it, store);
     rows(it, store);
+
     it.effect(
         'stores each schema kind in the PostgreSQL type that holds every value of it',
         Effect.fnUntraced(function* () {
@@ -149,6 +150,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             ]);
         }),
     );
+
     it.effect.each(unbounded)(
         'refuses $refused as $field',
         Effect.fnUntraced(function* ({ field, refused }) {
@@ -159,6 +161,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             assert.deepStrictEqual({ fault: store.fault(error), stored: yield* sql`SELECT id FROM measured` }, { fault: store.check, stored: [{ id: 'a' }] });
         }),
     );
+
     it.effect(
         'keeps one handle per Unicode full case folding',
         Effect.fnUntraced(function* () {
@@ -169,6 +172,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             assert.deepStrictEqual({ fault: store.fault(folded), stored: yield* stored('handles') }, { fault: store.unique, stored: kept });
         }),
     );
+
     it.effect(
         'builds partial, covering, JSON path, trigram, and block range indexes with their extension, and computed columns as virtual',
         Effect.fnUntraced(function* () {
@@ -200,6 +204,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             );
         }),
     );
+
     it.effect(
         'refuses a retype that would change a stored value and applies it once every value survives',
         Effect.fnUntraced(function* () {
@@ -215,6 +220,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             assert.deepStrictEqual({ fault: store.fault(lossy), kept, applied: yield* seen }, { fault: store.check, kept: { types: ['text', 'double precision'], stored: [{ id: 'a', score: 1.5 }] }, applied: { types: ['text', 'bigint'], stored: [{ id: 'a', score: 2 }] } });
         }),
     );
+
     it.effect(
         'leaves a tightened column unvalidated while a row violates it and validates it once none does',
         Effect.fnUntraced(function* () {
@@ -244,6 +250,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             );
         }),
     );
+
     it.effect.each(builds)(
         '$label once across concurrent reconciles, outside the transaction and with no deadlock',
         Effect.fnUntraced(function* ({ labels, arranged, before, planned }) {
@@ -259,7 +266,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             yield* sql`CREATE FUNCTION logged() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO built (tag, identity) SELECT c.command_tag, c.object_identity FROM pg_event_trigger_ddl_commands() c WHERE c.object_type = ''index'' AND c.schema_name = current_schema(); END'`;
             yield* sql`CREATE EVENT TRIGGER logged ON ddl_command_end WHEN TAG IN ('CREATE INDEX') EXECUTE FUNCTION logged()`;
             const pended = yield* pending(catalog);
-            const settled = yield* Effect.all(Array.replicate(Effect.result(Catalog.reconcile(catalog)), 4), { concurrency: 'unbounded' });
+            const settled = yield* Effect.all(Catalog.reconcile(catalog).pipe(Effect.result, Array.replicate(4)), { concurrency: 'unbounded' });
             assert.deepStrictEqual<unknown>(
                 {
                     seeded,
@@ -282,6 +289,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             );
         }),
     );
+
     it.effect(
         'copies a text search configuration with its filter dictionary and repairs a changed mapping',
         Effect.fnUntraced(function* () {
@@ -300,6 +308,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             );
         }),
     );
+
     it.effect(
         'shows a tenant its own rows alone and refuses a row written for another tenant',
         Effect.fnUntraced(function* () {
@@ -312,7 +321,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             yield* Catalog.reconcile(declared([ledgers]), Option.some(runtime.role));
             const observed = yield* Effect.all({
                 written: Effect.forEach([north, south], (row) => Table.withTenant(ledgers, row.tenant, Table.insert(ledgers, [row]))),
-                crossed: Effect.map(Effect.flip(Table.withTenant(ledgers, north.tenant, Table.insert(ledgers, [{ id: 'c', tenant: south.tenant, amount: 3 }]))), store.fault),
+                crossed: Table.withTenant(ledgers, north.tenant, Table.insert(ledgers, [{ id: 'c', tenant: south.tenant, amount: 3 }])).pipe(Effect.flip, Effect.map(store.fault)),
                 north: Table.withTenant(ledgers, north.tenant, Table.select(ledgers, { amount: [1, 2] })),
                 south: Table.withTenant(ledgers, south.tenant, Table.select(ledgers, { amount: [1, 2] })),
                 unscoped: Table.select(ledgers, { amount: [1, 2] }),
@@ -323,6 +332,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             );
         }),
     );
+
     it.effect(
         'grants the runtime role row reads and writes and the reader role reads when a migrator reconciles',
         Effect.fnUntraced(function* () {
@@ -333,6 +343,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             assert.deepStrictEqual(yield* Effect.all({ runtime: held(runtime.role), reader: held(reader.role) }), { runtime: ['true', 'true', 'true', 'true', 'false'], reader: ['true', 'false', 'false', 'false', 'false'] });
         }),
     );
+
     it.effect(
         'stops with a lock timeout while another session locks a table it must change, changing nothing',
         Effect.fnUntraced(function* () {
@@ -349,6 +360,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             assert.deepStrictEqual({ fault: store.fault(blocked), columns: (yield* columns('lookups')).map(Struct.get('name')) }, { fault: '55P03', columns: ['id', 'label'] });
         }),
     );
+
     it.effect(
         'waits past its lock limit behind a concurrent reconcile that waits within its own, as the wait queues no other session',
         Effect.fnUntraced(function* () {
@@ -369,6 +381,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             assert.deepStrictEqual<unknown>({ raised: Array.map(Array.getFailures(settled), store.fault), pending: yield* pending(declared([lookups])) }, { raised: [], pending: { statements: [], concurrent: [] } });
         }),
     );
+
     it.effect(
         'builds an index past its lock limit while a concurrent reconcile waits behind the build, as the build waits on no peer',
         Effect.fnUntraced(function* () {
@@ -401,6 +414,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             );
         }),
     );
+
     it.effect(
         'adopts a hand-made table under a renamed column whose name its check also uses as a function and a literal, and refuses a changed check',
         Effect.fnUntraced(function* () {
@@ -415,6 +429,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             );
         }),
     );
+
     it.effect(
         'connects via Pg.layerConfig, defers Table.watch invalidation until commit, streams rows, resolves keys in batch, and rejects non-finite timestamptz',
         Effect.fnUntraced(function* () {

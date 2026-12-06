@@ -5,4 +5,4 @@ import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig(() => Effect.runPromise(Effect.map(McpConfig.serverUrl(new URL('../../../../../plugins/shared/adobe/.mcp.json', import.meta.url), 'atelier'), (link) => uxpConfig({ link }))));
+export default defineConfig(() => Effect.runPromise(McpConfig.serverUrl(new URL('../../../../../plugins/shared/adobe/.mcp.json', import.meta.url), 'atelier').pipe(Effect.map((link) => uxpConfig({ link })))));

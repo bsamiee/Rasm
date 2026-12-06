@@ -46,7 +46,7 @@ const glyphsOf = ({ characters }: Pick<Text, 'characters'>): Glyphs => {
         );
     return (at) => read.get(at) ?? read.set(at, at >= 0 && at < characters.length ? laid(at) : Option.none()).get(at) ?? Option.none();
 };
-const runStart = (glyphs: Glyphs, end: number, holds: Predicate.Predicate<Glyph>) => end - Array.unfold(end - 1, (at) => Option.map(Option.filter(glyphs(at), holds), () => [at, at - 1] as const)).length;
+const runStart = (glyphs: Glyphs, end: number, holds: Predicate.Predicate<Glyph>) => end - Array.unfold(end - 1, (at) => glyphs(at).pipe(Option.filter(holds), Option.as([at, at - 1] as const))).length;
 const gap = (glyphs: Glyphs, boundary: number) =>
     Option.flatMap(glyphs(boundary - 1), (last) => {
         const marked = runStart(glyphs, boundary, Struct.get('mark'));
@@ -121,7 +121,7 @@ const kern = Effect.fn('kern')(function* (text: Text, restore: Option.Option<typ
     const outOfRange = [...Option.toArray(restore), ...rows].filter(({ index, length }) => index + length >= count);
     yield* Array.isReadonlyArrayEmpty(outOfRange) ? Effect.void : Unmatched.of({ subject: `run in characters 0 to ${count - 2}`, query: Option.some(outOfRange.map(({ index, length }) => `${index} to ${index + length - 1}`).join(', ')) });
     const characters = ({ index, length }: typeof Run.Type) => text.characters.itemByRange(index, index + length - 1);
-    const restored = Effect.transposeOption(Option.map(restore, (run) => Effect.flatMap(Effect.try({ try: () => characters(run).getElements(), catch: refused }), Effect.forEach(flow(write({ kerningMethod: metrics }), Effect.flatten), { discard: true }))));
+    const restored = Option.match(restore, { onNone: () => Effect.void, onSome: (run) => Effect.flatMap(Effect.try({ try: () => characters(run).getElements(), catch: refused }), Effect.forEach(flow(write({ kerningMethod: metrics }), Effect.flatten), { discard: true })) });
     const kerned = Effect.try({
         try: () => {
             const first = text.insertionPoints.firstItem();
@@ -130,7 +130,7 @@ const kern = Effect.fn('kern')(function* (text: Text, restore: Option.Option<typ
             const glyphs = glyphsOf(container);
             const points = container.insertionPoints;
             const methods = points.everyItem().kerningMethod;
-            const kept = rows.flatMap((row) => Option.toArray(Option.map(gap(glyphs, offset + row.index), Struct.assign(row)))).filter(({ point }) => methods[point] !== manual || points.item(point).kerningValue === 0);
+            const kept = rows.flatMap((row) => gap(glyphs, offset + row.index).pipe(Option.map(Struct.assign(row)), Option.toArray)).filter(({ point }) => methods[point] !== manual || points.item(point).kerningValue === 0);
             const written = [...kept, ...carried(glyphs, kept, automaticAt(container, methods, manual))].map(({ point, kerning }) => [points.item(point), { kerningValue: kerning }] as const);
             const shifts = kept.filter(({ baselineShift }) => baselineShift !== 0).flatMap((row) => Array.map(characters(row).getElements(), (character) => [character, { baselineShift: row.baselineShift * character.pointSize }] as const));
             return { kept: kept.length, members: [...written, ...shifts] };

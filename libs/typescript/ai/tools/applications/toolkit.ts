@@ -54,7 +54,7 @@ const ApplicationTools = Object.assign(tools, {
                     ),
                 ),
             ),
-            Layer.provide(Layer.unwrap(Effect.map(Cli, ({ state }) => InterfaceMap.layer(state)))),
+            Layer.provide(Layer.unwrap(Cli.useSync(({ state }) => InterfaceMap.layer(state)))),
         );
     },
 });

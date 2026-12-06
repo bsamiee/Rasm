@@ -85,7 +85,7 @@ const perCharset = (rows: readonly Row[]): readonly Row[] => Array.cartesianWith
 const described = (expansion: Expansion): readonly string[] =>
     Match.valueTags(expansion, {
         Refused: ({ origin }) => [`Refused ${origin._tag}`],
-        Expanded: ({ fields }) => fields.map((field) => Option.getOrElse(Option.as(field.text, 'Known'), () => Option.match(field.matching, { onSome: (matching) => (matching._tag === 'Paths' ? `Paths ${matching.unmatched}` : 'Strings'), onNone: () => `${field.prefix}…${field.suffix}` }))),
+        Expanded: ({ fields }) => fields.map((field) => Option.match(field.text, { onSome: () => 'Known', onNone: () => Option.match(field.matching, { onSome: (matching) => (matching._tag === 'Paths' ? `Paths ${matching.unmatched}` : 'Strings'), onNone: () => `${field.prefix}…${field.suffix}` }) })),
     });
 const covers = (field: Field, real: string) => real.startsWith(field.prefix) && real.endsWith(field.suffix) && (Option.getOrElse(field.matches(real), () => true) || field.pieces.map((piece) => (piece._tag === 'Text' || piece._tag === 'Wild' ? piece.text : '')).join('') === real);
 const aligned = (fields: readonly Field[], reals: readonly string[]): boolean =>

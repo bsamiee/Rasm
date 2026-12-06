@@ -319,7 +319,7 @@ const assembleSprite = (defs: readonly (Xml.Element | string)[], symbols: readon
             height: '0',
             'aria-hidden': 'true',
             style: 'position:absolute;width:0;height:0;overflow:hidden',
-            ...Object.fromEntries(namespaces),
+            ...Record.fromEntries(namespaces),
         },
         children: [...(defs.length > 0 ? [{ name: 'defs', attributes: {}, children: [...defs] } satisfies Xml.Element] : []), ...symbols],
     };

@@ -87,10 +87,12 @@ const alignment = (sided: Sides) =>
             ),
             encode: SchemaGetter.transformEffect(
                 Effect.fnUntraced(function* (aligned: TextStyle['alignment']) {
-                    const { side, single } = Match.valueTags(aligned, { Aligned: (each) => ({ side: each.side, single: Option.none() }), Justified: (each) => ({ side: each.last, single: Option.some(each.single) }) });
+                    const { side, single } = Match.valueTags(aligned, {
+                        Aligned: (each) => ({ side: each.side, single: Effect.succeed({}) }),
+                        Justified: (each) => ({ side: each.last, single: inverse(SINGLE_WORDS, (edge) => sided[edge] === each.single, aligned, `No singleWordJustification member for ${each.single}`).pipe(Effect.map(([singleWordJustification]) => ({ singleWordJustification }))) }),
+                    });
                     const [justification] = yield* inverse(ALIGNMENTS, (row) => Predicate.isTagged(row, aligned._tag) && sided[row.edge] === side, aligned, `No justification member for ${aligned._tag} ${side}`);
-                    const singleWordJustification = yield* Effect.transposeOption(Option.map(single, (each) => inverse(SINGLE_WORDS, (edge) => sided[edge] === each, aligned, `No singleWordJustification member for ${each}`)));
-                    return { justification, ...Option.getOrUndefined(Option.map(singleWordJustification, ([member]) => ({ singleWordJustification: member }))) };
+                    return { justification, ...(yield* single) };
                 }),
             ),
         }),
@@ -113,12 +115,12 @@ const numberingSystem = Schema.Struct({ digitsType: Schema.Literals(Struct.keys(
     Schema.decodeTo(Schema.toType(TextStyle.fields.numberingSystem), {
         decode: SchemaGetter.transform(({ digitsType }) => Option.flatMap(Option.fromNullOr(NUMBERING[digitsType]), Digits.of)),
         encode: SchemaGetter.transformEffect((system) => {
-            const digits = Option.getOrNull(Option.map(system, Struct.get('system')));
+            const digits = system.pipe(Option.map(Struct.get('system')), Option.getOrNull);
             return Effect.map(inverse(NUMBERING, Equal.equals(digits), system, `No digitsType member for ${digits}`), ([digitsType]) => ({ digitsType }));
         }),
     }),
 );
-const kashidaWidth = Schema.Literals(Object.values(KASHIDA_WIDTHS));
+const kashidaWidth = Schema.Literals(Record.values(KASHIDA_WIDTHS));
 const elongate = Effect.fnUntraced(function* (elongation: Exclude<TextStyle['kashida'], { readonly _tag: 'None' }>) {
     const width = Option.filter(Option.liftPredicate(elongation.lower, Schema.is(kashidaWidth)), (lower) => lower === elongation.upper);
     const paragraphKashidaWidth = yield* Effect.fromOption(width, () => new SchemaIssue.InvalidValue({ message: `No paragraphKashidaWidth for [${elongation.lower}, ${elongation.upper}]` }, elongation));
@@ -151,14 +153,14 @@ const features = Schema.Struct({
             Effect.fnUntraced(function* (chosen: TextStyle['features']) {
                 const isFlagged = (tag: string) => Option.exists(Record.get(chosen, tag), Number.isGreaterThan(0));
                 const members = yield* Effect.all(Record.map(FEATURE_MEMBERS, (table, name) => inverse(table, (tags) => tags.every(isFlagged), chosen, `No ${name} member for the chosen features`)));
-                const owned = new Set<string>([...STYLISTIC_TAGS, ...Object.values(FEATURE_FLAGS), ...Record.collect(members, (_, [, tags]) => tags).flat()]);
+                const owned = new Set<string>([...STYLISTIC_TAGS, ...Record.values(FEATURE_FLAGS), ...Record.collect(members, (_, [, tags]) => tags).flat()]);
                 const opentypeFeatures = Record.toEntries(Record.filter(chosen, (_, tag) => !owned.has(tag)));
                 return { otfStylisticSets: Number.sumAll(STYLISTIC_TAGS.map((tag, bit) => (isFlagged(tag) ? 2 ** bit : 0))), ...Record.map(FEATURE_FLAGS, isFlagged), ...Record.map(members, ([member]) => member), ...(Array.isReadonlyArrayNonEmpty(opentypeFeatures) ? { opentypeFeatures } : {}) };
             }),
         ),
     }),
 );
-const spacing = Schema.Struct(Struct.Record(Array.flatMap(Object.values(SPACING), Record.values), percent)).pipe(
+const spacing = Schema.Struct(Struct.Record(Array.flatMap(Record.values(SPACING), Record.values), percent)).pipe(
     Schema.decodeTo(Schema.toType(TextStyle.fields.spacing), {
         decode: SchemaGetter.transform((members) => Record.map(SPACING, (bounds) => Record.map(bounds, (member) => members[member]))),
         encode: SchemaGetter.transform((values) => Record.collect(SPACING, (axis, bounds) => Struct.renameKeys(values[axis], bounds)).reduce((all, each) => Record.union(all, each, identity))),

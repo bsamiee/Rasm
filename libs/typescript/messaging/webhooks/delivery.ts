@@ -79,7 +79,7 @@ class Delivery {
                     return onDeadLetter === undefined || attempts < maxAttempts ? attempt : Effect.onErrorIf(attempt, Predicate.not(Cause.hasInterruptsOnly), (cause) => Effect.ignoreCause(onDeadLetter(item, cause, attempts), { log: 'Warn', message: `${queueOptions.name}: dead-letter handler failed` }));
                 })
                 .pipe(Effect.ignoreCause({ log: 'Warn', message: `${queueOptions.name}: webhook ${this.#operation} worker failed` }), Effect.forever);
-            yield* Effect.replicateEffect(Effect.forkScoped(worker), concurrency, { discard: true });
+            yield* worker.pipe(Effect.forkScoped, Effect.replicateEffect(concurrency, { discard: true }));
             return queue;
         });
     }

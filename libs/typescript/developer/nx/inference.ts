@@ -160,7 +160,7 @@ const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type
         input,
         memoizeAll,
         memoize: <C extends Entry, E, R>(key: string, fresh: Effect.Effect<C, E, R>, extra?: (entry: C) => Effect.Effect<readonly string[], Error, FileSystem.FileSystem>) =>
-            memoizeAll([key], () => Effect.map(Effect.result(fresh), (read) => ({ [key]: read })), extra).pipe(
+            memoizeAll([key], () => Effect.result(fresh).pipe(Effect.map((read) => ({ [key]: read }))), extra).pipe(
                 Effect.flatMap((read) => Effect.fromNullishOr(read[key])),
                 Effect.flatMap(Effect.fromResult),
             ),
@@ -170,7 +170,7 @@ const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type
                 links.set(workspaceRoot, edges);
             }),
         load: Effect.fnUntraced(function* <F extends (task: never, edges: never) => Effect.Effect<object, Error>>(file: string, task: Omit<Parameters<F>[0], 'entry' | 'workspaceRoot'>) {
-            const started = Effect.map(Effect.fromOption(Array.head(worker)), (module) => new Worker(new URL(import.meta.resolve('#/worker')), { workerData: { module, task: { entry: join(workspaceRoot, file), workspaceRoot, ...task } } }));
+            const started = Effect.fromNullishOr(worker[0]).pipe(Effect.map((module) => new Worker(new URL(import.meta.resolve('#/worker')), { workerData: { module, task: { entry: join(workspaceRoot, file), workspaceRoot, ...task } } })));
             const peer = yield* Effect.acquireDisposable(started);
             const reply = yield* Effect.callback<Effect.Success<ReturnType<F>> & { readonly loaded: readonly string[] }, Error>((resume) => {
                 const end = (cause: unknown) => resume(Effect.fail(new Cause.UnknownError(cause, `${file}: its worker ends before it answers`)));
@@ -210,7 +210,7 @@ const openWorkspace = (context: CreateNodesContext, options: typeof Options.Type
             ];
         }),
         forEach: <A, E, R>(files: readonly string[], infer: (file: string) => Effect.Effect<A, E, R>) =>
-            Effect.partition(files, (file) => Effect.mapBoth(Effect.sandbox(infer(file)), { onFailure: (cause) => Cause.prettyErrors(cause).map((error): [string, Error] => [file, error]), onSuccess: (value): readonly [string, A] => [file, value] }), { concurrency: 'unbounded' }).pipe(
+            Effect.partition(files, (file) => infer(file).pipe(Effect.sandbox, Effect.mapBoth({ onFailure: (cause) => Cause.prettyErrors(cause).map((error): [string, Error] => [file, error]), onSuccess: (value): readonly [string, A] => [file, value] })), { concurrency: 'unbounded' }).pipe(
                 Effect.map(([results, refused]) => {
                     failures.push(...refused.flat());
                     return results;
@@ -280,7 +280,7 @@ const completeProject =
         });
         const { projects: released = [], groups = {} } = nxJsonConfiguration.release ?? {};
         const tags = Array.dedupe(
-            [released, ...Object.values(groups).map(Struct.get('projects'))]
+            [released, ...Record.values(groups).map(Struct.get('projects'))]
                 .flatMap(Array.ensure<string>)
                 .filter((selector) => selector.startsWith('tag:'))
                 .map((selector) => selector.slice('tag:'.length)),

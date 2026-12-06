@@ -22,6 +22,7 @@ describe(readPreferences, () => {
             assert.deepStrictEqual(Array.map(held, Struct.get('plugin')), [{ AIMCPServer: { AuthToken: 'ilst_test' }, KBSCShortcutFile: { IsPreset: true, FileName: 'Illustrator Defaults' } }]);
         }),
     );
+
     it.effect.each([
         { form: 'another application of the version an Illustrator settings folder ran', product: { ...ILLUSTRATOR, url: pathToFileURL(`${FIXTURES}Applications/Adobe After Effects (Beta)/Adobe After Effects (Beta).app/`) } },
         { form: 'the release build sharing the bundle name and version of a Beta settings folder', product: { ...ILLUSTRATOR, channel: Option.some('release' as const), url: pathToFileURL(`${FIXTURES}Applications/Adobe Illustrator 2027/Adobe Illustrator.app/`) } },

@@ -144,7 +144,7 @@ const evaluate = (expression: ArithmExpr | null, scope: Scope, at: Operands): Ou
             Match.discriminatorsExhaustive('type')({
                 Word: (word): Outcome => {
                     const [next, text] = at.text(word, scope);
-                    const written = Option.filter(Option.map(text, String.trim), String.isNonEmpty);
+                    const written = text.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty));
                     const quoted = word.parts.some((part) => part.type === 'SglQuoted' || (part.type === 'DblQuoted' && !at.dialect.supports('quotedArithmetic')));
                     return [next, quoted ? Refused() : Option.match(written, { onNone: () => Unknown(), onSome: (raw) => read(raw, next, at.dialect, HashSet.empty()) })];
                 },

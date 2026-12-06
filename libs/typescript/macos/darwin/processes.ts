@@ -342,14 +342,12 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const signed = yield* cf.readDictionary(adopted, sdk.strings.SecCodeCopySigningInformation, called);
                 const numbers = yield* Schema.decodeEffect(SigningNumbers)(signed);
                 const algorithm = (value: number) => Ffi.decodeEnum(SecCSDigestAlgorithm, value, called);
-                const kSecCodeInfoDigestAlgorithm = numbers.kSecCodeInfoDigestAlgorithm === undefined ? Option.none() : Option.some(yield* algorithm(numbers.kSecCodeInfoDigestAlgorithm));
-                const kSecCodeInfoDigestAlgorithms = numbers.kSecCodeInfoDigestAlgorithms === undefined ? Option.none() : Option.some(yield* Effect.forEach(numbers.kSecCodeInfoDigestAlgorithms, algorithm));
                 return {
                     ...signed,
-                    ...Option.getOrUndefined(Option.map(Option.fromUndefinedOr(numbers.kSecCodeInfoFlags), (bits) => ({ kSecCodeInfoFlags: decodeFlags(SecCodeSignatureFlags, bits) }))),
-                    ...Option.getOrUndefined(Option.map(Option.fromUndefinedOr(numbers.kSecCodeInfoStatus), (bits) => ({ kSecCodeInfoStatus: decodeFlags(kSecCodeInfoStatus, bits) }))),
-                    ...Option.getOrUndefined(Option.map(kSecCodeInfoDigestAlgorithm, (value) => ({ kSecCodeInfoDigestAlgorithm: value }))),
-                    ...Option.getOrUndefined(Option.map(kSecCodeInfoDigestAlgorithms, (values) => ({ kSecCodeInfoDigestAlgorithms: values }))),
+                    ...(numbers.kSecCodeInfoFlags === undefined ? {} : { kSecCodeInfoFlags: decodeFlags(SecCodeSignatureFlags, numbers.kSecCodeInfoFlags) }),
+                    ...(numbers.kSecCodeInfoStatus === undefined ? {} : { kSecCodeInfoStatus: decodeFlags(kSecCodeInfoStatus, numbers.kSecCodeInfoStatus) }),
+                    ...(numbers.kSecCodeInfoDigestAlgorithm === undefined ? {} : { kSecCodeInfoDigestAlgorithm: yield* algorithm(numbers.kSecCodeInfoDigestAlgorithm) }),
+                    ...(numbers.kSecCodeInfoDigestAlgorithms === undefined ? {} : { kSecCodeInfoDigestAlgorithms: yield* Effect.forEach(numbers.kSecCodeInfoDigestAlgorithms, algorithm) }),
                 };
             }, Effect.scoped),
             checkValidity: Effect.fnUntraced(function* <Target extends string | ProcessIdentity>(target: Target, checks: readonly Validity<Target>[], requirement?: string) {

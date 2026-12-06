@@ -67,7 +67,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         Schema.makeFilter(
             ({ containers }) => {
                 const positions = HashMap.fromIterable(containers.map(({ locator }, at) => [locator, at] as const));
-                return containers.every(({ parent }, at) => parent === undefined || Option.match(HashMap.get(positions, parent), { onNone: Function.constTrue, onSome: (owner) => owner < at }));
+                return containers.every(({ parent }, at) => parent === undefined || positions.pipe(HashMap.get(parent), Option.match({ onNone: Function.constTrue, onSome: (owner) => owner < at })));
             },
             { expected: 'each container after its parent' },
         ),
@@ -82,7 +82,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
     );
     static readonly serve = <R = never, EP extends Error = never, RP = never>(source: Omit<Source<typeof ApplicationFailure.Thrown.Type, R, EP, RP>, 'roots'>) => ({
         handlers: InterfaceDescription.Rpcs.toLayer(Struct.pick(source, ['describe', 'operate'])),
-        pointer: Stream.mapEffect(source.pointer ?? Stream.empty, (pointer) => Effect.map(Effect.orDie(Schema.encodeEffect(PointerJson)(pointer)), (detail) => ({ name: 'pointer' satisfies keyof typeof InterfaceDescription.fields, target: Option.none(), detail: Option.some(detail) }))),
+        pointer: Stream.mapEffect(source.pointer ?? Stream.empty, (pointer) => Schema.encodeEffect(PointerJson)(pointer).pipe(Effect.orDie)).pipe(Stream.map((detail) => ({ name: 'pointer' satisfies keyof typeof InterfaceDescription.fields, target: Option.none(), detail: Option.some(detail) }))),
     });
 
     // --- [SOURCES]
@@ -90,7 +90,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
     static readonly fromToolbar = <E, R, EC = never, RC = never>({ current, listed, select, changes, options, pointer = Effect.succeed({}), canvas }: Toolbar<E, R, EC, RC>) => {
         const state = Effect.map(Effect.all([current, pointer], { concurrency: 'unbounded' }), ([tool, held]) => ({ tool, pointer: { ...held, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies typeof Pointer.Type }));
         const description = Effect.gen(function* () {
-            const [now, tools, viewed] = yield* Effect.all([state, Effect.transposeOption(Option.fromUndefinedOr(listed)), Effect.transposeOption(Option.map(Option.fromUndefinedOr(canvas), Struct.get('view')))], { concurrency: 'unbounded' });
+            const [now, tools, viewed] = yield* Effect.all([state, Effect.transposeOption(Option.fromUndefinedOr(listed)), Option.fromUndefinedOr(canvas).pipe(Option.map(Struct.get('view')), Effect.transposeOption)], { concurrency: 'unbounded' });
             const { tool } = now;
             const settings = yield* options?.describe(toolAt(tool.id)) ?? Effect.succeed([]);
             const listedTools = Option.getOrUndefined(tools);
@@ -102,7 +102,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                 selected: 'attribute',
                 ...(listedTools === undefined ? {} : { options: Array.map(listedTools, ({ id, ...facts }) => ({ ...facts, ...(id === tool.id ? Struct.omit(tool, ['id']) : {}), locator: toolAt(id) })) }),
             });
-            const region = Option.map(Option.flatten(viewed), ({ frame }) => Control.make({ locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame }));
+            const region = Option.flatMap(viewed, (view) => Option.map(view, ({ frame }) => Control.make({ locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame })));
             return InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [choice, ...settings, ...Option.toArray(region)] }], pointer: now.pointer });
         });
         const take = Effect.fnUntraced(function* (id: string) {
@@ -153,7 +153,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
             );
             return yield* Effect.void;
         });
-        const reading = Effect.result(Effect.map(state, Struct.get('pointer')));
+        const reading = state.pipe(Effect.map(Struct.get('pointer')), Effect.result);
         return {
             roots: Effect.succeed([TOOLBAR]),
             describe: ({ within }: { readonly within?: typeof Locator.Type }) => (within === undefined || Equal.equals(within, TOOLBAR) ? description : Unmatched.of({ subject: 'toolbar container', query: Option.some(formatLocator(within)), candidates: [formatLocator(TOOLBAR)] })),
@@ -161,19 +161,17 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
             ...(changes === undefined
                 ? {}
                 : {
-                      pointer: Stream.unwrap(
-                          Effect.map(reading, (seed) =>
-                              changes.pipe(
-                                  Stream.mapEffect(() => reading),
-                                  Stream.prepend([seed]),
-                                  Stream.changesWith((last, next) => Result.isFailure(last) && Result.isFailure(next)),
-                                  Stream.tap(Result.match({ onSuccess: () => Effect.void, onFailure: (error) => Effect.logWarning('pointer read failed', Cause.fail(error)) })),
-                                  Stream.filterMap(Function.identity),
-                                  Stream.changes,
-                                  Stream.drop(Result.isSuccess(seed) ? 1 : 0),
-                              ),
+                      pointer: Effect.map(reading, (seed) =>
+                          changes.pipe(
+                              Stream.mapEffect(() => reading),
+                              Stream.prepend([seed]),
+                              Stream.changesWith((last, next) => Result.isFailure(last) && Result.isFailure(next)),
+                              Stream.tap(Result.match({ onSuccess: () => Effect.void, onFailure: (error) => Effect.logWarning('pointer read failed', Cause.fail(error)) })),
+                              Stream.filterMap(Function.identity),
+                              Stream.changes,
+                              Stream.drop(Result.isSuccess(seed) ? 1 : 0),
                           ),
-                      ),
+                      ).pipe(Stream.unwrap),
                   }),
         };
     };
@@ -225,7 +223,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
             return described;
         }
         const complete = (id: string, stated: Partial<Omit<Tool, 'id'>>) => {
-            const declared = Option.getOrElse(HashMap.get(tools, id), (): Partial<Omit<Tool, 'id'>> => ({}));
+            const declared = HashMap.get(tools, id).pipe(Option.getOrElse((): Partial<Omit<Tool, 'id'>> => ({})));
             return { ...declared, ...stated, label: stated.label === undefined || stated.label === id ? (declared.label ?? id) : stated.label };
         };
         const { options = [], value } = found;
@@ -235,10 +233,10 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
         const current = Option.flatMap(text, (label) => Array.findFirst(options, (option) => option.label === label));
         const declared = Array.map(Array.dedupe([...Array.map(options, idOf), ...toolbar]), (id) => ({ ...complete(id, byId[id] ?? {}), locator: toolAt(id) }));
         const read: typeof Pointer.Type = described.pointer ?? {};
-        const activeId = Option.getOrUndefined(Option.orElse(Option.map(current, idOf), Function.constant(text)));
+        const activeId = current.pipe(Option.map(idOf), Option.orElse(Function.constant(text)), Option.getOrUndefined);
         const pointer = activeId === undefined ? described.pointer : { ...read, ...Struct.renameKeys(complete(activeId, Struct.renameKeys(Struct.pick(read, ['tool', 'shortcut', 'help']), { tool: 'label' })), { label: 'tool' }) };
         const choice = {
-            ...Option.getOrUndefined(Option.map(current, (option) => ({ value: { _tag: 'text' as const, value: complete(idOf(option), option).label } }))),
+            ...Option.map(current, (option) => ({ value: { _tag: 'text' as const, value: complete(idOf(option), option).label } })).pipe(Option.getOrUndefined),
             ...(Array.isReadonlyArrayNonEmpty(declared) ? { options: declared } : {}),
         };
         const updated = containerControls.modifyAll(Array.map((control) => (Equal.equals(control.locator, CHOICE) ? { ...control, ...choice } : control)))(described);
@@ -258,7 +256,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                 Array.zipWith(texts, refs, (locator, ref) => ({ locator, ref })),
             ),
         );
-        const at = (path: typeof Locator.Type) => Option.getOrThrow(HashMap.get(interned, path));
+        const at = (path: typeof Locator.Type) => interned.pipe(HashMap.get(path), Option.getOrThrow);
         const containers = (elements: (typeof Element.InterfaceTree.Type)['elements']): readonly (typeof Element.cases.container.Type)[] => Array.filter(elements, Element.isAnyOf(['container'])).flatMap((container) => [container, ...containers(container.children)]);
         const paired = Record.intersection(singles(Array.filter(description.containers, ({ parent }) => parent === undefined)), singles(containers(tree.elements)), ([stated], [held]) => [stated.locator, held] as const);
         const replaced = HashMap.fromIterable(Record.values(paired));
@@ -272,7 +270,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
             children: Array.map(options, ({ locator: option, ...facts }) => ({ ...facts, ref: at(option).ref, _tag: 'option', children: [] })),
         });
         const placed = Array.map(description.containers, ({ locator, parent, controls, ...stated }) => {
-            const swap = Option.getOrUndefined(HashMap.get(replaced, locator));
+            const swap = replaced.pipe(HashMap.get(locator), Option.getOrUndefined);
             const nest = parent !== undefined && HashSet.has(levels, parent) ? at(parent).ref : undefined;
             const node: typeof Element.cases.container.Type = {
                 ...at(locator),

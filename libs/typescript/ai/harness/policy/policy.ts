@@ -33,17 +33,18 @@ type NoticeFields = Pick<Finding, 'subject' | 'reason'> & {
     readonly values?: Finding['values'];
     readonly next?: Option.Option.Value<Finding['next']>;
 };
-type Verdict = Data.TaggedEnum<{
-    Deny: NoticeFields;
-    Note: NoticeFields & { readonly once: 'session' | 'agent' | 'call' };
-    Edit: { readonly apply: Parameters<Shell['Service']['edit']>[1] };
-    Run: NoticeFields & { readonly mode: RunMode };
-    Drop: { readonly flags: readonly string[] };
-    Rename: { readonly flags: Readonly<Record<string, string>> };
-    Ensure: { readonly flags: Array.NonEmptyReadonlyArray<string>; readonly unless?: readonly string[] };
-}>;
-type ShellVerdict = Extract<Verdict, { readonly _tag: 'Deny' | 'Note' | 'Edit' | 'Run' }>;
-type ActionVerdict<K extends NonShell> = K extends 'Output' ? Extract<Verdict, { readonly _tag: 'Note' }> : Extract<Verdict, { readonly _tag: 'Deny' | 'Note' }>;
+type Verdict<K extends Action['_tag'] = never> = Extract<
+    Data.TaggedEnum<{
+        Deny: NoticeFields;
+        Note: NoticeFields & { readonly once: 'session' | 'agent' | 'call' };
+        Edit: { readonly apply: Parameters<Shell['Service']['edit']>[1] };
+        Run: NoticeFields & { readonly mode: RunMode };
+        Drop: { readonly flags: readonly string[] };
+        Rename: { readonly flags: Readonly<Record<string, string>> };
+        Ensure: { readonly flags: Array.NonEmptyReadonlyArray<string>; readonly unless?: readonly string[] };
+    }>,
+    { readonly _tag: [K] extends [never] ? string : K extends 'Shell' ? 'Deny' | 'Note' | 'Edit' | 'Run' : K extends 'Output' ? 'Note' : 'Deny' | 'Note' }
+>;
 interface ScopedNote {
     readonly finding: Finding;
     readonly once: Extract<Verdict, { readonly _tag: 'Note' }>['once'];
@@ -83,8 +84,8 @@ type ProgramRule = { readonly program: string; readonly aliases?: readonly strin
     | StaticFlagRule
     | { readonly decide: (invocation: Invocation, call: ShellCall) => RuleOutput<Verdict>; readonly deny?: never; readonly drop?: never; readonly rename?: never; readonly ensure?: never }
 );
-type ScriptRule = { readonly action: 'Shell'; readonly program?: never } & (StaticDenial | { readonly decide: (script: Script, call: ShellCall) => RuleOutput<ShellVerdict>; readonly deny?: never });
-type ActionRule<K extends NonShell> = { readonly action: K; readonly program?: never } & ((Extract<Verdict, { readonly _tag: 'Deny' }> extends ActionVerdict<K> ? StaticDenial : never) | { decide(action: (typeof Action.cases)[K]['Type']): RuleOutput<ActionVerdict<K>>; readonly deny?: never });
+type ScriptRule = { readonly action: 'Shell'; readonly program?: never } & (StaticDenial | { readonly decide: (script: Script, call: ShellCall) => RuleOutput<Verdict<'Shell'>>; readonly deny?: never });
+type ActionRule<K extends NonShell> = { readonly action: K; readonly program?: never } & ((Extract<Verdict, { readonly _tag: 'Deny' }> extends Verdict<K> ? StaticDenial : never) | { decide(action: (typeof Action.cases)[K]['Type']): RuleOutput<Verdict<K>>; readonly deny?: never });
 type RuleTable = Readonly<Record<string, ProgramRule | ScriptRule | { [K in NonShell]: ActionRule<K> }[NonShell] | null>>;
 type Collected = typeof Collected.initialValue;
 type Scope = Data.TaggedEnum<{ Session: object; Agent: Pick<Action, 'agent'> }>;
@@ -285,7 +286,7 @@ const rewriteFlagGroup =
             return [(editor: Editor) => (Array.isReadonlyArrayNonEmpty(replacement) ? editor.replace(target, replacement) : editor.remove(target))];
         }
         const prefix = Option.filter(Array.head(word.parts), (part) => part.type === 'Lit' && part.value === `${first.spelling}=`);
-        return Option.toArray(Option.map(prefix, (part) => (editor: Editor) => editor.replace(part, [firstPart.name.startsWith('--') ? `${firstPart.name}=` : firstPart.name])));
+        return Option.toArray(prefix).map((part) => (editor: Editor) => editor.replace(part, [firstPart.name.startsWith('--') ? `${firstPart.name}=` : firstPart.name]));
     };
 const applyFlagVerdicts = (rule: string, invocation: Invocation, insertAfter: Option.Option<NonNullable<Parameters<Editor['after']>[0]>>, collected: Collected): Collected => {
     if (Array.isReadonlyArrayEmpty(collected.drop) && Record.isEmptyRecord(collected.rename) && Array.isReadonlyArrayEmpty(collected.ensure)) {
@@ -317,10 +318,7 @@ const compileProgram = (rule: string, { program, aliases = [], path = [], ...row
             Match.tag('External', 'Builtin', ({ name }) => names.has(name)),
             Match.orElse(() => false),
         );
-        const insertAfter = Option.flatMap(
-            Option.orElse(Array.last(matchedPath), () => Array.head(invocation.words)),
-            ({ node }) => node,
-        );
+        const insertAfter = Option.firstSomeOf([Array.last(matchedPath), Array.head(invocation.words)]).pipe(Option.flatMap(Struct.get('node')));
         return Option.liftPredicate({ invocation, insertAfter, matchedPath }, () => running && matchedPath.length === path.length && Array.zip(path, matchedPath).every(([part, word]) => word.spells(...Array.ensure(part))));
     };
     const decide = Match.value(row).pipe(
@@ -449,4 +447,4 @@ const decideShell = Effect.fnUntraced(function* <E, R>(action: ShellCall['action
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Policy };
+export { Policy, type Verdict };

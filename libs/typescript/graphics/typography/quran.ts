@@ -111,7 +111,7 @@ class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Qura
         const files = yield* FileSystem.FileSystem;
         return yield* Quran.Source.match(source, {
             Csv: ({ ayahs, surahs, columns, riwayah }) => Effect.flatMap(Effect.all({ ayahs: files.readFileString(ayahs), surahs: files.readFileString(surahs) }), (csv) => Quran.decode(csv, columns, riwayah, tables)),
-            Mushaf: ({ file, render }) => Effect.flatMap(Effect.transposeOption(Option.map(file, files.readFileString)), (json) => Quran.mushaf(json, render, tables)),
+            Mushaf: ({ file, render }) => Effect.flatMap(file.pipe(Option.map(files.readFileString), Effect.transposeOption), (json) => Quran.mushaf(json, render, tables)),
         });
     });
     static readonly select = (quran: Quran) =>

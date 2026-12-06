@@ -28,6 +28,7 @@ it('passes every present item to the selection actions on select-all', async () 
     const screen = await render(<Sheets />);
     await userEvent.tab();
     await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}');
+
     await expect.element(screen.getByRole('status')).toHaveTextContent('plan section detail');
 });
 
@@ -41,5 +42,6 @@ it.for([
     const onto = screen.getByRole('row', { name: target });
     const { height } = onto.element().getBoundingClientRect();
     await userEvent.dragAndDrop(screen.getByRole('row', { name: source }), onto, { targetPosition: { x: 1, y: { upper: 2, lower: height - 2 }[half] } });
+
     await expect.poll(() => Array.map(screen.getByRole('row').elements(), (row) => row.dataset['key'])).toStrictEqual(order);
 });

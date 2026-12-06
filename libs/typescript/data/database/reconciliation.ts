@@ -199,7 +199,7 @@ const validateTable = (engine: Pick<Engine['Service'], 'policy' | 'fulltext' | '
     const { name: tableName, key, references, columns, indexes, tenant, search, mergeTree } = table;
     const all = Object.values(columns);
     const linked = new Set(Iterator.concat(key, references.flatMap(Struct.get('columns'))));
-    const generatedConditions = all.flatMap(({ generated }) => Option.toArray(Option.filter(generated, Column.Generated.$is('Where'))).flatMap(Struct.get('where')));
+    const generatedConditions = all.flatMap(({ generated }) => generated.pipe(Option.filter(Column.Generated.$is('Where')), Option.toArray).flatMap(Struct.get('where')));
     const conditionsByColumn = Map.groupBy([...indexes.flatMap(Struct.get('where')), ...generatedConditions], Struct.get('column'));
     const duplicateNames = duplicateGroups(all, Struct.get('name')).map(([name]) => name);
     const renamedColumns = Array.filterMap(all, ({ name, renamedFrom }) => Option.match(renamedFrom, { onNone: () => Result.failVoid, onSome: (alias) => Result.succeed({ alias, name }) }));
@@ -241,7 +241,7 @@ const validateTable = (engine: Pick<Engine['Service'], 'policy' | 'fulltext' | '
             : []),
         ...(engine.fulltext === undefined ? ReconciliationError.unsupported(tableName, 'fulltext', Option.match(search, { onNone: Array.empty<string>, onSome: ({ columns: searched }) => searched.map(Struct.get('name')) })) : []),
         ...(engine.mergeTree === true
-            ? ReconciliationError.unsupported(tableName, 'mergeTreeExpires', Option.toArray(Option.filter(mergeTree.expires, ({ after }) => !Duration.isFinite(after) || !Duration.isGreaterThan(after, Duration.zero))).map(Struct.get('column')))
+            ? ReconciliationError.unsupported(tableName, 'mergeTreeExpires', Option.filter(mergeTree.expires, ({ after }) => !Duration.isFinite(after) || !Duration.isGreaterThan(after, Duration.zero)).pipe(Option.map(Struct.get('column')), Option.toArray))
             : ReconciliationError.unsupported(tableName, 'mergeTree', [...Option.toArray(mergeTree.expires).map(Struct.get('column')), ...Option.toArray(mergeTree.version), ...Object.keys(mergeTree.codecs)])),
         ...engine.refusals(table),
     ];
@@ -263,7 +263,7 @@ const compileTable = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Cata
         if (formatIndex === undefined || entry === undefined) {
             return quoted(name);
         }
-        return Option.match(formatGenerated(entry), { onNone: () => quoted(name), onSome: (fragment) => formatIndex(sql, fragment) });
+        return entry.pipe(formatGenerated, Option.match({ onNone: () => quoted(name), onSome: (fragment) => formatIndex(sql, fragment) }));
     };
     const formatPredicate = ({ column: name, negated, values }: Table['indexes'][number]['where'][number]): Statement.Fragment => {
         const operand = resolveOperand(name);

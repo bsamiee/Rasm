@@ -207,7 +207,7 @@ class HttpSignature<Alg extends Algorithm = Algorithm, CD extends ContentDigestA
                     }
                     const staleEpoch = (Math.abs(nowSeconds - created) > toleranceSeconds ? created : undefined) ?? (Predicate.isNumber(expires) && expires < nowSeconds - toleranceSeconds ? expires : undefined);
                     if (staleEpoch !== undefined) {
-                        return WebhookError.of({ _tag: 'Stale', skew: Duration.abs(DateTime.distance(input.now, DateTime.fromEpochSeconds(staleEpoch))) }, 'signature')();
+                        return WebhookError.of({ _tag: 'Stale', skew: input.now.pipe(DateTime.distance(DateTime.fromEpochSeconds(staleEpoch)), Duration.abs) }, 'signature')();
                     }
                     return Effect.succeed(verified);
                 }),

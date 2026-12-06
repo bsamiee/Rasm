@@ -121,12 +121,12 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
                   );
         const shift = ({ positions }: typeof kerned, from: number, to: number) => Number.sumAll(positions.slice(from, to).map(Struct.get('xAdvance'))) + Array.getUnsafe(positions, to).xOffset - Array.getUnsafe(positions, from).xOffset;
         return (preceding: Span, following: Span) =>
-            Option.getOrElse(
-                Option.zipWith(edges(preceding), edges(following), (own, next) => {
+            edges(preceding).pipe(
+                Option.zipWith(edges(following), (own, next) => {
                     const [left, right] = own.first < next.first ? [own.last, next.first] : [next.last, own.first];
                     return face.em(shift(kerned, left, right) - shift(unkerned, left, right));
                 }),
-                () => 0,
+                Option.getOrElse(() => 0),
             );
     };
 

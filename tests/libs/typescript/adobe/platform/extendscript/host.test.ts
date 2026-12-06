@@ -30,7 +30,7 @@ const raising = (error: unknown) => (): never => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(ExtendScriptHost.reply, () => {
-    it.prop('answers every JSON value as printable ASCII that JSON.parse reads back as JSON.stringify writes it', { value: Arbitrary.map(Arbitrary.schema(Schema.Json), structuredClone) }, ({ value }) => {
+    it.prop('answers every JSON value as printable ASCII that JSON.parse reads back as JSON.stringify writes it', { value: Schema.Json.pipe(Arbitrary.schema, Arbitrary.map(structuredClone)) }, ({ value }) => {
         const text = ExtendScriptHost.reply(() => value);
         const written = JSON.stringify({ _tag: 'Value', value });
         assert.match(text, /^[ -~]*$/u);
@@ -61,7 +61,8 @@ describe(ExtendScriptHost.reply, () => {
         },
         { named: 'a throw holding no line as Refused', error: { message: 'Target is locked' }, expected: { reason: { _tag: 'Refused' }, subject: SUBJECT, number: Option.none() }, message: `${SUBJECT} refused: Target is locked` },
     ] as const)('answers $named', ({ error, expected, message }) =>
-        Effect.map(Effect.flip(answered(ExtendScriptHost.reply(raising(error)))), (failed) => {
+        Effect.gen(function* () {
+            const failed = yield* Effect.flip(answered(ExtendScriptHost.reply(raising(error))));
             assert.instanceOf(failed, HostError);
             assert.deepStrictEqual([Struct.pick(failed, ['reason', 'subject', 'number']), failed.message], [expected, message]);
         }),

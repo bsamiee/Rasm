@@ -133,7 +133,7 @@ const press = (by: number, held: boolean, tab: chrome.tabs.Tab | undefined) =>
 const ready = (key: string, tabId: number) =>
     SynchronizedRef.modifyEffect(opening, (pending) => {
         const asked = Option.filter(pending, (one) => one.key === key);
-        return Effect.as(Option.match(asked, { onNone: () => Effect.void, onSome: (opened) => Effect.ignoreCause(Effect.promise(() => browser.runtime.sendMessage<Message>(opened))) }), [asked, Option.filter(pending, (one) => one.key !== key)] as const);
+        return asked.pipe(Option.match({ onNone: () => Effect.void, onSome: (opened) => Effect.ignoreCause(Effect.promise(() => browser.runtime.sendMessage<Message>(opened))) }), Effect.as([asked, Option.filter(pending, (one) => one.key !== key)] as const));
     }).pipe(
         Effect.flatMap(
             Option.match({
@@ -211,14 +211,6 @@ browser.tabs.onRemoved.addListener((tabId) => {
 browser.runtime.onExtensionLoaded.addListener(({ reason }) => {
     run(survey({ windowType: 'normal' }));
     if (reason === 'install') {
-        run(
-            Effect.when(
-                Effect.promise(() => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })),
-                Effect.map(
-                    Effect.promise(() => browser.commands.getAll()),
-                    (commands) => commands.some(({ name = '', shortcut }) => shortcut === '' && Object.hasOwn(DIRECTIONS, name)),
-                ),
-            ),
-        );
+        Effect.promise(() => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })).pipe(Effect.when(Effect.promise(() => browser.commands.getAll()).pipe(Effect.map((commands) => commands.some(({ name = '', shortcut }) => shortcut === '' && Object.hasOwn(DIRECTIONS, name))))), run);
     }
 });

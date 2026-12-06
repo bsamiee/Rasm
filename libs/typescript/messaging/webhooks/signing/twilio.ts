@@ -58,7 +58,7 @@ class TwilioSignature extends Data.Class<{
     verifyMessage(keys: Array.NonEmptyReadonlyArray<LoadedKey>, input: Parameters<Endpoint['protocol']['verifyMessage']>[1]): Effect.Effect<{ readonly id: Option.Option<string> }, CryptoError.CryptoError | WebhookError> {
         return Effect.gen({ self: this }, function* () {
             const rawHeader = yield* Effect.fromOption(Headers.get(input.headers, this.signatureHeader), WebhookError.of({ _tag: 'Unsigned' }, this.signatureHeader));
-            const signature = yield* Effect.fromResult(Result.mapError(Base64.decode(rawHeader), WebhookError.of({ _tag: 'Mismatch' }, this.signatureHeader)));
+            const signature = yield* Base64.decode(rawHeader).pipe(Result.mapError(WebhookError.of({ _tag: 'Mismatch' }, this.signatureHeader)), Effect.fromResult);
             const { data, digest } = yield* Effect.fromResult(prepareMessage(input));
             const matched = yield* Effect.findFirst(keys, (key) => key.verify(signature, data));
             yield* Effect.fromOption(matched, WebhookError.of({ _tag: 'Mismatch' }, this.signatureHeader));

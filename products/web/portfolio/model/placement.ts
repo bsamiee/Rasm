@@ -20,7 +20,7 @@ const reference = <K extends Assets['Service'][keyof Assets['Service']]['kind']>
             encode: SchemaGetter.transform(({ id }) => id),
         }),
     );
-const stated = (given: Option.Option<string>) => Option.filter(Option.map(given, String.trim), String.isNonEmpty);
+const stated = (given: Option.Option<string>) => given.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty));
 const prose = <S extends Schema.Codec<string, string>>(kept: S) => Schema.optionalKey(Schema.String).pipe(Schema.decodeTo(Schema.optionalKey(kept), SchemaTransformation.transformOptional({ decode: stated, encode: stated })));
 const Prose = Object.assign(prose(Schema.NonEmptyString), { of: prose });
 const text = { caption: Prose, alt: Prose, description: Prose };

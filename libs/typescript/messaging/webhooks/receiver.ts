@@ -275,7 +275,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
                     return Effect.succeedNone;
                 }
                 const limit = policy.allowedRate;
-                const allowedRate = limit === '*' ? '*' : `${Option.match(Option.flatMap(Headers.get(incoming.headers, 'webhook-request-rate'), Delivery.parsePositiveInteger), { onNone: () => limit ?? '*', onSome: (rate) => Math.min(rate, limit ?? Number.POSITIVE_INFINITY) })}`;
+                const allowedRate = limit === '*' ? '*' : `${Headers.get(incoming.headers, 'webhook-request-rate').pipe(Option.flatMap(Delivery.parsePositiveInteger), Option.match({ onNone: () => limit ?? '*', onSome: (rate) => Math.min(rate, limit ?? Number.POSITIVE_INFINITY) }))}`;
                 return Effect.succeedSome(HttpServerResponse.empty({ status: 200, headers: { allow: 'POST, OPTIONS', 'webhook-allowed-origin': origin, 'webhook-allowed-rate': allowedRate } }));
             },
         });

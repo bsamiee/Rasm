@@ -88,12 +88,7 @@ const nest = (marks: Marks, within: Option.Option<Container>, children: readonly
     );
     const rows = shown.map(draw(marks, within, false, chosen));
     const common = rows.length > 1 ? Array.drop(rows, 1).reduce((kept, { facts = [] }) => kept.intersection(new Set(facts)), new Set(rows[0]?.facts)) : new Set<string>();
-    const groupNoun = noun(
-        Option.getOrElse(
-            Array.findFirst(['option', 'row', 'item'] as const, (kind) => shown.every((child) => (child._tag === 'option' ? child._tag : child.kind) === kind)),
-            () => 'control' as const,
-        ),
-    ).other;
+    const groupNoun = noun(Array.findFirst(['option', 'row', 'item'] as const, (kind) => shown.every((child) => (child._tag === 'option' ? child._tag : child.kind) === kind)).pipe(Option.getOrElse(() => 'control' as const))).other;
     return {
         facts: [...Array.fromIterable(common).map((fact) => `all ${groupNoun} ${fact}`), ...(Array.isReadonlyArrayEmpty(bare) ? [] : [`${Report.format.count(bare.length)} unnamed disabled`])],
         rows: rows.map((each) => ({ ...each, facts: (each.facts ?? []).filter((fact) => !common.has(fact)) })),
@@ -145,10 +140,7 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
     const text = Predicate.isTagged(held.value, 'text') ? held.value.value : undefined;
     const [cells, listed]: readonly [readonly Element[], readonly Element[]] = held.kind === 'row' ? [held.children, []] : [[], held.children];
     const below = nest(marks, within, listed, text);
-    const name = Option.filter(
-        Option.flatMap(InterfaceIndex.get(read, held.ref), ({ name: stated }) => stated),
-        () => !cells.some((cell) => cell._tag === 'control' && cell.label?.text === held.label?.text),
-    );
+    const name = Option.flatMap(InterfaceIndex.get(read, held.ref), Struct.get('name')).pipe(Option.filter(() => !cells.some((cell) => cell._tag === 'control' && cell.label?.text === held.label?.text)));
     const inline = cells.flatMap((cell) => {
         const { head, value } = draw(marks, within)(cell);
         const stated = cell._tag === 'control' && cell.label?.source === 'roleDescription' ? Option.fromUndefinedOr(cell.value) : Option.none();
@@ -163,14 +155,13 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
         const parts = names.filter((part) => part.length < stated.length && stated.includes(part)).toSorted((left, right) => right.length - left.length);
         return parts.length > 1 && !NAMING.test(parts.reduce((rest, part) => rest.replaceAll(part, ' '), stated));
     };
-    const naming = Option.exists(name, joins) ? ['group'] : Option.toArray(Option.map(name, Report.quoted));
-    const valueEntry = Option.filter(Option.fromUndefinedOr(held.value), () => Array.isReadonlyArrayEmpty(inline) && source !== 'value' && held.kind !== 'label');
+    const naming = Option.exists(name, joins) ? ['group'] : name.pipe(Option.map(Report.quoted), Option.toArray);
     const role = { default: Option.exists(within, (scope) => scope.default === held.ref), cancel: Option.exists(within, (scope) => scope.cancel === held.ref), focused: held.focused, changed: HashSet.has(changed, held.ref) };
     const kept = held.kind === 'collection' ? { cut: CUTS.indexOf('rows'), through: Tools.rows - 1 } : { cut: CUTS.indexOf('options'), through: listed.findIndex((child) => child._tag === 'option' && child.label === text) + KEPT.options };
     const rows = [...runRows(held.kind, held.runs), ...below.rows.map((each, at) => (at > kept.through ? { ...each, cut: kept.cut } : each))];
     return {
         head: [token, ...classify(held), ...[[...naming, ...inline].join(', ')].filter(String.isNonEmpty)],
-        ...Option.getOrUndefined(Option.map(valueEntry, (stated) => ({ value: print(stated) }))),
+        ...(Array.isReadonlyArrayEmpty(inline) && source !== 'value' && held.kind !== 'label' ? UndefinedOr.map(held.value, (stated) => ({ value: print(stated) })) : {}),
         facts: [
             ...label({
                 disabled: held.enabled === false,
@@ -273,27 +264,27 @@ const mention =
                 ...label({
                     [SAY.gone]: gone,
                     'last value': Option.getOrUndefined(value),
-                    mark: Option.getOrUndefined(Option.map(element.mark, Report.quoted)),
+                    mark: element.mark.pipe(Option.map(Report.quoted), Option.getOrUndefined),
                     opens: at(element.opens),
                     'alternate of': at(element.alternate),
                     separated: Option.getOrUndefined(element.separated),
-                    shortcut: Option.getOrUndefined(Option.map(element.shortcut, shortcut)),
+                    shortcut: element.shortcut.pipe(Option.map(shortcut), Option.getOrUndefined),
                 }),
                 ...Option.match(element.presence, { onNone: Array.empty, onSome: ({ with: seen, against }) => seen.filter((atom) => against.some((other) => other._tag === atom._tag && (atom._tag !== 'value' || (other._tag === 'value' && other.at === atom.at)) && !Equal.equals(other, atom))) }).flatMap(when),
             ]),
             Match.orElse(Array.empty<string>),
         );
         return {
-            head: [...Option.toArray(Option.firstSomeOf(node.live ? [node.token] : [node.token, node.path])), ...classify(node.element), ...(node.live ? Option.toArray(Option.map(node.path, Report.quoted)) : [])],
+            head: [...Option.toArray(Option.firstSomeOf(node.live ? [node.token] : [node.token, node.path])), ...classify(node.element), ...(node.live ? node.path.pipe(Option.map(Report.quoted), Option.toArray) : [])],
             facts,
-            ...(node.live ? Option.getOrUndefined(Option.map(node.value, (value) => ({ value }))) : {}),
+            ...(node.live ? Option.match(node.value, { onNone: () => ({}), onSome: (value) => ({ value }) }) : {}),
         };
     };
 const page = (held: ReportRow, after: Option.Option<Node>): Result.Result<readonly ReportRow[], Unmatched> => {
     const rows = held.rows ?? [];
-    const start: Result.Result<number, Unmatched> = Option.match(
-        Option.flatMap(after, ({ token }) => token),
-        {
+    const start: Result.Result<number, Unmatched> = after.pipe(
+        Option.flatMap(({ token }) => token),
+        Option.match({
             onNone: () => Result.succeed(0),
             onSome: (token) =>
                 Option.match(
@@ -303,7 +294,7 @@ const page = (held: ReportRow, after: Option.Option<Node>): Result.Result<readon
                         onSome: (found) => Result.succeed(found + 1),
                     },
                 ),
-        },
+        }),
     );
     return Result.map(start, (from) => [{ ...held, rows: Array.drop(rows, from).map((each) => Struct.omit(each, ['cut'])) }]);
 };
@@ -319,12 +310,7 @@ const render = (read: InterfaceIndex, { in: within = Option.none(), after = Opti
                   })
                 : Result.succeed({
                       ...mention(read)(node),
-                      ...Option.getOrUndefined(
-                          Option.map(
-                              Option.filter(node.token, () => node.element._tag === 'container'),
-                              (token) => ({ rows: InterfaceIndex.recall(read, node.element.locator).map(mention(read, false)), more: inspect({ in: token }) }),
-                          ),
-                      ),
+                      ...(node.element._tag === 'container' ? Option.match(node.token, { onNone: () => ({}), onSome: (token) => ({ rows: InterfaceIndex.recall(read, node.element.locator).map(mention(read, false)), more: inspect({ in: token }) }) }) : {}),
                   }),
     });
     return Result.flatMap(held, (line) => page(line, after));
@@ -362,13 +348,7 @@ const changes = (before: InterfaceIndex, after: InterfaceIndex, touched: Readonl
             ? [
                   {
                       head: caption(element.kind, element.ref, Option.getOrUndefined(name)),
-                      facts: [
-                          'closed',
-                          ...Option.getOrElse(
-                              Option.flatMap(HashMap.get(after.unvisited, element.ref), ({ gone: facts }) => facts),
-                              Array.empty<string>,
-                          ),
-                      ],
+                      facts: ['closed', ...after.unvisited.pipe(HashMap.get(element.ref), Option.flatMap(Struct.get('gone')), Option.getOrElse(Array.empty<string>))],
                   },
               ]
             : [],
@@ -409,7 +389,7 @@ const subject = Effect.fnUntraced(function* (name: string, { instance, state }: 
         exited: ({ _tag }) => [_tag],
     });
     const host = troubled || Array.isReadonlyArrayNonEmpty(stalled) ? Option.getOrUndefined(yield* Effect.serviceOption(Host)) : undefined;
-    const strain = host === undefined ? Option.none() : yield* Effect.option(Effect.tapError(host.pressure, (error) => Effect.logWarning('host pressure read failed', error)));
+    const strain = host === undefined ? Option.none() : yield* Effect.tapError(host.pressure, (error) => Effect.logWarning('host pressure read failed', error)).pipe(Effect.option);
     const departures = [
         ...stalled,
         ...label({ [SAY.front]: state._tag === 'running' && state.active }),

@@ -52,6 +52,7 @@ layer(D1.layer({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.pro
             );
         }),
     );
+
     it.effect(
         'keeps a table, its definition, and its rows when the rebuild a retype needs fails on a stored row',
         Effect.fnUntraced(function* () {
@@ -61,6 +62,7 @@ layer(D1.layer({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.pro
             assert.deepStrictEqual({ refused: fault(refused), schema: yield* schema, stored: yield* stored('people') }, { refused: 'CHECK', schema: before, stored: written });
         }),
     );
+
     it.effect(
         'writes none of a statement batch whose last statement fails',
         Effect.fnUntraced(function* () {
@@ -70,6 +72,7 @@ layer(D1.layer({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.pro
             assert.deepStrictEqual({ refused: fault(refused), stored: yield* stored('people') }, { refused: 'UNIQUE', stored: [] });
         }),
     );
+
     it.effect(
         'reconciles references, partial, covering, and case-insensitive indexes, computed columns, and text search in the SQLite of workerd with nothing left to plan',
         Effect.fnUntraced(function* () {

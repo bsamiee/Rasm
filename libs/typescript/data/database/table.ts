@@ -100,7 +100,7 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
         const { upsert, pickKey } = table.#compiled;
         const written = yield* upsert({ rows, kept });
         const offeredByKey = HashMap.fromIterable(rows.map((row) => [pickKey(row), row] as const));
-        const result = yield* Option.all(written.map(({ key, inserted }) => Option.map(HashMap.get(offeredByKey, key), (row) => ({ row, inserted })))).pipe(Effect.fromOption, Effect.orDie);
+        const result = yield* Option.all(written.map(({ key, inserted }) => HashMap.get(offeredByKey, key).pipe(Option.map((row) => ({ row, inserted }))))).pipe(Effect.fromOption, Effect.orDie);
         yield* invalidateNonEmpty(table.name)(result);
         return result;
     });
@@ -179,7 +179,7 @@ const define = <F extends Fields>(fields: F, options: TableOptions<Fields>, rena
         .map(({ columns: linked }): Table['indexes'][number] => ({ keys: Array.map(linked, (column) => ({ column, casefold: false })), unique: false, include: [], where: [], method: 'btree', parts: linked }));
     const columns = Record.map<keyof F & string, F[keyof F & string], Column>(fields, (schema, field) => {
         const renamed = rename(field);
-        const generated = UndefinedOr.map(options.generated?.[field], (spec) => ('where' in spec ? Column.Generated.Where({ where: parseConditions(spec.where, rename) }) : Column.Generated.Path({ from: rename(spec.from), path: spec.path, jsonPath: ['$', ...spec.path.map((part) => JSON.stringify(part))].join('.') })));
+        const generated = UndefinedOr.map(options.generated?.[field], (spec) => ('where' in spec ? Column.Generated.Where({ where: parseConditions(spec.where, rename) }) : Column.Generated.Path({ ...spec, from: rename(spec.from), jsonPath: ['$', ...spec.path.map((part) => JSON.stringify(part))].join('.') })));
         return Column.make(renamed, schema, { default: options.defaults?.[field], generated, renamedFrom: UndefinedOr.map(options.renamed?.[field], rename), generation: Array.countBy(retired, Equal.equals(renamed)), retype: retypes.has(field) });
     });
     const byField: Readonly<Record<string, Column>> = columns;

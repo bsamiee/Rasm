@@ -62,7 +62,7 @@ class Unmatched extends Schema.TaggedError<Unmatched, { readonly brand: unique s
 
     override readonly [ErrorReporter.severity]: LogLevel.Severity = 'Info';
     override get [ErrorReporter.attributes]() {
-        return { subject: this.subject, ...Option.getOrUndefined(Option.map(this.query, (query) => ({ query }))), candidateCount: this.candidates.length };
+        return { subject: this.subject, ...Option.match(this.query, { onNone: () => ({}), onSome: (query) => ({ query }) }), candidateCount: this.candidates.length };
     }
 }
 

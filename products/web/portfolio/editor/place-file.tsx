@@ -42,7 +42,7 @@ const PlaceFile = ({
     return (
         <div className="place-file">
             {pages.length > 0 && <p className="hint">Select sheets in presentation order. Publishing any sheet makes whole PDF public</p>}
-            <MenuButton aria-label="Source file" onAction={({ asset }) => onSelect(Option.some(asset.id))} options={Object.values(assets).map((asset) => ({ id: asset.id, label: asset.name, asset }))}>
+            <MenuButton aria-label="Source file" onAction={({ asset }) => onSelect(Option.some(asset.id))} options={Record.values(assets).map((asset) => ({ id: asset.id, label: asset.name, asset }))}>
                 {Option.match(file, { onNone: () => 'Select file', onSome: Struct.get('name') })}
             </MenuButton>
             <div className="place-summary">

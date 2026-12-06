@@ -12,8 +12,8 @@ const WORDS = Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ $d
 
 const generate = Effect.fnUntraced(function* (tree: Tree) {
     const path = yield* Path.Path;
-    const projects = Object.fromEntries(getProjects(tree));
-    const roots = Object.values(projects).flatMap(({ root }) => (tree.exists(path.join(root, 'package.json')) ? [root] : []));
+    const projects = Record.fromEntries(getProjects(tree));
+    const roots = Record.values(projects).flatMap(({ root }) => (tree.exists(path.join(root, 'package.json')) ? [root] : []));
     const packages = roots.flatMap((root) => {
         const { name, executors } = readJson<PackageJson>(tree, path.join(root, 'package.json'));
         return executors === undefined ? [] : [{ name, collection: path.join(root, executors) }];

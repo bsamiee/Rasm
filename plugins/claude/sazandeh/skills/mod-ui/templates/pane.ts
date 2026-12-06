@@ -19,14 +19,7 @@ const PANES = { list: 'calls', form: 'forget' } as const;
 class Call extends Data.Class<{ readonly key: string; readonly tool: string; readonly agent: Option.Option<string>; readonly stance: Stance; readonly took: Option.Option<Duration.Duration> }> {}
 class Held extends Data.Class<{ readonly calls: readonly Call[]; readonly forgets: Stance; readonly tool: Option.Option<string> }> {
     get doomed() {
-        return this.calls.filter(
-            (call) =>
-                call.stance === this.forgets &&
-                Option.getOrElse(
-                    Option.map(this.tool, (named) => named === call.tool),
-                    () => true,
-                ),
-        );
+        return this.calls.filter((call) => call.stance === this.forgets && Option.match(this.tool, { onNone: () => true, onSome: (named) => named === call.tool }));
     }
     get counts() {
         return STANCES.map((stance) => [stance, this.calls.filter((call) => call.stance === stance)] as const).filter(([, calls]) => calls.length > 0);
@@ -36,10 +29,7 @@ class Held extends Data.Class<{ readonly calls: readonly Call[]; readonly forget
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Calls extends Context.Service<Calls, { readonly held: SubscriptionRef.SubscriptionRef<Held> }>()('@rasm/sazandeh/skills/mod-ui/templates/pane/Calls') {
-    static readonly layer = Layer.effect(
-        Calls,
-        Effect.map(SubscriptionRef.make(new Held({ calls: [], forgets: 'ended', tool: Option.none() })), (held) => ({ held })),
-    );
+    static readonly layer = new Held({ calls: [], forgets: 'ended', tool: Option.none() }).pipe(SubscriptionRef.make, Effect.bindTo('held'), Layer.effect(Calls));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -61,7 +51,7 @@ const row = (call: Call): Drawn => ({
     gap: 2,
     children: [
         { _tag: 'Text', children: call.tool },
-        { _tag: 'Text', dimColor: true, wrap: 'truncate-end', children: [Option.getOrElse(call.agent, () => 'main'), ...Option.toArray(Option.map(call.took, (took) => Duration.format(Duration.millis(Math.round(Duration.toMillis(took))))))].join(' · ') },
+        { _tag: 'Text', dimColor: true, wrap: 'truncate-end', children: [Option.getOrElse(call.agent, () => 'main'), ...Option.toArray(call.took).map((took) => Duration.format(Duration.millis(Math.round(Duration.toMillis(took)))))].join(' · ') },
     ],
 });
 const list = (held: Held, placement: RenderPropsOf['Pane']['placement']): Drawn =>

@@ -4,7 +4,7 @@ import { Kashida } from '#/script-families/perso-arabic/style';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LETTERS = { latin: /[\p{L}&&\p{Script=Latin}]/v, 'perso-arabic': /[\p{L}&&\p{Script=Arabic}]/v } as const satisfies Record<string, RegExp>;
-const LETTER = new RegExp(Object.values(LETTERS).map(Struct.get('source')).join('|'), 'v');
+const LETTER = new RegExp(Record.values(LETTERS).map(Struct.get('source')).join('|'), 'v');
 
 // --- [MODELS] --------------------------------------------------------------------------
 

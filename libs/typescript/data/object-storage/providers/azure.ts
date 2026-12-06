@@ -195,14 +195,14 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
         }),
         list: ({ delimiter, limit, prefix } = {}) => {
             const pageOptions = limit === undefined ? {} : { maxPageSize: Math.min(limit, 5000) };
-            return Stream.unwrap(
-                Effect.map(Effect.abortSignal, (abortSignal) => {
+            return Effect.abortSignal.pipe(
+                Effect.map((abortSignal) => {
                     const listOptions = { abortSignal, includeMetadata: true, ...(prefix === undefined ? {} : { prefix }) };
                     return delimiter === undefined
                         ? Stream.fromAsyncIterable(containerClient.listBlobsFlat(listOptions).byPage(pageOptions), azureError('list', prefix)).pipe(Stream.map((page) => ({ prefixes: [], items: page.segment.blobItems })))
                         : Stream.fromAsyncIterable(containerClient.listBlobsByHierarchy(delimiter, listOptions).byPage(pageOptions), azureError('list', prefix)).pipe(Stream.map((page) => ({ prefixes: page.segment.blobPrefixes ?? [], items: page.segment.blobItems })));
                 }),
-            ).pipe(
+                Stream.unwrap,
                 Stream.map(({ items, prefixes }): readonly ListEntry[] => [...prefixes.map((item): ListEntry => ({ _tag: 'Prefix', prefix: item.name })), ...items.map((item): ListEntry => ({ _tag: 'Object', info: blobInfo(item.name, { ...item.properties, metadata: item.metadata }) }))]),
                 Stream.flattenIterable,
             );

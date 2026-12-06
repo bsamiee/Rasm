@@ -55,7 +55,7 @@ const Diagnostics = {
             onDefined: Effect.fnUntraced(function* (given: string) {
                 const [row, handle, logs] = yield* Effect.all([Target.resolve(given), Server.Handle, Logs]);
                 const [rows, target, folders] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target), logs(row)]);
-                return { application: { url: row.url, ...Option.getOrUndefined(Option.map(Array.head(target.matching(rows)(row).matched), Struct.pick(['instance']))) }, folders };
+                return { application: { url: row.url, ...Array.head(target.matching(rows)(row).matched).pipe(Option.map(Struct.pick(['instance'])), Option.getOrUndefined) }, folders };
             }),
         });
         const { reports, samples, logs, unified, unreadable } = yield* server.diagnostics({ ...query, ...read });

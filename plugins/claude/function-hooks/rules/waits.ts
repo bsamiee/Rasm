@@ -1,4 +1,4 @@
-import { Policy } from '@rasm/agent-policy/policy';
+import { Policy, type Verdict } from '@rasm/agent-policy/policy';
 import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Effect, Option } from 'effect';
 
@@ -31,8 +31,8 @@ const waits = new Policy({
             const detached = script.tree.nodes('Stmt').filter(({ background }) => background);
             const trailing = Array.dropWhile(script.tree.syntax.stmts, ({ background }) => !background);
             const last = Option.filter(Array.last(trailing), () => trailing.length === detached.length && trailing.every(({ background }) => background));
-            const wait = yield* Effect.transposeOption(Option.map(last, () => shell.script(script.dialect)`wait`));
-            return Option.toArray(Array.findFirst(listed, (job) => job.background && !isReaped(job, listed))).flatMap((job) =>
+            const wait = yield* Effect.when(shell.script(script.dialect)`wait`, Effect.succeed(Option.isSome(last)));
+            return Option.toArray(Array.findFirst(listed, (job) => job.background && !isReaped(job, listed))).flatMap((job): readonly Verdict<'Shell'>[] =>
                 Option.match(Option.all([last, wait]), {
                     onNone: () => [Policy.Verdict.Deny({ subject: `${job.label} &`, reason: 'outlives the call', values: { instead: 'set run_in_background on the call, or wait for the job in the same script' } })],
                     onSome: ([stmt, command]) => [Policy.Verdict.Edit({ apply: (editor) => [editor.follow(stmt, ';', command)] }), Policy.Verdict.Run({ mode: 'background', subject: `${job.label} &`, reason: 'ran with wait in the background, which notifies when the job ends' })],

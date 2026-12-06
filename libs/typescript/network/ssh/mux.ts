@@ -1,7 +1,7 @@
 import { makeNet } from '@effect/platform-node/NodeSocket';
 import { ATTR_NETWORK_TRANSPORT, ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import { SshReader, SshWriter } from '@peculiar/ssh';
-import { Array, Boolean, Bytes, Cause, Data, Deferred, Duration, Effect, Exit, Function, Match, Option, Predicate, Queue, Record, Redacted, Ref, Result, Scope, Semaphore, Sink, Stream, String, TxRef } from 'effect';
+import { Array, Boolean, Bytes, Cause, Data, Deferred, Duration, Effect, Exit, Function, Match, Option, Predicate, Queue, Record, Redacted, Ref, Result, Scope, Semaphore, Sink, Stream, String, Struct, TxRef } from 'effect';
 import { Host as Address, type NetAddress } from 'effect/net';
 import { type ChildProcess, CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
@@ -180,7 +180,7 @@ const makeScopedReader = Effect.fnUntraced(function* (pull: Effect.Effect<Array.
     const abort = Deferred.makeUnsafe<never, Socket.SocketError>();
     const leftover = initial !== undefined && initial.length > 0 ? Ref.makeUnsafe(Option.some(initial)) : undefined;
     yield* Effect.addFinalizer(() => Deferred.fail(abort, Socket.SocketError.make({ reason: Socket.SocketCloseError.make({ code: 1006 }) })));
-    const next = Effect.raceFirst(Deferred.await(abort), pull);
+    const next = abort.pipe(Deferred.await, Effect.raceFirst(pull));
     return {
         pull: leftover === undefined ? next : Ref.getAndSet(leftover, Option.none()).pipe(Effect.flatMap(Option.match({ onSome: (pending) => Effect.succeed([pending] as const), onNone: () => next }))),
         upgrade: Socket.SocketUpgradeError.unsupported,
@@ -221,7 +221,7 @@ const reject = (subject: string, reply: MuxReply): SshError =>
         }),
         Match.orElse(({ _tag }) => SshError.of({ _tag: 'Protocol', detail: `reply ${_tag}` }, subject)()),
     );
-const controlReply = (control: string, subject: string, timeout: Duration.Input, type: number, body: readonly (number | string)[] = []) => Effect.scoped(Effect.map(connect(control, subject, timeout, type, ...body), ({ reply }) => reply));
+const controlReply = (control: string, subject: string, timeout: Duration.Input, type: number, body: readonly (number | string)[] = []) => connect(control, subject, timeout, type, ...body).pipe(Effect.map(Struct.get('reply')), Effect.scoped);
 
 // --- [CHANNEL]
 
@@ -372,10 +372,7 @@ const openChannel = Effect.fnUntraced(function* (control: string, subject: strin
             Effect.uninterruptible,
             frameLock.withPermit,
         );
-    const requireOpen = Effect.flatMap(
-        Deferred.poll(confirmOpen),
-        Option.getOrElse(() => SshError.of({ _tag: 'Protocol', detail: 'message before open' }, subject)()),
-    );
+    const requireOpen = confirmOpen.pipe(Deferred.poll, Effect.flatMap(Option.getOrElse(() => SshError.of({ _tag: 'Protocol', detail: 'message before open' }, subject)())));
     const creditBytes = (remote: number, length: number) =>
         Ref.modify(state, (current) => {
             if (current.remoteClosed) {
@@ -389,7 +386,7 @@ const openChannel = Effect.fnUntraced(function* (control: string, subject: strin
         );
     const dispatch = ChannelMessage.$match({
         OpenConfirmation: ({ remote, window, packet }) =>
-            Effect.flatMap(Deferred.isDone(confirmOpen), (done) => (done ? SshError.of({ _tag: 'Protocol', detail: 'duplicate open confirmation' }, subject)() : Effect.andThen(TxRef.set(windowBytes, Result.succeed(window)), Deferred.succeed(confirmOpen, { remote, packet })).pipe(Effect.asVoid))),
+            Effect.suspend(() => (Deferred.isDoneUnsafe(confirmOpen) ? SshError.of({ _tag: 'Protocol', detail: 'duplicate open confirmation' }, subject)() : TxRef.set(windowBytes, Result.succeed(window)).pipe(Effect.andThen(Deferred.succeed(confirmOpen, { remote, packet })), Effect.asVoid))),
         OpenFailure: ({ detail }) => Deferred.fail(confirmOpen, SshError.of({ _tag: 'Refused', detail }, subject)()).pipe(Effect.flatMap((failed) => (failed ? Effect.void : failChannel(SshError.of({ _tag: 'Protocol', detail: `unexpected open failure: ${detail}` }, subject)())))),
         WindowAdjust: ({ bytes }) =>
             Effect.andThen(requireOpen, TxRef.modify(windowBytes, addWindowBytes(bytes))).pipe(
@@ -504,7 +501,7 @@ const configureSession = Effect.fnUntraced(
 );
 const buildSessionHandle = Effect.fnUntraced(function* <E, R>(channel: Effect.Success<ReturnType<typeof openChannel>>, stdin?: 'pipe' | Stream.Stream<Uint8Array, E, R>, closeSignal = true) {
     if (closeSignal) {
-        yield* Effect.addFinalizer(() => Effect.ignore(Effect.when(channel.signal('TERM'), Effect.map(Deferred.isDone(channel.status), Boolean.not))));
+        yield* Effect.addFinalizer(() => channel.signal('TERM').pipe(Effect.when(channel.status.pipe(Deferred.isDone, Effect.map(Boolean.not))), Effect.ignore));
     }
     const base = {
         stdout: channel.stdout,
@@ -523,10 +520,9 @@ const buildSessionHandle = Effect.fnUntraced(function* <E, R>(channel: Effect.Su
         return { ...base, exit: status };
     }
     const stdinFailure = Deferred.makeUnsafe<never, E>();
-    yield* Stream.runForEachArray(
-        Stream.mapError(stdin, (error) => ({ error })),
-        channel.transmitAll,
-    ).pipe(
+    yield* stdin.pipe(
+        Stream.mapError((error) => ({ error })),
+        Stream.runForEachArray(channel.transmitAll),
         Effect.catchTag('SshError', Function.constant(Effect.void)),
         Effect.mapError(({ error }) => error),
         Effect.ensuring(Effect.ignore(channel.eof)),
@@ -534,7 +530,7 @@ const buildSessionHandle = Effect.fnUntraced(function* <E, R>(channel: Effect.Su
         Effect.ignore,
         Effect.forkScoped,
     );
-    const exit = Effect.raceFirst(Deferred.await(stdinFailure), status).pipe(Effect.tap(() => Effect.flatMap(Deferred.poll(stdinFailure), Option.getOrElse(Function.constant(Effect.void)))));
+    const exit = stdinFailure.pipe(Deferred.await, Effect.raceFirst(status), Effect.tap(stdinFailure.pipe(Deferred.poll, Effect.flatMap(Option.getOrElse(Function.constant(Effect.void))))));
     return { ...base, exit };
 });
 
@@ -633,7 +629,7 @@ const Mux = {
             return Effect.mapError(chunk.code > 1000 ? Effect.ensuring(channel.eof, channel.close) : channel.eof, writeSocketError);
         };
         const writeAll = (chunks: Array.NonEmptyReadonlyArray<Uint8Array | string>) => Effect.mapError(channel.transmitAll(chunks.map(encodeChunk)), writeSocketError);
-        const reader = Effect.flatMap(Stream.toPull(channel.stdout), (pull) => makeScopedReader(Effect.mapError(pull, readSocketError)));
+        const reader = channel.stdout.pipe(Stream.toPull, Effect.map(Effect.mapError(readSocketError)), Effect.flatMap(makeScopedReader));
         return Socket.make({
             reader,
             writer: Effect.acquireRelease(Effect.succeed({ write, writeAll }), () => Effect.ignore(channel.eof)),

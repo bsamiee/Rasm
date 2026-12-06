@@ -77,7 +77,7 @@ if (import.meta.main) {
             yield* watching.await;
             const argv = yield* Effect.fromResult(terminal(['claude', '--plugin-dir', mod, '--strict-mcp-config', '--setting-sources', '']));
             const session = yield* Effect.acquireRelease(spawn(argv, { cwd: root, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: false }), (started) => Effect.orDie(hangUp(started)));
-            const written = yield* Effect.raceFirst(Fiber.join(watcher), Effect.as(session.exitStatus, Option.none()));
+            const written = yield* watcher.pipe(Fiber.join, Effect.raceFirst(Effect.as(session.exitStatus, Option.none())));
             yield* Effect.fromOption(written, () => new Cause.NoSuchElementError(`session ended before writing: ${declarations}`));
             const into = path.join(root, '.artifacts', 'claude-code', path.basename(declarations));
             yield* fs.makeDirectory(path.dirname(into), { recursive: true });

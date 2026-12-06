@@ -1,4 +1,4 @@
-import { Array, Data, Function, Match, Option, Predicate, Record, String } from 'effect';
+import { Array, Data, Function, Match, Option, Predicate, Record, String, Struct } from 'effect';
 import type { Word } from 'sh-syntax';
 import { Binding } from '#/evaluation/binding';
 import { Field } from '#/evaluation/field';
@@ -125,17 +125,11 @@ class Arguments extends Data.Class<{
 
     get input(): Option.Option<Slot> {
         const fed = this.operands.some(({ word, roles }) => (roles.includes('read') && !word.spells('-')) || roles.includes('script') || roles.includes('shell'));
-        return Option.filter(
-            Option.flatMap(this.usage, ({ input }) => input),
-            (slot) => !fed && meets(this.flags)(slot),
-        );
+        return fed ? Option.none() : this.usage.pipe(Option.flatMap(Struct.get('input')), Option.filter(meets(this.flags)));
     }
 
     get output(): Option.Option<Slot> {
-        return Option.filter(
-            Option.flatMap(this.usage, ({ output }) => output),
-            meets(this.flags),
-        );
+        return this.usage.pipe(Option.flatMap(Struct.get('output')), Option.filter(meets(this.flags)));
     }
 
     collect(...roles: Slot['roles']): readonly { readonly slot: Slot; readonly words: Array.NonEmptyReadonlyArray<CommandWord> }[] {
@@ -237,7 +231,7 @@ const reach =
 const gather = Function.memoize((held: Arguments): readonly Argument[] => [...held.positional, ...held.flags.flatMap((bound) => Option.match(bound.slot, { onNone: Array.empty<Argument>, onSome: (slot) => [{ slot, words: bound.values }] }))]);
 const touch = Function.memoize((held: Arguments) => Record.map(effects, (roles) => held.collect(...roles).flatMap(reach(held.cwd))));
 const open = (state: Reading, flag: Flag, spelling: string, spelled: CommandWord, attached: Option.Option<CommandWord>): Reading => {
-    const values = Array.take(Option.toArray(attached), arities[flag.arity].attached);
+    const values = attached.pipe(Option.toArray, Array.take(arities[flag.arity].attached));
     const slot = state.usage.value(flag);
     const ends = Option.match(slot, { onNone: () => [], onSome: (held) => held.ends });
     return { ...state, flags: [...state.flags, new FlagBinding({ spellings: flag.spellings, spelling, spelled, values, slot, depth: state.subcommands.length })], taking: arities[flag.arity].following - values.length, ends };
@@ -255,16 +249,10 @@ const fill = (state: Reading, word: CommandWord): Reading =>
               ),
           };
 const place = (state: Reading, word: CommandWord): Reading =>
-    Option.match(
-        Option.flatMap(
-            Option.filter(word.text, () => Array.isReadonlyArrayEmpty(state.operands) && !state.ended),
-            (name) => state.usage.command(name),
-        ),
-        {
-            onNone: () => ({ ...state, operands: [...state.operands, word], ended: state.ended || !Option.getOrElse(state.usage.interspersed, () => true) }),
-            onSome: (usage) => ({ ...state, usage, subcommands: [...state.subcommands, word] }),
-        },
-    );
+    Option.match(Array.isReadonlyArrayEmpty(state.operands) && !state.ended ? Option.flatMap(word.text, (name) => state.usage.command(name)) : Option.none(), {
+        onNone: () => ({ ...state, operands: [...state.operands, word], ended: state.ended || !Option.getOrElse(state.usage.interspersed, () => true) }),
+        onSome: (usage) => ({ ...state, usage, subcommands: [...state.subcommands, word] }),
+    });
 const uncluster = (state: Reading, spelled: CommandWord, letters: readonly string[], dynamic: boolean): Reading => {
     const { read, open: unbound } = letters.reduce(
         ({ read: held, open: more }, letter, at) => {
@@ -300,10 +288,7 @@ const spell = (state: Reading, word: CommandWord): Reading => {
     const written = Option.getOrElse(Option.firstSomeOf([word.text, longLead, shortLead]), () => '');
     const cut = written.indexOf('=');
     const name = cut === -1 ? written : written.slice(0, cut);
-    const attached = Option.orElse(
-        Option.map(longLead, (opening) => new CommandWord({ field: word.field.drop(opening.length), exact: false, node: Option.none() })),
-        () => (cut === -1 ? Option.none() : Option.some(CommandWord.of(written.slice(cut + 1)))),
-    );
+    const attached = Option.map(longLead, (opening) => new CommandWord({ field: word.field.drop(opening.length), exact: false, node: Option.none() })).pipe(Option.orElse(() => (cut === -1 ? Option.none() : Option.some(CommandWord.of(written.slice(cut + 1))))));
     return Match.value({ flagged: !state.ended && written.startsWith('-') && written.length > 1, closing: written === '--', long: isLong(name), shortDynamic: Option.isSome(shortLead) }).pipe(
         Match.when({ flagged: false }, () => place(state, word)),
         Match.when({ closing: true }, () => ({ ...state, ended: true, dashed: Option.some(state.operands.length) })),

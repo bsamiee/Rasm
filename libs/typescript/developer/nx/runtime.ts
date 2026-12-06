@@ -16,23 +16,21 @@ const Run = Schema.Struct({
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const services = Layer.provideMerge(
-    Layer.effect(ChildProcessSpawner.ChildProcessSpawner)(
-        Effect.gen(function* () {
-            const node = yield* ChildProcessSpawner.ChildProcessSpawner;
-            return ChildProcessSpawner.make(
-                Effect.fnUntraced(function* (command) {
-                    const handle = yield* node.spawn(command);
-                    const tracked = Object.assign(new NodeChildProcess(), { pid: handle.pid });
-                    yield* Scope.addFinalizer(
-                        yield* Effect.scope,
-                        Effect.sync(() => tracked.emit('exit')),
-                    );
-                    yield* Effect.sync(() => killChildOnHostExit(tracked));
-                    return handle;
-                }),
-            );
-        }),
-    ),
+    Effect.gen(function* () {
+        const node = yield* ChildProcessSpawner.ChildProcessSpawner;
+        return ChildProcessSpawner.make(
+            Effect.fnUntraced(function* (command) {
+                const handle = yield* node.spawn(command);
+                const tracked = Object.assign(new NodeChildProcess(), { pid: handle.pid });
+                yield* Scope.addFinalizer(
+                    yield* Effect.scope,
+                    Effect.sync(() => tracked.emit('exit')),
+                );
+                yield* Effect.sync(() => killChildOnHostExit(tracked));
+                return handle;
+            }),
+        );
+    }).pipe(Layer.effect(ChildProcessSpawner.ChildProcessSpawner)),
     Layer.merge(layer, Logger.layer([Logger.make(({ logLevel, message }) => Array.ensure(message).forEach((each) => emitPluginWorkerLog(logLevel === 'Warn' ? 'warn' : 'log', Inspectable.toStringUnknown(each))))])),
 );
 
@@ -91,11 +89,12 @@ const executor = <S extends Parameters<typeof decodeOptions>[0]>(
                 const tag = Effect.gen(function* () {
                     const [{ createNxReleaseConfig }, { getLatestGitTagForPattern, sanitizeProjectNameForGitTag }] = yield* Effect.promise(() => Promise.all([import('nx/src/command-line/release/config/config'), import('nx/src/command-line/release/utils/git')]));
                     const { error, nxReleaseConfig } = yield* Effect.promise(() => createNxReleaseConfig(projectGraph, {}, nxJsonConfiguration.release));
-                    const groups = error === null ? Record.toEntries(nxReleaseConfig?.groups ?? {}) : yield* new Cause.UnknownError(error, `nx.json release: ${error.code}`);
+                    const groups = error === null ? Record.toEntries(nxReleaseConfig.groups) : yield* new Cause.UnknownError(error, `nx.json release: ${error.code}`);
                     const tags = yield* spawn(['git', '-c', 'versionsort.suffix=-', 'tag', '--sort=-v:refname', '--points-at', 'HEAD'], { cwd: root });
                     const owners = groups.filter(([, { projects }]) => projects.includes(project.name));
-                    const reads = owners.map(([releaseGroupName, { releaseTag }]) => getLatestGitTagForPattern(releaseTag.pattern, { projectName: sanitizeProjectNameForGitTag(project.name), releaseGroupName }, Function.constant(Promise.resolve(tags.split('\n'))), releaseTag));
-                    const held = Array.findFirst(yield* Effect.promise(() => Promise.all(reads)), Predicate.isNotNull);
+                    const [projectName, listed] = [sanitizeProjectNameForGitTag(project.name), Function.constant(Promise.resolve(tags.split('\n')))];
+                    const reads = owners.map(([releaseGroupName, { releaseTag }]) => Effect.tryPromise({ try: () => getLatestGitTagForPattern(releaseTag.pattern, { projectName, releaseGroupName }, listed, releaseTag), catch: (cause) => new Cause.UnknownError(cause, `tags of release group ${releaseGroupName}`) }));
+                    const held = Array.findFirst(yield* Effect.all(reads, { concurrency: 'unbounded' }), Predicate.isNotNull);
                     return decoded.dryRun || Option.isSome(held) ? held : yield* Cause.done(`skipped ${project.name}: no tag at HEAD`);
                 });
                 return { success: (yield* Pull.catchDone(operate(decoded, { ...context, project, files, outputs, tag }), (reason: string) => Console.log(reason))) !== false };
@@ -110,7 +109,7 @@ const batchExecutor = <S extends Parameters<typeof decodeOptions>[0]>(options: S
         const alone = call.length === 2;
         const context = alone ? call[1] : call[3];
         const { projectName = '', targetName = '', configurationName, projectGraph } = context;
-        const stated = alone ? [[createTaskId(projectName, targetName, configurationName), projectName, call[0]] as const] : Object.values(call[0].tasks).map(({ id, target }) => [id, target.project, call[1][id]] as const);
+        const stated = alone ? [[createTaskId(projectName, targetName, configurationName), projectName, call[0]] as const] : Record.values(call[0].tasks).map(({ id, target }) => [id, target.project, call[1][id]] as const);
         return Effect.forEach(stated, ([id, name, raw]) => Effect.map(Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[name])]), ([decoded, project]) => ({ id, options: decoded, project })))
             .pipe(
                 Effect.map((tasks) => body(tasks, context)),

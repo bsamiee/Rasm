@@ -1,5 +1,5 @@
 import type { Args, Chunk, EngineInterface, EventResult, Frozen, Next, StreamNext, ToolCallResult, ToolSpec, TurnStepResult } from 'claude-code';
-import { Array, Cause, Channel, Effect, Formatter, Layer, Option, PlatformError, Predicate, Record, type Schema } from 'effect';
+import { Array, Cause, Channel, type Context, Effect, Formatter, Layer, PlatformError, Predicate, Record, type Schema } from 'effect';
 import type { Engine } from '#/engine';
 import type { makePlatform } from '#/host/platform';
 import type { makeUi } from '#/host/ui';
@@ -86,8 +86,6 @@ type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Omit<Mod<NoInfer<A> 
 };
 type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Omit<Mod<NoInfer<R> | NoInfer<B>, never, T>, 'band' | 'render' | 'layer'> & {
     readonly layer?: Layer.Layer<B, Failure, Provided>;
-    readonly band?: never;
-    readonly render?: never;
 };
 type CombinedMod<A, S> = Omit<Mod<A, S>, 'layer' | 'hooks'> & {
     readonly layer: Layer.Layer<A, Failure, Provided>;
@@ -103,44 +101,28 @@ const toUnknownError = (error: Failure) => (Cause.isUnknownError(error) ? error 
 const chainHook =
     <N extends HookEventName, R>(name: N, outer: Hook<N, R>, inner: Hook<N, R>): Hook<N, R> =>
     (e, next) =>
-        Effect.flatMap(Effect.context<R>(), (context) => {
+        Effect.contextWith((context: Context.Context<R>) => {
             const onward: Proceed<N> = attachNextMeta((input: Frozen<Args<N>>) => inner(input, next).pipe(Effect.provideContext(context), Effect.mapError(toPlatformError(name))), next);
             return outer(e, onward);
         });
 const chainTurnStep =
     <R>(outer: TurnStepHook<R>, inner: TurnStepHook<R>): TurnStepHook<R> =>
     (e, next) =>
-        Channel.unwrap(
-            Effect.map(Effect.context<R>(), (context) => {
-                const onward: TurnStepNext = Object.assign(
-                    attachNextMeta((input: Frozen<Args<'turn.step'>>) => inner(input, next).pipe(Channel.provideContext(context), Channel.mapError(toUnknownError)), next),
-                    { reply: next.reply },
-                );
-                return outer(e, onward);
-            }),
-        );
-const mergeEvent = <N extends HookEventName, R>(tables: readonly { readonly [K in N]?: Hook<K, R> | undefined }[], name: N): Hook<N, R> | undefined =>
-    Option.getOrUndefined(
-        Array.reduce(
-            Array.filter(
-                tables.map((table) => table[name]),
-                Predicate.isNotUndefined,
-            ),
-            Option.none<Hook<N, R>>(),
-            (acc, hook) => Option.some(Option.match(acc, { onNone: () => hook, onSome: (outer) => chainHook(name, outer, hook) })),
-        ),
-    );
-const mergeTurnStep = <R>(tables: readonly HookTable<R>[]): TurnStepHook<R> | undefined =>
-    Option.getOrUndefined(
-        Array.reduce(
-            Array.filter(
-                tables.map((table) => table['turn.step']),
-                Predicate.isNotUndefined,
-            ),
-            Option.none<TurnStepHook<R>>(),
-            (acc, hook) => Option.some(Option.match(acc, { onNone: () => hook, onSome: (outer) => chainTurnStep(outer, hook) })),
-        ),
-    );
+        Channel.contextWith((context: Context.Context<R>) => {
+            const onward: TurnStepNext = Object.assign(
+                attachNextMeta((input: Frozen<Args<'turn.step'>>) => inner(input, next).pipe(Channel.provideContext(context), Channel.mapError(toUnknownError)), next),
+                { reply: next.reply },
+            );
+            return outer(e, onward);
+        });
+const mergeEvent = <N extends HookEventName, R>(tables: readonly { readonly [K in N]?: Hook<K, R> | undefined }[], name: N): Hook<N, R> | undefined => {
+    const hooks: readonly Hook<N, R>[] = tables.map((table) => table[name]).filter(Predicate.isNotUndefined);
+    return Array.isReadonlyArrayNonEmpty(hooks) ? hooks.reduce((outer, hook) => chainHook(name, outer, hook)) : undefined;
+};
+const mergeTurnStep = <R>(tables: readonly HookTable<R>[]): TurnStepHook<R> | undefined => {
+    const hooks = tables.map((table) => table['turn.step']).filter(Predicate.isNotUndefined);
+    return Array.isReadonlyArrayNonEmpty(hooks) ? hooks.reduce((outer, hook) => chainTurnStep(outer, hook)) : undefined;
+};
 const mergeHooks = <R>(tables: readonly HookTable<R>[]): Required<HookTable<R>> => ({
     'session.start': mergeEvent(tables, 'session.start'),
     'session.end': mergeEvent(tables, 'session.end'),
@@ -205,11 +187,11 @@ function combine<A = never, B = never, C = never, D = never, S = never, T extend
 ): CombinedMod<A | B | C | D, S>;
 function combine<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput = Layer.Layer<never>, S = never>(
     first: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
-    ...rest: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2; readonly band?: never; readonly render?: never })[]
+    ...rest: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[]
 ): CombinedMod<Layer.Success<L | L2>, S>;
 function combine<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput = Layer.Layer<never>, S = never>(
     first: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
-    ...rest: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2; readonly band?: never; readonly render?: never })[]
+    ...rest: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[]
 ): CombinedMod<Layer.Success<L | L2>, S> {
     const tailLayers = rest.map((item): L2 | Layer.Layer<never> => item.layer ?? Layer.empty);
     const layer = Layer.mergeAll(first.layer ?? Layer.empty, ...tailLayers);

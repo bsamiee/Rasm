@@ -52,7 +52,7 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
     const readSource = Effect.fnUntraced(function* (client: Connected['client'], name: string, text: string) {
         const file = yield* files.makeTempFileScoped({ suffix: '.otf' });
         const found = yield* client.fontSource({ name, text, file });
-        return yield* Effect.transposeOption(Option.map(found, ({ file: path, postscriptName }) => files.readFile(path).pipe(Effect.bindTo('data'), Effect.map(Struct.assign({ postscriptName })))));
+        return yield* Effect.transposeOption(found.pipe(Option.map(({ file: path, postscriptName }) => files.readFile(path).pipe(Effect.bindTo('data'), Effect.map(Struct.assign({ postscriptName }))))));
     }, Effect.scoped);
     return Layer.merge(
         ApplicationTools.layer({

@@ -40,8 +40,8 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
         const maxL = options?.maxLightness ?? 0.98;
         const [, rawChroma, hue] = seed.to('oklch').coords;
         const baseChroma = rawChroma ?? 0;
-        const minStep = Math.min(...steps);
-        const span = Math.max(...steps) - minStep;
+        const minStep = Array.min(steps, EffectNumber.Order);
+        const span = Array.max(steps, EffectNumber.Order) - minStep;
 
         return Scale.make({
             stops: Array.map(steps, (step) => {

@@ -19,9 +19,9 @@ class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/ev
     make: Effect.gen(function* () {
         const entered = yield* SubscriptionRef.make<Record.ReadonlyRecord<string, string>>({});
         const track = (name: string, descriptor: unknown) =>
-            Option.match(
-                Option.flatMap(Schema.decodeUnknownOption(ModalState)(descriptor), ({ level, kind, title }) => Option.map(Option.fromUndefinedOr(UndefinedOr.map(kind, Struct.get('_value')) ?? title), (operation) => ({ level, operation }))),
-                { onNone: () => Effect.succeedNone, onSome: ({ level, operation }) => Effect.as(SubscriptionRef.update(entered, level > 0 ? Record.set(name, operation) : Record.remove(name)), Option.none()) },
+            Schema.decodeUnknownOption(ModalState)(descriptor).pipe(
+                Option.flatMap(({ level, kind, title }) => Option.map(Option.fromUndefinedOr(UndefinedOr.map(kind, Struct.get('_value')) ?? title), (operation) => ({ level, operation }))),
+                Option.match({ onNone: () => Effect.succeedNone, onSome: ({ level, operation }) => entered.pipe(SubscriptionRef.update(level > 0 ? Record.set(name, operation) : Record.remove(name)), Effect.as(Option.none())) }),
             );
         const handlers: Record.ReadonlyRecord<string, typeof toEvent> = {
             open: toEvent,
@@ -37,7 +37,7 @@ class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/ev
             Stream.share({ capacity: 'unbounded' }),
         );
         yield* changes.pipe(Stream.runDrain, Effect.tapCause(Effect.logError), Effect.forkScoped);
-        return { events: Stream.filterMap(changes, (event) => Result.fromOption(event, Function.constVoid)), changes, operations: Effect.map(SubscriptionRef.get(entered), Record.values) };
+        return { events: Stream.filterMap(changes, (event) => Result.fromOption(event, Function.constVoid)), changes, operations: entered.pipe(SubscriptionRef.get, Effect.map(Record.values)) };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);

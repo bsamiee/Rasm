@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Element } from '@rasm/macos-automation/element';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Array, Cause, Effect, Exit, HashMap, Option, Order, Record, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Effect, Exit, Function, HashMap, Option, Order, Record, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -43,7 +43,7 @@ const folds = Effect.fnUntraced(function* ({ model, described }: { readonly mode
         const [alike, held] = [levels.filter(({ parent, kind }) => parent === undefined && kind === level.kind), read.filter(({ container }) => container.kind === level.kind)];
         return level.parent === undefined && alike.length === 1 && held.length === 1 ? Array.head(held) : Option.none();
     };
-    const replaced = new Map(levels.flatMap((level) => Option.toArray(Option.map(stands(level), ({ container }) => [container, refOf(level.locator)] as const))));
+    const replaced = new Map(levels.flatMap((level) => Option.toArray(stands(level)).map(({ container }) => [container, refOf(level.locator)] as const)));
     assert.deepStrictEqual(
         sites.filter(({ container }) => container.ref < INTERNED).map(({ container }) => container.ref),
         read.filter(({ container }) => !replaced.has(container)).map(({ container }) => container.ref),
@@ -67,15 +67,10 @@ const folds = Effect.fnUntraced(function* ({ model, described }: { readonly mode
     const moved = (container: typeof Element.cases.container.Type) => replaced.get(container) ?? container.ref;
     const wanted = levels.map((level) => {
         const stood = stands(level);
-        const under = Option.filter(Option.map(Option.fromUndefinedOr(level.parent), refOf), (ref) => within.has(ref));
+        const under = Option.map(Option.fromUndefinedOr(level.parent), refOf).pipe(Option.filter((ref) => within.has(ref)));
         const held = Array.flatMap(Option.toArray(stood), ({ container }) => Array.filter(container.children, Element.isAnyOf(['container'])));
         return {
-            above: Option.getOrUndefined(
-                Option.orElse(
-                    Option.flatMap(stood, ({ above }) => Option.map(above, moved)),
-                    () => under,
-                ),
-            ),
+            above: stood.pipe(Option.flatMap(Struct.get('above')), Option.map(moved), Option.orElse(Function.constant(under)), Option.getOrUndefined),
             frame: Option.getOrUndefined(stood)?.container.frame,
             window: Option.getOrUndefined(stood)?.container.window,
             controls: level.controls.map(({ locator, options = [] }) => ({ ref: refOf(locator), options: options.map(optionRef) })),
@@ -110,7 +105,7 @@ const named = (id: string) => ({ id, label: id.toUpperCase(), shortcut: { key: i
 const hosted = Effect.fnUntraced(function* (script: readonly (typeof LISTED)[number][]) {
     const held = yield* SubscriptionRef.make<string>(Array.headNonEmpty(LISTED));
     const source = InterfaceDescription.fromToolbar({
-        current: Effect.map(SubscriptionRef.get(held), named),
+        current: held.pipe(SubscriptionRef.get, Effect.map(named)),
         listed: Effect.succeed(Array.map(LISTED, named)),
         select: (id: string) => (id === REFUSED ? Effect.void : SubscriptionRef.set(held, id)),
         changes: Stream.mapEffect(Stream.fromIterable(script), (id) => SubscriptionRef.set(held, id)),
@@ -233,15 +228,21 @@ describe(InterfaceDescription, () => {
 
 describe(InterfaceDescription.fromToolbar, () => {
     it.effect('describe states the current tool by its label, every listed tool as an option with its label, shortcut, and help, and the pointer with the current shortcut and help beside the held fields the host states', states);
+
     it.effect('operate takes a tool by its option and by its label on the choice, and fails Unmatched where the host reads back another tool than the one asked for', takes);
+
     it.effect('pointer emits once for each change a host notice reveals and nothing for a notice that changes nothing', points);
+
     it.effect('describe labels the option of the current tool with the label the host reads for it, every other option keeping its listed label', relabels);
+
     it.effect.prop('describe lists every listed tool once as an option with its own label, shortcut, and help, the current tool taking the fields the host reads for it over its listed ones, and states the current label, shortcut, and help alone on the pointer', Listing, lists, { arbitrary: { runs: RUNS } });
 });
 
 describe(InterfaceDescription.merge, () => {
     it.effect('operate and describe within reach the source whose root heads the locator, and a locator under no root fails Unmatched naming every root', routes);
+
     it.effect('describe fails with the failure of every source that failed, joined in one cause', joins);
+
     it.effect('pointer keeps every value of a source while another source ends with a failure', isolates);
 });
 
@@ -250,7 +251,7 @@ describe('InterfaceDescription.fromToolbar over a host listing no tools', () => 
         'describe shows the current tool on the choice by the id its select takes, and operate with that shown value takes the tool back',
         Effect.fnUntraced(function* () {
             const held = yield* SubscriptionRef.make<string>('pen');
-            const source = InterfaceDescription.fromToolbar({ current: Effect.map(SubscriptionRef.get(held), named), select: (id: string) => (Array.contains(LISTED, id) ? SubscriptionRef.set(held, id) : Effect.void), changes: Stream.empty });
+            const source = InterfaceDescription.fromToolbar({ current: held.pipe(SubscriptionRef.get, Effect.map(named)), select: (id: string) => (Array.contains(LISTED, id) ? SubscriptionRef.set(held, id) : Effect.void), changes: Stream.empty });
             const choice = yield* Effect.flatMap(source.describe({}), chosen);
             const value = yield* Effect.fromOption(Option.fromUndefinedOr(choice.value?._tag === 'text' ? choice.value.value : undefined));
             yield* SubscriptionRef.set(held, 'select');

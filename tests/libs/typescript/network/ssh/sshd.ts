@@ -89,7 +89,7 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         return { files, trusted, signer, name: container.getHostname(), served: mappedPort(served), port, startSshd, scratch, hostFor, client };
     }),
 }) {
-    static readonly layer = Layer.provideMerge(Layer.effect(this, this.make), layer);
+    static readonly layer = this.make.pipe(Layer.effect(this), Layer.provideMerge(layer));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -104,10 +104,10 @@ const openProbe = Effect.fnUntraced(function* (options: NetConnectOpts, sent: Ui
         },
     });
     const read = Stream.runForEach(answers, (chunk) => Deferred.succeed(first, Option.some(new TextDecoder('latin1').decode(chunk))));
-    const closed = yield* Effect.forkScoped(Effect.matchEffect(read, { onSuccess: () => Deferred.succeed(first, Option.some('')), onFailure: () => Deferred.succeed(first, Option.none()) }));
+    const closed = yield* read.pipe(Effect.matchEffect({ onSuccess: () => Deferred.succeed(first, Option.some('')), onFailure: () => Deferred.succeed(first, Option.none()) }), Effect.forkScoped);
     return { first: yield* Deferred.await(first), closed: Fiber.join(closed) };
 });
-const probe = (options: NetConnectOpts, sent?: Uint8Array) => Effect.scoped(Effect.map(openProbe(options, sent), ({ first }) => first));
+const probe = (options: NetConnectOpts, sent?: Uint8Array) => Effect.map(openProbe(options, sent), ({ first }) => first).pipe(Effect.scoped);
 const classify = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.match(effect, {
         onSuccess: () => 'reached',

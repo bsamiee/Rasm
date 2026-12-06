@@ -182,10 +182,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
             return {
                 row: across ? Option.none() : Option.map(fitted, ({ kerning, rise }) => ({ index: point.start, length: point.length, kerning: kerning * em, stated: pair.stated * em, baselineShift: rise }) satisfies (typeof ShapedText.Run.Type)['kerns'][number]),
                 across,
-                calibrated: Option.map(
-                    Option.filter(held.fit, () => fresh),
-                    (fit) => ({ face: following.face, scriptFamily, ...fit }),
-                ),
+                calibrated: fresh ? Option.map(held.fit, (fit) => ({ face: following.face, scriptFamily, ...fit })) : Option.none(),
             };
         });
     }

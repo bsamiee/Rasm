@@ -115,7 +115,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
             if (options.ifMatch !== undefined && options.ifMatch !== '*' && info.etag !== options.ifMatch) {
                 return yield* StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key });
             }
-            const range = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(options.range), (requested) => ObjectStorage.clampRange(key, requested, info.size)));
+            const range = options.range === undefined ? Option.none() : Option.some(yield* ObjectStorage.clampRange(key, options.range, info.size));
             const pinned = metadata.generation === undefined ? bucket.file(key) : bucket.file(key, { generation: metadata.generation });
             const readOptions = Option.match(range, { onNone: () => ({}), onSome: ({ start, end }) => ({ start, end }) });
             const reported = Option.match(range, { onNone: () => info, onSome: ({ length }) => ({ ...info, size: ByteSize.bytes(length) }) });
@@ -223,7 +223,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
             const duration = yield* ObjectStorage.signExpiry(target.key, options.expiresIn);
             const now = yield* DateTime.now;
             const accessibleAt = DateTime.toDateUtc(now);
-            const expires = DateTime.toDateUtc(DateTime.addDuration(now, duration));
+            const expires = now.pipe(DateTime.addDuration(duration), DateTime.toDateUtc);
             const isPut = target._tag === 'PutObject';
             const contentType = isPut ? options.contentType : undefined;
             const size = isPut ? options.size : undefined;

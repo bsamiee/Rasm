@@ -191,15 +191,18 @@ describe('inferred projects', () => {
             ...provider,
             ...modules,
             ...Record.fromIterableWith(scopes, (scope) => [linked(scope), scope]),
-            'nx.json': JSON.stringify({ plugins: Object.keys(modules) }),
+            'nx.json': JSON.stringify({ plugins: Record.keys(modules) }),
         });
 
         const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
         const json = execFileSync(...workspace.spawned(execPath, [nx, 'run-many', '-t', AGGREGATES.join(','), '--projects=app', '--graph=stdout'], { encoding: 'utf-8' }, { NX_ISOLATE_PLUGINS: 'false' }));
 
         const { graph, tasks } = parseJson<GraphJson>(json);
-        expect(Object.keys(tasks?.tasks ?? {}).toSorted()).toStrictEqual(['app:bench', 'app:bench--first', 'app:bench--second', 'app:test', 'app:test--first', 'app:test--second']);
+
+        expect(Record.keys(tasks?.tasks ?? {}).toSorted()).toStrictEqual(['app:bench', 'app:bench--first', 'app:bench--second', 'app:test', 'app:test--first', 'app:test--second']);
+
         const inputs = await Promise.all(AGGREGATES.map((verb) => workspace.planned(graph, 'app', verb)));
+
         expect(inputs.map(({ files }) => linkedFiles(files))).toStrictEqual([
             ['linked/first.txt', 'linked/second.txt'],
             ['linked/first.txt', 'linked/second.txt'],

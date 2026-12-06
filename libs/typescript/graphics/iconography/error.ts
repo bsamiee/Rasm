@@ -17,13 +17,7 @@ class IconographyError extends Schema.TaggedError<IconographyError, { readonly b
     // --- [CONSTRUCTORS]
 
     static readonly of = (reason: IconographyError['reason'], subject: string) => (cause?: unknown) => {
-        const normalized: IconographyError['reason'] =
-            reason._tag === 'Render'
-                ? reason
-                : Option.match(Option.filter(Option.fromUndefinedOr(reason.detail?.trim()), String.isNonEmpty), {
-                      onNone: () => ({ _tag: reason._tag }),
-                      onSome: (detail) => ({ _tag: reason._tag, detail }),
-                  });
+        const normalized: IconographyError['reason'] = reason._tag === 'Render' ? reason : Option.fromUndefinedOr(reason.detail?.trim()).pipe(Option.filter(String.isNonEmpty), Option.match({ onNone: () => ({ _tag: reason._tag }), onSome: (detail) => ({ _tag: reason._tag, detail }) }));
         return IconographyError.make({
             reason: normalized,
             subject,

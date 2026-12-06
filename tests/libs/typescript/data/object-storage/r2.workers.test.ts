@@ -44,6 +44,7 @@ layer(R2.layer({ bucket: env.BUCKET, name: 'objects' }), { excludeTestServices: 
             assert.deepStrictEqual([Array.map(['content-type', 'content-disposition', 'x-content-type-options', 'accept-ranges', 'etag'], (name) => served.whole.headers.get(name)), (yield* read(`${key}/absent`)).status], [[media.mime, media.options.disposition, 'nosniff', 'bytes', etag], code.missing]);
         }),
     );
+
     it.effect(
         'states the size and type of a stored object and none once it is removed',
         Effect.fnUntraced(function* () {

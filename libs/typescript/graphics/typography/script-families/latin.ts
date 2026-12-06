@@ -101,9 +101,9 @@ const calibrate = (face: Face): Calibration => {
     };
     const measure = ([first, second]: readonly [string, string]) => {
         const kind = caseOf(`${first}${second}`);
-        return Option.match(
-            Option.flatMap(zones[kind], (zone) => Option.all([spacing(profile(first), profile(second), zone, edgeOf), measureModel(first, second, zone)])),
-            { onNone: () => Result.failVoid, onSome: ([actual, target]) => Result.succeed({ first, second, kind, kerning: readStated(first, second), offset: (depth: number) => actual(depth, 0) - target(depth) }) },
+        return zones[kind].pipe(
+            Option.flatMap((zone) => Option.all([spacing(profile(first), profile(second), zone, edgeOf), measureModel(first, second, zone)])),
+            Option.match({ onNone: () => Result.failVoid, onSome: ([actual, target]) => Result.succeed({ first, second, kind, kerning: readStated(first, second), offset: (depth: number) => actual(depth, 0) - target(depth) }) }),
         );
     };
     const rows = Array.filterMap(

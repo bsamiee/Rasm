@@ -47,22 +47,17 @@ const applicationRecord = Effect.fnUntraced(function* (app: Application) {
     const documents = yield* Effect.forEach(app.documents.everyItem().getElements(), (document) => readFullName(document).pipe(Effect.bindTo('fullName'), Effect.map(Struct.assign({ document }))));
     const window = Option.liftThrowable(() => app.activeWindow.toSpecifier())();
     const selected = yield* Effect.try({ try: () => (app.windows.length === 0 ? [] : app.selection), catch: HostError.refused('selection') });
-    const selection = yield* Effect.forEach(selected, (item) =>
-        Effect.transposeOption(Option.map(Option.liftPredicate(item, host.overridable), overrides)).pipe(
-            Effect.flatMap((overridden) =>
-                Effect.try({
-                    try: () => ({
-                        ...referenceUnsafe(item),
-                        contents: Predicate.hasProperty(item, 'contents') ? Option.some<unknown>(item.contents) : Option.none(),
-                        parentStory: Option.map(Option.liftPredicate(item, host.storied), Struct.get('parentStory')),
-                        overrides: overridden,
-                    }),
-                    catch: HostError.refused('selection'),
-                }),
-            ),
-        ),
+    const selection = yield* Effect.forEach(
+        selected,
+        Effect.fnUntraced(function* (item) {
+            const overridden = yield* Option.liftPredicate(item, host.overridable).pipe(Option.map(overrides), Effect.transposeOption);
+            return yield* Effect.try({
+                try: () => ({ ...referenceUnsafe(item), contents: Predicate.hasProperty(item, 'contents') ? Option.some<unknown>(item.contents) : Option.none(), parentStory: Option.map(Option.liftPredicate(item, host.storied), Struct.get('parentStory')), overrides: overridden }),
+                catch: HostError.refused('selection'),
+            });
+        }),
     );
-    const panels = Array.getSomes(Array.makeBy(app.panels.length, (index) => Option.map(Option.filter(Option.fromUndefinedOr(app.panels.item(index)), Struct.get('visible')), Struct.get('name'))));
+    const panels = Array.getSomes(Array.makeBy(app.panels.length, (index) => Option.fromUndefinedOr(app.panels.item(index)).pipe(Option.filter(Struct.get('visible')), Option.map(Struct.get('name')))));
     return yield* pick(ApplicationRecord, app, () => ({
         toolBoxTools: { ...picked(ApplicationRecord.fields.toolBoxTools, app.toolBoxTools), tools: Array.map(host.members('UITools'), (tool) => tool.toString()) },
         panels,

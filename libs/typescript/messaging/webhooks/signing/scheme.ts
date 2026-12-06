@@ -227,7 +227,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
                           const split = part.indexOf(delimiters.valueSeparator);
                           return split === -1 ? Result.failVoid : Result.succeed({ label: String.trim(part.slice(0, split)), value: String.trim(part.slice(split + delimiters.valueSeparator.length)) });
                       });
-            const signedId = this.id?.signed === true ? Option.some(yield* Result.fromOption(Option.filter(Headers.get(headers, this.id.header), String.isNonEmpty), WebhookError.of({ _tag: 'Unsigned' }, this.id.header))) : Option.none<string>();
+            const signedId = this.id?.signed === true ? Option.some(yield* Headers.get(headers, this.id.header).pipe(Option.filter(String.isNonEmpty), Result.fromOption(WebhookError.of({ _tag: 'Unsigned' }, this.id.header)))) : Option.none<string>();
             const timestampField =
                 this.timestamp === undefined
                     ? undefined
@@ -339,10 +339,8 @@ const respondChallenge = function (this: Pick<Scheme<never, never, never, never>
     if (label === undefined || responder === undefined) {
         return Effect.succeedNone;
     }
-    return Option.match(Option.filter(Headers.get(headers, 'webhook-challenge'), String.isNonEmpty), {
-        onNone: () => Effect.succeedNone,
-        onSome: (challenge) => Effect.map(responder(label, challenge), (value) => Option.some(Headers.fromInput({ 'webhook-challenge-response': value }))),
-    });
+    const challenge = Headers.get(headers, 'webhook-challenge').pipe(Option.filter(String.isNonEmpty));
+    return Option.map(challenge, (value) => Effect.map(responder(label, value), (response) => Headers.fromInput({ 'webhook-challenge-response': response }))).pipe(Effect.transposeOption);
 };
 
 const verifyChallengeWithKeys = function (
@@ -391,7 +389,7 @@ const loadMacKey = Effect.fnUntraced(function* <EKey = never>(label: string, alg
         canSign: true,
         sign: (content: Uint8Array) => mac.sign(key, content),
         verify: (signature: Uint8Array, content: Uint8Array) => mac.verify(key, signature, content),
-        challenge: Option.getOrUndefined(Option.map(bytes, makeChallenge(mac))),
+        challenge: bytes.pipe(Option.map(makeChallenge(mac)), Option.getOrUndefined),
     };
 });
 

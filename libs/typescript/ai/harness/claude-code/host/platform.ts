@@ -171,7 +171,7 @@ function makePlatform($: EngineInterface) {
         ({ token }: { readonly token: Child }) =>
             Effect.ignore(call('process.close', program, () => $.process.close({ token })));
     const signalChild = (token: Child, program: string, signal: ChildSignal['signal'], exit: Deferred.Deferred<ProcessSpawnResult, PlatformError.PlatformError>) =>
-        call('process.signal', program, () => $.process.signal({ token, signal, to: 'group' })).pipe(Effect.catch((error) => Effect.flatMap(Deferred.isDone(exit), (done) => (done ? Effect.void : Effect.fail(error)))));
+        call('process.signal', program, () => $.process.signal({ token, signal, to: 'group' })).pipe(Effect.catch((error) => Effect.when(error, exit.pipe(Deferred.isDone, Effect.map(Boolean.not)))));
     const storeCall = <A>(method: keyof EngineInterface['store'], kvMethod: string, key: string | undefined, run: () => PromiseLike<A>) =>
         call(`store.${method}`, key ?? $.plugin.name, run).pipe(Effect.mapError((cause) => new KeyValueStore.KeyValueStoreError({ method: kvMethod, ...(key === undefined ? {} : { key }), message: cause.message, cause })));
     const keys = storeCall('keys', 'keys', undefined, () => $.store.keys());
@@ -375,11 +375,12 @@ function makePlatform($: EngineInterface) {
                 );
             }
             const streams = Record.map(queues, Option.match({ onNone: () => Stream.empty, onSome: Stream.fromQueue }));
-            const exitCode = Effect.flatMap(Deferred.await(exit), (ended) =>
-                ended.code === null ? PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcess', method: 'exitCode', pathOrDescriptor: program, description: `ended by ${ended.signal}`, cause: ended }) : Effect.succeed(ChildProcessSpawner.ExitCode(ended.code)),
+            const ended = Deferred.await(exit);
+            const exitCode = ended.pipe(
+                Effect.flatMap((result) => (result.code === null ? PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcess', method: 'exitCode', pathOrDescriptor: program, description: `ended by ${result.signal}`, cause: result }) : Effect.succeed(ChildProcessSpawner.ExitCode(result.code)))),
             );
-            const exitStatus = Effect.map(Deferred.await(exit), ({ code, signal }): ChildProcessSpawner.ExitStatus => (code === null ? { _tag: 'Signaled', signal: toExitSignal(signal) } : { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(code) }));
-            const awaitExit = Deferred.await(exit).pipe(Effect.ignore);
+            const exitStatus = ended.pipe(Effect.map(({ code, signal }): ChildProcessSpawner.ExitStatus => (code === null ? { _tag: 'Signaled', signal: toExitSignal(signal) } : { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(code) })));
+            const awaitExit = Effect.ignore(ended);
             const kill = Effect.fnUntraced(function* (killOptions?: ChildProcess.KillOptions) {
                 const requested = killOptions?.killSignal ?? 'SIGTERM';
                 if (!isSendableSignal(requested)) {
@@ -405,7 +406,7 @@ function makePlatform($: EngineInterface) {
                 pid: ChildProcessSpawner.ProcessId(opened.pid ?? 0),
                 exitCode,
                 exitStatus,
-                isRunning: Effect.map(Deferred.isDone(exit), Boolean.not),
+                isRunning: exit.pipe(Deferred.isDone, Effect.map(Boolean.not)),
                 kill,
                 stdin: stdinSink,
                 ...streams,

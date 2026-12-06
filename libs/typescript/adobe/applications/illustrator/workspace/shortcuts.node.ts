@@ -26,7 +26,7 @@ const Key = Schema.Struct({ Modifiers: Schema.FiniteFromString.pipe(Schema.decod
             return Match.value({ code, unread }).pipe(
                 Match.when({ unread: (bits) => bits !== 0 }, () => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'Shift, Command, and Option modifier bits' }, Modifiers))),
                 Match.when({ code: 0 }, () => Effect.succeed({})),
-                Match.orElse(() => Effect.mapError(Effect.fromOption(Option.map(stated, (step) => ({ shortcut: { key: step, modifiers: held } }))), () => new SchemaIssue.InvalidValue({ expected: 'Tab, a function key, or a printable character code' }, code))),
+                Match.orElse(() => Option.match(stated, { onNone: () => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'Tab, a function key, or a printable character code' }, code)), onSome: (key) => Effect.succeed({ shortcut: { key, modifiers: held } }) })),
             );
         }),
         encode: SchemaGetter.forbiddenEncoding,
@@ -39,9 +39,7 @@ const ShortcutSet = Dictionary.pipe(Schema.decodeTo(Schema.Struct({ Tools: Schem
 const readShortcuts = Effect.fnUntraced(function* (product: Parameters<typeof readPreferences>[0]) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const install = path.dirname(yield* path.fromFileUrl(product.url));
-    const chosen = Array.flatMap(yield* readPreferences(product), ({ folder, plugin }) =>
-        Option.toArray(Option.map(Option.fromUndefinedOr(plugin.KBSCShortcutFile), ({ IsPreset, FileName }) => path.join(IsPreset ? path.join(install, 'Presets.localized', path.basename(folder), 'Keyboard Shortcuts') : folder, `${FileName}.kys`))),
-    );
+    const chosen = Array.flatMap(yield* readPreferences(product), ({ folder, plugin }) => Array.map(Array.fromNullishOr(plugin.KBSCShortcutFile), ({ IsPreset, FileName }) => path.join(IsPreset ? path.join(install, 'Presets.localized', path.basename(folder), 'Keyboard Shortcuts') : folder, `${FileName}.kys`)));
     const sets = yield* Effect.filter(chosen, (file) => files.exists(file));
     const decoded = yield* Effect.forEach(sets, (file) => Effect.flatMap(files.readFileString(file), Schema.decodeEffect(ShortcutSet)));
     return { rows: Array.flatMap(decoded, ({ Tools }) => Record.toEntries(Tools)) };

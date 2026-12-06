@@ -32,14 +32,17 @@ const diffEntries = <A>(last: HashMap.HashMap<string, Entry<A>>, next: HashMap.H
     Tuple.make(
         next,
         last.pipe(
-            HashMap.filter(({ value }, at) => !Option.contains(Option.map(HashMap.get(next, at), Struct.get('value')), value)),
+            HashMap.filter(({ value }, at) => !next.pipe(HashMap.get(at), Option.map(Struct.get('value')), Option.contains(value))),
             HashMap.keys,
             Array.fromIterable,
         ),
     );
 const encodeContent = <A>(codec: Schema.Codec<A, Schema.Json>, text: boolean) => {
     const encode = Schema.encodeEffect(codec);
-    return (value: A) => Effect.orDie(Effect.filterOrElse(encode(value), (json): json is string => text && Predicate.isString(json), encodeJsonText));
+    return Effect.fnUntraced(function* (value: A) {
+        const json = yield* encode(value);
+        return text && Predicate.isString(json) ? json : yield* encodeJsonText(json);
+    }, Effect.orDie);
 };
 const decodeCompletionContext = <Schemas extends readonly Schema.Codec<unknown, unknown>[]>(decoders: Record.ReadonlyRecord<string, (input: unknown) => Option.Option<unknown>>, context: (typeof McpSchema.Complete.payloadSchema.Type)['context']): Partial<Params<Schemas>> => {
     const empty: Partial<Params<Schemas>> = {};

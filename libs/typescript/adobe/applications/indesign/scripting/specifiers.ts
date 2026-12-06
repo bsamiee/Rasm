@@ -2,7 +2,7 @@ import { HostError } from '@rasm/object-model/host-error';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';
 import type { InDesignDOMObject } from 'adobe:indesign';
-import { Array, Effect, Equal, flow, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Equal, Function, flow, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { InDesign, type Owned, owning } from '#/scripting/application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -24,7 +24,7 @@ const resolve = Effect.fn('resolve')(function* (specifier: Specifier) {
     const missed = (): Effect.Effect<readonly InDesignDOMObject<unknown>[], Unmatched> => {
         const container = Array.head(listResolved(specifier.parent));
         const fields = Option.match(container, { onNone: Array.empty, onSome: (at) => Record.toEntries(host.declaration(at.constructorName).fields) });
-        const read = (field: string): unknown => Option.getOrUndefined(Option.map(container, (at): unknown => Reflect.get(at, field)));
+        const read = (field: string): unknown => Option.match(container, { onNone: Function.constUndefined, onSome: (at): unknown => Reflect.get(at, field) });
         return Option.match(specifier.selector, {
             onNone: () => {
                 const held = Array.filterMap(fields, ([field, { collection }]) => (Option.isSome(collection) ? Result.succeed(read(field)) : Result.failVoid)).filter(host.collection);

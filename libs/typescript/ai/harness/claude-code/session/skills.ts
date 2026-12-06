@@ -112,7 +112,7 @@ const recordLoaded = (agent: Option.Option<string>, names: readonly string[]) =>
     }
     return Ref.update(stateRef, (held) => ({
         ...held,
-        loaded: HashMap.set(held.loaded, agent, HashSet.union(Option.getOrElse(HashMap.get(held.loaded, agent), HashSet.empty<string>), HashSet.fromIterable(names))),
+        loaded: HashMap.set(held.loaded, agent, held.loaded.pipe(HashMap.get(agent), Option.getOrElse(HashSet.empty<string>), HashSet.union(HashSet.fromIterable(names)))),
     }));
 };
 const recordTurnCommands = (e: Frozen<Args<'turn.start'>>) => {
@@ -127,8 +127,8 @@ const recordSpawn = Effect.fnUntraced(function* (e: Frozen<Args<'agent.spawn'>>,
         const parent = Option.fromUndefinedOr(e.parentAgentId);
         const child = Option.some(agentId);
         yield* Ref.update(stateRef, (held) => {
-            const inherited = Option.getOrElse(HashMap.get(held.loaded, parent), HashSet.empty<string>);
-            return HashSet.size(inherited) === 0 ? held : { ...held, loaded: HashMap.set(held.loaded, child, HashSet.union(Option.getOrElse(HashMap.get(held.loaded, child), HashSet.empty<string>), inherited)) };
+            const inherited = held.loaded.pipe(HashMap.get(parent), Option.getOrElse(HashSet.empty<string>));
+            return HashSet.size(inherited) === 0 ? held : { ...held, loaded: HashMap.set(held.loaded, child, held.loaded.pipe(HashMap.get(child), Option.getOrElse(HashSet.empty<string>), HashSet.union(inherited))) };
         });
         return;
     }

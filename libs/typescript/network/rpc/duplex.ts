@@ -42,24 +42,19 @@ const EMPTY_BYTES: Uint8Array = new Uint8Array();
 
 const isFrameLimitError = (value: unknown): value is Error => value instanceof RpcSerialization.MaxBufferSizeExceeded || (Schema.isSchemaError(value) && value.issue._tag === 'InvalidValue' && value.issue.annotations?.expected === 'frame within maxFrameSize');
 
-const isFromClientEncoded = (value: unknown): value is RpcMessage.FromClientEncoded => Predicate.isObject(value) && Object.hasOwn(value, '_tag') && Predicate.isString(value['_tag']) && CLIENT_TAGS.has(value['_tag']);
+const isFromClientEncoded = (value: unknown): value is RpcMessage.FromClientEncoded => Predicate.hasProperty(value, '_tag') && Predicate.isString(value._tag) && CLIENT_TAGS.has(value._tag);
 
 const isFromServerEncoded = (value: unknown): value is RpcMessage.FromServerEncoded => {
-    if (!Predicate.isObject(value) || !Object.hasOwn(value, '_tag') || !Predicate.isString(value['_tag']) || !SERVER_TAGS.has(value['_tag'])) {
+    if (!Predicate.hasProperty(value, '_tag') || !Predicate.isString(value._tag) || !SERVER_TAGS.has(value._tag)) {
         return false;
     }
-    return value['_tag'] === 'Exit' ? Object.hasOwn(value, 'exit') && Predicate.isObject(value['exit']) : value['_tag'] !== 'Chunk' || (Object.hasOwn(value, 'values') && (Array.isArray(value['values']) || ArrayBuffer.isView(value['values'])));
+    return value._tag === 'Exit' ? Predicate.hasProperty(value, 'exit') && Predicate.isObject(value.exit) : value._tag !== 'Chunk' || (Predicate.hasProperty(value, 'values') && (Array.isArray(value.values) || ArrayBuffer.isView(value.values)));
 };
 
 const runHook = (name: string, hook: Effect.Effect<void> | undefined): Effect.Effect<void> => (hook === undefined ? Effect.void : Effect.catchCauseIf(hook, Predicate.not(Cause.hasInterruptsOnly), (cause) => Effect.ignoreCause(Effect.failCause(cause), { log: 'Unhandled', message: `Duplex ${name} failed` })));
 
 const socketErrorFromCause = (cause: Cause.Cause<Socket.SocketError>): RpcClientError.RpcClientError =>
-    RpcClientError.RpcClientError.make({
-        reason: Option.match(Cause.findErrorOption(cause), {
-            onSome: (error) => error.reason,
-            onNone: () => RpcClientError.RpcClientDefect.make({ message: 'Duplex socket error', cause: Cause.squash(cause) }),
-        }),
-    });
+    RpcClientError.RpcClientError.make({ reason: cause.pipe(Cause.findErrorOption, Option.match({ onSome: Struct.get('reason'), onNone: () => RpcClientError.RpcClientDefect.make({ message: 'Duplex socket error', cause: Cause.squash(cause) }) })) });
 
 const decodeChunk = (parser: RpcSerialization.Parser, frame: Uint8Array | string, includesFraming: boolean): Result.Result<{ readonly decoded: readonly unknown[]; readonly stashed: Option.Option<unknown> }, unknown> => {
     const first = Result.try(() => parser.decode(frame));
@@ -113,7 +108,7 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
     let deliverResponse: (clientId: number, message: RpcMessage.FromServerEncoded) => Effect.Effect<void> = Function.constant(Effect.void);
     let activeClientIds: ReadonlySet<number> = new Set();
 
-    const writeSafe = (chunk: Uint8Array | string | Socket.CloseEvent): Effect.Effect<void, Socket.SocketError> => Effect.raceFirst(Deferred.await(terminal), writer.write(chunk));
+    const writeSafe = (chunk: Uint8Array | string | Socket.CloseEvent): Effect.Effect<void, Socket.SocketError> => terminal.pipe(Deferred.await, Effect.raceFirst(writer.write(chunk)));
 
     const writeDefect = (defect: unknown): Effect.Effect<void> =>
         encodeDefect(defect).pipe(

@@ -23,7 +23,7 @@ const search = Effect.fnUntraced(function* (query: Query, scopes: readonly unkno
             const held = yield* saved(app[member]);
             const reset = Effect.try({ try: () => Object.assign(app, { [member]: host.NothingEnum.NOTHING })[member], catch: HostError.refused(`reset of ${member}`) });
             yield* Effect.acquireRelease(reset, Function.constant(Effect.flatMap(Effect.orDie(reset), (cleared) => UxpHost.restore(cleared, held))));
-            yield* Effect.transposeOption(Option.map(query[field], (values) => Effect.flatten(write(app[member], values))));
+            yield* Option.match(query[field], { onNone: () => Effect.void, onSome: (values) => Effect.flatten(write(app[member], values)) });
         }),
         { discard: true },
     );
@@ -40,7 +40,7 @@ const search = Effect.fnUntraced(function* (query: Query, scopes: readonly unkno
         return {
             specifier: hit.toSpecifier(),
             text: Option.map(text, ({ contents }) => Array.ensure<unknown>(contents).map(spellText).join('')),
-            page: Option.map(Option.flatMapNullishOr(placed, Struct.get('parentPage')), Struct.get('name')),
+            page: placed.pipe(Option.flatMapNullishOr(Struct.get('parentPage')), Option.map(Struct.get('name'))),
         };
     };
     const found = yield* Effect.forEach(
@@ -54,7 +54,7 @@ const search = Effect.fnUntraced(function* (query: Query, scopes: readonly unkno
             const refused = HostError.refused(`${query.mode} search of ${each.toSpecifier()}`);
             const hits = yield* Effect.try({ try: () => each[members.find](), catch: refused });
             const matches = yield* Effect.try({ try: () => (Predicate.isNumber(hits) ? [] : hits.map(describe)), catch: refused });
-            const changes = yield* Effect.transposeOption(Option.as(query.change, Effect.try({ try: () => countItems(each[members.change]()), catch: refused })));
+            const changes = yield* query.change.pipe(Option.as(Effect.try({ try: () => countItems(each[members.change]()), catch: refused })), Effect.transposeOption);
             return { count: { matches: countItems(hits), changes }, matches };
         }, Effect.scoped),
     );

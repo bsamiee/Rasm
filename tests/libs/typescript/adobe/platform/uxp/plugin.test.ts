@@ -36,24 +36,24 @@ const linked = Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(InterfaceDescrip
 const firstClient = (links: Effect.Success<typeof linked>) => links.peers.pipe(Effect.flatMap(flow(Array.head, Effect.fromOption)), Effect.map(Struct.get('client')));
 const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) => Effect.Effect<unknown, HostError, Scope.Scope>, ended: Stream.Stream<never, HostError>) {
     const [ready, host, seen, subscribed] = [yield* Deferred.make<Effect.Success<typeof linked>>(), { level: 'interactive' }, MutableRef.make<readonly string[]>([]), yield* Deferred.make<void>()];
-    const routes = Layer.effectDiscard(Effect.flatMap(linked, (listened) => Deferred.succeed(ready, listened)));
-    const services = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }), served(createServer, { port: 0 })));
+    const routes = Effect.flatMap(linked, (listened) => Deferred.succeed(ready, listened)).pipe(Layer.effectDiscard);
+    const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port: 0 })), Layer.build);
     const [{ port }, links] = yield* Effect.all([Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address), Deferred.await(ready)]);
     const observed = Effect.sync(() => {
         MutableRef.update(seen, Array.append(host.level));
         return host.level;
     });
-    const sockets = Layer.effect(Socket.WebSocketConstructor)(Effect.map(Socket.WebSocketConstructor, (make) => (url: string) => make(Url.setHost(new URL(url), `127.0.0.1:${port}`).href, { headers: { origin: ORIGIN } }))).pipe(Layer.provide(layerWebSocketConstructor));
+    const sockets = Effect.map(Socket.WebSocketConstructor, (make) => (url: string) => make(Url.setHost(new URL(url), `127.0.0.1:${port}`).href, { headers: { origin: ORIGIN } })).pipe(Layer.effect(Socket.WebSocketConstructor), Layer.provide(layerWebSocketConstructor));
     const described = InterfaceDescription.serve(InterfaceDescription.fromToolbar({ current: Effect.map(observed, (id) => ({ id, label: id })), select: () => Effect.void, changes: Stream.never }));
     const link = UxpPlugin.dial({
         application: Effect.succeed('Suite Host'),
         group: UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs),
         handlers: Layer.merge(UxpPeer.Evaluate.toLayer({ evaluate: () => Effect.map(observed, (level) => ({ result: Option.some(level) })) }), described.handlers),
-        events: Stream.merge(described.pointer, Stream.merge(Stream.unwrap(Effect.as(Deferred.succeed(subscribed, undefined), Stream.never)), ended)),
+        events: Stream.mergeAll([described.pointer, Stream.onStart(Stream.never, Deferred.succeed(subscribed, undefined)), ended], { concurrency: 'unbounded' }),
         dialogs: dialogs(host),
     });
     yield* Layer.build(link.pipe(Layer.provide(Layer.merge(Layer.succeed(UxpPlugin)({ id: 'app.rasm.suite', host: { app: 'ID' }, requiredPermissions: { network: { domains: ['https://example.com', 'ws://localhost:7490'] } } }), sockets))));
-    yield* Stream.runHead(Stream.filter(links.changes, Array.isReadonlyArrayNonEmpty)).pipe(Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`the suite plugin linked to no listener on port ${port} within 20 seconds`) }));
+    yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`the suite plugin linked to no listener on port ${port} within 20 seconds`) }));
     return {
         links,
         host,
@@ -71,7 +71,8 @@ vi.mock(import('adobe:uxp'), () => ({}));
 vi.mock(import('adobe:fs'), () => ({}));
 
 it.effect('names the body line an error was built on when the body read its stack before throwing', () =>
-    Effect.map(Effect.flip(UxpHost.execute(new Containment({}, {}), "(function body() {\n    const first = 1;\n    const error = new Error('early ' + first);\n    void error.stack;\n    throw error;\n})")), (failed) => {
+    Effect.gen(function* () {
+        const failed = yield* Effect.flip(UxpHost.execute(new Containment({}, {}), "(function body() {\n    const first = 1;\n    const error = new Error('early ' + first);\n    void error.stack;\n    throw error;\n})"));
         assert.instanceOf(failed, HostError);
         assert.deepStrictEqual([failed.reason, failed.subject], [{ _tag: 'Thrown', line: Option.some(3) }, 'early 1']);
     }),
@@ -92,19 +93,14 @@ it.effect(
 it.effect('streams the arguments of each host listener call and removes the listener it added once the stream ends', () =>
     Effect.gen(function* () {
         const added = new Set<(...args: readonly [number, string]) => void>();
-        const heard = yield* Stream.runCollect(
-            Stream.take(
-                UxpHost.listen<readonly [number, string]>('suite updates', {
-                    add: (listener) => {
-                        added.add(listener);
-                        listener(3, 'three');
-                        listener(5, 'five');
-                    },
-                    remove: (listener) => added.delete(listener),
-                }),
-                2,
-            ),
-        );
+        const heard = yield* UxpHost.listen<readonly [number, string]>('suite updates', {
+            add: (listener) => {
+                added.add(listener);
+                listener(3, 'three');
+                listener(5, 'five');
+            },
+            remove: (listener) => added.delete(listener),
+        }).pipe(Stream.take(2), Stream.runCollect);
         assert.deepStrictEqual(
             [heard, added.size],
             [

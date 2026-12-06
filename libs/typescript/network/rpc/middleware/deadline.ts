@@ -41,12 +41,9 @@ class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/d
                     : yield* Effect.updateService(effect, RpcClient.CurrentHeaders, Headers.set(DEADLINE_HEADER, formatDeadline(duration.value))).pipe(Effect.timeoutOrElse({ duration: duration.value, orElse: () => RpcError.of({ _tag: 'DeadlineExceeded', duration: duration.value }, method) }));
             }),
             onStream: (method, stream, headers) =>
-                Stream.unwrap(
-                    Effect.map(effectiveClientDeadline(headers, configured, method), (duration) =>
-                        Option.isNone(duration)
-                            ? stream
-                            : stream.pipe(Stream.updateService(RpcClient.CurrentHeaders, Headers.set(DEADLINE_HEADER, formatDeadline(duration.value))), Stream.interruptWhen(Effect.sleep(duration.value).pipe(Effect.andThen(RpcError.of({ _tag: 'DeadlineExceeded', duration: duration.value }, method))))),
-                    ),
+                effectiveClientDeadline(headers, configured, method).pipe(
+                    Effect.map(Option.match({ onNone: () => stream, onSome: (duration) => stream.pipe(Stream.updateService(RpcClient.CurrentHeaders, Headers.set(DEADLINE_HEADER, formatDeadline(duration))), Stream.interruptWhen(Effect.delay(RpcError.of({ _tag: 'DeadlineExceeded', duration }, method), duration))) })),
+                    Stream.unwrap,
                 ),
         });
     };

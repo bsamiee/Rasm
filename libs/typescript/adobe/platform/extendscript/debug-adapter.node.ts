@@ -166,7 +166,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
 
         const patch = (fields: Partial<SessionState>) => Ref.updateAndGet(state, (current) => ({ ...current, ...fields }));
         const end = patch({ host: Option.none(), frames: 0, error: Option.none() });
-        const requireHost = Effect.flatMap(Ref.get(state), ({ host }) => Effect.fromOption(host, HostError.of({ _tag: 'Unavailable' }, 'ExtendScript engine for session')));
+        const requireHost = Ref.get(state).pipe(Effect.map(Struct.get('host')), Effect.flatMap(Effect.fromOption(HostError.of({ _tag: 'Unavailable' }, 'ExtendScript engine for session'))));
         const withFrameLock = frameLock.withPermits(1);
         const selectFrame = Effect.fnUntraced(function* (frame: number) {
             const { specifier, engine } = yield* requireHost;
@@ -189,7 +189,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
         const describeVariable = (frame: Option.Option<number>, object: Option.Option<string>, value: string, type: string) => ({ value, type, variablesReference: LEAF_TYPES.has(type) ? 0 : variables.create({ frame, object, bindings: Option.none() }) });
         const resolveVariable = Effect.fnUntraced(function* (variablesReference: number) {
             const variable = yield* Effect.fromOption(Option.fromUndefinedOr(variables.get(variablesReference)), HostError.of({ _tag: 'Unavailable' }, `variables reference ${variablesReference} at stop`));
-            yield* Effect.transposeOption(Option.map(variable.frame, selectFrame));
+            yield* variable.frame.pipe(Option.map(selectFrame), Effect.transposeOption);
             return variable;
         });
         const connect = Effect.fnUntraced(function* (requested: string, engine: Option.Option<string>, mode: 'attach' | 'launch') {
@@ -239,12 +239,12 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                     return;
                 }
                 const session = yield* patch({ frames: decoded.stack.length, error: decoded.error });
-                const event: DebugProtocol.StoppedEvent = new StoppedEvent(Option.isSome(decoded.error) ? 'exception' : session.stop, THREAD, Option.getOrUndefined(Option.map(decoded.error, Struct.get('#value'))));
+                const event: DebugProtocol.StoppedEvent = new StoppedEvent(Option.isSome(decoded.error) ? 'exception' : session.stop, THREAD, decoded.error.pipe(Option.map(Struct.get('#value')), Option.getOrUndefined));
                 if (event.body.reason === 'breakpoint' && session.frames > 0 && !Record.isEmptyReadonlyRecord(session.breakpoints)) {
                     const top = yield* selectFrame(0).pipe(Effect.tapError(Effect.logWarning), Effect.option);
                     if (Option.isSome(top)) {
                         const { '@file': file, '@line': at } = top.value;
-                        const hits = Array.filter(Option.getOrElse(Record.get(session.breakpoints, file), Array.empty), ({ line }) => Option.contains(hostLine(session, file, line), at));
+                        const hits = Array.filter(Record.get(session.breakpoints, file).pipe(Option.getOrElse(Array.empty)), ({ line }) => Option.contains(hostLine(session, file, line), at));
                         if (hits.length > 0) {
                             event.body.hitBreakpointIds = Array.map(hits, Struct.get('id'));
                         }
@@ -279,7 +279,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                     onNone: () => ['', false] as const,
                     onSome: Evaluated.match({
                         Value: ({ value }) => [value['@type'] === 'undefined' ? '' : `${value['#value']}\n`, false] as const,
-                        Error: ({ error }) => [`${[program, ...Option.toArray(Option.map(error['@line'], (at) => String(clientLine(session, program, at)))), error['#value']].join(':')}\n`, true] as const,
+                        Error: ({ error }) => [`${[program, ...Option.match(error['@line'], { onNone: Array.empty, onSome: (at) => [String(clientLine(session, program, at))] }), error['#value']].join(':')}\n`, true] as const,
                     }),
                 });
                 yield* Effect.sync(() => {
@@ -346,7 +346,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
             }),
             setExceptionBreakpoints: Effect.fnUntraced(function* ({ filters }) {
                 const session = yield* patch({ caught: filters.includes(CAUGHT) });
-                yield* Effect.transposeOption(Option.map(session.host, ({ specifier, engine }) => syncBreakpoints(session, specifier, engine)));
+                yield* Option.match(session.host, { onNone: () => Effect.void, onSome: ({ specifier, engine }) => syncBreakpoints(session, specifier, engine) });
             }),
             stackTrace: Effect.fnUntraced(function* ({ startFrame, levels }) {
                 const [{ specifier, engine }, session] = yield* Effect.all([requireHost, Ref.get(state)]);
@@ -412,7 +412,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 return describeVariable(frame, Option.some(expression), result.value, result.type);
             }, withFrameLock),
             evaluate: Effect.fnUntraced(function* ({ expression, frameId }) {
-                yield* Effect.transposeOption(Option.map(frameId, selectFrame));
+                yield* frameId.pipe(Option.map(selectFrame), Effect.transposeOption);
                 const result = yield* evaluateExpression(expression);
                 const { type, variablesReference } = describeVariable(frameId, Option.some(`(${expression})`), result.value, result.type);
                 return { result: result.value, type, variablesReference };
@@ -436,7 +436,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
             }),
         };
         const parameterless: Record.ReadonlyRecord<string, Effect.Effect<unknown, Error>> = {
-            configurationDone: Effect.asVoid(Deferred.succeed(configured, undefined)),
+            configurationDone: Deferred.succeed(configured, undefined).pipe(Effect.asVoid),
             threads: Effect.map(requireHost, ({ engine }) => ({ threads: [new Thread(THREAD, engine)] })),
             exceptionInfo: Ref.get(state).pipe(
                 Effect.flatMap(({ error }) => Effect.fromOption(error, () => new Cause.NoSuchElementError('exception at stop'))),

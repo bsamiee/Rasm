@@ -276,7 +276,7 @@ const buildMetricReaders = Effect.fnUntraced(function* (names: readonly string[]
           )
         : 'cumulative';
     const otlpReader = Option.isSome(otlpExporter) ? Option.some<IMetricReader>(new PeriodicExportingMetricReader({ exporter: otlpExporter.value, metricProducers: [yield* makeEffectProducer(temporality)], ...timing })) : Option.none();
-    const readers = [...Option.toArray(Option.map(prometheus, Struct.get('reader'))), ...Option.toArray(consoleReader), ...Option.toArray(otlpReader)];
+    const readers = [...prometheus.pipe(Option.map(Struct.get('reader')), Option.toArray), ...Option.toArray(consoleReader), ...Option.toArray(otlpReader)];
     return { readers, start: Option.match(prometheus, { onNone: Function.constant(Effect.void), onSome: Struct.get('start') }) };
 });
 
@@ -495,7 +495,7 @@ const processHooksLayer = (path?: string) =>
 
 const systemAndFilterLayer = Effect.fnUntraced(function* (record: ReturnType<typeof LogRecord.make>, serviceName: string, level: LogLevel.LogLevel, filter: Record.ReadonlyRecord<string, LogLevel.LogLevel>) {
     const service = yield* Effect.serviceOption(SystemLog);
-    const write = Option.isSome(service) ? yield* Effect.option(Effect.tapError(service.value.open(serviceName), (error) => Effect.logWarning('system log unavailable', Cause.fail(error)))) : Option.none();
+    const write = Option.isSome(service) ? yield* Effect.option(service.value.open(serviceName).pipe(Effect.tapError((error) => Effect.logWarning('system log unavailable', Cause.fail(error))))) : Option.none();
     if (Option.isNone(write)) {
         return LogFilter.layer({ level, scopes: filter });
     }
@@ -546,12 +546,12 @@ const layerFromConfig = Effect.fnUntraced(function* (
         ...(Option.isSome(ageOption) ? { age: ageOption.value } : undefined),
         ...(Option.isSome(backupsOption) ? { backups: backupsOption.value } : undefined),
     };
-    const resolvedTarget = Option.getOrElse(readOption(results.target), Function.constant(target));
+    const resolvedTarget = results.target.pipe(readOption, Option.getOrElse(Function.constant(target)));
     const base = layer({
         ...rest,
         resource,
-        level: level ?? Option.getOrElse(readOption(results.level), References.MinimumLogLevel.defaultValue),
-        filter: { ...filter, ...Option.getOrElse(readOption(results.filter), Record.empty<string, LogLevel.LogLevel>) },
+        level: level ?? results.level.pipe(readOption, Option.getOrElse(References.MinimumLogLevel.defaultValue)),
+        filter: { ...filter, ...results.filter.pipe(readOption, Option.getOrElse(Record.empty<string, LogLevel.LogLevel>)) },
         ...(resolvedTarget === 'stderr' ? undefined : { file: { path: file ?? join(envPaths(resource.serviceName, { suffix: '' }).log, `${resource.serviceName}.log`), rotation: resolvedRotation } }),
     });
     return Effect.forEach(

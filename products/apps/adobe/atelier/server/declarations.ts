@@ -44,9 +44,9 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
         const [{ entries: rows }, server, { cache }, scope] = yield* Effect.all([ApplicationCatalog, Server, Cli, Effect.scope]);
-        const opened = yield* cacheSuccess(Scope.provide(TypeScriptDeclarations.open(join(import.meta.dirname, 'node_modules'), Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea)), scope));
-        const compiled = yield* Effect.all(Record.map(CHECKED, (row) => cacheSuccess(Effect.flatMap(opened, (reader) => reader.load(Struct.omit(row, ['product']))))));
-        const illustrator = yield* cacheSuccess(Effect.flatMap(readInstalledOmv, (text) => readDeclarations(text, cache('ExtendScript', 'declarations'))));
+        const opened = yield* TypeScriptDeclarations.open(join(import.meta.dirname, 'node_modules'), Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea)).pipe(Scope.provide(scope), cacheSuccess);
+        const compiled = yield* Effect.all(Record.map(CHECKED, (row) => cacheSuccess(opened.pipe(Effect.flatMap((reader) => reader.load(Struct.omit(row, ['product'])))))));
+        const illustrator = yield* cacheSuccess(readInstalledOmv.pipe(Effect.flatMap((text) => readDeclarations(text, cache('ExtendScript', 'declarations')))));
         const mediaencoder = yield* cacheSuccess(
             Effect.gen(function* () {
                 const { url } = yield* Effect.fromOption(
@@ -75,7 +75,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
             return yield* new Cause.IllegalArgumentError(
                 [
                     `${row.name} declarations refused the body before it ran:`,
-                    ...Array.map(diagnostics, (diagnostic) => Option.match(Option.flatMap(diagnostic.line, line), { onNone: () => diagnostic.text, onSome: (at) => `line ${at}: ${diagnostic.text}` })),
+                    ...Array.map(diagnostics, (diagnostic) => diagnostic.line.pipe(Option.flatMap(line), Option.match({ onNone: () => diagnostic.text, onSome: (at) => `line ${at}: ${diagnostic.text}` }))),
                     `read: ${Array.map(linked, Struct.get('uri')).join(', ')}`,
                 ].join('\n'),
             );
@@ -103,7 +103,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
             changes: Stream.empty,
             completion: {
                 host: () => Effect.succeed([...Host.literals]),
-                name: (_, { host }) => Effect.map(Effect.transposeOption(Option.map(Option.fromUndefinedOr(host), index)), Option.match({ onNone: Array.empty, onSome: ({ classes, enumerations }) => [...classes, ...enumerations] })),
+                name: (_, { host }) => Option.fromUndefinedOr(host).pipe(Option.map(index), Effect.transposeOption, Effect.map(Option.match({ onNone: Array.empty, onSome: ({ classes, enumerations }) => [...classes, ...enumerations] }))),
             },
             content: (_, host, name) => definition(host, name),
         });

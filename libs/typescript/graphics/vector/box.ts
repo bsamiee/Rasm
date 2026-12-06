@@ -74,7 +74,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     // --- [OPERATIONS]
 
     containsPoint(point: Point): boolean {
-        return point.x >= this.minX && point.x <= this.maxX && point.y >= this.minY && point.y <= this.maxY;
+        return Num.between(point.x, { minimum: this.minX, maximum: this.maxX }) && Num.between(point.y, { minimum: this.minY, maximum: this.maxY });
     }
     containsBox(other: Box): boolean {
         return other.minX >= this.minX && other.maxX <= this.maxX && other.minY >= this.minY && other.maxY <= this.maxY;

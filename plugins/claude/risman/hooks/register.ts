@@ -2,7 +2,7 @@ import { Engine } from '@rasm/claude-code/engine';
 import { mount } from '@rasm/claude-code/mount';
 import { HandlesApi } from '@rasm/mcp/handles';
 import type { On, ToolMcpServer } from 'claude-code';
-import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Function, HashMap, HashSet, Layer, Option, Record, Ref, Result, Stream, Struct, SynchronizedRef } from 'effect';
+import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Function, HashMap, HashSet, Layer, Option, Predicate, Record, Ref, Result, Stream, Struct, SynchronizedRef } from 'effect';
 import { HttpClient, HttpClientError, HttpClientRequest, HttpStatus } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 import { Host, NetAddress } from 'effect/net';
@@ -41,7 +41,7 @@ class Bindings extends Context.Service<
         Effect.gen(function* () {
             const [engine, http] = yield* Effect.all([Engine, HttpClient.HttpClient]);
             const show = (handle: string, rows: Record.ReadonlyRecord<string, string>) => Effect.catchCause(engine.deliver(Engine.Delivery.Band({ group: handle, rows })), Effect.logWarning);
-            const forget = (follower: Follower) => SynchronizedRef.update(held, (known) => (Option.exists(HashMap.get(known, follower.binding), (kept) => kept === follower) ? HashMap.remove(known, follower.binding) : known));
+            const forget = (follower: Follower) => held.pipe(SynchronizedRef.update(HashMap.modifyAt(follower.binding, (kept) => Option.filter(kept, (each) => each !== follower))));
             const [origins, bound, held, polls] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, string>>({}), Ref.make<Record.ReadonlyRecord<string, boolean>>({}), SynchronizedRef.make(HashMap.empty<Binding, Follower>()), FiberMap.make<string>()]);
             const deliver = Effect.fnUntraced(function* (follower: Follower, revision: number, polled: typeof HandlesApi.PollResult.Type) {
                 const rows = Record.fromIterableWith(polled.rows.items, ({ key, text }) => [follower.urls.press({ params: { handle: follower.handle, key } }), text]);
@@ -87,24 +87,22 @@ class Bindings extends Context.Service<
                     onSuccess: Function.constTrue,
                     onFailure: (failure) => HttpClientError.isHttpClientError(failure) && Option.exists(Option.fromUndefinedOr(failure.response), ({ status }) => status < HttpStatus.fromLiteral('InternalServerError')),
                 });
-                yield* Effect.when(Ref.update(bound, Record.set(binding.origin, Result.isSuccess(claimed))), Effect.succeed(answered));
+                yield* bound.pipe(Ref.update(Record.set(binding.origin, Result.isSuccess(claimed))), Effect.when(Effect.succeed(answered)));
                 const { handle } = yield* Effect.fromResult(claimed);
                 const follower: Follower = { binding, handle, api, urls: HttpApiClient.urlBuilder(HandlesApi, { baseUrl: binding.origin }), after: yield* Ref.make(0) };
                 yield* FiberMap.run(polls, handle, follow(follower));
                 return [handle, HashMap.set(bindings, binding, follower)] as const;
             });
-            const resume = (agent: Option.Option<string>) => SynchronizedRef.get(held).pipe(Effect.flatMap((known) => Effect.forEach(HashMap.values(HashMap.filter(known, owns(agent))), (follower) => FiberMap.run(polls, follower.handle, follow(follower), { onlyIfMissing: true }), { discard: true })));
+            const resume = (agent: Option.Option<string>) => held.pipe(SynchronizedRef.get, Effect.map(HashMap.filter(owns(agent))), Effect.map(HashMap.values), Effect.flatMap(Effect.forEach((follower) => FiberMap.run(polls, follower.handle, follow(follower), { onlyIfMissing: true }), { discard: true })));
             const release = (owned: (follower: Follower) => boolean) =>
-                SynchronizedRef.getAndUpdate(held, (known) => HashMap.filter(known, (follower) => !owned(follower))).pipe(
-                    Effect.flatMap((known) =>
-                        Effect.forEach(HashMap.values(HashMap.filter(known, owned)), (follower) => FiberMap.remove(polls, follower.handle).pipe(Effect.andThen(show(follower.handle, {})), Effect.andThen(follower.api.release({ params: { handle: follower.handle } })), Effect.catchCause(Effect.logWarning)), {
-                            concurrency: 'unbounded',
-                            discard: true,
-                        }),
-                    ),
+                held.pipe(
+                    SynchronizedRef.getAndUpdate(HashMap.filter(Predicate.not(owned))),
+                    Effect.map(HashMap.filter(owned)),
+                    Effect.map(HashMap.values),
+                    Effect.flatMap(Effect.forEach((follower) => FiberMap.remove(polls, follower.handle).pipe(Effect.andThen(show(follower.handle, {})), Effect.andThen(follower.api.release({ params: { handle: follower.handle } })), Effect.catchCause(Effect.logWarning)), { concurrency: 'unbounded', discard: true })),
                 );
             yield* Effect.addFinalizer(() => release(Function.constTrue));
-            yield* Effect.forkScoped(Stream.runForEach(engine.turns, (running) => Effect.forEach(running, resume, { discard: true })));
+            yield* engine.turns.pipe(Stream.runForEach(Effect.forEach(resume, { discard: true })), Effect.forkScoped);
             yield* engine.invalidate('tool.describe');
             return {
                 describe: (tool, server) => Ref.update(origins, (known) => server.pipe(Option.flatMap(loopback), Option.match({ onNone: () => Record.remove(known, tool), onSome: (origin) => Record.set(known, tool, origin) }))),
@@ -112,14 +110,12 @@ class Bindings extends Context.Service<
                 bind: Effect.fnUntraced(function* (tool: string, agent: Option.Option<string>) {
                     yield* resume(agent);
                     const servers = yield* Ref.get(bound);
-                    const origin = yield* Effect.fromOption(Option.filter(Record.get(yield* Ref.get(origins), tool), (at) => Option.getOrElse(Record.get(servers, at), Function.constTrue)));
-                    const binding = new Binding({ origin, agent });
-                    return yield* SynchronizedRef.modifyEffect(held, (known) =>
-                        Option.match(HashMap.get(known, binding), {
-                            onNone: () => bind(binding, known),
-                            onSome: (follower) => Effect.succeed([follower.handle, known] as const),
-                        }),
+                    const origin = yield* Record.get(yield* Ref.get(origins), tool).pipe(
+                        Option.filter((at) => Option.getOrElse(Record.get(servers, at), Function.constTrue)),
+                        Effect.fromOption,
                     );
+                    const binding = new Binding({ origin, agent });
+                    return yield* SynchronizedRef.modifyEffect(held, (known) => known.pipe(HashMap.get(binding), Option.match({ onNone: () => bind(binding, known), onSome: (follower) => Effect.succeed([follower.handle, known] as const) })));
                 }, Effect.option),
                 report: (agent) => Option.some(agent).pipe(owns, release),
             };

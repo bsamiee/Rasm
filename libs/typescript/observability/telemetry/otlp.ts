@@ -39,7 +39,7 @@ const readSignalEnabled = Effect.fnUntraced(function* (signal: 'LOGS' | 'METRICS
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const applyLocal = <A, E, R>(exporter: Layer.Layer<A, E, R>, resource: Parameters<typeof LogRecord.make>[0], { level, filter, sinks }: Pick<LocalOptions, 'level' | 'filter' | 'sinks'>) => {
-    const sinkLayer = LogRecord.layer(sinks ?? [Logger.withLeveledConsole(Logger.map(LogRecord.make(resource), Formatter.formatJson))]);
+    const sinkLayer = LogRecord.layer(sinks ?? [LogRecord.make(resource).pipe(Logger.map(Formatter.formatJson), Logger.withLeveledConsole)]);
     return Layer.provideMerge(LogFilter.layer({ level, scopes: filter }), Layer.provideMerge(exporter, sinkLayer));
 };
 

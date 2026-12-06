@@ -1,5 +1,5 @@
 import type { ProjectConfiguration, ProjectGraph, ProjectGraphProjectNode, TargetConfiguration, TargetDependencyConfig } from '@nx/devkit';
-import { Array, Cache, Duration, Effect, Exit, FileSystem, Glob, Option, Path, Predicate, Record, Schema, Trie } from 'effect';
+import { Array, Cache, Duration, Effect, Exit, FileSystem, Glob, Option, Path, Predicate, Record, Schema, Trie, Tuple } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,9 +35,9 @@ const graphs = Effect.runSync(
             const stated = projects.flatMap((owner) => Record.collect(owner.targets, (target, declared) => ({ ...owner, ...declared, target })));
             const rows = stated.map(({ project, folder, targets, target, executor, configurations = {}, defaultConfiguration, dependsOn = [], cache = false, continuous = false, metadata, ...declared }) => {
                 const options = { ...declared.options, ...(defaultConfiguration === undefined ? {} : configurations[defaultConfiguration]) };
-                const { command = [], commands = [] } = Option.getOrElse(
-                    Option.filter(Schema.decodeOption(Commands)(options), () => executor === 'nx:run-commands'),
-                    (): typeof Commands.Type => ({}),
+                const { command = [], commands = [] } = Schema.decodeOption(Commands)(options).pipe(
+                    Option.filter(() => executor === 'nx:run-commands'),
+                    Option.getOrElse((): typeof Commands.Type => ({})),
                 );
                 const line = Array.ensure(command).join(' ');
                 const dependencies = dependsOn.map((entry): typeof Dependency.Type => (Predicate.isString(entry) ? { target: entry } : entry)).filter((entry) => entry.dependencies !== true && Array.ensure(entry.projects ?? project).includes(project));
@@ -59,7 +59,7 @@ const graphs = Effect.runSync(
             return {
                 root,
                 tasks: new Map(rows.map((row) => [`${row.project}:${row.target}`, row])),
-                owner: (at: string) => Option.map(Trie.longestPrefixOf(folders, path.join(at, '/')), ([, project]) => project),
+                owner: (at: string) => folders.pipe(Trie.longestPrefixOf(path.join(at, '/')), Option.map(Tuple.get(1))),
             };
         }),
         { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero), requireServicesAt: 'lookup' },

@@ -72,7 +72,7 @@ const buildRedialSchedule = <X>(redial: Duration.Input | Schedule.Schedule<unkno
             label: `in ${Duration.format(delay)} after a refusal`,
             schedule: Schedule.forever.pipe(
                 Schedule.setInputType<Exit.Exit<boolean, X | Socket.SocketError>>(),
-                Schedule.addDelay(({ input }) => Effect.succeed(Option.exists(Exit.findErrorOption(input), isOpenError) ? delay : Duration.zero)),
+                Schedule.addDelay(({ input }) => Effect.succeed(input.pipe(Exit.findErrorOption, Option.exists(isOpenError)) ? delay : Duration.zero)),
             ),
         };
     }
@@ -255,7 +255,7 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
     const { origin } = options;
     const matchOrigin = Predicate.isString(origin) ? Option.contains(origin) : origin;
     const isOriginAllowed = matchOrigin === undefined ? Function.constTrue : (headers: Headers.Headers) => matchOrigin(Headers.get(headers, 'origin'));
-    const nextId = Effect.map(Ref.updateAndGet(counter, Number.increment), String);
+    const nextId = counter.pipe(Ref.updateAndGet(Number.increment), Effect.map(String));
     const resolved = identify(nextId);
     yield* router.add(
         'GET',
@@ -280,9 +280,9 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
         return Effect.timeoutOrElse(awaitMatch(match), { duration, orElse: () => RpcError.of({ _tag: 'DeadlineExceeded', duration }, options.path) });
     }
     return {
-        peers: Effect.map(TxSubscriptionRef.get(links), Record.values),
-        changes: Stream.map(TxSubscriptionRef.changesStream(links), Record.values),
-        get: (key: string) => Effect.map(TxSubscriptionRef.get(links), Record.get(key)),
+        peers: links.pipe(TxSubscriptionRef.get, Effect.map(Record.values)),
+        changes: links.pipe(TxSubscriptionRef.changesStream, Stream.map(Record.values)),
+        get: (key: string) => links.pipe(TxSubscriptionRef.get, Effect.map(Record.get(key))),
         waitFor,
     };
 });

@@ -67,7 +67,7 @@ const call = Effect.fn('call')(function* (request: Call) {
     const invoked = yield* Effect.try({ try: (): unknown => Reflect.get(receiver, method), catch: refused }).pipe(Effect.filterOrFail(Predicate.isFunction, () => Unmatched.of({ subject: `method of ${kind}`, query: Option.some(method), candidates: Record.keys(methods) })));
     const parameters = Option.getOrElse(Record.get(methods, method), Array.empty<readonly string[]>);
     const positioned = yield* Effect.forEach(request.arguments, (value, index) => Effect.flatMap(native(value), decode(found, Option.getOrElse(Array.get(parameters, index), Array.empty<string>))));
-    const supplied = yield* Effect.transposeOption(Option.map(request.properties, nativeFields));
+    const supplied = yield* request.properties.pipe(Option.map(nativeFields), Effect.transposeOption);
     const properties = Option.map(supplied, (values) =>
         flow(
             Array.ensure<unknown>,
@@ -79,7 +79,7 @@ const call = Effect.fn('call')(function* (request: Call) {
     return yield* InDesign.commit(
         request.label,
         Effect.try({ try: (): unknown => Reflect.apply(invoked, receiver, positioned), catch: refused }).pipe(
-            Effect.tap((returned) => Effect.transposeOption(Option.map(properties, Function.apply(returned)))),
+            Effect.tap((returned) => properties.pipe(Option.map(Function.apply(returned)), Effect.transposeOption)),
             Effect.flatMap((returned) => read(Call.Result, request.label, () => ({ ...before, result: Option.fromUndefinedOr(returned), valid: found.isValid }))),
         ),
     );
@@ -89,7 +89,7 @@ const call = Effect.fn('call')(function* (request: Call) {
 
 const findChange = Effect.fn('findChange')(function* (request: FindChange) {
     const found: InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[] = yield* Option.match(request.scope, { onSome: resolve, onNone: () => InDesign.current });
-    const values = yield* Effect.all(Record.map(Struct.pick(request, ['find', 'change', 'options']), (fields) => Effect.transposeOption(Option.map(fields, nativeFields))));
+    const values = yield* Effect.all(Record.map(Struct.pick(request, ['find', 'change', 'options']), (fields) => fields.pipe(Option.map(nativeFields), Effect.transposeOption)));
     const { count, matches } = yield* runFindChange({ mode: request.mode, ...values }, Array.ensure(found));
     return { count, matches: request.slice.of(matches) };
 });
@@ -98,9 +98,9 @@ const preflight = Effect.fn('preflight')(function* ({ document, profile }: Prefl
     const targets = yield* Option.match(document, {
         onNone: () => livePreflight,
         onSome: (specifier) =>
-            Effect.map(
-                Effect.filterOrElse(resolve(specifier), host.document, () => Unmatched.of({ subject: 'open document', query: Option.some(specifier.path), candidates: Array.map(host.app.documents.everyItem().getElements(), (each) => each.toSpecifier()) })),
-                Array.of,
+            resolve(specifier).pipe(
+                Effect.filterOrElse(host.document, () => Unmatched.of({ subject: 'open document', query: Option.some(specifier.path), candidates: Array.map(host.app.documents.everyItem().getElements(), (each) => each.toSpecifier()) })),
+                Effect.map(Array.of),
             ),
     });
     return yield* runPreflight(targets, profile);

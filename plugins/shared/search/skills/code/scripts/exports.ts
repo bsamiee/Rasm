@@ -84,10 +84,7 @@ const walk = (
 const subpaths = Effect.fnUntraced(function* (root: string, exports: unknown) {
     const fs = yield* FileSystem.FileSystem;
     const [wildcards, literals] = Array.partition(Object.entries(Option.getOrElse(Schema.decodeUnknownOption(Subpaths)(exports), () => ({ '.': exports }))), ([key, value]) =>
-        Result.fromOption(
-            Option.map(Schema.decodeUnknownOption(Pattern)(key), ([head, , tail]) => ({ head, tail, value })),
-            () => ({ key, value }),
-        ),
+        Option.match(Schema.decodeUnknownOption(Pattern)(key), { onNone: () => Result.fail({ key, value }), onSome: ([head, , tail]) => Result.succeed({ head, tail, value }) }),
     );
     const targets = wildcards.flatMap(({ head, tail, value }) => leaves(value).map((leaf) => ({ head, tail, leaf })));
     const patterns = Array.getSomes(targets.map(({ head, tail, leaf }) => Option.map(Schema.decodeUnknownOption(Pattern)(leaf), ([from, , to]) => ({ head, tail, from, to }))));
@@ -119,12 +116,7 @@ const list = Effect.fnUntraced(function* (project: string, specifier: string) {
               Effect.map((found) => found.map((subpath) => posix.join(name, subpath))),
           )
         : Effect.succeed(Array.empty<string>());
-    const located: readonly { readonly entry: string; readonly file: string }[] = Array.filterMap(Array.dedupe([specifier, ...specifiers]), (each) =>
-        Result.fromOption(
-            Option.map(locate(each), ({ resolvedFileName }) => ({ entry: each, file: resolvedFileName })),
-            () => each,
-        ),
-    );
+    const located: readonly { readonly entry: string; readonly file: string }[] = Array.filterMap(Array.dedupe([specifier, ...specifiers]), (each) => Option.match(locate(each), { onNone: () => Result.fail(each), onSome: ({ resolvedFileName }) => Result.succeed({ entry: each, file: resolvedFileName }) }));
     const entries = Array.dedupeWith(located, (left, right) => left.file === right.file);
     const files = entries.map(Struct.get('file'));
     const { checker } = api.createProgram(files, options).getProject();

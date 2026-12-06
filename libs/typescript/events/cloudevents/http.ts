@@ -204,10 +204,10 @@ const executeNoRedirects = Effect.fnUntraced(function* (request: HttpClientReque
     return yield* HttpClient.execute(request).pipe(Effect.provideService(FetchHttpClient.RequestInit, { ...Option.getOrUndefined(existingInit), redirect: 'manual' }));
 });
 
-const send = (url: string | URL, event: CloudEvent, options?: EncodeRequestOptions): Effect.Effect<HttpClientResponse.HttpClientResponse, CloudEventError | HttpClientError.HttpClientError, HttpClient.HttpClient> => Effect.flatMap(Effect.fromResult(encodeRequest(url, event, options)), executeNoRedirects);
+const send = (url: string | URL, event: CloudEvent, options?: EncodeRequestOptions): Effect.Effect<HttpClientResponse.HttpClientResponse, CloudEventError | HttpClientError.HttpClientError, HttpClient.HttpClient> => encodeRequest(url, event, options).pipe(Effect.fromResult, Effect.flatMap(executeNoRedirects));
 
 const sendBatch = (url: string | URL, events: readonly CloudEvent[], options?: Omit<EncodeRequestOptions, 'mode'>): Effect.Effect<HttpClientResponse.HttpClientResponse, CloudEventError | HttpClientError.HttpClientError, HttpClient.HttpClient> =>
-    Effect.flatMap(Effect.fromResult(encodeBatchRequest(url, events, options)), executeNoRedirects);
+    encodeBatchRequest(url, events, options).pipe(Effect.fromResult, Effect.flatMap(executeNoRedirects));
 
 const handlePreflight = Effect.fnUntraced(function* <ECallback = never, RCallback = never>(request: HttpServerRequest.HttpServerRequest, options: AbuseProtectionOptions<ECallback, RCallback>): Effect.fn.Return<HttpServerResponse.HttpServerResponse, CloudEventError | ECallback, RCallback> {
     const origin = getTrimmedHeader(request.headers, 'webhook-request-origin');
@@ -311,9 +311,8 @@ const preflight = Effect.fnUntraced(function* (
         }),
     }).pipe(withBearerToken(options?.bearerToken));
     const response = yield* executeNoRedirects(request);
-    const expectedHref = Option.map(HttpClientRequest.toUrl(request), (parsed) => Url.setHash(parsed, '').href);
-    const responseHref = String.isNonEmpty(response.url) ? Option.map(Result.getSuccess(Url.fromString(response.url)), (parsed) => Url.setHash(parsed, '').href) : Option.none();
-    if (Option.isSome(expectedHref) && Option.isSome(responseHref) && expectedHref.value !== responseHref.value) {
+    const urls = Option.all([HttpClientRequest.toUrl(request), Url.fromString(response.url).pipe(Result.getSuccess)]);
+    if (Option.exists(urls, ([expected, received]) => Url.setHash(expected, '').href !== Url.setHash(received, '').href)) {
         return yield* CloudEventError.abuseProtectionDenied(originOption, 'preflight redirect is not allowed')();
     }
     const validated = yield* HttpClientResponse.matchStatus(response, {
@@ -393,14 +392,8 @@ const route = <const Defs extends CatalogDefinitions, Handlers extends CatalogHa
 const sse = {
     encode: <E = never, R = never>(events: Stream.Stream<CloudEvent, E | Sse.Retry, R>): Stream.Stream<string, E | CloudEventError, R> =>
         events.pipe(
-            Stream.mapEffect((event) =>
-                Effect.map(Effect.fromResult(EventFormat.json.encodeString(event)), (data): Sse.Event => ({
-                    _tag: 'Event',
-                    id: event.id,
-                    event: event.type,
-                    data,
-                })),
-            ),
+            Stream.map((event) => EventFormat.json.encodeString(event).pipe(Result.map((data): Sse.Event => ({ _tag: 'Event', id: event.id, event: event.type, data })))),
+            Stream.mapEffect(Effect.fromResult),
             Stream.pipeThroughChannel(Sse.encode<E | CloudEventError, unknown>()),
         ),
 

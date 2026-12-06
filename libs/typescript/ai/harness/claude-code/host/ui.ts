@@ -381,10 +381,10 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
             onSome: ({ state }) =>
                 state.pipe(
                     Stream.changes,
-                    Stream.runForEach((value) => Effect.andThen(Ref.set(latest, Option.some(value)), invalidateRender)),
+                    Stream.runForEach((value) => latest.pipe(Ref.set(Option.some(value)), Effect.andThen(invalidateRender))),
                     Effect.catchCause((cause) => Effect.logWarning('render state stream failed', cause)),
                     Effect.forkScoped,
-                    Effect.andThen(Effect.addFinalizer(() => Effect.andThen(Ref.set(latest, Option.none()), invalidateRender))),
+                    Effect.andThen(Effect.addFinalizer(() => latest.pipe(Ref.set(Option.none()), Effect.andThen(invalidateRender)))),
                     Layer.effectDiscard,
                 ),
         }),
@@ -394,7 +394,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
         closePane,
         compact: SubscriptionRef.update(
             placedRows,
-            Record.filter((row) => row.fullscreen || Object.keys(row.onScreen).some((surface) => surface !== 'terminal')),
+            Record.filter((row) => row.fullscreen || Struct.keys(row.onScreen).some((surface) => surface !== 'terminal')),
         ),
     };
 }

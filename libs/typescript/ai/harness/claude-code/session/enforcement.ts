@@ -52,7 +52,7 @@ const formatFinding = ({ subject, reason, values, next }: Finding): Report['rows
     head: [subject],
     value: reason,
     facts: Record.collect(values, (label, value) => `${label} ${value}`),
-    ...Option.getOrUndefined(Option.map(next, (call) => ({ call }))),
+    ...Option.match(next, { onNone: () => ({}), onSome: (call) => ({ call }) }),
 });
 const attachNotes = (result: ToolCallResult, notes: readonly Finding[]): ToolCallResult => (result.deny !== undefined || notes.length === 0 ? result : { ...result, context: [...(result.context ?? []), ...notes.map((finding) => new Report({ rows: [formatFinding(finding)] }).render())] });
 const waitForBudget = (remaining: () => number) =>

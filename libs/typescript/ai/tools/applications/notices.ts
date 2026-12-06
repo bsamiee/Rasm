@@ -41,13 +41,7 @@ const observe = (tracked: TrackedInstances, { changed, targets }: Pick<NoticeInp
     const write = (held: TrackedInstances, instance: Instance['instance'], change: (each: HashMap.HashMap.Value<TrackedInstances>) => HashMap.HashMap.Value<TrackedInstances>) =>
         HashMap.modifyAt(held, instance, (found) => Option.some(change(Option.getOrElse(found, () => ({ name: Option.none(), url: Option.none(), unresponsive: Option.none(), secure: [] })))));
     return Option.match(changed, {
-        onNone: () =>
-            [
-                tracked,
-                Iterator.from(HashMap.keys(HashMap.filter(tracked, ({ secure }) => Array.isReadonlyArrayNonEmpty(secure))))
-                    .map((instance) => ({ instance, changed, before: tracked, after: tracked, targets }))
-                    .toArray(),
-            ] as const,
+        onNone: () => [tracked, HashMap.toEntries(tracked).flatMap(([instance, { secure }]) => (Array.isReadonlyArrayNonEmpty(secure) ? [{ instance, changed, before: tracked, after: tracked, targets }] : []))] as const,
         onSome: ({ instance, at, change }) => {
             const after = Event.InstanceEvent.fields.change.matchOrElse(
                 change,
@@ -66,23 +60,16 @@ const observe = (tracked: TrackedInstances, { changed, targets }: Pick<NoticeInp
 };
 const route = ({ instance, changed, before, after, targets }: NoticeInput, state: Context.Context<never>) => {
     const target = Context.get(state, Target);
-    const known = Option.flatMap(
-        Option.orElse(HashMap.get(after, instance), () => HashMap.get(before, instance)),
-        Struct.get('url'),
-    );
+    const known = Option.flatMap(Option.firstSomeOf([HashMap.get(after, instance), HashMap.get(before, instance)]), Struct.get('url'));
     const attached = target.attaches({ instance, url: Option.getOrUndefined(known) });
     const narrated = HashSet.has(target.holding, instance);
-    const named = (each: Instance['instance']) => Option.flatMap(HashMap.get(before, each), Struct.get('name'));
+    const named = (each: Instance['instance']) => before.pipe(HashMap.get(each), Option.flatMap(Struct.get('name')));
     const application = Option.getOrElse(named(instance), () => instance);
-    const stalled = Option.flatMap(HashMap.get(before, instance), Struct.get('unresponsive'));
-    const held = Option.filter(Context.get(state, InterfaceIndex.Last), (read) => read.instance === instance);
-    const stated = (container: number, sequence: number) => Option.exists(held, ({ snapshots }) => Option.exists(HashMap.get(snapshots, container), (read) => sequence <= read.sequence));
+    const stalled = before.pipe(HashMap.get(instance), Option.flatMap(Struct.get('unresponsive')));
+    const held = Context.get(state, InterfaceIndex.Last).pipe(Option.filter((read) => read.instance === instance));
+    const stated = (container: number, sequence: number) => Option.exists(held, ({ snapshots }) => HashMap.get(snapshots, container).pipe(Option.exists((read) => sequence <= read.sequence)));
     const head = ({ _tag, kind, container, title }: Extract<(typeof Event.InstanceEvent.Type)['change'], { readonly container: number }>) => [application, _tag, ...Outline.caption(kind, container, title)];
-    const tokenFor = (ref: number, fallback: string) =>
-        Option.getOrElse(
-            Option.flatMap(held, (read) => Option.flatMap(InterfaceIndex.get(read, ref), ({ token }) => token)),
-            () => InterfaceIndex.refer(fallback, ref),
-        );
+    const tokenFor = (ref: number, fallback: string) => Option.flatMap(held, (read) => Option.flatMap(InterfaceIndex.get(read, ref), Struct.get('token'))).pipe(Option.getOrElse(() => InterfaceIndex.refer(fallback, ref)));
     const ask = (prompted: HashMap.HashMap.Value<TrackedInstances>['secure'][number]) => {
         const roles = Record.fromEntries(Record.collect(Record.getSomes({ default: Option.fromUndefinedOr(prompted.default), cancel: Option.fromUndefinedOr(prompted.cancel) }), (role, ref) => [`${ref}`, role] as const));
         const answers = prompted.answers.map(({ ref, label }) => [...Array.fromNullishOr(label).map(Report.quoted), tokenFor(ref, 'action'), ...Option.toArray(Record.get(roles, `${ref}`)).map((role) => `(${role})`)].join(' '));
@@ -96,7 +83,7 @@ const route = ({ instance, changed, before, after, targets }: NoticeInput, state
             ...(prompted.secure === undefined ? { call: target.targets(instance) ? Option.getOrElse(answer, () => read) : Target.open(application) } : {}),
         };
     };
-    const prompt = Option.flatMap(HashMap.get(after, instance), ({ secure }) => Array.last(secure));
+    const prompt = HashMap.get(after, instance).pipe(Option.flatMap(({ secure }) => Array.last(secure)));
     const row = Option.match(attached ? prompt : Option.none(), { onNone: () => ({ row: Server.RowChange.Cleared({ key: instance }) }), onSome: (prompted) => ({ row: Server.RowChange.Shown({ row: { key: instance, text: new Report({ rows: [ask(prompted)] }).render() } }) }) });
     const told = Option.filter(changed, () => attached);
     return Option.match(told, {
@@ -149,10 +136,9 @@ const Notices = {
     layer: Layer.effectDiscard(
         Effect.gen(function* () {
             const [server, served] = yield* Effect.all([AutomationClient, Server]);
-            const stream = Stream.merge(
-                Stream.map(server.changes, (changed): { readonly changed: NoticeInput['changed']; readonly targets?: NoticeInput['targets'] } => ({ changed: Option.some(changed) })),
-                Stream.map(Stream.changes(served.states(Target)), (targets) => ({ changed: Option.none<typeof Event.InstanceEvent.Type>(), targets })),
-            ).pipe(
+            const stream = server.changes.pipe(
+                Stream.map((changed): { readonly changed: NoticeInput['changed']; readonly targets?: NoticeInput['targets'] } => ({ changed: Option.some(changed) })),
+                Stream.merge(Stream.changes(served.states(Target)).pipe(Stream.map((targets) => ({ changed: Option.none<typeof Event.InstanceEvent.Type>(), targets })))),
                 Stream.mapAccum(
                     (): { readonly tracked: TrackedInstances; readonly targets: NoticeInput['targets'] } => ({ tracked: HashMap.empty(), targets: [] }),
                     (held, { changed, targets = held.targets }) => {

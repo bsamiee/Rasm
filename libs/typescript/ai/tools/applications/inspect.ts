@@ -41,7 +41,7 @@ const Inspect = {
         const shouldWait = Option.match(before, { onNone: () => true, onSome: ({ tree }) => first.tree.sequence <= tree.sequence });
         const event: Option.Option<typeof Event.InstanceEvent.Type> = yield* Option.match(next, {
             onNone: () => Effect.succeedNone,
-            onSome: (fiber) => (shouldWait ? Fiber.join(fiber) : Effect.as(Fiber.interrupt(fiber), Option.none())),
+            onSome: (fiber) => (shouldWait ? Fiber.join(fiber) : fiber.pipe(Fiber.interrupt, Effect.as(Option.none()))),
         });
         const waited = Option.isSome(next) && shouldWait;
         const read = Option.isSome(event) ? yield* InterfaceIndex.read(target) : first;
@@ -79,11 +79,8 @@ const Inspect = {
                 ),
             ),
         );
-        const level = yield* Effect.transposeOption(Option.map(reading, (asked) => InterfaceIndex.read(target, asked)));
-        const shown = Option.getOrElse(
-            Option.filter(level, ({ tree }) => Array.isReadonlyArrayNonEmpty(tree.elements)),
-            () => read,
-        );
+        const level = yield* Option.map(reading, (asked) => InterfaceIndex.read(target, asked)).pipe(Effect.transposeOption);
+        const shown = Option.filter(level, ({ tree }) => Array.isReadonlyArrayNonEmpty(tree.elements)).pipe(Option.getOrElse(() => read));
         const menu = Option.filter(level, () => Option.exists(reading, Element.ReadScope.isAnyOf(['menu']))).pipe(Option.flatMap((held) => Option.flatMap(Array.head(held.tree.elements), ({ ref }) => InterfaceIndex.get(held, ref))));
         const page = Option.filter(reading, Element.ReadScope.isAnyOf(['rows']));
         const at = Option.firstSomeOf([rememberedContainer, menu, scope]);
@@ -95,18 +92,16 @@ const Inspect = {
             return left > 0 ? [{ head: [token], facts: [`${Report.format.count(left, Outline.noun('row'))} unread`, ...refused], call: Report.toolCall(Tools.inspect, { in: token }), pinned: true }] : [];
         });
         const merged = Option.getOrElse(yield* handle.get(InterfaceIndex.Last), () => read);
-        const lines = yield* Effect.fromResult(
-            Option.match(searched, {
-                onNone: () => Outline.render(shown, { in: at, after: resume, changed }),
-                onSome: (given) => {
-                    const under = Option.map(at, (node) => (node.live ? Array.drop(descend(shown, node.element.ref), 1) : InterfaceIndex.recall(merged, node.element.locator)));
-                    const among = unopened ? merged.map.coverage.openers.flatMap(({ control }) => InterfaceIndex.locate(merged, control)) : Option.getOrUndefined(under);
-                    const found = InterfaceIndex.find(merged, query ?? '', Option.fromUndefinedOr(kind), among);
-                    const none: readonly Report['rows'][number][] = Array.isReadonlyArrayEmpty(found) ? [{ head: [Outline.noun('match').other], value: Report.format.count(found.length) }] : [];
-                    return Result.map(Outline.hits(merged, found, { ...given, ...UndefinedOr.map(within, (held) => ({ in: held })) }, resume), Array.appendAll([...none, ...unread]));
-                },
-            }),
-        );
+        const lines = yield* Option.match(searched, {
+            onNone: () => Outline.render(shown, { in: at, after: resume, changed }),
+            onSome: (given) => {
+                const under = Option.map(at, (node) => (node.live ? Array.drop(descend(shown, node.element.ref), 1) : InterfaceIndex.recall(merged, node.element.locator)));
+                const among = unopened ? merged.map.coverage.openers.flatMap(({ control }) => InterfaceIndex.locate(merged, control)) : Option.getOrUndefined(under);
+                const found = InterfaceIndex.find(merged, query ?? '', Option.fromUndefinedOr(kind), among);
+                const none: readonly Report['rows'][number][] = Array.isReadonlyArrayEmpty(found) ? [{ head: [Outline.noun('match').other], value: Report.format.count(found.length) }] : [];
+                return Result.map(Outline.hits(merged, found, { ...given, ...UndefinedOr.map(within, (held) => ({ in: held })) }, resume), Array.appendAll([...none, ...unread]));
+            },
+        }).pipe(Effect.fromResult);
         const { tool: active, shortcut, help, holding = [], operations = [], cursor, draggingFrame } = read.tree.pointer ?? {};
         const others = Option.fromUndefinedOr(cursor).pipe(
             Option.filter(Element.Pointer.fields.cursor.schema.guards.custom),
@@ -125,10 +120,7 @@ const Inspect = {
         ];
         const continuation = Option.gen(function* () {
             const asked = yield* page;
-            const collection = yield* Option.filter(
-                Option.map(InterfaceIndex.get(shown, asked.ref), ({ element }) => element),
-                Element.isAnyOf(['control']),
-            );
+            const collection = yield* InterfaceIndex.get(shown, asked.ref).pipe(Option.map(Struct.get('element')), Option.filter(Element.isAnyOf(['control'])));
             const [rows, token] = [list(collection), InterfaceIndex.refer(collection.kind, collection.ref)];
             const last = yield* Array.last(rows);
             const left = UndefinedOr.map(collection.total, (total) => total - asked.from - rows.length);
@@ -136,11 +128,7 @@ const Inspect = {
                 UndefinedOr.match(left, { onUndefined: () => rows.length >= asked.count, onDefined: (count) => count > 0 }),
             );
         });
-        const tokenOf = (ref: number) =>
-            Option.getOrElse(
-                Option.flatMap(InterfaceIndex.get(shown, ref), ({ token }) => token),
-                () => InterfaceIndex.refer('action', ref),
-            );
+        const tokenOf = (ref: number) => Option.flatMap(InterfaceIndex.get(shown, ref), Struct.get('token')).pipe(Option.getOrElse(() => InterfaceIndex.refer('action', ref)));
         const answer = Array.findFirst(InterfaceIndex.list(shown), ({ element }) => (element._tag === 'container' && element.prompting ? Option.some(element) : Option.none())).pipe(
             Option.flatMap((held) =>
                 Option.map(Option.fromUndefinedOr(held.default ?? held.cancel), (ref) => ({

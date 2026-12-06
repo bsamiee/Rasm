@@ -442,7 +442,7 @@ class Sftp {
             rename: (oldPath, newPath) => this.rename(oldPath, newPath).pipe(mapFsError('rename', oldPath)),
             stat: (remotePath) => this.stat(remotePath).pipe(mapFsError('stat', remotePath)),
             symlink: (fromPath, toPath) => this.symlink(fromPath, toPath).pipe(mapFsError('symlink', fromPath)),
-            truncate: (remotePath, length) => Effect.flatMap(Effect.fromResult(parseTruncateSize(length)), (size) => this.setStat(remotePath, { size }).pipe(mapFsError('truncate', remotePath))),
+            truncate: (remotePath, length) => Effect.fromResult(parseTruncateSize(length)).pipe(Effect.flatMap((size) => this.setStat(remotePath, { size }).pipe(mapFsError('truncate', remotePath)))),
             utimes: (remotePath, atime, mtime) => this.setStat(remotePath, { atime, mtime }).pipe(mapFsError('utimes', remotePath)),
             watch: () => Stream.fail(PlatformError.badArgument({ module: 'FileSystem', method: 'watch', description: 'SFTP does not support file watching' })),
             writeFile: (remotePath, data, options) => this.writeFile(remotePath, data, options).pipe(mapFsError('writeFile', remotePath)),

@@ -48,10 +48,10 @@ it.layer(Dialects.layer, { excludeTestServices: true })('programs', (suite) => {
         Effect.fnUntraced(function* ({ stand, source, answer, calls }) {
             const [fs, path, spawner, oracle, { named }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Oracle, Dialects]);
             const [folder, carapace] = yield* Effect.all([fs.makeTempDirectoryScoped(), oracle.located('carapace')]);
-            yield* Effect.forEach(Option.toArray(stand), (body) => Effect.andThen(fs.writeFileString(path.join(folder, 'carapace'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "\${0%/*}/calls"\n${body}\n`), fs.chmod(path.join(folder, 'carapace'), 0o755)));
+            yield* Option.match(stand, { onNone: () => Effect.void, onSome: (body) => Effect.andThen(fs.writeFileString(path.join(folder, 'carapace'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "\${0%/*}/calls"\n${body}\n`), fs.chmod(path.join(folder, 'carapace'), 0o755)) });
             const placed = ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.isStandardCommand(command) ? ChildProcess.setEnv(command, { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, CARAPACE: carapace }) : command));
             const shell = yield* Effect.provideService(Shell.make({ processor }), ChildProcessSpawner.ChildProcessSpawner, placed);
-            const found = yield* Effect.result(Effect.flatMap(shell.read(source, { dialect: named.bash }), (script) => script.invocations));
+            const found = yield* shell.read(source, { dialect: named.bash }).pipe(Effect.flatMap(Struct.get('invocations')), Effect.result);
             const ran = yield* Effect.orElseSucceed(fs.readFileString(path.join(folder, 'calls')), () => '');
             const invocations = Result.getOrElse(found, (): readonly Invocation[] => []);
             const observed = [invocations.flatMap(Struct.get('flags')).map(({ spellings }) => Array.sort(spellings, Order.String)), invocations.flatMap(Struct.get('operands')).flatMap(({ word }) => Option.toArray(word.field.text))];

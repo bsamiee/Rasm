@@ -42,7 +42,7 @@ export default Effect.fnUntraced(
                     Effect.forEach((asset) => Effect.sync(() => this.emitFile({ type: 'asset', ...asset })), { discard: true }),
                 ).pipe(Effect.runPromiseWith(context));
             },
-            writeBundle: ({ dir = directory }) => Effect.runPromiseWith(context)(Effect.flatMap(compiler, (root) => fs.copyFile(join(root, 'tsc.original'), join(dir, 'tsc')))),
+            writeBundle: ({ dir = directory }) => Effect.runPromiseWith(context)(compiler.pipe(Effect.flatMap((root) => fs.copyFile(join(root, 'tsc.original'), join(dir, 'tsc'))))),
         } satisfies Plugin;
         return {
             build: { rolldownOptions: { output: { codeSplitting: false } } },

@@ -34,11 +34,14 @@ const ToolAnswer = Schema.Union([
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Ledger extends Context.Service<Ledger>()('@rasm/claude-code/session/ledger', {
-    make: Effect.map(SubscriptionRef.make(HashMap.empty<string, Use>()), (uses) => ({
-        uses,
-        track: <E, R>(e: Frozen<ToolCallInput>, asked: Option.Option<Command>, run: Effect.Effect<ToolCallResult, E, R>) => trackUse(uses, e, asked, run),
-        amend: (call: string, { invocations, ...facts }: Pick<Facts, 'ran' | 'rules'> & { readonly invocations?: readonly Invocation[] }) => applyFacts(uses, call, { ...facts, ...(invocations === undefined ? {} : parseInvocations(invocations)) }),
-    })),
+    make: HashMap.empty<string, Use>().pipe(
+        SubscriptionRef.make,
+        Effect.map((uses) => ({
+            uses,
+            track: <E, R>(e: Frozen<ToolCallInput>, asked: Option.Option<Command>, run: Effect.Effect<ToolCallResult, E, R>) => trackUse(uses, e, asked, run),
+            amend: (call: string, { invocations, ...facts }: Pick<Facts, 'ran' | 'rules'> & { readonly invocations?: readonly Invocation[] }) => applyFacts(uses, call, { ...facts, ...(invocations === undefined ? {} : parseInvocations(invocations)) }),
+        })),
+    ),
 }) {
     static readonly Use = Use;
     static readonly layer = Layer.effect(this, this.make);
@@ -47,14 +50,17 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-code/session/ledger
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const applyFacts = (uses: SubscriptionRef.SubscriptionRef<HashMap.HashMap<string, Use>>, call: string, facts: Facts) =>
-    SubscriptionRef.updateSome(uses, (held) => Option.map(HashMap.get(held, call), (was) => HashMap.set(held, call, new Use({ ...was, ...facts, rules: [...was.rules, ...(facts.rules ?? [])], programs: [...was.programs, ...(facts.programs ?? [])], changes: [...was.changes, ...(facts.changes ?? [])] }))));
-const readResultFacts = (tool: string, answered: Option.Option<ToolCallResult>): Facts =>
-    Option.match(
-        Option.flatMap(
-            Option.filter(answered, (result) => result.deny === undefined && result.isError !== true),
-            (result) => Schema.decodeUnknownOption(ToolAnswer)({ ...result, tool }),
+    SubscriptionRef.updateSome(uses, (held) =>
+        held.pipe(
+            HashMap.get(call),
+            Option.map((was) => HashMap.set(held, call, new Use({ ...was, ...facts, rules: [...was.rules, ...(facts.rules ?? [])], programs: [...was.programs, ...(facts.programs ?? [])], changes: [...was.changes, ...(facts.changes ?? [])] }))),
         ),
-        {
+    );
+const readResultFacts = (tool: string, answered: Option.Option<ToolCallResult>): Facts =>
+    answered.pipe(
+        Option.filter((result) => result.deny === undefined && result.isError !== true),
+        Option.flatMap((result) => Schema.decodeUnknownOption(ToolAnswer)({ ...result, tool })),
+        Option.match({
             onNone: () => ({}),
             onSome: Match.type<typeof ToolAnswer.Type>().pipe(
                 Match.discriminator('tool')('Write', 'Edit', ({ result: { filePath, staged } }): Facts => (staged === true ? {} : { changes: [new Change({ path: filePath, removed: false })] })),
@@ -62,7 +68,7 @@ const readResultFacts = (tool: string, answered: Option.Option<ToolCallResult>):
                 Match.discriminator('tool')('Bash', ({ result: { gitOperation } }): Facts => (gitOperation?.commit === undefined ? {} : { commit: Option.some(gitOperation.commit.sha) })),
                 Match.exhaustive,
             ),
-        },
+        }),
     );
 const invocationProgram = (invocation: Invocation) => Option.map(invocation.name, (program) => new Program({ program, path: invocation.path, operands: Array.getSomes(invocation.operands.map(Struct.get('word')).map(Struct.get('text'))), cwd: invocation.cwd }));
 const invocationChanges = (invocation: Invocation): readonly Change[] => [...Array.getSomes(invocation.writes.map(Struct.get('text'))).map((path) => new Change({ path, removed: false })), ...Array.getSomes(invocation.deletes.map(Struct.get('text'))).map((path) => new Change({ path, removed: true }))];

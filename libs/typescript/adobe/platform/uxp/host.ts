@@ -119,7 +119,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
             Effect.flatMap((specifier) => containment.resolve(specifier)),
             Effect.runSync,
         );
-        const describe = (object: object) => Option.getOrUndefined(Option.flatMap(containment.reference(object), Schema.encodeOption(Specifier.Reference)));
+        const describe = (object: object) => containment.reference(object).pipe(Option.flatMap(Schema.encodeOption(Specifier.Reference)), Option.getOrUndefined);
         const { run, settle } = yield* UxpHost.evaluate({ resolve }, code);
         const result = yield* settle(yield* step(run));
         return Option.fromUndefinedOr(yield* Effect.try({ try: () => encode(result, { describe }), catch: HostError.refused('result') }));

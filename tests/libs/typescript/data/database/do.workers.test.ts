@@ -17,7 +17,7 @@ const items = Table.make('items', { id: Schema.String, title: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const runInObject = <A, E>(name: string, effect: Effect.Effect<A, E, Engine | SqlClient.SqlClient | Reactivity.Reactivity>) => runInDurableObject(env.DO.get(env.DO.idFromName(name)), (_instance, state) => Effect.runPromise(Effect.provide(effect, SqliteDo.layerConfig({ storage: Config.succeed(state.storage) }))));
+const runInObject = <A, E>(name: string, effect: Effect.Effect<A, E, Engine | SqlClient.SqlClient | Reactivity.Reactivity>) => runInDurableObject(env.DO.get(env.DO.idFromName(name)), (_instance, state) => effect.pipe(Effect.provide(SqliteDo.layerConfig({ storage: Config.succeed(state.storage) })), Effect.runPromise));
 
 const exercise = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

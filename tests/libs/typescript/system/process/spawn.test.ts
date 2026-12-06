@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertTrue } from '@effect/vitest/utils';
 import { spawn } from '@rasm/process/spawn';
-import { Context, Effect, Layer, Option, Predicate, Ref, References, Sink, Stream, Tracer } from 'effect';
+import { Array, Context, Effect, Layer, Option, Predicate, Ref, References, Sink, Stream, Tracer } from 'effect';
 import { Headers, HttpTraceContext } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
@@ -28,13 +28,7 @@ const emptyHandle = ChildProcessSpawner.makeHandle({
     unref: Effect.succeed(Effect.void),
 });
 
-const captureSpawner = (captured: Ref.Ref<readonly ChildProcess.Command[]>) =>
-    ChildProcessSpawner.make((command) =>
-        Effect.as(
-            Ref.update(captured, (all) => [...all, command]),
-            emptyHandle,
-        ),
-    );
+const captureSpawner = (captured: Ref.Ref<readonly ChildProcess.Command[]>) => ChildProcessSpawner.make((command) => captured.pipe(Ref.update(Array.append(command)), Effect.as(emptyHandle)));
 
 const customTracer = Tracer.make({
     span: (options) => Tracer.nativeTracer.span(options),
@@ -169,7 +163,7 @@ describe(spawn, () => {
             const captured = yield* Ref.make<readonly ChildProcess.Command[]>([]);
             const pipeline = ChildProcess.make('left').pipe(ChildProcess.pipeTo(ChildProcess.make('isolated', [], { env: { ISOLATED: '1' } }), { from: 'stderr' }), ChildProcess.pipeTo(ChildProcess.make('extending', [], { env: { KEEP: '1' }, extendEnv: true })));
             yield* pipeline.pipe(spawn, Effect.scoped, Effect.provideService(Tracer.ParentSpan, EXTERNAL), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, captureSpawner(captured)));
-            yield* Effect.scoped(pipeline).pipe(Effect.provideService(Tracer.ParentSpan, EXTERNAL), Effect.provide(Layer.provide(spawn.layer, Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, captureSpawner(captured)))));
+            yield* Effect.scoped(pipeline).pipe(Effect.provideService(Tracer.ParentSpan, EXTERNAL), Effect.provide(Layer.provide(spawn.layer, captured.pipe(captureSpawner, Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)))));
             const commands = yield* Ref.get(captured);
             assert.strictEqual(commands.length, 2);
             for (const cmd of commands) {

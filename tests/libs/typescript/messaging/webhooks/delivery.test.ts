@@ -16,7 +16,7 @@ import { Sender } from '@rasm/webhooks/sender';
 import { HttpSignature } from '@rasm/webhooks/signing/http-signature';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { CloudEvent, HTTP as CloudEventsHttp } from 'cloudevents';
-import { Array, Cause, DateTime, Effect, Exit, Fiber, Function, Layer, Metric, Option, Queue, Record, Redacted, Ref, Result, Schedule, Schema, type Scope, Struct } from 'effect';
+import { Array, Cause, DateTime, Effect, Exit, Fiber, Function, Layer, Metric, Number, Option, Queue, Record, Redacted, Ref, Result, Schedule, Schema, type Scope, Struct } from 'effect';
 import { Signature } from 'effect/crypto';
 import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, ProblemDetails } from 'effect/http';
 import { CircuitBreaker, PersistedQueue, Persistence, RateLimiter } from 'effect/persistence';
@@ -69,7 +69,7 @@ const tenantSecrets: Readonly<Record<string, readonly [Redacted.Redacted<string>
     t2: [Redacted.make(standard.foreign)],
 };
 
-const resolveTenant = (headers: Headers.Headers) => Effect.fromOption(Option.flatMap(Headers.get(headers, 'x-tenant'), (tenant) => Record.get(tenantSecrets, tenant)));
+const resolveTenant = (headers: Headers.Headers) => Option.flatMap(Headers.get(headers, 'x-tenant'), (tenant) => Record.get(tenantSecrets, tenant)).pipe(Effect.fromOption);
 
 const queues = Effect.provide(Layer.mergeAll(crypto, Layer.provide(PersistedQueue.layer, PersistedQueue.layerStoreMemory), Persistence.layerBackingMemory));
 
@@ -140,7 +140,7 @@ it.effect(
         const smallEndpoint = Tailscale.with({ maxBodySize: '64 B' });
         const [sender, receiver, smallReceiver] = yield* Effect.all([Sender.make({ endpoint: Tailscale, secrets: [secret], destination: Destination.permissive }), Receiver.make({ endpoint: Tailscale, secrets: [secret] }), Receiver.make({ endpoint: smallEndpoint, secrets: [secret] })]);
         const events = yield* Effect.all(Record.map(samples, (rows) => Schema.decodeEffect(Tailscale.payload)(rows)));
-        const batch = Object.values(events).flat();
+        const batch = Record.values(events).flat();
         const deliveries = yield* Queue.unbounded<Effect.Success<ReturnType<typeof receiver.verify>>>();
         const text = encoder.encode('not JSON');
         const client = yield* receiver.receive((incoming) => Queue.offer(deliveries, incoming)).pipe(transport, Layer.build);
@@ -239,9 +239,9 @@ it.live(
             ({ sender, tenant, id, count }) => sender.deliver('https://hooks.test/webhooks/events', { id, event: { count } }).pipe(Effect.provide(tenantTransport(served.handler, tenant)), deliverStatus),
         ).pipe(Effect.provide(metricsLayer));
         const [consumed, sentOk, sentFailed] = yield* Effect.all([
-            Metric.value(Metric.withAttributes(Receiver.metrics.consumedMessages, { 'messaging.system.name': 'webhook', 'messaging.operation.name': 'receive' })),
-            Metric.value(Metric.withAttributes(Sender.metrics.sentMessages, { 'messaging.system.name': 'webhook', 'messaging.operation.name': 'send' })),
-            Metric.value(Metric.withAttributes(Sender.metrics.sentMessages, { 'messaging.system.name': 'webhook', 'messaging.operation.name': 'send', 'error.type': 'HttpClientError' })),
+            Receiver.metrics.consumedMessages.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'receive' }), Metric.value),
+            Sender.metrics.sentMessages.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'send' }), Metric.value),
+            Sender.metrics.sentMessages.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'send', 'error.type': 'HttpClientError' }), Metric.value),
         ]).pipe(Effect.provide(metricsLayer));
         const negativeTtl = yield* Effect.flip(Receiver.make({ endpoint, secrets: [Redacted.make(standard.secret)], deduplicate: { storeId: 'neg-dedup', ttl: '-1 seconds' } })).pipe(Effect.provide(Persistence.layerBackingMemory));
         assert.strictEqual(negativeTtl._tag, 'IllegalArgumentError');
@@ -286,18 +286,7 @@ it.effect(
             const limiter = yield* RateLimiter.RateLimiter;
             const calls = yield* Ref.make(0);
             const publicSender = yield* Sender.make({ endpoint, secrets: [Redacted.make(standard.secret)] });
-            const blocked = yield* Effect.flip(
-                publicSender.deliver('http://127.0.0.1/hook', { event: { type: 'order.created', id: 'o1' } }).pipe(
-                    Effect.provide(
-                        transport(
-                            Effect.as(
-                                Ref.update(calls, (n) => n + 1),
-                                HttpServerResponse.empty(),
-                            ),
-                        ),
-                    ),
-                ),
-            );
+            const blocked = yield* Effect.flip(publicSender.deliver('http://127.0.0.1/hook', { event: { type: 'order.created', id: 'o1' } }).pipe(Effect.provide(calls.pipe(Ref.update(Number.increment), Effect.as(HttpServerResponse.empty()), transport))));
             assert.strictEqual(blocked._tag === 'WebhookError' && blocked.reason._tag === 'BlockedDestination', true);
             assert.strictEqual(yield* Ref.get(calls), 0);
 
@@ -309,12 +298,7 @@ it.effect(
                 circuitBreaker: breaker,
                 rateLimiter: { limiter, limit: 10, window: '1 second', times: 0 },
             });
-            const failClient = yield* transport(
-                Effect.as(
-                    Ref.update(calls, (n) => n + 1),
-                    HttpServerResponse.empty({ status: 503 }),
-                ),
-            ).pipe(Layer.build);
+            const failClient = yield* calls.pipe(Ref.update(Number.increment), Effect.as(HttpServerResponse.empty({ status: 503 })), transport, Layer.build);
             const firstFail = yield* Effect.flip(guardedSender.deliver(url, { event: { type: 'order.created', id: 'o2' } }).pipe(Effect.provide(failClient)));
             const circuitOpen = yield* Effect.flip(guardedSender.deliver(url, { event: { type: 'order.created', id: 'o3' } }).pipe(Effect.provide(failClient)));
             assert.strictEqual(firstFail._tag, 'HttpClientError');
@@ -335,7 +319,7 @@ it.effect(
             assert.deepStrictEqual(seenRedirects, ['manual']);
 
             const slowSender = yield* Sender.make({ endpoint, secrets: [Redacted.make(standard.secret)], destination: Destination.permissive, timeout: '50 millis' });
-            const slowFiber = yield* Effect.flip(slowSender.deliver(url, { event: { type: 'order.created', id: 'o-slow' } }).pipe(Effect.provide(transport(Effect.as(Effect.sleep('5 seconds'), HttpServerResponse.empty()))))).pipe(Effect.forkChild);
+            const slowFiber = yield* Effect.flip(slowSender.deliver(url, { event: { type: 'order.created', id: 'o-slow' } }).pipe(Effect.provide(Effect.sleep('5 seconds').pipe(Effect.as(HttpServerResponse.empty()), transport)))).pipe(Effect.forkChild);
             yield* TestClock.adjust('50 millis');
             const timedOut = yield* Fiber.join(slowFiber);
             assert.deepStrictEqual(HttpClientError.isHttpClientError(timedOut) ? [timedOut.reason._tag, Cause.isTimeoutError(timedOut.reason.cause)] : [timedOut._tag], ['TransportError', true]);
@@ -483,14 +467,11 @@ it.effect(
         const client = yield* app.pipe(transport, Layer.build);
         yield* Effect.provide(sender.verifyEndpoint(url, { challenge: 'wev-challenge-123' }), client);
         const badClient = yield* HttpServerResponse.empty({ status: 204, headers: { 'webhook-challenge-response': 'v1,invalid' } }).pipe(Effect.succeed, transport, Layer.build);
-        const mismatch = yield* Effect.flip(Effect.provide(sender.verifyEndpoint(url, { challenge: 'wev-challenge-123' }), badClient));
+        const mismatch = yield* sender.verifyEndpoint(url, { challenge: 'wev-challenge-123' }).pipe(Effect.provide(badClient), Effect.flip);
         assert.strictEqual(mismatch._tag === 'WebhookError' && mismatch.reason._tag === 'Mismatch', true);
 
         const calls = yield* Ref.make(0);
-        const countingClient = yield* Effect.as(
-            Ref.update(calls, (n) => n + 1),
-            HttpServerResponse.empty(),
-        ).pipe(transport, Layer.build);
+        const countingClient = yield* calls.pipe(Ref.update(Number.increment), Effect.as(HttpServerResponse.empty()), transport, Layer.build);
         const githubSender = yield* Sender.make({ endpoint: makeEndpoint(Scheme.github), secrets: [Redacted.make('gh-secret')], destination: Destination.permissive });
         const [unsupportedScheme, emptyChallenge] = yield* Effect.provide(Effect.all([Effect.flip(githubSender.verifyEndpoint(url)), Effect.flip(sender.verifyEndpoint(url, { challenge: '' }))]), countingClient);
         assert.deepStrictEqual([unsupportedScheme._tag, emptyChallenge._tag, yield* Ref.get(calls)], ['IllegalArgumentError', 'IllegalArgumentError', 0]);

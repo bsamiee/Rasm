@@ -87,7 +87,7 @@ const lookup = Effect.fnUntraced(function* <E>(rows: readonly Application[], que
 });
 const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, R>) {
     const [server, services] = yield* Effect.all([AutomationClient, Effect.context<R>()]);
-    const installations = Effect.map(SubscriptionRef.get(server.installed), Struct.get('installations'));
+    const installations = server.installed.pipe(SubscriptionRef.get, Effect.map(Struct.get('installations')));
     const offer = (base: readonly Installation[]) => (found: readonly Installation[]) =>
         lister(found.filter(Predicate.not(backgroundOnly))).pipe(
             Effect.updateContext((current: Context.Context<never>) => Context.merge(current, services)),
@@ -153,7 +153,7 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
         }
         return row;
     });
-    const entries = Effect.map(SubscriptionRef.get(state), currentEntries);
+    const entries = state.pipe(SubscriptionRef.get, Effect.map(currentEntries));
     return { entries, byBundle: Effect.map(entries, indexByBundle), changes: SubscriptionRef.changes(state).pipe(Stream.map(currentEntries)), find, resolve };
 });
 

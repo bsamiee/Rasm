@@ -44,7 +44,7 @@ class Justification extends Data.Class<
         const order = Array.dedupe(
             unjustified
                 .flatMap((run) => {
-                    const ranks = Option.match(scriptJustification(run.scriptFamily), { onNone: Array.empty, onSome: (rule) => rule.ranks(run.settings) });
+                    const ranks = run.scriptFamily.pipe(scriptJustification, Option.match({ onNone: Array.empty, onSome: (rule) => rule.ranks(run.settings) }));
                     return [...Record.values(Struct.omit(run.settings.justification, ['words'])), ...Object.values(run.settings.justification.words), ...ranks];
                 })
                 .toSorted(Order.Number),
@@ -101,7 +101,7 @@ const isWordSpace = (text: string, cluster: number) => WORD_SPACE.test(text.char
 const isLetter = (text: string, { class: kind, xAdvance, cluster }: ShapedText['glyphs'][number]) => kind !== 'MARK' && xAdvance !== 0 && !SPACE_SEPARATOR.test(text.charAt(cluster));
 const bases = ({ face, scriptFamily, run }: Pick<Item, 'face' | 'scriptFamily' | 'run'>, shaped: ShapedText) => {
     const { text } = shaped;
-    const joins = Option.match(scriptJustification(scriptFamily), { onNone: Array.empty, onSome: (rule) => rule.joins(text) });
+    const joins = scriptFamily.pipe(scriptJustification, Option.match({ onNone: Array.empty, onSome: (rule) => rule.joins(text) }));
     const joined = [...Span.numerals(text), ...joins];
     const relevant = Option.match(run.item, { onNone: () => joined, onSome: (slice) => joined.filter((span) => span.overlaps(slice)) });
     const spans = relevant.toSorted(BY_SPAN_START);
@@ -141,7 +141,7 @@ const prepare = (item: Item): Justification => {
     const formatted = ShapedText.formatDigits(featured, settings);
     const shaped = ShapedText.of(item.face, formatted, settings);
     const justification = new Justification({ ...item, run: formatted, shaped, base: bases({ ...item, run: formatted }, shaped), scales: new Map(), added: {}, amounts: { word: 0, letter: 0, glyph: 0 } });
-    return Option.match(scriptJustification(item.scriptFamily), { onNone: () => justification, onSome: (rule) => rule.prepare(justification) });
+    return item.scriptFamily.pipe(scriptJustification, Option.match({ onNone: () => justification, onSome: (rule) => rule.prepare(justification) }));
 };
 
 // --- [DISTRIBUTION]
@@ -182,7 +182,7 @@ const distribute = (line: Array.NonEmptyReadonlyArray<Justification>, rank: numb
     const stretching = slack >= 0;
     const group = line
         .flatMap((justification, index) => {
-            const extra = stretching ? [...alternates(justification, rank), ...Option.match(scriptJustification(justification.scriptFamily), { onNone: Array.empty, onSome: (rule) => rule.mechanisms(justification, rank) })] : [];
+            const extra = stretching ? [...alternates(justification, rank), ...justification.scriptFamily.pipe(scriptJustification, Option.match({ onNone: Array.empty, onSome: (rule) => rule.mechanisms(justification, rank) }))] : [];
             const indexed: (Mechanism & { readonly index: number })[] = [];
             for (const mechanism of [...spacings(justification, rank, stretching), ...extra]) {
                 indexed.push({ ...mechanism, index });

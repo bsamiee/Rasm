@@ -59,12 +59,12 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-code/session/bash', {
 const parseVariables = (printed: string) =>
     Record.fromEntries(
         Array.filterMap(printed.split('\0'), (entry) =>
-            Option.match(
-                Option.filter(String.indexOf('=')(entry), (at) => at > 0),
-                {
+            String.indexOf('=')(entry).pipe(
+                Option.filter((at) => at > 0),
+                Option.match({
                     onNone: () => Result.failVoid,
                     onSome: (at) => Result.succeed([entry.slice(0, at), entry.slice(at + 1)] as const),
-                },
+                }),
             ),
         ),
     );

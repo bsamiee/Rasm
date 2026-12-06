@@ -38,7 +38,7 @@ const isElongated = TextStyle.fields.kashida.schema.elongated;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const typesetSelection = (settings: Requested) => Effect.flatMap(Effect.flatMap(InDesign.selection, textOf), (text) => Option.match(settings, { onNone: () => TextSettings.read(text), onSome: (requested) => TextSettings.change(text, requested) }));
+const typesetSelection = (settings: Requested) => Effect.flatMap(InDesign.selection.pipe(Effect.flatMap(textOf)), (text) => Option.match(settings, { onNone: () => TextSettings.read(text), onSome: (requested) => TextSettings.change(text, requested) }));
 const nudge = Effect.fnUntraced(function* (deltas: Option.Option<(steps: Steps) => Deltas>, multiple: number) {
     const [{ app, owning }, item, delta] = yield* Effect.all([InDesign, InDesign.selection, Effect.fromOption(deltas)]);
     const styled = yield* Effect.fromOption(Option.liftPredicate(item, owning('textStyleRanges')), () => new Cause.NoSuchElementError(`text style range in selection ${item.toSpecifier()}`));
@@ -51,8 +51,8 @@ const nudge = Effect.fnUntraced(function* (deltas: Option.Option<(steps: Steps) 
 
 const [host, permit] = Effect.runSync(Effect.all([InDesign.make, Semaphore.make(1)]));
 const hosted = Effect.provideService(InDesign, host);
-const scripting = hosted(Effect.andThen(Semaphore.takeScoped(permit, 1), suppressDialogs));
-const runScript = <A, E, R>(effect: Effect.Effect<A, E, R>) => hosted(Effect.scopedWith((scope) => Effect.andThen(Scope.provide(scripting, scope), effect)));
+const scripting = Semaphore.takeScoped(permit, 1).pipe(Effect.andThen(suppressDialogs), hosted);
+const runScript = <A, E, R>(effect: Effect.Effect<A, E, R>) => hosted(Effect.scopedWith((scope) => scripting.pipe(Scope.provide(scope), Effect.andThen(effect))));
 const documentEvents = events(({ app, Document }) => [app, [Document.AFTER_OPEN, Document.AFTER_SAVE, Document.BEFORE_CLOSE]]).pipe(
     Stream.filterMap(({ eventType, target }) => (host.document(target) ? Result.succeed({ name: eventType, target: Option.some(target.toSpecifier()), detail: Option.none() }) : Result.failVoid)),
     Stream.provideService(InDesign, host),
@@ -77,7 +77,7 @@ const panel = Effect.fnUntraced(function* (root: HTMLElement, fork: <A, X>(work:
     const sets = Array.map(STYLISTIC_TAGS, (tag) => [tag, Spectrum.element('sp-checkbox', { textContent: tag })] as const);
     const buttons = Record.collect({ '←': { axis: 'horizontal', sign: -1 }, '→': { axis: 'horizontal', sign: 1 }, '↑': { axis: 'vertical', sign: 1 }, '↓': { axis: 'vertical', sign: -1 } } as const, (textContent, arrow) => [arrow, Spectrum.element('sp-action-button', { quiet: true, textContent })] as const);
     const groups = { Nudge: [mode.element, ...Array.map(buttons, ([, button]) => button)], Kashida: [elongation.element, width.element], 'Stylistic sets': Array.map(sets, ([, box]) => box) };
-    const inputs = Array.flatten(Object.values(groups));
+    const inputs = Array.flatten(Record.values(groups));
     const disableInputs = (controls: readonly (typeof inputs)[number][]) =>
         inputs.forEach((input) => {
             Object.assign(input, { disabled: controls.includes(input) });
@@ -93,7 +93,7 @@ const panel = Effect.fnUntraced(function* (root: HTMLElement, fork: <A, X>(work:
                 Object.assign(box, { checked: Option.exists(Record.get(features, tag), Number.isGreaterThan(0)) });
             });
         });
-    const applySettings = <E>(requested: Effect.Effect<Requested, E, InDesign>) => runScript(Effect.flatMap(requested, typesetSelection)).pipe(Effect.flatMap(displaySettings));
+    const applySettings = <E>(requested: Effect.Effect<Requested, E, InDesign>) => requested.pipe(Effect.flatMap(typesetSelection), runScript, Effect.flatMap(displaySettings));
     const refresh = () => fork(applySettings(Effect.succeedNone).pipe(Effect.onError(Function.constant(Effect.sync(() => disableInputs(inputs)))), Effect.catchTag('Unmatched', Function.constant(Effect.void))));
     const act = flow(applySettings, Effect.onError(Function.constant(Effect.sync(refresh))), fork);
     const readKashida = ({ kashida }: TextStyle) =>

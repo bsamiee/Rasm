@@ -102,7 +102,7 @@ const serve = <const E extends Record.ReadonlyRecord<string, WebApp['env'][strin
                     }),
                 { global: true },
             );
-            return Layer.tap(Layer.provideMerge(mounted, staticMiddleware), drainBackgroundTasks);
+            return mounted.pipe(Layer.provideMerge(staticMiddleware), Layer.tap(drainBackgroundTasks));
         }),
     );
     const middleware = Function.flow(

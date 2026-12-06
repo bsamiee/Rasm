@@ -63,7 +63,7 @@ const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout, rel
     const socket = yield* Effect.provide(Socket.makeWebSocket(service), Socket.layerWebSocketConstructorGlobal);
     const [writer, pending, counter, activeSessions, loaders, ready] = yield* Effect.all([socket.writer, Ref.make(HashMap.empty<number, Deferred.Deferred<typeof Reply.Type>>()), Ref.make(0), Ref.make(HashMap.empty<number, Session>()), FiberMap.make<number>(), Latch.make()]);
     const nextRequestId = Ref.updateAndGet(counter, Number.increment);
-    const sendPluginAction = (requestId: number, client: number, action: Action, fields: Record.ReadonlyRecord<string, Schema.Json>) => Effect.flatMap(Effect.orDie(Schema.encodeEffect(Wire)({ command: 'proxy', clientId: client, requestId, message: { ...fields, command: 'Plugin', action } })), writer.write);
+    const sendPluginAction = (requestId: number, client: number, action: Action, fields: Record.ReadonlyRecord<string, Schema.Json>) => Schema.encodeEffect(Wire)({ command: 'proxy', clientId: client, requestId, message: { ...fields, command: 'Plugin', action } }).pipe(Effect.orDie, Effect.flatMap(writer.write));
     const request = Effect.fnUntraced(function* (client: number, action: Action, fields: Record.ReadonlyRecord<string, Schema.Json>) {
         const [requestId, answer] = yield* Effect.all([nextRequestId, Deferred.make<typeof Reply.Type>()]);
         const reply = yield* Effect.acquireUseRelease(
@@ -90,28 +90,17 @@ const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout, rel
     const unloadSession = ({ client, id }: Session) => Effect.flatMap(nextRequestId, (requestId) => Effect.ignore(sendPluginAction(requestId, client, 'unload', { pluginSessionId: id })));
     const handleFrame = Frame.to.match({
         reply: Effect.fnUntraced(function* (frame) {
-            return yield* Option.match(HashMap.get(yield* Ref.get(pending), frame.requestId), {
-                onNone: () => Effect.logDebug('ignored reply with no pending request').pipe(Effect.annotateLogs({ requestId: frame.requestId })),
-                onSome: (answer) => Deferred.succeed(answer, frame),
-            });
+            const waiting = HashMap.get(yield* Ref.get(pending), frame.requestId);
+            return yield* Option.match(waiting, { onNone: () => Effect.logDebug('ignored reply with no pending request').pipe(Effect.annotateLogs({ requestId: frame.requestId })), onSome: (answer) => Deferred.succeed(answer, frame) });
         }),
         didCompleteConnection: () => Effect.andThen(ready.open, Effect.logInfo(`connected to UXP Developer Tools at ${service}, loading ${plugin} into ${host.app} hosts`)),
         didAddRuntimeClient: ({ id, app }) => (app.appId === host.app ? FiberMap.run(loaders, id, loadPlugin(id, app).pipe(Effect.ignoreCause({ log: 'Error', message: `${plugin} failed to load in ${app.appName}` }))).pipe(Effect.asVoid) : Effect.void),
         didRemoveRuntimeClient: ({ id, app }) => (app.appId === host.app ? FiberMap.remove(loaders, id).pipe(Effect.andThen(Ref.update(activeSessions, HashMap.remove(id))), Effect.andThen(Effect.logInfo(`${app.appName} disconnected`))) : Effect.void),
-        didPluginUnloaded: ({ plugin: { pluginId, hostPlugInSessionId, appInfo } }) =>
-            pluginId === plugin
-                ? Effect.andThen(
-                      Ref.update(
-                          activeSessions,
-                          HashMap.filter(({ id }) => id !== hostPlugInSessionId),
-                      ),
-                      Effect.logInfo(`${plugin} unloaded from ${appInfo.appName}`),
-                  )
-                : Effect.void,
+        didPluginUnloaded: ({ plugin: { pluginId, hostPlugInSessionId, appInfo } }) => (pluginId === plugin ? activeSessions.pipe(Ref.update(HashMap.filter(({ id }) => id !== hostPlugInSessionId)), Effect.andThen(Effect.logInfo(`${plugin} unloaded from ${appInfo.appName}`))) : Effect.void),
         hostAppLog: ({ details }) => (details.appInfo.appId === host.app ? Effect.logInfo(details.message) : Effect.void),
     });
     const pull = yield* Effect.mapError(Socket.readerString(socket), unavailable);
-    const currentSessions = Effect.map(Ref.get(activeSessions), HashMap.toValues);
+    const currentSessions = activeSessions.pipe(Ref.get, Effect.map(HashMap.toValues));
     yield* Effect.addFinalizer(() => Effect.flatMap(currentSessions, Effect.forEach(unloadSession, { concurrency: 'unbounded', discard: true })));
     const receiveFrames = pull.pipe(Effect.succeed, Stream.fromPull, Stream.mapError(unavailable), Stream.filterMapEffect(decodeFrame), Stream.runForEach(handleFrame));
     const watchFolder = fs.watch(folder).pipe(

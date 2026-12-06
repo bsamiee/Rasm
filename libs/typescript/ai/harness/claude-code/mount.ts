@@ -40,8 +40,6 @@ type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Omit<Mod<NoInfer<A> 
 };
 type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Omit<Mod<NoInfer<R> | NoInfer<B>, never, T>, 'band' | 'render' | 'layer'> & {
     readonly layer?: Layer.Layer<B, Failure, Provided>;
-    readonly band?: never;
-    readonly render?: never;
 };
 interface Live<R, S> {
     readonly runtime: ManagedRuntime.ManagedRuntime<R | Provided, Failure>;
@@ -125,7 +123,7 @@ const streamTurnStep = <R, E>(
     const generator: AsyncGenerator<Chunk<'turn.step'>, EventResult<'turn.step'>> = {
         next: () => settle(runtime, read, next.signal),
         return: (value) => Promise.all([Effect.runPromise(close), value]).then(([, held]) => ({ done: true, value: held })),
-        throw: (error: unknown) => Effect.runPromise(Effect.andThen(close, Effect.die(error))),
+        throw: (error: unknown) => close.pipe(Effect.andThen(Effect.die(error)), Effect.runPromise),
         [Symbol.asyncIterator]: () => generator,
         [Symbol.asyncDispose]: () => Effect.runPromise(close),
     };
@@ -194,14 +192,14 @@ const createDeclaredRoutes = <R>(tools: Record.ReadonlyRecord<string, CompiledTo
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function startRuntime<R, S>($: EngineInterface, state: MountState<R, S>): Live<R, S> {
-    return Option.getOrElse(MutableRef.get(state.live), () => {
+    return Option.getOrElse(state.live.current, () => {
         const turns = HashSet.empty<Option.Option<string>>().pipe(SubscriptionRef.make, Effect.runSync);
         const bandRows = state.band === undefined ? Option.none() : Option.some(Ref.makeUnsafe<Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string>>>({}));
         const ui = makeUi($, {
             ...(state.render === undefined ? {} : { render: state.render }),
             ...(state.band === undefined || Option.isNone(bandRows) ? {} : { band: { ...state.band, rows: bandRows.value } }),
             observedTheme: state.observedTheme,
-            run: (effect) => Option.match(MutableRef.get(state.live), { onNone: () => startRuntime($, state).runtime, onSome: Struct.get('runtime') }).runPromise(effect),
+            run: (effect) => startRuntime($, state).runtime.runPromise(effect),
         });
         const toolSpecs = Record.map(state.tools, Struct.get('spec'));
         const made = ui.follow.pipe(Layer.provideMerge(state.layer), Layer.provideMerge(Layer.mergeAll(Layer.effect(Engine, makeEngine($, turns, bandRows, toolSpecs, state.agents)), Ledger.layer, Layer.succeed(Ui)(ui.service))), Layer.provideMerge(makePlatform($)), ManagedRuntime.make);
@@ -404,12 +402,12 @@ function mount<A = never, B = never, C = never, D = never, S = never, T extends 
 function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput = Layer.Layer<never>, S = never>(
     on: On,
     mod: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
-    ...mods: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2; readonly band?: never; readonly render?: never })[]
+    ...mods: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[]
 ): void;
 function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput = Layer.Layer<never>, S = never>(
     on: On,
     mod: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
-    ...mods: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2; readonly band?: never; readonly render?: never })[]
+    ...mods: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[]
 ): void {
     const blocked = Ref.makeUnsafe(HashSet.empty<readonly [string | undefined, string]>());
     const combined = Mod.combine(guardStopHooks(mod, blocked), ...mods.map((extra) => guardStopHooks(extra, blocked)));
@@ -461,8 +459,7 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
         const observed = next.is('theme.set', e) ? Option.some({ plugin, attributes: e }) : Option.none();
         return next(e).then((answer) => {
             if (answer.deny === undefined) {
-                const [rev] = Ref.getUnsafe(state.observedTheme);
-                Effect.runSync(Ref.set(state.observedTheme, [rev + 1, observed]));
+                Ref.update(state.observedTheme, ([revision]): ThemeObservation => [revision + 1, observed]).pipe(Effect.runSync<void, never>);
             }
             return answer;
         });

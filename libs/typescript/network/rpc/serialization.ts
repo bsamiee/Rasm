@@ -247,7 +247,7 @@ const Serialization = {
                 [RpcSerialization.json.contentType]: RpcSerialization.layerJson,
                 [RpcSerialization.ndjson.contentType]: RpcSerialization.layerNdjson,
                 [RpcSerialization.ndJsonRpc().contentType]: RpcSerialization.layerNdJsonRpc(),
-                [Effect.runSync(Effect.provide(RpcSerialization.RpcSerialization, schemaBinary)).contentType]: schemaBinary,
+                [RpcSerialization.RpcSerialization.pipe(Effect.provide(schemaBinary), Effect.runSync).contentType]: schemaBinary,
                 [msgpackService.contentType]: Layer.succeed(RpcSerialization.RpcSerialization)(msgpackService),
                 [contentLengthService.contentType]: Layer.succeed(RpcSerialization.RpcSerialization)(contentLengthService),
             };

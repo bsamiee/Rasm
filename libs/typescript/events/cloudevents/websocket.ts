@@ -69,7 +69,7 @@ const resolveCodec = (subprotocol: string, customCodecs?: Readonly<Record<string
                 return Result.fail(CloudEventError.unsupportedMediaType(Option.some(subprotocol), expected.join(', '), 'sec-websocket-protocol')());
             },
             onSome: (codec) => {
-                const required = Option.getOrUndefined(Option.map(spec, Struct.get('frameType')));
+                const required = spec.pipe(Option.map(Struct.get('frameType')), Option.getOrUndefined);
                 if (required !== undefined && codec.frameType !== required) {
                     return Result.fail(CloudEventError.formatError(subprotocol, `expected ${required} frame codec, received ${codec.frameType}`, 'sec-websocket-protocol')());
                 }
@@ -149,8 +149,8 @@ const toChannel = <IE = never>(
         }).pipe(
             Effect.map(({ codec, pull, writeFailure }) => {
                 const pullDecoded = Effect.flatMap(pull, Effect.forEach(Function.flow(codec.decode, Effect.fromResult)));
-                const pullOrFail = Effect.flatMap(Ref.get(writeFailure), Option.match({ onNone: Function.constant(pullDecoded), onSome: Effect.failCause }));
-                return Effect.catchCause(pullOrFail, (cause) => Effect.flatMap(Ref.get(writeFailure), Function.flow(Option.getOrElse(Function.constant(cause)), Effect.failCause)));
+                const pullOrFail = writeFailure.pipe(Ref.get, Effect.flatMap(Option.match({ onNone: Function.constant(pullDecoded), onSome: Effect.failCause })));
+                return Effect.catchCause(pullOrFail, (cause) => writeFailure.pipe(Ref.get, Effect.flatMap(Function.flow(Option.getOrElse(Function.constant(cause)), Effect.failCause))));
             }),
         ),
     );

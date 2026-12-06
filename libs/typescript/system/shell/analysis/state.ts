@@ -40,7 +40,7 @@ class Total<A> extends Data.Class<{ readonly listed: HashMap.HashMap<string, A>;
     }
 
     get(name: string): A {
-        return Option.getOrElse(HashMap.get(this.listed, name), () => this.unlisted);
+        return HashMap.get(this.listed, name).pipe(Option.getOrElse(() => this.unlisted));
     }
 
     set(name: string, value: A): Total<A> {
@@ -48,7 +48,7 @@ class Total<A> extends Data.Class<{ readonly listed: HashMap.HashMap<string, A>;
     }
 
     join(that: Total<A>, joined: (self: A, that: A) => A): Total<A> {
-        return new Total({ listed: HashMap.map(HashMap.union(this.listed, that.listed), (_, name) => joined(this.get(name), that.get(name))), unlisted: joined(this.unlisted, that.unlisted) });
+        return new Total({ listed: HashMap.union(this.listed, that.listed).pipe(HashMap.map((_, name) => joined(this.get(name), that.get(name)))), unlisted: joined(this.unlisted, that.unlisted) });
     }
 }
 
@@ -76,12 +76,7 @@ class State extends Data.Class<{
     }
 
     split(names: Iterable<string>, substitutions?: Scope['substitutions']): readonly Scope[] {
-        const several = Array.dedupe(Array.fromIterable(names)).flatMap((name) =>
-            Option.match(HashMap.get(this.variables.listed, name), {
-                onNone: () => [],
-                onSome: ({ values }) => (HashSet.size(values) > 1 ? [{ name, values: Array.fromIterable(values) }] : []),
-            }),
-        );
+        const several = Array.dedupe(Array.fromIterable(names)).flatMap((name) => HashMap.get(this.variables.listed, name).pipe(Option.match({ onNone: () => [], onSome: ({ values }) => (HashSet.size(values) > 1 ? [{ name, values: Array.fromIterable(values) }] : []) })));
         return several.reduce<readonly Scope[]>((scopes, { name, values }) => (scopes.length * values.length <= maxSplit ? Array.cartesianWith(scopes, values, (scope, binding) => scope.set(name, binding)) : scopes), [this.project(substitutions)]);
     }
 
@@ -148,7 +143,7 @@ class State extends Data.Class<{
         });
         const settled = (held: Variable, name: string) => {
             const prior = this.variables.get(name);
-            return name === status || Equal.equals(held.values, prior.values) || HashSet.every(HashSet.difference(held.values, prior.values), finite);
+            return name === status || Equal.equals(held.values, prior.values) || held.values.pipe(HashSet.difference(prior.values), HashSet.every(finite));
         };
         const functions = new Total({
             ...next.functions,

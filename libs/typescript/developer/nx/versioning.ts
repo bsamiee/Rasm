@@ -39,7 +39,7 @@ const openOwn = (actions: VersionActions, tree: Tree) => Effect.flatMap(Effect.f
 
 const findRequirement = ({ readRequirement }: Ecosystem, source: ReturnType<typeof open>, node: ProjectGraphProjectNode | undefined) => {
     const read = Option.zipWith(Option.fromUndefinedOr(readRequirement), Option.fromUndefinedOr(node), (find, dependency) => Effect.flatMap(source, (own) => find(own, dependency)));
-    return Effect.map(Effect.transposeOption(read), Option.flatten);
+    return read.pipe(Effect.transposeOption, Effect.map(Option.flatten));
 };
 
 const writeManifests = (actions: VersionActions, tree: Tree, write: (source: Source) => Read<Readonly<Record<string, string>>>) =>
@@ -61,7 +61,7 @@ const versionActions = (module: string, ecosystem: Ecosystem) =>
                 Effect.gen(function* () {
                     const [fs, owner] = yield* Effect.all([FileSystem.FileSystem, Effect.fromNullishOr(findPackageJSON(module))]);
                     const actions = `${readJsonFile<PackageJson>(owner).name}/release/version-actions`;
-                    const nodes = dryRun === true || rootVersionActionsOptions?.['skipLockFileUpdate'] === true ? [] : Object.values((yield* Effect.sync(readCachedProjectGraph)).nodes).filter(({ data }) => data.release?.version?.versionActions === actions);
+                    const nodes = dryRun === true || rootVersionActionsOptions?.['skipLockFileUpdate'] === true ? [] : Record.values((yield* Effect.sync(readCachedProjectGraph)).nodes).filter(({ data }) => data.release?.version?.versionActions === actions);
                     const locks = Array.filterMap(nodes, ({ data }) => Schema.decodeUnknownResult(LockOptions)(data.release?.version?.versionActionsOptions));
                     const pairs = Array.cartesian(Array.fromNullishOr(ecosystem.lock), Record.values(Record.fromIterableBy(locks, Struct.get('lock'))));
                     const changed = yield* Effect.filter(pairs, ([argv, { lock, workspace = lock }]) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(spawn(argv, { cwd: join(cwd, dirname(workspace)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
@@ -72,7 +72,7 @@ const versionActions = (module: string, ecosystem: Ecosystem) =>
         override readonly excludeManifestsFromFormatting = true;
 
         override get validManifestFilenames(): string[] {
-            return ecosystem.manifest === undefined ? Option.toArray(Option.map(Schema.decodeUnknownOption(ManifestOptions)(this.finalConfigForProject.versionActionsOptions), Struct.get('manifest'))) : [ecosystem.manifest];
+            return ecosystem.manifest === undefined ? Schema.decodeUnknownOption(ManifestOptions)(this.finalConfigForProject.versionActionsOptions).pipe(Option.map(Struct.get('manifest')), Option.toArray) : [ecosystem.manifest];
         }
 
         override validate(tree: Tree): Promise<void> {
@@ -80,7 +80,7 @@ const versionActions = (module: string, ecosystem: Ecosystem) =>
         }
 
         readCurrentVersionFromSourceManifest(tree: Tree) {
-            return run(Effect.flatMap(openOwn(this, tree), (source) => Effect.map(ecosystem.read(source), (found) => ({ manifestPath: source.file, ...found }))));
+            return run(openOwn(this, tree).pipe(Effect.flatMap((source) => Effect.map(ecosystem.read(source), (found) => ({ manifestPath: source.file, ...found })))));
         }
 
         readCurrentVersionFromRegistry(tree: Tree) {
@@ -93,12 +93,7 @@ const versionActions = (module: string, ecosystem: Ecosystem) =>
         }
 
         readCurrentVersionOfDependency(tree: Tree, { nodes }: ProjectGraph, dependency: string) {
-            return run(
-                Effect.map(
-                    findRequirement(ecosystem, openOwn(this, tree), nodes[dependency]),
-                    Option.getOrElse(() => ({ currentVersion: null, dependencyCollection: null })),
-                ),
-            );
+            return run(findRequirement(ecosystem, openOwn(this, tree), nodes[dependency]).pipe(Effect.map(Option.getOrElse(() => ({ currentVersion: null, dependencyCollection: null })))));
         }
 
         updateProjectVersion(tree: Tree, version: string) {

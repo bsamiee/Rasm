@@ -58,7 +58,7 @@ describe(Endpoint, () => {
                 telemetry: true,
             });
             const routes = api.serveHttp({ path: '/rpc', discoveryPath: '/openrpc.json', discoverMethod: true }).pipe(Layer.provide(ApiHandlers));
-            const services = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }), served(createServer, { port: 0 })));
+            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port: 0 })), Layer.build);
             const bound = yield* Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address);
 
             const client = yield* api.clientHttp(`http://127.0.0.1:${bound.port}/rpc`).pipe(Effect.provide(layerFetch));
@@ -82,7 +82,7 @@ describe(Endpoint, () => {
         Effect.fnUntraced(function* () {
             const api = Endpoint.make(ApiRpcs, { serialization: Serialization.layerMsgpack(), telemetry: true });
             const routes = api.serveHttp({ path: '/ws', protocol: 'websocket' }).pipe(Layer.provide(ApiHandlers));
-            const services = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }), served(createServer, { port: 0 })));
+            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port: 0 })), Layer.build);
             const bound = yield* Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address);
 
             const client = yield* api.clientWebSocket(`ws://127.0.0.1:${bound.port}/ws`).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal));
