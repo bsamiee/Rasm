@@ -88,7 +88,7 @@ public sealed class ThrowingFactoryAnalyzer : DiagnosticAnalyzer {
                 (Consumer(group) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation call } && Receiver(call) is { } receiver
                     ? receiver.Syntax
                     : group.Syntax).ToString();
-            bool lifting = types.GetOrCreateTypeByMetadataName("LanguageExt.Fin`1") is not null;
+            bool lifting = LanguageExtTypes.For(start.Compilation).Fin is not null;
             const string Hooked = $"caller data inside `{Generated.Hook}`";
             const string Assigned = "assign `validationError` and return";
             static string Returned(IMethodSymbol method) => $"return `Fin<{method.ContainingType.Name}>` through `Validate`";
@@ -143,9 +143,9 @@ public sealed class OneSidedBoundAnalyzer : DiagnosticAnalyzer {
                 if (block.OwningSymbol is not IMethodSymbol { Name: Generated.Hook, IsStatic: true, ContainingType: { } owner } hook || generated.ValueObject(owner) is null) return;
                 ImmutableArray<IOperation> operations = [.. block.OperationBlocks.SelectMany(static root => root.DescendantsAndSelf())];
                 foreach (Diagnostic found in hook.Parameters
-                    .Where(value => value.Type.AllInterfaces.Any(face => Same(face, floating)))
-                    .Where(value => !operations.OfType<IInvocationOperation>().Any(call => Finite(call.TargetMethod) && call.Arguments.Any(argument => Refers(argument.Value, value))))
-                    .Where(value => operations.SelectMany(operation => Sides(operation, value)).Distinct().Count() is 1)
+                    .Where(value => value.Type.AllInterfaces.Any(face => Same(face, floating))
+                        && !operations.OfType<IInvocationOperation>().Any(call => Finite(call.TargetMethod) && call.Arguments.Any(argument => Refers(argument.Value, value)))
+                        && operations.SelectMany(operation => Sides(operation, value)).Distinct().Count() is 1)
                     .Select(static value => Diagnostic.Create(Rule, value.Locations.FirstOrDefault(), value.Name, value.Type.ToDisplayString(Shown))))
                     block.ReportDiagnostic(found);
             });

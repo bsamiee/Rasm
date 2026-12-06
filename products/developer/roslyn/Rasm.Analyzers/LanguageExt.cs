@@ -539,8 +539,8 @@ public sealed class OptionHandlerAnalyzer : DiagnosticAnalyzer {
                     ( { Value: var value, Parameter: var parameter }, false) when SymbolEqualityComparer.Default.Equals(Identity(value), call.Type)
                         && owner.GetMembers().OfType<IMethodSymbol>().Where(member => member is { IsStatic: false, Parameters.Length: 1 } && !Same(member, call.TargetMethod)
                             && SymbolEqualityComparer.IncludeNullability.Equals(member.Parameters[0].Type, other.Parameter!.Type)
-                            && SymbolEqualityComparer.IncludeNullability.Equals(member.ReturnType, call.Type)).ToImmutableArray() is [var named] =>
-                        (Passed, [call.TargetMethod.Name, parameter!.Name, $"{receiver.Syntax}.{named.Name}({other.Value.Syntax})"]),
+                            && SymbolEqualityComparer.IncludeNullability.Equals(member.ReturnType, call.Type)).ToImmutableArray() is { Length: 1 } fits =>
+                        (Passed, [call.TargetMethod.Name, parameter!.Name, $"{receiver.Syntax}.{fits[0].Name}({other.Value.Syntax})"]),
                     _ => null,
                 };
             }

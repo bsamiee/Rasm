@@ -11,6 +11,8 @@ namespace Rasm.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CachedInstanceAnalyzer : DiagnosticAnalyzer {
 
+    private static readonly ImmutableArray<string> Caches = ["Eto.Drawing.SystemFonts", "Eto.Drawing.Fonts", "Eto.Drawing.Brushes", "Eto.Drawing.Pens", "Eto.Drawing.SystemIcons", "Eto.Forms.Cursors"];
+
     private static readonly DiagnosticDescriptor Rule = new(
         "RASM2201",
         "Cached Eto instance disposed, read it without a release",
@@ -28,13 +30,11 @@ public sealed class CachedInstanceAnalyzer : DiagnosticAnalyzer {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
             WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            ImmutableArray<INamedTypeSymbol> caches = [
-                .. new[] { "Eto.Drawing.SystemFonts", "Eto.Drawing.Fonts", "Eto.Drawing.Brushes", "Eto.Drawing.Pens", "Eto.Drawing.SystemIcons", "Eto.Forms.Cursors" }
-                    .Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>(),
-            ];
+            ImmutableArray<INamedTypeSymbol> caches = [.. Caches.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
             if (caches.IsEmpty || Declared(start.Compilation, "M:System.IDisposable.Dispose").FirstOrDefault() is not { } dispose) return;
-            ImmutableArray<IMethodSymbol> uses = [.. Members(types.GetOrCreateTypeByMetadataName("LanguageExt.Prelude"), "use").Where(static method => method.Parameters.Length is 1)];
-            ImmutableArray<IMethodSymbol> lifts = Members(types.GetOrCreateTypeByMetadataName("LanguageExt.IO"), "lift", "pure");
+            LanguageExtTypes languageExt = LanguageExtTypes.For(start.Compilation);
+            ImmutableArray<IMethodSymbol> uses = [.. Members(languageExt.Prelude, "use").Where(static method => method.Parameters.Length is 1)];
+            ImmutableArray<IMethodSymbol> lifts = Members(languageExt.IOModule, "lift", "pure");
             ControlFlow flow = ControlFlow.For(start.Compilation);
             IEnumerable<IOperation> Disposed(IOperation operation) =>
                 operation switch {

@@ -39,7 +39,7 @@ public sealed class TypeNameTextAnalyzer : DiagnosticAnalyzer {
             if (types.GetOrCreateTypeByMetadataName("System.Type") is not { } type) return;
             ControlFlow flow = ControlFlow.For(compilation);
             ConcurrentBag<IOperation> sources = [];
-            INamedTypeSymbol? error = types.GetOrCreateTypeByMetadataName("LanguageExt.Common.Error");
+            INamedTypeSymbol? error = LanguageExtTypes.For(compilation).Error;
             ImmutableArray<INamedTypeSymbol> rendered = [.. new[] { types.GetOrCreateTypeByMetadataName("System.Exception"), error }.OfType<INamedTypeSymbol>()];
             ImmutableArray<ISymbol> names = [
                 .. Bases(type).OfType<INamedTypeSymbol>().SelectMany(static owner => owner.GetMembers()).Where(static member => member is IPropertySymbol { Name: nameof(Type.Name) or nameof(Type.FullName) or nameof(Type.AssemblyQualifiedName) }),
@@ -155,12 +155,11 @@ public sealed class SentinelAnalyzer : DiagnosticAnalyzer {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
             Compilation compilation = start.Compilation;
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
             ControlFlow flow = ControlFlow.For(compilation);
             ConcurrentDictionary<ISymbol, byte> compared = new(SymbolEqualityComparer.Default);
             ConcurrentDictionary<INamedTypeSymbol, bool> data = new(SymbolEqualityComparer.Default);
             ConcurrentBag<IOperation> records = [];
-            INamedTypeSymbol? option = types.GetOrCreateTypeByMetadataName("LanguageExt.Option`1");
+            INamedTypeSymbol? option = LanguageExtTypes.For(compilation).Option;
             Generated generated = Generated.For(compilation);
             ImmutableArray<(string Assembly, string Prefix)> prefixes = [.. Option(start.Options, "RASM3102.sentinels").Select(static row => row.Split(':')).Where(static parts => parts.Length is 2).Select(static parts => (parts[0], parts[1]))];
             ImmutableArray<ISymbol> missingTypes = Declared(compilation, "T:System.Guid", "T:System.DateTime", "T:System.DateTimeOffset");
@@ -298,7 +297,7 @@ public sealed class NullForgivingAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
-            if (WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("LanguageExt.Prelude") is null) return;
+            if (LanguageExtTypes.For(start.Compilation).Prelude is null) return;
             static bool Hosted(ISymbol? member) => member is IMethodSymbol { IsOverride: true }
                 || (member is IMethodSymbol method && method.ContainingType.AllInterfaces.SelectMany(static contract => contract.GetMembers()).Any(contract => Implements(method, contract)));
             start.RegisterSyntaxNodeAction(static analysis => {
