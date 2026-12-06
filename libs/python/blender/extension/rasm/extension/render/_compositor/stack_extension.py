@@ -401,9 +401,16 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def bound(self, identity: Identity) -> Outcome[LayerStackService]:
         """Binds the store of each layer's structure, the layer rows and view attachments, and pass flags of an extension."""
-        stored = Stored.keyed(identity, OWNERSHIP.key, msgspec.msgpack.Decoder(GenericAlias(dict, (Key, GenericAlias(StoredLayer, (self.rows.form,))))))
         return paired(self.layered.bound(identity), VIEW.bound(identity)).map(
-            lambda parts: LayerStackService(identity=identity, rows=self.rows, filtering=self.filtering, store=stored, layer_rows=parts[0], view=parts[1], flags=PassFlags.of())
+            lambda parts: LayerStackService(
+                identity=identity,
+                rows=self.rows,
+                filtering=self.filtering,
+                store=Stored.keyed(identity, OWNERSHIP.key, msgspec.msgpack.Decoder(GenericAlias(dict, (Key, GenericAlias(StoredLayer, (self.rows.form,)))))),
+                layer_rows=parts[0],
+                view=parts[1],
+                flags=PassFlags.of(),
+            )
         )
 
     # --- [DOCUMENTS]

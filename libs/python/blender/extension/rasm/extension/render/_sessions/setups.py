@@ -316,12 +316,13 @@ class SetupScope[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True):
             )
 
         def wrote(plans: tuple[Option[tuple[bpy.types.Scene, C]], ...]) -> Outcome[Answer]:
-            match tuple(plan for held in plans for plan in held.to_list()), plans:
+            changing = tuple(plan for held in plans for plan in held.to_list())
+            match changing, plans:
                 case (), ():
                     return Ok(Unchanged(reason="Every render set member is locked"))
                 case (), _:
                     return Ok(Unchanged(reason="Unlocked render set members match setup"))
-                case changing, _:
+                case _:
                     return tallied(tuple(self.capture.applied(self.members, scene, sparse) for scene, sparse in changing))
 
         return self.members.member_scenes(context).bind(lambda scenes: accumulated(map(planned, self.members.unlocked(scenes)))).bind(wrote)
