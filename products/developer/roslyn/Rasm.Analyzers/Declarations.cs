@@ -418,9 +418,9 @@ public sealed class SingleReaderAnalyzer : DiagnosticAnalyzer {
 
     private static ImmutableArray<INamedTypeSymbol> Cells(Compilation compilation) => [
         .. Declared(compilation, "T:System.Lazy`1", "T:System.Threading.ThreadLocal`1", "T:System.Threading.AsyncLocal`1", "T:System.Runtime.CompilerServices.StrongBox`1",
-            "T:System.Threading.Channels.Channel`1", "T:System.Threading.Channels.Channel`2").OfType<INamedTypeSymbol>(),
-        .. WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName("LanguageExt.Atom`1")?.ContainingNamespace.GetTypeMembers()
-            .Where(static type => type.Name is "Atom" or "AtomHashMap" or "AtomSeq" or "AtomQue" or "Ref" or "VersionHashMap") ?? [],
+            "T:System.Threading.Channels.Channel`1", "T:System.Threading.Channels.Channel`2", "T:LanguageExt.Atom`1", "T:LanguageExt.Atom`2", "T:LanguageExt.AtomHashMap`2",
+            "T:LanguageExt.AtomHashMap`3", "T:LanguageExt.AtomSeq`1", "T:LanguageExt.AtomQue`1", "T:LanguageExt.Ref`1", "T:LanguageExt.VersionHashMap`2",
+            "T:LanguageExt.VersionHashMap`3", "T:LanguageExt.VersionHashMap`6").OfType<INamedTypeSymbol>(),
     ];
 
     private static bool Forwarding(IPropertySymbol property, IOperation returned, ImmutableArray<INamedTypeSymbol> cells, CancellationToken token) {

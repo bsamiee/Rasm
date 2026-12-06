@@ -6,7 +6,7 @@ namespace Rasm.Analyzers.Tests.Eto;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class CachedFontTests : CSharpCodeFixVerifier<CachedFontAnalyzer, EmptyCodeFixProvider> {
+public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceAnalyzer, EmptyCodeFixProvider> {
     [Fact]
     public Task ReportsSystemFontsReachingADisposeUsingOrUse() => VerifyAnalyzerAsync(
         """

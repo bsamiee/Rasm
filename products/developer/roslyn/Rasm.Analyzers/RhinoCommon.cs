@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -58,7 +59,7 @@ public sealed class ScriptRunnerAnalyzer : DiagnosticAnalyzer {
         Categories.RhinoCommon,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "`Command` subclasses calling `RhinoApp.RunScript` declare `Style.ScriptRunner` in `[CommandStyle]`.",
+        "`Command` subclasses calling `RhinoApp.RunScript` outside an event handler they subscribe declare `Style.ScriptRunner` in `[CommandStyle]`, as Rhino runs a script from a running command only under that style.",
         Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -74,8 +75,17 @@ public sealed class ScriptRunnerAnalyzer : DiagnosticAnalyzer {
             bool Runs(INamedTypeSymbol type) =>
                 Bases(type).Select(held => Marked(held, attribute)).FirstOrDefault(static style => style is not null) is { ConstructorArguments: { Length: 1 } arguments }
                 && arguments[0].Value is int styles && (styles & runner) is not 0;
+            bool Deferred(IInvocationOperation invocation, ISymbol member, INamedTypeSymbol owner, CancellationToken token) =>
+                Ancestor<IAnonymousFunctionOperation>(invocation, static function => Consumer(function) is IDelegateCreationOperation creation && Consumer(creation) is IEventAssignmentOperation { Adds: true }) is not null
+                || (invocation.SemanticModel is { } model
+                    && owner.DeclaringSyntaxReferences.Where(reference => reference.SyntaxTree == model.SyntaxTree)
+                        .SelectMany(reference => reference.GetSyntax(token).DescendantNodes().OfType<AssignmentExpressionSyntax>())
+                        .Select(node => model.GetOperation(node, token) is IEventAssignmentOperation { Adds: true, HandlerValue: var handler } && Stripped(handler) is IDelegateCreationOperation { Target: IMethodReferenceOperation group } ? group.Method : null)
+                        .OfType<IMethodSymbol>().ToImmutableArray() is { IsEmpty: false } handlers
+                    && (Among(member, handlers) || Ancestor<ILocalFunctionOperation>(invocation, local => Among(local.Symbol, handlers)) is not null));
             Report<IInvocationOperation>(start, [OperationKind.Invocation], (invocation, analysis) =>
                 Among(invocation.TargetMethod, scripts) && analysis.ContainingSymbol.ContainingType is { } owner && Derives(owner, command) && !Runs(owner)
+                && !Deferred(invocation, analysis.ContainingSymbol, owner, analysis.CancellationToken)
                     ? [Diagnostic.Create(Rule, invocation.Syntax.GetLocation(), owner.Name)]
                     : []);
         });
@@ -152,9 +162,13 @@ public sealed class MacGuardAnalyzer : DiagnosticAnalyzer {
                 .. host?.GetMembers("RunningOnWindows") ?? [],
             ];
             ControlFlow flow = ControlFlow.For(start.Compilation);
-            bool Excluding(AttributeData mark) =>
-                (Same(mark.AttributeClass, supported) || Same(mark.AttributeClass, unsupported))
-                && mark.ConstructorArguments is { Length: 1 } arguments && arguments[0].Value is string platform && platform.StartsWith("macos", StringComparison.OrdinalIgnoreCase) == Same(mark.AttributeClass, unsupported);
+            static bool Mac(AttributeData mark) =>
+                mark.ConstructorArguments is { Length: 1 } arguments && arguments[0].Value is string platform
+                && (platform.StartsWith("macos", StringComparison.OrdinalIgnoreCase) || platform.StartsWith("osx", StringComparison.OrdinalIgnoreCase));
+            bool Excluding(ISymbol container) =>
+                container.GetAttributes() is var marks
+                && (marks.Any(mark => Same(mark.AttributeClass, unsupported) && Mac(mark))
+                    || (marks.Where(mark => Same(mark.AttributeClass, supported)).ToImmutableArray() is { IsEmpty: false } allowed && !allowed.Any(Mac)));
             bool Excludes(ControlFlow.Value condition, bool holds, CancellationToken token) =>
                 ControlFlow.Trace<(ControlFlow.Value Test, bool Holds), bool>([(condition, holds)], current => (current.Test.Operation, Target(current.Test.Operation), current.Holds) switch {
                     (IUnaryOperation { OperatorKind: UnaryOperatorKind.Not } negated, _, _) => ([(current.Test.With(negated.Operand), !current.Holds)], []),
@@ -166,7 +180,7 @@ public sealed class MacGuardAnalyzer : DiagnosticAnalyzer {
             Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference, OperationKind.SimpleAssignment], (operation, analysis) =>
                 (operation is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var written }, Value.ConstantValue: { HasValue: true, Value: false } } ? written : Target(operation)) is { } member
                 && broken.FirstOrDefault(row => Same(member, row.Member)) is { Member: not null } row
-                && !Containers(analysis.ContainingSymbol).SelectMany(static held => held.GetAttributes()).Any(Excluding)
+                && !Containers(analysis.ContainingSymbol).Any(Excluding)
                 && !flow.Guarded(operation, (condition, holds) => Excludes(condition, holds, analysis.CancellationToken), analysis.CancellationToken)
                     ? [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Remedy)]
                     : []);

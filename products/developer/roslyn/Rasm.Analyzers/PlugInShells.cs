@@ -17,14 +17,12 @@ public sealed class PlugInShells : IIncrementalGenerator {
 
     private static readonly ImmutableArray<(string Entry, string? Exposed)> Entries = [("Rasm.Rhino.PlugIns.PlugInShell", null), ("Rasm.Grasshopper.PluginShell", "GrasshopperShell")];
 
-    private static readonly SymbolDisplayFormat Named = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
-
-    private static readonly SymbolDisplayFormat Signature = Named
+    private static readonly SymbolDisplayFormat Signature = Shown
         .WithKindOptions(SymbolDisplayKindOptions.None)
         .WithMemberOptions(SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeRef)
         .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName | SymbolDisplayParameterOptions.IncludeParamsRefOut);
 
-    private static readonly SymbolDisplayFormat Called = Named
+    private static readonly SymbolDisplayFormat Called = Shown
         .WithKindOptions(SymbolDisplayKindOptions.None)
         .WithMemberOptions(SymbolDisplayMemberOptions.IncludeParameters)
         .WithParameterOptions(SymbolDisplayParameterOptions.IncludeName);
@@ -67,7 +65,7 @@ public sealed class PlugInShells : IIncrementalGenerator {
             {{usings}}
             public static partial class {{Entry}} {{{string.Concat(entries.Select(row => $$"""
 
-                public static {{name(row.Method.ReturnType, Named)}} {{row.Exposed ?? defined.Name}}({{string.Join(", ", row.Method.Parameters.Select(parameter => name(parameter, Signature)))}}) => {{name(row.Method.ContainingType, Named)}}.{{row.Method.Name}}<{{name(defined, Named)}}>({{string.Join(", ", row.Method.Parameters.Select(static parameter => parameter.Name))}});
+                public static {{name(row.Method.ReturnType, Shown)}} {{row.Exposed ?? defined.Name}}({{string.Join(", ", row.Method.Parameters.Select(parameter => name(parameter, Signature)))}}) => {{name(row.Method.ContainingType, Shown)}}.{{row.Method.Name}}<{{name(defined, Shown)}}>({{string.Join(", ", row.Method.Parameters.Select(static parameter => parameter.Name))}});
                 """))}}
             }
             """;
@@ -101,28 +99,28 @@ public sealed class PlugInShells : IIncrementalGenerator {
                 ? $$"""
 
                     public static class {{shell.Method.Name}} {
-                        public static {{name(loading.Delegate, Named)}} Attach => Shell.Private<{{name(shell.Delegate, Named)}}>(nameof({{Entry}}.{{shell.Method.Name}}));
+                        public static {{name(loading.Delegate, Shown)}} Attach => Shell.Private<{{name(shell.Delegate, Shown)}}>(nameof({{Entry}}.{{shell.Method.Name}}));
                     }
                     """
                 : $$"""
 
-                    public sealed class {{shell.Method.Name}} : {{name(shell.Method.Parameters[0].Type, Named)}} {
-                        private readonly {{name(shell.Method.ReturnType, Named)}} members;
+                    public sealed class {{shell.Method.Name}} : {{name(shell.Method.Parameters[0].Type, Shown)}} {
+                        private readonly {{name(shell.Method.ReturnType, Shown)}} members;
 
-                        public {{shell.Method.Name}}() => members = Shell.Private<{{name(shell.Delegate, Named)}}>(nameof({{Entry}}.{{shell.Method.Name}}))({{shell.Arguments}});
+                        public {{shell.Method.Name}}() => members = Shell.Private<{{name(shell.Delegate, Shown)}}>(nameof({{Entry}}.{{shell.Method.Name}}))({{shell.Arguments}});
                     {{string.Concat(shell.Overrides.Select(row => $"\n    {Override(row.Member, row.Path, row.Type, name)}\n"))}}}
                     """))}}
 
             file static class Shell {
-                private static readonly {{name(loading.Assembly, Named)}} Loaded = new Context(typeof(Shell).Assembly.Location).LoadFromAssemblyPath({{name(loading.Path, Named)}}.Join({{name(loading.Path, Named)}}.GetDirectoryName(typeof(Shell).Assembly.Location), {{SymbolDisplay.FormatLiteral(body, quote: true)}}));
+                private static readonly {{name(loading.Assembly, Shown)}} Loaded = new Context(typeof(Shell).Assembly.Location).LoadFromAssemblyPath({{name(loading.Path, Shown)}}.Join({{name(loading.Path, Shown)}}.GetDirectoryName(typeof(Shell).Assembly.Location), {{SymbolDisplay.FormatLiteral(body, quote: true)}}));
 
-                public static T Private<T>(string entry) where T : {{name(loading.Delegate, Named)}} => Loaded.GetType(nameof({{Entry}}))!.GetMethod(entry)!.CreateDelegate<T>();
+                public static T Private<T>(string entry) where T : {{name(loading.Delegate, Shown)}} => Loaded.GetType(nameof({{Entry}}))!.GetMethod(entry)!.CreateDelegate<T>();
             }
 
-            file sealed class Context(string path) : {{name(loading.Context, Named)}}({{name(loading.Path, Named)}}.GetFileNameWithoutExtension(path)) {
-                private readonly {{name(loading.Resolver, Named)}} resolver = new(path);
+            file sealed class Context(string path) : {{name(loading.Context, Shown)}}({{name(loading.Path, Shown)}}.GetFileNameWithoutExtension(path)) {
+                private readonly {{name(loading.Resolver, Shown)}} resolver = new(path);
 
-                protected override {{name(loading.Assembly, Named)}}? Load({{name(loading.AssemblyName, Named)}} assemblyName) =>
+                protected override {{name(loading.Assembly, Shown)}}? Load({{name(loading.AssemblyName, Shown)}} assemblyName) =>
                     resolver.ResolveAssemblyToPath(assemblyName) is { } file ? LoadFromAssemblyPath(file) : GetLoadContext(typeof(Context).Assembly)?.LoadFromAssemblyName(assemblyName);
 
                 protected override nint LoadUnmanagedDll(string unmanagedDllName) =>

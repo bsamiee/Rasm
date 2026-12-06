@@ -171,16 +171,6 @@ public sealed class PlatformMemberAnalyzer : DiagnosticAnalyzer {
         "`Path.GetInvalidFileNameChars` returns NUL and `/` alone and `GetInvalidPathChars` NUL alone on macOS and Linux, so names they pass fail on Windows.",
         Link());
 
-    private static readonly DiagnosticDescriptor Lanes = new(
-        "RASM3112",
-        "`Vector2` or `Vector3` lane comparison, compare through the lane masks",
-        "`{0}` compares undefined lanes past the vector's components, compare through `AllWhereAllBitsSet` or `AnyWhereAllBitsSet` over the lane comparison, or `==`",
-        Categories.CSharp,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "`Vector2` and `Vector3` `*All` and `*Any` comparisons run over the widened register and read lanes past the declared components, the lane-mask forms or `==` compare the components alone.",
-        Link());
-
     private static readonly DiagnosticDescriptor Defect = new(
         "RASM3113",
         "Package member with a known defect, call the working form",
@@ -201,7 +191,7 @@ public sealed class PlatformMemberAnalyzer : DiagnosticAnalyzer {
             "call `NSWorkspace.SharedWorkspace.NotificationCenter.AddObserver(NSWorkspace.DisplayOptionsDidChangeNotification, handler)`"),
     ];
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Names, Lanes, Defect];
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Names, Defect];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
@@ -209,19 +199,10 @@ public sealed class PlatformMemberAnalyzer : DiagnosticAnalyzer {
         context.RegisterCompilationStartAction(static start => {
             WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
             ImmutableArray<IMethodSymbol> names = Members(types.GetOrCreateTypeByMetadataName("System.IO.Path"), "GetInvalidFileNameChars", "GetInvalidPathChars");
-            ImmutableArray<IMethodSymbol> lanes = [
-                .. from vector in new[] { types.GetOrCreateTypeByMetadataName("System.Numerics.Vector2"), types.GetOrCreateTypeByMetadataName("System.Numerics.Vector3") }.OfType<INamedTypeSymbol>()
-                from method in vector.GetMembers().OfType<IMethodSymbol>()
-                where method is { IsStatic: true, Parameters.Length: 2 }
-                    && (method.Name.EndsWith("All", StringComparison.Ordinal) || method.Name.EndsWith("Any", StringComparison.Ordinal))
-                    && method.Parameters.All(parameter => Same(parameter.Type, vector))
-                select method,
-            ];
             ImmutableArray<(ISymbol Member, string Fact, string Remedy)> defects = [.. from row in Defects from member in Declared(start.Compilation, row.Id) select (member, row.Fact, row.Remedy)];
             Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference], (operation, _) =>
                 Target(operation) is not { } member ? []
                 : Among(member, names) ? [Diagnostic.Create(Names, operation.Syntax.GetLocation(), operation.Syntax)]
-                : Among(member, lanes) ? [Diagnostic.Create(Lanes, operation.Syntax.GetLocation(), operation.Syntax)]
                 : defects.FirstOrDefault(row => Same(row.Member, member)) is { Member: not null } row ? [Diagnostic.Create(Defect, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Remedy)]
                 : []);
         });

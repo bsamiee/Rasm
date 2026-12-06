@@ -128,11 +128,8 @@ internal static class Semantics {
         }) yield return held;
     }
 
-    internal static string Label(IMethodSymbol method) =>
-        method.MethodKind is MethodKind.Constructor ? $"new {method.ContainingType.Name}" : $"{method.ContainingType.Name}.{method.Name}";
-
-    internal static string Label(IInvocationOperation call) =>
-        call.TargetMethod.MethodKind is MethodKind.DelegateInvoke && call.Instance is { } handed ? handed.Syntax.ToString() : Label(call.TargetMethod);
+    internal static string Label(ISymbol member) =>
+        member is IMethodSymbol { MethodKind: MethodKind.Constructor } ? $"new {member.ContainingType.Name}" : $"{member.ContainingType.Name}.{member.Name}";
 
     private static ISymbol Declaration(ISymbol value) =>
         (value is IMethodSymbol method ? method.AssociatedExtensionImplementation ?? method.ReducedFrom ?? method : value).OriginalDefinition;
