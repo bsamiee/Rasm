@@ -264,7 +264,7 @@ const { createNodes } = infer(import.meta.url, '**/uv.lock', function* (locks, w
         const applicable = checks.filter(applies(belongs));
         const excludedArguments = excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(root, at)).replaceAll(' ', String.raw`\ `)}/`]);
         const excludedInputs = excluded.map((at) => `!${input(at, '**', '*')}`);
-        const folders = Array.cartesianWith(Array.take(applicable, 1), Array.fromNullishOr(environmentPath), (_, at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));
+        const removed = [...patterns, ...Array.cartesianWith(Array.take(applicable, 1), Array.fromNullishOr(environmentPath), (_, at) => Glob.escape(at.replaceAll('{projectName}', name)))];
         const commands = root === posix.dirname(shallowest) ? [['uv', 'cache', 'prune']] : [];
         return [
             lock,
@@ -287,10 +287,10 @@ const { createNodes } = infer(import.meta.url, '**/uv.lock', function* (locks, w
                                       }
                                     : row,
                             ]),
-                            ...(folders.length + commands.length + patterns.length > 0 && {
+                            ...(commands.length + removed.length > 0 && {
                                 'clean--uv': {
                                     options: { commands, cwd: root },
-                                    configurations: { cache: { folders, patterns } },
+                                    configurations: { cache: { patterns: removed } },
                                 },
                             }),
                         },

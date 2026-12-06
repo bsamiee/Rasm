@@ -73,5 +73,5 @@
     },
     "required": ["targets", "commands", "cwd", "folders"],
     "additionalProperties": true,
-    "description": "Runs clean commands up to the first failure, then removes outputs and glob matches but for tracked files, and empties folders, attempting every removal"
+    "description": "Runs clean commands up to the first failure, then removes outputs and glob matches but for tracked files, and empties folders, attempting every removal, or prints each step under dry run"
 }
