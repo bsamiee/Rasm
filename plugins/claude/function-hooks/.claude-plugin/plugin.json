@@ -1,6 +1,6 @@
 {
     "name": "function-hooks",
-    "version": "0.3.2",
+    "version": "0.1.0",
     "description": "Claude Code hooks that rewrite or refuse shell commands",
     "author": {
         "name": "Bardia Samiee"

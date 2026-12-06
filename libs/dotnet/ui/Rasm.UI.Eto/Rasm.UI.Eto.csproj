@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Version>0.1.0-alpha.0</Version>
+        <Version>0.1.0</Version>
         <Description>Eto host for Rasm.UI scenes: a drawable surface, native controls, popups, input, and host theme</Description>
     </PropertyGroup>
 

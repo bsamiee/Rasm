@@ -1,6 +1,6 @@
 {
     "name": "delegate",
-    "version": "0.2.0",
+    "version": "0.1.0",
     "description": "Claude Code background agents for outside agent commands, with skills for Antigravity and Codex runs, path audits, and scored reviews across models",
     "author": {
         "name": "Bardia Samiee"

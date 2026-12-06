@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Version>0.1.0-alpha.0</Version>
+        <Version>0.1.0</Version>
         <Description>Color-managed image processing in scene-linear light</Description>
         <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
     </PropertyGroup>

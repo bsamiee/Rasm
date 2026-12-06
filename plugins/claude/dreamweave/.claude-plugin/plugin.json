@@ -1,6 +1,6 @@
 {
     "name": "dreamweave",
-    "version": "0.2.0",
+    "version": "0.1.0",
     "description": "Claude Code auto-memory: a memory skill, a MEMORY.md index generated with git history, pointers and refusals on the calls each memory names, and whole skill text after compaction",
     "author": {
         "name": "Bardia Samiee"

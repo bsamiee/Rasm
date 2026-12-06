@@ -243,10 +243,11 @@ Products deliver through the same targets in every ecosystem, development builds
 - Mac apps whose Info.plist states `SUFeedURL` take a Sparkle feed of their `.dmg` from `nx-release-publish`, and other Mac apps release through `attach` alone
 - Commit scopes name one project as `nx show projects` prints it, or none, as `nx release` refuses a scope matching more than one `release` project
 - `nx release --skip-publish` versions each `release` project alone from commits since its `<project>@<version>` tag, tags it, and patches dependents
-- Unscoped breaking commits touching a file every project hashes (`nx.json`, `pnpm-lock.yaml`) bump every `release` project
+- Release projects stay below 1.0, where Nx turns a `feat` into a patch and `commit-msg` refuses breaking markers, so a release moves each project one patch
+- Unscoped `feat` and `fix` commits touching a file every project hashes (`nx.json`, `pnpm-lock.yaml`) bump every `release` project
 - Conventional commits since a project's last tag write its GitHub release notes without authors, and no changelog file exists
-- New `release` projects take an annotated `<project>@<version>` tag by hand at their manifest version, in place of `--first-release`
-- `nx release <version> --projects=<projects> --skip-publish` moves projects to an exact version alone, as a prerelease line takes its stable release
+- New `release` projects start at `0.1.0` and take an annotated `<project>@0.1.0` tag by hand, in place of `--first-release`
+- `nx release <version> --projects=<projects> --skip-publish` moves projects to an exact version alone, `1.0.0` included
 - `nx run-many -t attach -c release` uploads released files to each tag's GitHub release, and stores with no upload API take files by hand
 - `attach` creates a tag's GitHub release where none exists, as `nx release` makes none for hand-made tags or dependents outside `--projects`
 - `nx run-many -t nx-release-publish -c release` sends the same files to each registry or store its ecosystem's publish setting allows, skipping until a credential is set
