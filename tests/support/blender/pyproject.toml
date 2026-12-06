@@ -1,0 +1,13 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name            = "rasm-blender-test-support"
+version         = "0.1.0"
+requires-python = "==3.13.*"
+
+dependencies = ["msgspec", "psutil", "pytest"]
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../pyproject.toml"
