@@ -3,6 +3,7 @@
 @README.md
 
 - Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run, etc)
+- Sessions run `nx affected -t check` once before their last commit and fix every finding, as CI skips `host:` projects no runner serves
 - Every language uses functional programming: domain logic stays pure and expression-oriented, imperative code stays at system boundaries
 - Refactoring and removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
 - Defects and findings are fixed at their cause, never suppressed, lowered, or guarded
