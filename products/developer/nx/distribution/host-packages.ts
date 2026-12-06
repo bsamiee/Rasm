@@ -90,6 +90,7 @@ interface Control {
 
 const PYTHON = ['run', '--no-project', 'python', '-c'] as const;
 const BLENDER_EXT_PATH = "shutil.which('blender_ext.py', os.F_OK)";
+const BLENDER_TEST_SUPPORT = 'tests/support/blender';
 const BUILDER = [...PYTHON, `import os, runpy, shutil, sys; sys.argv[0] = ${BLENDER_EXT_PATH}; runpy.run_path(sys.argv[0], run_name='__main__')`] as const;
 const BLENDER: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macos', linux: 'linux', win32: 'windows' };
 const YAK: Readonly<Record<string, string>> = { darwin: 'mac', win32: 'win' };
@@ -107,6 +108,7 @@ const IMAGES = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const BlenderMode = Schema.Literals(['case', 'ui', 'bench']);
 const Platforms = Schema.String.pipe(Schema.Array, Schema.optionalKey);
 const Extension = Schema.Struct({ id: Schema.String, version: Schema.String, platforms: Platforms, build: Schema.optionalKey(Schema.Struct({ generated: Schema.optionalKey(Schema.Struct({ platforms: Platforms })) })) });
 const Extensions = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, platforms: Platforms })) });
@@ -206,7 +208,7 @@ const find = Effect.fnUntraced(function* <A>({ files, project, projectGraph, roo
     const host = yield* Effect.fromNullishOr(HOSTS.find((row): row is Package['host'] => row.archive !== undefined && technologies.includes(row.technology)));
     const sources = written.length > 0 ? written : ((yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? []).map(({ file }) => file);
     const found = yield* Effect.forEach(
-        [...written.filter((file) => file.endsWith(host.archive)).map((file) => posix.join(file, host.manifest)), ...sources.filter((file) => matches(host, file))],
+        [...written.filter((file) => file.endsWith(host.archive) && !posix.basename(file).startsWith('.')).map((file) => posix.join(file, host.manifest)), ...sources.filter((file) => matches(host, file))],
         Effect.fnUntraced(function* (file) {
             const folder = posix.join(file, posix.relative(host.manifest, '.'));
             const [at, packed] = [join(root, folder), folder.endsWith(host.archive)];
@@ -666,4 +668,4 @@ const HOSTS: readonly Host[] = [
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { find, HOSTS, route, zip };
+export { BlenderMode, BLENDER_TEST_SUPPORT, find, HOSTS, route, zip };

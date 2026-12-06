@@ -1,8 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import { globSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import { createNodes } from '@rasm/nx-distribution';
 import { execute as extension } from '@rasm/nx-distribution/executors/extension-build';
+import { execute as testExtension } from '@rasm/nx-distribution/executors/extension-test';
 import { execute } from '@rasm/nx-distribution/executors/package';
 import { it, prependPath, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
@@ -51,6 +53,26 @@ describe('build--blender', () => {
         await workspace.execute(extension, graph, 'marker_tools', 'build--blender');
 
         expect(readFileSync(join(workspace.root, '.artifacts/distribution/marker_tools/marker_tools-1.2.3.zip'), 'utf-8')).toBe('./blender_manifest.toml\n./panels/mark.py\n./pyproject.toml\n');
+    });
+});
+
+describe('test--blender', () => {
+    it('refuses a build output with the expected extension ID and an older version', async ({ workspace }) => {
+        const id = 'marker_tools';
+        const manifest = (version: string) => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\n`;
+        const output = `.artifacts/distribution/${id}`;
+        workspace.write({
+            'tools/blender_manifest.toml': manifest('1.2.3'),
+            'tests/tools/pyproject.toml': '[project]\nname = "marker-tests"\n[tool.rasm.blender]\nmanifest = "../../tools/blender_manifest.toml"\nworkspace = "../.."\nmodes = ["case"]\n',
+            [`${output}/blender_manifest.toml`]: manifest('1.2.2'),
+            [`${output}/.marker_tools-1.2.3.zip`]: 'unfinished temporary archive',
+        });
+        execFileSync(...workspace.spawned('zip', ['--quiet', 'marker_tools-1.2.2.zip', 'blender_manifest.toml'], { cwd: join(workspace.root, output) }));
+        workspace.remove(`${output}/blender_manifest.toml`);
+        const graph = await workspace.graph({ createNodes }, settings);
+        prependPath(join(workspace.root, '.bin'), { uv: 'exit 0' });
+
+        await expect(workspace.execute(testExtension, graph, 'marker-tests', 'test--blender')).rejects.toThrow('finds no blender_manifest.toml it takes in what its builds wrote');
     });
 });
 

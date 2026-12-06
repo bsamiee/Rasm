@@ -18,6 +18,10 @@
                 "type": "string"
             }
         },
+        "workspace": {
+            "type": "string",
+            "description": "Workspace-relative path to the uv root when the extension is an external member"
+        },
         "__unparsed__": {
             "type": "array",
             "$default": {

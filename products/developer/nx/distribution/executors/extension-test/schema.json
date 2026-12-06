@@ -1,0 +1,30 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "manifest": {
+            "type": "string",
+            "description": "Workspace-relative path to the manifest of the extension under test"
+        },
+        "workspace": {
+            "type": "string",
+            "description": "Workspace-relative path to the uv root of the pytest project"
+        },
+        "mode": {
+            "type": "string",
+            "enum": ["case", "ui", "bench"],
+            "description": "Runs background cases, visible UI cases, or background benchmarks"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": { "$source": "unparsed" },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": { "type": "string" }
+        }
+    },
+    "required": ["manifest", "workspace", "mode"],
+    "additionalProperties": true,
+    "description": "Runs pytest outside Blender against the enabled extension archive in isolated Blender processes"
+}

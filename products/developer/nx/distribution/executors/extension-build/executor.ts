@@ -37,15 +37,16 @@ const execute = executor(
         outputPath: Schema.String.annotate({ description: 'Workspace-relative folder the archives are written to, each earlier archive of the extension in it removed first' }),
         manifest: Schema.String.annotate({ description: 'blender_manifest.toml of the extension, relative to the workspace root' }),
         builder: Schema.Array(Schema.String).annotate({ description: 'uv arguments that run blender_ext.py' }),
+        workspace: Schema.optionalKey(Schema.String.annotate({ description: 'Workspace-relative path to the uv root when the extension is an external member' })),
     }).annotate({
         description:
             "Builds the Blender extension archives its blender_manifest.toml declares through Blender's blender_ext.py, with no Blender installed, one archive per platform the manifest lists and one for every platform where it lists none; a project holding pyproject.toml builds one staged copy per platform the manifest lists, or one for every platform where it lists none, that bundles its local dependencies as subpackages and as wheels the registry dependencies uv installs from the exported lock for its platforms at the one Python minor its requires-python pins as ==<major>.<minor>.*, leaving out each package its blender dependency group pins as one Blender bundles",
     }),
-    function* ({ outputPath, manifest, builder, __unparsed__: words }, { project, projectGraph, root }) {
+    function* ({ outputPath, manifest, builder, workspace, __unparsed__: words }, { project, projectGraph, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const [member, name, output] = [path.join(root, path.dirname(manifest)), path.basename(manifest), path.join(root, outputPath)];
-        const uv = (args: readonly string[], cwd = member) => spawn(['uv', '--color', 'never', ...args], { cwd });
-        const pylock = ['export', '--locked', '--format', 'pylock.toml'];
+        const uv = (args: readonly string[], cwd = workspace === undefined ? member : path.join(root, workspace)) => spawn(['uv', '--color', 'never', ...args], { cwd });
+        const pylock = ['export', '--locked', '--format', 'pylock.toml', ...(workspace === undefined ? [] : ['--package', project.name])];
         const lock = (args: readonly string[]) => uv([...pylock, ...args]).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(Schema.decodeUnknownEffect(Locked)));
         const text = yield* fs.readFileString(path.join(root, manifest));
         const document = yield* Effect.fromResult(Toml.parse(text));

@@ -33,6 +33,13 @@ describe('task hashes', () => {
         { project: 'com.example.panel', target: 'build--uxp', edited: { 'panel/main.spec.js': 'main();\n' }, changes: false },
         { project: 'com.example.panel', target: 'build--uxp', base: { 'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }' }, edited: { 'panel/main.spec.js': 'main();\n' }, changes: true },
         { project: 'marker_tools', target: 'build--blender', edited: { 'uv.lock': 'version = 2\n' }, changes: true },
+        {
+            project: 'marker-tests',
+            target: 'build--blender',
+            base: { 'tests/tools/blender_manifest.toml': files['tools/blender_manifest.toml'], 'tests/tools/pyproject.toml': '[project]\nname = "marker-tests"\n[tool.rasm.blender]\nmanifest = "blender_manifest.toml"\nworkspace = "../../lib"\nmodes = ["case"]\n', 'lib/uv.lock': 'version = 1\n' },
+            edited: { 'lib/uv.lock': 'version = 2\n' },
+            changes: true,
+        },
         { project: 'Game', target: 'build--unreal', edited: { 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 1 }\n' }, changes: true },
         { project: 'Marker', target: 'build--unreal', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine2", "Description": "Game", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: true },
         { project: 'Marker', target: 'build--unreal', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Description": "Shooter", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: false },
