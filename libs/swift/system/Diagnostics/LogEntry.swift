@@ -175,32 +175,28 @@ extension LogEntry {
             let current: ProcessInstance
             do throws(ProcessFailure) { current = try ProcessInstance.current() } catch { throw DiagnosticFailure(subject: source.subject, reason: .process(error)) }
             do {
-                let store: OSLogStore =
+                let (store, floor): (OSLogStore, Date) =
                     switch source {
-                        case .process(let instance) where instance == current: try OSLogStore(scope: .currentProcessIdentifier)
-                        case .process, .executable: try OSLogStore.local()
+                        case .process(let instance) where instance == current: (try OSLogStore(scope: .currentProcessIdentifier), since)
+                        case .process(let instance): (try OSLogStore.local(), max(since, Date(timeIntervalSince1970: TimeInterval(instance.started) / TimeInterval(USEC_PER_SEC))))
+                        case .executable: (try OSLogStore.local(), since)
                     }
-                let floor: Date =
-                    switch source {
-                        case .process(let instance): max(since, Date(timeIntervalSince1970: TimeInterval(instance.started) / TimeInterval(USEC_PER_SEC)))
-                        case .executable: since
-                    }
-                let earliest: Date = try max(floor, store.getEntries(at: store.position(date: floor)).first { _ in true }?.date ?? .now)
+                guard let first: Date = try store.getEntries(at: store.position(date: floor)).first(where: { _ in true })?.date else { return [] }
+                let earliest: Date = max(floor, first)
                 var found: [Self] = []
-                var end: Date = .now
-                while found.count < limit, end > earliest {
+                var end: Date?
+                while found.count < limit {
                     try Task.checkCancellation()
-                    let start: Date = max(earliest, end.addingTimeInterval(-Self.span))
+                    let start: Date = max(earliest, (end ?? .now).addingTimeInterval(-Self.span))
                     let inside = NSCompoundPredicate(andPredicateWithSubpredicates: [matching, NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), start])])
-                    let entries = try store.getEntries(
-                        at: store.position(date: start),
-                        matching: NSCompoundPredicate(orPredicateWithSubpredicates: [inside, NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), end])]),
-                    )
+                    let later: [NSPredicate] = end.map { end in [NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), end])] } ?? []
+                    let entries = try store.getEntries(at: store.position(date: start), matching: NSCompoundPredicate(orPredicateWithSubpredicates: [inside] + later))
                     found += entries.lazy
-                        .prefix { entry in entry.date < end }
+                        .prefix { entry in end.map { end in entry.date < end } ?? true }
                         .compactMap { entry in (entry as? OSLogEntryLog).map(Self.init(_:)) }
                         .suffix(limit - found.count)
                         .reversed()
+                    guard start > earliest else { break }
                     end = start
                 }
                 return found
