@@ -58,6 +58,25 @@ const workspaced = (dev: readonly string[], sourced: readonly string[] = [], tes
 
 const locked = (workspace: Workspace, files: Readonly<Record<string, string>>, folder = '.') => execFileSync(...workspace.write(files).spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) }));
 
+const benchmarked = (workspace: Workspace, folder: string) => {
+    const files = workspaced([], [], ['pytest>=9']);
+    locked(
+        workspace,
+        {
+            ...LIBRARY,
+            ...TESTED,
+            [posix.join(folder, 'pyproject.toml')]: files['pyproject.toml'].replace('\n[tool.uv.workspace]', '\nbench = [{ include-group = "test" }, "pytest-benchmark==5.3.1"]\n\n[tool.uv.workspace]').replace('proj/*', posix.join(posix.relative(folder, '.'), 'proj/*')),
+            'pytest.toml': '[pytest]\npython_files = ["*.py"]\n',
+            'proj/library/tests/bench_library.py': 'from library import one\n\n\ndef test_bench(benchmark) -> None:\n    assert benchmark(one) == 1\n',
+            'proj/hosted/pyproject.toml': '[project]\nname = "hosted"\nversion = "0.1.0"\n\n[tool.rasm.blender]\nmodes = ["case", "bench"]\n',
+            'proj/hosted/case_blender.py': 'def test_blender():\n    assert False\n',
+            'proj/hosted/bench_blender.py': 'def test_blender(benchmark):\n    assert False\n',
+        },
+        folder,
+    );
+    return workspace.graph(uv, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' });
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('checker targets', () => {
@@ -138,40 +157,30 @@ describe('checker targets', () => {
         const result = await workspace.run(edited, 'library', 'test--pytest');
 
         expect(after).not.toBe(before);
-        expect(result).toMatchObject({ success: false, terminalOutput: expect.stringContaining('lockfile') });
+        expect(result.terminalOutput).toContain('lockfile');
+        expect(result.success).toBe(false);
     });
 
-    it.for(['.', 'nested'])('collects benchmarks separately from tests and runs them without caching results with a uv root at %s', async (folder, { workspace }) => {
-        const files = workspaced([], [], ['pytest>=9']);
-        locked(
-            workspace,
-            {
-                ...LIBRARY,
-                ...TESTED,
-                [posix.join(folder, 'pyproject.toml')]: files['pyproject.toml'].replace('\n[tool.uv.workspace]', '\nbench = [{ include-group = "test" }, "pytest-benchmark==5.3.1"]\n\n[tool.uv.workspace]').replace('proj/*', posix.join(posix.relative(folder, '.'), 'proj/*')),
-                'pytest.toml': '[pytest]\npython_files = ["*.py"]\n',
-                'proj/library/tests/bench_library.py': 'from library import one\n\n\ndef test_bench(benchmark) -> None:\n    assert benchmark(one) == 1\n',
-                'proj/hosted/pyproject.toml': '[project]\nname = "hosted"\nversion = "0.1.0"\n\n[tool.rasm.blender]\nmodes = ["case", "bench"]\n',
-                'proj/hosted/case_blender.py': 'def test_blender():\n    assert False\n',
-                'proj/hosted/bench_blender.py': 'def test_blender(benchmark):\n    assert False\n',
-            },
-            folder,
-        );
-        const graph = await workspace.graph(uv, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' });
-        const target = graph.nodes['library']?.data.targets?.['bench--pytest'];
+    it.for(['.', 'nested'])('infers an uncached bench--pytest target storing under benchmarkPath, and no pytest target of a Blender-hosted member, with a uv root at %s', async (folder, { workspace }) => {
+        const graph = await benchmarked(workspace, folder);
 
-        expect(target).toMatchObject({ cache: false, options: { command: expect.stringContaining('--benchmark-autosave --benchmark-storage') } });
-        expect(graph.nodes['hosted']?.data.root).toBe('proj/hosted');
-        expect(Object.keys(graph.nodes['hosted']?.data.targets ?? {}).filter((target) => target.endsWith('--pytest'))).toStrictEqual([]);
+        const { command } = await targetOptions(Commanded, graph, 'library', 'bench--pytest');
+
+        expect(command).toContain('--benchmark-autosave --benchmark-storage');
+        expect([graph.nodes['library']?.data.targets?.['bench--pytest']?.cache, graph.nodes['hosted']?.data.root, Record.keys(graph.nodes['hosted']?.data.targets ?? {}).filter((name) => name.endsWith('--pytest'))]).toStrictEqual([false, 'proj/hosted', []]);
+    });
+
+    it.for(['.', 'nested'])('collects benchmarks separately from tests and stores their runs under benchmarkPath with a uv root at %s', async (folder, { workspace }) => {
+        const graph = await benchmarked(workspace, folder);
+
         const test = await workspace.run(graph, 'library', 'test--pytest');
         vi.stubEnv('PYTEST_ADDOPTS', '--benchmark-disable');
         const bench = await workspace.run(graph, 'library', 'bench--pytest');
 
-        expect(test).toMatchObject({ success: true, terminalOutput: expect.stringContaining('1 passed') });
-        expect(bench).toMatchObject({ success: true, terminalOutput: expect.stringContaining('1 passed') });
+        expect(test.terminalOutput).toContain('1 passed');
+        expect(bench.terminalOutput).toContain('1 passed');
         expect(bench.terminalOutput).not.toContain('Saved benchmark data');
-        expect(existsSync(join(workspace.root, '.artifacts/pytest-benchmark/library'))).toBe(true);
-        expect(existsSync(join(workspace.root, folder, '.benchmarks'))).toBe(false);
+        expect([test.success, bench.success, existsSync(join(workspace.root, '.artifacts/pytest-benchmark/library')), existsSync(join(workspace.root, folder, '.benchmarks'))]).toStrictEqual([true, true, true, false]);
     });
 
     it('fails when a discovered test file collects zero cases', async ({ workspace }) => {
@@ -180,7 +189,8 @@ describe('checker targets', () => {
 
         const result = await workspace.run(graph, 'library', 'test--pytest');
 
-        expect(result).toMatchObject({ success: false, terminalOutput: expect.stringContaining('collected 0 items') });
+        expect(result.terminalOutput).toContain('collected 0 items');
+        expect(result.success).toBe(false);
     });
 
     it.for([
