@@ -1,0 +1,26 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name            = "rasm-darkroom-tests"
+version         = "0.1.0"
+requires-python = "==3.13.*"
+
+dependencies = ["anyio", "expression", "msgspec", "numpy", "openimageio", "rasm-extension", "rasm-rendering"]
+
+# --- [UV] -------------------------------------------------------------------------------
+
+[tool.uv.sources]
+rasm-extension = { workspace = "../../../../../libs/python/blender" }
+rasm-rendering = { workspace = "../../../../../libs/python/blender" }
+
+# --- [BLENDER] --------------------------------------------------------------------------
+
+[tool.rasm.blender]
+manifest  = "../../../../../products/apps/blender/darkroom/blender_manifest.toml"
+workspace = "../../../../../libs/python/blender"
+modes     = ["case", "bench"]
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../../pyproject.toml"
