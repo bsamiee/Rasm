@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { createNodes } from '@rasm/nx-uv';
 import { targetOptions, type Workspace } from '@rasm/testing/nx';
@@ -55,7 +56,7 @@ const workspaced = (dev: readonly string[], sourced: readonly string[] = [], tes
     ...LIBRARY,
 });
 
-const locked = (workspace: Workspace, files: Readonly<Record<string, string>>) => execFileSync(...workspace.write(files).spawned('uv', ['lock', '--quiet']));
+const locked = (workspace: Workspace, files: Readonly<Record<string, string>>, folder = '.') => execFileSync(...workspace.write(files).spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -124,6 +125,62 @@ describe('checker targets', () => {
         const result = await workspace.run(graph, 'library', 'test--pytest');
 
         expect(result.success).toBe(true);
+    });
+
+    it('rejects a stale workspace lock before executing tests', async ({ workspace }) => {
+        const files = workspaced([], [], ['pytest>=8']);
+        locked(workspace, { ...files, ...APPLICATION, ...TESTED });
+        const graph = await workspace.graph(uv);
+        const before = await workspace.hashed(graph, 'library', 'test--pytest');
+
+        const edited = await workspace.write({ 'proj/application/pyproject.toml': APPLICATION['proj/application/pyproject.toml'].replace('["library"]', '["library", "packaging"]') }).graph(uv);
+        const after = await workspace.hashed(edited, 'library', 'test--pytest');
+        const result = await workspace.run(edited, 'library', 'test--pytest');
+
+        expect(after).not.toBe(before);
+        expect(result).toMatchObject({ success: false, terminalOutput: expect.stringContaining('lockfile') });
+    });
+
+    it.for(['.', 'nested'])('collects benchmarks separately from tests and runs them without caching results with a uv root at %s', async (folder, { workspace }) => {
+        const files = workspaced([], [], ['pytest>=9']);
+        locked(
+            workspace,
+            {
+                ...LIBRARY,
+                ...TESTED,
+                [posix.join(folder, 'pyproject.toml')]: files['pyproject.toml'].replace('\n[tool.uv.workspace]', '\nbench = [{ include-group = "test" }, "pytest-benchmark==5.3.1"]\n\n[tool.uv.workspace]').replace('proj/*', posix.join(posix.relative(folder, '.'), 'proj/*')),
+                'pytest.toml': '[pytest]\npython_files = ["*.py"]\n',
+                'proj/library/tests/bench_library.py': 'from library import one\n\n\ndef test_bench(benchmark) -> None:\n    assert benchmark(one) == 1\n',
+                'proj/hosted/pyproject.toml': '[project]\nname = "hosted"\nversion = "0.1.0"\n\n[tool.rasm.blender]\nmodes = ["case", "bench"]\n',
+                'proj/hosted/case_blender.py': 'def test_blender():\n    assert False\n',
+                'proj/hosted/bench_blender.py': 'def test_blender(benchmark):\n    assert False\n',
+            },
+            folder,
+        );
+        const graph = await workspace.graph(uv, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' });
+        const target = graph.nodes['library']?.data.targets?.['bench--pytest'];
+
+        expect(target).toMatchObject({ cache: false, options: { command: expect.stringContaining('--benchmark-autosave --benchmark-storage') } });
+        expect(graph.nodes['hosted']?.data.root).toBe('proj/hosted');
+        expect(Object.keys(graph.nodes['hosted']?.data.targets ?? {}).filter((target) => target.endsWith('--pytest'))).toStrictEqual([]);
+        const test = await workspace.run(graph, 'library', 'test--pytest');
+        vi.stubEnv('PYTEST_ADDOPTS', '--benchmark-disable');
+        const bench = await workspace.run(graph, 'library', 'bench--pytest');
+
+        expect(test).toMatchObject({ success: true, terminalOutput: expect.stringContaining('1 passed') });
+        expect(bench).toMatchObject({ success: true, terminalOutput: expect.stringContaining('1 passed') });
+        expect(bench.terminalOutput).not.toContain('Saved benchmark data');
+        expect(existsSync(join(workspace.root, '.artifacts/pytest-benchmark/library'))).toBe(true);
+        expect(existsSync(join(workspace.root, folder, '.benchmarks'))).toBe(false);
+    });
+
+    it('fails when a discovered test file collects zero cases', async ({ workspace }) => {
+        locked(workspace, { ...workspaced([], [], ['pytest>=8']), 'proj/library/tests/test_library.py': 'from library import one\n' });
+        const graph = await workspace.graph(uv);
+
+        const result = await workspace.run(graph, 'library', 'test--pytest');
+
+        expect(result).toMatchObject({ success: false, terminalOutput: expect.stringContaining('collected 0 items') });
     });
 
     it.for([

@@ -1,4 +1,4 @@
-import { posix } from 'node:path';
+import { matchesGlob, posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
@@ -13,15 +13,34 @@ import { MANIFEST, PYTEST, readWorkspace } from '#/workspace';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Workspace = Effect.Success<ReturnType<typeof readWorkspace>>;
+type Checker = {
+    readonly target: string;
+    readonly command: Array.NonEmptyReadonlyArray<string>;
+    readonly cwd?: string;
+    readonly paths?: readonly string[];
+    readonly list?: (paths: readonly string[]) => readonly string[];
+    readonly matches?: readonly string[];
+    readonly ignore?: string;
+    readonly sources?: readonly string[];
+    readonly configs?: readonly string[];
+    readonly variables?: readonly string[];
+    readonly environment?: Readonly<Record<string, string>>;
+    readonly resolves?: boolean;
+    readonly locked?: boolean;
+    readonly scoped?: boolean;
+    readonly resolve?: () => ReturnType<Workspace['projects'][number]['environment']>;
+    readonly cacheable?: boolean;
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
 const PYTHON = ['*.py', '*.pyi'];
+const BENCHMARKS = 'bench_*.py';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({ environmentPath: Schema.optionalKey(Schema.String) });
+const Options = Schema.Struct({ environmentPath: Schema.optionalKey(Schema.String), benchmarkPath: Schema.optionalKey(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,7 +55,7 @@ const outermostRoots = (roots: readonly string[]) => {
     return [...distinct].filter((at) => ancestorDirectories(at).every((ancestor) => ancestor === at || !distinct.has(ancestor)));
 };
 
-const inferTargets = (workspace: Workspace, member: Workspace['projects'][number], outputPath: string | undefined, environmentPath: string | undefined) => {
+const inferTargets = (workspace: Workspace, member: Workspace['projects'][number], outputPath: string | undefined, { environmentPath, benchmarkPath }: typeof Options.Type) => {
     const { name, root, base, owner, packaged, distribution, project: { scripts = {}, classifiers = [], dynamic = [], 'requires-python': range = '' } = {} } = member;
     const version = { runtime: 'uv self version --short' };
     const folder = outputPath ?? posix.join(workspace.root, 'dist');
@@ -51,7 +70,16 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
     const cache = (tool: string) => UndefinedOr.map(environmentPath, (at) => posix.relative(base, posix.join(at, `.${tool}_cache`)));
     const configuration = (tool: string) => UndefinedOr.map(member.configuration(tool), (file) => posix.relative(base, file));
     const leaves = workspace.leaves.filter((leaf) => leaf === root);
-    const checkers = [
+    const pytest = {
+        cwd: workspace.root,
+        paths: member.blender ? [] : leaves,
+        list: (paths: readonly string[]) => [...paths, ...(environmentPath === undefined ? [] : ['-o', `cache_dir=${posix.join('$NX_WORKSPACE_ROOT', environmentPath, '.pytest_cache')}`])],
+        sources: ['*'],
+        configs: [...Record.keys(PYTEST), 'conftest.py'],
+        variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'],
+        locked: true,
+    };
+    const checkers: readonly Checker[] = [
         {
             target: 'check--ty',
             command: Array.make('ty', 'check', '--error-on-warning', '--exclude-scripts'),
@@ -60,6 +88,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
             configs: ['ty.toml', MANIFEST],
             sources: [...PYTHON, MANIFEST, '.ignore', '.gitignore'],
             variables: ['TY_UV', 'TY_CONFIG_FILE'],
+            environment: { UV_LOCKED: 'true' },
             locked: true,
             scoped: true,
         },
@@ -83,39 +112,71 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
             resolves: false,
         },
         {
+            ...pytest,
             target: 'test--pytest',
             command: Array.make('pytest'),
-            cwd: workspace.root,
-            list: (paths: readonly string[]) => [...paths, ...(environmentPath === undefined ? [] : ['-o', `cache_dir=${posix.join('$NX_WORKSPACE_ROOT', environmentPath, '.pytest_cache')}`])],
+            list: (paths: readonly string[]) => [
+                ...pytest.list(paths),
+                ...paths.flatMap((at) => {
+                    const directory = at.replace(/[[?*]/gu, '[$&]');
+                    return [`--ignore-glob=${posix.join(directory, BENCHMARKS)}`, `--ignore-glob=${posix.join(directory, '*', BENCHMARKS)}`];
+                }),
+            ],
             matches: member.tests,
-            sources: ['*'],
-            configs: [...Record.keys(PYTEST), 'conftest.py'],
-            variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'],
+            ignore: BENCHMARKS,
+            resolve: () => Result.orElse(member.environment('pytest', 'test'), () => member.environment('pytest')),
+        },
+        {
+            ...pytest,
+            target: 'bench--pytest',
+            command: Array.make('pytest', '-p', 'benchmark', '-o', `python_files=${BENCHMARKS}`, ...(benchmarkPath === undefined ? [] : ['--benchmark-autosave', '--benchmark-storage', posix.relative(workspace.root, benchmarkPath)])),
+            matches: [BENCHMARKS],
+            resolve: () => member.environment('pytest-benchmark', 'bench'),
+            cacheable: false,
         },
     ];
-    const checks = Array.filterMap(checkers, ({ target, command, cwd = base, paths = leaves, list = identity<readonly string[]>, matches = PYTHON, sources = matches, configs = ['mypy.ini', '.mypy.ini', MANIFEST, 'setup.cfg'], variables = ['MYPYPATH'], resolves = true, locked = false, scoped = false }) =>
-        Result.map(paths.length > 0 ? member.environment(Array.headNonEmpty(command)) : Result.failVoid, ({ group, selection, projects }) => {
-            const environment = UndefinedOr.map(environmentPath, (at) => posix.join(at, group ?? '.venv'));
-            const outside = contains(workspace.root, cwd) ? [] : ['--project', posix.relative(cwd, workspace.root)];
-            const run = ['uv', 'run', ...(locked ? [] : ['--frozen']), '--no-active', environment === undefined ? '--isolated' : '--exact', ...outside, ...selection, '--all-extras', '--no-default-groups', ...option('--group', group)];
-            const env = { ...(locked && { UV_LOCKED: 'true' }), ...(environment !== undefined && { UV_PROJECT_ENVIRONMENT: posix.relative(workspace.root, environment) }) };
-            const row = {
-                executor: 'nx:run-commands',
-                cache: true,
-                options: { command: [...run, ...command, ...list(paths.map((at) => posix.relative(cwd, at) || '.'))], cwd, ...((locked || environment !== undefined) && { env }) },
-                inputs: [
-                    ...Array.cartesianWith(paths, sources, (at, glob) => input(at, '**', glob)),
-                    ...exclusions,
-                    ...Array.cartesianWith(Array.dedupe([cwd, ...paths].flatMap((at) => ancestorDirectories(posix.join(at, '*')))), configs, (at, file) => input(at, file)),
-                    ...variables.map((variable) => ({ env: variable })),
-                    { runtime: `uv --color never python find --show-version --directory ${quoteShellArg(workspace.root)}` },
-                    ...resolution,
-                    ...(resolves ? ['platform', '^default', { input: 'default', projects }, { input: 'default', projects, dependencies: true }] : []),
-                ],
-                metadata: { help: { command: `uv run ${command.join(' ')} --help`, example: {} } },
-            } satisfies TargetConfiguration;
-            return { target, row, scoped, patterns: Array.cartesianWith(paths, matches, (at, file) => posix.join(escapeGlob(at), '**', file)) };
-        }),
+    const checks = Array.filterMap(
+        checkers,
+        ({
+            target,
+            command,
+            cwd = base,
+            paths = leaves,
+            list = identity<readonly string[]>,
+            matches = PYTHON,
+            ignore,
+            sources = matches,
+            configs = ['mypy.ini', '.mypy.ini', MANIFEST, 'setup.cfg'],
+            variables = ['MYPYPATH'],
+            environment: extraEnv = {},
+            resolves = true,
+            locked = false,
+            scoped = false,
+            resolve = () => member.environment(Array.headNonEmpty(command)),
+            cacheable = true,
+        }) =>
+            Result.map(paths.length > 0 ? resolve() : Result.failVoid, ({ group, selection, projects }) => {
+                const environment = UndefinedOr.map(environmentPath, (at) => posix.join(at, group ?? '.venv'));
+                const outside = contains(workspace.root, cwd) ? [] : ['--project', posix.relative(cwd, workspace.root)];
+                const run = ['uv', 'run', locked ? '--locked' : '--frozen', '--no-active', environment === undefined ? '--isolated' : '--exact', ...outside, ...selection, '--all-extras', '--no-default-groups', ...option('--group', group)];
+                const env = { ...extraEnv, ...(environment !== undefined && { UV_PROJECT_ENVIRONMENT: posix.relative(workspace.root, environment) }) };
+                const row = {
+                    executor: 'nx:run-commands',
+                    cache: cacheable,
+                    options: { command: [...run, ...command, ...list(paths.map((at) => posix.relative(cwd, at) || '.'))], cwd, ...(Object.keys(env).length > 0 && { env }) },
+                    inputs: [
+                        ...Array.cartesianWith(paths, sources, (at, glob) => input(at, '**', glob)),
+                        ...exclusions,
+                        ...Array.cartesianWith(Array.dedupe([cwd, ...paths].flatMap((at) => ancestorDirectories(posix.join(at, '*')))), configs, (at, file) => input(at, file)),
+                        ...variables.map((variable) => ({ env: variable })),
+                        { runtime: `uv --color never python find --show-version --directory ${quoteShellArg(workspace.root)}` },
+                        ...(locked ? locking : resolution),
+                        ...(resolves ? ['platform', '^default', { input: 'default', projects }, { input: 'default', projects, dependencies: true }] : []),
+                    ],
+                    metadata: { help: { command: `uv run ${command.join(' ')} --help`, example: {} } },
+                } satisfies TargetConfiguration;
+                return { target, row, scoped, ignore, patterns: Array.cartesianWith(paths, matches, (at, file) => posix.join(escapeGlob(at), '**', file)) };
+            }),
     );
     const targets: Record<string, TargetConfiguration> = {
         ...(owner && {
@@ -175,13 +236,14 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
 
 const { createNodes } = infer(import.meta.url, '**/uv.lock', function* (locks, workspace) {
     const { workspaceRoot, options } = workspace;
-    const { environmentPath } = yield* Schema.decodeUnknownEffect(Options)(options);
+    const directories = yield* Schema.decodeUnknownEffect(Options)(options);
+    const { environmentPath } = directories;
     const installed = Array.fromNullishOr(yield* Effect.promise(() => which('uv', { nothrow: true })));
     const read = (lock: string) =>
         Effect.map(readWorkspace(workspaceRoot, lock), (uv) => ({
             ...Struct.pick(uv, ['sources', 'warnings']),
             installed,
-            members: uv.projects.map((member) => ({ lock, ...Struct.pick(member, ['name', 'root', 'dependencies']), ...inferTargets(uv, member, options.outputPath, environmentPath) })),
+            members: uv.projects.map((member) => ({ lock, ...Struct.pick(member, ['name', 'root', 'dependencies']), ...inferTargets(uv, member, options.outputPath, directories) })),
         }));
     const workspaces = yield* workspace.forEach(locks, (lock) => workspace.memoize(lock, read(lock), () => Effect.succeed(installed)));
     const members = workspaces.flatMap(([, uv]) => uv.members);
@@ -190,14 +252,12 @@ const { createNodes } = infer(import.meta.url, '**/uv.lock', function* (locks, w
     const globs = Array.dedupe(members.flatMap(({ checks }) => checks.flatMap(Struct.get('patterns'))));
     const files = yield* Effect.promise(() => multiGlobWithWorkspaceContext(workspaceRoot, globs));
     const matched = new Map(globs.map((glob, index) => [glob, files[index] ?? []] as const));
-    const populated = (glob: string) => Array.isReadonlyArrayNonEmpty(matched.get(glob) ?? []);
     const [shallowest = ''] = Array.sortWith(locks, (lock) => ancestorDirectories(lock).length, Order.Number);
     return members.map(({ lock, name, root, dependencies, checks, patterns, targets }) => {
         const foreign = members.filter((member) => member.lock !== lock).map(Struct.get('root'));
         const excluded = outermostRoots([...foreign, ...generated].filter((at) => at !== root && contains(root, at)));
         const belongs = (file: string) => excluded.every((at) => !contains(at, file));
-        const covered = (glob: string) => matched.get(glob)?.some(belongs) === true;
-        const applicable = checks.filter((check) => check.patterns.some(check.scoped ? covered : populated));
+        const applicable = checks.filter(({ ignore, patterns: globs, scoped }) => globs.some((glob) => (matched.get(glob) ?? []).some((file) => (ignore === undefined || !matchesGlob(posix.basename(file), ignore)) && (!scoped || belongs(file)))));
         const excludedArguments = excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(root, at)).replaceAll(' ', String.raw`\ `)}/`]);
         const excludedInputs = excluded.map((at) => `!${input(at, '**', '*')}`);
         const folders = Array.cartesianWith(Array.take(applicable, 1), Array.fromNullishOr(environmentPath), (_, at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));

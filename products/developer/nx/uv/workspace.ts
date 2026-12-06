@@ -6,6 +6,10 @@ import { Array, Cause, Effect, FileSystem, Function, Option, Predicate, Record, 
 import { Ini, Toml } from 'effect/encoding';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type ToolEnvironment = { readonly group: string | undefined; readonly selection: readonly string[]; readonly projects: string[] };
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'pyproject.toml';
@@ -106,6 +110,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
                 distribution: `${member.name.replaceAll('-', '_')}-${version}`,
                 packaged: source?.editable !== undefined,
                 project: project(member.id),
+                blender: read(posix.join(member.root, MANIFEST), ['tool', 'rasm', 'blender']) !== undefined,
                 base: files.includes(posix.join(member.root, '__init__.py')) ? posix.dirname(member.root) : member.root,
                 tests: Predicate.isString(patterns) ? patterns.split(/\s+/u).filter(String.isNonEmpty) : patterns,
                 dependencies: Array.dedupe(
@@ -115,16 +120,17 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
                 ).filter((at) => at !== member.root),
                 locals: names(reach(new Set([member.id]))),
                 configuration: (tool: string) => ancestors.map((folder) => posix.join(folder, MANIFEST)).find((file) => read(file, ['tool', tool]) !== undefined),
-                environment: (tool: string) => {
+                environment: (tool: string, groupName?: string): Result.Result<ToolEnvironment, void> => {
                     const providers = new Set(Record.keys(Record.filter(resolution, ({ name }, id) => name === tool && !(id in locals))));
                     const included = !closure.isDisjointFrom(providers);
-                    const direct = groups.values().filter(({ id }) => !providers.isDisjointFrom(new Set(dependencies(id))));
-                    const indirect = (included ? [] : groups).values().filter(({ id }) => !reach(new Set([id])).isDisjointFrom(providers));
+                    const eligible = groups.filter(({ name }) => (groupName === undefined ? name !== 'bench' : name === groupName));
+                    const direct = eligible.values().filter(({ id }) => !providers.isDisjointFrom(new Set(dependencies(id))));
+                    const indirect = (included && groupName === undefined ? [] : eligible).values().filter(({ id }) => !reach(new Set([id])).isDisjointFrom(providers));
                     const { value: group } = Iterator.concat(direct, indirect).next();
                     const shadowed = own.some(({ name, id }) => name === group?.name && id !== group.id);
                     const loaded = Array.some<string>((kind) => !kind.endsWith('.plugins') || kind === `${tool}.plugins`);
                     const plugins = (group === undefined ? [] : dependencies(group.id)).filter((id) => Array.match(Record.keys(project(id)?.['entry-points'] ?? {}), { onEmpty: () => true, onNonEmpty: loaded }));
-                    return included || group !== undefined ? Result.succeed({ group: group?.name, selection: owner || shadowed ? ['--all-packages'] : ['--package', member.name], projects: names(plugins).filter((name) => name !== member.name) }) : Result.failVoid;
+                    return (groupName === undefined && included) || group !== undefined ? Result.succeed({ group: group?.name, selection: owner || shadowed ? ['--all-packages'] : ['--package', member.name], projects: names(plugins).filter((name) => name !== member.name) }) : Result.failVoid;
                 },
             };
         }),
