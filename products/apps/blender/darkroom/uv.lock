@@ -1164,7 +1164,7 @@ requires-dist = [
     { name = "optype" },
     { name = "psdtags" },
     { name = "rasm-records", editable = "../../../../libs/python/data/records" },
-    { name = "scikit-image" },
+    { name = "scikit-image", specifier = "<0.27.0rc1" },
     { name = "scipy" },
     { name = "tifffile" },
 ]
@@ -1237,6 +1237,7 @@ dependencies = [
     { name = "opentelemetry-api" },
     { name = "opentelemetry-instrumentation-httpx" },
     { name = "opentelemetry-semantic-conventions" },
+    { name = "portalocker" },
     { name = "pvlib" },
     { name = "rasm-imaging" },
     { name = "rasm-records" },
@@ -1257,6 +1258,7 @@ requires-dist = [
     { name = "opentelemetry-api" },
     { name = "opentelemetry-instrumentation-httpx" },
     { name = "opentelemetry-semantic-conventions" },
+    { name = "portalocker" },
     { name = "pvlib" },
     { name = "rasm-imaging", editable = "../../../../libs/python/blender/imaging" },
     { name = "rasm-records", editable = "../../../../libs/python/data/records" },
@@ -1346,7 +1348,7 @@ wheels = [
 
 [[package]]
 name = "scikit-image"
-version = "0.27.0rc1"
+version = "0.26.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "imageio" },
@@ -1358,12 +1360,16 @@ dependencies = [
     { name = "scipy" },
     { name = "tifffile" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f4/c2/9f2e3115f191184a8b5eddc6ffaddc622f4c1b56b06fc75762472683e2f9/scikit_image-0.27.0rc1.tar.gz", hash = "sha256:f4bb81b9d42555aba9ac8d57df127f4e1a25e6da891fd1f9dc691454ac28241e", size = 23397311, upload-time = "2026-10-27T04:18:22.298Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a1/b4/2528bb43c67d48053a7a649a9666432dc307d66ba02e3a6d5c40f46655df/scikit_image-0.26.0.tar.gz", hash = "sha256:f5f970ab04efad85c24714321fcc91613fcb64ef2a892a13167df2f3e59199fa", size = 22729739, upload-time = "2025-12-20T17:12:21.824Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1a/1f/203931f652d35c70acc5ddcbd15e4593a1cd17537d3fb1a8c06751d0bdd1/scikit_image-0.27.0rc1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:3c9d7e3b2be572057f56b5bfebfaceedf6475e2bec8186313349ca960e6651ff", size = 12461127, upload-time = "2026-10-27T04:16:16.661Z" },
-    { url = "https://files.pythonhosted.org/packages/ae/23/0cc8c4f68bd4fd2d10c6c003666b7ff2e4fb72ea1a409801e4543d8aa710/scikit_image-0.27.0rc1-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:cd7992ad2b16e4703fda1f384f9e344dc483c7f7666ad2658f700a2f88e148ec", size = 13846930, upload-time = "2026-10-27T04:16:22.887Z" },
-    { url = "https://files.pythonhosted.org/packages/eb/14/07832e582108efcacf7046b4d0c3a1fce820ea163f0cb02a1f52fadd0294/scikit_image-0.27.0rc1-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:f775c803b3e3cd197721aaa3f7d2ce5ff8642eadb19ed89e428abf25ba10d51c", size = 14934557, upload-time = "2026-10-27T04:16:29.297Z" },
-    { url = "https://files.pythonhosted.org/packages/48/cc/d7beeb5a3d12050d87e911a3a6420c1fa6f4674ee2abd80572e14510d903/scikit_image-0.27.0rc1-cp313-cp313-win_amd64.whl", hash = "sha256:875e32077c2b931189551a4b57f401628a36b7b31d7dae9923bb4d180edb24dc", size = 12036068, upload-time = "2026-10-27T04:16:32.369Z" },
+    { url = "https://files.pythonhosted.org/packages/67/b9/b792c577cea2c1e94cda83b135a656924fc57c428e8a6d302cd69aac1b60/scikit_image-0.26.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:98329aab3bc87db352b9887f64ce8cdb8e75f7c2daa19927f2e121b797b678d5", size = 12031726, upload-time = "2025-12-20T17:11:13.871Z" },
+    { url = "https://files.pythonhosted.org/packages/a3/b8/0d8eeb5a9fd7d34ba84f8a55753a0a3e2b5b51b2a5a0ade648a8db4a62f7/scikit_image-0.26.0-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:b36ab5e778bf50af5ff386c3ac508027dc3aaeccf2161bdf96bde6848f44d21b", size = 13660939, upload-time = "2025-12-20T17:11:18.464Z" },
+    { url = "https://files.pythonhosted.org/packages/39/9a/7e15d8dc10d6bbf212195fb39bdeb7f226c46dd53f9c63c312e111e2e175/scikit_image-0.26.0-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:aeb14db1ed09ad4bee4ceb9e635547a8d5f3549be67fc6c768c7f923e027e6cd", size = 14752243, upload-time = "2025-12-20T17:11:23.347Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/58/2b11b933097bc427e42b4a8b15f7de8f24f2bac1fd2779d2aea1431b2c31/scikit_image-0.26.0-cp313-cp313-win_amd64.whl", hash = "sha256:ac529eb9dbd5954f9aaa2e3fe9a3fd9661bfe24e134c688587d811a0233127f1", size = 11906770, upload-time = "2025-12-20T17:11:25.297Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/97/c1a276a59ce8e4e24482d65c1a3940d69c6b3873279193b7ebd04e5ee56b/scikit_image-0.26.0-cp313-cp313t-macosx_11_0_arm64.whl", hash = "sha256:6caec76e16c970c528d15d1c757363334d5cb3069f9cea93d2bead31820511f3", size = 12405142, upload-time = "2025-12-20T17:11:31.282Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/6f/74d9fb87c5655bd64cf00b0c44dc3d6206d9002e5f6ba1c9aeb13236f6bf/scikit_image-0.26.0-cp313-cp313t-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:92242351bccf391fc5df2d1529d15470019496d2498d615beb68da85fe7fdf37", size = 13265667, upload-time = "2025-12-20T17:11:36.11Z" },
+    { url = "https://files.pythonhosted.org/packages/02/94/9f46966fa042b5d57c8cd641045372b4e0df0047dd400e77ea9952674110/scikit_image-0.26.0-cp313-cp313t-musllinux_1_2_x86_64.whl", hash = "sha256:20ef4a155e2e78b8ab973998e04d8a361d49d719e65412405f4dadd9155a61d9", size = 14359526, upload-time = "2025-12-20T17:11:41.087Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/b4/2840fe38f10057f40b1c9f8fb98a187a370936bf144a4ac23452c5ef1baf/scikit_image-0.26.0-cp313-cp313t-win_amd64.whl", hash = "sha256:c9087cf7d0e7f33ab5c46d2068d86d785e70b05400a891f73a13400f1e1faf6a", size = 12287629, upload-time = "2025-12-20T17:11:43.11Z" },
 ]
 
 [[package]]

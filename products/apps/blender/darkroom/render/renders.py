@@ -100,7 +100,7 @@ _render_sets: Final = RenderSet(
     ),
 )
 _checks: Final = Preflight()
-_batch: Final = QueueRun(sets=_render_sets, render=render.rendered, planning=Some(temporal_denoise.planned), preparing=Some(temporal_denoise.prepared))
+_batch: Final = QueueRun(sets=_render_sets, render=render.rendered, planning=Some(temporal_denoise.planned), temporal=Some(temporal_denoise.blended_frame))
 _slots: Final = RenderSlots(render=render.rendered)
 rows: Final = (
     FrameSize(),

@@ -58,7 +58,6 @@ from .effects.optics.media import atmosphere, noise_field
 from .effects.optics.particles import particles
 from .effects.optics.shapes import shapes
 from .effects.optics.warps import projection, transform
-from .render import temporal
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
@@ -93,11 +92,7 @@ chain: Final = OfferedEffects(
         Phase(key="formation", members=(tones, (formation,), (peak_mapping,))),
         Phase(key="finish", members=(pixelation, palette, pattern, edges, damage, emulation, (dither,))),
     ),
-    pinned=(
-        PINNED,
-        Pinned(ownership=temporal.OWNERSHIP, edge=StackEnd.HEAD, enables=frozenset({Enabled.RENDER})),
-        Pinned(ownership=RoutingRow.ownership, edge=StackEnd.TAIL, enables=frozenset({Enabled.RENDER})),
-    ),
+    pinned=(PINNED, Pinned(ownership=RoutingRow.ownership, edge=StackEnd.TAIL, enables=frozenset({Enabled.RENDER}))),
 )
 render: Final = StagedRender(rows=chain, stacks=Some(lambda identity: stacks.bound(identity)))  # ruff: ignore[unnecessary-lambda]
 tiles: Final = EffectTiles(rows=chain, closing=Some(formation), preview=PreviewScene(render=render))
