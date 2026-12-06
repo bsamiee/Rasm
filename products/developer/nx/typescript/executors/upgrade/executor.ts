@@ -87,8 +87,8 @@ const advance = Effect.fnUntraced(function* (pins: readonly Pin[], bounds: Bound
     const moves = moved.flat();
     yield* Effect.forEach(moves, ([{ file, name, version }, head]) => Console.log(`${name} ${SemVer.format(version)} -> ${SemVer.format(head.version)} (${head.tag}, published ${DateTime.formatIso(head.published)}) in ${file}`), { discard: true });
     yield* Effect.forEach(moves, ([{ token, spelled }, head]) => Effect.sync(() => CST.setScalarValue(token, `${spelled}${SemVer.format(head.version)}`)), { discard: true });
-    const written = dryRun ? [] : [...new Map(moves.map(([{ file, tokens }]) => [file, tokens] as const))];
-    yield* Effect.forEach(written, ([file, tokens]) => fs.writeFileString(join(root, file), tokens.map((token) => CST.stringify(token)).join('')), { discard: true });
+    const written = dryRun ? [] : moves.map(([pin]) => pin);
+    yield* Effect.forEach(new Map(written.map(({ file, tokens }) => [file, tokens] as const)), ([file, tokens]) => fs.writeFileString(join(root, file), tokens.map((token) => CST.stringify(token)).join('')), { discard: true });
     return { written, failures };
 });
 
@@ -100,11 +100,12 @@ const execute = executor(
         lock: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Commands run in order from the workspace root once a pin moves' }),
         supported: Schema.Record(Schema.String, Schema.Struct({ package: Schema.String, file: Schema.String, path: Schema.Array(Schema.String) })).annotate({ description: 'Pinned names limited to versions that a JSON file of an installed package, or of its optional dependency, holds as keys at path' }),
         unscripted: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Flags each lock command takes to install without lifecycle scripts', default: [] }),
+        pending: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array, Schema.optionalKey).annotate({ description: 'Commands run in order from the workspace root after the lock commands to build what an install without lifecycle scripts skipped', default: [] }),
     }).annotate({
         description:
-            'Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, installs without scripts, moves supported-limited names against the installed packages, then runs the lock commands',
+            'Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, installs without scripts once a package holding supported versions moves, moves supported-limited names against the installed packages, then runs the lock commands and the commands building what the unscripted install skipped',
     }),
-    function* ({ dryRun, lock, supported, unscripted = [] }, { root, projectsConfigurations }) {
+    function* ({ dryRun, lock, supported, unscripted = [], pending = [] }, { root, projectsConfigurations }) {
         const fs = yield* FileSystem.FileSystem;
         const installed = Effect.all(
             Record.map(
@@ -142,13 +143,16 @@ const execute = executor(
                 }),
             ),
         );
-        const relock = (flags: readonly string[]) => Effect.forEach(lock, (argv) => spawn([...argv, ...flags], { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
-        const limited = (row: Pin) => Record.has(supported, row.name);
-        const free = yield* advance(pinned.filter(Predicate.not(limited)), {}, { root, dryRun });
-        yield* free.written.length === 0 ? Effect.void : relock(unscripted);
-        const held = yield* advance(pinned.filter(limited), yield* installed, { root, dryRun });
-        yield* free.written.length + held.written.length === 0 ? Effect.void : relock([]);
-        const failures = [...free.failures, ...held.failures];
+        const run = (commands: readonly Array.NonEmptyReadonlyArray<string>[], flags: readonly string[]) => Effect.forEach(commands, (argv) => spawn([...argv, ...flags], { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        const owners = new Set(Record.values(supported).map(({ package: owner }) => owner));
+        const [limited, free] = Array.partition(pinned, (row) => (Record.has(supported, row.name) ? Result.succeed(row) : Result.fail(row)));
+        const freed = yield* advance(free, {}, { root, dryRun });
+        const staged = Array.isReadonlyArrayNonEmpty(limited) && freed.written.some(({ name }) => owners.has(name));
+        yield* staged ? run(lock, unscripted) : Effect.void;
+        const held = yield* advance(limited, yield* installed, { root, dryRun });
+        yield* freed.written.length + held.written.length === 0 ? Effect.void : run(lock, []);
+        yield* staged ? run(pending, []) : Effect.void;
+        const failures = [...freed.failures, ...held.failures];
         yield* failures.length === 0 ? Effect.void : Effect.fail(failures);
     },
 );

@@ -19,10 +19,10 @@ import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 
 const MANIFEST = 'package.json';
 const MANAGERS = {
-    npm: { pack: ['pack'], to: ['--pack-destination'], lock: ['install', 'dedupe'], unscripted: ['--ignore-scripts'], prune: ['cache', 'verify'] },
-    pnpm: { pack: ['pack'], to: ['--out', '%s.tgz'], lock: ['dedupe'], unscripted: ['--ignore-scripts'], prune: ['store', 'prune'] },
-    yarn: { pack: ['pack'], to: ['--out', '%s.tgz'], lock: ['install', 'dedupe'], unscripted: ['--mode=skip-build'], prune: ['cache', 'clean'] },
-    bun: { pack: ['pm', 'pack'], to: ['--destination'], lock: ['install', 'dedupe'], unscripted: ['--ignore-scripts'], prune: ['pm', 'cache', 'rm'] },
+    npm: { pack: ['pack'], to: ['--pack-destination'], lock: ['install', 'dedupe'], unscripted: ['--ignore-scripts'], pending: [['rebuild']], prune: ['cache', 'verify'] },
+    pnpm: { pack: ['pack'], to: ['--out', '%s.tgz'], lock: ['dedupe'], unscripted: ['--ignore-scripts'], pending: [], prune: ['store', 'prune'] },
+    yarn: { pack: ['pack'], to: ['--out', '%s.tgz'], lock: ['install', 'dedupe'], unscripted: ['--mode=skip-build'], pending: [], prune: ['cache', 'clean'] },
+    bun: { pack: ['pm', 'pack'], to: ['--destination'], lock: ['install', 'dedupe'], unscripted: ['--ignore-scripts'], pending: [['install', '--force', '--frozen-lockfile']], prune: ['pm', 'cache', 'rm'] },
 } as const;
 const TSCONFIG = 'tsconfig.json';
 const SCRIPTS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
@@ -320,6 +320,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
         to: [flag, ...template],
         lock,
         unscripted,
+        pending,
         prune,
     } = MANAGERS[manager];
     const argv = [manager, ...pack];
@@ -376,7 +377,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
             const command = ['knip', ...(knipConfig === undefined ? [] : ['--config', knipConfig]), ...foreign.flatMap((excluded) => ['--workspace', excluded])];
             const targets = Record.getSomes<string, TargetConfiguration>({
                 [`upgrade--${manager}`]: Option.some({
-                    options: { supported, lock: lock.map((step) => [manager, step]), unscripted },
+                    options: { supported, lock: lock.map((step) => [manager, step]), unscripted, pending: pending.map((step) => [manager, ...step]) },
                     metadata: { help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } },
                 }),
                 [`clean--${manager}`]: Option.some({

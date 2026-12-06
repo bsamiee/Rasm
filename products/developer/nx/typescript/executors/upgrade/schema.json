@@ -54,6 +54,23 @@
                 "type": "string"
             }
         },
+        "pending": {
+            "type": "array",
+            "description": "Commands run in order from the workspace root after the lock commands to build what an install without lifecycle scripts skipped",
+            "default": [],
+            "items": {
+                "type": "array",
+                "minItems": 1,
+                "items": [
+                    {
+                        "type": "string"
+                    }
+                ],
+                "additionalItems": {
+                    "type": "string"
+                }
+            }
+        },
         "__unparsed__": {
             "type": "array",
             "$default": {
@@ -68,5 +85,5 @@
     },
     "required": ["lock", "supported"],
     "additionalProperties": true,
-    "description": "Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, installs without scripts, moves supported-limited names against the installed packages, then runs the lock commands"
+    "description": "Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, installs without scripts once a package holding supported versions moves, moves supported-limited names against the installed packages, then runs the lock commands and the commands building what the unscripted install skipped"
 }
