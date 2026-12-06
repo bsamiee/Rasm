@@ -686,8 +686,12 @@ extension InterfaceTree {
         let own: [Int: Control.Kind] = Dictionary(
             uniqueKeysWithValues: operable.compactMap { member in Control.Kind(member, measured: measured.contains(member.id)).map { kind in (member.id, kind) } }
         )
-        let listItems: [Int] = operable.filter { member in member.role == .list && own[member.id] == .collection }.flatMap { member in member.children(paging: snapshot.page) }
-        let classes: [Int: Control.Kind] = own.merging(listItems.map { item in (item, .row) }) { kind, _ in kind }
+        let lists: [Int: [Int]] = Dictionary(
+            uniqueKeysWithValues: operable.filter { member in member.role == .list && own[member.id] == .collection }.map { list in (list.id, list.members(in: held, paging: snapshot.page)) }
+        )
+        let indexed: [Int: Int] = Dictionary(lists.flatMap { (list: Int, members: [Int]) -> [(Int, Int)] in held[list]?.indices(of: members, in: held) ?? [] }) { first, _ in first }
+        let rowKinds: [(Int, Control.Kind)] = lists.values.joined().map { (item: Int) -> (Int, Control.Kind) in (item, held[item]?.position == nil ? own[item] ?? .row : .row) }
+        let classes: [Int: Control.Kind] = own.merging(rowKinds) { _, row in row }
         let marked: Set<Int> = Set(operable.filter { member in member.text(.value) != nil && !measured.contains(member.id) }.map(\.id))
         let tabs: [Int: Int] = Dictionary(operable.flatMap { member in (member.role == .tabGroup ? member.tabs(in: held) : []).map { tab in (tab.id, member.id) } }) { first, _ in first }
         let columns: [Int: [Element]] = Dictionary(grouping: operable.filter { member in member.role == .column }) { column in parents[column.id] ?? column.id }
@@ -840,7 +844,11 @@ extension InterfaceTree {
                         ? Control.TextRange(location: range.location, length: range.length) : nil
                 }
             }
-            let rowCount: Int? = element.values[.ariaRowCount]?.integer.flatMap { count in count >= 0 ? count : nil }
+            let rowCount: Int? =
+                switch lists[element.id] {
+                    case .some(let members): members.lazy.compactMap { (member: Int) -> Int? in held[member]?.values[.ariaSetSize]?.integer }.first
+                    case .none: element.values[.ariaRowCount]?.integer.flatMap { (count: Int) -> Int? in count >= 0 ? count : nil } ?? element.rows
+                }
             let options: [Control.Option] = zip(listed, optionRefs).compactMap { option, ref in option.optionText.map { text in Control.Option(label: text, ref: ref, help: option.text(.help)) } }
             let selection: Element? = listed.first { option in option.statesSelection ? option.values[.value]?.number == 1 || option.flag(.selected) == true : marked.contains(option.id) }
             let chosen: Element? =
@@ -909,13 +917,13 @@ extension InterfaceTree {
                 alternate: primary,
                 placeholder: element.text(.placeholderValue),
                 level: kind == .row ? element.values[.disclosureLevel]?.integer : nil,
-                index: kind == .row ? element.values[.index]?.integer : nil,
+                index: kind == .row ? element.values[.index]?.integer ?? indexed[element.id] : nil,
                 parent: parentOf[element.id].flatMap { parent in refs[parent] },
                 expanded: expandable ? element.flag(.expanded) ?? disclosing : nil,
                 actions: actions.isEmpty ? nil : actions,
                 alternateUIVisible: element.actions.contains(.showAlternateUI) ? element.flag(.alternateUIVisible) : nil,
                 disclosedBy: element.values[.disclosedByRow]?.element.flatMap { row in refs[row] },
-                total: kind == .collection ? rowCount ?? element.rows : nil,
+                total: kind == .collection ? rowCount : nil,
                 sort: Control.Sort(element.text(.sortDirection).map(NSAccessibility.SortDirectionValue.init(rawValue:))),
                 column: columned[element.id],
                 scroll: area.map { area in Control.Scroll(contentSize: area.values[.contentSize]?.size, horizontalScrollBar: bars[.horizontalScrollBar], verticalScrollBar: bars[.verticalScrollBar]) },
@@ -1038,6 +1046,40 @@ extension Element {
     fileprivate var columns: [Int] { (values[.header]?.elements ?? []) + (values[.visibleColumns]?.elements ?? []) }
 
     func children(paging page: AccessibilitySnapshot.Page?) -> [Int] { page.flatMap { page in page.collection == id ? page.rows + columns : nil } ?? children }
+
+    fileprivate var position: Int? { values[.ariaPosInSet]?.integer.map { place in place - 1 } }
+
+    func members(in held: [Int: Element], paging page: AccessibilitySnapshot.Page?) -> [Int] {
+        children(paging: page).flatMap { (child: Int) -> [Int] in
+            let set: [Int] = held[child].map { (member: Self) -> [Int] in member.position == nil ? member.positioned(in: held) : [] } ?? []
+            return set.isEmpty ? [child] : set
+        }
+    }
+
+    func members(in held: [Int: Element], paging page: AccessibilitySnapshot.Page?, within window: Range<Int>) -> [Int] {
+        indices(of: members(in: held, paging: page), in: held).compactMap { (member: Int, index: Int) -> Int? in window.contains(index) ? member : nil }
+    }
+
+    fileprivate func indices(of members: [Int], in held: [Int: Element]) -> [(Int, Int)] {
+        members.compactMap { (member: Int) -> (Int, Int)? in held[member].flatMap(index(of:)).map { (index: Int) -> (Int, Int) in (member, index) } }
+    }
+
+    private func index(of member: Element) -> Int? { member.position ?? values[.children]?.elements.firstIndex(of: member.id) }
+
+    private func positioned(in held: [Int: Element]) -> [Int] {
+        var found: [Int] = []
+        var seen: Set<Int> = [id]
+        var pending: [Int] = children.reversed()
+        while let next = pending.popLast() {
+            guard seen.insert(next).inserted, let element = held[next] else { continue }
+            switch (element.position, Control.Kind(element, measured: false)) {
+                case (.some, _): found.append(next)
+                case (.none, .some): continue
+                case (.none, .none): pending += element.children.reversed()
+            }
+        }
+        return found
+    }
 
     fileprivate func tabs(in held: [Int: Element]) -> [Element] {
         let stated: [Element] = (values[.tabs]?.elements ?? []).compactMap { tab in held[tab] }

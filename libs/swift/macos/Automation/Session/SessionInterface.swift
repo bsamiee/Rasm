@@ -160,6 +160,21 @@ extension ApplicationSession {
         return read
     }
 
+    private func page(_ collection: Int, of element: AXUIElement, role: NSAccessibility.Role, root: Int, window: Range<Int>) throws(ApplicationFailure) -> InterfaceTree {
+        switch role {
+            case .list:
+                let children: [Int] = try element.elements(.children).map { (child: AXUIElement) -> Int in intern(child) }
+                var read: AccessibilitySnapshot = try snapshot(of: try application(), full: [root], page: AccessibilitySnapshot.Page(collection: collection, rows: children))
+                let held: [Int: Element] = Dictionary(read.elements.map { (record: Element) -> (Int, Element) in (record.id, record) }) { first, _ in first }
+                let members: [Int] = held[collection]?.members(in: held, paging: read.page, within: window) ?? []
+                read.page = AccessibilitySnapshot.Page(collection: collection, rows: members)
+                return InterfaceTree(read, sequence: sequence, ref: intern)
+            default:
+                let rows: [Int] = try element.elements(.rows, in: window).map { (row: AXUIElement) -> Int in intern(row) }
+                return InterfaceTree(try snapshot(of: try application(), full: [root], page: AccessibilitySnapshot.Page(collection: collection, rows: rows)), sequence: sequence, ref: intern)
+        }
+    }
+
     // --- [CHANGES]
 
     func merged(_ snapshot: AccessibilitySnapshot) throws(ApplicationFailure) -> InterfaceTree {
@@ -293,11 +308,7 @@ extension ApplicationSession {
                 let positions: [(bar: AXUIElement, value: AttributeValue.Scalar?)] = try bars.map { (bar: AXUIElement) throws(ApplicationFailure) in
                     (bar, try bar.value(.value)?.scalar)
                 }
-                var rowValues: CFArray?
-                let listedError = unsafe AXUIElementCopyAttributeValues(element, NSAccessibility.Attribute.rows.rawValue as CFString, from, count, &rowValues)
-                guard listedError == .success else { throw element.failure(listedError, reading: NSAccessibility.Attribute.rows.rawValue) }
-                let rows: [Int] = rowValues.flatMap { values in AttributeValue(values, interning: intern)?.elements } ?? []
-                let tree = InterfaceTree(try snapshot(of: try application(), full: [root], page: AccessibilitySnapshot.Page(collection: collection, rows: rows)), sequence: sequence, ref: intern)
+                let tree: InterfaceTree = try page(collection, of: element, role: held.control.role, root: root, window: from..<from + count)
                 locate(tree)
                 for (bar, value) in positions {
                     let restored: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in
@@ -616,12 +627,10 @@ extension ApplicationSession {
         } else {
             row = nil
         }
-        let list: AXUIElement? = row.flatMap { row in self.lists[row.control.ref] }.flatMap { list in self.located[list] }.flatMap { id in self.handles[id] }
+        let collection: Int? = row.flatMap { row in self.lists[row.control.ref] }.flatMap { list in self.controls[list]?.control.role == .list ? nil : list }
+        let list: AXUIElement? = collection.flatMap { list in self.located[list] }.flatMap { id in self.handles[id] }
         if live() == nil, let row, let index = row.control.index, let list {
-            var rowValues: CFArray?
-            let readError = unsafe AXUIElementCopyAttributeValues(list, NSAccessibility.Attribute.rows.rawValue as CFString, index, 1, &rowValues)
-            guard readError == .success else { throw list.failure(readError, reading: NSAccessibility.Attribute.rows.rawValue) }
-            let fetched: AXUIElement? = rowValues.flatMap { values in AttributeValue(values, interning: intern)?.elements.first }.flatMap { id in self.handles[id] }
+            let fetched: AXUIElement? = try list.elements(.rows, in: index..<index + 1).first
             let scrolling: NSAccessibility.Action = .scrollToVisibleAction
             let shown: AXError? = fetched.map { row in AXUIElementPerformAction(row, scrolling.rawValue as CFString) }
             if let fetched, let shown, shown != .success { throw ApplicationFailure(shown, subject: "\(scrolling.rawValue) on \(fetched.name)", process: fetched.process, call: .action) }

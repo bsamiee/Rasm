@@ -61,6 +61,8 @@ extension NSAccessibility.Attribute {
     static let selectedTextMarkerRange = Self(rawValue: kAXSelectedTextMarkerRangeAttribute)
     static let ariaCurrent = Self(rawValue: kAXARIACurrentAttribute)
     static let ariaRowCount = Self(rawValue: kAXARIARowCountAttribute)
+    static let ariaPosInSet = Self(rawValue: kAXARIAPosInSetAttribute)
+    static let ariaSetSize = Self(rawValue: kAXARIASetSizeAttribute)
     static let domIdentifier = Self(rawValue: kAXDOMIdentifierAttribute)
     static let invalid = Self(rawValue: kAXInvalidAttribute)
     static let loaded = Self(rawValue: kAXLoadedAttribute)

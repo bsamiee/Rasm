@@ -172,8 +172,9 @@ extension AXUIElement {
         var listing: CFArray?
         let listed: AXError = unsafe AXUIElementCopyAttributeNames(self, &listing)
         let names: [NSAccessibility.Attribute] = ((listing as? [String]) ?? []).map(NSAccessibility.Attribute.init(rawValue:))
+        let sized: [NSAccessibility.Attribute] = names.contains(.ariaPosInSet) && !names.contains(.ariaSetSize) ? [.ariaSetSize] : []
         let read: (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) =
-            listed == .success ? attributes(names.filter { name in name != .rows }, interning: intern) : (listed, [:])
+            listed == .success ? attributes(names.filter { name in name != .rows } + sized, interning: intern) : (listed, [:])
         let offered: (answer: AXError, actions: [NSAccessibility.Action])? = read.answer == .success ? actions() : nil
         let performable: (answer: AXError, actions: [NSAccessibility.Action]) =
             switch offered {
@@ -242,6 +243,16 @@ extension AXUIElement {
             case .success, .noValue, .attributeUnsupported: ((result.value as? [AnyObject]) ?? result.value.map { slot in [slot] } ?? []).compactMap(Self.decode)
             case let error: throw failure(error, reading: attribute.rawValue)
         }
+    }
+
+    func elements(_ attribute: NSAccessibility.Attribute, in window: Range<Int>) throws(ApplicationFailure) -> [AXUIElement] {
+        var total: CFIndex = 0
+        let counted: AXError = unsafe AXUIElementGetAttributeValueCount(self, attribute.rawValue as CFString, &total)
+        guard counted == .success else { throw failure(counted, reading: attribute.rawValue) }
+        var listed: CFArray?
+        let answer: AXError = unsafe window.lowerBound < total ? AXUIElementCopyAttributeValues(self, attribute.rawValue as CFString, window.lowerBound, window.count, &listed) : .success
+        guard answer == .success else { throw failure(answer, reading: attribute.rawValue) }
+        return ((listed as? [AnyObject]) ?? []).compactMap(Self.decode)
     }
 
     func parameterized(_ attribute: NSAccessibility.ParameterizedAttribute, _ parameter: CFTypeRef) throws(ApplicationFailure) -> CFTypeRef? {
