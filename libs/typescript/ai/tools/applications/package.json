@@ -12,6 +12,9 @@
         "dist/**/*.js",
         "dist/**/*.d.ts"
     ],
+    "os": [
+        "darwin"
+    ],
     "type": "module",
     "sideEffects": false,
     "imports": {
