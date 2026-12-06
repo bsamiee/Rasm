@@ -5,18 +5,23 @@
         <Description>Tests of Rasm.Imaging</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Test Applications">
-        <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --ignore-exit-code 8</TestingPlatformCommandLineArguments> <!-- Exit code of a run that ran no test, as the project holds none -->
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
+    <ItemGroup Label="Imaging">
+        <PackageReference Include="BitMiracle.LibTiff.NET" />
+    </ItemGroup>
+
+    <ItemGroup Label="Testing">
+        <PackageReference Include="CsCheck" />
+        <Content Include="$(RepositoryRoot)pyproject.toml;$(RepositoryRoot)uv.lock" />
+        <None Update="image_probe.py" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
     </ItemGroup>
 </Project>
