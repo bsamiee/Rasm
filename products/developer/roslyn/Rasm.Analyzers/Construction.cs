@@ -161,8 +161,7 @@ public sealed class SentinelAnalyzer : DiagnosticAnalyzer {
             ConcurrentDictionary<INamedTypeSymbol, bool> data = new(SymbolEqualityComparer.Default);
             ConcurrentBag<IOperation> records = [];
             INamedTypeSymbol? option = types.GetOrCreateTypeByMetadataName("LanguageExt.Option`1");
-            INamedTypeSymbol? union = types.GetOrCreateTypeByMetadataName("Thinktecture.UnionAttribute");
-            INamedTypeSymbol? unionBase = types.GetOrCreateTypeByMetadataName("Thinktecture.UnionAttributeBase");
+            Generated generated = Generated.For(compilation);
             ImmutableArray<(string Assembly, string Prefix)> prefixes = [.. Option(start.Options, "RASM3102.sentinels").Select(static row => row.Split(':')).Where(static parts => parts.Length is 2).Select(static parts => (parts[0], parts[1]))];
             ImmutableArray<ISymbol> missingTypes = Declared(compilation, "T:System.Guid", "T:System.DateTime", "T:System.DateTimeOffset");
             ImmutableArray<ISymbol> missingValues = Declared(compilation,
@@ -176,8 +175,7 @@ public sealed class SentinelAnalyzer : DiagnosticAnalyzer {
                 .. Members(option, "IfNone").SelectMany(static method => method.Parameters),
                 .. Members(option, "Match").SelectMany(static method => method.Parameters).Where(static parameter => parameter.Type is not INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: > 0 }),
             ];
-            bool Data(INamedTypeSymbol made) => data.GetOrAdd(made, held => held.IsRecord || Containers(held.ContainingType).OfType<INamedTypeSymbol>().Any(owner =>
-                owner.GetAttributes().Any(attribute => Same(attribute.AttributeClass, union) || (unionBase is not null && Derives(attribute.AttributeClass, unionBase)))));
+            bool Data(INamedTypeSymbol made) => data.GetOrAdd(made, held => held.IsRecord || Containers(held.ContainingType).OfType<INamedTypeSymbol>().Any(generated.RegularUnion));
             bool Empty(IOperation value) => Stripped(value) switch {
                 { ConstantValue: { HasValue: true, Value: "" } } => true,
                 IFieldReferenceOperation reference => Same(reference.Field, empty),

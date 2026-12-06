@@ -1,10 +1,49 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Rasm.Analyzers;
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class Generated {
+    internal const string Hook = "ValidateFactoryArguments";
+    private static readonly ConditionalWeakTable<Compilation, Generated> Compilations = new();
+    private readonly ConcurrentDictionary<ITypeSymbol, AttributeData?> marks = new(SymbolEqualityComparer.Default);
+    private readonly INamedTypeSymbol? valued;
+    private readonly ImmutableArray<INamedTypeSymbol> regular;
+    private readonly ImmutableArray<INamedTypeSymbol> enumerated;
+    private readonly ImmutableArray<INamedTypeSymbol> kinds;
+
+    private Generated(WellKnownTypeProvider types) {
+        AdHoc = types.GetOrCreateTypeByMetadataName("Thinktecture.UnionAttributeBase");
+        Keyed = types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute`1");
+        valued = types.GetOrCreateTypeByMetadataName("Thinktecture.ValueObjectAttributeBase");
+        regular = [.. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.RegularUnionAttribute"), types.GetOrCreateTypeByMetadataName("Thinktecture.UnionAttribute") }.OfType<INamedTypeSymbol>()];
+        enumerated = [.. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute"), Keyed }.OfType<INamedTypeSymbol>()];
+        kinds = [.. regular, .. enumerated, .. new[] { AdHoc, valued }.OfType<INamedTypeSymbol>()];
+    }
+
+    internal INamedTypeSymbol? AdHoc { get; }
+
+    internal INamedTypeSymbol? Keyed { get; }
+
+    internal static Generated For(Compilation compilation) => Compilations.GetValue(compilation, static held => new(WellKnownTypeProvider.GetOrCreate(held)));
+
+    internal AttributeData? ValueObject(ITypeSymbol type) => Mark(type) is { AttributeClass: var held } mark && valued is not null && Derives(held, valued) ? mark : null;
+
+    internal AttributeData? Closed(ITypeSymbol type) => Mark(type) is { AttributeClass: var held } mark && (valued is null || !Derives(held, valued)) ? mark : null;
+
+    internal bool SmartEnum(ITypeSymbol type) => Among(Mark(type)?.AttributeClass, enumerated);
+
+    internal bool RegularUnion(ITypeSymbol type) => Among(Mark(type)?.AttributeClass, regular);
+
+    private AttributeData? Mark(ITypeSymbol type) => marks.GetOrAdd(type, held => held.GetAttributes().FirstOrDefault(data => kinds.Any(kind => Derives(data.AttributeClass, kind))));
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -13,8 +52,6 @@ public sealed class ThrowingFactoryAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private const string Hook = "ValidateFactoryArguments";
-
     private static readonly DiagnosticDescriptor Rule = new(
         "RASM1104",
         "Throwing factory on caller data, return `Fin` through `Validate`",
@@ -22,7 +59,7 @@ public sealed class ThrowingFactoryAnalyzer : DiagnosticAnalyzer {
         Categories.Thinktecture,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Generated `Create` on validating value objects and smart enums takes no caller data outside static initializers, and `ValidateFactoryArguments` holds no `throw`, exception throw helper, throwing `Create`, `Get`, or `Parse`, or explicit conversion from a key.",
+        "Generated `Create` on validating value objects takes no caller data outside static initializers, and `ValidateFactoryArguments` holds no `throw`, exception throw helper, throwing `Create`, `Get`, or `Parse`, or explicit conversion from a key.",
         Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -31,39 +68,36 @@ public sealed class ThrowingFactoryAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
-            if (Declared(start.Compilation, "M:Thinktecture.IObjectFactory`3.Validate(`1,System.IFormatProvider,`0@)").FirstOrDefault() is not { Name: var validator }) return;
+            if (Declared(start.Compilation, "M:Thinktecture.IObjectFactory`3.Validate(`1,System.IFormatProvider,`0@)").FirstOrDefault() is not { Name: var validator }
+                || Declared(start.Compilation, "M:Thinktecture.ISmartEnum`3.Get(`0)").FirstOrDefault() is not { Name: var lookup }
+                || Declared(start.Compilation, "P:Thinktecture.ValueObjectAttributeBase.CreateFactoryMethodName").FirstOrDefault() is not { Name: var factories }) return;
+            Generated generated = Generated.For(start.Compilation);
             WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            ImmutableArray<INamedTypeSymbol> enums = [.. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute"), types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute`1") }.OfType<INamedTypeSymbol>()];
-            ImmutableArray<INamedTypeSymbol> validated = [
-                .. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.ValueObjectAttribute`1"), types.GetOrCreateTypeByMetadataName("Thinktecture.ComplexValueObjectAttribute") }.OfType<INamedTypeSymbol>(),
-                .. enums,
-            ];
-            bool Validating(INamedTypeSymbol owner) =>
-                Marked(owner, validated) is not null
-                && (Marked(owner, enums) is not null || owner.GetMembers(Hook).OfType<IMethodSymbol>().Any(static hook => hook.PartialImplementationPart is not null || !hook.IsPartialDefinition));
             bool Throwing(IMethodSymbol method) =>
-                method is { IsStatic: true, Name: "Create", ContainingType: { } owner } && Same(method.ReturnType, owner)
+                method is { IsStatic: true, ContainingType: { } owner } && Same(method.ReturnType, owner) && generated.ValueObject(owner) is { } mark
+                && owner.GetMembers(mark.NamedArguments.FirstOrDefault(setting => string.Equals(setting.Key, factories, StringComparison.Ordinal)).Value.Value as string ?? "Create").Any(factory => Same(factory, method))
                 && owner.GetMembers(validator).OfType<IMethodSymbol>().Any(validate => validate is { IsStatic: true, Parameters: { IsEmpty: false } parameters } && parameters[parameters.Length - 1] is { RefKind: RefKind.Out } made && Same(made.Type, owner))
-                && Validating(owner);
+                && owner.GetMembers(Generated.Hook).OfType<IMethodSymbol>().Any(static hook => hook.PartialImplementationPart is not null || !hook.IsPartialDefinition);
             INamedTypeSymbol? exception = types.GetOrCreateTypeByMetadataName("System.Exception");
             INamedTypeSymbol? parsable = types.GetOrCreateTypeByMetadataName("System.IParsable`1");
             bool Raising(IMethodSymbol method) =>
                 method.IsStatic && ((exception is not null && Derives(method.ContainingType, exception)) || Throwing(method)
-                    || (method is { Name: "Get" } && Same(method.ReturnType, method.ContainingType) && Marked(method.ContainingType, enums) is not null)
-                    || (method is { Name: "Parse" or "ParseExact" } && method.ContainingType.AllInterfaces.Any(face => Same(face, parsable))));
+                    || (Same(method.ReturnType, method.ContainingType) && generated.SmartEnum(method.ContainingType) && method.ContainingType.GetMembers(lookup).Any(found => Same(found, method)))
+                    || (method is { Name: nameof(DateTime.Parse) or nameof(DateTime.ParseExact) } && method.ContainingType.AllInterfaces.Any(face => Same(face, parsable))));
             static string Passed(IMethodReferenceOperation group) =>
                 (Consumer(group) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation call } && Receiver(call) is { } receiver
                     ? receiver.Syntax
                     : group.Syntax).ToString();
             bool lifting = types.GetOrCreateTypeByMetadataName("LanguageExt.Fin`1") is not null;
-            const string Hooked = $"caller data inside `{Hook}`";
+            const string Hooked = $"caller data inside `{Generated.Hook}`";
             const string Assigned = "assign `validationError` and return";
             static string Returned(IMethodSymbol method) => $"return `Fin<{method.ContainingType.Name}>` through `Validate`";
             Report<IOperation>(start, [OperationKind.Invocation, OperationKind.MethodReference, OperationKind.Throw, OperationKind.Conversion], (operation, analysis) =>
-                (operation, analysis.ContainingSymbol is IMethodSymbol { Name: Hook, IsStatic: true, ContainingType: { } owner } && Marked(owner, validated) is not null) switch {
+                (operation, analysis.ContainingSymbol is IMethodSymbol { Name: Generated.Hook, IsStatic: true, ContainingType: { } owner } && generated.ValueObject(owner) is not null) switch {
                     (IThrowOperation, true) => [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), "throw", Hooked, Assigned)],
                     (IInvocationOperation { TargetMethod: var method }, true) when Raising(method) => [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), Label(method), Hooked, Assigned)],
-                    (IConversionOperation { OperatorMethod: { Name: WellKnownMemberNames.ExplicitConversionName } method }, true) when Same(method.ReturnType, method.ContainingType) && Marked(method.ContainingType, validated) is not null =>
+                    (IConversionOperation { OperatorMethod: { Name: WellKnownMemberNames.ExplicitConversionName } method }, true) when Same(method.ReturnType, method.ContainingType)
+                        && (generated.ValueObject(method.ContainingType) is not null || generated.SmartEnum(method.ContainingType)) =>
                         [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), $"({method.ContainingType.Name})", Hooked, Assigned)],
                     (_, var hooked) when hooked || !lifting || Enclosing(analysis.ContainingSymbol) is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true } => [],
                     (IInvocationOperation invocation, _) when Throwing(invocation.TargetMethod)
@@ -85,7 +119,7 @@ public sealed class OneSidedBoundAnalyzer : DiagnosticAnalyzer {
     private static readonly DiagnosticDescriptor Rule = new(
         "RASM1107",
         "Validation bounds a floating value from one side, add the other side or a finiteness test",
-        "`{0}` is bounded from {1} alone in `ValidateFactoryArguments`, so {2} passes, add `double.IsFinite({0})` or a bound from {3}",
+        "`{0}` is bounded from one side alone in `ValidateFactoryArguments`, so an infinity passes, add `{1}.IsFinite({0})` or a bound on the other side",
         Categories.Thinktecture,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
@@ -97,19 +131,24 @@ public sealed class OneSidedBoundAnalyzer : DiagnosticAnalyzer {
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
-        context.RegisterOperationBlockAction(static block => {
-            if (block.OwningSymbol is not IMethodSymbol { Name: "ValidateFactoryArguments" } hook) return;
-            ImmutableArray<IOperation> operations = [.. block.OperationBlocks.SelectMany(static root => root.DescendantsAndSelf())];
-            foreach (Diagnostic found in hook.Parameters
-                .Where(static value => value.Type.SpecialType is SpecialType.System_Double or SpecialType.System_Single || value.Type is { Name: "Half", ContainingNamespace.Name: "System" })
-                .Where(value => !operations.OfType<IInvocationOperation>().Any(call => call.TargetMethod.Name is "IsFinite" or "IsNormal" or "IsInfinity" or "IsPositiveInfinity" or "IsNegativeInfinity" && call.Arguments.Any(argument => Refers(argument.Value, value))))
-                .Select(value => (Value: value, Sides: operations.SelectMany(operation => Sides(operation, value)).Distinct().ToImmutableArray()))
-                .Where(static bounded => bounded.Sides.Length is 1)
-                .Select(static bounded => bounded.Sides[0] switch {
-                    true => Diagnostic.Create(Rule, bounded.Value.Locations.FirstOrDefault(), bounded.Value.Name, "below", "+∞", "above"),
-                    false => Diagnostic.Create(Rule, bounded.Value.Locations.FirstOrDefault(), bounded.Value.Name, "above", "-∞", "below"),
-                }))
-                block.ReportDiagnostic(found);
+        context.RegisterCompilationStartAction(static start => {
+            ImmutableArray<ISymbol> finiteness = Declared(start.Compilation,
+                "M:System.Numerics.INumberBase`1.IsFinite(`0)", "M:System.Numerics.INumberBase`1.IsNormal(`0)", "M:System.Numerics.INumberBase`1.IsInfinity(`0)",
+                "M:System.Numerics.INumberBase`1.IsPositiveInfinity(`0)", "M:System.Numerics.INumberBase`1.IsNegativeInfinity(`0)");
+            if (finiteness.IsEmpty || WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("System.Numerics.IFloatingPointIeee754`1") is not { } floating) return;
+            Generated generated = Generated.For(start.Compilation);
+            bool Finite(IMethodSymbol method) =>
+                Among(method, finiteness) || method.ContainingType.AllInterfaces.SelectMany(static face => face.GetMembers()).Any(member => Among(member, finiteness) && Implements(method, member));
+            start.RegisterOperationBlockAction(block => {
+                if (block.OwningSymbol is not IMethodSymbol { Name: Generated.Hook, IsStatic: true, ContainingType: { } owner } hook || generated.ValueObject(owner) is null) return;
+                ImmutableArray<IOperation> operations = [.. block.OperationBlocks.SelectMany(static root => root.DescendantsAndSelf())];
+                foreach (Diagnostic found in hook.Parameters
+                    .Where(value => value.Type.AllInterfaces.Any(face => Same(face, floating)))
+                    .Where(value => !operations.OfType<IInvocationOperation>().Any(call => Finite(call.TargetMethod) && call.Arguments.Any(argument => Refers(argument.Value, value))))
+                    .Where(value => operations.SelectMany(operation => Sides(operation, value)).Distinct().Count() is 1)
+                    .Select(static value => Diagnostic.Create(Rule, value.Locations.FirstOrDefault(), value.Name, value.Type.ToDisplayString(Shown))))
+                    block.ReportDiagnostic(found);
+            });
         });
 
         static bool Refers(IOperation operation, IParameterSymbol value) =>

@@ -185,7 +185,7 @@ public sealed class CatchAllArmTests : CSharpCodeFixVerifier<CatchAllArmAnalyzer
         """
         using Thinktecture;
 
-        [Union]
+        [RegularUnion]
         internal abstract partial record Shape {
             internal sealed record Circle(double Radius) : Shape;
             internal sealed record Square(double Side) : Shape;

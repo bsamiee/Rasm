@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
@@ -50,36 +49,29 @@ public sealed class CatchAllArmAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            INamedTypeSymbol? flags = types.GetOrCreateTypeByMetadataName("System.FlagsAttribute");
-            INamedTypeSymbol? adHoc = types.GetOrCreateTypeByMetadataName("Thinktecture.UnionAttributeBase");
-            INamedTypeSymbol? keyed = types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute`1");
-            ImmutableArray<INamedTypeSymbol> marks = [.. new[] {
-                adHoc, types.GetOrCreateTypeByMetadataName("Thinktecture.UnionAttribute"), types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute"), keyed,
-            }.OfType<INamedTypeSymbol>()];
-            ConcurrentDictionary<ITypeSymbol, AttributeData?> attributes = new(SymbolEqualityComparer.Default);
-            AttributeData? Mark(ITypeSymbol type) => attributes.GetOrAdd(type, held => held.GetAttributes().FirstOrDefault(data => marks.Any(mark => Derives(data.AttributeClass, mark))));
+            Generated generated = Generated.For(start.Compilation);
+            INamedTypeSymbol? flags = WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("System.FlagsAttribute");
             INamedTypeSymbol? Owned(ITypeSymbol type, CancellationToken token) {
                 token.ThrowIfCancellationRequested();
                 return type switch {
                     INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(element => Owned(element.Type, token)).FirstOrDefault(static owner => owner is not null),
                     INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable => Owned(nullable.TypeArguments[0], token),
-                    INamedTypeSymbol named when Mark(named) is not null => named,
+                    INamedTypeSymbol named when generated.Closed(named) is not null => named,
                     _ => null,
                 };
             }
             (INamedTypeSymbol Owner, Func<IOperation, bool> Case)? Union(IOperation subject, CancellationToken token) =>
                 Stripped(subject) switch {
                     IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member }
-                        when keyed is not null && Mark(owner) is { AttributeClass: { TypeArguments.Length: 1 } attribute } mark && Same(attribute, keyed)
+                        when generated.Keyed is { } keyed && generated.Closed(owner) is { AttributeClass: { TypeArguments.Length: 1 } attribute } mark && Same(attribute, keyed)
                             && member is IPropertySymbol or IFieldSymbol && string.Equals(member.Name, Key(mark), StringComparison.Ordinal) =>
                         (owner, static test => test is IConstantPatternOperation or IRelationalPatternOperation || (test is not IPatternOperation && test.ConstantValue.HasValue)),
                     IPropertyReferenceOperation { Instance.Type: INamedTypeSymbol owner, Property.Type.SpecialType: SpecialType.System_Object }
-                        when adHoc is not null && Mark(owner) is { AttributeClass: { } union } mark && Derives(union, adHoc)
+                        when generated.AdHoc is { } adHoc && generated.Closed(owner) is { AttributeClass: { } union } mark && Derives(union, adHoc)
                             && union.TypeArguments.AddRange(mark.ConstructorArguments.Select(static held => held.Value).OfType<ITypeSymbol>()) is { IsEmpty: false } cases =>
                         (owner, test => test is IPatternOperation { NarrowedType: var narrowed } && cases.Any(held => SymbolEqualityComparer.Default.Equals(held, narrowed))),
                     _ when subject.Type is { } type && Owned(type, token) is { } owner => (owner, test =>
-                        (test is IPatternOperation { NarrowedType: var narrowed } && !Same(narrowed, owner) && Derives(narrowed, owner))
+                        (test is IPatternOperation { NarrowedType: var narrowed } && ((!Same(narrowed, owner) && Derives(narrowed, owner)) || Among(narrowed, owner.UnionCaseTypes)))
                         || (test is IFieldReferenceOperation { Field: { IsStatic: true, Type: var item } } && Same(item, owner))),
                     _ => null,
                 };
