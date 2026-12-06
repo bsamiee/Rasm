@@ -35,6 +35,9 @@
         },
         "products/web/*": {
             "entry": ["server/main.ts"]
+        },
+        "tests/libs/typescript/data/database": {
+            "entry": ["do.worker.ts"]
         }
     }
 }
