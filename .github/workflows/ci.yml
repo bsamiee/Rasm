@@ -6,8 +6,20 @@ on:
         branches: [main]
     workflow_dispatch:
         inputs:
+            suite:
+                description: Select ordinary CI or host tests
+                type: choice
+                required: true
+                default: checks
+                options:
+                    - checks
+                    - blender
+                    - blender-ui
+                    - rhino-windows
+                    - rhino-macos
+                    - metal
             uncached:
-                description: Runs each row's Nx tasks past the task cache, to time them
+                description: Bypass the Nx task cache for checks
                 type: boolean
                 default: false
 
@@ -26,12 +38,11 @@ env:
     GIT_CONFIG_KEY_1: diff.renames
     GIT_CONFIG_VALUE_1: 'false'
     HK_LIBGIT2: 'false'
+    NX_DOTNET_REQUIRE_PROJECT_GRAPH: 'true'
     NX_SKIP_NX_CACHE: ${{ inputs.uncached == true }}
     CARGO_INCREMENTAL: '0'
     CARGO_UNSTABLE_MTIME_ON_USE: 'true'
     GH_TOKEN: ${{ github.token }}
-    NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
-    NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: ${{ case(github.event_name == 'pull_request', secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN, secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN) }}
 
 defaults:
     run:
@@ -40,6 +51,7 @@ defaults:
 jobs:
     shas:
         name: Base commit
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'checks' }}
         runs-on: ubuntu-slim
         timeout-minutes: 15
         outputs:
@@ -74,7 +86,7 @@ jobs:
                       targets: check,test,build
                       checks: true
                       cmake: true
-                      exclude: tag:technology:rust,tag:os:*,!tag:os:linux,tag:host:rhino,tag:host:browser,tag:host:unreal,tag:host:claude-code
+                      exclude: tag:technology:rust,tag:os:*,!tag:os:linux,tag:host:rhino,tag:host:metal,tag:host:browser,tag:host:unreal,tag:host:claude-code
                     - name: Rust check
                       runner: ubuntu-26.04
                       mise: ci-graph
@@ -106,20 +118,20 @@ jobs:
                       checks: true
                       cmake: true
                       steps: --step swiftlint --step swift-format --step plutil --step xcprojformatter
-                      exclude: '*,!tag:technology:cmake,tag:os:*,!tag:os:darwin,tag:host:rhino,tag:host:unreal,tag:host:claude-code'
+                      exclude: '*,!tag:technology:cmake,tag:os:*,!tag:os:darwin,tag:host:rhino,tag:host:metal,tag:host:unreal,tag:host:claude-code'
                     - name: Windows
                       runner: windows-2025
                       mise: ci,ci-llvm
                       targets: check,test
-                      configuration: headless
-                      host: tag:host:rhino
-                      exclude: '*,tag:os:*,!tag:os:win32,tag:technology:rust,tag:host:claude-code'
+                      exclude: '*,tag:os:*,!tag:os:win32,tag:technology:rust,tag:host:claude-code,tag:host:metal'
         runs-on: ${{ matrix.runner }}
         timeout-minutes: 120
         env:
             NX_BASE: ${{ needs.shas.outputs.base }}
             NX_HEAD: ${{ github.sha }}
             NX_RUN: &nx_run ${{ case(needs.shas.outputs.base != '', 'affected', 'run-many') }}
+            NX_SELF_HOSTED_REMOTE_CACHE_SERVER: &nx-server ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
+            NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: &nx-token ${{ case(github.event_name == 'pull_request', secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN, secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN) }}
             NX_BATCH_MODE: ${{ matrix.batch }}
             TARGETS: ${{ matrix.targets }}
             EXCLUDE: ${{ matrix.exclude }}
@@ -176,15 +188,13 @@ jobs:
                   [[ -z "${NX_BASE}" ]] || files=(--from-ref "${NX_BASE}" --to-ref "${NX_HEAD}")
                   hk check ${{ matrix.steps }} "${files[@]}"
             - id: scope
-              if: ${{ !cancelled() && (matrix.cargo || matrix.host) }}
+              if: ${{ !cancelled() && matrix.cargo }}
               run: |-
                   scope=()
                   [[ -z "${NX_BASE}" ]] || scope=(--affected)
-                  projects="$(nx show projects "${scope[@]}" --withTarget="${TARGETS}" --exclude="${SCOPE}" --json)"
+                  projects="$(nx show projects "${scope[@]}" --withTarget="${TARGETS}" --exclude="${EXCLUDE}" --json)"
                   affected="$(jq 'length > 0' <<< "${projects}")"
                   printf "affected=%s\n" "${affected}" >> "${GITHUB_OUTPUT}"
-              env:
-                  SCOPE: ${{ matrix.host && format('*,!{0}', matrix.host) || matrix.exclude }}
             - id: state
               if: ${{ !cancelled() && matrix.cargo && steps.scope.outputs.affected == 'true' }}
               uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
@@ -205,23 +215,10 @@ jobs:
                       ${{ env.CARGO_HOME }}/git/db
                   key: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
                   restore-keys: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-            - if: &rhino ${{ !cancelled() && matrix.host == 'tag:host:rhino' && steps.scope.outputs.affected == 'true' }}
-              run: |-
-                  major="$(yq -p xml -oy '.Project.PropertyGroup[] | select(.+@Label == "Rhino") | .RhinoVersion | split(".") | .[0]' Directory.Build.props)"
-                  installer="$(curl -fsS -o /dev/null -w '%{redirect_url}' --get --data-urlencode "slug=rhino-for-windows/${major}/latest" --data-urlencode "email=${RHINO_EMAIL}" https://www.rhino3d.com/www-api/download/direct)"
-                  printf "RHINO_INSTALLER=%s\n" "${installer}" >> "${GITHUB_ENV}"
-              env:
-                  RHINO_EMAIL: ${{ secrets.RHINO_EMAIL }}
-            - if: *rhino
-              uses: mcneel/setup-rhino3d@095a5ff63cdb7dc8383e229fc40ffa779915b0af # v4.0.0
-              with:
-                  email-address: ${{ secrets.RHINO_EMAIL }}
-                  download-url: ${{ env.RHINO_INSTALLER }}
             - if: ${{ !cancelled() }}
-              run: nx "${NX_RUN}" --targets="${TARGETS}" ${{ matrix.configuration && format('--configuration={0}', matrix.configuration) || '' }} --exclude="${EXCLUDE}"
+              run: nx "${NX_RUN}" --targets="${TARGETS}" --exclude="${EXCLUDE}"
               env:
                   NX_SKIP_NX_CACHE: ${{ inputs.uncached == true || github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
-                  RHINO_TOKEN: ${{ case(matrix.host == 'tag:host:rhino', secrets.RHINO_TOKEN, '') }}
             - if: ${{ !cancelled() && matrix.cmake }}
               run: |-
                   nx graph --print | jq --raw-output --binary '
@@ -286,10 +283,186 @@ jobs:
                       .cache/nx/workspace-data/project-graph.json
                       .cache/nx/workspace-data/*.db*
 
+    dotnet-host:
+        name: ${{ case(inputs.suite == 'rhino-windows', 'Rhino Windows headless', inputs.suite == 'rhino-macos', 'Rhino macOS interface', 'Metal') }}
+        if: ${{ github.event_name == 'workflow_dispatch' && contains(fromJSON('["rhino-windows","rhino-macos","metal"]'), inputs.suite) }}
+        runs-on: ${{ fromJSON(case(inputs.suite == 'rhino-windows', '["windows-2025"]', inputs.suite == 'rhino-macos', '["self-hosted","macOS","ARM64","rhino-licensed"]', '["self-hosted","macOS","ARM64","metal"]')) }}
+        timeout-minutes: 120
+        cache-mode: none
+        concurrency:
+            group: ${{ format('{0}-{1}', github.workflow, case(inputs.suite == 'rhino-windows', inputs.suite, 'macos')) }}
+            queue: max
+        env:
+            NX_SKIP_NX_CACHE: 'true'
+            PROJECTS: ${{ case(inputs.suite == 'rhino-windows', 'Rasm.Rhino.Tests', inputs.suite == 'rhino-macos', 'Rasm.Rhino.Tests,Arches.Tests,Darkroom.Tests', 'Rasm.Metal.Tests') }}
+            CONFIGURATION: ${{ case(inputs.suite == 'rhino-windows', 'headless', '') }}
+        steps:
+            - &host-checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - &desktop-session
+              name: Verify the active desktop session
+              if: ${{ inputs.suite == 'rhino-macos' || inputs.suite == 'blender-ui' }}
+              run: |-
+                  console="$(stat -f %u /dev/console)"
+                  session="$(launchctl managername)"
+                  [[ "${console}" == "${UID}" && "${session}" == Aqua ]] || { printf 'Run the agent in the active Aqua session\n' >&2; exit 1; }
+            - uses: $/.github/actions/tools
+              with:
+                  mise-env: ${{ case(runner.os == 'Windows', 'ci,ci-llvm', 'ci') }}
+            - id: rhino
+              name: Read the Rhino for Windows major version
+              if: ${{ inputs.suite == 'rhino-windows' }}
+              shell: pwsh
+              run: |-
+                  [string] $major = dotnet msbuild Directory.Build.props -getProperty:RhinoSdkMajor
+                  if ($LASTEXITCODE -ne 0 -or $major -notmatch '^[0-9]+$') { throw 'MSBuild did not provide a Rhino SDK major version' }
+                  "major=$major" >> $env:GITHUB_OUTPUT
+            - name: Install Rhino on Windows
+              if: ${{ inputs.suite == 'rhino-windows' }}
+              uses: mcneel/setup-rhino3d@095a5ff63cdb7dc8383e229fc40ffa779915b0af # v4.0.0
+              with:
+                  email-address: ${{ secrets.RHINO_EMAIL }}
+                  major-version: ${{ steps.rhino.outputs.major }}
+                  release-version: rc
+            - name: Install the macOS workload for Metal tests
+              if: ${{ inputs.suite == 'metal' }}
+              run: dotnet workload install macos --version 11.0.100.1
+            - name: Configure native dependencies
+              if: ${{ runner.os == 'macOS' }}
+              run: nx run-many --targets=configure--cmake
+            - name: Verify .NET host test selection
+              run: |-
+                  nx graph --print | jq --exit-status --arg projects "${PROJECTS}" --arg configuration "${CONFIGURATION}" '
+                      .graph.nodes as $nodes |
+                      ($projects | split(","))[] as $project |
+                      $nodes[$project].data.targets["test-host--dotnet"] as $target |
+                      ($configuration | select(length > 0) // $target.defaultConfiguration) as $config |
+                      if $target.executor != "@rasm/nx-dotnet:test" then error("Missing .NET host test target: " + $project)
+                      elif $config != null and $target.configurations[$config] == null then error("Missing configuration " + $config + " for " + $project)
+                      else {$project, configuration: ($target.configurations[$config // ""].configuration // $target.options.configuration)}
+                      end
+                  '
+            - name: Run .NET host tests
+              env:
+                  RHINO_TOKEN: ${{ case(inputs.suite == 'rhino-windows', secrets.RHINO_TOKEN, '') }}
+              run: |-
+                  options=()
+                  if [[ "${RUNNER_OS}" == Windows ]]; then
+                      [[ -n "${RHINO_TOKEN}" ]] || { printf 'RHINO_TOKEN is required for Rhino Windows tests\n' >&2; exit 1; }
+                  fi
+                  [[ -z "${CONFIGURATION}" ]] || options=(--configuration="${CONFIGURATION}")
+                  nx run-many --projects="${PROJECTS}" --targets=test-host--dotnet "${options[@]}" --parallel=1
+            - if: ${{ !cancelled() }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: ${{ inputs.suite }}-reports-${{ github.run_attempt }}
+                  if-no-files-found: &artifact-policy ${{ case(job.status == 'success', 'error', 'ignore') }}
+                  include-hidden-files: true
+                  path: |-
+                      .artifacts/dotnet/test
+                      .artifacts/dotnet/*.dmp
+
+    blender:
+        name: ${{ case(inputs.suite == 'blender-ui', 'Blender interface', 'Blender CPU tests') }}
+        if: ${{ github.event_name == 'workflow_dispatch' && contains(fromJSON('["blender","blender-ui"]'), inputs.suite) }}
+        runs-on: ${{ fromJSON(case(inputs.suite == 'blender-ui', '["self-hosted","macOS","ARM64","blender-ui"]', '["ubuntu-26.04"]')) }}
+        timeout-minutes: 60
+        cache-mode: none
+        concurrency:
+            group: ${{ format('{0}-{1}', github.workflow, case(inputs.suite == 'blender-ui', 'macos', inputs.suite)) }}
+            queue: max
+        env:
+            NX_SKIP_NX_CACHE: 'true'
+            BLENDER_TEST_ARTIFACTS: &blender-reports .artifacts/blender
+            PROJECTS: ${{ case(inputs.suite == 'blender-ui', 'rasm-extension-tests', 'rasm-extension-tests,rasm-darkroom-tests') }}
+            TARGET: ${{ case(inputs.suite == 'blender-ui', 'test--blender-ui', 'test--blender') }}
+        steps:
+            - *host-checkout
+            - *desktop-session
+            - uses: $/.github/actions/tools
+              with:
+                  mise-env: ci
+            - name: Download and verify the pinned Blender archive
+              env:
+                  PLATFORM: ${{ case(runner.os == 'Linux', 'linux-x64', 'macos-arm64') }}
+              run: |-
+                  release="$(yq -p toml -o json .config/blender-build.toml | jq --exit-status --raw-output --arg platform "${PLATFORM}" '
+                      . as $build | .builds[$platform] |
+                      if (.sha256 | test("^[a-f0-9]{64}$")) and ($build.build_hash | test("^[a-f0-9]{12}$"))
+                      then ["blender-\($build.version)-\($build.cycle)+\($build.branch).\($build.build_hash)-\(.suffix)", .sha256] | @tsv
+                      else error("Invalid Blender archive metadata for " + $platform)
+                      end
+                  ')"
+                  IFS=$'\t' read -r filename sha256 <<< "${release}"
+                  directory="$(mktemp -d "${RUNNER_TEMP}/blender.XXXXXX")"
+                  archive="${directory}/${filename}"
+                  daily='https://cdn.builder.blender.org/download/daily'
+                  curl -fsSL --retry 3 "${daily}/${filename}" -o "${archive}" ||
+                      curl -fsSL --retry 3 "${daily}/archive/${filename}" -o "${archive}"
+                  printf '%s  %s\n' "${sha256}" "${archive}" | shasum -a 256 -c -
+                  printf 'BLENDER_ARCHIVE=%s\n' "${archive}" >> "${GITHUB_ENV}"
+            - name: Extract Blender on Linux
+              if: ${{ runner.os == 'Linux' }}
+              run: |-
+                  directory="${BLENDER_ARCHIVE%/*}"
+                  tar -xJf "${BLENDER_ARCHIVE}" --strip-components=1 -C "${directory}"
+                  printf 'BLENDER_BIN=%s/blender\n' "${directory}" >> "${GITHUB_ENV}"
+            - name: Extract Blender on macOS
+              if: ${{ runner.os == 'macOS' }}
+              run: |-
+                  directory="${BLENDER_ARCHIVE%/*}"
+                  mountpoint="${directory}/mount"
+                  diskutil image attach --mountOptions nobrowse --readOnly --mountPoint "${mountpoint}" "${BLENDER_ARCHIVE}"
+                  trap 'diskutil eject "${mountpoint}" || exit 1' EXIT
+                  ditto "${mountpoint}/Blender.app" "${directory}/Blender.app"
+                  printf 'BLENDER_BIN=%s/Blender.app/Contents/MacOS/Blender\n' "${directory}" >> "${GITHUB_ENV}"
+            - name: Find the case directory for each Blender suite
+              run: |-
+                  nx graph --print | jq --exit-status --raw-output --arg projects "${PROJECTS}" --arg target "${TARGET}" '
+                      .graph.nodes as $nodes |
+                      ($projects | split(","))[] as $project |
+                      $nodes[$project].data as $data | $data.targets[$target] as $suite |
+                      if $suite.executor == "@rasm/nx-distribution:extension-test" and $suite.options.mode
+                      then [$project, $data.root, $suite.options.mode] | @tsv
+                      else error("Missing Blender target " + $target + " for " + $project)
+                      end
+                  ' > "${RUNNER_TEMP}/blender-suites.tsv"
+            - name: Run Blender suites
+              run: nx run-many --projects="${PROJECTS}" --targets="${TARGET}" --parallel=1
+            - name: Verify Blender case reports
+              run: |-
+                  shopt -s nullglob
+                  while IFS=$'\t' read -r project root mode; do
+                      suites=("${BLENDER_TEST_ARTIFACTS}/${project}/${mode}"/*/pytest.xml)
+                      cases=("${root}/${mode}"_*.py)
+                      if (( ${#suites[@]} != 1 || ${#cases[@]} == 0 )); then
+                          printf 'Expected one report and at least one case for %s\n' "${project}" >&2
+                          exit 1
+                      fi
+                      expected="$(jq -n --args '$ARGS.positional | map(rtrimstr(".py")) | sort' -- "${cases[@]##*/}")"
+                      yq -p xml -o json '.testsuites.testsuite' "${suites[0]}" | jq --exit-status --argjson expected "${expected}" '
+                          (.testcase // [] | if type == "array" then . else [.] end) as $tests |
+                          ($tests | map(."+@name" | capture("\\[(?<case>[^]]+)\\]$").case) | sort) as $cases |
+                          select(($tests | length) == ($expected | length)) |
+                          select($cases == $expected and (."+@tests" | tonumber) == ($expected | length)) |
+                          select([."+@skipped", ."+@failures", ."+@errors"] | all(tonumber == 0)) |
+                          {passed: $cases}
+                      '
+                  done < "${RUNNER_TEMP}/blender-suites.tsv"
+            - if: ${{ !cancelled() }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: ${{ inputs.suite }}-reports-${{ github.run_attempt }}
+                  if-no-files-found: *artifact-policy
+                  include-hidden-files: true
+                  path: *blender-reports
+
     unreal:
         name: Unreal Engine ${{ matrix.engine }}
         needs: shas
-        if: ${{ github.event_name != 'pull_request' && needs.shas.outputs.engines != '[]' }}
+        if: ${{ github.event_name != 'pull_request' && needs.shas.outputs.engines != '' && needs.shas.outputs.engines != '[]' }}
         strategy:
             fail-fast: false
             matrix:
@@ -306,6 +479,8 @@ jobs:
             NX_BASE: ${{ needs.shas.outputs.base }}
             NX_HEAD: ${{ github.sha }}
             NX_RUN: *nx_run
+            NX_SELF_HOSTED_REMOTE_CACHE_SERVER: *nx-server
+            NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: *nx-token
             HOME: /home/ue4
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'
         steps:

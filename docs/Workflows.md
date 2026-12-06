@@ -5,16 +5,16 @@ Reasons and runner behavior of GitHub Actions workflows their files do not state
 ## [01]-[PRINCIPLES]
 
 Rules every workflow follows:
-- Jobs run on GitHub-hosted runners, and Unreal Engine jobs alone on derby's runner, where role `Runner` pulls each engine image ahead of them
+- Unreal Engine jobs use Derby's runner. Manual Mac host tests use labeled Apple silicon runners. Other jobs use GitHub-hosted runners
 - Jobs install the tools and environments their own steps read, as a job waiting on another waits out its installs
 - Jobs wait for the jobs whose outputs they need alone, as each wait lengthens the chain a run ends with
 - Work no other job waits for runs as background steps of a job holding its tools, as each job installs its tools on a new machine
-- Jobs share one Nx remote cache with the owner's Mac, which pushes and manual runs write and pull request runs read alone
+- Ordinary CI shares one Nx remote cache with the owner's Mac. Pushes and manual checks can write to it. Pull requests have read access
 - State sits in the store its lifetime matches: task results in the Nx remote cache, cargo state in bucket `cargo`, graph and tool caches in Actions caches
 - Workflows `Deploy` and `Release` queue their runs (`queue: max`), as GitHub replaces a single pending run with a newer one and drops its request
 - Settings a measurement decided (runner label, mise environment, cache key, job placement) change in a commit naming a newer measurement
 - Pushes changing a file every task hashes, a lock file, or an Nx plugin follow a manual run of `CI` on a branch holding the pushed commits
-- Manual runs store every result the push reads and warm no Actions cache or cargo state, as both restore on `main` what `main` saved
+- Manual host tests bypass the task cache
 
 ## [02]-[CI]
 
@@ -25,7 +25,7 @@ Workflow `CI` concurrency, bases, and checkouts:
 - Pull requests compare with their merge base on the target branch through `nrwl/nx-set-shas`
 - Pushes compare with the closest first-parent ancestor of `HEAD` holding a successful push run of their workflow
 - Action `base` finds that ancestor in one listing of 1000 runs, as `nx-set-shas` `per-commit` spends one of a token's 1000 hourly requests per commit
-- Manual runs and pushes without a matching ancestor use `nx run-many` and `hk check --all`, covering files unchanged since the first commit
+- Manual checks and pushes without a matching ancestor use `nx run-many` and `hk check --all`
 - Jobs use `--exclude` to select projects by tag in both affected and full runs
 - `nx affected` compares file names between base and head, and reads lockfiles and root manifests changed between them at base
 - Rows clone every commit without file contents (`filter: blob:none`), each read at base costing one request
@@ -36,9 +36,9 @@ Workflow `CI` concurrency, bases, and checkouts:
 ## [03]-[CI_JOBS]
 
 Rows of workflow `CI`, job `unreal`, and the projects each runs:
-- Rows share one job body, and matrix fields set runner, mise environment, targets, configuration, exclusions, and checks
-- Rows start on every run, as a listing job would add a machine and a graph to each row's wait
-- Row `Linux` runs every Linux project but Rust crates and `host:rhino`, `host:browser`, `host:unreal`, and `host:claude-code` projects
+- Rows share one job body, and matrix fields set runner, mise environment, targets, exclusions, and checks
+- Ordinary CI runs start the matrix. Manual host selections run the requested suite alone
+- Row `Linux` excludes Rust crates and projects tagged `host:rhino`, `host:metal`, `host:browser`, `host:unreal` or `host:claude-code`
 - Rows `Rust check` and `Rust test` run Linux projects tagged `technology:rust`, target `check` apart from `test,build`, as both builds share no compile unit
 - Row `Rust Windows check` runs `check--clippy` of Rust projects no other OS tag limits on a Windows runner, as `rust-toolchain.toml` names no `targets` and no other machine compiles a `cfg(windows)` branch
 - Plugin `@rasm/nx-cargo` tags each crate `technology:rust` and root project `rasm` none, as crate names share no prefix
@@ -47,8 +47,9 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Rows setting `cmake` run `build--cmake` and `test--ctest` again per configuration a C++ project of their graph holds beside its default
 - Row `Windows` sets no `cmake`, as no C++ project builds there, and takes LLVM for the `clang++` .NET bindings read
 - Row `Browser` runs `host:browser` projects over `check,test,build,pack`
-- Row `macOS` runs `os:darwin` projects on `xcode-27` under Xcode `latest-stable` over `check,test,build,pack--dotnet`, Rhino, Unreal, and Claude Code projects aside, so .NET packs place native assets as releases do
-- Row `Windows` runs `check,test -c headless` over `os:win32` projects, Rust crates and Claude Code projects aside
+- Row `macOS` runs `check,test,build,pack--dotnet` for Darwin projects on `xcode-27` with Xcode `latest-stable`. Rhino, Metal, Unreal and Claude Code host tests are excluded
+- Row `Windows` runs `check,test` over `os:win32` projects and excludes Rust, Metal and Claude Code
+- Row `Windows` runs Rhino compile checks. Manual `rhino-windows` runs the licensed tests
 - Action `tools` deletes Android SDK, system .NET, GHC, and CodeQL on hosted Linux with under 40 GiB free, as LLVM unpacks to about 12 GB
 - Rows pull public test images with no Docker Hub sign-in, as Docker Hub applies no rate limit to GitHub-hosted runners
 - Jobs leave out `host:claude-code` projects, as no runner holds the engine declarations their programs list
@@ -57,14 +58,26 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Row `macOS` runs `hk check` steps `swiftlint`, `swift-format`, `plutil`, and `xcprojformatter`, as hk defines them on macOS alone
 - Workflow env `HK_LIBGIT2` runs `hk check` through `git`, as libgit2 fails on a file a partial clone lacks where `git` lists names without it
 - Row `Windows` runs no graph check, hk step, or background step, as background steps on Windows hit `event.json` locks and a cancel stops every step
-- Row `Windows` resolves `RHINO_INSTALLER` and installs Rhino after `nx show projects` finds a `host:rhino` project in scope
-- Headless Rhino tests on Windows hash `RHINO_INSTALLER` and run with core-hour token `RHINO_TOKEN`
 - Selenium Manager downloads stable Firefox and `geckodriver` for WebDriver suites, and the runner image holds the libraries Firefox loads
 - `pack--playwright` renders on row `Browser`, extension UI in the runner image's Linux `system-ui`
 - Job `unreal` runs on derby's runner, labels `self-hosted` and `unreal`, in push and manual runs alone, as a pull request would run its code on the machine
 - Job `unreal` runs selected `host:unreal` projects in Epic's `dev-slim` image of each engine a tracked `.uproject` names
 - Unreal projects hold their targets on every machine, and a task run without the engine its `.uproject` associates refuses, naming where it looked
 - Unreal image pulls sign in to GHCR as the repository owner, the account `EPIC_GHCR_TOKEN` belongs to
+
+In [CI](../.github/workflows/ci.yml), choose a `suite` under Run workflow. The default, `checks`, runs ordinary CI. Each host test suite requires fresh reports.
+
+| [INDEX] | [SUITE]         | [RUNNER_AND_PREREQUISITES]                                                               |
+| :-----: | :-------------- | :--------------------------------------------------------------------------------------- |
+|  [01]   | `blender`       | Hosted Linux CPU. CI verifies the archive pinned in `.config/blender-build.toml`         |
+|  [02]   | `blender-ui`    | Apple silicon Mac with a runner labeled `blender-ui` in Aqua                             |
+|  [03]   | `rhino-windows` | Hosted Windows with `RHINO_EMAIL` for downloads and `RHINO_TOKEN` for core-hour billing  |
+|  [04]   | `rhino-macos`   | Apple silicon Mac with licensed Rhino and a runner labeled `rhino-licensed` in Aqua      |
+|  [05]   | `metal`         | Apple silicon Mac labeled `metal` with the selected Xcode. CI installs the .NET workload |
+
+Windows CI installs McNeel's latest RC for the major version in `RhinoSdkVersion`. Rhino host tests on both platforms require that major version and a build at or above the numeric SDK version. [Directory.Build.props](../Directory.Build.props)
+
+Register a matching Mac runner before selecting its suite or GitHub leaves the job queued.
 
 ## [04]-[TOOLS]
 
@@ -187,6 +200,8 @@ Sources of run, job, and task times and cache hits:
 - Row `macOS` uploads each `test--xcodebuild` result bundle, holding attachments and window captures of failing tests
 - Rows upload each CMake build tree's `CMakeConfigureLog.yaml` and `LastTest.log`, where a failed configure and a failed suite write their detail
 - Rows upload `.artifacts/crashes`, where fuzz harnesses write each failing input and row `macOS` copies every `.ips` crash report of the run
+- Nx requires a complete TRX for each .NET test module. CI uploads reports from `.artifacts/dotnet/test`
+- To list .NET tests in the default Debug configuration, run `dotnet test --project <project> --list-tests`
 - Rows upload each .NET crash dump, and failed rows the managed stacks `dotnet-dump analyze` prints for every thread
 - `duckdb` reads the task database through `ATTACH '<file>' (TYPE sqlite)`, times in milliseconds
 - Batch executors stamp each task with its own start and end, and the critical path of a batch holds task times
@@ -195,5 +210,3 @@ Sources of run, job, and task times and cache hits:
 - Runs wait in a concurrency queue from their own `created_at` to the earliest `created_at` of their jobs
 - Manual runs of `CI` take input `uncached`, which runs each row's Nx tasks past the task cache
 - `NX_PERF_LOGGING=true` prints each task's time and graph creation times, and `NX_PROFILE=<file>` writes a trace of a run's tasks
-- `vitest bench workspace.bench.ts --reporter=verbose` in `tests/products/developer/nx/graph` times graph creation and one task per ecosystem
-- Task benchmarks time a cache restore, what every run pays, and a run past the cache over kept tool state, the least a change costs
