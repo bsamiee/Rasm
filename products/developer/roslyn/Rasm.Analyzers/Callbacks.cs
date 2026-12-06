@@ -48,22 +48,25 @@ public sealed class CapturedWriteAnalyzer : DiagnosticAnalyzer {
         Compilation compilation = context.Compilation;
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ControlFlow flow = ControlFlow.For(compilation);
-        INamespaceSymbol? languageExt = types.GetOrCreateTypeByMetadataName("LanguageExt.Atom`1")?.ContainingNamespace;
-        ImmutableArray<INamedTypeSymbol> atoms = [.. Atoms.SelectMany(name => languageExt?.GetTypeMembers(name) ?? [])];
+        LanguageExtTypes package = LanguageExtTypes.For(compilation);
+        ImmutableArray<INamedTypeSymbol> atoms = [.. Atoms.SelectMany(name => package.Root?.GetTypeMembers(name) ?? [])];
         ImmutableArray<INamedTypeSymbol> collections = [.. Collections.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
-        INamedTypeSymbol? prelude = types.GetOrCreateTypeByMetadataName("LanguageExt.Prelude");
         ImmutableHashSet<ISymbol> mutations = ImmutableHashSet.CreateRange<ISymbol>(SymbolEqualityComparer.Default, [
             .. atoms.Concat(collections).SelectMany(static owner => Members(owner,
-                "Swap", "SwapIO", "SwapMaybe", "SwapMaybeIO", "SwapKey", "Add", "AddOrUpdate", "AddOrUpdateRange", "AddRange", "Clear",
+                "Swap", "SwapIO", "SwapMaybe", "SwapMaybeIO", "SwapKey", "Add", "AddOrUpdate", "AddOrUpdateRange", "AddRange", "Append", "Clear",
                 "FilterInPlace", "MapInPlace", "BindInPlace", "FindOrAdd", "FindOrMaybeAdd", "Insert", "InsertRange", "Push", "Pop",
                 "Remove", "RemoveAll", "RemoveAt", "RemoveRange", "SetItem", "SetItems", "TryAdd", "TryAddRange", "TrySetItem", "TrySetItems",
-                "Enqueue", "Dequeue", "DequeueUnsafe", "TryDequeue", "TryPop", "Update", "Commute")),
-            .. Members(prelude, "swap", "commute"),
+                "Enqueue", "Dequeue", "DequeueUnsafe", "TryDequeue", "TryPop", "Update", "Commute",
+                "Concat", "Intersperse", "Skip", "Take", "TakeWhile", "Except", "Intersect", "Subtract", "SymmetricExcept", "Union", "RemoveOlderThan", "RemoveDeletedItemsOlderThan",
+                "UnionWith", "IntersectWith", "ExceptWith", "SymmetricExceptWith", "RemoveWhere", "Sort", "AddFirst", "AddLast", "AddBefore", "AddAfter", "RemoveFirst", "RemoveLast")),
+            .. collections.SelectMany(static owner => Members(owner, "Reverse")).Where(static method => method.ReturnsVoid),
+            .. Members(package.Prelude, "swap", "commute"),
             .. collections.SelectMany(static owner => owner.GetMembers()).OfType<IPropertySymbol>().Where(static property => property is { IsIndexer: true, SetMethod: not null }),
+            .. atoms.SelectMany(static owner => owner.GetMembers()).OfType<IPropertySymbol>().Where(property => property.SetMethod is not null && !Same(property.Type, package.IO)),
         ]);
         ImmutableHashSet<IMethodSymbol> suspended = ImmutableHashSet.CreateRange<IMethodSymbol>(SymbolEqualityComparer.Default, [
-            .. Members(types.GetOrCreateTypeByMetadataName("LanguageExt.IO"), "lift", "liftAsync"),
-            .. Members(prelude, "atomic", "atomicIO", "snapshot", "serial"),
+            .. Members(package.IOModule, "lift", "liftAsync", "liftVAsync"),
+            .. Members(package.Prelude, "atomic", "atomicIO", "snapshot", "serial"),
         ]);
         static IMethodSymbol Definition(IMethodSymbol method) => (method.ReducedFrom ?? method).OriginalDefinition;
         ConcurrentDictionary<ISymbol, bool> mutating = new(SymbolEqualityComparer.Default);
@@ -100,8 +103,8 @@ public sealed class CapturedWriteAnalyzer : DiagnosticAnalyzer {
             };
             IOperation? Mutated(IOperation operation) => operation switch {
                 IInvocationOperation call when Mutates(call.TargetMethod) => Receiver(call),
-                ISimpleAssignmentOperation { Target: IArrayElementReferenceOperation element } => element.ArrayReference,
-                ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Instance: { } receiver, Property: { IsIndexer: true } property } } when Mutates(property) => receiver,
+                IArrayElementReferenceOperation element when Written(element) => element.ArrayReference,
+                IPropertyReferenceOperation { Instance: { } receiver, Property: var property } reference when Written(reference) && Mutates(property) => receiver,
                 _ => null,
             };
             Stack<(IOperation Value, ImmutableArray<IInvocationOperation> Calls, ImmutableHashSet<IMethodSymbol> Seen)> pending = new(

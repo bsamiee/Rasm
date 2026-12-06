@@ -20,7 +20,7 @@ public sealed class LanguageExtCodeFix() : DocumentEditorCodeFix(
         SeparatedSyntaxList<CollectionElementSyntax> elements = ((CollectionExpressionSyntax)site).Elements;
         return FormattableString.Invariant($"Replace `{site}` with `{((SpreadElementSyntax)elements[0]).Expression}.Add({elements[1]})`");
     }, Append),
-    ("RASM1007", static (site, _) => FormattableString.Invariant($"Delete `{Called(site)}()`"), Unnarrow),
+    ("RASM1007", static (site, _) => FormattableString.Invariant($"Replace `{Narrowing(site)}` with `{Narrowed(Narrowing(site))}`"), Unnarrow),
     ("RASM1011", static (site, _) => FormattableString.Invariant($"Write `{site.FirstAncestorOrSelf<InvocationExpressionSyntax>()}` without its lift"), Continue)) {
 
     // --- [CALLS]
@@ -46,9 +46,19 @@ public sealed class LanguageExtCodeFix() : DocumentEditorCodeFix(
 
     // --- [NARROWINGS]
 
+    private static ExpressionSyntax Narrowing(SyntaxNode site) =>
+        site.FirstAncestorOrSelf<ExpressionSyntax>(static node => node is InvocationExpressionSyntax or PrefixUnaryExpressionSyntax or BinaryExpressionSyntax)!;
+
+    private static ExpressionSyntax Narrowed(ExpressionSyntax narrowing) =>
+        narrowing switch {
+            PrefixUnaryExpressionSyntax unary => unary.Operand,
+            BinaryExpressionSyntax binary => binary.Left,
+            _ => Receiver((InvocationExpressionSyntax)narrowing),
+        };
+
     private static void Unnarrow(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) =>
-        Replaced(editor, site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!, static (current, _) =>
-            current.CopyAnnotationsTo(Parenthesized(Extracted(current, Receiver((InvocationExpressionSyntax)current))))
+        Replaced(editor, Narrowing(site), static (current, _) =>
+            current.CopyAnnotationsTo(Parenthesized(Extracted(current, Narrowed((ExpressionSyntax)current))))
                 .WithAdditionalAnnotations(Formatter.Annotation));
 
     // --- [LIFTS]

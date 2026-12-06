@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
@@ -7,6 +8,13 @@ namespace Rasm.Analyzers.Tests.LanguageExt;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ErrorTypeTestTests : CSharpCodeFixVerifier<ErrorTypeTestAnalyzer, EmptyCodeFixProvider> {
+
+    // --- [EXPECTED]
+
+    private static readonly DiagnosticResult Reported = new("RASM1003", DiagnosticSeverity.Error);
+
+    // --- [TYPE_TESTS]
+
     [Fact]
     public Task ReportsCaseTestsOnAWholeErrorAndIgnoresAggregateTestsHeadTestsAndUntypedValues() => VerifyAnalyzerAsync(
         """
@@ -23,10 +31,10 @@ public sealed class ErrorTypeTestTests : CSharpCodeFixVerifier<ErrorTypeTestAnal
             internal static bool Boxed(object value) => value is Expected;
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Narrowing `error` to `Expected`", "error", "Expected"),
-        Diagnostic().WithLocation(1).WithArguments("Narrowing `error` to `Expected`", "error", "Expected"),
-        Diagnostic().WithLocation(2).WithArguments("Narrowing `error` to `Expected`", "error", "Expected"),
-        Diagnostic().WithLocation(3).WithArguments("`error.GetType()`", "error", "<case>"));
+        Reported.WithLocation(0).WithArguments("error", "Expected"),
+        Reported.WithLocation(1).WithArguments("error", "Expected"),
+        Reported.WithLocation(2).WithArguments("error", "Expected"),
+        Reported.WithLocation(3).WithArguments("error"));
 
     [Fact]
     public Task IgnoresTypeTestsOnLeavesTheErrorIteratesAndReportsThemOnAnotherSequence() => VerifyAnalyzerAsync(
@@ -46,7 +54,7 @@ public sealed class ErrorTypeTestTests : CSharpCodeFixVerifier<ErrorTypeTestAnal
             internal static bool Wrapped(Error error) => Seq(error).Exists(static item => {|#0:item is Expected|});
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Narrowing `item` to `Expected`", "item", "Expected"));
+        Reported.WithLocation(0).WithArguments("item", "Expected"));
 
     [Fact]
     public Task ReportsSwitchArmsBeforeAManyErrorsArmAndIgnoresArmsAfterIt() => VerifyAnalyzerAsync(
@@ -68,6 +76,6 @@ public sealed class ErrorTypeTestTests : CSharpCodeFixVerifier<ErrorTypeTestAnal
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Narrowing `error` to `Expected`", "error", "Expected"),
-        Diagnostic().WithLocation(1).WithArguments("Narrowing `error` to `Expected`", "error", "Expected"));
+        Reported.WithLocation(0).WithArguments("error", "Expected"),
+        Reported.WithLocation(1).WithArguments("error", "Expected"));
 }

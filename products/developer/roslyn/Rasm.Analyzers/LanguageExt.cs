@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -7,6 +8,80 @@ using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Rasm.Analyzers;
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class LanguageExtTypes {
+    private static readonly ConditionalWeakTable<Compilation, LanguageExtTypes> Compilations = new();
+    private readonly ImmutableArray<IMethodSymbol> narrowings;
+
+    private LanguageExtTypes(WellKnownTypeProvider types) {
+        Prelude = types.GetOrCreateTypeByMetadataName("LanguageExt.Prelude");
+        Fin = types.GetOrCreateTypeByMetadataName("LanguageExt.Fin`1");
+        Validation = types.GetOrCreateTypeByMetadataName("LanguageExt.Validation`2");
+        Either = types.GetOrCreateTypeByMetadataName("LanguageExt.Either`2");
+        Try = types.GetOrCreateTypeByMetadataName("LanguageExt.Try`1");
+        Option = types.GetOrCreateTypeByMetadataName("LanguageExt.Option`1");
+        Seq = types.GetOrCreateTypeByMetadataName("LanguageExt.Seq`1");
+        IOModule = types.GetOrCreateTypeByMetadataName("LanguageExt.IO");
+        IO = types.GetOrCreateTypeByMetadataName("LanguageExt.IO`1");
+        Kind = types.GetOrCreateTypeByMetadataName("LanguageExt.Traits.K`2");
+        Error = types.GetOrCreateTypeByMetadataName("LanguageExt.Common.Error");
+        ManyErrors = types.GetOrCreateTypeByMetadataName("LanguageExt.Common.ManyErrors");
+        Lower = types.GetOrCreateTypeByMetadataName("LanguageExt.Lower");
+        ApplicativeExtensions = types.GetOrCreateTypeByMetadataName("LanguageExt.ApplicativeExtensions");
+        OptionExtensions = types.GetOrCreateTypeByMetadataName("LanguageExt.OptionExtensions");
+        UnsafeValueAccessExtensions = types.GetOrCreateTypeByMetadataName("LanguageExt.UnsafeValueAccess.UnsafeValueAccessExtensions");
+        narrowings = [.. Methods("As", WellKnownMemberNames.UnaryPlusOperatorName, WellKnownMemberNames.RightShiftOperatorName)
+            .Where(method => method.Parameters.Skip(1).All(parameter => Same(parameter.Type, Lower)))];
+    }
+
+    internal INamespaceSymbol? Root => Prelude?.ContainingNamespace;
+
+    internal INamedTypeSymbol? Prelude { get; }
+
+    internal INamedTypeSymbol? Fin { get; }
+
+    internal INamedTypeSymbol? Validation { get; }
+
+    internal INamedTypeSymbol? Either { get; }
+
+    internal INamedTypeSymbol? Try { get; }
+
+    internal INamedTypeSymbol? Option { get; }
+
+    internal INamedTypeSymbol? Seq { get; }
+
+    internal INamedTypeSymbol? IOModule { get; }
+
+    internal INamedTypeSymbol? IO { get; }
+
+    internal INamedTypeSymbol? Kind { get; }
+
+    internal INamedTypeSymbol? Error { get; }
+
+    internal INamedTypeSymbol? ManyErrors { get; }
+
+    internal INamedTypeSymbol? Lower { get; }
+
+    internal INamedTypeSymbol? ApplicativeExtensions { get; }
+
+    internal INamedTypeSymbol? OptionExtensions { get; }
+
+    internal INamedTypeSymbol? UnsafeValueAccessExtensions { get; }
+
+    internal static LanguageExtTypes For(Compilation compilation) => Compilations.GetValue(compilation, static held => new(WellKnownTypeProvider.GetOrCreate(held)));
+
+    internal ImmutableArray<IMethodSymbol> Methods(params string[] names) => Root is null ? [] : [.. Root.GetTypeMembers().SelectMany(type => Members(type, names))];
+
+    internal IOperation? Narrowed(IOperation operation) =>
+        operation switch {
+            IInvocationOperation call when Parameterless(call) && Among(call.TargetMethod, narrowings) => Receiver(call),
+            IUnaryOperation { OperatorMethod: { } method } unary when Among(method, narrowings) => unary.Operand,
+            IBinaryOperation { OperatorMethod: { } method } binary when Among(method, narrowings) => binary.LeftOperand,
+            _ => null,
+        };
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -22,7 +97,7 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Implicit conversions replace `Fin` or `Validation` factory calls, case constructions, and arm casts when overloads and arm types hold.",
+        "Implicit conversions replace `Fin`, `Either`, `Validation`, or `Try` factory calls, case constructions, and arm casts when overloads and arm types hold.",
         Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -31,24 +106,26 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            if (types.GetOrCreateTypeByMetadataName("LanguageExt.Fin`1") is not { } fin || types.GetOrCreateTypeByMetadataName("LanguageExt.Validation`2") is not { } validation) return;
+            if (LanguageExtTypes.For(start.Compilation) is not { Fin: { } fin, Validation: { } validation, Either: { } either, Try: { } attempt }) return;
             ImmutableArray<ISymbol> factories = Declared(
                 start.Compilation,
                 "M:LanguageExt.Fin.Succ``1(``0)",
                 "M:LanguageExt.Fin.Fail``1(LanguageExt.Common.Error)",
+                "M:LanguageExt.Either.Right``2(``1)",
+                "M:LanguageExt.Either.Left``2(``0)",
                 "M:LanguageExt.Validation.Success``2(``1)",
                 "M:LanguageExt.Validation.Fail``2(``0)",
+                "M:LanguageExt.Try.Fail``1(LanguageExt.Common.Error)",
                 "M:LanguageExt.Prelude.FinSucc``1(``0)",
                 "M:LanguageExt.Prelude.FinFail``1(LanguageExt.Common.Error)",
+                "M:LanguageExt.Prelude.Right``1(``0)",
+                "M:LanguageExt.Prelude.Left``1(``0)",
                 "M:LanguageExt.Prelude.Pure``1(``0)",
                 "M:LanguageExt.Prelude.Fail``1(``0)",
                 "M:LanguageExt.Prelude.Success``2(``1)",
                 "M:LanguageExt.Prelude.Fail``2(``0)");
-            ImmutableArray<INamedTypeSymbol> cases = [
-                .. fin.GetTypeMembers().Where(nested => Derives(nested, fin)),
-                .. validation.GetTypeMembers().Where(nested => Derives(nested, validation)),
-            ];
+            ImmutableArray<INamedTypeSymbol> targets = [fin, either, validation, attempt];
+            ImmutableArray<INamedTypeSymbol> cases = [.. targets.SelectMany(static target => target.GetTypeMembers().Where(nested => Derives(nested, target)))];
             (IOperation Lift, INamedTypeSymbol Target, IMethodSymbol Conversion, ExpressionSyntax Value, SyntaxNode Scope)? Candidate(IOperation operation) {
                 IParameterSymbol? parameter = operation switch {
                     IInvocationOperation { Arguments: { Length: 1 } arguments } call when Among(call.TargetMethod, factories) => arguments[0].Parameter,
@@ -58,7 +135,7 @@ public sealed class ResultLiftAnalyzer : DiagnosticAnalyzer {
                 };
                 return parameter is not null
                     && (operation.Parent is IConversionOperation { IsImplicit: true } converted ? converted.Type : operation.Type) is INamedTypeSymbol target
-                    && (Same(target, fin) || Same(target, validation))
+                    && Among(target, targets)
                     && Unlifted(operation.Syntax) is { } value
                     && operation.SemanticModel?.ClassifyConversion(value, target) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: { Parameters: { Length: 1 } sources } conversion }
                     && SymbolEqualityComparer.Default.Equals(sources[0].Type, parameter.Type)
@@ -158,30 +235,44 @@ public sealed class ErrorTypeTestAnalyzer : DiagnosticAnalyzer {
 
     // --- [RULES]
 
-    private static readonly DiagnosticDescriptor Rule = new(
+    private const string Title = "Type test on `Error`, call `IsType` or `Filter`";
+
+    private const string Description = "Classify `Error` values able to hold `ManyErrors` with `IsType` or `Filter` over casts, type tests, switch arms, or `GetType()`.";
+
+    private static readonly DiagnosticDescriptor Narrowing = new(
         "RASM1003",
-        "Type test on `Error`, call `IsType` or `Filter`",
-        "{0} misses errors inside `ManyErrors`, call `{1}.IsType<{2}>()` or bind fields through `{1}.Filter<{2}>().Head is {2} <name>`",
+        Title,
+        "Narrowing `{0}` to `{1}` misses errors inside `ManyErrors`, call `{0}.IsType<{1}>()` or bind fields through `{0}.Filter<{1}>().Head is {1} <name>`",
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Classify `Error` values able to hold `ManyErrors` with `IsType` or `Filter` over casts, type tests, switch arms, or `GetType()`.",
+        Description,
         Link());
 
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+    private static readonly DiagnosticDescriptor Reflected = new(
+        "RASM1003",
+        Title,
+        "`{0}.GetType()` misses errors inside `ManyErrors`, call `{0}.IsType<E>()` per case type `E` or bind fields through `{0}.Filter<E>().Head is E <name>`",
+        Categories.LanguageExt,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        Description,
+        Link());
+
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Narrowing, Reflected];
 
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            if (types.GetOrCreateTypeByMetadataName("LanguageExt.Common.Error") is not { } error || types.GetOrCreateTypeByMetadataName("LanguageExt.Common.ManyErrors") is not { } many) return;
+            if (LanguageExtTypes.For(start.Compilation) is not { Error: { } error, ManyErrors: { } many }) return;
             ImmutableArray<ISymbol> leaves = Declared(
                 start.Compilation,
                 "P:LanguageExt.Common.Error.Head",
                 "M:LanguageExt.Common.Error.AsIterable",
                 "M:LanguageExt.Common.Error.FoldM``2(System.Func{LanguageExt.Common.Error,LanguageExt.Traits.K{``0,``1}})",
-                "M:LanguageExt.Common.Error.ForAllM``2(System.Func{LanguageExt.Common.Error,LanguageExt.Traits.K{``0,``1}})");
+                "M:LanguageExt.Common.Error.ForAllM``2(System.Func{LanguageExt.Common.Error,LanguageExt.Traits.K{``0,``1}})",
+                "P:LanguageExt.Common.ManyErrors.Errors");
             ISymbol? runtime = start.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers(nameof(GetType)).FirstOrDefault();
             bool Typed(IOperation value) => Same(value.Type, error);
             bool Case(ITypeSymbol? type) => !Same(type, error) && !Derives(type, many) && Derives(type, error);
@@ -190,7 +281,12 @@ public sealed class ErrorTypeTestAnalyzer : DiagnosticAnalyzer {
             ITypeSymbol? Narrowed(IOperation pattern) =>
                 pattern.DescendantsAndSelf().OfType<IPatternOperation>().Where(nested => Same(nested.InputType, error)).Select(static nested => nested.NarrowedType).FirstOrDefault(Case);
             bool Visits(ISymbol member) => Overridden(member).Any(held => Among(held, leaves));
-            bool Iterated(IOperation? source) => source is not null && Stripped(source) is IInvocationOperation call && (Visits(call.TargetMethod) || Iterated(Receiver(call)));
+            bool Iterated(IOperation? source) =>
+                source is not null && Stripped(source) switch {
+                    IInvocationOperation call => Visits(call.TargetMethod) || Iterated(Receiver(call)),
+                    IPropertyReferenceOperation reference => Visits(reference.Property),
+                    _ => false,
+                };
             bool Leaf(IOperation tested) =>
                 Stripped(tested) switch {
                     IPropertyReferenceOperation reference => Visits(reference.Property),
@@ -214,12 +310,9 @@ public sealed class ErrorTypeTestAnalyzer : DiagnosticAnalyzer {
             Report<IOperation>(
                 start,
                 [OperationKind.IsType, OperationKind.IsPattern, OperationKind.Conversion, OperationKind.Invocation, OperationKind.SwitchExpression, OperationKind.Switch],
-                (operation, _) => Tests(operation).Where(test => !Leaf(test.Tested)).Select(static test => Diagnostic.Create(
-                    Rule,
-                    test.Site.Syntax.GetLocation(),
-                    test.Type is null ? $"`{test.Site.Syntax}`" : $"Narrowing `{test.Tested.Syntax}` to `{test.Type.ToDisplayString(Shown)}`",
-                    test.Tested.Syntax,
-                    test.Type?.ToDisplayString(Shown) ?? "<case>")));
+                (operation, _) => Tests(operation).Where(test => !Leaf(test.Tested)).Select(static test => test.Type is { } type
+                    ? Diagnostic.Create(Narrowing, test.Site.Syntax.GetLocation(), test.Tested.Syntax, type.ToDisplayString(Shown))
+                    : Diagnostic.Create(Reflected, test.Site.Syntax.GetLocation(), test.Tested.Syntax)));
         });
     }
 }
@@ -236,7 +329,7 @@ public sealed class ValidationRoundTripAnalyzer : DiagnosticAnalyzer {
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Compose `Fin` operands as `Fin` over a parameterless `Validation` round trip, direct or through `Apply` or `Traverse`.",
+        "Compose `Fin` operands as `Fin` over a parameterless `Validation` round trip, direct or through `Apply`, `Traverse`, or `TraverseM`.",
         Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -245,11 +338,9 @@ public sealed class ValidationRoundTripAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            if (types.GetOrCreateTypeByMetadataName("LanguageExt.Fin`1") is not { } fin || types.GetOrCreateTypeByMetadataName("LanguageExt.Validation`2") is not { } validation
-                || types.GetOrCreateTypeByMetadataName("LanguageExt.Traits.K`2") is not { } kind) return;
-            ImmutableArray<IMethodSymbol> applies = Members(types.GetOrCreateTypeByMetadataName("LanguageExt.ApplicativeExtensions"), "Apply");
-            ImmutableArray<IMethodSymbol> traversals = [.. kind.ContainingNamespace.ContainingNamespace.GetTypeMembers().SelectMany(static type => Members(type, "Traverse"))];
+            if (LanguageExtTypes.For(start.Compilation) is not { Fin: { } fin, Validation: { } validation, Kind: { } kind } package) return;
+            ImmutableArray<IMethodSymbol> applies = Members(package.ApplicativeExtensions, "Apply");
+            ImmutableArray<IMethodSymbol> traversals = package.Methods("Traverse", "TraverseM");
             IOperation? Source(IOperation operation, INamedTypeSymbol from, INamedTypeSymbol to) =>
                 operation is IInvocationOperation call && Same(call.TargetMethod.ContainingAssembly, fin.ContainingAssembly) && Parameterless(call)
                 && Receiver(call) is { } held && Same(held.Type, from) && Same(call.Type, to) ? Stripped(held) : null;
@@ -303,7 +394,7 @@ public sealed class SeqSpreadAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
-            if (WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("LanguageExt.Seq`1") is not { } seq) return;
+            if (LanguageExtTypes.For(start.Compilation).Seq is not { } seq) return;
             static bool Stepped(IOperation operation, ISymbol held) =>
                 Ancestor<IOperation>(operation, static step => step is IAnonymousFunctionOperation { Symbol.Parameters.Length: > 1 } or ILoopOperation) switch {
                     IAnonymousFunctionOperation { Symbol: { Parameters: var parameters } folder } => Same(parameters[0], held) && SymbolEqualityComparer.Default.Equals(parameters[0].Type, folder.ReturnType),
@@ -327,12 +418,12 @@ public sealed class RedundantNarrowingAnalyzer : DiagnosticAnalyzer {
 
     private static readonly DiagnosticDescriptor Rule = new(
         "RASM1007",
-        "Redundant `As`, delete the call",
-        "`{0}()` narrows `{1}` to itself, delete the call",
+        "Redundant `As` or downcast operator, delete the narrowing",
+        "`{0}` narrows `{1}` to itself, write `{2}`",
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Delete parameterless narrowing calls on a `K<F, A>` conversion returning the converted value's type.",
+        "Delete `As()`, unary `+`, and `>> lower` narrowings of a `K<F, A>` conversion returning the converted value's type.",
         Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -341,12 +432,11 @@ public sealed class RedundantNarrowingAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
-            if (WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("LanguageExt.Traits.K`2") is not { } kind) return;
-            ImmutableArray<IMethodSymbol> narrowings = [.. kind.ContainingNamespace.ContainingNamespace.GetTypeMembers().SelectMany(static type => Members(type, "As"))];
-            Report<IInvocationOperation>(start, [OperationKind.Invocation], (call, _) =>
-                Among(call.TargetMethod, narrowings) && Parameterless(call) && Receiver(call) is IConversionOperation { IsImplicit: true, Type: var trait, Operand.Type: { } held }
-                && Same(trait, kind) && SymbolEqualityComparer.Default.Equals(held, call.Type)
-                    ? [Diagnostic.Create(Rule, Named(call), call.TargetMethod.Name, held.ToDisplayString(Shown))]
+            if (LanguageExtTypes.For(start.Compilation) is not { Kind: { } kind } package) return;
+            Report<IOperation>(start, [OperationKind.Invocation, OperationKind.Unary, OperationKind.Binary], (operation, _) =>
+                package.Narrowed(operation) is IConversionOperation { IsImplicit: true, Type: var trait, Operand: { Type: { } held } narrowed }
+                && Same(trait, kind) && SymbolEqualityComparer.Default.Equals(held, operation.Type)
+                    ? [Diagnostic.Create(Rule, Named(operation), operation.Syntax, held.ToDisplayString(Shown), narrowed.Syntax)]
                     : []);
         });
     }
@@ -383,17 +473,16 @@ public sealed class OptionHandlerAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            if (types.GetOrCreateTypeByMetadataName("LanguageExt.Fin`1") is not { } fin || types.GetOrCreateTypeByMetadataName("LanguageExt.Option`1") is not { } option) return;
+            if (LanguageExtTypes.For(start.Compilation) is not { Fin: { } fin, Option: { } option, Either: { } either, Validation: { } validation, Try: { } attempt } package) return;
             ISymbol? identity = Declared(start.Compilation, "M:LanguageExt.Prelude.identity``1(``0)").FirstOrDefault();
             ISymbol? matched = Declared(start.Compilation, "P:LanguageExt.Option`1.Case").FirstOrDefault();
             ISymbol? some = Declared(start.Compilation, "P:LanguageExt.Option`1.IsSome").FirstOrDefault();
             ISymbol? none = Declared(start.Compilation, "P:LanguageExt.Option`1.IsNone").FirstOrDefault();
-            IMethodSymbol? toNullable = Members(types.GetOrCreateTypeByMetadataName("LanguageExt.OptionExtensions"), "ToNullable").SingleOrDefault();
-            IMethodSymbol? unsafeValue = Members(types.GetOrCreateTypeByMetadataName("LanguageExt.UnsafeValueAccess.UnsafeValueAccessExtensions"), "ValueUnsafe")
-                .FirstOrDefault(method => Same(method.Parameters[0].Type, option));
+            IMethodSymbol? toNullable = Members(package.OptionExtensions, "ToNullable").SingleOrDefault();
+            IMethodSymbol? unsafeValue = Members(package.UnsafeValueAccessExtensions, "ValueUnsafe").FirstOrDefault(method => Same(method.Parameters[0].Type, option));
             ImmutableArray<IMethodSymbol> maps = Members(option, "Map");
-            ImmutableArray<IMethodSymbol> matches = [.. Members(fin, "Match"), .. Members(option, "Match")];
+            ImmutableArray<INamedTypeSymbol> results = [fin, option, either, validation, attempt];
+            ImmutableArray<IMethodSymbol> matches = [.. results.SelectMany(static result => Members(result, "Match"))];
             ImmutableArray<IMethodSymbol> fallbacks = Members(option, "IfNone");
             ITypeSymbol? Identity(IOperation value) =>
                 Stripped(value) switch {
@@ -431,25 +520,26 @@ public sealed class OptionHandlerAnalyzer : DiagnosticAnalyzer {
             }
             bool Unwraps(IOperation value, IOperation tested, CancellationToken token) => Stripped(value) is IConversionOperation { IsImplicit: false, Operand: var source } && Held(source, tested, token);
             (DiagnosticDescriptor Rule, object[] Arguments)? Handled(IInvocationOperation call) {
-                if (Receiver(call) is not { } receiver || call.TargetMethod.ContainingType is not { } owner || (!Same(owner, fin) && !Same(owner, option))) return null;
+                if (Receiver(call) is not { } receiver || call.TargetMethod.ContainingType is not { } owner || !Among(owner, results)) return null;
                 ImmutableArray<IArgumentOperation> handled = [.. call.Arguments.Where(argument => argument.Value != receiver)];
                 bool optional = Same(owner, option);
                 ITypeSymbol element = owner.TypeArguments[0];
                 object[] unwrapped = Read(receiver, element);
                 if (optional && Among(call.TargetMethod, fallbacks) && handled.Length is 1 && Empty(handled[0].Value) && Nulled(element, call.Type))
                     return (Nullable, unwrapped);
-                if (handled.Length is not 2 || !Among(call.TargetMethod, matches) || !handled.All(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate)) return null;
+                if (handled.Length is not 2 || !Among(call.TargetMethod, matches)) return null;
                 IArgumentOperation? kept = handled.FirstOrDefault(argument => Identity(argument.Value) is not null);
                 IArgumentOperation other = handled.First(argument => argument != kept);
                 return (kept, optional && Empty(other.Value) && Nulled(element, call.Type)) switch {
                     (not null, true) => (Nullable, unwrapped),
-                    (null, _) when optional && handled.FirstOrDefault(static argument => !Empty(argument.Value)) is { } mapped && handled.Any(static argument => Empty(argument.Value))
+                    (null, _) when optional && handled.FirstOrDefault(static argument => !Empty(argument.Value) && argument.Parameter?.Type is INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: 1 }) is { } mapped
+                        && handled.Any(static argument => Empty(argument.Value))
                         && call.Type is { IsReferenceType: true } or INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } =>
                         (Nullable, [receiver.Syntax, $"{receiver.Syntax}.{maps[0].Name}<{call.Type.ToDisplayString(Shown)}>({mapped.Value.Syntax}).{unsafeValue!.Name}()"]),
                     ( { Value: var value, Parameter: var parameter }, false) when SymbolEqualityComparer.Default.Equals(Identity(value), call.Type)
-                        && owner.GetMembers().OfType<IMethodSymbol>().FirstOrDefault(member => member is { IsStatic: false, Parameters.Length: 1 } && !Same(member, call.TargetMethod)
+                        && owner.GetMembers().OfType<IMethodSymbol>().Where(member => member is { IsStatic: false, Parameters.Length: 1 } && !Same(member, call.TargetMethod)
                             && SymbolEqualityComparer.IncludeNullability.Equals(member.Parameters[0].Type, other.Parameter!.Type)
-                            && SymbolEqualityComparer.IncludeNullability.Equals(member.ReturnType, call.Type)) is { } named =>
+                            && SymbolEqualityComparer.IncludeNullability.Equals(member.ReturnType, call.Type)).ToImmutableArray() is [var named] =>
                         (Passed, [call.TargetMethod.Name, parameter!.Name, $"{receiver.Syntax}.{named.Name}({other.Value.Syntax})"]),
                     _ => null,
                 };
@@ -481,12 +571,12 @@ public sealed class LiftedContinuationAnalyzer : DiagnosticAnalyzer {
 
     private static readonly DiagnosticDescriptor Rule = new(
         "RASM1011",
-        "`IO.lift` thunk or `IO.pure` value returned from a continuation, write the value",
+        "`IO.lift` thunk, `IO.pure` value, or `Pure` value returned from a continuation, write the value",
         "`{0}` continuation returns `{1}`, write `{2}`",
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "`IO` `Bind` and `SelectMany` continuations return no `IO.lift` thunk or `IO.pure` value as their whole result, a body with no call or side effect becomes `Map` under `Bind` and `let` in a later `from` clause, a body returning its parameter leaves the `Bind` receiver, a `Fin` or `Either` thunk lifts its value.",
+        "`IO` `Bind` and `SelectMany` continuations return no `IO.lift` thunk, `IO.pure` value, or `Pure` value as their whole result, a body with no call or side effect becomes `Map` under `Bind` and `let` in a later `from` clause, a body returning its parameter leaves the `Bind` receiver, a `Fin` or `Either` thunk lifts its value.",
         Link());
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
@@ -495,19 +585,16 @@ public sealed class LiftedContinuationAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            if (types.GetOrCreateTypeByMetadataName("LanguageExt.IO") is not { } io || types.GetOrCreateTypeByMetadataName("LanguageExt.IO`1") is not { } effect) return;
-            (ImmutableArray<IMethodSymbol> lifts, ImmutableArray<IMethodSymbol> pures, ImmutableArray<IMethodSymbol> binds, ImmutableArray<IMethodSymbol> maps) = (Members(io, "lift"), Members(io, "pure"), Members(effect, "Bind"), Members(effect, "Map"));
+            if (LanguageExtTypes.For(start.Compilation) is not { IOModule: { } io, IO: { } effect } package) return;
+            (ImmutableArray<IMethodSymbol> lifts, ImmutableArray<IMethodSymbol> binds, ImmutableArray<IMethodSymbol> maps) = (Members(io, "lift"), Members(effect, "Bind"), Members(effect, "Map"));
+            ImmutableArray<IMethodSymbol> pures = [.. Members(io, "pure"), .. Members(package.Prelude, "Pure")];
             ImmutableArray<IMethodSymbol> continuations = [.. binds, .. Members(effect, "SelectMany")];
-            ImmutableArray<IMethodSymbol> narrowings = [.. io.ContainingNamespace.GetTypeMembers().SelectMany(static type => Members(type, "As"))];
             ImmutableArray<ITypeSymbol> values = [.. lifts.Where(static lift => lift.Parameters is { Length: 1 } parameters && parameters[0].Type.TypeKind is not TypeKind.Delegate).Select(static lift => lift.Parameters[0].Type.OriginalDefinition)];
             if (lifts.IsEmpty || maps.IsEmpty) return;
             bool Valued(ITypeSymbol? type) => type is not null && values.Contains(type.OriginalDefinition, SymbolEqualityComparer.Default);
             bool Held(IOperation? receiver, CancellationToken token) {
                 IOperation? source = receiver is null ? null : Stripped(receiver);
-                source = source is not IInvocationOperation narrowed || !Among(narrowed.TargetMethod, narrowings) || !Parameterless(narrowed) ? source
-                    : Receiver(narrowed) is { } inner ? Stripped(inner)
-                    : null;
+                source = source is not null && package.Narrowed(source) is { } inner ? Stripped(inner) : source;
                 if (source is ILocalReferenceOperation { Local.DeclaringSyntaxReferences: { Length: 1 } declared } local
                     && declared[0].GetSyntax(token) is VariableDeclaratorSyntax { Initializer.Value: var initial }) source = local.SemanticModel?.GetOperation(initial, token);
                 return source is IInvocationOperation { Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: GenericNameSyntax } } } lifted
@@ -580,10 +667,11 @@ public sealed class MapFlattenAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
-            if (WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("LanguageExt.Fin`1")?.ContainingAssembly is not { } owner) return;
-            bool Owned(IInvocationOperation call, string name) => string.Equals(call.TargetMethod.Name, name, StringComparison.Ordinal) && Same(call.TargetMethod.ContainingAssembly, owner);
+            LanguageExtTypes package = LanguageExtTypes.For(start.Compilation);
+            (ImmutableArray<IMethodSymbol> maps, ImmutableArray<IMethodSymbol> flattens) = (package.Methods("Map"), package.Methods("Flatten"));
+            if (maps.IsEmpty || flattens.IsEmpty) return;
             Report<IInvocationOperation>(start, [OperationKind.Invocation], (flatten, _) =>
-                Owned(flatten, "Flatten") && Parameterless(flatten) && Receiver(flatten) is { } receiver && Stripped(receiver) is IInvocationOperation map && Owned(map, "Map")
+                Parameterless(flatten) && Among(flatten.TargetMethod, flattens) && Receiver(flatten) is { } receiver && Stripped(receiver) is IInvocationOperation map && Among(map.TargetMethod, maps)
                 && map.Arguments.Where(argument => argument.Value != Receiver(map)).ToImmutableArray() is { Length: 1 } stepped
                 && stepped[0].Parameter?.Type is INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: 1 }
                     ? [Diagnostic.Create(Rule, flatten.Syntax.GetLocation(), flatten.Syntax)]
@@ -613,19 +701,16 @@ public sealed class CatchPredicateAnalyzer : DiagnosticAnalyzer {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(static start => {
-            WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-            if (types.GetOrCreateTypeByMetadataName("LanguageExt.IO") is not { } module || types.GetOrCreateTypeByMetadataName("LanguageExt.IO`1") is not { } io) return;
-            INamedTypeSymbol? kind = types.GetOrCreateTypeByMetadataName("LanguageExt.Traits.K`2");
+            if (LanguageExtTypes.For(start.Compilation) is not { IOModule: { } module, IO: { } io } package) return;
             ControlFlow flow = ControlFlow.For(start.Compilation);
             ImmutableArray<IParameterSymbol> predicates = [.. Members(io, "Catch").SelectMany(static method => method.Parameters)
                 .Where(static parameter => parameter.Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType.SpecialType: SpecialType.System_Boolean })];
             ImmutableArray<IMethodSymbol> suspended = [
-                .. Members(module, "pure", "pureAsync", "pureVAsync"),
+                .. Members(module, "pure"),
                 .. Members(module, "lift", "liftAsync", "liftVAsync").Where(static method => method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate)),
                 .. Members(io, "Uninterruptible", "Timeout", "ApplyBack"),
             ];
             ImmutableArray<IMethodSymbol> recoveries = Members(io, "Catch", "IfFail", "Match", "Combine");
-            ImmutableArray<IMethodSymbol> narrowed = Members(types.GetOrCreateTypeByMetadataName("LanguageExt.IOExtensions"), "As");
             bool Evaluated(IOperation source, CancellationToken token) =>
                 ControlFlow.Trace<ControlFlow.Value, IOperation>([ControlFlow.At(source)], current => current.Operation switch {
                     IConversionOperation { OperatorMethod.ContainingType: { } owner } when Same(owner, io) => ([], []),
@@ -636,10 +721,10 @@ public sealed class CatchPredicateAnalyzer : DiagnosticAnalyzer {
                     IInvocationOperation call when Among(call.TargetMethod, recoveries) => (call.Arguments
                         .Where(argument => argument.Parameter?.OriginalDefinition.Type is INamedTypeSymbol parameter &&
                             (Same(parameter, io) || (parameter.DelegateInvokeMethod?.ReturnType is INamedTypeSymbol returned &&
-                                (Same(returned, io) || Same(returned, kind)))))
+                                (Same(returned, io) || Same(returned, package.Kind)))))
                         .Select(argument => current.With(argument.Value)), []),
                     IInvocationOperation { Instance: { } receiver } call when Same(call.TargetMethod.ContainingType, io) => ([current.With(receiver)], []),
-                    IInvocationOperation { Arguments: { Length: 1 } arguments } call when Among(call.TargetMethod, narrowed) => ([current.With(arguments[0].Value)], []),
+                    _ when package.Narrowed(current.Operation) is { } narrowed => ([current.With(narrowed)], []),
                     _ when flow.Sources(current, token) is var sources && sources.All(static source => source.HasValue) => (sources.Select(static source => source.Value), []),
                     _ => ([], [current.Operation]),
                 }, depthFirst: true, token).Any();
