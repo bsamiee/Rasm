@@ -430,7 +430,7 @@ describe('a package a workspace scheme lists', () => {
             rooted: Record.keys(Record.filter(graph.nodes, ({ data: { root } }) => root === '.')),
         }).toStrictEqual({
             root: 'Fixture.xcworkspace',
-            tags: ['os:darwin'],
+            tags: ['os:darwin', 'technology:swift', 'technology:xcode'],
             owned: ['upgrade--swift-package', 'clean--swift-package', 'upgrade--xcodebuild', 'clean--xcodebuild'],
             edges: [{ source: 'Fixture-Package', target: 'Core', type: 'implicit' }],
             manifest: Array.makeBy(3, () => ['{workspaceRoot}/Package.swift', '{workspaceRoot}/Package.resolved']),

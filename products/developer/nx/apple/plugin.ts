@@ -42,7 +42,11 @@ const assemble = ([root, group]: readonly [string, Array.NonEmptyReadonlyArray<R
         return inputs === undefined ? merged : { ...merged, inputs: [...pruneExclusions(inputs), { runtime: 'swift -print-target-info | plutil -extract compilerVersion raw - && xcrun --show-sdk-build-version' }, 'platform'] };
     });
     const release = manifest === undefined ? {} : { release: { version: { versionActionsOptions: { manifest } } } };
-    return [file, { projects: { [root]: { name, metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))) }, tags: [`os:${platform}`], ...release, targets: { ...targets, ...(manifest !== undefined && { 'attach--gh': { inputs: [{ dependentTasksOutputFiles: '**/*.{dmg,zip}' }] } }) } } } }];
+    const technologies = Array.dedupe(group.map(Struct.get('technology')));
+    return [
+        file,
+        { projects: { [root]: { name, metadata: { technologies }, tags: [`os:${platform}`, ...technologies.map((technology) => `technology:${technology}`)], ...release, targets: { ...targets, ...(manifest !== undefined && { 'attach--gh': { inputs: [{ dependentTasksOutputFiles: '**/*.{dmg,zip}' }] } }) } } } },
+    ];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
