@@ -262,6 +262,13 @@ public sealed class PassEncoder : IDisposable {
     // --- [RELEASE]
 
     public void Dispose() {
+        lock (Gate) {
+            ulong id = Device.RegistryId;
+            if (!Encoders.TryGetValue(id, out PassEncoder? active) || !ReferenceEquals(active, this))
+                return;
+            Encoders.Remove(id);
+        }
+
         Oidn.Dispose();
         Scalers.Dispose();
         Graphs.Dispose();
@@ -275,7 +282,7 @@ public sealed class PassEncoder : IDisposable {
 
     private static void Evict(IMTLDevice device) {
         lock (Gate) {
-            if (Encoders.Remove(device.RegistryId, out PassEncoder? evicted))
+            if (Encoders.TryGetValue(device.RegistryId, out PassEncoder? evicted))
                 evicted.Dispose();
         }
     }
