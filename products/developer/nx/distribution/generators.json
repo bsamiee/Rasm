@@ -1,9 +1,0 @@
-{
-    "generators": {
-        "marketplaces": {
-            "factory": "./dist/generators/marketplaces/generator#generate",
-            "schema": "./generators/marketplaces/schema.json",
-            "description": "Writes the marketplace both harnesses read from every plugin folder under plugins/, keeping each released plugin's archive source"
-        }
-    }
-}

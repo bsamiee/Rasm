@@ -21,4 +21,4 @@ def test_tcp_opens_for_a_test_requesting_the_event_loop_and_stays_refused_for_ot
             with pytest.raises(UserWarning, match="tried to use socket"):
                 socket.socket()
     """)
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_socket", "-p", "rasm.testing.hosting", "--disable-socket", "-W", "error").assert_outcomes(passed=2)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_socket", "-p", "rasm_testing.hosting", "--disable-socket", "-W", "error").assert_outcomes(passed=2)

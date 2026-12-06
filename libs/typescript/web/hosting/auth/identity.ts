@@ -36,10 +36,7 @@ const Logout = Schema.NonEmptyString.check(
             if (UNSAFE_PATH_CHAR.test(value)) {
                 return false;
             }
-            if (value.startsWith('/')) {
-                return !value.startsWith('//') && URL.parse(value, LOCAL_ORIGIN)?.origin === LOCAL_ORIGIN;
-            }
-            return URL.parse(value)?.protocol === 'https:';
+            return value.startsWith('/') ? !value.startsWith('//') && URL.parse(value, LOCAL_ORIGIN)?.origin === LOCAL_ORIGIN : URL.parse(value)?.protocol === 'https:';
         },
         { expected: 'relative path or HTTPS URL' },
     ),
@@ -80,48 +77,15 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                         redactedHeaders: [id, email, ...(name === undefined ? [] : [name])],
                     }),
             });
-            const signOutHandler = Effect.as(guardSignOut, Security.clearSiteData(Security.noStore(HttpServerResponse.redirect(logout))));
-            const routes = Layer.mergeAll(
-                HttpRouter.add('GET', Session.paths.signIn, redirectBack),
-                HttpRouter.add('GET', Session.paths.signOut, signOutHandler),
-                HttpRouter.add('POST', Session.paths.signOut, signOutHandler),
-                Layer.effect(
-                    Headers.CurrentRedactedNames,
-                    Headers.CurrentRedactedNames.useSync((existing) => Array.dedupe([...existing, ...redactedHeaders])),
-                ),
-            );
-            return { read: resolveUser(read), allowed, routes };
+            return { read: resolveUser(read), allowed, routes: providerRoutes(logout, redactedHeaders) };
         }
         if (options?.development === true) {
-            const readCookie = HttpServerRequest.schemaCookies(DevelopmentCookie).pipe(Effect.map(Struct.get(DEVELOPMENT_COOKIE)));
-            const emailOptions = addresses.map((email) => `<option value="${escapeAttribute(email)}"></option>`).join('');
-            const signInPage = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in</title><form method="post"><label>Email <input autocomplete="email" autofocus list="allowed-emails" name="email" required type="email"></label><datalist id="allowed-emails">${emailOptions}</datalist> <button>Sign in</button></form>`;
-            const signOutHandler = guardSignOut.pipe(
-                Effect.andThen(redirectBack),
-                Effect.map((response) => Security.clearSiteData(HttpServerResponse.expireCookieUnsafe(response, DEVELOPMENT_COOKIE, { path: '/' }))),
-            );
-            const routes = Layer.mergeAll(
-                HttpRouter.add('GET', Session.paths.signIn, Security.noStore(HttpServerResponse.text(signInPage, { contentType: 'text/html; charset=utf-8' }))),
-                HttpRouter.add(
-                    'POST',
-                    Session.paths.signIn,
-                    Effect.gen(function* () {
-                        yield* Security.crossOriginProtection();
-                        const { email } = yield* HttpServerRequest.schemaBodyUrlParams(SignInForm);
-                        const encoded = yield* Effect.orDie(Schema.encodeEffect(UserJson)({ id: email, email: Option.some(email), name: Option.none() }));
-                        const redirected = yield* redirectBack;
-                        return HttpServerResponse.setCookieUnsafe(redirected, DEVELOPMENT_COOKIE, encoded, { path: '/', httpOnly: true, sameSite: 'lax' });
-                    }).pipe(Effect.catchTag('SchemaError', () => Effect.succeed(Security.noStore(HttpServerResponse.text(signInPage, { status: HttpStatus.fromLiteral('BadRequest'), contentType: 'text/html; charset=utf-8' }))))),
-                ),
-                HttpRouter.add('GET', Session.paths.signOut, signOutHandler),
-                HttpRouter.add('POST', Session.paths.signOut, signOutHandler),
-            );
-            return { read: resolveUser(readCookie.pipe(Effect.asSome)), allowed, routes };
+            return { ...developmentMode(addresses), allowed };
         }
         if (allowed.size > 0) {
             return yield* HostingError.of({ _tag: 'MissingAuthProvider' }, 'Identity')();
         }
-        return { read: Effect.succeedNone, allowed, routes: Layer.empty };
+        return { read: noUser, allowed, routes: Layer.empty };
     }),
 }) {
     // --- [DESCRIPTORS]
@@ -137,25 +101,30 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
     // --- [READERS]
 
     static readonly user = Identity.use(({ read }) => read);
-    static readonly session: Effect.Effect<Session, HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Effect.gen(function* () {
-        const { read, allowed } = yield* Identity;
-        const current = yield* read;
-        return Option.match(current, {
-            onNone: (): Session => 'signedOut',
-            onSome: (user): Session => (isAllowed(allowed, user) ? 'allowed' : 'signedIn'),
-        });
-    }).pipe(Effect.withSpan('Identity.session'));
+    static readonly session: Effect.Effect<Session, HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ read, allowed }) =>
+        Effect.map(
+            read,
+            Option.match({
+                onNone: (): Session => 'signedOut',
+                onSome: (user): Session => (isAllowed(allowed, user) ? 'allowed' : 'signedIn'),
+            }),
+        ),
+    ).pipe(Effect.withSpan('Identity.session'));
     static readonly requireSignedIn: Effect.Effect<User, HttpApiError.Unauthorized | HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.user.pipe(Effect.flatMap((current) => Effect.fromOption(current, () => HttpApiError.Unauthorized.make())));
-    static readonly requireAllowed: Effect.Effect<User, HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Effect.gen(function* () {
-        const { allowed } = yield* Identity;
-        const user = yield* Identity.requireSignedIn;
-        return isAllowed(allowed, user) ? user : yield* HttpApiError.Forbidden.make();
-    });
+    static readonly requireAllowed: Effect.Effect<User, HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ read, allowed }) =>
+        read.pipe(
+            Effect.flatMap((current) => Effect.fromOption(current, () => HttpApiError.Unauthorized.make())),
+            Effect.filterOrFail(
+                (user) => isAllowed(allowed, user),
+                () => HttpApiError.Forbidden.make(),
+            ),
+        ),
+    );
 
     // --- [MIDDLEWARE]
 
     static readonly #middleware = <E extends HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable>(requirement: Effect.Effect<User, E, Identity | HttpServerRequest.HttpServerRequest>) =>
-        Effect.map(Identity, (identity) => {
+        Identity.useSync((identity) => {
             const resolve = Security.crossOriginProtection().pipe(Effect.andThen(requirement), Effect.provideService(Identity, identity));
             return <A, E2, R>(effect: Effect.Effect<A, E2, R>) =>
                 effect.pipe(
@@ -174,14 +143,14 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         if (allowedEmails === undefined) {
             return { [ENV.provider]: serialized };
         }
-        const encodedAllowed = yield* Schema.encodeEffect(Addresses)(allowedEmails);
-        return { [ENV.provider]: serialized, [ENV.allowed]: encodedAllowed };
+        return { [ENV.provider]: serialized, [ENV.allowed]: yield* Schema.encodeEffect(Addresses)(allowedEmails) };
     });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isAllowed = (allowed: ReadonlySet<string>, user: User): boolean => Option.exists(user.email, (value) => allowed.has(String.toLowerCase(value)));
+const nonEmpty = (value: string | undefined): Option.Option<string> => Option.filter(Option.fromUndefinedOr(value), String.isNonEmpty);
 const guardSignOut = Effect.flatMap(HttpServerRequest.HttpServerRequest, ({ method, headers }) =>
     Match.value({ method, site: headers['sec-fetch-site'] }).pipe(
         Match.whenOr({ method: 'GET', site: undefined }, { method: 'GET', site: 'same-origin' }, { method: 'GET', site: 'none' }, () => Effect.void),
@@ -203,13 +172,37 @@ const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe
     ),
 );
 const normalizeUser = (raw: { readonly id?: string | undefined; readonly sub?: string | undefined; readonly common_name?: string | undefined; readonly email?: string | undefined; readonly name?: string | undefined }): Option.Option<User> =>
-    Array.findFirst([raw.id, raw.sub, raw.common_name], Schema.is(Schema.NonEmptyString)).pipe(
-        Option.map((id) => ({
-            id,
-            email: Option.fromUndefinedOr(raw.email).pipe(Option.filter(String.isNonEmpty)),
-            name: Option.fromUndefinedOr(raw.name).pipe(Option.filter(String.isNonEmpty)),
-        })),
+    Array.findFirst([raw.id, raw.sub, raw.common_name], Schema.is(Schema.NonEmptyString)).pipe(Option.map((id) => ({ id, email: nonEmpty(raw.email), name: nonEmpty(raw.name) })));
+const providerRoutes = (logout: string, redactedHeaders: readonly string[]) => {
+    const signOut = Effect.as(guardSignOut, Security.clearSiteData(Security.noStore(HttpServerResponse.redirect(logout))));
+    return Layer.mergeAll(
+        HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, redirectBack), HttpRouter.route('GET', Session.paths.signOut, signOut), HttpRouter.route('POST', Session.paths.signOut, signOut)]),
+        Layer.effect(
+            Headers.CurrentRedactedNames,
+            Headers.CurrentRedactedNames.useSync((existing) => Array.dedupe([...existing, ...redactedHeaders])),
+        ),
     );
+};
+const developmentMode = (addresses: readonly string[]) => {
+    const readCookie = HttpServerRequest.schemaCookies(DevelopmentCookie).pipe(Effect.map(Struct.get(DEVELOPMENT_COOKIE)), Effect.asSome);
+    const emailOptions = addresses.map((email) => `<option value="${escapeAttribute(email)}"></option>`).join('');
+    const signInPage = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in</title><form method="post"><label>Email <input autocomplete="email" autofocus list="allowed-emails" name="email" required type="email"></label><datalist id="allowed-emails">${emailOptions}</datalist> <button>Sign in</button></form>`;
+    const htmlResponse = (status?: number) => Security.noStore(HttpServerResponse.text(signInPage, { contentType: 'text/html; charset=utf-8', ...(status === undefined ? {} : { status }) }));
+    const signOut = guardSignOut.pipe(
+        Effect.andThen(redirectBack),
+        Effect.map((response) => Security.clearSiteData(HttpServerResponse.expireCookieUnsafe(response, DEVELOPMENT_COOKIE, { path: '/' }))),
+    );
+    const signInPost = Effect.gen(function* () {
+        yield* Security.crossOriginProtection();
+        const { email } = yield* HttpServerRequest.schemaBodyUrlParams(SignInForm);
+        const encoded = yield* Effect.orDie(Schema.encodeEffect(UserJson)({ id: email, email: Option.some(email), name: Option.none() }));
+        return HttpServerResponse.setCookieUnsafe(yield* redirectBack, DEVELOPMENT_COOKIE, encoded, { path: '/', httpOnly: true, sameSite: 'lax' });
+    }).pipe(Effect.catchTag('SchemaError', () => Effect.succeed(htmlResponse(HttpStatus.fromLiteral('BadRequest')))));
+    return {
+        read: resolveUser(readCookie),
+        routes: HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, htmlResponse()), HttpRouter.route('POST', Session.paths.signIn, signInPost), HttpRouter.route('GET', Session.paths.signOut, signOut), HttpRouter.route('POST', Session.paths.signOut, signOut)]),
+    };
+};
 const verifyCloudflare = Effect.fnUntraced(function* ({ teamDomain, audience }: typeof Provider.cases.CloudflareAccess.Type) {
     const [client, signature] = yield* Effect.all([HttpClient.HttpClient, Signature.Signature]);
     const noRedirectClient = HttpClient.transformResponse(client, Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'manual' }));
@@ -226,16 +219,18 @@ const verifyCloudflare = Effect.fnUntraced(function* ({ teamDomain, audience }: 
     }).pipe(Effect.provideService(Jwks.Jwks, jwks), Effect.provideService(Signature.Signature, signature));
     return { read, logout: CLOUDFLARE.logout, redactedHeaders: [CLOUDFLARE.header] };
 });
+const noUser: Effect.Effect<Option.Option<User>> = Effect.succeedNone;
+const rejectedToken = () => noUser;
 const resolveUser = (read: Effect.Effect<Option.Option<User>, Cause.NoSuchElementError | Schema.SchemaError | JoseError.JoseError, HttpServerRequest.HttpServerRequest>) =>
     read.pipe(
-        Effect.catchTag(['NoSuchElementError', 'SchemaError'], () => Effect.succeedNone),
+        Effect.catchTag(['NoSuchElementError', 'SchemaError'], rejectedToken),
         Effect.catchReasons('JoseError', {
-            InvalidToken: () => Effect.succeedNone,
-            AlgorithmNotAllowed: () => Effect.succeedNone,
-            SignatureVerificationFailed: () => Effect.succeedNone,
-            KeyNotFound: () => Effect.succeedNone,
-            AmbiguousKey: () => Effect.succeedNone,
-            ClaimValidationFailed: () => Effect.succeedNone,
+            InvalidToken: rejectedToken,
+            AlgorithmNotAllowed: rejectedToken,
+            SignatureVerificationFailed: rejectedToken,
+            KeyNotFound: rejectedToken,
+            AmbiguousKey: rejectedToken,
+            ClaimValidationFailed: rejectedToken,
         }),
         Effect.tapError(Effect.logError),
         Effect.mapError(() => HttpApiError.ServiceUnavailable.make()),

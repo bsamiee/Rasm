@@ -1,7 +1,7 @@
 {
     "targets": {
-        "test-host--dotnet": {
-            "dependsOn": ["...", { "target": "build--yak", "projects": ["Darkroom", "Arches"] }]
+        "test-host": {
+            "dependsOn": ["...", { "target": "pack", "projects": ["Darkroom", "Arches"] }]
         }
     },
     "implicitDependencies": ["Arches"]

@@ -1,0 +1,40 @@
+name: Resolve base
+description: Resolves the base commit for pull requests, merge groups, and pushes
+
+inputs:
+    base-sha:
+        description: Explicit base commit supplied by a merge_group event
+        required: false
+        default: ''
+
+outputs:
+    base:
+        description: Base commit to compare against HEAD, empty when a full run is needed
+        value: ${{ steps.selected.outputs.base }}
+
+runs:
+    using: composite
+    steps:
+        - id: selected
+          name: Resolve comparison base
+          shell: bash
+          env:
+              GH_TOKEN: ${{ github.token }}
+              BASE_SHA: ${{ inputs.base-sha }}
+          run: |-
+              set -o pipefail
+              base=""
+              if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
+                  if git rev-parse --verify -q HEAD^2 >/dev/null; then
+                      base="$(git rev-parse HEAD^1)"
+                  else
+                      base="$(git merge-base "origin/${GITHUB_BASE_REF}" HEAD)"
+                  fi
+              elif [[ "${GITHUB_EVENT_NAME}" == merge_group ]]; then
+                  base="${BASE_SHA}"
+              elif [[ "${GITHUB_EVENT_NAME}" == push ]] && git rev-parse --verify -q HEAD~1 >/dev/null; then
+                  workflow="${GITHUB_WORKFLOW_REF%%@*}"
+                  runs="$(gh run list --workflow "${workflow##*/}" --branch "${GITHUB_REF_NAME}" --event push --status success --limit 1000 --json headSha)"
+                  base="$(git rev-list --first-parent HEAD~1 | jq -Rnr --argjson runs "${runs}" 'INDEX($runs[]; .headSha) as $passed | [inputs | select($passed[.])][0] // empty')"
+              fi
+              printf 'base=%s\n' "${base}" >> "${GITHUB_OUTPUT}"

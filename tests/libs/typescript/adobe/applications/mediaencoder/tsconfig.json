@@ -1,8 +1,7 @@
 {
     "extends": "../../../../../../libs/typescript/adobe/platform/uxp/tsconfig.base.json",
     "compilerOptions": {
-        "noEmit": true,
-        "types": ["node", "@adobe-uxp-types/uxp/with-protocol"]
+        "noEmit": true
     },
     "references": [
         {

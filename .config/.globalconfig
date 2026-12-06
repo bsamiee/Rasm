@@ -1,3 +1,5 @@
+is_global = true
+
 # --- [DIAGNOSTIC_SEVERITY] --------------------------------------------------------------
 
 dotnet_analyzer_diagnostic.severity = error

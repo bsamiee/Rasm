@@ -1,0 +1,10 @@
+# --- [VCPKG_TRIPLET] --------------------------------------------------------------------
+
+# --- [TARGET_PLATFORM]
+
+include("${CMAKE_CURRENT_LIST_DIR}/llvm.cmake")
+
+# --- [SANITIZERS]
+
+list(APPEND VCPKG_HASH_ADDITIONAL_FILES "${CMAKE_CURRENT_LIST_DIR}/llvm.cmake")
+list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS -DRASM_SANITIZERS=address)

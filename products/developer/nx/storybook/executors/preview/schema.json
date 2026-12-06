@@ -1,0 +1,39 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "staticFilePath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory of built Storybook static assets, relative to the workspace root"
+        },
+        "host": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Hostname or IP address to bind the static preview server to",
+            "default": "127.0.0.1"
+        },
+        "port": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535,
+            "description": "Port to bind the static preview server to (0 picks an ephemeral port)",
+            "default": 4400
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": ["staticFilePath"],
+    "additionalProperties": true,
+    "description": "Serves a built Storybook static output directory over HTTP and emits an Nx ready signal once listening"
+}

@@ -4,7 +4,6 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Debuggee">
-        <IsTestApplication>false</IsTestApplication>
-        <Configuration>Debug</Configuration> <!-- Statements and locals stay as written, as the suite stops at a statement and reads its locals -->
+        <Configuration>Debug</Configuration> <!-- Must precede Microsoft.NET.Sdk.props so Optimize stays false and DebugSymbols stays true for direct dotnet build -->
     </PropertyGroup>
 </Project>

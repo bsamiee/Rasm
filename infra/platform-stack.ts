@@ -43,8 +43,8 @@ const hosts = {
         address: '45.90.223.193',
         tags: ['tag:server'],
         roles: [
-            { _tag: 'Cache', name: 'nx-cache', kept: Duration.weeks(1), abort: Duration.days(1) },
-            { _tag: 'Bucket', name: 'cargo', kept: Duration.days(3), abort: Duration.days(1) },
+            { _tag: 'Cache', name: 'nx-cache', kept: Duration.days(30), abort: Duration.days(1) },
+            { _tag: 'Bucket', name: 'cargo', kept: Duration.days(14), abort: Duration.days(1) },
             { _tag: 'Runner', label: 'unreal' },
         ],
     },

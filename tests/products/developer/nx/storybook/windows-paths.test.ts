@@ -1,4 +1,4 @@
-import { createNodes } from '@rasm/nx-storybook';
+import plugin from '@rasm/nx-storybook';
 import { unportable } from '@rasm/testing/nx';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -33,10 +33,10 @@ describe('@rasm/nx-storybook under Windows path separators', () => {
         { case: 'storybook-static', options: {} },
         { case: 'outputPath', options: { outputPath: '.artifacts/storybook/{projectName}' } },
     ])('hands Nx and storybook posix paths for a build into $case', async ({ options }, { workspace }) => {
-        const graph = await workspace.graph({ createNodes }, options);
+        const graph = await workspace.graph(plugin, options);
         const targets = graph.nodes['site']?.data.targets ?? {};
-        const { command } = await Schema.decodeUnknownPromise(Planned)(targets['build--storybook']?.options);
-        const { staticFilePath } = await Schema.decodeUnknownPromise(Served)(targets['preview--storybook']?.options);
+        const { command } = await Schema.decodeUnknownPromise(Planned)(targets['build-storybook']?.options);
+        const { staticFilePath } = await Schema.decodeUnknownPromise(Served)(targets['preview-storybook']?.options);
 
         expect(unportable(graph)).toStrictEqual([]);
         expect([command, staticFilePath].filter((path) => path.includes('\\'))).toStrictEqual([]);

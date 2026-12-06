@@ -59,7 +59,7 @@
         <Exec Command="$(_MetalVersion)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" ItemName="_ProbedMetalVersionLine" />
         </Exec>
-        <WriteLinesToFile File="$(_MetalVersionStamp)" Lines="@(_ProbedMetalVersionLine)" Overwrite="true" />
+        <WriteLinesToFile File="$(_MetalVersionStamp)" Lines="@(_ProbedMetalVersionLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
     <Target Name="ListMetalInputs" DependsOnTargets="ProbeMetalToolchain" Condition="'@(MetalSource)' != '' and '$(DesignTimeBuild)' != 'true'">

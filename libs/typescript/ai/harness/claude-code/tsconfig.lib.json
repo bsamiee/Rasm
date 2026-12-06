@@ -1,8 +1,10 @@
 {
     "extends": "./tsconfig.base.json",
     "compilerOptions": {
+        "emitDeclarationOnly": true,
         "lib": ["esnext", "webworker"]
     },
+    "include": ["**/*.ts"],
     "exclude": ["dist", "**/*.node.ts"],
     "references": [
         {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { createDependencies, createNodes } from '@rasm/nx-dotnet';
+import plugin from '@rasm/nx-dotnet';
 import { execute } from '@rasm/nx-dotnet/executors/build';
 import { Array, Result } from 'effect';
 import { expect } from 'vitest';
@@ -21,13 +21,13 @@ it('builds a project in a configuration its reference in a folder holding XML pu
             'apps/App/App.csproj': project('    <Configurations>Debug;Release;Interface</Configurations>\n', [`../../${folder}/Core.csproj`]),
             'apps/App/Views.cs': 'namespace App;\n\npublic static class Views;\n',
         })
-        .graph({ createNodes, createDependencies });
+        .graph(plugin);
     execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await workspace.execute(execute, graph, 'App', 'build--dotnet', 'interface');
+    const { success } = await workspace.execute(execute, graph, 'App', 'build', 'interface');
 
-    const declared = workspace.cached(graph, 'App', 'build--dotnet', 'interface').union(workspace.cached(graph, 'Core', 'build--dotnet'));
+    const declared = workspace.cached(graph, 'App', 'build', 'interface').union(workspace.cached(graph, 'Core', 'build'));
     const written = [...workspace.files().difference(before)];
     const [inside, outside] = Array.partition(written, (file) => (declared.has(file) ? Result.succeed(file) : Result.fail(file)));
 
@@ -46,11 +46,11 @@ it('builds a reference in the configuration it shares with a project whose defau
             'apps/App/App.csproj': project('    <Configurations>Interface;Staging</Configurations>\n    <Configuration>Interface</Configuration>\n', ['../../libs/Core/Core.csproj']),
             'apps/App/Views.cs': 'namespace App;\n\npublic static class Views;\n',
         })
-        .graph({ createNodes, createDependencies });
+        .graph(plugin);
     execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await workspace.execute(execute, graph, 'App', 'build--dotnet', 'staging');
+    const { success } = await workspace.execute(execute, graph, 'App', 'build', 'staging');
 
     const built = [...workspace.files().difference(before)].filter((file) => file.includes('/bin/')).map((file) => file.split('/').slice(0, 4).join('/'));
 
@@ -58,10 +58,10 @@ it('builds a reference in the configuration it shares with a project whose defau
 });
 
 it.for([
-    { verb: 'publish', stated: '    <OutputType>Exe</OutputType>\n    <IsPublishable>true</IsPublishable>\n    <PublishDir>$(MSBuildProjectDirectory)/dist/</PublishDir>\n', source: 'return 0;\n', target: 'build--dotnet', written: /^apps\/Tool\/dist\/Tool\.dll$/u },
-    { verb: 'pack', stated: '    <IsPackable>true</IsPackable>\n    <Version>1.2.0</Version>\n', source: 'namespace Tool;\n\npublic static class Marker;\n', target: 'pack--dotnet', written: /^apps\/Tool\/bin\/Debug\/Tool\.1\.2\.0\.nupkg$/u },
+    { verb: 'publish', stated: '    <OutputType>Exe</OutputType>\n    <IsPublishable>true</IsPublishable>\n    <PublishDir>$(MSBuildProjectDirectory)/dist/</PublishDir>\n', source: 'return 0;\n', target: 'build', written: /^apps\/Tool\/dist\/Tool\.dll$/u },
+    { verb: 'pack', stated: '    <IsPackable>true</IsPackable>\n    <Version>1.2.0</Version>\n', source: 'namespace Tool;\n\npublic static class Marker;\n', target: 'pack', written: /^apps\/Tool\/bin\/Debug\/Tool\.1\.2\.0\.nupkg$/u },
 ])('writes what dotnet $verb produces within the outputs $target declares', async ({ stated, source, target, written }, { workspace }) => {
-    const graph = await workspace.write({ 'apps/Tool/Tool.csproj': project(stated), 'apps/Tool/Tool.cs': source }).graph({ createNodes, createDependencies });
+    const graph = await workspace.write({ 'apps/Tool/Tool.csproj': project(stated), 'apps/Tool/Tool.cs': source }).graph(plugin);
     execFileSync(...workspace.spawned('dotnet', ['build', 'apps/Tool/Tool.csproj', '--configuration', 'Debug'], { stdio: 'ignore' }));
     const before = workspace.files();
 

@@ -1,11 +1,12 @@
+import { hash } from 'node:crypto';
 import { workspaceRoot } from '@nx/devkit';
-import { getZeroTrustOrganizationOutput, getZoneOutput, R2Bucket, R2CustomDomain, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
+import { AccountToken, getAccountApiTokenPermissionGroupsListOutput, getZeroTrustOrganizationOutput, getZoneOutput, R2Bucket, R2CustomDomain, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
 import { iam, projects, serviceaccount } from '@pulumi/gcp';
-import { ActionsEnvironmentVariable, IssueLabels, Repository, RepositoryEnvironment, RepositoryVulnerabilityAlerts, WorkflowRepositoryPermissions } from '@pulumi/github';
+import { ActionsEnvironmentVariable, IssueLabels, Repository, RepositoryEnvironment, RepositoryEnvironmentDeploymentPolicy, RepositoryVulnerabilityAlerts, WorkflowRepositoryPermissions } from '@pulumi/github';
 import { VpsPostInstallScript } from '@pulumi/hostinger';
 import { type Input, interpolate, type Output, jsonStringify, secret } from '@pulumi/pulumi';
 import { Acl, DnsPreferences, FederatedIdentity, TailnetSettings } from '@pulumi/tailscale';
-import { BranchConfig, Environment, Project, secretssync, Webhook } from '@pulumiverse/doppler';
+import { BranchConfig, Environment, Project, Secret, secretssync, Webhook } from '@pulumiverse/doppler';
 import { run } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Option, Path, Predicate, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
 import { Toml, Yaml } from 'effect/encoding';
@@ -25,6 +26,7 @@ const settings = {
     squashMergeCommitMessage: 'PR_BODY',
     securityAndAnalysis: { secretScanning: { status: 'disabled' }, secretScanningPushProtection: { status: 'disabled' } },
 } as const;
+const r2Permissions = ['Workers R2 Storage Bucket Item Read', 'Workers R2 Storage Bucket Item Write'] as const;
 const identities = {
     release: { accountId: 'chrome-web-store', displayName: 'Chrome Web Store publishing', roles: [], variables: { CHROME_WEB_STORE_PUBLISHER: 'ead12e33-919c-497e-b162-59d21db1294a' } },
     deploy: { accountId: 'deploy', displayName: 'Stack deploys', roles: ['roles/browser', 'roles/serviceusage.serviceUsageAdmin', 'roles/iam.workloadIdentityPoolAdmin', 'roles/iam.serviceAccountAdmin'], variables: {} },
@@ -50,6 +52,8 @@ const Runner = Schema.String.pipe(
     }),
     Schema.decodeTo(Schema.Struct({ bootstrap: Schema.Struct({ users: Schema.Record(Schema.String, Schema.Unknown) }) })),
 );
+const PermissionGroup = Schema.Struct({ id: Schema.NonEmptyString, name: Schema.Literals(r2Permissions) });
+const FeedPermissions = Schema.Array(PermissionGroup).check(Schema.isBetweenLength(r2Permissions.length, r2Permissions.length));
 const Policy = Schema.fromJsonString(Schema.Struct({ bindings: Schema.Struct({ role: Schema.String, members: Schema.Array(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -86,9 +90,22 @@ const repositoryStack = Effect.fnUntraced(function* (
     const forms = yield* Effect.forEach(listed, (form) => Effect.flatMap(fs.readFileString(path.join(workspaceRoot, form)), Schema.decodeEffect(Form)));
     const [cloud, organization] = [[project, 'release' satisfies (typeof configs)[number]].join('-'), getZeroTrustOrganizationOutput({ accountId })];
     const { repository, fullName, repoId, doppler, held } = managed(name, { description, project, environments: configs });
-    const environments = Record.map(identities, (_, environment) => new RepositoryEnvironment(`${name}-${environment}`, { repository, environment }).environment);
+    const environments = Record.map(identities, (_, environment) => {
+        const created = new RepositoryEnvironment(`${name}-${environment}`, { repository, environment, deploymentBranchPolicy: { protectedBranches: false, customBranchPolicies: true } });
+        const branch = new RepositoryEnvironmentDeploymentPolicy(`${name}-${environment}-main`, { repository, environment: created.environment, branchPattern: 'main' }).branchPattern;
+        return { environment: created.environment, branch };
+    });
     const synced = { integration: '51df65fc-7097-4d4d-a4ca-308ce2a5918a', project: doppler, syncTarget: 'repo', repoName: repository, deleteBehavior: 'delete_from_target' };
     const bucket = new R2Bucket(`${name}-updates`, { accountId, name: `${name.toLowerCase()}-updates` }, { protect: true });
+    const feedPermissions = getAccountApiTokenPermissionGroupsListOutput({ accountId, scope: 'com.cloudflare.edge.r2.bucket' }).results.apply((groups) =>
+        Schema.decodePromise(FeedPermissions)(Array.dedupeWith(groups.filter(Schema.is(PermissionGroup)), (left, right) => left.name === right.name)).then(Array.map(({ id }) => ({ id }))),
+    );
+    const feedToken = new AccountToken(`${name}-updates-r2`, {
+        accountId,
+        name: `${name} updates R2`,
+        policies: [{ effect: 'allow', permissionGroups: feedPermissions, resources: jsonStringify(bucket.name.apply((bucketName) => ({ [`com.cloudflare.edge.r2.bucket.${accountId}_default_${bucketName}`]: '*' }))) }],
+    });
+    const feedSecrets = Record.map({ RCLONE_S3_ACCESS_KEY_ID: feedToken.id, RCLONE_S3_SECRET_ACCESS_KEY: secret(feedToken.value.apply((raw) => hash('sha256', raw))) }, (value, secretName) => new Secret(`${name}-updates-${secretName}`, { project: doppler, config: held.release, name: secretName, value }).name);
     const [tags, deployer] = [Array.dedupe(Record.values(hosts).flatMap((row) => row.tags)), 'tag:deploy'];
     const policy = {
         tagOwners: Record.fromIterableWith([...tags, deployer], (tag) => [tag, ['autogroup:admin']]),
@@ -108,17 +125,17 @@ const repositoryStack = Effect.fnUntraced(function* (
         attributeCondition: interpolate`assertion.repository_id == '${repoId}'`,
         oidc: { issuerUri: 'https://token.actions.githubusercontent.com' },
     });
-    const joining = new FederatedIdentity(`${name}-deploy`, { description: 'Deploy', issuer: 'https://token.actions.githubusercontent.com', subject: interpolate`repo:${fullName}:environment:${environments.deploy}`, scopes: ['auth_keys'], tags: [deployer] }, { dependsOn: tailnet });
-    const published = { release: { SPARKLE_FEED_BUCKET: bucket.name }, deploy: { TAILSCALE_CLIENT_ID: joining.id, TAILSCALE_AUDIENCE: joining.audience } };
+    const joining = new FederatedIdentity(`${name}-deploy`, { description: 'Deploy', issuer: 'https://token.actions.githubusercontent.com', subject: interpolate`repo:${fullName}:environment:${environments.deploy.environment}`, scopes: ['auth_keys'], tags: [deployer] }, { dependsOn: tailnet });
+    const published = { release: { SPARKLE_FEED_BUCKET: bucket.name, RCLONE_S3_ENDPOINT: `https://${accountId}.r2.cloudflarestorage.com` }, deploy: { TAILSCALE_CLIENT_ID: joining.id, TAILSCALE_AUDIENCE: joining.audience } };
     const federated = Record.map(identities, ({ accountId: id, displayName, roles, variables }, environment) => {
         const account = new serviceaccount.Account(`${cloud}-${id}`, { project: cloud, accountId: id, displayName }, { dependsOn: apis });
         return {
             account: account.name,
-            federation: new serviceaccount.IAMMember(`${cloud}-${id}-github`, { serviceAccountId: account.name, role: 'roles/iam.workloadIdentityUser', member: interpolate`principalSet://iam.googleapis.com/${pool.name}/attribute.environment/${environments[environment]}` }).member,
+            federation: new serviceaccount.IAMMember(`${cloud}-${id}-github`, { serviceAccountId: account.name, role: 'roles/iam.workloadIdentityUser', member: interpolate`principalSet://iam.googleapis.com/${pool.name}/attribute.environment/${environments[environment].environment}` }).member,
             roles: roles.map((role) => new projects.IAMMember(`${cloud}-${id}-${role}`, { project: cloud, role, member: account.member }).role),
             variables: Record.map<string, Input<string>, Output<string>>(
                 { ...variables, ...published[environment], GOOGLE_WORKLOAD_IDENTITY_PROVIDER: issuer.name, GOOGLE_SERVICE_ACCOUNT: account.email },
-                (value, variableName) => new ActionsEnvironmentVariable(`${name}-${environment}-${variableName}`, { repository, environment: environments[environment], variableName, value }).value,
+                (value, variableName) => new ActionsEnvironmentVariable(`${name}-${environment}-${variableName}`, { repository, environment: environments[environment].environment, variableName, value }).value,
             ),
         };
     });
@@ -128,12 +145,14 @@ const repositoryStack = Effect.fnUntraced(function* (
         adopted: managed('Parametric_Forge', { description: 'My Nix based repo for nix-darwin configuration, dotfiles, and more', project: 'parametric-forge', secrets: 'macOS machine and Home Manager toolchain secrets', environments: ['dev'], branches: { dev_machine: 'dev' } }),
         configs: {
             ci: new secretssync.GithubActions(`${project}-ci`, { ...synced, config: held.ci }).config,
-            release: new secretssync.GithubActions(`${project}-release`, { ...synced, config: held.release, environmentName: environments.release }).config,
+            release: new secretssync.GithubActions(`${project}-release`, { ...synced, config: held.release, environmentName: environments.release.environment }).config,
             dispatch: new Webhook(`${project}-deploy`, { project: doppler, url: interpolate`https://api.github.com/repos/${fullName}/dispatches`, authentication: { type: 'Bearer', token: secret(token) }, payload: '{"event_type":"deploy"}', enabledConfigs: [held.deploy] }).slug,
         },
+        environments: Record.map(environments, Struct.get('branch')),
         feed: new R2CustomDomain(updates.domain, { accountId, bucketName: bucket.name, domain: updates.domain, enabled: true, zoneId: getZoneOutput({ filter: { name: updates.zone } }).zoneId }).domain,
+        feedSecrets,
         alerts: new RepositoryVulnerabilityAlerts(`${name}-vulnerability-alerts`, { repository, enabled: false }).enabled,
-        workflowPermissions: new WorkflowRepositoryPermissions(`${name}-workflow-permissions`, { repository, defaultWorkflowPermissions: 'write', canApprovePullRequestReviews: true }).defaultWorkflowPermissions,
+        workflowPermissions: new WorkflowRepositoryPermissions(`${name}-workflow-permissions`, { repository, defaultWorkflowPermissions: 'read', canApprovePullRequestReviews: true }).defaultWorkflowPermissions,
         labels: new IssueLabels(`${name}-labels`, { repository, labels: forms.flatMap(({ description: stated, labels }) => labels.map((label) => ({ name: label, color: palette[label], description: stated }))) }).labels,
         tailnet: tailnet.id,
         updates: new TailnetSettings('tailnet', { devicesAutoUpdatesOn: true, httpsEnabled: true, usersApprovalOn: false, aclsExternallyManagedOn: true, aclsExternalLink: interpolate`https://github.com/${fullName}/blob/HEAD/${path.relative(workspaceRoot, import.meta.filename)}` }).devicesAutoUpdatesOn,

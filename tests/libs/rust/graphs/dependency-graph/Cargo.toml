@@ -3,6 +3,7 @@
 [package]
 name              = "rasm-dependency-graph-tests"
 edition.workspace = true
+publish           = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

@@ -1,6 +1,20 @@
 {
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": { "noEmit": true },
-    "files": [],
-    "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }]
+    "extends": "../../../../../libs/typescript/adobe/platform/uxp/tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true
+    },
+    "references": [
+        {
+            "path": "../../../../../libs/typescript/adobe/platform/uxp"
+        },
+        {
+            "path": "../../../../../libs/typescript/macos/automation"
+        },
+        {
+            "path": "../../../../../libs/typescript/adobe/applications/aftereffects"
+        },
+        {
+            "path": "../../../../../libs/typescript/ai/protocol/mcp"
+        }
+    ]
 }

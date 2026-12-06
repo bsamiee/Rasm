@@ -10,7 +10,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import SpanContext, TraceFlags
 import pytest
 
-from rasm.telemetry.export import ManualSpanProcessor, provider
+from rasm_telemetry.export import ManualSpanProcessor, provider
 
 # --- [SERVICES] -------------------------------------------------------------------------
 

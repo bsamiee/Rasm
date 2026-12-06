@@ -5,8 +5,8 @@
         <Description>OpenEXR decoding benchmarks for Rasm.Imaging</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Application">
-        <OutputType>Exe</OutputType>
+    <PropertyGroup Label="Benchmark Applications">
+        <IsTestApplication>false</IsTestApplication>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

@@ -1,8 +1,12 @@
 import { type BindingDevOptions, bindings, type HyperdriveBindingOptions, type WorkerConfig } from 'cf/config';
-import { Array, Predicate, Record, String } from 'effect';
+import { Array, Predicate, Record } from 'effect';
 import { CorePaths } from 'miniflare';
 import { WebApp } from '#/app';
 import { HostingError } from '#/error';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const invalidEnv = (variable: string) => HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${variable}`)();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -27,14 +31,14 @@ const cloudflareConfig = <
     const { variable: bindingVariable, binding: defaultBinding } = WebApp.workerAssets;
     const conflictingEnv = Record.keys(workerEnv).find((variable) => variable === bindingVariable || variable === WebApp.environmentVariable || Object.hasOwn(app.env, variable));
     if (conflictingEnv !== undefined) {
-        throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${conflictingEnv}`)();
+        throw invalidEnv(conflictingEnv);
     }
-    const [explicitBinding, ...additionalBindings] = Record.keys(Record.filter(workerEnv, (entry) => entry !== false && entry?.type === 'assets'));
-    if (additionalBindings[0] !== undefined) {
-        throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${additionalBindings[0]}`)();
+    const [explicitBinding, extraBinding] = Record.keys(Record.filter(workerEnv, (entry) => entry !== false && entry?.type === 'assets'));
+    if (extraBinding !== undefined) {
+        throw invalidEnv(extraBinding);
     }
     if (explicitBinding === undefined && worker.assets !== undefined && Predicate.isObject(workerEnv[defaultBinding])) {
-        throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${defaultBinding}`)();
+        throw invalidEnv(defaultBinding);
     }
     const addAssets = explicitBinding === undefined && worker.assets !== undefined && !Object.hasOwn(workerEnv, defaultBinding);
     const assetBinding = explicitBinding ?? (addAssets ? defaultBinding : undefined);
@@ -63,8 +67,8 @@ const cloudflareConfig = <
               AWS_SECRET_ACCESS_KEY: bindings.text<string>(name),
           }
         : {};
-    if (assetBinding !== undefined && (!String.isNonEmpty(assetBinding) || assetBinding === WebApp.environmentVariable || Object.hasOwn(app.env, assetBinding) || Object.hasOwn(localSigning, assetBinding))) {
-        throw HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${assetBinding}`)();
+    if (assetBinding !== undefined && (assetBinding === '' || assetBinding === WebApp.environmentVariable || Object.hasOwn(app.env, assetBinding) || Object.hasOwn(localSigning, assetBinding))) {
+        throw invalidEnv(assetBinding);
     }
     const assetBindings = assetBinding === undefined ? { [bindingVariable]: bindings.json(null) } : { ...(addAssets ? { [defaultBinding]: bindings.assets() } : {}), [bindingVariable]: bindings.text(assetBinding) };
     return {

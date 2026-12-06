@@ -13,6 +13,7 @@
         "dist/**/*.d.ts"
     ],
     "type": "module",
+    "sideEffects": false,
     "imports": {
         "#/*": "./*.ts"
     },
@@ -31,21 +32,19 @@
         "access": "public"
     },
     "dependencies": {
-        "@nx/devkit": "catalog:",
-        "@nx/vite": "catalog:",
         "@rasm/nx": "workspace:*",
         "effect": "catalog:"
     },
     "devDependencies": {
+        "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
-        "nx": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
-        "nx": "catalog:peers",
+        "@nx/devkit": "catalog:peers",
         "vite": "catalog:peers"
     },
     "engines": {
-        "node": ">=27"
+        "node": ">=27.0.0-0"
     }
 }

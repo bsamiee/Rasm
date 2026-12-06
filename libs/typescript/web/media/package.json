@@ -50,8 +50,7 @@
     },
     "dependencies": {
         "@use-gesture/react": "catalog:",
-        "lucide-react": "catalog:",
-        "vite-plugin-static-copy": "catalog:"
+        "lucide-react": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",

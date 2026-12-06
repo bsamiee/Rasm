@@ -80,6 +80,7 @@ export default {
         ),
     ],
     ignoreDisables: true,
+    ignoreFiles: [join(top, '.artifacts/**'), join(top, '.cache/**'), join(top, 'assets/**'), join(top, '**/dist/**')],
     overrides: referenced,
     rules: {
         'alpha-value-notation': 'number',

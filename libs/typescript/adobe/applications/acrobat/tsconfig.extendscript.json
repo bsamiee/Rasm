@@ -3,5 +3,6 @@
     "compilerOptions": {
         "lib": ["es5"]
     },
-    "include": ["**/*.es5.ts"]
+    "include": ["**/*.es5.ts"],
+    "exclude": ["dist"]
 }

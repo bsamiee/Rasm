@@ -4,8 +4,8 @@ import numpy as np
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging import Lighting
-from rasm.testing import settled
+from rasm_imaging import Lighting
+from rasm_testing import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

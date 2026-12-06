@@ -4,6 +4,6 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Workspace Projects">
-        <PackageReference Remove="Rasm.Analyzers" />
+        <PackageReference Remove="Rasm.Analyzers" /> <!-- NuGet.targets converts GlobalPackageReference into PackageReference before Directory.Build.targets imports -->
     </ItemGroup>
 </Project>

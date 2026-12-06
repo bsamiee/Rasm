@@ -1,4 +1,4 @@
-import { createNodes } from '@rasm/nx-workspace';
+import plugin from '@rasm/nx-workspace';
 import { it, unportable } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
@@ -11,17 +11,18 @@ vi.mock(import('node:path'), async (actual) => {
 
 const files = {
     'package.json': '{ "name": "repo" }',
-    'pixi.lock': 'version: 6\n',
     '.github/workflows/ci.yml': 'on: push\n',
     '.config/mise.toml': '[tools]\n',
+    '.config/mise.lock': '',
     '.config/mise.ci.lock': '',
+    '.config/hk.pkl': '',
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-workspace under Windows path separators', () => {
     it('states every root, input, and output of the root project as a workspace-relative posix path', async ({ workspace }) => {
-        const graph = await workspace.write(files).graph({ createNodes });
+        const graph = await workspace.write(files).graph(plugin);
 
         expect([unportable(graph), Object.keys(graph.nodes)]).toStrictEqual([[], ['repo']]);
     });

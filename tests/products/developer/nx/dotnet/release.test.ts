@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import { FsTree, flushChanges } from '@nx/devkit/internal';
-import { createDependencies, createNodes } from '@rasm/nx-dotnet';
-import DotnetVersionActions from '@rasm/nx-dotnet/release/version-actions';
+import plugin from '@rasm/nx-dotnet';
+import DotnetVersionActions from '@rasm/nx-dotnet/version-actions';
 import { replacePath, versionActions, type Workspace } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 import { it } from '#/analyzer';
@@ -35,7 +35,7 @@ const evaluated = (workspace: Workspace) => execFileSync(...workspace.spawned('d
 
 describe('release of a packable project stating its Version', () => {
     it('writes the version MSBuild then evaluates, and moves the unshipped rules of the project and its unreleased reference under the release', async ({ workspace }) => {
-        const graph = await workspace.write(FILES).graph({ createNodes, createDependencies });
+        const graph = await workspace.write(FILES).graph(plugin);
         const { actions, tree } = await released(workspace.root, graph);
 
         await actions.updateProjectVersion(tree, '1.3.0');
@@ -58,7 +58,7 @@ describe('release of a packable project stating its Version', () => {
     });
 
     it('writes a prerelease version and leaves the unshipped rules in place', async ({ workspace }) => {
-        const graph = await workspace.write(FILES).graph({ createNodes, createDependencies });
+        const graph = await workspace.write(FILES).graph(plugin);
         const { actions, tree } = await released(workspace.root, graph);
 
         await actions.updateProjectVersion(tree, '1.3.0-alpha.1');
@@ -70,7 +70,7 @@ describe('release of a packable project stating its Version', () => {
     });
 
     it('reads and writes the version of a project file opening with a byte order mark', async ({ workspace }) => {
-        const graph = await workspace.write({ ...FILES, 'libs/Lib/Lib.csproj': `\uFEFF${FILES['libs/Lib/Lib.csproj']}` }).graph({ createNodes, createDependencies });
+        const graph = await workspace.write({ ...FILES, 'libs/Lib/Lib.csproj': `\uFEFF${FILES['libs/Lib/Lib.csproj']}` }).graph(plugin);
         const { actions, tree } = await released(workspace.root, graph);
         const { currentVersion } = await actions.readCurrentVersionFromSourceManifest(tree);
 
@@ -80,8 +80,20 @@ describe('release of a packable project stating its Version', () => {
         expect([currentVersion, evaluated(workspace)]).toStrictEqual(['1.2.0', '1.3.0']);
     });
 
+    it('updates a Version property even when an XML comment inside it contains </Version>', async ({ workspace }) => {
+        const commented = FILES['libs/Lib/Lib.csproj'].replace('<Version>1.2.0</Version>', '<Version>1.2.0<!-- </Version> --></Version>');
+        const graph = await workspace.write({ ...FILES, 'libs/Lib/Lib.csproj': commented }).graph(plugin);
+        const { actions, tree } = await released(workspace.root, graph);
+        const { currentVersion } = await actions.readCurrentVersionFromSourceManifest(tree);
+
+        await actions.updateProjectVersion(tree, '1.4.0');
+        flushChanges(workspace.root, tree.listChanges());
+
+        expect([currentVersion, evaluated(workspace)]).toStrictEqual(['1.2.0', '1.4.0']);
+    });
+
     it('bumps a prerelease version by its prerelease number where a dependency was bumped', async ({ workspace }) => {
-        const graph = await workspace.write(FILES).graph({ createNodes, createDependencies });
+        const graph = await workspace.write(FILES).graph(plugin);
         const { actions } = await released(workspace.root, graph);
 
         const { newVersion } = await actions.calculateNewVersion('1.3.0-alpha.1', 'patch', 'DEPENDENCY_WAS_BUMPED', {}, 'alpha');
@@ -98,7 +110,7 @@ describe('readCurrentVersionFromRegistry', () => {
             dotnet: `case " $* " in *" --prerelease "*) feed='{ "id": "Lib", "version": "1.10.0-alpha.10" }, { "id": "Lib", "version": "1.10.0-alpha.2" }' ;; esac\necho '{ "version": 2, "problems": [], "searchResult": [{ "sourceName": "feed", "packages": ['"$feed"'] }, { "sourceName": "nuget.org", "packages": [{ "id": "Lib", "version": "1.2.0" }, { "id": "Lib", "version": "1.9.0" }] }] }'`,
         });
 
-        const read = await actions.readCurrentVersionFromRegistry(tree);
+        const read = await actions.readCurrentVersionFromRegistry(tree, {});
 
         expect(read?.currentVersion).toBe('1.10.0-alpha.10');
     });

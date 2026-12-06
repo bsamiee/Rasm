@@ -1,0 +1,63 @@
+{
+    "name": "@rasm/nx-cpp",
+    "version": "0.1.0",
+    "description": "Nx plugin inferring C, C++, and Objective-C++ CMake projects, vcpkg overlay ports, dependencies, and CMake, CTest, CPack, clang-tidy, and vcpkg targets from the CMake File API",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "products/developer/nx/cpp"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "executors.json",
+        "executors/cmake/file-api.cmake",
+        "executors/*/schema.json"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*.cmake": "./*.cmake",
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        ".": "./plugin.ts",
+        "./version-actions": "./version-actions.ts",
+        "./executors.json": "./executors.json",
+        "./executors/*": "./executors/*/executor.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*.cmake": "./*.cmake",
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            ".": "./dist/plugin.js",
+            "./version-actions": "./dist/version-actions.js",
+            "./executors.json": "./executors.json",
+            "./executors/*": "./dist/executors/*/executor.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*",
+        "effect": "catalog:"
+    },
+    "devDependencies": {
+        "@nx/devkit": "catalog:",
+        "@types/node": "catalog:",
+        "nx": "catalog:"
+    },
+    "peerDependencies": {
+        "@nx/devkit": "catalog:peers",
+        "nx": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    },
+    "executors": "./executors.json"
+}

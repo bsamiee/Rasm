@@ -3,39 +3,63 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "targets": {
-            "type": "array",
-            "description": "Targets of the project with outputs to remove, those of every configuration included",
-            "default": [],
-            "items": {
-                "type": "string"
-            }
-        },
         "commands": {
             "type": "array",
-            "description": "Argument lists run before any removal",
+            "description": "Commands run in order up to the first failure before any removal, each accepting an argv list or an object with per-command cwd and env",
             "default": [],
             "items": {
-                "type": "array",
-                "minItems": 1,
-                "items": [
+                "anyOf": [
                     {
-                        "type": "string"
+                        "type": "array",
+                        "minItems": 1,
+                        "items": [
+                            {
+                                "type": "string"
+                            }
+                        ],
+                        "additionalItems": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "command": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": [
+                                    {
+                                        "type": "string"
+                                    }
+                                ],
+                                "additionalItems": {
+                                    "type": "string"
+                                }
+                            },
+                            "cwd": {
+                                "type": "string"
+                            },
+                            "env": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "required": ["command"],
+                        "additionalProperties": true
                     }
-                ],
-                "additionalItems": {
-                    "type": "string"
-                }
+                ]
             }
         },
         "cwd": {
             "type": "string",
-            "description": "Folder the commands run in, relative to the workspace root",
+            "description": "Default folder commands run in, relative to the workspace root",
             "default": "."
         },
         "folders": {
             "type": "array",
-            "description": "Folders emptied but for the entry holding Nx workspace data, each named by a variable, or by home under the home folder while the variable is unset",
+            "description": "Folders emptied except for the entry holding Nx workspace data, each named by an environment variable or by home under the user home directory while unset",
             "default": [],
             "items": {
                 "type": "object",
@@ -53,11 +77,95 @@
         },
         "patterns": {
             "type": "array",
-            "description": "Globs removed beside the outputs, relative to the workspace root",
+            "description": "Globs removed beside declared target outputs, relative to the workspace root",
             "default": [],
             "items": {
                 "type": "string"
             }
+        },
+        "cache": {
+            "type": "boolean",
+            "description": "Includes cacheCommands, cacheFolders, and cachePatterns when true",
+            "default": false
+        },
+        "cacheCommands": {
+            "type": "array",
+            "description": "Additional commands run when cache is true",
+            "default": [],
+            "items": {
+                "anyOf": [
+                    {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": [
+                            {
+                                "type": "string"
+                            }
+                        ],
+                        "additionalItems": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "command": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": [
+                                    {
+                                        "type": "string"
+                                    }
+                                ],
+                                "additionalItems": {
+                                    "type": "string"
+                                }
+                            },
+                            "cwd": {
+                                "type": "string"
+                            },
+                            "env": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "required": ["command"],
+                        "additionalProperties": true
+                    }
+                ]
+            }
+        },
+        "cacheFolders": {
+            "type": "array",
+            "description": "Additional folders emptied when cache is true",
+            "default": [],
+            "items": {
+                "type": "object",
+                "properties": {
+                    "variable": {
+                        "type": "string"
+                    },
+                    "home": {
+                        "type": "string"
+                    }
+                },
+                "required": ["variable"],
+                "additionalProperties": true
+            }
+        },
+        "cachePatterns": {
+            "type": "array",
+            "description": "Additional globs removed when cache is true",
+            "default": [],
+            "items": {
+                "type": "string"
+            }
+        },
+        "dryRun": {
+            "type": "boolean",
+            "description": "Prints planned commands and removals without modifying files, default from NX_DRY_RUN"
         },
         "__unparsed__": {
             "type": "array",
@@ -71,7 +179,6 @@
             }
         }
     },
-    "required": ["targets", "commands", "cwd", "folders"],
     "additionalProperties": true,
-    "description": "Runs clean commands up to the first failure, then removes outputs and glob matches but for tracked files, and empties folders, attempting every removal, or prints each step under dry run"
+    "description": "Runs clean commands up to the first failure, then removes declared outputs of every target of the project and glob matches except tracked files, and empties configured folders"
 }

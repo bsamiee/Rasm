@@ -20,8 +20,8 @@ Packages keep image sources as SVG masters in `icons/` at their package root:
 Builds derive every host form from masters into build output, and no painted or raster form is tracked:
 - `resvg` rasterizes and `usvg` writes themed SVG, CLIs mise installs from `linebender/resvg` release archives
 - Build theming writes each host tone over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
-- `@rasm/iconography` loads masters (`Master`, `Icon`), themes and frames them (`Theme`, `Frame`), renders in-process via `Renderer` (`resvg-napi`), and writes `Ico`, `Icns`, and `Sprite`
-- Tones come from a host library (`UxpManifest.hosts` of `@rasm/uxp/manifest`, `Rasm.Rhino.props`), a web app's theme, or a product's own value (Chrome `config.brand`)
+- `@rasm/iconography` loads `Master`/`Icon`, styles `Theme`/`Frame`, renders via `Renderer` (`resvg-napi`), and writes `Ico`, `Icns`, `Sprite`
+- Tones come from host libraries (`UxpManifest.hosts` in `@rasm/uxp/manifest`, `Rasm.Rhino.props`), web themes, or product `config.brand`
 - `@rasm/web-hosting/vite/site-assets` rasterizes web favicons, touch icons, and PWA icons through `@vite-pwa/assets-generator`
 - `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size, from a release archive on Windows and its crate on Linux and macOS
 - Hosts theming at run time (Blender preview tint, Apple template rendering) read an untinted master
@@ -56,7 +56,7 @@ UXP plugins draw every icon in Spectrum 2 outline, whatever set a host's own gly
 - Marks draw on Spectrum 2's 20-unit canvas inside its 1-unit safe area, panel glyphs on the host's 23-unit grid around it
 - Plugin list icons are `pluginList` PNGs at 24 and 48 pixels of the mark, its 20-unit canvas centred at 1 and 2 pixels per unit
 - Panel icons are `toolbar` PNGs at 23 and 46 pixels from `icons/<entrypoint id>.svg` of the plugin package, and a panel without one fails its build
-- Icons paint black for light themes and white for dark themes at the opacity of each host's own glyphs, stated in `UxpManifest.hosts` of `@rasm/uxp/manifest`
+- Icons paint black on light and white on dark at each host's glyph opacity, declared in `UxpManifest.hosts` of `@rasm/uxp/manifest`
 - Brand tiles, colored list icons, and copies of host glyphs stay out of every host form
 - Acrobat add-ons run no UXP and register one 20 x 20 ARGB outline glyph per `app.addToolButton`, gray between theme icons `0x6F6F6F` and `0xC2C2C2`
 
@@ -67,10 +67,10 @@ Rhino plug-ins draw on transparency in Rhino 9's toolbar language, Open Color gr
 - Strokes stay heavier than the 0.5-unit outlines of Rhino's own command glyphs, a third of a pixel at a 24 px button
 - Command faces take their typed key as file name (`Lancet.svg`), and toolbars fall back to the mark for a command with none
 - Linework paints `RhinoIconColor` in light and `RhinoIconDarkColor` in dark, and `RhinoIconPart` rows fill and outline one class each in both themes
-- Each `icons/` master of a plug-in, and each `RhinoIcon` item of a library, paints into a `<stem>.svg` and `<stem>_darkmode.svg` resource, the pair Rhino's asset system and `.rui` writer read
+- Plug-in `icons/` masters and library `RhinoIcon` items paint `<stem>.svg` and `<stem>_darkmode.svg` for Rhino assets and `.rui` writer
 - `IconResource.PlugIn` reads the `mark.svg` pair for license, splash, and toolbar art
 - Forms that cannot switch theme paint the mark in `RhinoPlugInIconColor`, a mid-tone clearing 3:1 on Settings backgrounds `#ffffff` and `#212121`
-- Plug-in icons are `PlugIn.ico`, a full-frame mid-tone mark as one PNG frame each at 16, 24, 32, 48, and 256 px, each size RhinoCommon snaps a `DescriptionType.Icon` read to
+- `PlugIn.ico` stores mid-tone mark PNG frames at 16, 24, 32, 48, and 256 px, matching every size `DescriptionType.Icon` snaps to
 - Rhino reads PNG frames at every size and requires the 256 px frame as a 32-bit PNG
 - Yak icons are a 64 px `icon.png` of the mid-tone mark, as Package Manager draws one PNG on both themes
 - Plug-ins declaring toolbars write `<TargetName>.rui` beside the `.rhp`, every toolbar inside a toolbar group so it shows on first load

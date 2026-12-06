@@ -1,15 +1,14 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name              = "rasm-telemetry"
-version           = "0.1.0"
-description       = "Logging and telemetry of a process or threadless host: log settings, JSON entries in rotated files, child output and unhandled exceptions as entries, and OpenTelemetry instrumentation"
-license           = "MIT"
-authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
-classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: System :: Logging", "Topic :: System :: Monitoring"]
-requires-python   = ">=3.13"
-import-names      = ["rasm.telemetry"]
-import-namespaces = ["rasm"]
+name            = "rasm-telemetry"
+version         = "0.1.0"
+description     = "Logging and telemetry of a process or threadless host: log settings, JSON entries in rotated files, child output and unhandled exceptions as entries, and OpenTelemetry instrumentation"
+license         = "MIT"
+authors         = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
+classifiers     = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: System :: Logging", "Topic :: System :: Monitoring"]
+requires-python = ">=3.13"
+import-names    = ["rasm_telemetry"]
 
 dependencies = [
     # --- [ENTRIES]
@@ -63,7 +62,6 @@ requires      = ["uv_build>=0.13.8,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = "rasm.telemetry"
 module-root = ""
 
 # --- [RUFF] -----------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createDependencies, createNodes } from '@rasm/nx-dotnet';
+import plugin from '@rasm/nx-dotnet';
 import { refused } from '@rasm/testing/errors';
 import { replacePath, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, type MockInstance, vi } from 'vitest';
@@ -75,7 +75,7 @@ describe('analyzer build', () => {
         vi.stubEnv('NX_DOTNET_REQUIRE_PROJECT_GRAPH', undefined);
         const { logged, launches } = reporting(scratch('dotnet-reporting-'));
 
-        const graph = await workspace.write({ 'Workspace.slnx': '<Solution />\n', 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph({ createNodes, createDependencies });
+        const graph = await workspace.write({ 'Workspace.slnx': '<Solution />\n', 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph(plugin);
 
         expect([graph.nodes, launches(), warnings(logged).filter((line) => /MsbuildAnalyzer\.dll absent, dotnet publish \S+\/analyzer\/MsbuildAnalyzer\.csproj --output \S+\/analyzer\/dist builds it$/u.test(line)).length]).toStrictEqual([{}, 0, 1]);
     });
@@ -91,20 +91,25 @@ describe('analyzer build', () => {
         removed.forEach((file) => rmSync(join(analyzer, file)));
         const failed = [...shasum(workspace, '-c', 'dist/MsbuildAnalyzer.sha256').stdout.matchAll(/^(?<file>.+): FAILED/gmu)].map((match) => `analyzer/${match.groups?.['file']}`);
 
-        const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph({ createNodes, createDependencies });
+        const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph(plugin);
 
         await expect(graph).rejects.toSatisfy(predates(failed));
     });
 
-    it('infers the reported projects with no warning after a real dotnet publish of the analyzer, as root MSBuild files its evaluation imports and a source of the Roslyn project it references changed', async ({ workspace, scratch }) => {
+    it('accepts unrelated root/Roslyn edits after a real dotnet publish, then refuses when the published project file, source, or lock file changes', async ({ workspace, scratch }) => {
+        const changed = ['analyzer/MsbuildAnalyzer.csproj', 'analyzer/Program.cs', 'analyzer/packages.lock.json'];
         packaged(PUBLISHED);
         execFileSync(...workspace.spawned('dotnet', ['publish', 'analyzer/MsbuildAnalyzer.csproj', '--output', 'analyzer/dist'], { cwd: analyzer, stdio: 'ignore' }));
         ['Directory.Build.props', 'Directory.Build.targets', 'roslyn/Rules/Shapes.cs'].forEach((file) => appendFileSync(join(analyzer, file), '\n'));
         const { logged } = reporting(scratch('dotnet-reporting-'));
 
-        const graph = await workspace.write({ 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph({ createNodes, createDependencies });
+        const graph = await workspace.write({ 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph(plugin);
 
         expect([Object.keys(graph.nodes), warnings(logged)]).toStrictEqual([['App'], []]);
+
+        changed.forEach((file) => appendFileSync(join(analyzer, file), '\n'));
+
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(predates(changed));
     });
 
     it('infers the reported projects where the published checksum file names a nested source as MSBuild writes it on Windows', async ({ workspace, scratch }) => {
@@ -118,20 +123,8 @@ describe('analyzer build', () => {
         });
         reporting(scratch('dotnet-reporting-'));
 
-        const graph = await workspace.write({ 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph({ createNodes, createDependencies });
+        const graph = await workspace.write({ 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph(plugin);
 
         expect(Object.keys(graph.nodes)).toStrictEqual(['App']);
-    });
-
-    it('refuses the graph after a real dotnet publish of the analyzer, naming exactly the project file, source, and lock file changed since and the command that rebuilds it', async ({ workspace, scratch }) => {
-        const changed = ['analyzer/MsbuildAnalyzer.csproj', 'analyzer/Program.cs', 'analyzer/packages.lock.json'];
-        packaged(PUBLISHED);
-        execFileSync(...workspace.spawned('dotnet', ['publish', 'analyzer/MsbuildAnalyzer.csproj', '--output', 'analyzer/dist'], { cwd: analyzer, stdio: 'ignore' }));
-        changed.forEach((file) => appendFileSync(join(analyzer, file), '\n'));
-        reporting(scratch('dotnet-reporting-'));
-
-        const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph({ createNodes, createDependencies });
-
-        await expect(graph).rejects.toSatisfy(predates(changed));
     });
 });

@@ -6,6 +6,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Host">
+        <TestHost>metal</TestHost>
         <_SdkFeatureBand>$([System.Text.RegularExpressions.Regex]::Replace('$(NETCoreSdkVersion)', '[0-9]{2}(-.*)?$', '00'))</_SdkFeatureBand>
         <_MetalHost Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64' and '$(MSBuildEnableWorkloadResolver)' == 'true' and Exists('$(NetCoreRoot)metadata/workloads/$(_SdkFeatureBand)/InstalledWorkloads/macos')">true</_MetalHost>
         <TargetFramework>net11.0</TargetFramework>
@@ -24,6 +25,7 @@
         <SelfContained>true</SelfContained>
         <RunWithOpen>false</RunWithOpen>
         <EnableMSTestRunner>true</EnableMSTestRunner>
+        <MSTestAnalysisMode>All</MSTestAnalysisMode>
         <GenerateTestingPlatformEntryPoint>false</GenerateTestingPlatformEntryPoint>
         <GenerateTestingPlatformApplicationHelper>true</GenerateTestingPlatformApplicationHelper>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -42,7 +44,6 @@
     <ItemGroup Label="Host">
         <SupportedPlatform Remove="@(SupportedPlatform)" />
         <SupportedPlatform Include="macOS" />
-        <NxTag Include="host:metal" />
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming" Condition="'$(_MetalHost)' == 'true'">
@@ -51,7 +52,6 @@
 
     <ItemGroup Label="Testing" Condition="'$(_MetalHost)' == 'true'">
         <PackageVersion Update="Microsoft.Extensions.Logging.Abstractions" Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Include="MSTest.TestAdapter;MSTest.TestFramework" Version="4.5.3" />
         <PackageReference Include="MSTest.TestAdapter;MSTest.TestFramework" />
     </ItemGroup>
 
@@ -74,6 +74,7 @@
     <Target Name="ExtractStockOidn" BeforeTargets="ListBindingInputs;_CollectBundleResources" Condition="'$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="$(MSBuildProjectFullPath);$(_FetchedStore)$(_StockOidnSha256)" Outputs="@(_StockOidnFile->'$(IntermediateOutputPath)stock-oidn/%(Identity)');@(_StockOidnLibrary->'$(IntermediateOutputPath)stock-oidn/lib/%(Identity).$(_StockOidnVersion).dylib')">
         <DownloadFile SourceUrl="https://github.com/RenderKit/oidn/releases/download/v$(_StockOidnVersion)/$(_StockOidnRelease).tar.gz" DestinationFolder="$(IntermediateOutputPath)" DestinationFileName="$(_StockOidnSha256)" Retries="3" Condition="!Exists('$(_FetchedStore)$(_StockOidnSha256)')" />
         <VerifyFileHash File="$(IntermediateOutputPath)$(_StockOidnSha256)" Hash="$(_StockOidnSha256)" Condition="!Exists('$(_FetchedStore)$(_StockOidnSha256)')" />
+        <MakeDir Directories="$(_FetchedStore)" Condition="!Exists('$(_FetchedStore)')" />
         <Move SourceFiles="$(IntermediateOutputPath)$(_StockOidnSha256)" DestinationFiles="$(_FetchedStore)$(_StockOidnSha256)" Condition="!Exists('$(_FetchedStore)$(_StockOidnSha256)')" />
         <VerifyFileHash File="$(_FetchedStore)$(_StockOidnSha256)" Hash="$(_StockOidnSha256)" />
         <MakeDir Directories="$(IntermediateOutputPath)stock-oidn" />

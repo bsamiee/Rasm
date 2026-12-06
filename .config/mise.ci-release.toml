@@ -1,0 +1,33 @@
+# --- [DEPS] -----------------------------------------------------------------------------
+
+[deps]
+disable = ["ast-grep", "blender", "playwright", "uv"]
+
+# --- [SETTINGS] -------------------------------------------------------------------------
+
+[settings]
+enable_tools = [
+    "aqua:rclone/rclone",
+    "cargo:svg_to_ico",
+    "cmake",
+    "conda:clang-tools",
+    "conda:clangxx",
+    "conda:pkgconf",
+    "dotnet",
+    "dotnet:ClangSharpPInvokeGenerator",
+    "gh",
+    "github:microsoft/vcpkg-tool",
+    "github:sparkle-project/Sparkle",
+    "http:blender-ext",
+    "http:rhino-sdk-cpp",
+    "http:yak",
+    "jq",
+    "ninja",
+    "node",
+    "pnpm",
+    "resvg",
+    "rust",
+    "usvg",
+    "uv",
+    "yq",
+]

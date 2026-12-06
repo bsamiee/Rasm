@@ -1,6 +1,10 @@
 <Project>
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
+    <PropertyGroup Label="Configurations" Condition="$([MSBuild]::IsOSPlatform(`OSX`)) and ('$(RhinoHost)' == 'true' or '$(EmbedMetalLibrary)' == 'true') and !$(Configurations.Contains('xcode-asan'))">
+        <Configurations>$(Configurations);xcode-asan</Configurations> <!-- Nx passes a configuration by name to the CMake preset building the native library, so one name instruments the library and every project that loads it -->
+    </PropertyGroup>
+
     <PropertyGroup Label="Central Package Management">
         <CentralPackageTransitivePinningEnabled Condition="'$(CentralPackageTransitivePinningEnabled)' == '' and '$(IsPackable)' != 'true'">true</CentralPackageTransitivePinningEnabled>
     </PropertyGroup>
@@ -59,6 +63,14 @@
         <None Include="build/**;buildTransitive/**" Pack="true" PackagePath="%(Identity)" />
     </ItemGroup>
 
+    <ItemGroup Label="Apple Deployment" Condition="'$(NeedsMacOSDeploymentTarget)' == 'true' and '$(EmbedMetalLibrary)' != 'true'">
+        <UpToDateCheckInput Include="$(XcodeConfigFile)" />
+    </ItemGroup>
+
+    <ItemGroup Label="Package Licenses" Condition="'$(SixLaborsLicenseFile)' != ''">
+        <UpToDateCheckInput Include="$(SixLaborsLicenseFile)" />
+    </ItemGroup>
+
     <ItemGroup Label="Fetched Files">
         <FetchedResource Update="@(FetchedResource)" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
         <EmbeddedResource Include="@(FetchedResource->'$(_FetchedStore)%(Sha256)')" />
@@ -94,16 +106,10 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="TrackMacOSDeploymentTarget" BeforeTargets="CoreCompile" Condition="'$(NeedsMacOSDeploymentTarget)' == 'true' and '$(EmbedMetalLibrary)' != 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="$(XcodeConfigFile);$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)macos-deployment.stamp">
-        <Touch Files="$(IntermediateOutputPath)macos-deployment.stamp" AlwaysCreate="true" />
-        <ItemGroup>
-            <FileWrites Include="$(IntermediateOutputPath)macos-deployment.stamp" />
-        </ItemGroup>
-    </Target>
-
     <Target Name="FetchResources" BeforeTargets="CoreCompile" Condition="'@(FetchedResource)' != '' and '$(DesignTimeBuild)' != 'true'">
         <DownloadFile SourceUrl="%(FetchedResource.Identity)" DestinationFolder="$(IntermediateOutputPath)" DestinationFileName="%(FetchedResource.Sha256)" Retries="3" Condition="!Exists('$(_FetchedStore)%(FetchedResource.Sha256)')" />
         <VerifyFileHash File="$(IntermediateOutputPath)%(FetchedResource.Sha256)" Hash="%(FetchedResource.Sha256)" Condition="!Exists('$(_FetchedStore)%(FetchedResource.Sha256)')" />
+        <MakeDir Directories="$(_FetchedStore)" Condition="!Exists('$(_FetchedStore)')" />
         <Move SourceFiles="$(IntermediateOutputPath)%(FetchedResource.Sha256)" DestinationFiles="$(_FetchedStore)%(FetchedResource.Sha256)" Condition="!Exists('$(_FetchedStore)%(FetchedResource.Sha256)')" />
     </Target>
 
@@ -141,7 +147,7 @@
             <ReferenceCopyLocalPaths Include="@(_RuntimeNativeAsset)" />
         </ItemGroup>
         <ItemGroup Condition="'$(DebugSymbols)' == 'true' and '@(_RuntimeNativeAsset)' != ''">
-            <ReferenceCopyLocalPaths Include="%(_RuntimeNativeAsset.FullPath).dSYM/**" SymbolsBundle="%(_RuntimeNativeAsset.Filename)%(_RuntimeNativeAsset.Extension).dSYM/" />
+            <ReferenceCopyLocalPaths Include="%(_RuntimeNativeAsset.FullPath).dSYM/**" SymbolsBundle="%(_RuntimeNativeAsset.Filename)%(_RuntimeNativeAsset.Extension).dSYM/" PublishFolderType="None" />
             <ReferenceCopyLocalPaths Update="@(ReferenceCopyLocalPaths)" DestinationSubDirectory="%(ReferenceCopyLocalPaths.DestinationSubDirectory)%(ReferenceCopyLocalPaths.SymbolsBundle)%(ReferenceCopyLocalPaths.RecursiveDir)" Condition="'%(ReferenceCopyLocalPaths.SymbolsBundle)' != ''" />
         </ItemGroup>
     </Target>

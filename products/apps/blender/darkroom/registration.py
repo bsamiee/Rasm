@@ -1,7 +1,7 @@
 """Darkroom registration over every row the extension declares: preferences, effects, renders, color, and review."""
 
-from rasm.extension.data import Registration
-from rasm.extension.ui import PreferencesPage
+from rasm_extension.data import Registration
+from rasm_extension.ui import PreferencesPage
 
 from . import catalog
 from .color import looks, luts, response

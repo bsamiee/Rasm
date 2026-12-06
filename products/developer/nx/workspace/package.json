@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-workspace",
     "version": "0.1.0",
-    "description": "Nx plugin inferring the workspace root's mise, Pixi, jactionlint, and Nx targets, reading the remote cache once before each run, and annotating failed tasks on GitHub Actions",
+    "description": "Standalone Nx plugin inferring workspace root mise and GitHub Actions maintenance targets, bridging manifest nx.targets rows, resetting Nx after root cache cleans, and annotating failed tasks on GitHub Actions",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -10,35 +10,43 @@
     },
     "files": [
         "dist/**/*.js",
-        "dist/**/*.d.ts"
+        "dist/**/*.d.ts",
+        "executors.json",
+        "executors/*/schema.json"
     ],
     "type": "module",
+    "sideEffects": false,
     "exports": {
         ".": "./plugin.ts",
+        "./executors.json": "./executors.json",
+        "./executors/*": "./executors/*/executor.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
         "exports": {
             ".": "./dist/plugin.js",
+            "./executors.json": "./executors.json",
+            "./executors/*": "./dist/executors/*/executor.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
-        "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
-        "effect": "catalog:",
-        "yargs": "catalog:"
+        "@rasm/process": "workspace:*",
+        "effect": "catalog:"
     },
     "devDependencies": {
+        "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
-        "@types/yargs": "catalog:",
         "nx": "catalog:"
     },
     "peerDependencies": {
+        "@nx/devkit": "catalog:peers",
         "nx": "catalog:peers"
     },
     "engines": {
-        "node": ">=27"
-    }
+        "node": ">=27.0.0-0"
+    },
+    "executors": "./executors.json"
 }

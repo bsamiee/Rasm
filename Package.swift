@@ -18,6 +18,7 @@ let swiftSettings: [SwiftSetting] = [
 ]
 let softDeprecations: SwiftSetting = .unsafeFlags(["-warn-soft-deprecated"])
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
+let privateFrameworks: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"])]
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -110,7 +111,7 @@ let modules: [Target] = [
         name: "Privacy",
         dependencies: ["Encoding", "Host", "Processes", "SPI", .product(name: "CasePaths", package: "swift-case-paths")],
         path: "libs/swift/macos/Privacy",
-        linkerSettings: [.unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"])],
+        linkerSettings: privateFrameworks,
     ),
     .target(
         name: "Applications",
@@ -149,7 +150,7 @@ let modules: [Target] = [
             .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "libs/swift/macos/Automation",
-        linkerSettings: [.unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"])],
+        linkerSettings: privateFrameworks,
     ),
     .target(
         name: "AutomationServer",
@@ -167,7 +168,7 @@ let applications: [Target] = [
         name: "Atelier",
         dependencies: ["Applications", "AutomationServer"],
         path: "products/apps/adobe/atelier",
-        exclude: ["AppIcon.icon", "Atelier.entitlements", "Atelier.xcodeproj", "Info.plist", "server"],
+        exclude: ["AppIcon.icon", "Atelier.xcodeproj", "Info.plist", "server"],
     ),
     .target(
         name: "Relay",
@@ -178,7 +179,7 @@ let applications: [Target] = [
             .product(name: "Subprocess", package: "swift-subprocess"), .product(name: "Tracing", package: "swift-distributed-tracing"),
         ],
         path: "products/macos/relay",
-        exclude: ["AGENTS.md", "AppIcon.icon", "CLAUDE.md", "Helpers", "Info.plist", "Relay.entitlements", "Relay.xcodeproj"],
+        exclude: ["AGENTS.md", "AppIcon.icon", "CLAUDE.md", "Helpers", "Relay.xcodeproj"],
         resources: [.process("Assets.xcassets")],
         swiftSettings: [.defaultIsolation(MainActor.self)],
     ),
@@ -186,7 +187,7 @@ let applications: [Target] = [
         name: "Rasad",
         dependencies: ["AutomationServer"],
         path: "products/macos/rasad",
-        exclude: ["AppIcon.icon", "Info.plist", "Rasad.entitlements", "Rasad.xcodeproj", "server"],
+        exclude: ["AppIcon.icon", "Rasad.xcodeproj", "server"],
     ),
 ]
 let tests: [Target] = [

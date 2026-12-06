@@ -11,8 +11,8 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 import pathops
 import pytest
 
-from rasm.testing import settled
-from rasm.typography import Anchors, Binary, Corpus, Faces, imported, Joining, Joins, Locale, Outlines, planned, Source, Spacing
+from rasm_testing import settled
+from rasm_typography import Anchors, Binary, Corpus, Faces, imported, Joining, Joins, Locale, Outlines, planned, Source, Spacing
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

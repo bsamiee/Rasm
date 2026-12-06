@@ -2,7 +2,7 @@
 
 import pytest
 
-from rasm.typography import area, offset, Point, union
+from rasm_typography import area, offset, Point, union
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -43,8 +43,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino Icons">
-        <_IconTone Include="$(_IconDir)light.css" Color="$(RhinoIconColor)" />
-        <_IconTone Include="$(_IconDir)dark.css" Color="$(RhinoIconDarkColor)" />
+        <_IconTone Include="$(_IconDir)light.css" Color="$(RhinoIconColor)" Condition="'@(RhinoIcon)' != ''" />
+        <_IconTone Include="$(_IconDir)dark.css" Color="$(RhinoIconDarkColor)" Condition="'@(RhinoIcon)' != ''" />
         <RhinoIcon Update="@(RhinoIcon)" Master="%(FullPath)" />
         <_ThemedIcon Include="@(RhinoIcon->'$(_IconDir)%(Filename)%(Extension)')" Stylesheet="$(_IconDir)light.css" />
         <_ThemedIcon Include="@(RhinoIcon->'$(_IconDir)%(Filename)_darkmode%(Extension)')" Stylesheet="$(_IconDir)dark.css" />
@@ -61,7 +61,7 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="WriteIconTones" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Target Name="WriteIconTones" Condition="'@(_IconTone)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="$(MSBuildAllProjects)" Outputs="@(_IconTone)">
         <PropertyGroup>
             <_IconParts>@(RhinoIconPart->'.%(Identity) { fill: %(Fill)%3B stroke: %(Stroke) }', ' ')</_IconParts>
         </PropertyGroup>

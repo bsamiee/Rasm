@@ -11,7 +11,7 @@
             "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
         },
         {
-            "path": "../../../libs/typescript/observability/telemetry/tsconfig.lib.json"
+            "path": "../../../libs/typescript/observability/telemetry"
         },
         {
             "path": "../../../libs/typescript/web/react-controls/tsconfig.lib.json"
@@ -20,7 +20,7 @@
             "path": "../../../libs/typescript/data/object-storage/tsconfig.lib.json"
         },
         {
-            "path": "../../../libs/typescript/web/media/tsconfig.lib.json"
+            "path": "../../../libs/typescript/web/media"
         },
         {
             "path": "../../../libs/typescript/data/format"

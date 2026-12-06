@@ -45,14 +45,18 @@
         "**/__pycache__": true,
         "**/dist": true,
         "**/node_modules": true,
-        "**/xcuserdata": true
+        "**/xcuserdata": true,
+        "products/apps/unreal/**/Binaries": true,
+        "products/apps/unreal/**/DerivedDataCache": true,
+        "products/apps/unreal/**/Intermediate": true,
+        "products/apps/unreal/**/Saved": true
     },
     "files.watcherExclude": {
-        ".artifacts": true,
-        ".cache": true,
-        ".cargo/rustc-source": true,
-        ".config/.pixi": true,
-        ".nx": true,
+        ".artifacts/**": true,
+        ".cache/**": true,
+        ".cargo/rustc-source/**": true,
+        ".config/.pixi/**": true,
+        ".nx/**": true,
         "**/.archive/**": true,
         "**/.build/**": true,
         "**/.cloudflare/**": true,
@@ -61,7 +65,11 @@
         "**/__pycache__/**": true,
         "**/dist/**": true,
         "**/node_modules/**": true,
-        "**/xcuserdata/**": true
+        "**/xcuserdata/**": true,
+        "products/apps/unreal/**/Binaries/**": true,
+        "products/apps/unreal/**/DerivedDataCache/**": true,
+        "products/apps/unreal/**/Intermediate/**": true,
+        "products/apps/unreal/**/Saved/**": true
     },
 
     // --- [SEARCH]
@@ -83,16 +91,16 @@
         "clippy.toml": "deny.toml, nextest.toml, rustfmt.toml",
         "CMakeLists.txt": ".clang-format, .clang-tidy, .clangd, *.cmake, CMakePresets.json, vcpkg.json",
         "Directory.Build.props": "Directory.Build.targets, Directory.Packages.props, global.json, NuGet.config, Workspace.slnx",
-        "hk.pkl": ".globalconfig, jscpd.json, knip.json, pmd.xml, ryl.toml, stylelint.config.ts",
+        "hk.pkl": ".globalconfig, jscpd.json, knip.json, oxlintrc.json, pmd.xml, ryl.toml, stylelint.config.ts",
         "Info.plist": "*.entitlements",
         "mise.toml": "mise.*.toml, mise.lock, mise.*.lock, miserc.toml",
         "nx.json": ".editorconfig, sgconfig.yml",
-        "package.json": "*.config.ts, .oxfmtrc.json, .oxlintrc.json, executors.json, manifest.json, pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig*.json",
+        "package.json": "*.config.ts, .oxfmtrc.json, executors.json, generators.json, manifest.json, pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig*.json",
         "Package.swift": "Package.resolved",
         "pixi.toml": "pixi.lock",
         "pyproject.toml": "hatch_build.py, uv.lock",
         "README.md": "LICENSE",
-        "swiftlint.yml": "app.xcconfig, *.xctestplan, sparkle.xcconfig, swift-format.json, xcode.xcconfig"
+        "swiftlint.yml": "*.entitlements, *.plist, *.xcconfig, *.xctestplan, swift-format.json"
     },
 
     // --- [CMAKE] -----------------------------------------------------------------------
@@ -170,6 +178,7 @@
     // --- [OXC] -------------------------------------------------------------------------
 
     "[css][html][javascript][javascriptreact][json][jsonc][typescript][typescriptreact][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
+    "oxc.configPath": ".config/oxlintrc.json",
 
     // --- [PYTHON] ----------------------------------------------------------------------
 

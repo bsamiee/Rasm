@@ -1,9 +1,12 @@
 {
     "extends": "../../platform/uxp/tsconfig.base.json",
     "compilerOptions": {
-        "paths": { "adobe:photoshop": ["${configDir}/node_modules/@types/photoshop/index.d.ts"] }
+        "paths": {
+            "adobe:photoshop": ["${configDir}/node_modules/@types/photoshop/index.d.ts"]
+        }
     },
-    "exclude": ["dist", "**/*.node.ts", "**/*.es5.ts"],
+    "include": ["**/*.ts"],
+    "exclude": ["dist", "**/*.node.ts"],
     "references": [
         {
             "path": "../../platform/uxp/tsconfig.lib.json"

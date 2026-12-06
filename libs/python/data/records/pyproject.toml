@@ -1,15 +1,14 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name              = "rasm-records"
-version           = "0.1.0"
-description       = "Record model every Rasm Python package builds on: fault results, field domains, record files and stores, and keyed record trees"
-license           = "MIT"
-authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
-classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Software Development :: Libraries"]
-requires-python   = ">=3.13"
-import-names      = ["rasm.records"]
-import-namespaces = ["rasm"]
+name            = "rasm-records"
+version         = "0.1.0"
+description     = "Record model every Rasm Python package builds on: fault results, field domains, record files and stores, and keyed record trees"
+license         = "MIT"
+authors         = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
+classifiers     = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Software Development :: Libraries"]
+requires-python = ">=3.13"
+import-names    = ["rasm_records"]
 
 dependencies = [
     "cbor2>=6.3.0",          # Canonical binary content hashing through `dumps(encoders=)`
@@ -30,7 +29,6 @@ requires      = ["uv_build>=0.13.8,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = "rasm.records"
 module-root = ""
 
 # --- [RUFF] -----------------------------------------------------------------------------

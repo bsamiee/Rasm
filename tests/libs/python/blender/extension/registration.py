@@ -1,6 +1,6 @@
 """Registers the packaged Rasm Blender library through its public lifecycle."""
 
-from rasm.extension.data import Registration
+from rasm_extension.data import Registration
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 

@@ -4,7 +4,7 @@ from textwrap import dedent
 
 import pytest
 
-from rasm.refurb.faults import ErrorMisusedExpressionError
+from rasm_refurb.faults import ErrorMisusedExpressionError
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

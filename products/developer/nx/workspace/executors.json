@@ -1,0 +1,9 @@
+{
+    "executors": {
+        "upgrade": {
+            "implementation": "./dist/executors/upgrade/executor#execute",
+            "schema": "./executors/upgrade/schema.json",
+            "description": "Upgrades mise tools, bumps each locked mise environment independently, and keeps hk.pkl synchronized with the locked hk version"
+        }
+    }
+}

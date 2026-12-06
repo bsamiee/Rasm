@@ -4,6 +4,8 @@
         "module": "preserve",
         "types": ["node"]
     },
+    "include": ["**/*.ts"],
+    "exclude": ["dist"],
     "references": [
         {
             "path": "../../data/format"

@@ -1,0 +1,321 @@
+import { basename } from 'node:path';
+import swiftPlugin from '@rasm/nx-swift';
+import { execute as packExecutor } from '@rasm/nx-swift/executors/pack';
+import { execute as runExecutor } from '@rasm/nx-swift/executors/run';
+import { execute as releasePublish } from '@rasm/nx/executors/release-publish';
+import { it, outputs, targetOptions } from '@rasm/testing/nx';
+import { Record } from 'effect';
+import { describe, expect } from 'vitest';
+import { FEED_PLIST, invoked, modular, PACKAGED, PLAN, PLIST, TOOLS, VERSIONED, XCODE } from '#/fixtures';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const targetNames = (edges: readonly { readonly target: string }[] | undefined) => (edges ?? []).map(({ target }) => target).toSorted();
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+describe('custom SwiftPM and Xcode graph topologies', () => {
+    it('links an executable module to the package node that owns a local product target with the package name', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                'packages/provider/Package.swift': `${TOOLS}let package = Package(name: "Provider", products: [.library(name: "Shared", targets: ["Provider"])], targets: [.target(name: "Provider")])\n`,
+                'packages/provider/Sources/Provider/Provider.swift': 'public let shared = 1\n',
+                'packages/consumer/Package.swift': `${TOOLS}let package = Package(name: "Consumer", dependencies: [.package(path: "../provider")], targets: [.executableTarget(name: "Tool", dependencies: [.product(name: "Shared", package: "provider")])])\n`,
+                'packages/consumer/Sources/Tool/main.swift': 'import Provider\nprint(shared)\n',
+                'PackageOwner.xcworkspace/contents.xcworkspacedata': '<Workspace version="1.0"><FileRef location="group:packages/provider"/></Workspace>\n',
+                'PackageOwner.xcworkspace/xcshareddata/xcschemes/Provider-Package.xcscheme': `<Scheme version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry>${PACKAGED('Provider').replace('container:', 'container:packages/provider')}</BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`,
+            })
+            .graph(swiftPlugin);
+
+        expect(graph.dependencies['Tool']).toStrictEqual([{ source: 'Tool', target: 'Provider-Package', type: 'implicit' }]);
+    });
+
+    it('links each product to the package its reference names and hashes the sources of the local products it uses alone', async ({ workspace }) => {
+        const product = 'Shared';
+        const graph = await workspace
+            .write({
+                'packages/consumer/Package.swift': `${TOOLS}let package = Package(name: "Consumer", dependencies: [.package(name: "MyProvider", path: "../provider-one"), .package(path: "../provider-two"), .package(url: "https://example.org/remote", from: "1.0.0")], targets: [.target(name: "Tool", dependencies: [.product(name: "${product}", package: "MyProvider")]), .target(name: "RemoteTool", dependencies: [.product(name: "${product}", package: "remote")])])\n`,
+                'packages/consumer/Sources/Tool/Tool.swift': 'import One\npublic let tool = 1\n',
+                'packages/consumer/Sources/RemoteTool/RemoteTool.swift': 'public let tool = 2\n',
+                'packages/provider-one/Package.swift': `${TOOLS}let package = Package(name: "ProviderOne", products: [.library(name: "${product}", targets: ["One"])], targets: [.target(name: "One")])\n`,
+                'packages/provider-one/Sources/One/One.swift': 'public let one = 1\n',
+                'packages/provider-two/Package.swift': `${TOOLS}let package = Package(name: "ProviderTwo", products: [.library(name: "${product}", targets: ["Two"])], targets: [.target(name: "Two")])\n`,
+                'packages/provider-two/Sources/Two/Two.swift': 'public let two = 2\n',
+            })
+            .graph(swiftPlugin);
+        const inputs = graph.nodes['Consumer']?.data.targets?.['build']?.inputs ?? [];
+
+        expect({ edges: [graph.dependencies['Tool'], graph.dependencies['RemoteTool']], sources: ['provider-one/Sources/One', 'provider-two/Sources/Two'].map((path) => inputs.includes(`{workspaceRoot}/packages/${path}/**/*`)) }).toStrictEqual({
+            edges: [[{ source: 'Tool', target: 'One', type: 'implicit' }], []],
+            sources: [true, false],
+        });
+    });
+
+    it('packs the executable of a Swift package and the application of an Xcode project in one folder through one target with disjoint outputs', async ({ workspace }) => {
+        const graph = await modular(workspace, {
+            'apps/Viewer/Package.swift': `${TOOLS}let package = Package(name: "Viewer", platforms: [.macOS(.v27)], targets: [.executableTarget(name: "Viewer", path: "Probe")])\n`,
+            'apps/Viewer/Probe/Info.plist': VERSIONED,
+        }).graph(swiftPlugin, { outputPath: 'dist' });
+        const dev = await targetOptions(packExecutor.options, graph, 'Viewer', 'pack');
+        const release = await targetOptions(packExecutor.options, graph, 'Viewer', 'pack', 'release');
+
+        expect({
+            executables: (dev.products ?? []).map(({ executable }) => basename(executable)),
+            releaseArchives: (release.exports ?? []).map(({ archive }) => basename(archive ?? '')),
+            devWritten: outputs(graph, 'Viewer', 'pack').toSorted(),
+            releaseWritten: outputs(graph, 'Viewer', 'pack', 'release').toSorted(),
+            archiveWritten: outputs(graph, 'Viewer', 'build', 'release').toSorted(),
+        }).toStrictEqual({
+            executables: ['Viewer'],
+            releaseArchives: ['Viewer.xcarchive'],
+            devWritten: ['dist/packages/Viewer/*.zip', 'dist/products/Viewer/Viewer.zip'],
+            releaseWritten: ['dist/packages/Viewer/*.dmg', 'dist/products/Viewer/Viewer.zip'],
+            archiveWritten: ['apps/Viewer/.build/out/Products/Release/Viewer', 'dist/archives/Viewer/Viewer.xcarchive'],
+        });
+    });
+
+    it.for([
+        { case: 'inside the folder of a project another plugin infers nested in its own', nested: { 'apps/Viewer/Sources/project.json': '{"name":"ViewerSources"}' } },
+        { case: 'in a folder of its own', nested: {} },
+    ])('hashes build again after an edit to a source of a build file folder $case', async ({ nested }, { workspace }) => {
+        modular(workspace, nested);
+        const before = await workspace.hashed(await workspace.graph(swiftPlugin), 'Viewer', 'build', 'debug');
+
+        workspace.write({ 'apps/Viewer/Sources/ViewerApp.swift': 'import SwiftUI\n\n@main\nstruct ViewerApp: App {\n    var body: some Scene {\n        WindowGroup { Text("edited") }\n    }\n}\n' });
+        const after = await workspace.hashed(await workspace.graph(swiftPlugin), 'Viewer', 'build', 'debug');
+
+        expect(after).not.toBe(before);
+    });
+
+    it('resolves SUFeedURL through xcconfig settings and wires nx-release-publish with Sparkle R2 rclone commands and versionActions feed', async ({ workspace }) => {
+        const graph = await modular(workspace, {
+            'apps/Viewer/Configs/Signing.xcconfig': 'CODE_SIGN_ENTITLEMENTS = Support/$(TARGET_NAME).entitlements\nSPARKLE_FEED_URL = https:/$()/updates.example.com/$(PRODUCT_NAME)/appcast.xml\n',
+            'apps/Viewer/Support/Info.plist': FEED_PLIST,
+        }).graph(swiftPlugin, { outputPath: 'dist', exportOptions: 'custom/ExportOptions.plist' });
+        const viewer = graph.nodes['Viewer']?.data;
+        const publish = viewer?.targets?.['nx-release-publish'];
+        const publishOptions = await targetOptions(releasePublish.options, graph, 'Viewer', 'nx-release-publish', 'release');
+
+        expect({
+            versionActionsOptions: viewer?.release?.version?.versionActionsOptions,
+            executor: publish?.executor,
+            dependsOn: publish?.dependsOn,
+            env: publishOptions.env,
+            credentials: publishOptions.credentials,
+            commands: publishOptions.commands,
+            exportInput: viewer?.targets?.['pack']?.inputs?.includes('{workspaceRoot}/custom/ExportOptions.plist'),
+        }).toStrictEqual({
+            versionActionsOptions: { manifest: 'Viewer.xcodeproj/project.xcproj', feed: 'https://updates.example.com/Viewer/appcast.xml' },
+            executor: '@rasm/nx:release-publish',
+            dependsOn: ['pack'],
+            env: { RCLONE_S3_PROVIDER: 'Cloudflare' },
+            credentials: ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_FEED_BUCKET', 'RCLONE_S3_ENDPOINT', 'RCLONE_S3_ACCESS_KEY_ID', 'RCLONE_S3_SECRET_ACCESS_KEY'],
+            commands: [
+                'rclone sync ":s3:${SPARKLE_FEED_BUCKET}/"Viewer {args.scratch}',
+                'dest=$(basename {args.file} .dmg) && cp {args.file} {args.scratch}/"${dest}-"{args.version}.dmg',
+                'printenv SPARKLE_ED_PRIVATE_KEY | generate_appcast --ed-key-file - --download-url-prefix https://updates.example.com/Viewer/ --auto-prune-update-files {args.scratch}',
+                'rclone sync {args.scratch} ":s3:${SPARKLE_FEED_BUCKET}/"Viewer',
+            ],
+            exportInput: true,
+        });
+    });
+
+    it('links an Xcode project referencing a produced build file to its producer project across both cold and warm graphs', async ({ workspace }) => {
+        const producer = {
+            'libs/helper/project.json': JSON.stringify({
+                name: 'helper',
+                targets: { build: { executor: 'nx:noop', outputs: ['{workspaceRoot}/apps/Viewer/Sources/Generated.swift'] } },
+            }),
+            'apps/Viewer/Sources/Generated.swift': 'public let generated = 1\n',
+        };
+        modular(workspace, producer);
+
+        const cold = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
+        const warm = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
+
+        expect({
+            cold: cold.dependencies['Viewer']?.filter(({ target }) => target === 'helper'),
+            warm: warm.dependencies['Viewer']?.filter(({ target }) => target === 'helper'),
+        }).toStrictEqual({
+            cold: [{ source: 'Viewer', target: 'helper', type: 'implicit' }],
+            warm: [{ source: 'Viewer', target: 'helper', type: 'implicit' }],
+        });
+    });
+
+    it('honors custom target name overrides', async ({ workspace }) => {
+        const graph = await modular(workspace, {}).graph(swiftPlugin, {
+            outputPath: 'dist',
+            buildTargetName: 'compile',
+            checkTargetName: 'analyze',
+            testTargetName: 'verify',
+            packTargetName: 'bundle',
+            installTargetName: 'deploy',
+            cleanTargetName: 'wipe',
+            upgradeTargetName: 'bump',
+            attachTargetName: 'upload',
+        });
+
+        expect({
+            viewer: Record.keys(graph.nodes['Viewer']?.data.targets ?? {}).toSorted(),
+            pkg: Record.keys(graph.nodes['Fixture-Package']?.data.targets ?? {}).toSorted(),
+        }).toStrictEqual({
+            viewer: ['analyze', 'bump', 'bundle', 'compile', 'deploy', 'upload', 'wipe'],
+            pkg: ['analyze', 'bump', 'compile', 'verify', 'wipe'],
+        });
+    });
+
+    it('excludes uncompiled module files from scheme build hashing while still hashing excluded Info.plist into executable pack', async ({ workspace }) => {
+        modular(workspace, {});
+        const beforeGraph = await workspace.graph(swiftPlugin);
+        const [buildBefore, packBefore] = await Promise.all([workspace.hashed(beforeGraph, 'Fixture-Package', 'build'), workspace.hashed(beforeGraph, 'Tool', 'pack')]);
+
+        workspace.write({ 'apps/Tool/Info.plist': VERSIONED.replace('1.0.0', '1.0.1'), 'apps/Tool/server/main.ts': 'console.log("edited");\n' });
+        const afterGraph = await workspace.graph(swiftPlugin);
+        const [buildAfter, packAfter] = await Promise.all([workspace.hashed(afterGraph, 'Fixture-Package', 'build'), workspace.hashed(afterGraph, 'Tool', 'pack')]);
+
+        expect({ buildStable: buildAfter === buildBefore, packChanged: packAfter !== packBefore }).toStrictEqual({ buildStable: true, packChanged: true });
+    });
+
+    it('folds extra test plans into configurations on test alongside sanitizer switches and excludes xctestplan files from build hashing', async ({ workspace }) => {
+        const scheme = 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme';
+        const planned = XCODE[scheme].replace(/<Testables>[\s\S]*<\/Testables>/u, '<TestPlans>\n            <TestPlanReference reference="container:Fixture.xctestplan" default="YES"/>\n            <TestPlanReference reference="container:Performance.xctestplan"/>\n        </TestPlans>');
+        modular(workspace, { [scheme]: planned, 'Fixture.xctestplan': PLAN, 'Performance.xctestplan': PLAN });
+        const graph = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
+        const configured = (configuration: string) => targetOptions(runExecutor.options, graph, 'Fixture-Package', 'test', configuration);
+        const [asan, tsan, performance] = await Promise.all([configured('asan'), configured('tsan'), configured('performance')]);
+        const targets = graph.nodes['Fixture-Package']?.data.targets;
+        const [run = []] = invoked('test');
+        const buildBefore = await workspace.hashed(graph, 'Fixture-Package', 'build');
+        const testBefore = await workspace.hashed(graph, 'Fixture-Package', 'test');
+
+        workspace.write({ 'Performance.xctestplan': PLAN.replace('"Test Scheme Action"', '"Perf Updated"') });
+        const afterGraph = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
+        const buildAfter = await workspace.hashed(afterGraph, 'Fixture-Package', 'build');
+        const testAfter = await workspace.hashed(afterGraph, 'Fixture-Package', 'test');
+
+        expect({
+            cached: targets?.['test']?.cache,
+            asan: { runs: asan.runs, results: asan.results },
+            tsan: { runs: tsan.runs, results: tsan.results },
+            performance: { runs: performance.runs, results: performance.results },
+            hasSeparatePlansTarget: 'test--xcodebuild-plans' in (targets ?? {}),
+            buildStable: buildAfter === buildBefore,
+            testChanged: testAfter !== testBefore,
+        }).toStrictEqual({
+            cached: true,
+            asan: { runs: [[...run, '-testPlan', 'Fixture', '-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES']], results: ['dist/results/Fixture-Package-Fixture-asan.xcresult'] },
+            tsan: { runs: [[...run, '-testPlan', 'Fixture', '-enableThreadSanitizer', 'YES']], results: ['dist/results/Fixture-Package-Fixture-tsan.xcresult'] },
+            performance: { runs: [[...run, '-testPlan', 'Performance']], results: ['dist/results/Fixture-Package-Performance.xcresult'] },
+            hasSeparatePlansTarget: false,
+            buildStable: true,
+            testChanged: true,
+        });
+    });
+
+    it('emits package-to-module and Xcode-to-linked-product edges across cold and warm graphs without cycles or sibling leakage', async ({ workspace }) => {
+        modular(workspace, {});
+        const cold = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
+        const warm = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
+        const [toolPackBefore, viewerBuildBefore, schemeBuildBefore, schemeCheckBefore, schemeTestBefore] = await Promise.all([
+            workspace.hashed(warm, 'Tool', 'pack'),
+            workspace.hashed(warm, 'Viewer', 'build', 'debug'),
+            workspace.hashed(warm, 'Fixture-Package', 'build'),
+            workspace.hashed(warm, 'Fixture-Package', 'check'),
+            workspace.hashed(warm, 'Fixture-Package', 'test'),
+        ]);
+
+        workspace.write({ 'libs/tests/CoreTests/CoreTests.swift': 'import Core\nimport Testing\n\n@Test func oneIsStillOne() { #expect(one() == 1) }\n' });
+        const afterTest = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
+        const [schemeBuildAfterTest, schemeCheckAfterTest, schemeTestAfterTest] = await Promise.all([workspace.hashed(afterTest, 'Fixture-Package', 'build'), workspace.hashed(afterTest, 'Fixture-Package', 'check'), workspace.hashed(afterTest, 'Fixture-Package', 'test')]);
+
+        workspace.write({ 'libs/Loose/Loose.swift': 'public let loose = 1\n' });
+        const afterSibling = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
+        const [toolPackAfterSibling, viewerBuildAfterSibling, schemeBuildAfterSibling] = await Promise.all([workspace.hashed(afterSibling, 'Tool', 'pack'), workspace.hashed(afterSibling, 'Viewer', 'build', 'debug'), workspace.hashed(afterSibling, 'Fixture-Package', 'build')]);
+
+        workspace.write({ 'libs/Core/Core.swift': 'public func one() -> Int { 2 }\n' });
+        const afterCore = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
+        const [toolPackAfterCore, viewerBuildAfterCore] = await Promise.all([workspace.hashed(afterCore, 'Tool', 'pack'), workspace.hashed(afterCore, 'Viewer', 'build', 'debug')]);
+
+        expect({
+            coldScheme: targetNames(cold.dependencies['Fixture-Package']),
+            warmScheme: targetNames(warm.dependencies['Fixture-Package']),
+            coldViewer: targetNames(cold.dependencies['Viewer']),
+            warmViewer: targetNames(warm.dependencies['Viewer']),
+            toolPackStableOnSibling: toolPackAfterSibling === toolPackBefore,
+            viewerBuildStableOnSibling: viewerBuildAfterSibling === viewerBuildBefore,
+            schemeBuildChangedOnSibling: schemeBuildAfterSibling !== schemeBuildBefore,
+            toolPackChangedOnCore: toolPackAfterCore !== toolPackBefore,
+            viewerBuildChangedOnCore: viewerBuildAfterCore !== viewerBuildBefore,
+            schemeBuildStableOnTest: schemeBuildAfterTest === schemeBuildBefore,
+            schemeCheckStableOnTest: schemeCheckAfterTest === schemeCheckBefore,
+            schemeTestChangedOnTest: schemeTestAfterTest !== schemeTestBefore,
+        }).toStrictEqual({
+            coldScheme: ['Core', 'Loose', 'Middle', 'Tool'],
+            warmScheme: ['Core', 'Loose', 'Middle', 'Tool'],
+            coldViewer: ['Middle', 'Probe'],
+            warmViewer: ['Middle', 'Probe'],
+            toolPackStableOnSibling: true,
+            viewerBuildStableOnSibling: true,
+            schemeBuildChangedOnSibling: true,
+            toolPackChangedOnCore: true,
+            viewerBuildChangedOnCore: true,
+            schemeBuildStableOnTest: true,
+            schemeCheckStableOnTest: true,
+            schemeTestChangedOnTest: true,
+        });
+    });
+
+    it('links a workspace scheme package to a co-located app target with no test target without creating a cycle back from the app', async ({ workspace }) => {
+        workspace.write({
+            'Package.swift': `${TOOLS}let package = Package(\n    name: "Suite",\n    platforms: [.macOS(.v27)],\n    products: [.library(name: "Core", targets: ["Core"]), .library(name: "Studio", targets: ["Studio"])],\n    targets: [\n        .target(name: "Core", path: "libs/Core"),\n        .target(name: "Studio", dependencies: ["Core"], path: "apps/Studio", exclude: ["Studio.xcodeproj", "Info.plist"]),\n        .testTarget(name: "CoreTests", dependencies: ["Core"], path: "tests/CoreTests"),\n    ]\n)\n`,
+            'libs/Core/Core.swift': 'public let core = 1\n',
+            'apps/Studio/Studio.swift': 'import Core\npublic let studio = core\n',
+            'apps/Studio/Info.plist': PLIST,
+            'tests/CoreTests/CoreTests.swift': 'import Core\nimport Testing\n@Test func checkCore() { #expect(core == 1) }\n',
+            'apps/Studio/Studio.xcodeproj/project.xcproj': `{ "default-configuration": "Release", "configurations": [ "Debug", "Release" ], "localizations": { "development": "en", "supported": [ "Base" ] }, "packages": [ { "kind": "local", "path": "../.." } ], "files": [ { "kind": "group", "name": "Products", "children": [ { "path": "<PRODUCTS>/Studio.app", "id": "A10000000000000000000001", "type": "wrapper.application", "index": false } ] } ], "targets": [ { "name": "Studio", "id": "A10000000000000000000002", "product": "Products/Studio.app", "product-type": "application", "build-phases": [ "compile-sources", "frameworks" ], "build-settings": { "INFOPLIST_FILE": "$(SRCROOT)/Info.plist" }, "package-product-members": [ { "package": "..", "product-name": "Studio", "build-phase": { "build-phase": "frameworks" } } ] } ], "build-settings": { "PRODUCT_NAME": "$(TARGET_NAME)", "SDKROOT": "macosx" } }\n`,
+            'apps/Studio/Studio.xcodeproj/xcshareddata/xcschemes/Studio.xcscheme': `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES" buildForArchiving="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A10000000000000000000002" BuildableName="Studio.app" BlueprintName="Studio" ReferencedContainer="container:Studio.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`,
+            'Suite.xcworkspace/contents.xcworkspacedata': '<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0"><FileRef location="group:"/><FileRef location="group:apps/Studio/Studio.xcodeproj"/></Workspace>\n',
+            'Suite.xcworkspace/xcshareddata/xcschemes/Suite-Package.xcscheme': `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES" buildForAnalyzing="YES">${PACKAGED('Core')}</BuildActionEntry><BuildActionEntry buildForRunning="YES" buildForAnalyzing="YES">${PACKAGED('Studio')}</BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`,
+        });
+
+        const cold = await workspace.graph(swiftPlugin);
+        const warm = await workspace.graph(swiftPlugin);
+
+        expect({
+            coldScheme: targetNames(cold.dependencies['Suite-Package']),
+            warmScheme: targetNames(warm.dependencies['Suite-Package']),
+            coldStudio: targetNames(cold.dependencies['Studio']),
+            warmStudio: targetNames(warm.dependencies['Studio']),
+        }).toStrictEqual({
+            coldScheme: ['Core', 'Studio'],
+            warmScheme: ['Core', 'Studio'],
+            coldStudio: ['Core'],
+            warmStudio: ['Core'],
+        });
+    });
+
+    it('keeps standalone SwiftPM build stable when only a test target source changes while invalidating test', async ({ workspace }) => {
+        workspace.write({
+            'analyzer/Package.swift': `${TOOLS}let package = Package(name: "Standalone", targets: [.executableTarget(name: "cli"), .testTarget(name: "CliTests", dependencies: ["cli"])])\n`,
+            'analyzer/Sources/cli/main.swift': 'print("cli")\n',
+            'analyzer/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(true) }\n',
+        });
+
+        const before = await workspace.graph(swiftPlugin);
+        const [buildBefore, testBefore] = await Promise.all([workspace.hashed(before, 'Standalone', 'build'), workspace.hashed(before, 'Standalone', 'test')]);
+
+        workspace.write({ 'analyzer/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(1 == 1) }\n' });
+        const after = await workspace.graph(swiftPlugin);
+        const [buildAfter, testAfter] = await Promise.all([workspace.hashed(after, 'Standalone', 'build'), workspace.hashed(after, 'Standalone', 'test')]);
+
+        expect({
+            edges: before.dependencies['Standalone'],
+            buildStable: buildAfter === buildBefore,
+            testChanged: testAfter !== testBefore,
+        }).toStrictEqual({
+            edges: [{ source: 'Standalone', target: 'cli', type: 'implicit' }],
+            buildStable: true,
+            testChanged: true,
+        });
+    });
+});

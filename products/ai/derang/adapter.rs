@@ -120,6 +120,7 @@ pub(crate) enum Signing {
 
 #[cfg(target_os = "macos")]
 impl Signing {
+    #[expect(unsafe_code, reason = "Security.framework SecStaticCodeCreateWithPath, SecCodeCopySigningInformation, kSecCodeInfo statics, and CF dictionary casts read binary signing state")]
     fn of(program: &Utf8Path) -> Option<Self> {
         let url = CFURL::from_file_path(program)?;
         let (mut code, mut information) = (ptr::null(), ptr::null());

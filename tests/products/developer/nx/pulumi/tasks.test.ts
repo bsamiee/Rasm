@@ -3,13 +3,13 @@ import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { ProjectGraph } from '@nx/devkit';
-import { createNodes } from '@rasm/nx-pulumi';
+import pulumi from '@rasm/nx-pulumi';
 import { it as nx, taskGraph, type Workspace } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BUILT = { targets: { build: { dependsOn: [{ target: 'build--*', params: 'forward' }] }, 'build--tsc': { command: 'true' } } };
+const BUILT = { targets: { build: { command: 'true' } } };
 const MANIFESTS: Readonly<Record<string, { readonly name: string; readonly bin?: string; readonly exports?: object; readonly dependencies?: Readonly<Record<string, string>>; readonly nx: object }>> = {
     shared: { name: 'shared', nx: BUILT },
     source: { name: 'source', exports: { '.': './index.ts', './*': './*.ts' }, nx: BUILT },
@@ -18,7 +18,7 @@ const MANIFESTS: Readonly<Record<string, { readonly name: string; readonly bin?:
     wrapper: { name: 'wrapper', exports: { '.': './index.ts' }, dependencies: { shared: 'workspace:*' }, nx: { ...BUILT, implicitDependencies: ['shared'] } },
     typed: { name: 'typed', exports: { '.': { types: './dist/index.d.ts', default: './index.ts' } }, nx: BUILT },
     conditioned: { name: 'conditioned', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', typed: 'workspace:*' }, nx: { ...BUILT, implicitDependencies: ['typed'] } },
-    infra: { name: 'infra', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', '@pulumi/cloudflare': '*', shared: 'workspace:*' }, nx: { ...BUILT, implicitDependencies: ['shared'], metadata: { pulumi: { hosts: 'hosting.config.ts' } } } },
+    infra: { name: 'infra', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', '@pulumi/cloudflare': '*', shared: 'workspace:*' }, nx: { ...BUILT, implicitDependencies: ['shared'], metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } },
     site: { name: 'site', nx: BUILT },
     chained: { name: 'chained', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*', infra: 'workspace:*' }, nx: { ...BUILT, implicitDependencies: ['infra'] } },
     compiled: { name: 'compiled', bin: 'dist/stacks.js', dependencies: { '@pulumi/pulumi': '*' }, nx: BUILT },
@@ -26,55 +26,57 @@ const MANIFESTS: Readonly<Record<string, { readonly name: string; readonly bin?:
 };
 const STACKS = {
     'package.json': '{"name":"root","workspaces":["packages/*"]}',
-    'packages/site/hosting.config.ts': 'export default {};\n',
-    'packages/infra/stacks.mjs': 'export {};\n',
-    'packages/sourced/stacks.mjs': 'export {};\n',
-    'packages/layered/stacks.mjs': 'export {};\n',
+    'node_modules/@pulumi/cloudflare/package.json': '{"name":"@pulumi/cloudflare","main":"index.js"}',
+    'node_modules/@pulumi/cloudflare/index.js': 'export {};\n',
+    'packages/site/hosting.config.ts': "import { mode } from '../shared/hosting.ts';\nexport default { mode };\n",
+    'packages/shared/hosting.ts': "export const mode = 'edge';\n",
+    'packages/infra/stacks.mjs': "import '@pulumi/cloudflare';\nimport 'shared';\nexport {};\n",
+    'packages/sourced/stacks.mjs': "import 'source';\nexport {};\n",
+    'packages/layered/stacks.mjs': "import 'wrapper';\nexport {};\n",
     'packages/source/index.ts': 'export {};\n',
     'packages/source/util.ts': 'export {};\n',
-    'packages/wrapper/index.ts': 'export {};\n',
+    'packages/wrapper/index.ts': "import 'shared';\nexport {};\n",
     'packages/typed/index.ts': 'export {};\n',
-    'packages/conditioned/stacks.mjs': 'export {};\n',
+    'packages/conditioned/stacks.mjs': "import 'typed';\nexport {};\n",
     'packages/chained/stacks.mjs': 'export {};\n',
     ...Object.fromEntries(Object.entries(MANIFESTS).map(([name, manifest]) => [`packages/${name}/package.json`, JSON.stringify(manifest)])),
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, versions: Readonly<Record<string, string>>) => {
-    const installed: ProjectGraph = {
-        nodes: graph.nodes,
-        externalNodes: Object.fromEntries(Object.entries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])),
-        dependencies: {
-            ...graph.dependencies,
-            ...Object.fromEntries(
-                Object.values(MANIFESTS).map(({ name, dependencies = {} }) => [
-                    name,
-                    [
-                        ...(graph.dependencies[name] ?? []),
-                        ...Object.keys(dependencies)
-                            .filter((at) => at in versions)
-                            .map((at) => ({ source: name, target: `npm:${at}`, type: 'static' })),
-                    ],
-                ]),
-            ),
-        },
-    };
-    return workspace.hashed(installed, project, target, undefined, {});
-};
+const withExternalNodes = (graph: ProjectGraph, versions: Readonly<Record<string, string>>): ProjectGraph => ({
+    nodes: graph.nodes,
+    externalNodes: Object.fromEntries(Object.entries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])),
+    dependencies: {
+        ...graph.dependencies,
+        ...Object.fromEntries(
+            Object.values(MANIFESTS).map(({ name, dependencies = {} }) => [
+                name,
+                [
+                    ...(graph.dependencies[name] ?? []),
+                    ...Object.keys(dependencies)
+                        .filter((at) => at in versions)
+                        .map((at) => ({ source: name, target: `npm:${at}`, type: 'static' })),
+                ],
+            ]),
+        ),
+    },
+});
+
+const hashed = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, versions: Readonly<Record<string, string>>) => workspace.hashed(withExternalNodes(graph, versions), project, target, undefined, {});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('stacks', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(STACKS).graph({ createNodes }) }));
+const it = nx.extend('stacks', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(STACKS).graph(pulumi) }));
 
 describe('task order', () => {
     it.for([
-        { task: 'infra:deploy--pulumi', before: 'shared:build--tsc', runs: true },
-        { task: 'infra:deploy--pulumi', before: 'infra:build--tsc', runs: false },
-        { task: 'compiled:deploy--pulumi', before: 'compiled:build--tsc', runs: true },
-        { task: 'sourced:deploy--pulumi', before: 'source:build--tsc', runs: false },
-        { task: 'layered:deploy--pulumi', before: 'wrapper:build--tsc', runs: true },
-        { task: 'chained:deploy--pulumi', before: 'infra:deploy--pulumi', runs: true },
+        { task: 'infra:deploy', before: 'shared:build', runs: true },
+        { task: 'infra:deploy', before: 'infra:build', runs: false },
+        { task: 'compiled:deploy', before: 'compiled:build', runs: true },
+        { task: 'sourced:deploy', before: 'source:build', runs: false },
+        { task: 'layered:deploy', before: 'wrapper:build', runs: true },
+        { task: 'chained:deploy', before: 'infra:deploy', runs: true },
     ])('$task runs $before first: $runs', ({ task, before, runs }, { stacks: { graph } }) => {
         const [project = '', target = ''] = task.split(':');
 
@@ -87,31 +89,48 @@ describe('task order', () => {
         const graph = await workspace
             .write(STACKS)
             .install(pathToFileURL(join(workspace.root, 'packages/typed/package.json')).href)
-            .graph({ createNodes });
+            .graph(pulumi);
 
         const resolved = execFileSync(...workspace.spawned(execPath, ['--input-type=module', '--eval', "console.log(import.meta.resolve('typed'))"], { cwd: join(workspace.root, 'packages/conditioned'), encoding: 'utf-8' }));
-        const { dependencies } = taskGraph(graph, ['conditioned'], ['deploy--pulumi']);
+        const { dependencies } = taskGraph(graph, ['conditioned'], ['deploy']);
 
-        expect({ resolved: fileURLToPath(resolved.trim()), built: dependencies['conditioned:deploy--pulumi']?.some(({ id }) => id === 'typed:build--tsc') }).toStrictEqual({ resolved: join(workspace.root, 'packages/typed/index.ts'), built: false });
+        expect({ resolved: fileURLToPath(resolved.trim()), built: dependencies['conditioned:deploy']?.some(({ id }) => id === 'typed:build') }).toStrictEqual({ resolved: join(workspace.root, 'packages/typed/index.ts'), built: false });
     });
 });
 
 describe('what the program targets hash', () => {
-    it('hashes for a hosted project the packages its program depends on', async ({ stacks: { workspace, graph } }) => {
-        const { files } = await workspace.planned(graph, 'site', 'dry-run--pulumi');
+    it('hashes for a hosted project the packages its program depends on and the import closure of its hosting config', async ({ stacks: { workspace, graph } }) => {
+        const installed = withExternalNodes(graph, { '@pulumi/pulumi': '3.0.0', '@pulumi/cloudflare': '6.0.0', react: '19.0.0' });
+        const { files } = await workspace.planned(installed, 'site', 'dry-run');
 
         expect(files).toContain('packages/shared/package.json');
+        expect(files).toContain('packages/shared/hosting.ts');
     });
 
     it.for([
-        { case: 'a package the program it runs declares', project: 'site', target: 'dry-run--pulumi', moved: '@pulumi/cloudflare', changes: true },
-        { case: 'a package the program declares', project: 'infra', target: 'dry-run--pulumi', moved: '@pulumi/cloudflare', changes: true },
-        { case: 'a package another project declares', project: 'infra', target: 'dry-run--pulumi', moved: 'react', changes: false },
+        { case: 'a package the program it runs imports', project: 'site', target: 'dry-run', moved: '@pulumi/cloudflare', changes: true },
+        { case: 'a package the program imports', project: 'infra', target: 'dry-run', moved: '@pulumi/cloudflare', changes: true },
+        { case: 'a package another project declares', project: 'infra', target: 'dry-run', moved: 'react', changes: false },
     ])('hashes $project:$target again after a new release of $case: $changes', async ({ project, target, moved, changes }, { stacks: { workspace, graph } }) => {
         const installed = { '@pulumi/pulumi': '3.0.0', '@pulumi/cloudflare': '6.0.0', react: '19.0.0' };
 
         const [before, after] = await Promise.all([hashed(workspace, graph, project, target, installed), hashed(workspace, graph, project, target, { ...installed, [moved]: '7.0.0' })]);
 
         expect(before !== after).toBe(changes);
+    });
+
+    it('traces multiline imports across glob strings while skipping multiline type-only imports', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                'package.json': '{"name":"root","workspaces":["packages/*"]}',
+                'packages/infra/package.json': JSON.stringify({ name: 'infra', bin: './stacks.ts', dependencies: { '@pulumi/pulumi': '*', '@pulumi/cloudflare': '*', react: '*' } }),
+                'packages/infra/stacks.ts': ["import type {\n    ComponentType,\n} from 'react';", "const pattern = 'src/**/*.ts';", "import {\n    Zone,\n} from '@pulumi/cloudflare';", "const tail = '*/done';", 'export { pattern, tail, Zone };', 'export type Used = ComponentType;'].join('\n'),
+            })
+            .graph(pulumi);
+        const installed = { '@pulumi/pulumi': '3.0.0', '@pulumi/cloudflare': '6.0.0', react: '19.0.0' };
+
+        const [base, cloudflareMoved, reactMoved] = await Promise.all([hashed(workspace, graph, 'infra', 'dry-run', installed), hashed(workspace, graph, 'infra', 'dry-run', { ...installed, '@pulumi/cloudflare': '7.0.0' }), hashed(workspace, graph, 'infra', 'dry-run', { ...installed, react: '20.0.0' })]);
+
+        expect({ cloudflareChanged: base !== cloudflareMoved, reactChanged: base !== reactMoved }).toStrictEqual({ cloudflareChanged: true, reactChanged: false });
     });
 });

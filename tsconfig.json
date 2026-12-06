@@ -96,7 +96,16 @@
             "path": "./products/apps/adobe/indesign/atelier"
         },
         {
-            "path": "./tests/products/developer/nx/distribution"
+            "path": "./tests/products/developer/nx/blender"
+        },
+        {
+            "path": "./tests/products/developer/nx/chrome"
+        },
+        {
+            "path": "./tests/products/developer/nx/claude-code"
+        },
+        {
+            "path": "./tests/products/developer/nx/cpp"
         },
         {
             "path": "./tests/products/developer/nx/playwright"
@@ -108,9 +117,6 @@
             "path": "./tests/products/developer/nx/storybook"
         },
         {
-            "path": "./products/developer/nx/distribution"
-        },
-        {
             "path": "./tests/products/developer/nx/docker"
         },
         {
@@ -120,16 +126,34 @@
             "path": "./tests/products/developer/nx/pulumi"
         },
         {
+            "path": "./tests/products/developer/nx/python"
+        },
+        {
+            "path": "./tests/products/developer/nx/rust"
+        },
+        {
+            "path": "./tests/products/developer/nx/swift"
+        },
+        {
+            "path": "./tests/products/developer/nx/unreal"
+        },
+        {
+            "path": "./tests/products/developer/nx/uxp"
+        },
+        {
             "path": "./tests/products/developer/nx/vitest"
         },
         {
-            "path": "./tests/products/developer/nx/apple"
+            "path": "./products/developer/nx/blender"
         },
         {
-            "path": "./tests/products/developer/nx/cargo"
+            "path": "./products/developer/nx/chrome"
         },
         {
-            "path": "./tests/products/developer/nx/cmake"
+            "path": "./products/developer/nx/claude-code"
+        },
+        {
+            "path": "./products/developer/nx/cpp"
         },
         {
             "path": "./products/developer/nx/playwright"
@@ -144,9 +168,6 @@
             "path": "./products/developer/nx/storybook"
         },
         {
-            "path": "./tests/products/developer/nx/uv"
-        },
-        {
             "path": "./products/developer/nx/docker"
         },
         {
@@ -156,22 +177,25 @@
             "path": "./products/developer/nx/pulumi"
         },
         {
+            "path": "./products/developer/nx/python"
+        },
+        {
+            "path": "./products/developer/nx/rust"
+        },
+        {
+            "path": "./products/developer/nx/swift"
+        },
+        {
+            "path": "./products/developer/nx/unreal"
+        },
+        {
+            "path": "./products/developer/nx/uxp"
+        },
+        {
             "path": "./products/developer/nx/vitest"
         },
         {
-            "path": "./products/developer/nx/apple"
-        },
-        {
-            "path": "./products/developer/nx/cargo"
-        },
-        {
-            "path": "./products/developer/nx/cmake"
-        },
-        {
             "path": "./products/developer/nx/vite"
-        },
-        {
-            "path": "./products/developer/nx/uv"
         },
         {
             "path": "./tests/products/web/hooks"
@@ -373,6 +397,9 @@
         },
         {
             "path": "./libs/typescript/graphics/color"
+        },
+        {
+            "path": "./products/apps/adobe/atelier/server"
         }
     ]
 }

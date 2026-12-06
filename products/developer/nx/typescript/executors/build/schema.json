@@ -1,0 +1,65 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "commands": {
+            "type": "array",
+            "minItems": 1,
+            "description": "TypeScript compiler commands run serially from cwd",
+            "items": [
+                {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": [
+                        {
+                            "type": "string"
+                        }
+                    ],
+                    "additionalItems": {
+                        "type": "string"
+                    }
+                }
+            ],
+            "additionalItems": {
+                "type": "array",
+                "minItems": 1,
+                "items": [
+                    {
+                        "type": "string"
+                    }
+                ],
+                "additionalItems": {
+                    "type": "string"
+                }
+            }
+        },
+        "stale": {
+            "type": "array",
+            "description": "Relative output globs removed inside cwd before compiling so deleted sources leave no stale artifacts",
+            "default": [],
+            "items": {
+                "type": "string"
+            }
+        },
+        "cwd": {
+            "type": "string",
+            "description": "Working directory relative to the workspace root",
+            "default": "."
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": ["commands"],
+    "additionalProperties": true,
+    "description": "Removes declared stale TypeScript emit globs, then compiles one or more TypeScript programs"
+}

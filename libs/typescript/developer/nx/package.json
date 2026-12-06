@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx",
     "version": "0.1.0",
-    "description": "Nx plugin inference, executors, and release versioning over Effect",
+    "description": "Standalone Nx plugin SDK, executors, workers, release gating, and versioning over Effect",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -12,20 +12,24 @@
         "dist/**/*.js",
         "dist/**/*.d.ts",
         "executors.json",
-        "executors/*/schema.json",
         "generators.json",
+        "executors/*/schema.json",
         "generators/*/schema.json"
     ],
     "type": "module",
+    "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts",
-        "#/*.json": "./*.json"
+        "#/*": "./*.ts"
     },
     "exports": {
-        "./inference": "./inference.ts",
-        "./install": "./install.ts",
+        "./plugin": "./plugin.ts",
         "./runtime": "./runtime.ts",
-        "./versioning": "./versioning.ts",
+        "./executor": "./executor.ts",
+        "./worker": "./worker.ts",
+        "./install": "./install.ts",
+        "./update-locks": "./update-locks.ts",
+        "./newest": "./newest.ts",
+        "./version-actions": "./version-actions.ts",
         "./executors.json": "./executors.json",
         "./generators.json": "./generators.json",
         "./executors/*": "./executors/*/executor.ts",
@@ -34,14 +38,17 @@
     },
     "publishConfig": {
         "imports": {
-            "#/*": "./dist/*.js",
-            "#/*.json": "./*.json"
+            "#/*": "./dist/*.js"
         },
         "exports": {
-            "./inference": "./dist/inference.js",
-            "./install": "./dist/install.js",
+            "./plugin": "./dist/plugin.js",
             "./runtime": "./dist/runtime.js",
-            "./versioning": "./dist/versioning.js",
+            "./executor": "./dist/executor.js",
+            "./worker": "./dist/worker.js",
+            "./install": "./dist/install.js",
+            "./update-locks": "./dist/update-locks.js",
+            "./newest": "./dist/newest.js",
+            "./version-actions": "./dist/version-actions.js",
             "./executors.json": "./executors.json",
             "./generators.json": "./generators.json",
             "./executors/*": "./dist/executors/*/executor.js",
@@ -52,19 +59,27 @@
     },
     "dependencies": {
         "@effect/platform-node": "catalog:",
-        "@nx/devkit": "catalog:",
-        "@nx/js": "catalog:",
+        "@rasm/process": "workspace:*",
         "effect": "catalog:"
     },
     "devDependencies": {
+        "@nx/devkit": "catalog:",
+        "@nx/js": "catalog:",
         "@types/node": "catalog:",
         "nx": "catalog:"
     },
     "peerDependencies": {
+        "@nx/devkit": "catalog:peers",
+        "@nx/js": "catalog:peers",
         "nx": "catalog:peers"
     },
+    "peerDependenciesMeta": {
+        "@nx/js": {
+            "optional": true
+        }
+    },
     "engines": {
-        "node": ">=27"
+        "node": ">=27.0.0-0"
     },
     "executors": "./executors.json",
     "generators": "./generators.json"

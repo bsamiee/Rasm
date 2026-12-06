@@ -1,4 +1,4 @@
-import { Formatter, Schema } from 'effect';
+import { Schema, String } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -8,7 +8,7 @@ class MediaError extends Schema.TaggedError<MediaError, { readonly brand: unique
     cause: Schema.optionalKey(Schema.Defect()),
     message: Schema.String,
 }) {
-    static readonly of = (_tag: MediaError['reason']['_tag'], subject: string) => (cause?: unknown) => MediaError.make({ reason: { _tag }, subject, ...(cause === undefined ? {} : { cause }), message: [`${_tag}: ${subject}`, ...(cause === undefined ? [] : [Formatter.format(cause)])].join(': ') });
+    static readonly of = (_tag: MediaError['reason']['_tag'], subject: string) => (cause?: unknown) => MediaError.make({ reason: { _tag }, subject, ...(cause === undefined ? {} : { cause }), message: `${subject} ${String.toLowerCase(_tag)}` });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

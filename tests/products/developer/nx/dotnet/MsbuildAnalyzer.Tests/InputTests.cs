@@ -10,10 +10,11 @@ public sealed class InputWorkspace() : Analyzed(
         ("shared/src/Shared.cs", "class Shared;"),
         ("shared/config/stylecop.json", "{}"),
         ("shared/schema/api.json", "{}"),
+        ("shared/licenses/tool.lic", "license"),
         ("shared/apps/Lib/build/Local.props", "<Project />"),
         ("shared/apps/Lib/Lib.csproj", TempWorkspace.Project(
             """<Import Project="build/Local.props" />""",
-            """<ItemGroup><Compile Include="../../src/Shared.cs" Link="Shared.cs" /><AdditionalFiles Include="../../config/stylecop.json" /></ItemGroup>""",
+            """<ItemGroup><Compile Include="../../src/Shared.cs" Link="Shared.cs" /><AdditionalFiles Include="../../config/stylecop.json" /><UpToDateCheckInput Include="../../licenses/tool.lic" /></ItemGroup>""",
             """<Target Name="Generate" BeforeTargets="CoreCompile" Inputs="../../schema/api.json" Outputs="$(IntermediateOutputPath)api.g.cs" />""")),
         ("plain/Plain/Plain.csproj", TempWorkspace.Project()),
         ("nearest/global.json", "{}"),
@@ -33,9 +34,7 @@ public sealed class InputWorkspace() : Analyzed(
         ("redirected/apps/Lib/Lib.csproj", TempWorkspace.Project("""<ItemGroup><Compile Include="$(BaseOutputPath)Generated.cs" /></ItemGroup>""")),
         ("central/Directory.Build.props", "<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup></Project>"),
         ("central/Directory.Packages.props", """<Project><ItemGroup><PackageVersion Include="Unused.Package" Version="1.0.0" /></ItemGroup></Project>"""),
-        ("central/apps/Lib/Lib.csproj", TempWorkspace.Project()),
-        ("pinned/Directory.Packages.props", """<Project><PropertyGroup><HostVersion>9.0.1</HostVersion></PropertyGroup><ItemGroup><PackageVersion Include="Host.Sdk" Version="$(HostVersion)" /></ItemGroup></Project>"""),
-        ("pinned/apps/Lib/Lib.csproj", TempWorkspace.Project())
+        ("central/apps/Lib/Lib.csproj", TempWorkspace.Project())
 );
 
 public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWorkspace> {
@@ -44,7 +43,7 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
 
     [Fact]
     public void WorkspaceFilesOutsideTheProjectFolderTheEvaluationReadsAreInputs() =>
-        Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props", "shared/config/stylecop.json", "shared/schema/api.json", "shared/src/Shared.cs"], analyzed.Node("shared/apps/Lib/Lib.csproj").Inputs);
+        Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props", "shared/config/stylecop.json", "shared/licenses/tool.lic", "shared/schema/api.json", "shared/src/Shared.cs"], analyzed.Node("shared/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
     public void FilesUnderABuildFolderRedirectedOutsideTheProjectAreNoInputs() =>
@@ -91,12 +90,5 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
         Assert.Equal(["central/Directory.Build.props"], node.Inputs);
         Assert.Equal(["central/Directory.Build.props"], node.TestInputs);
         Assert.Contains("central/Directory.Packages.props", analyzed.Report.Evaluated, StringComparer.Ordinal);
-    }
-
-    [Fact]
-    public void ACentralPackageFileDefiningAPropertyFailsEachProjectReadingItNamingTheProperty() {
-        Failure failure = Assert.Single(analyzed.Report.Failures, static failure => failure.File.Equals("pinned/apps/Lib/Lib.csproj", StringComparison.Ordinal));
-
-        Assert.Contains("pinned/Directory.Packages.props defines HostVersion", failure.Message, StringComparison.Ordinal);
     }
 }

@@ -124,9 +124,11 @@ struct Waiting {
 }
 
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "Win32 wait registration handle crosses threads with its owned process and signal")]
 unsafe impl Send for Waiting {}
 
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "Win32 RegisterWaitForSingleObject registers a callback over the process handle")]
 impl Waiting {
     fn register(process: OwnedHandle) -> io::Result<Self> {
         unsafe extern "system" fn signalled(exit: *mut c_void, _timed_out: u8) { unsafe { &*exit.cast_const().cast::<Notify>() }.notify_one(); }
@@ -147,6 +149,7 @@ impl Waiting {
 }
 
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "Win32 UnregisterWaitEx releases the wait registration before dropping owned handles")]
 impl Drop for Waiting {
     fn drop(&mut self) {
         match unsafe { UnregisterWaitEx(self.registration, Some(INVALID_HANDLE_VALUE)) } {
@@ -162,6 +165,7 @@ impl Drop for Waiting {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "TIOCNOTTY ioctl releases the controlling terminal through FFI")]
 pub fn detach() -> io::Result<()> {
     nix::ioctl_none_bad!(tiocnotty, nix::libc::TIOCNOTTY);
     match fcntl::open("/dev/tty", OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_CLOEXEC, Mode::empty()) {
@@ -288,6 +292,7 @@ pub fn standard() -> io::Result<(impl AsyncRead + Send + Unpin + 'static, impl A
 }
 
 #[cfg(any(target_vendor = "apple", target_os = "linux", windows))]
+#[expect(unsafe_code, reason = "OS process-exit wait registers an owned kqueue/pidfd with tokio AsyncFd or opens a Win32 process handle")]
 pub async fn exited(pid: NonZero<u32>) -> io::Result<()> {
     cfg_select! {
         windows => {{
@@ -323,6 +328,7 @@ pub async fn exited(pid: NonZero<u32>) -> io::Result<()> {
     }
 }
 
+#[cfg_attr(windows, expect(unsafe_code, reason = "Win32 OpenProcessToken and CreateEnvironmentBlock return raw handles and UTF-16 environment blocks"))]
 pub async fn login(directory: &Path, limit: Duration, grace: Duration) -> Result<Vec<(OsString, OsString)>, ProcessError> {
     let refused = |program: &OsStr, source| ProcessError { program: program.to_owned(), source };
     cfg_select! {

@@ -1,0 +1,39 @@
+{
+    "name": "@rasm/test-nx-rust",
+    "private": true,
+    "description": "@rasm/nx-rust suites over Cargo workspaces in temporary folders and their inferred targets",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@nx/devkit": "catalog:",
+        "@rasm/nx": "workspace:*",
+        "@rasm/nx-rust": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "nx": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test": {
+                "inputs": [
+                    "...",
+                    "{workspaceRoot}/rust-toolchain.toml",
+                    {
+                        "runtime": "rustc -vV"
+                    },
+                    {
+                        "runtime": "cargo nextest --version"
+                    },
+                    {
+                        "env": "RUSTUP_TOOLCHAIN"
+                    }
+                ]
+            }
+        }
+    }
+}

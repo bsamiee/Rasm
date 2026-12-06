@@ -2,7 +2,8 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { readJsonFile } from '@nx/devkit';
 import { getCatalogManager } from '@nx/devkit/internal';
-import { executor, spawn } from '@rasm/nx/runtime';
+import { executor } from '@rasm/nx/executor';
+import { run as runProcess } from '@rasm/process/run';
 import { Array, Boolean, Cause, Console, DateTime, Effect, FileSystem, Filter, Match, Option, Order, Predicate, Record, Result, Schema, SemVer } from 'effect';
 import npa from 'npm-package-arg';
 import { fetchRegistryMetadata } from 'nx/src/utils/min-release-age/packument';
@@ -98,7 +99,9 @@ const execute = executor(
     Schema.Struct({
         dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
         lock: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Commands run in order from the workspace root once a pin moves' }),
-        supported: Schema.Record(Schema.String, Schema.Struct({ package: Schema.String, file: Schema.String, path: Schema.Array(Schema.String) })).annotate({ description: 'Pinned names limited to versions that a JSON file of an installed package, or of its optional dependency, holds as keys at path' }),
+        supported: Schema.Record(Schema.String, Schema.Struct({ package: Schema.String, file: Schema.String, path: Schema.Array(Schema.String) }))
+            .annotate({ description: 'Pinned names limited to versions that a JSON file of an installed package, or of its optional dependency, holds as keys at path', default: {} })
+            .pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         unscripted: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Flags each lock command takes to install without lifecycle scripts', default: [] }),
         pending: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array, Schema.optionalKey).annotate({ description: 'Commands run in order from the workspace root after the lock commands to build what an install without lifecycle scripts skipped', default: [] }),
     }).annotate({
@@ -128,8 +131,8 @@ const execute = executor(
                 }),
             ),
         );
-        const files = yield* Effect.filter(Array.dedupe([...(getCatalogManager(root)?.getCatalogDefinitionFilePaths() ?? []), ...Record.values(projectsConfigurations.projects).map((project) => join(project.root, 'package.json'))]), (file) => fs.exists(join(root, file)));
-        const opened = yield* Effect.forEach(files, (file) => Effect.map(fs.readFileString(join(root, file)), (text) => ({ file, tokens: [...new Parser().parse(text)] })));
+        const files = yield* Effect.filter(Array.dedupe([...(getCatalogManager(root)?.getCatalogDefinitionFilePaths() ?? []), ...Record.values(projectsConfigurations.projects).map((project) => join(project.root, 'package.json'))]), (file) => fs.exists(join(root, file)), { concurrency: 'unbounded' });
+        const opened = yield* Effect.forEach(files, (file) => Effect.map(fs.readFileString(join(root, file)), (text) => ({ file, tokens: [...new Parser().parse(text)] })), { concurrency: 'unbounded' });
         const rows = opened.flatMap(({ file, tokens }) => tokens.flatMap(select).map((row) => ({ file, tokens, ...row })));
         const pinned = rows.flatMap(({ name, token, ...row }) =>
             Option.toArray(
@@ -143,15 +146,15 @@ const execute = executor(
                 }),
             ),
         );
-        const run = (commands: readonly Array.NonEmptyReadonlyArray<string>[], flags: readonly string[]) => Effect.forEach(commands, (argv) => spawn([...argv, ...flags], { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        const runCommands = (commands: readonly Array.NonEmptyReadonlyArray<string>[], flags: readonly string[]) => Effect.forEach(commands, (argv) => runProcess(Array.appendAll(argv, flags), { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
         const owners = new Set(Record.values(supported).map(({ package: owner }) => owner));
         const [limited, free] = Array.partition(pinned, (row) => (Record.has(supported, row.name) ? Result.succeed(row) : Result.fail(row)));
         const freed = yield* advance(free, {}, { root, dryRun });
         const staged = Array.isReadonlyArrayNonEmpty(limited) && freed.written.some(({ name }) => owners.has(name));
-        yield* staged ? run(lock, unscripted) : Effect.void;
+        yield* staged ? runCommands(lock, unscripted) : Effect.void;
         const held = yield* advance(limited, yield* installed, { root, dryRun });
-        yield* freed.written.length + held.written.length === 0 ? Effect.void : run(lock, []);
-        yield* staged ? run(pending, []) : Effect.void;
+        yield* freed.written.length + held.written.length === 0 ? Effect.void : runCommands(lock, []);
+        yield* staged ? runCommands(pending, []) : Effect.void;
         const failures = [...freed.failures, ...held.failures];
         yield* failures.length === 0 ? Effect.void : Effect.fail(failures);
     },

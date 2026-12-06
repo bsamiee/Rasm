@@ -3,7 +3,8 @@
     "compilerOptions": {
         "types": ["node"]
     },
-    "include": ["**/*", "usage/*.json"],
+    "include": ["**/*.ts", "usage/*.json"],
+    "exclude": ["dist"],
     "references": [
         {
             "path": "../process"

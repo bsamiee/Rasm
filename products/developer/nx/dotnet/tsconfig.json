@@ -3,9 +3,14 @@
     "compilerOptions": {
         "types": ["node"]
     },
+    "include": ["**/*.ts"],
+    "exclude": ["dist"],
     "references": [
         {
             "path": "../../../../libs/typescript/developer/nx"
+        },
+        {
+            "path": "../../../../libs/typescript/system/process"
         }
     ]
 }

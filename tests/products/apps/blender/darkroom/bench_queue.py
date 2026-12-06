@@ -25,10 +25,10 @@ import numpy as np
 import OpenImageIO
 
 if TYPE_CHECKING:
-    from rasm.extension.data import Identity
-    from rasm.extension.render import QueueRun
-    from rasm.extension.settings import LogPreferences
-    from rasm.rendering import Job, Progress, Run
+    from rasm_extension.data import Identity
+    from rasm_extension.render import QueueRun
+    from rasm_extension.settings import LogPreferences
+    from rasm_rendering import Job, Progress, Run
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -112,8 +112,8 @@ def _verified(job: "Job", folder: Path, expected: tuple[float, ...]) -> None:
 
 
 def _trial(queue: "QueueRun[msgspec.Struct]", identity: "Identity", sink: bpy.types.CompositorNodeOutputFile, folder: Path) -> _Trial:
-    rendering = import_module(f"{identity.package}.rasm.rendering")
-    records = import_module(f"{identity.package}.rasm.records")
+    rendering = import_module(f"{identity.package}.rasm_rendering")
+    records = import_module(f"{identity.package}.rasm_records")
     folder.mkdir()
     preferences = bpy.context.preferences
     assert preferences is not None
@@ -210,10 +210,10 @@ def run(addon: ModuleType, artifacts: Path) -> None:
     addon.unregister()
     with addon.register.__self__.opened() as registered:
         identity: Identity = _ok(registered)
-        data = import_module(f"{addon.__name__}.rasm.extension.data")
-        render = import_module(f"{addon.__name__}.rasm.extension.render")
+        data = import_module(f"{addon.__name__}.rasm_extension.data")
+        render = import_module(f"{addon.__name__}.rasm_extension.render")
         renders = import_module(f"{addon.__name__}.render.renders")
-        ui = import_module(f"{addon.__name__}.rasm.extension.ui")
+        ui = import_module(f"{addon.__name__}.rasm_extension.ui")
         scene = bpy.context.scene
         assert scene is not None
         scene.frame_start, scene.frame_end, scene.frame_step = _FRAMES[0], _FRAMES[-1], 1
@@ -258,7 +258,7 @@ def run(addon: ModuleType, artifacts: Path) -> None:
             assert color.keyframe_insert(data_path="default_value", frame=frame)
         scene.frame_set(scene.frame_start)
 
-        nodes = import_module(f"{identity.package}.rasm.extension.nodes")
+        nodes = import_module(f"{identity.package}.rasm_extension.nodes")
         entry_group = nodes.NodeGroup(
             key="benchmark_exposure",
             name="Benchmark Exposure",

@@ -250,6 +250,7 @@ impl DeveloperTools {
     }
 
     #[cfg(target_os = "macos")]
+    #[expect(unsafe_code, reason = "NSWorkspace openApplication completion block hands back raw Objective-C pointers requiring Retained::retain")]
     fn launch(bundle: &NSString) -> Result<impl Future<Output = Result<Retained<NSRunningApplication>, UxpError>> + use<>, UxpError> {
         let workspace = NSWorkspace::sharedWorkspace();
         let url = workspace.URLForApplicationWithBundleIdentifier(bundle).ok_or(UxpError::Uninstalled)?;

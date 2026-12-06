@@ -1,0 +1,9 @@
+{
+    "generators": {
+        "marketplaces": {
+            "implementation": "./dist/generators/marketplaces/generator#generate",
+            "schema": "./generators/marketplaces/schema.json",
+            "description": "Writes the marketplace Claude Code and Codex read from every plugin folder under plugins/, keeping each released plugin's archive source"
+        }
+    }
+}

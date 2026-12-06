@@ -1,15 +1,14 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name              = "rasm-rendering"
-version           = "0.1.0"
-description       = "Render queues, background-render supervision, light rigs, sun positions, and output naming"
-license           = "MIT"
-authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
-classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics :: 3D Rendering"]
-requires-python   = ">=3.13"
-import-names      = ["rasm.rendering"]
-import-namespaces = ["rasm"]
+name            = "rasm-rendering"
+version         = "0.1.0"
+description     = "Render queues, background-render supervision, light rigs, sun positions, and output naming"
+license         = "MIT"
+authors         = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
+classifiers     = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics :: 3D Rendering"]
+requires-python = ">=3.13"
+import-names    = ["rasm_rendering"]
 
 dependencies = [
     # --- [CORE]
@@ -57,5 +56,4 @@ requires      = ["uv_build>=0.13.8,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = "rasm.rendering"
 module-root = ""

@@ -34,7 +34,7 @@ flowchart LR
 ```
 
 Startup:
-1. Opening the app from an Applications folder registers its launch agent (`app.rasm.rasad.server` on port 7491, `app.rasm.atelier.server` on port 7490)
+1. Opening the app from Applications registers its launch agent (`app.rasm.rasad.server` port 7491, `app.rasm.atelier.server` port 7490)
 2. `launchd` holds the port and starts `Contents/Helpers/server`, the Node server built from the product's `server/main.ts`
 3. Node server starts the app executable as a child process with piped stdin
 4. Executable sees a pipe or socket on stdin and serves requests (`AutomationServer.main`) in place of registering the agent again
@@ -72,9 +72,9 @@ Swift also pushes a stream the Node server keeps current: installed applications
 |  [15]   | `SPI`                      | Private declarations, one submodule per exporting image, SkyLight and TCC linked            |
 
 Key files:
-- `Automation/Session/ApplicationSession.swift` watches one running instance: its windows, dialogs, controls, status, and exit, and sends each change as an event (`SessionQuit.swift` handles quit flows)
-- `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders for all of them, and builds the pushed state of all running applications
-- `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, execute, and verify action steps against a target instance
+- `Automation/Session/ApplicationSession.swift` watches one instance's windows, dialogs, controls, status, and exit; `SessionQuit.swift` quits
+- `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state
+- `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, run, and verify steps on an instance
 - `Automation/Interface/InterfaceTree.swift` reads Accessibility containers, controls, and options into the wire tree
 - `Automation/Session/InstanceEvent.swift` lists every event a session can send
 - `Automation/WindowServer/WindowConnection.swift` reports window creation, closing, moves, order, and hangs for every application on screen
@@ -92,9 +92,9 @@ TypeScript holds the protocol and the tools:
 
 Key files in `libs/typescript/macos/automation`:
 - `client.ts` lists every request the Swift server answers and keeps the pushed state
-- `event.ts`, `element.ts`, `action.ts`, `capture.ts`, `failure.ts`, `application/installation.ts`, and `application/instance.ts` declare the shapes Swift sends
+- `event.ts`, `element.ts`, `action.ts`, `capture.ts`, `failure.ts`, `application/{installation,instance}.ts` declare Swift wire shapes
 - `application/catalog.ts` lists the installed applications a server offers and resolves a name to one
-- `interface/description.ts` declares the plug-in interface description contract, builds toolbar sources, merges sources, and composes them into the interface tree
+- `interface/description.ts` defines the plug-in interface description contract, builds and merges toolbar sources, and composes the tree
 - `interface/map.ts` remembers each application's menus and dialogs between runs
 
 Key files in `libs/typescript/ai/protocol/mcp`:
@@ -104,7 +104,7 @@ Key files in `libs/typescript/ai/protocol/mcp`:
 - `tool-call.ts` (`ToolCall`) registers toolkits with strict validation, nearest-parameter hints, progress reporting, and extra content blocks
 - `peer-tools.ts` (`PeerTools`) defines the peer RPC group for forwarding tool calls to connected plug-ins
 - `resource.ts` (`Resource`) registers schema-backed static and templated resources with change tracking
-- `upstream.ts` (`Upstream`) forwards tools, resources, and prompts of other MCP servers and peer plug-ins, which Atelier uses for Adobe's own servers and its UXP plug-ins
+- `upstream.ts` (`Upstream`) forwards external MCP servers and peer plug-ins, which Atelier uses for Adobe's native servers and UXP plug-ins
 - `cli.ts` (`Cli`) starts the server over Streamable HTTP or stdio and reads its settings
 - `config.ts` (`McpConfig`) reads `.mcp.json` server entries and resolves configured server URLs
 
@@ -113,7 +113,7 @@ Key files in `libs/typescript/ai/tools/applications`:
 - `target.ts` holds each handle's target and attached applications, and one watch per attached running instance
 - `notices.ts` turns application events into notices for each handle
 - `interface-index.ts` and `outline.ts` name controls (`@a12`) and print interfaces as text
-- `toolkit.ts` bundles the six tools and the hooks a product fills (`script`, `render`, `logs`, `source`), and `view` offers an object only with `render`
+- `toolkit.ts` bundles the tools and product hooks (`script`, `render`, `logs`, `source`); `view` exposes an object only with `render`
 
 ## [05]-[PRODUCTS]
 
@@ -144,15 +144,15 @@ Handles keep each agent's state apart:
 - Server restarts keep the target, the attached applications, waiting notices, and band rows, and drop interface reads
 - Attached instances that exit while the server restarts report their exit once it is back
 - Handles live while a poll or tool call holds them and expire one idle hour after the last (`retention` setting), so a crashed session's handle goes
-- Calls answer early with `early: call <n> <tool> keeps running` past the `answer-within` setting, or once the application asks, hangs, or exits, and their result arrives later as a notice
+- Calls answer `early: call <n> <tool> keeps running` past `answer-within` or when an app prompts, hangs, or exits, sending results as notices
 - Results lead with the notices that arrived since the last call
 
 ## [07]-[TARGET_AND_ATTACHMENT]
 
 Target and attachment decide what an agent hears:
-- Target is the application `inspect`, `act`, and `execute_script` work on, and `view` too except for a document, which it captures in every application showing it
+- Target is the app `inspect`, `act`, `execute_script`, and `view` act on; `view` of a document captures every application showing it
 - `applications open` sets the target
-- Attached applications are every application a call names (`open`, `list` of one application, `close`, `diagnostics`), except one another server claims
+- Attached applications are every unclaimed app a call names (`open`, single-app `list`, `close`, `diagnostics`)
 - Attachments last for the handle's life, by bundle, through target changes, quits, crashes, and relaunches by any route
 - Target instances and instances a running call holds use active observation mode: their session registers the full set of Accessibility notifications
 - `act` and `inspect` use active observation on any instance they reach

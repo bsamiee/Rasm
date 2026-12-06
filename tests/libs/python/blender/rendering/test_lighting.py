@@ -7,9 +7,9 @@ import numpy as np
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging import Lighting
-from rasm.rendering import LightRole, Matched, Rig
-from rasm.testing import settled
+from rasm_imaging import Lighting
+from rasm_rendering import LightRole, Matched, Rig
+from rasm_testing import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

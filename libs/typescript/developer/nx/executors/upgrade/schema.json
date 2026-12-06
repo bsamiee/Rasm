@@ -44,6 +44,9 @@
                             "additionalProperties": {
                                 "type": "string"
                             }
+                        },
+                        "cwd": {
+                            "type": "string"
                         }
                     },
                     "required": ["apply"],
@@ -82,6 +85,9 @@
                         "additionalProperties": {
                             "type": "string"
                         }
+                    },
+                    "cwd": {
+                        "type": "string"
                     }
                 },
                 "required": ["apply"],
@@ -105,7 +111,7 @@
             }
         }
     },
-    "required": ["commands", "cwd"],
+    "required": ["commands"],
     "additionalProperties": true,
     "description": "Runs the upgrade commands of a tool"
 }

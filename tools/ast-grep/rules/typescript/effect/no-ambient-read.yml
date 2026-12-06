@@ -57,9 +57,6 @@ rule:
                     - all:
                           - has: { field: property, regex: '^bigint$' }
                           - has: { field: object, matches: imported }
-                    - all:
-                          - has: { field: property, regex: '^(now|timeOrigin)$' }
-                          - has: { field: object, matches: { typescript-import-reference: { source: { regex: '^(node:)?perf_hooks$' }, exported: { regex: '^performance$' } } } }
               - matches: read-position
               - matches: effect-scope
         - kind: identifier

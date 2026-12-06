@@ -1,0 +1,32 @@
+# --- [DEPS] -----------------------------------------------------------------------------
+
+[deps]
+disable = ["ast-grep", "blender", "msbuild-analyzer", "nx-swift", "playwright", "pnpm", "uv", "vcpkg"]
+
+# --- [ENV] ------------------------------------------------------------------------------
+
+[env]
+RUSTUP_TOOLCHAIN = "stable"
+
+# --- [HOOKS] ----------------------------------------------------------------------------
+
+[hooks]
+postinstall = []
+
+# --- [SETTINGS] -------------------------------------------------------------------------
+
+[settings]
+enable_tools = [
+    "fd",
+    "github:NationalSecurityAgency/ghidra",
+    "github:pmd/pmd",
+    "google-java-format",
+    "hk",
+    "http:checker-qual",
+    "http:dataflow-errorprone",
+    "http:dataflow-nullaway",
+    "http:error-prone",
+    "http:jspecify",
+    "http:nullaway",
+    "java",
+]

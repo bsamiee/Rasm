@@ -38,11 +38,11 @@
         "node": ">=27"
     },
     "nx": {
-        "tags": [
-            "host:claude-code"
-        ],
+        "metadata": {
+            "host": "claude-code"
+        },
         "targets": {
-            "typegen--claude-code": {
+            "typegen": {
                 "command": "node typegen.node.ts",
                 "options": {
                     "cwd": "{projectRoot}"
@@ -61,6 +61,9 @@
                     "{workspaceRoot}/.artifacts/claude-code"
                 ],
                 "metadata": {
+                    "technologies": [
+                        "claude-code"
+                    ],
                     "description": "Starts one interactive Claude Code session on a temporary mod and copies the declarations it writes into .artifacts/claude-code"
                 }
             }

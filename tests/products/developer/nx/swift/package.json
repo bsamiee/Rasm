@@ -1,0 +1,23 @@
+{
+    "name": "@rasm/test-nx-swift",
+    "private": true,
+    "description": "@rasm/nx-swift suites over SwiftPM packages and Xcode projects in temporary workspaces, and its executors, generator, and version actions over real tools",
+    "os": [
+        "darwin"
+    ],
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@nx/devkit": "catalog:",
+        "@rasm/nx": "workspace:*",
+        "@rasm/nx-swift": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "nx": "catalog:",
+        "vitest": "catalog:"
+    }
+}

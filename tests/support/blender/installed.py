@@ -9,13 +9,12 @@ import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
-import tomllib
 
 import msgspec
 import psutil
 import pytest
 
-# --- [TYPES] ---------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Mode(StrEnum):
@@ -57,11 +56,11 @@ class CaseResult(msgspec.Struct, frozen=True):
 
 def _suite() -> Suite:
     return Suite(
-        cases=Path(os.environ["RASM_BLENDER_CASES"]),
-        archive=Path(os.environ["RASM_BLENDER_ARCHIVE"]),
-        artifacts=Path(os.environ["RASM_BLENDER_ARTIFACTS"]),
-        consumer=os.environ["RASM_BLENDER_CONSUMER"] == "1",
-        mode=Mode(os.environ["RASM_BLENDER_MODE"]),
+        cases=Path(os.environ["BLENDER_TEST_CASES"]),
+        archive=Path(os.environ["BLENDER_TEST_ARCHIVE"]),
+        artifacts=Path(os.environ["BLENDER_TEST_ARTIFACTS"]),
+        consumer=os.environ["BLENDER_TEST_CONSUMER"] == "1",
+        mode=Mode(os.environ["BLENDER_TEST_MODE"]),
     )
 
 
@@ -118,7 +117,7 @@ def test_installed_extension(case: Path) -> None:
     suite = _suite()
     artifacts = suite.artifacts / case.stem
     artifacts.mkdir()
-    with TemporaryDirectory(prefix="rasm-blender-") as temporary:
+    with TemporaryDirectory(prefix="blender-test-") as temporary:
         profile = Path(temporary).resolve()
         binary = shutil.which(os.environ.get("BLENDER_BIN", "blender"))
         assert binary is not None, "Set BLENDER_BIN to the Blender executable"
@@ -137,10 +136,8 @@ def test_installed_extension(case: Path) -> None:
         }
         mode = ["--enable-event-simulate", "--no-window-focus"] if suite.mode is Mode.UI else ["--background"]
         report = artifacts / "result.json"
-        with Path(os.environ["RASM_BLENDER_BUILD"]).open("rb") as pin:
-            expected_build = tomllib.load(pin)["build_hash"]
-        assert isinstance(expected_build, str)
-        assert expected_build
+        expected_build = os.environ["BLENDER_BUILD_HASH"]
+        assert expected_build, "BLENDER_BUILD_HASH is empty; install http:blender via mise"
         offline = [str(Path(binary).resolve()), "--offline-mode"]
         python = ["--python-exit-code", "1", "--python", str(_HOST), "--"]
         try:

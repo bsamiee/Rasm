@@ -1,5 +1,6 @@
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { createServer, type Server as NodeHttpServer } from 'node:http';
+import { homedir } from 'node:os';
 import { join, parse } from 'node:path';
 import process from 'node:process';
 import { layer as addressResolver } from '@effect/platform-node/NodeAddressResolver';
@@ -9,12 +10,12 @@ import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerHttpServices, make as makeServer } from '@effect/platform-node/NodeHttpServer';
 import { Unmatched } from '@rasm/search/unmatched';
 import { NodeTelemetry } from '@rasm/telemetry/node';
-import { Array, Cause, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Record, Schema, Stream, String } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, type PlatformError, Record, Schema, Stream, String } from 'effect';
 import { McpClient, type McpProtocol, McpSchema, type McpServer } from 'effect/ai';
 import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag, type HelpDoc } from 'effect/cli';
 import { HttpBody, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, Mime } from 'effect/http';
 import { AddressResolver, Host, NetAddress } from 'effect/net';
-import envPaths from 'env-paths';
+import { UserDirectories } from 'effect/persistence';
 import { Server } from '#/server';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -74,7 +75,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
             Flag.map(Option.orElse(Function.constant(defaultAddress))),
             Flag.withDescription('host:port or [IPv6]:port, every address a host name resolves to, service manager address when absent'),
         );
-        const folders = Effect.map(Effect.all([Settings.output, Settings.state]), resolveFolders(identifier, name));
+        const folders = Effect.flatMap(Effect.all([Settings.output, Settings.state]), resolveFolders(identifier, name));
         const telemetry = Effect.map(Effect.all([folders, GlobalFlag.LogLevel]), ([{ logs }, level]) => NodeTelemetry.layerFromConfig({ resource: { serviceName: identifier, serviceVersion: manifest.version }, target: 'file', file: join(logs, `${parse(process.execPath).name}.log`), ...Record.getSomes({ level }) }));
         const call = Command.make('call', { ...CallArguments, address: listenFlag }, runToolCall(name, manifest.version, folders)).pipe(Command.withDescription('Calls a tool of the running server, printing binary result blocks as paths of files holding them'));
         const help = describeCallHelp(name, manifest.version, listenFlag);
@@ -114,15 +115,29 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const withHomeFallback = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>) =>
+    effect.pipe(
+        Effect.catchReason('PlatformError', 'NotFound', () => {
+            const home = homedir();
+            return Effect.provideService(effect, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { ...process.env, HOME: home, USERPROFILE: home } }));
+        }),
+        Effect.orDie,
+    );
 const resolveFolders =
     (identifier: string, name: string) =>
     ([output, state]: readonly [Option.Option<string>, Option.Option<string>]) => {
-        const paths = envPaths(identifier, { suffix: '' });
-        return {
-            cache: (owner: string, kind: string) => Option.match(output, { onNone: () => join(paths.cache, kind), onSome: (root) => join(root, owner, kind) }),
-            logs: Option.match(output, { onNone: () => paths.log, onSome: (root) => join(root, name, 'logs') }),
-            state: Option.getOrElse(state, () => paths.data),
-        };
+        const dirs = UserDirectories.make();
+        const cacheDir = Option.match(output, { onNone: () => withHomeFallback(dirs.cache(identifier)), onSome: Effect.succeed });
+        const logsDir = Option.match(output, {
+            onNone: () => withHomeFallback(process.platform === 'darwin' ? Effect.map(dirs.home, (home) => join(home, 'Library', 'Logs', identifier)) : dirs.state(identifier)),
+            onSome: (root) => Effect.succeed(join(root, name, 'logs')),
+        });
+        const stateDir = Option.match(state, { onNone: () => withHomeFallback(dirs.data(identifier)), onSome: Effect.succeed });
+        return Effect.map(Effect.all({ cacheDir, logs: logsDir, state: stateDir }), ({ cacheDir: resolvedCache, logs, state: resolvedState }) => ({
+            cache: (owner: string, kind: string) => (Option.isSome(output) ? join(resolvedCache, owner, kind) : join(resolvedCache, kind)),
+            logs,
+            state: resolvedState,
+        }));
     };
 const formatExtension = (mimeType: string | undefined) =>
     Option.fromUndefinedOr(mimeType).pipe(

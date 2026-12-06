@@ -23,8 +23,6 @@
         <_BindingToolchainInput Include="$(MSBuildThisFileFullPath)" />
         <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.lock" Condition="Exists('$(RepositoryRoot).config/mise.lock')" />
         <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.toml" Condition="Exists('$(RepositoryRoot).config/mise.toml')" />
-        <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.ci-clangsharp.lock" Condition="Exists('$(RepositoryRoot).config/mise.ci-clangsharp.lock')" />
-        <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.ci-llvm.lock" Condition="Exists('$(RepositoryRoot).config/mise.ci-llvm.lock')" />
         <FileWrites Include="$(_BindingResourcesStamp);$(_BindingVersionStamp)" />
     </ItemGroup>
 
@@ -35,19 +33,18 @@
             <Output TaskParameter="ConsoleOutput" PropertyName="_ProbedBindingResources" />
         </Exec>
         <PropertyGroup>
-            <_ProbedBindingGenerator>ClangSharpPInvokeGenerator</_ProbedBindingGenerator>
             <_DyldFallback>$([System.Environment]::GetEnvironmentVariable('DYLD_FALLBACK_LIBRARY_PATH'))</_DyldFallback>
         </PropertyGroup>
         <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
             <_ProbedBindingLibraries>$([MSBuild]::NormalizeDirectory('$(_ProbedBindingResources)', '..', '..'))</_ProbedBindingLibraries>
             <_ProbedBindingLibraries Condition="'$(_DyldFallback)' != ''">$(_ProbedBindingLibraries):$(_DyldFallback)</_ProbedBindingLibraries>
-            <_ProbedBindingGenerator>DYLD_FALLBACK_LIBRARY_PATH=&quot;$(_ProbedBindingLibraries)&quot; $(_ProbedBindingGenerator)</_ProbedBindingGenerator>
+            <_ProbedBindingEnv>DYLD_FALLBACK_LIBRARY_PATH=$(_ProbedBindingLibraries)</_ProbedBindingEnv>
         </PropertyGroup>
-        <Exec Command="$(_ProbedBindingGenerator) --version" ConsoleToMSBuild="true" StandardOutputImportance="low">
+        <Exec Command="ClangSharpPInvokeGenerator --version" EnvironmentVariables="$(_ProbedBindingEnv)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" ItemName="_ProbedBindingToolVersion" />
         </Exec>
-        <WriteLinesToFile File="$(_BindingResourcesStamp)" Lines="$(_ProbedBindingResources)" Overwrite="true" />
-        <WriteLinesToFile File="$(_BindingVersionStamp)" Lines="@(_ProbedBindingToolVersion)" Overwrite="true" />
+        <WriteLinesToFile File="$(_BindingResourcesStamp)" Lines="$(_ProbedBindingResources)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_BindingVersionStamp)" Lines="@(_ProbedBindingToolVersion)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
     <Target Name="ListBindingInputs" DependsOnTargets="ProbeBindingToolchain" Condition="'@(BindingHeader)' != ''">
@@ -67,13 +64,12 @@
             <Output TaskParameter="Lines" ItemName="_BindingToolVersion" />
         </ReadLinesFromFile>
         <PropertyGroup>
-            <_BindingGenerator>ClangSharpPInvokeGenerator</_BindingGenerator>
             <_DyldFallback>$([System.Environment]::GetEnvironmentVariable('DYLD_FALLBACK_LIBRARY_PATH'))</_DyldFallback>
         </PropertyGroup>
         <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
             <_BindingLibraries>$([MSBuild]::NormalizeDirectory('$(_BindingResources)', '..', '..'))</_BindingLibraries>
             <_BindingLibraries Condition="'$(_DyldFallback)' != ''">$(_BindingLibraries):$(_DyldFallback)</_BindingLibraries>
-            <_BindingGenerator>DYLD_FALLBACK_LIBRARY_PATH=&quot;$(_BindingLibraries)&quot; $(_BindingGenerator)</_BindingGenerator>
+            <_BindingEnv>DYLD_FALLBACK_LIBRARY_PATH=$(_BindingLibraries)</_BindingEnv>
         </PropertyGroup>
         <ItemGroup>
             <_BindingArgument Include="@(_BindingSet->'--language%0Ac%0A--std%0Ac23%0A--additional%0A-ffreestanding%0A--additional%0A--target=arm64-apple-macos%0A--additional%0A-Werror%0A--resource-directory%0A$(_BindingResources)%0A--config%0Atypes=unix%0A--generate%0Ahelper-types%0A--generate%0Agenerated-code=type%0A--log%0Aexclusions')" KeepMetadata="MethodClassName" />
@@ -106,7 +102,7 @@
         <PropertyGroup>
             <_BindingClass>%(BindingHeader.MethodClassName)</_BindingClass>
         </PropertyGroup>
-        <Exec Command="$(_BindingGenerator) &quot;@$(IntermediateOutputPath)$(_BindingClass).rsp&quot; --output &quot;$(IntermediateOutputPath)$(_BindingClass).g.cs.tmp&quot;" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
+        <Exec Command="ClangSharpPInvokeGenerator &quot;@$(IntermediateOutputPath)$(_BindingClass).rsp&quot; --output &quot;$(IntermediateOutputPath)$(_BindingClass).g.cs.tmp&quot;" EnvironmentVariables="$(_BindingEnv)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*(Error|Warning)\b|: (fatal )?error: |^\s*Info: Excluded .* by (config option|conflicting definition)$|^\s+at ClangSharp\." />
         <Move SourceFiles="$(IntermediateOutputPath)$(_BindingClass).g.cs.tmp" DestinationFiles="$(IntermediateOutputPath)$(_BindingClass).g.cs" />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)$(_BindingClass).g.cs" />

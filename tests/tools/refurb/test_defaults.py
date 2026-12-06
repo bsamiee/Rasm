@@ -8,7 +8,7 @@ from textwrap import dedent
 import pytest
 lazy from refurb.error import Error
 
-from rasm.refurb.defaults import ErrorRestatedDefaultError
+from rasm_refurb.defaults import ErrorRestatedDefaultError
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

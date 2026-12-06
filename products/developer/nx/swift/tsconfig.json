@@ -1,0 +1,16 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "types": ["node"]
+    },
+    "include": ["**/*.ts"],
+    "exclude": ["analyzer/**", "dist"],
+    "references": [
+        {
+            "path": "../../../../libs/typescript/developer/nx"
+        },
+        {
+            "path": "../../../../libs/typescript/system/process"
+        }
+    ]
+}

@@ -4,7 +4,7 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '@cloudflare/config';
 import { parseJson } from '@nx/devkit';
-import { createNodes } from '@rasm/nx-typescript';
+import plugin from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
@@ -32,11 +32,11 @@ describe('Worker binding type generation', () => {
         const graph = await workspace
             .install(import.meta.resolve('cf/package.json'))
             .write(EDGE)
-            .graph({ createNodes });
+            .graph(plugin);
 
         const { dependencies } = await loadConfig(join(workspace.root, 'apps/edge/cloudflare.config.ts'));
         const reported = [...dependencies].map((at) => relative(workspace.root, at)).filter((at) => !(at.startsWith('..') || at.includes('node_modules')));
-        const { files } = await workspace.planned({ ...graph, externalNodes: CF }, 'edge', 'typegen--cf');
+        const { files } = await workspace.planned({ ...graph, externalNodes: CF }, 'edge', 'typegen');
         const hashed = new Set(files);
 
         expect(reported).toContain('shared/dates.ts');
@@ -48,7 +48,7 @@ describe('Worker binding type generation', () => {
         { case: 'a module it imports from inside the folder of a project nested in its own', edit: { 'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\nexport const unused = 1;\n" } },
         { case: 'a module it imports from a folder of its own outside the nested project', edit: { 'apps/edge/config/name.ts': "export const name = 'edge-renamed';\n" } },
         { case: 'a module it imports directly from its own folder', edit: { 'apps/edge/dates.ts': "export const compatibilityDate = '2026-10-02';\n" } },
-    ])('hashes typegen--cf of a project holding another project again after an edit to $case', async ({ edit }, { workspace }) => {
+    ])('hashes typegen of a project holding another project again after an edit to $case', async ({ edit }, { workspace }) => {
         workspace.install(import.meta.resolve('cf/package.json')).write({
             ...EDGE,
             'apps/edge/cloudflare.config.ts':
@@ -58,9 +58,9 @@ describe('Worker binding type generation', () => {
             'apps/edge/sub/project.json': '{"name":"sub"}',
             'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\n",
         });
-        const before = await workspace.hashed({ ...(await workspace.graph({ createNodes })), externalNodes: CF }, 'edge', 'typegen--cf');
+        const before = await workspace.hashed({ ...(await workspace.graph(plugin)), externalNodes: CF }, 'edge', 'typegen');
 
-        const after = await workspace.hashed({ ...(await workspace.write(edit).graph({ createNodes })), externalNodes: CF }, 'edge', 'typegen--cf');
+        const after = await workspace.hashed({ ...(await workspace.write(edit).graph(plugin)), externalNodes: CF }, 'edge', 'typegen');
 
         expect(after).not.toBe(before);
     });
@@ -68,7 +68,7 @@ describe('Worker binding type generation', () => {
     it('refuses the graph naming a cloudflare.config.ts that fails to load', async ({ workspace }) => {
         workspace.install(import.meta.resolve('cf/package.json')).write({ ...EDGE, 'apps/broken/package.json': '{"name":"broken","type":"module"}', 'apps/broken/cloudflare.config.ts': "throw new Error('broken on load');\n" });
 
-        await expect(workspace.graph({ createNodes })).rejects.toSatisfy(refused(/^apps\/broken\/cloudflare\.config\.ts does not load as a Cloudflare config$/u));
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/^apps\/broken\/cloudflare\.config\.ts does not load as a Cloudflare config$/u));
     });
 
     it('keeps unrelated projects out of affected after a Cloudflare config is deleted', ({ workspace }) => {

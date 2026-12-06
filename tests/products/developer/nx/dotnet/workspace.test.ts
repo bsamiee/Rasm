@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { posix, relative } from 'node:path';
 import { platform } from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
-import { createDependencies, createNodes } from '@rasm/nx-dotnet';
+import plugin from '@rasm/nx-dotnet';
 import { execute } from '@rasm/nx-dotnet/executors/build';
 import { outputs, unportable, type Workspace } from '@rasm/testing/nx';
 import { Effect, Option, Record, Schema, Struct } from 'effect';
@@ -24,7 +24,7 @@ const FILES = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Properties = Schema.Struct({ MSBuildProjectName: Schema.String, PackageId: Schema.String, IsPackable: Schema.String, IsPublishable: Schema.String, IsTestProject: Schema.String, TargetPlatformIdentifier: Schema.String, OutputPath: Schema.String, PublishDir: Schema.String });
+const Properties = Schema.Struct({ MSBuildProjectName: Schema.String, PackageId: Schema.String, OutputType: Schema.String, IsPackable: Schema.String, IsPublishable: Schema.String, IsTestProject: Schema.String, TargetPlatformIdentifier: Schema.String, OutputPath: Schema.String, PublishDir: Schema.String });
 const Evaluated = Schema.fromJsonString(Schema.Struct({ Properties, Items: Schema.Struct({ ProjectReference: Schema.Struct({ FullPath: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -41,21 +41,26 @@ const roles = (workspace: Workspace, graph: ProjectGraph) =>
             const { Properties: stated, Items: items } = yield* evaluated(workspace, project, 'Debug');
             const name = stated.IsPackable === 'true' ? stated.PackageId : stated.MSBuildProjectName;
             const targets = graph.nodes[name]?.data.targets ?? {};
+            const platforms: unknown = graph.nodes[name]?.data.metadata?.['platforms'];
             return {
                 expected: {
                     name,
+                    projectType: stated.OutputType === 'Exe' || stated.OutputType === 'WinExe' ? 'application' : 'library',
                     pack: stated.IsPackable === 'true',
                     test: stated.IsTestProject === 'true' && (stated.TargetPlatformIdentifier !== 'Windows' || platform === 'win32'),
                     verb: stated.IsPublishable === 'true' ? 'publish' : 'build',
                     windows: stated.TargetPlatformIdentifier === 'Windows',
+                    tags: stated.IsPackable === 'true' ? ['release'] : [],
                     references: new Set((items.ProjectReference ?? []).map(({ FullPath }) => posix.dirname(relative(workspace.root, FullPath)))),
                 },
                 inferred: {
                     name: graph.nodes[name]?.data.name,
-                    pack: 'pack--dotnet' in targets,
-                    test: 'test--dotnet' in targets,
-                    verb: Option.map(Schema.decodeUnknownOption(execute.options)(targets['build--dotnet']?.options), ({ command: [verb] }) => verb).pipe(Option.getOrUndefined),
-                    windows: (graph.nodes[name]?.data.tags ?? []).includes('os:win32'),
+                    projectType: graph.nodes[name]?.data.projectType,
+                    pack: 'pack' in targets,
+                    test: 'test' in targets,
+                    verb: Option.map(Schema.decodeUnknownOption(execute.options)(targets['build']?.options), ({ command: [verb] }) => verb).pipe(Option.getOrUndefined),
+                    windows: Array.isArray(platforms) && platforms.includes('win32'),
+                    tags: graph.nodes[name]?.data.tags ?? [],
                     references: new Set((graph.dependencies[name] ?? []).flatMap(({ target }) => [graph.nodes[target]?.data.root ?? target])),
                 },
             };
@@ -64,19 +69,19 @@ const roles = (workspace: Workspace, graph: ProjectGraph) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = base.extend('analyzed', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(FILES).graph({ createNodes, createDependencies }) }));
+const it = base.extend('analyzed', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(FILES).graph(plugin) }));
 
 describe('MsbuildAnalyzer evaluation of a workspace', () => {
-    it('gives each project the name, targets, tags, and edges MSBuild evaluates it to', async ({ analyzed: { workspace, graph } }) => {
+    it('gives each project the name, projectType, targets, metadata.platforms, bare release tag, and edges MSBuild evaluates it to', async ({ analyzed: { workspace, graph } }) => {
         const compared = await Effect.runPromise(roles(workspace, graph));
 
         expect(compared.map(({ inferred }) => inferred)).toStrictEqual(compared.map(({ expected }) => expected));
     });
 
-    it('declares as build--dotnet outputs the output and publish folders MSBuild evaluates for each configuration, leaving the intermediate folder to MSBuild as machine state', async ({ analyzed: { workspace, graph } }) => {
+    it('declares as build outputs the output and publish folders MSBuild evaluates for each configuration, leaving the intermediate folder to MSBuild as machine state', async ({ analyzed: { workspace, graph } }) => {
         const evaluations = await Effect.runPromise(Effect.all([folders(workspace, 'Debug'), folders(workspace, 'Release')]));
 
-        expect([new Set(outputs(graph, 'Tool', 'build--dotnet')), new Set(outputs(graph, 'Tool', 'build--dotnet', 'release'))]).toStrictEqual(evaluations);
+        expect([new Set(outputs(graph, 'Tool', 'build')), new Set(outputs(graph, 'Tool', 'build', 'release'))]).toStrictEqual(evaluations);
     });
 
     it('states every root, input, output, and working folder workspace-relative and posix, naming no folder of this machine', ({ analyzed: { graph, workspace } }) => {
@@ -86,14 +91,14 @@ describe('MsbuildAnalyzer evaluation of a workspace', () => {
 
 describe('solution folders', () => {
     it.for([
-        { beside: 'the root package.json', files: { 'Workspace.slnx': '<Solution />\n' }, named: '@fixture/root', root: '.' },
+        { beside: 'the root package.json (even with an unnamed nx section)', files: { 'Workspace.slnx': '<Solution />\n' }, named: '@fixture/root', root: '.' },
         { beside: 'no package.json', files: { 'tools/Tools.sln': '\nMicrosoft Visual Studio Solution File, Format Version 12.00\nGlobal\nEndGlobal\n' }, named: 'Tools', root: 'tools' },
-    ])('gives a solution folder with $beside upgrade--dotnet, named as Nx names the project at its root', async ({ files, named, root }, { workspace }) => {
-        const graph = await workspace.write({ 'package.json': JSON.stringify({ name: '@fixture/root', workspaces: ['tools'] }), ...files }).graph({ createNodes, createDependencies });
+    ])('gives a solution folder with $beside check--dotnet, upgrade--dotnet, and clean, named as Nx names the project at its root', async ({ files, named, root }, { workspace }) => {
+        const graph = await workspace.write({ 'package.json': JSON.stringify({ name: '@fixture/root', nx: { targets: {} }, workspaces: ['tools'] }), ...files }).graph(plugin);
 
         expect(
             Record.map(
-                Record.filter(graph.nodes, (node) => 'upgrade--dotnet' in (node.data.targets ?? {})),
+                Record.filter(graph.nodes, (node) => 'upgrade--dotnet' in (node.data.targets ?? {}) && 'check--dotnet' in (node.data.targets ?? {}) && 'clean' in (node.data.targets ?? {})),
                 ({ data }) => data.root,
             ),
         ).toStrictEqual({ [named]: root });

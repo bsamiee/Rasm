@@ -21,6 +21,7 @@
         "./checks": "./checks.ts",
         "./chrome-extension": "./chrome-extension.ts",
         "./claude-code-plugin": "./claude-code-plugin.ts",
+        "./ready-signal": "./ready-signal.ts",
         "./single-executable": "./single-executable.ts",
         "./package.json": "./package.json"
     },
@@ -32,31 +33,47 @@
             "./checks": "./dist/checks.js",
             "./chrome-extension": "./dist/chrome-extension.js",
             "./claude-code-plugin": "./dist/claude-code-plugin.js",
+            "./ready-signal": "./dist/ready-signal.js",
             "./single-executable": "./dist/single-executable.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
-    "dependencies": {
-        "@effect/platform-node": "catalog:",
-        "@rasm/iconography": "workspace:*",
-        "@rasm/process": "workspace:*"
-    },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@nx/devkit": "catalog:",
+        "@rasm/iconography": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
+        "@effect/platform-node": "catalog:peers",
+        "@nx/devkit": "catalog:peers",
+        "@rasm/iconography": "workspace:^",
+        "@rasm/process": "workspace:^",
         "effect": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@effect/platform-node": {
+            "optional": true
+        },
+        "@nx/devkit": {
+            "optional": true
+        },
+        "@rasm/iconography": {
+            "optional": true
+        },
+        "@rasm/process": {
+            "optional": true
+        },
         "effect": {
             "optional": true
         }
     },
     "engines": {
-        "node": ">=27"
+        "node": ">=27.0.0-0"
     }
 }

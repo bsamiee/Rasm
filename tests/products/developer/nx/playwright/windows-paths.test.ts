@@ -1,4 +1,4 @@
-import { createNodes } from '@rasm/nx-playwright';
+import plugin from '@rasm/nx-playwright';
 import { unportable } from '@rasm/testing/nx';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -31,8 +31,8 @@ describe('@rasm/nx-playwright under Windows path separators', () => {
         { case: 'in the folders the config states', options: {} },
         { case: 'under outputPath', options: { outputPath: '.artifacts/playwright/{projectName}' } },
     ])('hands Nx and Playwright posix paths for outputs $case', async ({ options }, { workspace }) => {
-        const graph = await workspace.graph({ createNodes }, options);
-        const { command, env = {} } = await Schema.decodeUnknownPromise(Planned)(graph.nodes['e2e']?.data.targets?.['test--playwright']?.options);
+        const graph = await workspace.graph(plugin, options);
+        const { command, env = {} } = await Schema.decodeUnknownPromise(Planned)(graph.nodes['e2e']?.data.targets?.['test']?.options);
 
         expect(unportable(graph)).toStrictEqual([]);
         expect([command, ...Object.values(env)].filter((stated) => stated.includes('\\'))).toStrictEqual([]);

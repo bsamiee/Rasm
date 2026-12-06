@@ -8,7 +8,7 @@ from mypy.nodes import ARG_POS, Block, CallExpr, ClassDef, Expression, NameExpr,
 import pytest
 lazy from refurb.error import Error
 
-from rasm.refurb.bpy_collections import check, ErrorCollectionTypeTestError
+from rasm_refurb.bpy_collections import check, ErrorCollectionTypeTestError
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

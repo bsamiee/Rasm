@@ -92,9 +92,11 @@ const applyNonce = (policy: Record.ReadonlyRecord<string, DirectiveValue>, prima
     const fallbackValues = policy['default-src'];
     const fallback = isStringList(fallbackValues) ? fallbackValues : [];
     const inherited = isStringList(primaryValues) ? primaryValues : fallback;
-    const nextElem = isStringList(elemValues) ? { [elem]: mergeSourceLists(elemValues, [token]) } : {};
-    const nextPrimary = isStringList(primaryValues) || !isStringList(elemValues) ? { [primary]: mergeSourceLists(inherited, [token]) } : {};
-    return Result.succeed({ ...policy, ...nextElem, ...nextPrimary });
+    return Result.succeed({
+        ...policy,
+        ...(isStringList(elemValues) ? { [elem]: mergeSourceLists(elemValues, [token]) } : {}),
+        ...(isStringList(primaryValues) || !isStringList(elemValues) ? { [primary]: mergeSourceLists(inherited, [token]) } : {}),
+    });
 };
 const serializeDirective = (directive: string, value: DirectiveValue): Result.Result<string | undefined, HostingError> => {
     if (value === undefined || value === false) {
@@ -110,13 +112,12 @@ const serializeDirective = (directive: string, value: DirectiveValue): Result.Re
     if (invalid !== undefined) {
         return Result.fail(HostingError.of({ _tag: 'InvalidPolicy', directive }, invalid)());
     }
-    if (directive === 'sandbox') {
+    if (directive === 'sandbox' || directive === 'require-trusted-types-for') {
         const deduped = Array.dedupe(value);
-        return Result.succeed(deduped.length === 0 ? directive : `${directive} ${deduped.join(' ')}`);
-    }
-    if (directive === 'require-trusted-types-for') {
-        const deduped = Array.dedupe(value);
-        return Result.succeed(deduped.length === 0 ? undefined : `${directive} ${deduped.join(' ')}`);
+        if (deduped.length === 0) {
+            return Result.succeed(directive === 'sandbox' ? directive : undefined);
+        }
+        return Result.succeed(`${directive} ${deduped.join(' ')}`);
     }
     return Result.succeed(`${directive} ${mergeSourceLists(value, []).join(' ')}`);
 };
@@ -131,19 +132,17 @@ const serializeCsp = (policy: ContentSecurityPolicy, { scriptNonce, styleNonce }
 // --- [HEADERS]
 
 const EMPTY_PARAMS = new Map<string, never>();
+const toPermissionsItem = (entry: string): [string | Token, Map<string, never>] => [entry === 'self' || entry === '*' ? new Token(entry) : entry, EMPTY_PARAMS];
 const serializeStructuredHeader = (directive: string, serialize: () => string): Result.Result<string, HostingError> => Result.try({ try: serialize, catch: HostingError.of({ _tag: 'InvalidPolicy', directive }, directive) });
-const buildSecurityHeaders = (options: SecurityHeadersOptions = {}, isHttps = false): Result.Result<Record.ReadonlyRecord<string, string>, HostingError> => {
-    const { frameOptions = 'DENY', referrerPolicy = 'strict-origin-when-cross-origin', coop = false, corp = false, coep = false, originAgentCluster = true, hsts = false, permissionsPolicy, reportingEndpoints } = options;
-    if (hsts !== false && (!Number.isSafeInteger(hsts.maxAge) || hsts.maxAge < 0)) {
-        return Result.fail(HostingError.of({ _tag: 'InvalidPolicy', directive: 'Strict-Transport-Security' }, `${hsts.maxAge}`)());
-    }
-    const permissions =
-        permissionsPolicy !== undefined && !Record.isEmptyRecord(permissionsPolicy)
-            ? serializeStructuredHeader('Permissions-Policy', () => serializeDictionary(Record.map(permissionsPolicy, (allowlist) => [allowlist.map((entry): [string | Token, Map<string, never>] => [entry === 'self' || entry === '*' ? new Token(entry) : entry, EMPTY_PARAMS]), EMPTY_PARAMS])))
-            : Result.succeed(undefined);
-    const reporting = reportingEndpoints !== undefined && !Record.isEmptyRecord(reportingEndpoints) ? serializeStructuredHeader('Reporting-Endpoints', () => serializeDictionary(reportingEndpoints)) : Result.succeed(undefined);
-    return Result.all([permissions, reporting]).pipe(
-        Result.map(([permissionsHeader, reportingHeader]) => ({
+const buildSecurityHeaders = (options: SecurityHeadersOptions = {}, isHttps = false): Result.Result<Record.ReadonlyRecord<string, string>, HostingError> =>
+    Result.gen(function* () {
+        const { frameOptions = 'DENY', referrerPolicy = 'strict-origin-when-cross-origin', coop = false, corp = false, coep = false, originAgentCluster = true, hsts = false, permissionsPolicy, reportingEndpoints } = options;
+        if (hsts !== false && (!Number.isSafeInteger(hsts.maxAge) || hsts.maxAge < 0)) {
+            return yield* Result.fail(HostingError.of({ _tag: 'InvalidPolicy', directive: 'Strict-Transport-Security' }, `${hsts.maxAge}`)());
+        }
+        const permissionsHeader = permissionsPolicy !== undefined && !Record.isEmptyRecord(permissionsPolicy) ? yield* serializeStructuredHeader('Permissions-Policy', () => serializeDictionary(Record.map(permissionsPolicy, (allowlist) => [allowlist.map(toPermissionsItem), EMPTY_PARAMS]))) : undefined;
+        const reportingHeader = reportingEndpoints !== undefined && !Record.isEmptyRecord(reportingEndpoints) ? yield* serializeStructuredHeader('Reporting-Endpoints', () => serializeDictionary(reportingEndpoints)) : undefined;
+        return {
             'X-Content-Type-Options': 'nosniff',
             ...(referrerPolicy === false ? {} : { 'Referrer-Policy': referrerPolicy }),
             ...(originAgentCluster ? { 'Origin-Agent-Cluster': '?1' } : {}),
@@ -154,9 +153,8 @@ const buildSecurityHeaders = (options: SecurityHeadersOptions = {}, isHttps = fa
             ...(isHttps && hsts !== false ? { 'Strict-Transport-Security': [`max-age=${hsts.maxAge}`, ...(hsts.includeSubDomains === true ? ['includeSubDomains'] : []), ...(hsts.preload === true ? ['preload'] : [])].join('; ') } : {}),
             ...(permissionsHeader === undefined ? {} : { 'Permissions-Policy': permissionsHeader }),
             ...(reportingHeader === undefined ? {} : { 'Reporting-Endpoints': reportingHeader }),
-        })),
-    );
-};
+        };
+    });
 const isHttpsRequest = (request: HttpServerRequest.HttpServerRequest): boolean => request.protocol === 'https' || (request.protocol === undefined && Option.exists(HttpServerRequest.toURL(request), ({ protocol }) => protocol === 'https:'));
 const headersMiddleware = (options: SecurityHeadersOptions = {}) => {
     const httpDefaults = Result.getOrThrow(buildSecurityHeaders(options, false));

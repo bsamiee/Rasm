@@ -1,89 +1,154 @@
 import { findPackageJSON } from 'node:module';
 import { join, posix } from 'node:path';
-import process from 'node:process';
-import { pathToFileURL } from 'node:url';
-import { getReadyCheckReadyWhen, hashObject, quoteShellArg } from '@nx/devkit/internal';
-import { infer, type Workspace } from '@rasm/nx/inference';
-import { Array, Effect, Glob, Option, Record, Struct, UndefinedOr } from 'effect';
-import { isContainedRelativePath } from 'nx/src/utils/path';
-import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
-import type { evaluate } from '#/worker';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
+import { getServerAddress, quoteShellArg } from '@nx/devkit/internal';
+import { createPlugin } from '@rasm/nx/plugin';
+import { evaluate } from '@rasm/nx/worker';
+import { Array, Effect, Glob, Option, Schema, UndefinedOr } from 'effect';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ENV_PREFIX_RUNTIME = `node -p ${quoteShellArg('Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()')} --`;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Options = Schema.Struct({
+    outputPath: Schema.optionalKey(Schema.NonEmptyString),
+    buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
+    serveTargetName: Schema.optionalKey(Schema.NonEmptyString),
+    previewTargetName: Schema.optionalKey(Schema.NonEmptyString),
+    cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
+});
+
+const ServerEndpoint = Schema.Struct({
+    port: Schema.Int,
+    host: Schema.optionalKey(Schema.String),
+});
+
+const Reply = Schema.Struct({
+    page: Schema.String,
+    cache: Schema.String,
+    library: Schema.Boolean,
+    buildable: Schema.Boolean,
+    signals: Schema.Boolean,
+    served: Schema.Boolean,
+    servers: Schema.Struct({
+        serve: ServerEndpoint,
+        preview: ServerEndpoint,
+    }),
+    singleExecutable: Schema.Boolean,
+    written: Schema.Array(Schema.String),
+    env: Schema.Struct({
+        directory: Schema.optionalKey(Schema.String),
+        files: Schema.Array(Schema.String),
+        prefixes: Schema.Array(Schema.String),
+    }),
+});
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+const WORKER_URL = import.meta.resolve('#/worker');
+const WORKER = fileURLToPath(WORKER_URL);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = Effect.fnUntraced(function* ({ workspaceRoot, load, relativize, findPackages }: Workspace, file: string, outDir: string | undefined) {
-    const build = yield* load<typeof evaluate>(file, { outDir, command: 'build' });
-    const { page, cache, library, buildable, signals, served, written, env } = build;
-    const serve = yield* load<typeof evaluate>(file, { outDir, command: 'serve' }).pipe(Effect.when(Effect.succeed(buildable && !served)), Effect.orElseSucceed(Option.none));
-    const loads = [build, ...Option.toArray(serve)];
-    const loaded = Array.dedupe(loads.flatMap(Struct.get('loaded')));
-    const { packages, installed } = findPackages(file, ['vite'], loaded);
-    const folders = Array.dedupe(written.map(relativize));
-    return {
-        signals,
-        loaded,
-        packages,
-        cache: Option.getOrUndefined(Option.liftPredicate(relativize(cache), isContainedRelativePath)),
-        installed: Array.dedupe([...installed, ...loads.map(Struct.get('env')).flatMap(Struct.get('files'))]),
-        env: { directory: Option.fromUndefinedOr(env.directory).pipe(Option.map(relativize), Option.filter(isContainedRelativePath), Option.getOrUndefined), prefixes: env.prefixes },
-        sources: [...loaded, relativize(page), ...Array.fromNullishOr(findPackageJSON(pathToFileURL(join(workspaceRoot, file)))).map(relativize)],
-        ...(buildable && { built: { type: library ? ('library' as const) : ('application' as const), folders: folders.filter((to) => !folders.some((other) => other !== to && ancestorDirectories(to).includes(other))), served: loads.some(Struct.get('served')) } }),
-    };
-});
-
-const readVariables = ({ env: { prefixes } }: Effect.Success<ReturnType<typeof read>>) => Effect.succeed([hashObject(Record.filter(process.env, (_, name) => name === 'NODE_ENV' || prefixes.some((prefix) => name.startsWith(prefix))))]);
+const readyWhenFor = (signals: boolean, endpoint: typeof ServerEndpoint.Type): NonNullable<TargetConfiguration['readyWhen']> => {
+    if (signals) {
+        return { signal: true };
+    }
+    const address = getServerAddress(endpoint.port, endpoint.host);
+    const port = `{options.port ?? ${address?.port ?? 0}}`;
+    return address?.host === undefined ? { port } : { port, host: `{options.host ?? ${address.host}}` };
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { createNodes } = infer(import.meta.url, '**/vite.config.{js,mjs,ts,cjs,mts,cts}', function* (files, workspace) {
-    return yield* workspace.forEach(
-        files.filter((file) => workspace.isProject(posix.dirname(file))),
-        Effect.fnUntraced(function* (file) {
-            const root = posix.dirname(file);
-            const outDir = UndefinedOr.map(workspace.options.outputPath, (folder) => posix.relative(root, folder));
-            const config = yield* workspace.memoize(file, read(workspace, file, outDir), readVariables);
-            const { built, signals, env, cache } = config;
-            const needs = {
-                options: { cwd: root },
-                dependsOn: ['codegen--*', '^codegen--*'],
-                inputs: [
-                    workspace.input(root),
-                    ...(yield* workspace.configInputs(root, config)),
-                    ...Array.fromNullishOr(env.directory).map((at) => ({ fileset: posix.join('{workspaceRoot}', at, '.env*'), includeIgnored: true })),
-                    { runtime: `node -p ${quoteShellArg('Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()')} -- ${env.prefixes.join(' ')}` },
-                    { env: 'NODE_ENV' },
-                ],
-            };
-            const server = (command: 'serve' | 'preview') => ({ ...needs, continuous: true, readyWhen: signals ? { signal: true as const } : getReadyCheckReadyWhen('@nx/vite/ready-check', posix.basename(file), command) });
-            const targets = {
-                ...(built !== undefined && {
-                    'build--vite': {
-                        executor: 'nx:run-commands',
-                        ...needs,
-                        options: { ...needs.options, command: ['vite', 'build', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at, '--emptyOutDir'])] },
-                        dependsOn: [...needs.dependsOn, '^build--vite'],
-                        cache: true,
-                        outputs: built.folders.map((at) => posix.join('{workspaceRoot}', at)),
-                        metadata: { help: { command: `${workspace.exec} vite build --help`, example: { args: ['--mode', 'production'] } } },
-                    },
-                    ...(built.served && {
-                        'serve--vite': { ...server('serve'), command: 'vite', metadata: { help: { command: `${workspace.exec} vite --help`, example: { args: ['--port', '<port>'] } } } },
-                        'preview--vite': {
-                            ...server('preview'),
-                            executor: 'nx:run-commands',
-                            options: { ...needs.options, command: ['vite', 'preview', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at])] },
-                            dependsOn: ['build--vite'],
-                            metadata: { help: { command: `${workspace.exec} vite preview --help`, example: { args: ['--port', '<port>'] } } },
+const plugin = createPlugin({
+    module: import.meta.url,
+    worker: WORKER_URL,
+    glob: '**/vite.config.{js,mjs,ts,cjs,mts,cts}',
+    technology: 'vite',
+    options: Options,
+    nodes: Effect.fnUntraced(function* (file, options, { workspaceRoot, exec, targetName, isProject, isContained, ancestors, input, relativize, resolveOutput, unregistered }) {
+        const root = posix.dirname(file);
+        if (!isProject(root)) {
+            return unregistered(root);
+        }
+        const outDir = UndefinedOr.map(options.outputPath, (template) => posix.relative(root, resolveOutput(template, root)) || '.');
+        const resolved = yield* evaluate(WORKER, workspaceRoot, file, Reply, { ...(outDir !== undefined && { outDir }) });
+        const { packages, installed } = evaluate.findPackages(workspaceRoot, file, ['vite'], resolved.loaded);
+        const sourceInput = input(root);
+        const configInput = yield* evaluate.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages });
+        const contained = (at: string) => Option.liftPredicate(relativize(at), isContained);
+        const folders = Array.dedupe(resolved.written.map(relativize));
+        const outputs = folders.filter((to) => !folders.some((other) => other !== to && ancestors(to).includes(other)));
+        const cache = Option.getOrUndefined(contained(resolved.cache));
+        const envDir = Option.flatMap(Option.fromUndefinedOr(resolved.env.directory), contained);
+        const buildName = targetName('build');
+        const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
+        const sharedInputs: NonNullable<TargetConfiguration['inputs']> = [
+            sourceInput,
+            ...configInput.inputs,
+            ...Option.toArray(envDir).map((at) => ({ fileset: posix.join('{workspaceRoot}', escapeGlob(at), '.env*'), includeIgnored: true })),
+            ...(resolved.env.prefixes.length > 0 ? [{ runtime: `${ENV_PREFIX_RUNTIME} ${resolved.env.prefixes.map(quoteShellArg).join(' ')}` }] : []),
+            { env: 'NODE_ENV' },
+        ];
+        const serverTarget = (command: 'serve' | 'preview', dependsOn: NonNullable<TargetConfiguration['dependsOn']>): TargetConfiguration => ({
+            executor: 'nx:run-commands',
+            options: { cwd: root, command: command === 'serve' ? ['vite', '--configLoader', 'native'] : ['vite', 'preview', '--configLoader', 'native', ...outDirArgs] },
+            dependsOn,
+            inputs: sharedInputs,
+            continuous: true,
+            readyWhen: readyWhenFor(resolved.signals, resolved.servers[command]),
+            metadata: { help: { command: command === 'serve' ? `${exec} vite --help` : `${exec} vite preview --help`, example: { args: ['--port', '<port>'] } } },
+        });
+        const targets = resolved.buildable
+            ? [
+                  {
+                      verb: 'build',
+                      target: {
+                          executor: 'nx:run-commands',
+                          options: { cwd: root, command: ['vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])] },
+                          dependsOn: [...configInput.dependsOn, `^${buildName}`],
+                          cache: true,
+                          inputs: [...sharedInputs, ...(resolved.singleExecutable ? [{ runtime: 'node --version' }] : [])],
+                          outputs: outputs.map((at) => posix.join('{workspaceRoot}', escapeGlob(at))),
+                          metadata: { help: { command: `${exec} vite build --help`, example: { args: ['--mode', 'production'] } } },
+                      } satisfies TargetConfiguration,
+                  },
+                  ...(resolved.served
+                      ? [
+                            { verb: 'serve', target: serverTarget('serve', [...configInput.dependsOn]) },
+                            { verb: 'preview', target: serverTarget('preview', [...configInput.dependsOn, buildName]) },
+                        ]
+                      : []),
+              ]
+            : [];
+        const ownerManifest = findPackageJSON(pathToFileURL(join(workspaceRoot, file)));
+        const ownerRelative = Option.flatMap(Option.fromUndefinedOr(ownerManifest), contained);
+        const workspaceSources = [...resolved.loaded, ...Option.toArray(contained(resolved.page)), posix.join(root, 'package.json'), posix.join(root, 'project.json'), ...Option.toArray(ownerRelative)];
+        const externalInstalled = [...installed, ...resolved.env.files, ...(ownerManifest !== undefined && Option.isNone(ownerRelative) ? [ownerManifest] : [])];
+        return {
+            projects: {
+                [root]: {
+                    ...(resolved.buildable && { projectType: resolved.library ? ('library' as const) : ('application' as const) }),
+                    ...(targets.length > 0 && { targets }),
+                    ...(cache !== undefined && {
+                        clean: {
+                            cachePatterns: [Glob.escape(cache)],
+                            metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` },
                         },
                     }),
-                }),
-                ...(cache !== undefined && { 'clean--vite': { configurations: { cache: { patterns: [Glob.escape(cache)] } }, metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` } } }),
-            };
-            return { projects: { [root]: { ...(built !== undefined && { projectType: built.type }), metadata: { technologies: ['vite'] }, targets } } };
-        }),
-    );
+                },
+            },
+            sources: Array.dedupe(workspaceSources).map(escapeGlob),
+            installed: Array.dedupe(externalInstalled),
+            environment: ['NODE_ENV', ...resolved.env.prefixes.map((prefix) => `${prefix}*`)],
+        };
+    }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { createNodes };
+export default plugin;

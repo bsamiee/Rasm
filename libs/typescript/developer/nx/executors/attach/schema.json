@@ -5,7 +5,7 @@
     "properties": {
         "dryRun": {
             "type": "boolean",
-            "description": "Previews a project without a tag too, default from NX_DRY_RUN"
+            "description": "Previews upload and release creation without requiring a tag or running gh, default from NX_DRY_RUN"
         },
         "__unparsed__": {
             "type": "array",
@@ -20,5 +20,5 @@
         }
     },
     "additionalProperties": true,
-    "description": "Uploads packed files to the GitHub release of a tag of the project at HEAD, replacing files of the same name and creating a missing release, and skips a project without that tag"
+    "description": "Uploads release files to the GitHub release of the project tag at HEAD, skipping matching digests, failing on differing digests, creating a missing release, and skipping without a tag"
 }

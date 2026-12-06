@@ -1,0 +1,17 @@
+# --- [DEPS] -----------------------------------------------------------------------------
+
+[deps]
+disable = ["ast-grep", "blender", "msbuild-analyzer", "nx-swift", "playwright", "uv", "vcpkg"]
+
+# --- [SETTINGS] -------------------------------------------------------------------------
+
+[settings]
+enable_tools = [
+    "cmake",
+    "gh",
+    "jq",
+    "ninja",
+    "node",
+    "pnpm",
+    "rust",
+]

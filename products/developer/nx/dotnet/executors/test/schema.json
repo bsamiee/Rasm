@@ -22,6 +22,10 @@
                 "type": "string"
             }
         },
+        "assetsFile": {
+            "type": "string",
+            "description": "Project assets file relative to the workspace root; dotnet restore runs only when absent"
+        },
         "__unparsed__": {
             "type": "array",
             "$default": {
@@ -36,5 +40,5 @@
     },
     "required": ["project", "configuration", "resultsDirectory", "frameworks"],
     "additionalProperties": true,
-    "description": "Runs the project's tests and saves each run's reports separately"
+    "description": "Runs the project's tests, validates every TRX report, and cleans passing run directories"
 }

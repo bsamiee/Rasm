@@ -1,5 +1,12 @@
 {
     "extends": "../../../../tsconfig.base.json",
     "files": [],
-    "references": [{ "path": "./tsconfig.lib.json" }, { "path": "./tsconfig.worker.json" }, { "path": "./tsconfig.browser.json" }]
+    "references": [
+        {
+            "path": "./tsconfig.lib.json"
+        },
+        {
+            "path": "./tsconfig.worker.json"
+        }
+    ]
 }

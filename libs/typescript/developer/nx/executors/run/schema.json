@@ -1,0 +1,93 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "commands": {
+            "type": "array",
+            "description": "Commands run in order (or concurrently when parallel is true), supporting Nx array spread merging across plugins",
+            "default": [],
+            "items": {
+                "anyOf": [
+                    {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": [
+                            {
+                                "type": "string"
+                            }
+                        ],
+                        "additionalItems": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "command": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": [
+                                    {
+                                        "type": "string"
+                                    }
+                                ],
+                                "additionalItems": {
+                                    "type": "string"
+                                }
+                            },
+                            "cwd": {
+                                "type": "string"
+                            },
+                            "env": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "string"
+                                }
+                            },
+                            "forwardAllArgs": {
+                                "type": "boolean"
+                            }
+                        },
+                        "required": ["command"],
+                        "additionalProperties": true
+                    }
+                ]
+            }
+        },
+        "cwd": {
+            "type": "string",
+            "description": "Default working directory relative to the workspace root",
+            "default": "."
+        },
+        "env": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "string"
+            },
+            "description": "Default environment variables applied to every command"
+        },
+        "parallel": {
+            "type": "boolean",
+            "description": "Runs all commands concurrently when true, or serially up to the first failure when false",
+            "default": false
+        },
+        "dryRun": {
+            "type": "boolean",
+            "description": "Prints commands without running them, default from NX_DRY_RUN"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "additionalProperties": true,
+    "description": "Runs mergeable command lists with per-command cwd and env"
+}

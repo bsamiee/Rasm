@@ -1,3 +1,4 @@
+include_guard(GLOBAL)
 cmake_policy(VERSION 4.5)
 
 # --- [TOOLCHAIN] ------------------------------------------------------------------------
@@ -13,6 +14,9 @@ if(CMAKE_HOST_APPLE)
                 string(APPEND CMAKE_${language}_FLAGS_${config}_INIT " -gkey-instructions")
             endforeach()
         endforeach()
+    endif()
+    if(NOT CMAKE_OSX_SYSROOT)
+        set(CMAKE_OSX_SYSROOT macosx)
     endif()
     if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
         block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_OSX_DEPLOYMENT_TARGET)

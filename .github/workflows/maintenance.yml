@@ -7,9 +7,9 @@ on:
 
 concurrency:
     group: ${{ github.workflow }}
+    cancel-in-progress: false
 
-permissions:
-    contents: read
+permissions: {}
 
 env:
     GIT_CONFIG_COUNT: '1'
@@ -24,12 +24,48 @@ jobs:
     advisories:
         name: Cargo advisories
         runs-on: ubuntu-26.04
-        timeout-minutes: 30
+        timeout-minutes: 20
+        permissions:
+            contents: read
         steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-            - uses: $/.github/actions/tools
+            - name: Check out workspace
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  mise-env: ci-graph
-            - run: nx run rasm:check--cargo-deny-advisories
+                  persist-credentials: false
+            - name: Set up Rust advisory tools
+              uses: $/.github/actions/setup-runner
+              with:
+                  mise-env: ci-rust
+                  rust: true
+            - name: Check Cargo security advisories
               env:
                   NX_SKIP_NX_CACHE: 'true'
+              run: nx run rasm:check--rust --configuration=advisories
+
+    prune-caches:
+        name: Prune Actions caches
+        runs-on: ubuntu-slim
+        timeout-minutes: 10
+        permissions:
+            actions: write
+        steps:
+            - name: Prune superseded and stale pull request caches
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  REPO: ${{ github.repository }}
+              run: |-
+                  set -o pipefail
+                  caches="$(gh api --paginate "repos/${REPO}/actions/caches?per_page=100" --jq '.actions_caches[]' | jq -s '.')"
+                  cutoff="$(date -u -d '3 days ago' '+%Y-%m-%dT%H:%M:%SZ')"
+                  stale="$(jq -r --arg cutoff "${cutoff}" '
+                      def prefix: (.key | sub("(-[0-9a-f]{8,})+$"; ""));
+                      (map(select((.ref | startswith("refs/pull/")) and .last_accessed_at < $cutoff)) | map(.id)) as $pr |
+                      (group_by([.ref, prefix]) | map(sort_by(.created_at) | reverse | .[1:] | map(.id)) | flatten) as $old |
+                      ($pr + $old) | unique | .[]' <<< "${caches}")"
+                  deleted=0
+                  while read -r id; do
+                      [[ -z "${id}" ]] || { gh api -X DELETE "repos/${REPO}/actions/caches/${id}" && ((deleted += 1)); }
+                  done <<< "${stale}"
+                  scanned="$(jq 'length' <<< "${caches}")"
+                  total_mb="$(jq '([.[].size_in_bytes] | add // 0) / 1048576 | floor' <<< "${caches}")"
+                  printf '## Actions Cache Prune\n\n- Scanned: %s entries (%s MiB)\n- Deleted: %s entries\n' "${scanned}" "${total_mb}" "${deleted}" >> "${GITHUB_STEP_SUMMARY}"

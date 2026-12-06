@@ -2,7 +2,6 @@
     "extends": "../../../../../tsconfig.base.json",
     "compilerOptions": {
         "noEmit": true,
-        "lib": ["esnext", "dom"],
         "types": ["node"]
     },
     "references": [

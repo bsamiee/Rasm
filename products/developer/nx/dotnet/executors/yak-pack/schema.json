@@ -1,0 +1,44 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "source": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Published project directory containing manifest.yml and plug-in outputs, relative to the workspace root"
+        },
+        "outputPath": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory receiving built .yak archives, relative to the workspace root, earlier .yak files removed first"
+        },
+        "platform": {
+            "type": "string",
+            "enum": ["mac", "win", "any"],
+            "description": "Yak --platform target derived from MSBuild SupportedPlatform",
+            "default": "any"
+        },
+        "outputs": {
+            "type": "array",
+            "description": "Paths the target outputs name as {options.outputs.<n>}",
+            "items": {
+                "type": "string"
+            }
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": ["source", "outputPath"],
+    "additionalProperties": true,
+    "description": "Builds a Rhino Yak archive from the project's publish directory for its supported MSBuild platforms"
+}

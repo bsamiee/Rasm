@@ -1,4 +1,4 @@
-import { createNodes } from '@rasm/nx-vitest';
+import plugin from '@rasm/nx-vitest';
 import { unportable } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/installed';
@@ -24,10 +24,10 @@ describe('@rasm/nx-vitest under Windows path separators', () => {
                 'tools/vitest/tsconfig.json': '{"extends":"../../tsconfig.shared.json"}',
                 'tsconfig.shared.json': '{"compilerOptions":{}}',
             })
-            .graph({ createNodes }, { outputPath: '.artifacts/vitest/{projectName}' });
+            .graph(plugin, { outputPath: '.artifacts/vitest/{projectName}' });
 
-        expect(Object.fromEntries(Object.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['test--vitest'] === undefined ? [] : [[name, data.root]])))).toStrictEqual({ a: 'packages/a', b: 'packages/b', c: 'libs/deep/c' });
-        expect(graph.nodes['c']?.data.targets?.['test--vitest']?.inputs).toContainEqual({ json: '{workspaceRoot}/tsconfig.shared.json', fields: ['compilerOptions'] });
+        expect(Object.fromEntries(Object.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['test'] === undefined ? [] : [[name, data.root]])))).toStrictEqual({ a: 'packages/a', b: 'packages/b', c: 'libs/deep/c' });
+        expect(graph.nodes['c']?.data.targets?.['test']?.inputs).toContainEqual({ json: '{workspaceRoot}/tsconfig.shared.json', fields: ['compilerOptions'] });
         expect(unportable(graph)).toStrictEqual([]);
     });
 });

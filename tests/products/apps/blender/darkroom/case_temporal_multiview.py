@@ -38,11 +38,11 @@ def run(addon: ModuleType, artifacts: Path) -> None:
     matched = run_path(str(sibling.with_name("case_temporal_dense.py")))["_matched"]
     ok = fixture["_ok"]
     renders = import_module(f"{addon.__name__}.render.renders")
-    data = import_module(f"{addon.__name__}.rasm.extension.data")
-    render = import_module(f"{addon.__name__}.rasm.extension.render")
-    plans = import_module(f"{addon.__name__}.rasm.extension.render._sessions.plans")
-    records = import_module(f"{addon.__name__}.rasm.records")
-    rendering = import_module(f"{addon.__name__}.rasm.rendering")
+    data = import_module(f"{addon.__name__}.rasm_extension.data")
+    render = import_module(f"{addon.__name__}.rasm_extension.render")
+    plans = import_module(f"{addon.__name__}.rasm_extension.render._sessions.plans")
+    records = import_module(f"{addon.__name__}.rasm_records")
+    rendering = import_module(f"{addon.__name__}.rasm_rendering")
     identity = ok(data.Identity.read(addon.__name__))
     scene, layer = bpy.context.scene, bpy.context.view_layer
     preferences, manager = bpy.context.preferences, bpy.context.window_manager

@@ -7,34 +7,9 @@
     "useDaemonProcess": false,
     "analytics": false,
     "plugins": [
+        "@rasm/nx-workspace",
         {
-            "plugin": "@rasm/nx-workspace",
-            "options": {
-                "remoteCacheTimeout": "5 seconds"
-            }
-        },
-        {
-            "plugin": "@rasm/nx-distribution",
-            "options": {
-                "outputPath": ".artifacts/distribution/{projectName}",
-                "nativeSdks": { "yak": { "RHINO_SDK_CPP_ROOT": "Version.h" } }
-            }
-        },
-        {
-            "plugin": "@rasm/nx-apple",
-            "options": {
-                "outputPath": ".artifacts/apple/{projectName}"
-            }
-        },
-        "@rasm/nx-cargo",
-        {
-            "plugin": "@rasm/nx-cmake",
-            "options": {
-                "outputPath": ".artifacts/cmake/projects/{projectName}"
-            }
-        },
-        {
-            "plugin": "@rasm/nx-uv",
+            "plugin": "@rasm/nx-python",
             "exclude": [".config/mise/locks/**"],
             "options": {
                 "outputPath": ".artifacts/uv/{projectName}",
@@ -42,7 +17,56 @@
                 "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}"
             }
         },
-        "@rasm/nx-dotnet",
+        {
+            "plugin": "@rasm/nx-blender",
+            "options": {
+                "outputPath": ".artifacts/blender/{projectName}",
+                "testSupport": "tests/support/blender"
+            }
+        },
+        {
+            "plugin": "@rasm/nx-swift",
+            "options": {
+                "outputPath": ".artifacts/swift/{projectName}"
+            }
+        },
+        "@rasm/nx-rust",
+        {
+            "plugin": "@rasm/nx-cpp",
+            "options": {
+                "outputPath": ".artifacts/cmake/projects/{projectName}"
+            }
+        },
+        {
+            "plugin": "@rasm/nx-dotnet",
+            "options": {
+                "yakOutputPath": ".artifacts/dotnet/yak/{projectName}"
+            }
+        },
+        {
+            "plugin": "@rasm/nx-chrome",
+            "options": {
+                "outputPath": ".artifacts/chrome/{projectName}"
+            }
+        },
+        {
+            "plugin": "@rasm/nx-claude-code",
+            "options": {
+                "outputPath": ".artifacts/claude-plugins/{projectName}"
+            }
+        },
+        {
+            "plugin": "@rasm/nx-unreal",
+            "options": {
+                "outputPath": ".artifacts/unreal/{projectName}"
+            }
+        },
+        {
+            "plugin": "@rasm/nx-uxp",
+            "options": {
+                "outputPath": ".artifacts/uxp/{projectName}"
+            }
+        },
         "@rasm/nx-pulumi",
         {
             "plugin": "@rasm/nx-typescript",
@@ -50,9 +74,12 @@
                 "outputPath": ".artifacts/pnpm/{projectName}",
                 "compiler": "@typescript/native",
                 "patches": ["@effect/tsgo"],
+                "oxlintConfig": ".config/oxlintrc.json",
                 "knipConfig": ".config/knip.json",
                 "supported": {
-                    "@typescript/native": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components", "typescript"] }
+                    "@typescript/native": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components", "typescript"] },
+                    "oxlint": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components", "oxlint"] },
+                    "tsrs": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components", "tsrs"] }
                 }
             }
         },
@@ -96,41 +123,46 @@
         }
     },
     "namedInputs": {
-        "default": ["{projectRoot}/**/*", "!{projectRoot}/README.md"]
+        "default": ["{projectRoot}/**/*", "!{projectRoot}/README.md"],
+        "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/*.stories.*", "!{projectRoot}/.storybook/**/*", "!{projectRoot}/**/__snapshots__/**"],
+        "platform": [{ "runtime": "node -p process.platform+process.arch" }]
     },
     "targetDefaults": {
         "@nx/js:release-publish": {
             "executor": "@rasm/nx:release-publish",
-            "dependsOn": ["pack--*"],
+            "dependsOn": ["pack"],
             "inputs": [{ "dependentTasksOutputFiles": "**/*.tgz" }, { "externalDependencies": [] }],
             "options": {
-                "publish": ["pnpm", "publish", "--no-git-checks"],
-                "preview": ["--dry-run"],
-                "credential": "ACTIONS_ID_TOKEN_REQUEST_URL"
+                "commands": ["pnpm publish --no-git-checks --tag {args.distTag} {args.file}"],
+                "preview": ["pnpm publish --no-git-checks --dry-run --tag {args.distTag} {args.file}"],
+                "credentials": ["ACTIONS_ID_TOKEN_REQUEST_URL"]
             }
         },
-        "build--cmake": [
+        "build": [
             {
-                "filter": { "projects": ["tag:release"] },
+                "filter": { "plugin": "@rasm/nx-cpp", "projects": ["tag:release"] },
                 "outputs": ["...", "{options.outputs.0}.dSYM"]
             }
         ],
-        "{test,install}--*": [
+        "{test,install}": [
             {
-                "filter": { "projects": ["tag:host:docker"] },
-                "dependsOn": ["...", "docker:install--docker"]
+                "filter": { "projects": ["tag:docker"] },
+                "dependsOn": ["...", "docker:install"]
             }
         ]
     },
     "sync": {
         "applyChanges": true,
-        "globalGenerators": ["@rasm/nx:executor-schemas", "@rasm/nx-distribution:marketplaces"]
+        "globalGenerators": ["@rasm/nx:executor-schemas", "@rasm/nx-claude-code:marketplaces", "@rasm/nx-swift:package-schemes"]
     },
     "release": {
         "projects": ["tag:release"],
         "projectsRelationship": "independent",
         "releaseTag": { "strictPreid": false },
-        "version": { "conventionalCommits": true },
+        "version": {
+            "conventionalCommits": true,
+            "releaseBoundaryCheck": "error"
+        },
         "changelog": {
             "projectChangelogs": {
                 "createRelease": "github",

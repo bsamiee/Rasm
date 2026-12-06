@@ -1,15 +1,14 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name              = "rasm-extension"
-version           = "0.1.0"
-description       = "Blender's bpy API behind one boundary: data, nodes, render, scene, settings, interface, and commands"
-license           = "MIT"
-authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
-classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics :: 3D Modeling"]
-requires-python   = ">=3.13"
-import-names      = ["rasm.extension"]
-import-namespaces = ["rasm"]
+name            = "rasm-extension"
+version         = "0.1.0"
+description     = "Blender's bpy API behind one boundary: data, nodes, render, scene, settings, interface, and commands"
+license         = "MIT"
+authors         = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
+classifiers     = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics :: 3D Modeling"]
+requires-python = ">=3.13"
+import-names    = ["rasm_extension"]
 
 dependencies = [
     # --- [CORE]
@@ -65,7 +64,6 @@ requires      = ["uv_build>=0.13.8,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = "rasm.extension"
 module-root = ""
 
 # --- [RUFF] -----------------------------------------------------------------------------

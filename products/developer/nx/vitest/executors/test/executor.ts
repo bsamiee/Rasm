@@ -2,13 +2,14 @@ import { createWriteStream } from 'node:fs';
 import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
-import process from 'node:process';
+import process, { env } from 'node:process';
 import { text } from 'node:stream/consumers';
-import { findProjectForPath, hashObject } from '@nx/devkit/internal';
-import { batchExecutor } from '@rasm/nx/runtime';
+import { normalizePath } from '@nx/devkit';
+import { findProjectForPath, hashObject, parseExecutor } from '@nx/devkit/internal';
+import { executor } from '@rasm/nx/executor';
 import { Array, Cause, Clock, Effect, Exit, Formatter, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { ChildProcess } from 'effect/process';
-import type { CliOptions, parseCLI, TestsNotFoundError, Vitest } from 'vitest/node';
+import type { CliOptions, parseCLI, TestModule, TestRunResult, TestsNotFoundError, Vitest } from 'vitest/node';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -16,66 +17,176 @@ const Options = Schema.Struct({
     config: Schema.String.annotate({ description: 'Vitest configuration relative to the workspace root, its folder the working directory' }),
     projects: Schema.Array(Schema.String).annotate({ description: 'Names of Vitest projects to run' }),
     attachmentsDir: Schema.optionalKey(Schema.String).annotate({ description: 'Folder of test attachments, relative to the workspace root' }),
+    benchmark: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Runs matching benchmark files instead of test files' }),
 }).annotate({
-    description: 'Runs Vitest once over the projects of tasks sharing a configuration and arguments, an error no project owns failing each task',
+    description: 'Runs Vitest over configured projects (batched for test targets, serial for browser and benchmark targets), an error no project owns failing each task',
 });
-const Run = Schema.fromJsonString(Schema.Struct({ root: Schema.String, words: Schema.Array(Schema.String), group: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, options: Schema.toType(Options), project: Schema.Struct({ data: Schema.Struct({ root: Schema.String }) }) })) }));
-const Outcome = Schema.Exit(Schema.Array(Schema.Struct({ task: Schema.String, result: Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.optionalKey(Schema.Finite), endTime: Schema.optionalKey(Schema.Finite) }) })), Schema.ErrorInstance(), Schema.Defect()).pipe(
-    Schema.toCodecJson,
-    Schema.fromJsonString,
+
+const Run = Schema.fromJsonString(
+    Schema.Struct({
+        root: Schema.String,
+        words: Schema.Array(Schema.String),
+        group: Schema.NonEmptyArray(
+            Schema.Struct({
+                id: Schema.String,
+                options: Schema.toType(Options),
+                project: Schema.Struct({ data: Schema.Struct({ root: Schema.String }) }),
+            }),
+        ),
+    }),
 );
+
+const Outcome = Schema.Exit(
+    Schema.Array(
+        Schema.Struct({
+            task: Schema.String,
+            result: Schema.Struct({
+                success: Schema.Boolean,
+                terminalOutput: Schema.String,
+                startTime: Schema.optionalKey(Schema.Finite),
+                endTime: Schema.optionalKey(Schema.Finite),
+            }),
+        }),
+    ),
+    Schema.ErrorInstance(),
+    Schema.Defect(),
+).pipe(Schema.toCodecJson, Schema.fromJsonString);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const errorReason = (cause: unknown): string => (Error.isError(cause) ? cause.message : Formatter.format(cause));
+
+const moduleErrors = (mod: TestModule, ownerId: string | undefined) => [
+    ...mod.errors().map(({ stack, message }) => ({ by: ownerId, said: `FAIL ${mod.project.name} ${mod.relativeModuleId}\n${stack ?? message}` })),
+    ...[...mod.children.allSuites()].flatMap((suite) => suite.errors().map(({ stack, message }) => ({ by: ownerId, said: `FAIL ${mod.project.name} ${mod.relativeModuleId} > ${suite.fullName}\n${stack ?? message}` }))),
+    ...[...mod.children.allTests('failed')].flatMap((testCase) => (testCase.result().errors ?? []).map(({ stack, message }) => ({ by: ownerId, said: `FAIL ${mod.project.name} ${mod.relativeModuleId} > ${testCase.fullName}\n${stack ?? message}` }))),
+];
+
+const moduleTimes = (mod: TestModule): readonly number[] =>
+    [...mod.children.allTests()].flatMap((testCase) => {
+        const diagnostic = testCase.diagnostic();
+        return diagnostic === undefined ? [] : [diagnostic.startTime, diagnostic.startTime + diagnostic.duration];
+    });
+
+const selectProjects = (projects: readonly string[], benchmark: boolean): readonly string[] => {
+    if (!benchmark) {
+        return [...projects];
+    }
+    const named = projects.filter((name) => name !== '');
+    return named.length === 0 ? [] : named.flatMap((name) => [name, `${name} (bench)`]);
+};
+
+const resolveBenchOwner = (project: Vitest['projects'][number], byProjectName: ReadonlyMap<string, string>): string | undefined => {
+    const baseName = Predicate.hasProperty(project.config.benchmark, 'projectName') && Predicate.isString(project.config.benchmark.projectName) ? project.config.benchmark.projectName : undefined;
+    if (baseName === undefined) {
+        return undefined;
+    }
+    const browserSuffix = project.config.browser.enabled && project.config.browser.name !== '' ? ` (${project.config.browser.name})` : '';
+    return byProjectName.get(baseName) ?? (browserSuffix !== '' && baseName.endsWith(browserSuffix) ? byProjectName.get(baseName.slice(0, -browserSuffix.length)) : undefined);
+};
+
 const run = Effect.gen(function* () {
-    const { root, words, group } = yield* Effect.flatMap(
-        Effect.promise(() => text(process.stdin)),
-        Schema.decodeEffect(Run),
-    );
-    const { config, attachmentsDir } = Array.headNonEmpty(group).options;
+    const { root, words, group } = yield* Effect.flatMap(Effect.tryPromise({ try: () => text(process.stdin), catch: (cause) => new Cause.UnknownError(cause, 'Failed to read batch input from stdin') }), Schema.decodeEffect(Run));
+    const { config, attachmentsDir, benchmark = false } = Array.headNonEmpty(group).options;
     const entry = resolve(root, config);
-    const require: (specifier: 'vitest/node') => { readonly createVitest: (options: CliOptions) => Promise<Vitest>; readonly parseCLI: typeof parseCLI; readonly TestsNotFoundError: typeof TestsNotFoundError } = createRequire(entry);
+    const require: (specifier: 'vitest/node') => {
+        readonly createVitest: (options: CliOptions & { readonly benchmarkOnly?: boolean }) => Promise<Vitest>;
+        readonly parseCLI: typeof parseCLI;
+        readonly TestsNotFoundError: typeof TestsNotFoundError;
+    } = createRequire(entry);
     const node = require('vitest/node');
-    const { filter, options } = node.parseCLI(['vitest', 'run', ...words]);
+    const mode = benchmark ? 'bench' : 'run';
+    const { filter, options } = node.parseCLI(['vitest', mode, ...words]);
     const alone = group.length === 1;
     const vitest = yield* Effect.tryPromise({
-        try: () => node.createVitest({ allowOnly: false, update: 'none', ...options, config: entry, watch: false, project: group.flatMap((task) => task.options.projects), ...(alone && attachmentsDir !== undefined && { attachmentsDir: resolve(root, attachmentsDir) }) }),
-        catch: (cause) => new Cause.UnknownError(cause, `${config} does not start Vitest`),
+        try: () =>
+            node.createVitest({
+                allowOnly: false,
+                update: 'none',
+                ...options,
+                config: entry,
+                watch: false,
+                ...(benchmark && { benchmarkOnly: true, coverage: { enabled: false } }),
+                project: group.flatMap((task) => selectProjects(task.options.projects, benchmark)),
+                ...(alone && attachmentsDir !== undefined && { attachmentsDir: resolve(root, attachmentsDir) }),
+            }),
+        catch: (cause) => new Cause.UnknownError(cause, `${config} does not start Vitest: ${errorReason(cause)}`),
     });
     const homes = new Map(group.map(({ id, project }) => [alone ? '.' : project.data.root, id]));
-    const owner = (at: string) => findProjectForPath(relative(root, at), homes);
-    const owners = new Map(vitest.projects.map((project) => [project.name, owner(project.config.root)]));
+    const byProjectName = new Map(
+        group.flatMap(({ id, options: { projects } }) =>
+            selectProjects(projects, benchmark)
+                .filter((name) => name !== '')
+                .map((name) => [name, id] as const),
+        ),
+    );
+    const owner = (at: string) => findProjectForPath(normalizePath(relative(root, at)), homes);
+    const owners = new Map(vitest.projects.map((project) => [project.name, byProjectName.get(project.name) ?? (benchmark ? resolveBenchOwner(project, byProjectName) : undefined) ?? owner(project.config.root)] as const));
     vitest.projects.forEach((project) => {
         const folder = group.find(({ id }) => id === owners.get(project.name))?.options.attachmentsDir;
-        Object.assign(project.config, folder !== undefined && { attachmentsDir: resolve(root, folder) });
+        if (folder !== undefined) {
+            Object.assign(project.config, { attachmentsDir: resolve(root, folder) });
+        }
     });
-    yield* Effect.tryPromise({ try: () => vitest.start(filter), catch: (cause) => new Cause.UnknownError(cause, `vitest run over ${config} stops before it reports`) }).pipe(
-        Effect.catchIf(({ cause }) => cause instanceof node.TestsNotFoundError, Effect.succeed),
+    const runResult = yield* Effect.tryPromise({
+        try: () => vitest.start(filter),
+        catch: (cause) => new Cause.UnknownError(cause, `vitest ${mode} over ${config} stops before it reports: ${errorReason(cause)}`),
+    }).pipe(
+        Effect.catchIf(
+            ({ cause }) => cause instanceof node.TestsNotFoundError,
+            () => Effect.succeed<TestRunResult>({ testModules: [], unhandledErrors: [] }),
+        ),
         Effect.ensuring(Effect.promise(() => vitest.close())),
     );
     const reports = [
-        ...[...vitest.state.idMap.values()].flatMap(({ file, fullName, result }) => (result?.state === 'fail' ? (result.errors ?? []) : []).map(({ stack, message }) => ({ by: owners.get(file.projectName ?? ''), said: `FAIL ${file.projectName} ${fullName}\n${stack ?? message}` }))),
-        ...(vitest.config.dangerouslyIgnoreUnhandledErrors ? [] : vitest.state.getUnhandledErrors()).map((error) => ({ by: Predicate.hasProperty(error, 'VITEST_TEST_PATH') && Predicate.isString(error.VITEST_TEST_PATH) ? owner(error.VITEST_TEST_PATH) : null, said: `unhandled error: ${Formatter.format(error)}` })),
+        ...runResult.testModules.flatMap((mod) => moduleErrors(mod, owners.get(mod.project.name))),
+        ...(vitest.config.dangerouslyIgnoreUnhandledErrors ? [] : runResult.unhandledErrors).map((error) => ({
+            by: Predicate.hasProperty(error, 'VITEST_TEST_PATH') && Predicate.isString(error.VITEST_TEST_PATH) ? owner(error.VITEST_TEST_PATH) : null,
+            said: `unhandled error: ${Formatter.format(error)}`,
+        })),
     ];
-    const exited = reports.length === 0 && Predicate.isTruthy(process.exitCode) ? [{ by: null, said: `vitest run over ${config} sets exit code ${process.exitCode} with no test failing, as a run-level check failed` }] : [];
+    const exited = reports.length === 0 && Predicate.isTruthy(process.exitCode) ? [{ by: null, said: `vitest ${mode} over ${config} sets exit code ${process.exitCode} with no test failing, as a run-level check failed` }] : [];
     return group.map(({ id }) => {
-        const own = vitest.state.getFiles().filter(({ projectName = '' }) => owners.get(projectName) === id);
-        const lines = [...(own.length > 0 || vitest.config.passWithNoTests ? [] : [`no test module of ${id} ran`]), ...[...reports, ...exited].filter(({ by }) => (by ?? id) === id).map(Struct.get('said'))];
-        const times = own.flatMap(({ result, prepareDuration = 0, environmentLoad = 0, setupDuration = 0, collectDuration = 0 }) => (result?.startTime === undefined ? [] : [result.startTime - prepareDuration - environmentLoad - setupDuration - collectDuration, result.startTime + (result.duration ?? 0)]));
-        return { task: id, result: { success: lines.length === 0 && own.every(({ result }) => result?.state !== 'fail'), terminalOutput: lines.join('\n'), ...(times.length > 0 && { startTime: Math.round(Math.min(...times)), endTime: Math.round(Math.max(...times)) }) } };
+        const own = runResult.testModules.filter((mod) => owners.get(mod.project.name) === id);
+        const lines = [...(own.length > 0 || vitest.config.passWithNoTests ? [] : [`no ${benchmark ? 'benchmark' : 'test'} module of ${id} ran`]), ...[...reports, ...exited].filter(({ by }) => (by ?? id) === id).map(Struct.get('said'))];
+        const times = own.flatMap(moduleTimes);
+        return {
+            task: id,
+            result: {
+                success: lines.length === 0 && own.every((mod) => mod.ok()),
+                terminalOutput: lines.join('\n'),
+                ...(times.length > 0 && { startTime: Math.round(Math.min(...times)), endTime: Math.round(Math.max(...times)) }),
+            },
+        };
     });
 });
 
+const writeOutcome = (outcome: string) =>
+    Effect.callback<void, Cause.UnknownError>((resume) => {
+        const stream = createWriteStream('', { fd: 3 });
+        stream.once('finish', () => resume(Effect.void));
+        stream.once('error', (cause) => resume(Effect.fail(new Cause.UnknownError(cause, 'Failed to write Vitest batch outcome to fd 3'))));
+        stream.end(outcome);
+    });
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = batchExecutor(Options, (tasks, { root }) =>
-    Stream.fromIterable(Record.values(Array.groupBy(tasks, ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir']))))).pipe(
+const execute = executor.batch(Options, (tasks, { root, targetName }) => {
+    const normalized = tasks.map((task) => {
+        if (task.options.benchmark !== undefined) {
+            return task;
+        }
+        const target = task.id.slice(task.project.name.length + 1).split(':')[0] ?? targetName ?? '';
+        const executorName = task.project.data.targets?.[target]?.executor;
+        return executorName !== undefined && parseExecutor(executorName)[1] === 'bench' ? { ...task, options: { ...task.options, benchmark: true } } : task;
+    });
+    return Stream.fromIterable(Record.values(Array.groupBy(normalized, ({ options }) => hashObject(Struct.omit(options, ['projects', 'attachmentsDir']))))).pipe(
         Stream.mapEffect(
             Effect.fnUntraced(function* (group) {
                 const { config, __unparsed__: words } = Array.headNonEmpty(group).options;
                 const child = ChildProcess.make(process.execPath, [import.meta.filename], {
                     cwd: dirname(resolve(root, config)),
-                    env: { NODE_ENV: 'test', ...process.env, TEST: 'true', VITEST: 'true' },
+                    env: { ...env, NODE_ENV: env['NODE_ENV'] ?? 'test', TEST: 'true', VITEST: 'true' },
                     detached: false,
                     stdin: Schema.encodeEffect(Run)({ root, words, group }).pipe(Effect.orDie, Stream.fromEffect, Stream.encodeText),
                     stdout: 'inherit',
@@ -90,16 +201,11 @@ const execute = batchExecutor(Options, (tasks, { root }) =>
             { concurrency: availableParallelism(), unordered: true },
         ),
         Stream.flattenIterable,
-    ),
-);
+    );
+});
 
 if (import.meta.main) {
-    run.pipe(
-        Effect.exit,
-        Effect.flatMap(Schema.encodeEffect(Outcome)),
-        Effect.map((outcome) => createWriteStream('', { fd: 3 }).end(outcome)),
-        Effect.runFork,
-    );
+    run.pipe(Effect.exit, Effect.flatMap(Schema.encodeEffect(Outcome)), Effect.flatMap(writeOutcome), Effect.runFork);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

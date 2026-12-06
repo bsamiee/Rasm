@@ -1,0 +1,17 @@
+{
+    "schemaVersion": 1,
+    "deterministic": {
+        "maxFalseInvalidations": 0,
+        "maxReadmeAffectedTasks": 0,
+        "minSingleLeafCacheHitRatePct": 95,
+        "maxOxlintBatchInvocations": 1
+    },
+    "timing": {
+        "maxRegressionMultiplier": 1.15,
+        "nxShowProjectsWarmMaxSeconds": 0.9,
+        "nxShowProjectsColdMaxSeconds": 5.5,
+        "nxShowProjectsColdMaxRssBytes": 2915000000,
+        "nxAffectedWarmMaxSeconds": 1.0,
+        "checkOxlintSample20MaxSeconds": 4.6
+    }
+}

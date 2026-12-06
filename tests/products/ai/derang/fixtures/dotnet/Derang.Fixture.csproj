@@ -9,7 +9,7 @@
         <TargetFramework>net11.0</TargetFramework>
     </PropertyGroup>
 
-    <PropertyGroup Label="Application">
-        <OutputType>Exe</OutputType>
+    <PropertyGroup Label="Debuggee">
+        <IsTestApplication>false</IsTestApplication>
     </PropertyGroup>
 </Project>

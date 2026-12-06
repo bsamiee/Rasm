@@ -8,4 +8,10 @@
         <IsTestApplication>true</IsTestApplication>
         <IsTestProject>true</IsTestProject>
     </PropertyGroup>
+
+    <PropertyGroup Label="Rhino for Mac" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
+        <_UserRhinoApplication>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/Applications/Rhino $(RhinoSdkMajor).app</_UserRhinoApplication>
+        <RhinoApplication Condition="Exists('$(_UserRhinoApplication)')">$(_UserRhinoApplication)</RhinoApplication>
+        <RhinoApplication Condition="'$(RhinoApplication)' == ''">/Applications/Rhino $(RhinoSdkMajor).app</RhinoApplication>
+    </PropertyGroup>
 </Project>

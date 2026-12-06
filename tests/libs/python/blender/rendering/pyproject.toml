@@ -3,7 +3,7 @@
 [project]
 name            = "rasm-rendering-tests"
 version         = "0.1.0"
-requires-python = ">=3.13"
+requires-python = "==3.13.*"
 
 dependencies = [
     # --- [CORE]
@@ -27,13 +27,6 @@ dependencies = [
     "opencolorio",           # Scene-linear colorspace used by light placement
     "rasm-imaging",          # Reads lighting from scene-linear references
 ]
-
-# --- [UV] -------------------------------------------------------------------------------
-
-[tool.uv.sources]
-rasm-records   = { workspace = "../../../../.." }
-rasm-rendering = { workspace = "../../../../../libs/python/blender" }
-rasm-testing   = { workspace = "../../../../.." }
 
 # --- [RUFF] -----------------------------------------------------------------------------
 

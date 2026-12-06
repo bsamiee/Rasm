@@ -12,8 +12,8 @@ from expression import Error, NOTHING, Ok, Option
 import msgspec
 import pytest
 
-from rasm.records import Outcome, RecordFile
-from rasm.rendering import (
+from rasm_records import Outcome, RecordFile
+from rasm_rendering import (
     Ending,
     FixedCamera,
     Frames,
@@ -31,7 +31,7 @@ from rasm.rendering import (
     RunFile,
     supervision,
 )
-from rasm.testing import raised
+from rasm_testing import raised
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
@@ -74,9 +74,9 @@ from threading import Event
 
 from expression import Ok
 import msgspec
-from rasm.records import RecordFile
-from rasm.rendering import FrameTime, HostCommands, PROGRESS_DECODER, RENDER_QUEUE_DECODER, Run, RunFile, supervision
-from rasm.testing import raised
+from rasm_records import RecordFile
+from rasm_rendering import FrameTime, HostCommands, PROGRESS_DECODER, RENDER_QUEUE_DECODER, Run, RunFile, supervision
+from rasm_testing import raised
 
 run = raised(supervision.argued(msgspec.json.Decoder(Run), "test worker", sys.argv[1]))
 host = HostCommands(binary=sys.executable, folder=sys.argv[2], commands={}, logs=lambda _: logging.NullHandler())

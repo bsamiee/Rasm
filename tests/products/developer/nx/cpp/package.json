@@ -1,0 +1,34 @@
+{
+    "name": "@rasm/test-nx-cpp",
+    "private": true,
+    "description": "@rasm/nx-cpp suites over CMake trees configured in temporary workspaces, their inferred projects, and the targets running cmake, ctest, cpack, clang-tidy, and vcpkg",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@nx/devkit": "catalog:",
+        "@rasm/nx-cpp": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "nx": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test--vitest": {
+                "inputs": [
+                    "...",
+                    {
+                        "runtime": "cmake --version"
+                    },
+                    {
+                        "env": "CMAKE_SYSTEM_ENVIRONMENT_ID"
+                    }
+                ]
+            }
+        }
+    }
+}

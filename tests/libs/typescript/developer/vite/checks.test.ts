@@ -1,25 +1,62 @@
+import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer as createSocketServer, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { checks } from '@rasm/vite/checks';
-import { build, createLogger, type Plugin, type Rolldown } from 'vite';
-import { describe, expect, it } from 'vitest';
+import { readySignal } from '@rasm/vite/ready-signal';
+import { build, createLogger, createServer, type Plugin, type Rolldown } from 'vite';
+import { describe, expect, it, vi } from 'vitest';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const LOCAL_ENTRY = join(import.meta.dirname, '__checks-entry__.js');
+const LOCAL_PEER = join(import.meta.dirname, '__checks-peer__.js');
+const VENDOR_ENTRY = join(import.meta.dirname, 'node_modules', '__vendor__', 'entry.js');
+const VENDOR_PEER = join(import.meta.dirname, 'node_modules', '__vendor__', 'peer.js');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const built = (modules: Readonly<Record<string, string>>, options: Rolldown.InputOptions & { readonly output: Rolldown.OutputOptions }, plugins: readonly Plugin[]) => {
+const resolveMemoryId = (modules: Readonly<Record<string, string>>, id: string) => {
+    if (!Object.hasOwn(modules, id)) {
+        return;
+    }
+    return id.startsWith('/') ? id : `\0${id}`;
+};
+
+const built = (modules: Readonly<Record<string, string>>, options: Rolldown.InputOptions & { readonly output: Rolldown.OutputOptions }, plugins: readonly Plugin[], input = Object.keys(modules)[0] ?? 'entry', extraBuild: { readonly sourcemap?: boolean | 'hidden' } = {}) => {
     const logged: (string | undefined)[] = [];
     const sources: Plugin = {
         name: 'sources',
         enforce: 'pre',
-        resolveId: (id) => (Object.hasOwn(modules, id) ? `\0${id}` : undefined),
-        load: (id) => modules[id.slice(1)],
+        resolveId: (id) => resolveMemoryId(modules, id),
+        load: (id) => modules[id.startsWith('\0') ? id.slice(1) : id],
     };
     const seen: Plugin = {
         name: 'seen',
         onLog(level, log) {
-            logged.push(...(level === 'warn' ? [log.code] : []));
+            if (level === 'warn') {
+                logged.push(log.code);
+            }
         },
     };
-    const result = build({ configFile: false, root: import.meta.dirname, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [sources, ...plugins, seen], build: { write: false, rolldownOptions: { input: 'entry', ...options } } });
+    const result = build({ configFile: false, root: import.meta.dirname, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [sources, ...plugins, seen], build: { write: false, ...extraBuild, rolldownOptions: { input, ...options } } });
     return { result, logged };
+};
+
+const firstChunk = (output: Awaited<ReturnType<typeof build>>) => ('output' in output ? output.output[0] : undefined);
+
+const readSocketChunk = (socket: Socket, resolveChunk: (chunk: string) => void) => {
+    socket.setEncoding('utf-8');
+    socket.once('data', (chunk: string) => {
+        resolveChunk(chunk);
+        socket.destroy();
+    });
+};
+
+const boundPort = (server: Awaited<ReturnType<typeof createServer>>): number => {
+    const address = server.httpServer?.address();
+    return typeof address === 'object' && address !== null ? address.port : 0;
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -28,6 +65,7 @@ describe('rolldown warnings the checks refuse', () => {
     it.for<{ readonly code: string; readonly options: Parameters<typeof built>[1]; readonly modules: Readonly<Record<string, string>> }>([
         { code: 'CANNOT_CALL_NAMESPACE', options: { output: { format: 'es' } }, modules: { entry: "import * as ns from 'a';\nconsole.log(ns());\n", a: 'export const b = 1;\n' } },
         { code: 'COMMONJS_VARIABLE_IN_ESM', options: { output: { format: 'es' } }, modules: { entry: 'export const a = 1;\nmodule.exports.b = 2;\n' } },
+        { code: 'DEPRECATED_IMPORT_ASSERTION', options: { external: ['outside'], experimental: { importAttributes: true }, output: { format: 'es' } }, modules: { entry: "import data from 'outside' assert { type: 'json' };\nconsole.log(data);\n" } },
         { code: 'DUPLICATE_SHEBANG', options: { output: { format: 'es', postBanner: '#!/usr/bin/env node' } }, modules: { entry: '#!/usr/bin/env node\nconsole.log(process.argv);\n' } },
         { code: 'EMPTY_IMPORT_META', options: { output: { format: 'cjs' } }, modules: { entry: 'console.log(import.meta.url);\n' } },
         {
@@ -45,6 +83,8 @@ describe('rolldown warnings the checks refuse', () => {
             modules: { entry: 'console.log(1);\n' },
         },
         { code: 'IMPORT_IS_UNDEFINED', options: { output: { format: 'es' } }, modules: { entry: "import * as ns from 'a';\nconsole.log(ns.c);\n", a: 'export const b = 1;\n' } },
+        { code: 'INVALID_ANNOTATION', options: { output: { format: 'es' } }, modules: { [LOCAL_ENTRY]: '/* @__PURE__ */ const x = 1;\nconsole.log(x);\n' } },
+        { code: 'INVALID_IMPORT_ATTRIBUTE', options: { external: ['outside'], experimental: { importAttributes: true }, output: { format: 'es' } }, modules: { entry: "export const load = (opts) => import('outside', opts);\n" } },
         { code: 'MISSING_GLOBAL_NAME', options: { external: ['outside'], preserveEntrySignatures: 'strict', output: { format: 'iife', name: 'bundle' } }, modules: { entry: "import value from 'outside';\nexport const shown = value;\n" } },
         { code: 'MISSING_NAME_OPTION_FOR_IIFE_EXPORT', options: { preserveEntrySignatures: 'strict', output: { format: 'iife' } }, modules: { entry: 'export const a = 1;\n' } },
         { code: 'MIXED_EXPORTS', options: { preserveEntrySignatures: 'strict', output: { format: 'cjs' } }, modules: { entry: 'export default 1;\nexport const a = 2;\n' } },
@@ -63,5 +103,89 @@ describe('rolldown warnings the checks refuse', () => {
 
         await expect(result).resolves.toMatchObject({ output: [{ type: 'chunk' }] });
         expect(logged).toContain('EVAL');
+    });
+
+    it('refuses circular dependencies among local modules while silencing cycles inside node_modules', async () => {
+        const localModules = {
+            [LOCAL_ENTRY]: `import { peer } from ${JSON.stringify(LOCAL_PEER)};\nexport const head = 1;\nconsole.log(peer);\n`,
+            [LOCAL_PEER]: `import { head } from ${JSON.stringify(LOCAL_ENTRY)};\nexport const peer = head + 1;\n`,
+        };
+        const vendorModules = {
+            [VENDOR_ENTRY]: `import { peer } from ${JSON.stringify(VENDOR_PEER)};\nexport const head = 1;\nconsole.log(peer);\n`,
+            [VENDOR_PEER]: `import { head } from ${JSON.stringify(VENDOR_ENTRY)};\nexport const peer = head + 1;\n`,
+        };
+        const vendor = built(vendorModules, { output: { format: 'es' } }, [checks()], VENDOR_ENTRY);
+
+        await expect(built(localModules, { output: { format: 'es' } }, [checks()], LOCAL_ENTRY).result).rejects.toMatchObject({ errors: [{ code: 'CIRCULAR_DEPENDENCY' }] });
+        await expect(vendor.result).resolves.toMatchObject({ output: [{ type: 'chunk' }] });
+        expect(vendor.logged).not.toContain('CIRCULAR_DEPENDENCY');
+    });
+
+    it('refuses hidden sourcemaps and strips embedded sources when sourcemaps are enabled', async () => {
+        const plugin = checks();
+        const emitted = await built({ [LOCAL_ENTRY]: 'export const value = 1;\n' }, { output: { format: 'es' } }, [checks()], LOCAL_ENTRY, { sourcemap: true }).result;
+
+        expect(plugin.sharedDuringBuild).toBe(true);
+        await expect(built({ [LOCAL_ENTRY]: 'export const value = 1;\n' }, { output: { format: 'es' } }, [plugin], LOCAL_ENTRY, { sourcemap: 'hidden' }).result).rejects.toThrow(/build\.sourcemap hidden binds no debugger/u);
+        await expect(built({ [LOCAL_ENTRY]: 'export const value = 1;\n' }, { output: { format: 'es', sourcemap: 'hidden' } }, [plugin], LOCAL_ENTRY).result).rejects.toThrow(/build\.sourcemap hidden binds no debugger/u);
+        expect(firstChunk(emitted)?.map?.sourcesContent).toBeUndefined();
+    });
+
+    it('resolves package subpath imports with query strings ahead of wildcard #/* patterns', async ({ onTestFinished }) => {
+        const folder = await mkdtemp(join(tmpdir(), 'rasm-vite-checks-'));
+        onTestFinished(() => rm(folder, { recursive: true, force: true }));
+        await Promise.all([
+            writeFile(join(folder, 'package.json'), JSON.stringify({ type: 'module', imports: { '#/*': './*.ts', '#/*.css': './*.css' } })),
+            writeFile(join(folder, 'style.css'), '.mark { color: red; }\n'),
+            writeFile(join(folder, 'entry.ts'), "import css from '#/style.css?inline';\nconsole.log(css);\n"),
+        ]);
+        const output = await build({ configFile: false, root: folder, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [checks()], build: { write: false, rolldownOptions: { input: join(folder, 'entry.ts') } } });
+
+        expect(firstChunk(output)?.code).toContain('.mark');
+    });
+});
+
+describe(readySignal, () => {
+    it('starts cleanly without emitting when NX_READY_SIGNAL_SOCKET is unset', async ({ onTestFinished }) => {
+        const folder = await mkdtemp(join(tmpdir(), 'rasm-vite-ready-noop-'));
+        onTestFinished(() => rm(folder, { recursive: true, force: true }));
+        onTestFinished(() => {
+            vi.unstubAllEnvs();
+        });
+        vi.stubEnv('NX_READY_SIGNAL_SOCKET', undefined);
+        vi.stubEnv('NX_READY_SIGNAL_TASK', undefined);
+        const plugin = readySignal();
+        const server = await createServer({ configFile: false, root: folder, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [plugin], server: { host: '127.0.0.1', port: 0 } });
+        onTestFinished(() => server.close());
+        await server.listen();
+
+        expect({ sharedDuringBuild: plugin.sharedDuringBuild, listening: server.httpServer?.listening }).toStrictEqual({ sharedDuringBuild: true, listening: true });
+    });
+
+    it('emits an Nx ready signal with the bound server URL when NX_READY_SIGNAL_SOCKET and NX_READY_SIGNAL_TASK are set', async ({ onTestFinished }) => {
+        const folder = await mkdtemp(join(tmpdir(), 'rasm-vite-ready-'));
+        const socketPath = join(folder, 'ready.sock');
+        const ipc = createSocketServer();
+        onTestFinished(() => rm(folder, { recursive: true, force: true }));
+        onTestFinished(async () => {
+            vi.unstubAllEnvs();
+            const closed = once(ipc, 'close');
+            ipc.close();
+            await closed;
+        });
+        const message = Promise.withResolvers<string>();
+        ipc.once('connection', (socket) => readSocketChunk(socket, message.resolve));
+        ipc.listen(socketPath);
+        await once(ipc, 'listening');
+        vi.stubEnv('NX_READY_SIGNAL_SOCKET', socketPath);
+        vi.stubEnv('NX_READY_SIGNAL_TASK', 'demo:serve');
+        const server = await createServer({ configFile: false, root: folder, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [readySignal()], server: { host: '127.0.0.1', port: 0 } });
+        onTestFinished(() => server.close());
+        await server.listen();
+        const payload = await message.promise;
+
+        expect(payload).toContain('"type":"nx-ready-signal:ready"');
+        expect(payload).toContain('"taskId":"demo:serve"');
+        expect(payload).toContain(`"url":"http://127.0.0.1:${boundPort(server)}/"`);
     });
 });

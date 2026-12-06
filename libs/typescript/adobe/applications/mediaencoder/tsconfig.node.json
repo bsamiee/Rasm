@@ -4,5 +4,10 @@
         "types": ["node"]
     },
     "include": ["**/*.node.ts"],
-    "references": [{ "path": "../../platform/object-model/tsconfig.lib.json" }]
+    "exclude": ["dist"],
+    "references": [
+        {
+            "path": "../../platform/object-model/tsconfig.lib.json"
+        }
+    ]
 }

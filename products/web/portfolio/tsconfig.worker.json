@@ -18,7 +18,7 @@
             "path": "../../../libs/typescript/web/hosting/tsconfig.worker.json"
         },
         {
-            "path": "../../../libs/typescript/web/media/tsconfig.lib.json"
+            "path": "../../../libs/typescript/web/media"
         },
         {
             "path": "../../../libs/typescript/data/object-storage/tsconfig.lib.json"

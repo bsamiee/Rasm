@@ -6,6 +6,7 @@
 name              = "rasm-lints"
 edition.workspace = true
 description       = "Dylint lints over resolved names, types, and expansions Clippy lacks"
+publish           = false
 
 # --- [RUST_ANALYZER]
 

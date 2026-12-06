@@ -1,0 +1,17 @@
+{
+    "name": "@rasm/test-nx-blender",
+    "private": true,
+    "description": "@rasm/nx-blender suites over Blender extensions, glob-resolved uv workspaces, pack/install/test-host executors, hashing, and release version actions",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@nx/devkit": "catalog:",
+        "@rasm/nx": "workspace:*",
+        "@rasm/nx-blender": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "nx": "catalog:",
+        "vitest": "catalog:"
+    }
+}

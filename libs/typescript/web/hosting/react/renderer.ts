@@ -1,4 +1,4 @@
-import { Array, Cache, Cause, Context, Duration, Effect, Exit, Fiber, FileSystem, Function, Layer, Option, Path, Result, Schema, Scope, Stream, String } from 'effect';
+import { Array, Cache, Cause, Context, Duration, Effect, Exit, Fiber, FileSystem, Function, Layer, Option, Path, Result, Schema, Scope, Stream, String, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { type Cookies, Headers, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
 import { type DefaultTreeAdapterTypes, defaultTreeAdapter, parse, serialize } from 'parse5';
@@ -16,6 +16,20 @@ interface RendererConfig {
     readonly awaitAllReady?: (request: HttpServerRequest.HttpServerRequest) => boolean;
     readonly abortTimeout?: Duration.Input;
     readonly security?: Parameters<typeof Security.buildHeaders>[0];
+}
+interface RenderOptions extends Readonly<Pick<RenderToReadableStreamOptions, 'identifierPrefix' | 'progressiveChunkSize' | 'onError'>> {
+    readonly status?: number;
+    readonly headers?: Headers.Input;
+    readonly cookies?: Cookies.Cookies;
+    readonly template?: string;
+    readonly mode?: RendererConfig['mode'];
+    readonly timeout?: Duration.Input;
+    readonly csp?: Parameters<typeof Security.csp.serialize>[0];
+    readonly cspReportOnly?: Parameters<typeof Security.csp.serialize>[0];
+    readonly styleNonce?: boolean;
+    readonly security?: Parameters<typeof Security.buildHeaders>[0];
+    readonly lang?: string;
+    readonly dir?: typeof Page.Direction.Type;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -79,46 +93,10 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/react/rend
 
     // --- [RENDERING]
 
-    static readonly render = Effect.fn('Renderer.render', { captureStackTrace: false })(function* <S extends Schema.Codec<unknown, unknown>>(
-        page: Page<S>,
-        value: S['Type'],
-        options: Readonly<Pick<RenderToReadableStreamOptions, 'identifierPrefix' | 'progressiveChunkSize' | 'onError'>> & {
-            readonly status?: number;
-            readonly headers?: Headers.Input;
-            readonly cookies?: Cookies.Cookies;
-            readonly template?: string;
-            readonly mode?: RendererConfig['mode'];
-            readonly timeout?: Duration.Input;
-            readonly csp?: Parameters<typeof Security.csp.serialize>[0];
-            readonly cspReportOnly?: Parameters<typeof Security.csp.serialize>[0];
-            readonly styleNonce?: boolean;
-            readonly security?: Parameters<typeof Security.buildHeaders>[0];
-            readonly lang?: string;
-            readonly dir?: typeof Page.Direction.Type;
-        } = {},
-    ) {
+    static readonly render = Effect.fn('Renderer.render', { captureStackTrace: false })(function* <S extends Schema.Codec<unknown, unknown>>(page: Page<S>, value: S['Type'], options: RenderOptions = {}) {
         const [{ shell, defaults }, context, request, requestScope] = yield* Effect.all([Renderer, Effect.context<never>(), Effect.serviceOption(HttpServerRequest.HttpServerRequest), Effect.serviceOption(Scope.Scope)]);
         const [parsed, json, { renderToReadableStream }] = yield* Effect.all([shell(options.template ?? '/'), page.isVoid ? Effect.undefined : Effect.orDie(Schema.encodeEffect(page.data.json)(value)), Effect.promise(() => import('react-dom/server'))], { concurrency: 'unbounded' });
-        const needsNonce = options.csp !== undefined || options.cspReportOnly !== undefined;
-        const random = yield* needsNonce ? Effect.serviceOption(SecureRandom.SecureRandom) : Effect.succeedNone;
-        const nextNonce = Option.match(random, {
-            onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(16)),
-            onSome: (sr) => sr.randomBytes(16),
-        }).pipe(Effect.map((bytes) => bytes.toBase64()));
-        const scriptNonce = yield* needsNonce ? nextNonce : Effect.undefined;
-        const styleNonce = yield* needsNonce && options.styleNonce === true ? nextNonce : Effect.undefined;
-        const nonceOptions = { ...(scriptNonce === undefined ? {} : { scriptNonce }), ...(styleNonce === undefined ? {} : { styleNonce }) };
-        const [cspHeader, cspReportOnlyHeader] = yield* Effect.fromResult(
-            Result.all([options.csp === undefined ? Result.succeed(undefined) : Security.csp.serialize(options.csp, nonceOptions), options.cspReportOnly === undefined ? Result.succeed(undefined) : Security.csp.serialize(options.cspReportOnly, nonceOptions)]),
-        );
-        const baseSecurity = yield* options.security !== undefined || defaults.security !== undefined ? Effect.fromResult(Security.buildHeaders({ ...defaults.security, ...options.security }, Option.exists(request, Security.isHttpsRequest))) : Effect.succeed<Record<string, string>>({});
-        const baseHeaders = Headers.fromInput({
-            ...baseSecurity,
-            ...(options.headers === undefined ? {} : Headers.fromInput(options.headers)),
-            'content-type': 'text/html; charset=utf-8',
-            ...(cspHeader === undefined ? {} : { 'content-security-policy': cspHeader }),
-            ...(cspReportOnlyHeader === undefined ? {} : { 'content-security-policy-report-only': cspReportOnlyHeader }),
-        });
+        const { scriptNonce, styleNonce, headers: baseHeaders } = yield* resolveResponseHeaders(options, defaults.security, request);
         const linkHeaders: string[] = [];
         const abortTimeout = options.timeout === undefined ? defaults.abortTimeout : Duration.fromInputUnsafe(options.timeout);
         const renderScope = yield* Scope.make();
@@ -140,10 +118,7 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/react/rend
             : Effect.undefined;
         const cancelTimeout = timeoutFiber === undefined ? Effect.void : Fiber.interrupt(timeoutFiber);
         const runForkWithContext = Effect.runForkWith(context);
-        const spanId = yield* Effect.currentSpan.pipe(
-            Effect.map(({ spanId: id }) => id),
-            Effect.catchTag('NoSuchElementError', () => Effect.undefined),
-        );
+        const spanId = yield* Effect.option(Effect.currentSpan).pipe(Effect.map(Function.flow(Option.map(Struct.get('spanId')), Option.getOrUndefined)));
         const nonce = scriptNonce !== undefined && styleNonce !== undefined ? { script: scriptNonce, style: styleNonce } : scriptNonce;
         const rendered = yield* Effect.tryPromise({
             try: () =>
@@ -240,6 +215,37 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/react/rend
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [HEADERS]
+
+const resolveResponseHeaders = Effect.fnUntraced(function* (options: RenderOptions, defaultSecurity: RendererConfig['security'], request: Option.Option<HttpServerRequest.HttpServerRequest>) {
+    const needsNonce = options.csp !== undefined || options.cspReportOnly !== undefined;
+    const random = yield* needsNonce ? Effect.serviceOption(SecureRandom.SecureRandom) : Effect.succeedNone;
+    const nextNonce = Option.match(random, {
+        onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(16)),
+        onSome: (sr) => sr.randomBytes(16),
+    }).pipe(Effect.map((bytes) => bytes.toBase64()));
+    const scriptNonce = yield* needsNonce ? nextNonce : Effect.undefined;
+    const styleNonce = yield* needsNonce && options.styleNonce === true ? nextNonce : Effect.undefined;
+    const nonceOptions = { ...(scriptNonce === undefined ? {} : { scriptNonce }), ...(styleNonce === undefined ? {} : { styleNonce }) };
+    const headers = yield* Effect.fromResult(
+        Result.gen(function* () {
+            const cspHeader = options.csp === undefined ? undefined : yield* Security.csp.serialize(options.csp, nonceOptions);
+            const cspReportOnlyHeader = options.cspReportOnly === undefined ? undefined : yield* Security.csp.serialize(options.cspReportOnly, nonceOptions);
+            const baseSecurity = options.security !== undefined || defaultSecurity !== undefined ? yield* Security.buildHeaders({ ...defaultSecurity, ...options.security }, Option.exists(request, Security.isHttpsRequest)) : {};
+            return Headers.fromInput({
+                ...baseSecurity,
+                ...(options.headers === undefined ? {} : Headers.fromInput(options.headers)),
+                'content-type': 'text/html; charset=utf-8',
+                ...(cspHeader === undefined ? {} : { 'content-security-policy': cspHeader }),
+                ...(cspReportOnlyHeader === undefined ? {} : { 'content-security-policy-report-only': cspReportOnlyHeader }),
+            });
+        }),
+    );
+    return { scriptNonce, styleNonce, headers };
+});
+
+// --- [TEMPLATE]
+
 const getAttr = (element: DefaultTreeAdapterTypes.Element, name: string): string | undefined => element.attrs.find((attr) => attr.name === name)?.value;
 const findElement = (nodes: readonly DefaultTreeAdapterTypes.ChildNode[], tagName: string): DefaultTreeAdapterTypes.Element | undefined => nodes.find((node): node is DefaultTreeAdapterTypes.Element => defaultTreeAdapter.isElementNode(node) && node.tagName === tagName);
 const serializeNodes = (childNodes: readonly DefaultTreeAdapterTypes.ChildNode[]): string => serialize({ ...defaultTreeAdapter.createDocumentFragment(), childNodes: [...childNodes] });
@@ -249,22 +255,17 @@ const headNonceTarget = (node: DefaultTreeAdapterTypes.ChildNode): 'script' | 's
     }
     if (node.tagName === 'script') {
         const rawType = getAttr(node, 'type');
-        const mime = rawType === undefined ? undefined : String.toLowerCase(String.split(rawType, ';')[0].trim());
-        return mime === undefined || !NON_EXECUTABLE_SCRIPT_TYPES.has(mime) ? 'script' : undefined;
+        return rawType === undefined || !NON_EXECUTABLE_SCRIPT_TYPES.has(String.toLowerCase(String.split(rawType, ';')[0].trim())) ? 'script' : undefined;
     }
     if (node.tagName === 'style') {
         return 'style';
     }
-    if (node.tagName !== 'link') {
-        return undefined;
-    }
-    const rel = getAttr(node, 'rel');
+    const rel = node.tagName === 'link' ? getAttr(node, 'rel') : undefined;
     if (rel === undefined) {
         return undefined;
     }
     const rels = String.split(String.toLowerCase(rel), /\s+/u);
-    const rawAs = getAttr(node, 'as');
-    const asAttr = rawAs === undefined ? undefined : String.toLowerCase(rawAs);
+    const asAttr = getAttr(node, 'as')?.toLowerCase();
     if (rels.includes('modulepreload') || (rels.includes('preload') && asAttr === 'script')) {
         return 'script';
     }
@@ -290,11 +291,8 @@ const parseShell = Effect.fnUntraced(function* (path: string, source: string) {
             return Result.fail(node);
         }
         const typeAttr = getAttr(node, 'type');
-        if (typeAttr === undefined || String.toLowerCase(typeAttr.trim()) !== 'module') {
-            return Result.fail(node);
-        }
         const src = getAttr(node, 'src');
-        if (src === undefined || !String.isNonEmpty(src)) {
+        if (typeAttr === undefined || String.toLowerCase(typeAttr.trim()) !== 'module' || src === undefined || !String.isNonEmpty(src)) {
             return Result.fail(node);
         }
         const integrity = getAttr(node, 'integrity');

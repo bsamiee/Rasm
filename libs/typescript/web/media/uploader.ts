@@ -38,64 +38,58 @@ const awaitRemoval = <M extends Meta, B extends Body>(uppy: Uppy<M, B>, fileId: 
             }
         };
         uppy.on('file-removed', onRemoved);
-        return Effect.sync(() => {
-            uppy.off('file-removed', onRemoved);
-        });
+        return Effect.sync(() => uppy.off('file-removed', onRemoved));
     });
-const applyMeta =
-    <M extends Meta, B extends Body>(uppy: Uppy<M, B>, fileId: string) =>
-    (meta: Partial<M>) =>
-        Effect.sync(() => {
-            const current = uppy.getState().files[fileId];
-            if (current !== undefined) {
-                uppy.setFileMeta(fileId, { ...current.meta, ...meta });
-            }
-        });
-const emitIfPresent = <M extends Meta, B extends Body>(uppy: Uppy<M, B>, fileId: string, emit: () => void) =>
+const withFile = <M extends Meta, B extends Body>(uppy: Uppy<M, B>, fileId: string, act: (current: UppyFile<M, B>) => void) =>
     Effect.sync(() => {
-        if (uppy.getState().files[fileId] !== undefined) {
-            emit();
+        const current = uppy.getState().files[fileId];
+        if (current !== undefined) {
+            act(current);
         }
     });
 const runStage = <M extends Meta, B extends Body, R>(uppy: Uppy<M, B>, file: UppyFile<M, B>, phase: 'preprocess' | 'postprocess', defectReason: 'Unreadable' | 'Unavailable', message: string | undefined, execute: () => Effect.Effect<void, UploadError<M, B>, R>) =>
     Effect.scoped(
         Effect.acquireRelease(
             Effect.sync(() => uppy.emit(`${phase}-progress`, file, { mode: 'indeterminate', ...(message === undefined ? {} : { message }) })),
-            () => emitIfPresent(uppy, file.id, () => uppy.emit(`${phase}-complete`, file)),
+            () => withFile(uppy, file.id, () => uppy.emit(`${phase}-complete`, file)),
         ).pipe(
             Effect.andThen(Effect.suspend(() => (uppy.getState().files[file.id] === undefined ? Effect.void : execute()))),
             Effect.catchDefect(MediaError.of(defectReason, file.name)),
-            Effect.catch((error) => emitIfPresent(uppy, file.id, () => uppy.emit('upload-error', file, error))),
+            Effect.catch((error) => withFile(uppy, file.id, () => uppy.emit('upload-error', file, error))),
             Effect.raceFirst(awaitRemoval(uppy, file.id)),
         ),
     );
-const prepareFile =
-    <M extends Meta, B extends Body, R>(uppy: Uppy<M, B>, stage: NonNullable<UploadStages<M, B, R>['prepare']>) =>
-    (file: UppyFile<M, B> | undefined) => {
-        if (!(file?.data instanceof Blob) || file.progress.uploadStarted !== null) {
-            return Effect.void;
-        }
-        const { data } = file;
-        return runStage(uppy, file, 'preprocess', 'Unreadable', stage.message, () => Effect.flatMap(stage.run(file, data), applyMeta(uppy, file.id)));
-    };
-const finishFile =
-    <M extends Meta, B extends Body, R>(uppy: Uppy<M, B>, stage: NonNullable<UploadStages<M, B, never, R>['finish']>) =>
-    (file: UppyFile<M, B> | undefined) =>
-        file?.progress.uploadComplete === true && Predicate.isNullish(file.error) ? runStage(uppy, file, 'postprocess', 'Unavailable', stage.message, () => stage.run(file)) : Effect.void;
-const attach = <M extends Meta, B extends Body, R>(uppy: Uppy<M, B>, run: <A, E>(effect: Effect.Effect<A, E, R>) => Promise<A>, concurrency: Types.Concurrency, kind: 'Pre' | 'Post', handle: (file: UppyFile<M, B> | undefined) => Effect.Effect<void, never, R>) => {
+const attach = <M extends Meta, B extends Body, R>(
+    uppy: Uppy<M, B>,
+    run: <A, E>(effect: Effect.Effect<A, E, R>) => Promise<A>,
+    concurrency: Types.Concurrency,
+    add: (processor: Processor) => unknown,
+    remove: (processor: Processor) => unknown,
+    handle: (file: UppyFile<M, B> | undefined) => Effect.Effect<void, never, R>,
+) => {
     const processor: Processor = (ids) => run(Effect.forEach(ids, (id) => handle(uppy.getState().files[id]), { concurrency, discard: true }));
     return Effect.acquireRelease(
-        Effect.sync(() => uppy[`add${kind}Processor`](processor)),
-        () => Effect.sync(() => uppy[`remove${kind}Processor`](processor)),
+        Effect.sync(() => add(processor)),
+        () => Effect.sync(() => remove(processor)),
     );
 };
+const applyMeta =
+    <M extends Meta, B extends Body>(uppy: Uppy<M, B>, fileId: string) =>
+    (meta: Partial<M>) =>
+        withFile(uppy, fileId, (current) => uppy.setFileMeta(fileId, { ...current.meta, ...meta }));
 const process = Effect.fn('Uploader.process')(function* <M extends Meta, B extends Body, R1 = never, R2 = never>(uppy: Uppy<M, B>, { prepare, finish }: UploadStages<M, B, R1, R2>, { concurrency }: { readonly concurrency: Types.Concurrency }) {
     const run = yield* FiberSet.makeRuntimePromise<R1 | R2>();
     if (prepare !== undefined) {
-        yield* attach(uppy, run, concurrency, 'Pre', prepareFile(uppy, prepare));
+        yield* attach(uppy, run, concurrency, uppy.addPreProcessor.bind(uppy), uppy.removePreProcessor.bind(uppy), (file) => {
+            if (!(file?.data instanceof Blob) || file.progress.uploadStarted !== null) {
+                return Effect.void;
+            }
+            const { data } = file;
+            return runStage(uppy, file, 'preprocess', 'Unreadable', prepare.message, () => Effect.flatMap(prepare.run(file, data), applyMeta(uppy, file.id)));
+        });
     }
     if (finish !== undefined) {
-        yield* attach(uppy, run, concurrency, 'Post', finishFile(uppy, finish));
+        yield* attach(uppy, run, concurrency, uppy.addPostProcessor.bind(uppy), uppy.removePostProcessor.bind(uppy), (file) => (file?.progress.uploadComplete === true && Predicate.isNullish(file.error) ? runStage(uppy, file, 'postprocess', 'Unavailable', finish.message, () => finish.run(file)) : Effect.void));
     }
 });
 

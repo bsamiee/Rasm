@@ -1,8 +1,11 @@
 {
     "extends": "../../platform/uxp/tsconfig.base.json",
     "compilerOptions": {
-        "paths": { "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"] }
+        "paths": {
+            "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"]
+        }
     },
+    "include": ["**/*.ts"],
     "exclude": ["dist", "**/*.node.ts", "**/*.shared.ts"],
     "references": [
         {

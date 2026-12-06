@@ -1,6 +1,6 @@
 import { join } from 'node:path/posix';
 import process from 'node:process';
-import { Array, Config, Duration, Effect, Record, Result, Schema, SemVer, String } from 'effect';
+import { Array, Config, Duration, Effect, Match, Record, Result, Schema, SemVer, String } from 'effect';
 import { HttpStatus } from 'effect/http';
 import { WebApp } from '#/app';
 import { HostingError } from '#/error';
@@ -62,15 +62,11 @@ const planContainer = Effect.fn('planContainer')(function* ({
     }
     const secretVariables = yield* Effect.all(
         Record.filterMap(app.env, (binding, variable) =>
-            WebApp.Binding.$match(binding, {
-                Postgres: () => Result.succeed(Config.Redacted(variable)),
-                Secret: () => Result.succeed(Config.Redacted(variable)),
-                Kv: () => Result.succeed(HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding._tag }, app.name)()),
-                Sqlite: () => Result.failVoid,
-                Bucket: () => Result.failVoid,
-                Text: () => Result.failVoid,
-                Json: () => Result.failVoid,
-            }),
+            Match.value(binding).pipe(
+                Match.tag('Postgres', 'Secret', () => Result.succeed(Config.Redacted(variable))),
+                Match.tag('Kv', () => Result.succeed(HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding._tag }, app.name)())),
+                Match.orElse(() => Result.failVoid),
+            ),
         ),
         { concurrency: 'unbounded' },
     );

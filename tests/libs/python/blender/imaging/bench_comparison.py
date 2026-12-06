@@ -6,8 +6,8 @@ import numpy as np
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging import Comparison, Metric
-from rasm.testing import settled
+from rasm_imaging import Comparison, Metric
+from rasm_testing import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

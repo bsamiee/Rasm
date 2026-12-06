@@ -57,9 +57,9 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
     [InlineData("apps/Lib/Lib.csproj", "apps/Lib/")]
     [InlineData("central/src/Core/Core.csproj", "central/")]
     [InlineData("layout/src/Api/Api.csproj", "layout/")]
-    public void RestoredFilesAreTheAssetsFileAndImportsRestoreWrote(string project, string area) =>
+    public void RestoredFilesAreTheImportsRestoreWrote(string project, string area) =>
         Assert.Equal(
-            analyzed.Restored.Where(file => file.StartsWith(area, StringComparison.Ordinal) && (file.EndsWith("/project.assets.json", StringComparison.Ordinal) || file.Contains(".nuget.g.", StringComparison.Ordinal))).Order(StringComparer.Ordinal),
+            analyzed.Restored.Where(file => file.StartsWith(area, StringComparison.Ordinal) && file.Contains(".nuget.g.", StringComparison.Ordinal)).Order(StringComparer.Ordinal),
             analyzed.Node(project).Restored,
             StringComparer.Ordinal);
 

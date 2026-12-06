@@ -1,4 +1,4 @@
-import { createNodes } from '@rasm/nx-typescript';
+import plugin from '@rasm/nx-typescript';
 import { it, typescript, unportable } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
@@ -24,8 +24,8 @@ describe('inference under Windows path separators', () => {
                 'libs/lib/tsconfig.lib.json': '{"include":["src/**/*.ts","../shared/*.ts"],"compilerOptions":{"composite":true,"rootDir":"..","outDir":"../../dist/lib","declarationDir":"types"}}',
                 'libs/lib/src/nested/index.ts': 'export {};',
             })
-            .graph({ createNodes }, { outputPath: '.artifacts/npm/{projectName}' });
+            .graph(plugin, { outputPath: '.artifacts/npm/{projectName}' });
 
-        expect([graph.nodes['lib']?.data.targets?.['build--tsc']?.inputs?.includes('{workspaceRoot}/libs/shared/units.ts'), 'pack--npm' in (graph.nodes['lib']?.data.targets ?? {}), unportable(graph)]).toStrictEqual([true, true, []]);
+        expect([graph.nodes['lib']?.data.targets?.['build']?.inputs?.includes('{workspaceRoot}/libs/shared/units.ts'), 'pack' in (graph.nodes['lib']?.data.targets ?? {}), unportable(graph)]).toStrictEqual([true, true, []]);
     });
 });

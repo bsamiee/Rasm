@@ -47,16 +47,14 @@
         <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
         <AnalysisLevel>latest-all</AnalysisLevel>
         <MeziantouAnalysisMode>all-errors</MeziantouAnalysisMode>
-        <MSTestAnalysisMode>All</MSTestAnalysisMode>
         <NoWarn>$(NoWarn);NU5104</NoWarn> <!-- Packages below 1.0 pin prerelease dependencies -->
     </PropertyGroup>
 
     <PropertyGroup Label="Configurations">
-        <Configuration>Release</Configuration>
+        <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
     </PropertyGroup>
 
-    <PropertyGroup Label="Configurations" Condition="'$(RhinoHost)' == 'true' and $([MSBuild]::IsOSPlatform(`OSX`))">
-        <Configurations>Debug;Release;xcode-asan</Configurations> <!-- Nx passes a configuration by name to the CMake preset building the native library, so one name instruments the library and every project that loads it -->
+    <PropertyGroup Label="Configurations" Condition="$([MSBuild]::IsOSPlatform(`OSX`))">
         <NativePreset Condition="'$(Configuration)' == 'xcode-asan'">xcode-asan</NativePreset>
         <DebugSymbols Condition="'$(Configuration)' == 'xcode-asan'">true</DebugSymbols>
     </PropertyGroup>
@@ -67,11 +65,6 @@
         <RestoreUseStaticGraphEvaluation>true</RestoreUseStaticGraphEvaluation>
         <RestoreEnableAnalyzerAssets>true</RestoreEnableAnalyzerAssets>
         <DisableImplicitAssetTargetFallback>true</DisableImplicitAssetTargetFallback>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Central Package Management">
-        <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-        <CentralPackageVersionOverrideEnabled>false</CentralPackageVersionOverrideEnabled>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino">

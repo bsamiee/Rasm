@@ -1,0 +1,35 @@
+# --- [DEPS] -----------------------------------------------------------------------------
+
+[deps]
+disable = ["blender", "msbuild-analyzer", "nx-swift", "playwright", "uv", "vcpkg"]
+
+# --- [ENV] ------------------------------------------------------------------------------
+
+[env]
+RUSTUP_TOOLCHAIN = "stable"
+
+# --- [HOOKS] ----------------------------------------------------------------------------
+
+[hooks]
+postinstall = ["mise deps install"]
+
+# --- [SETTINGS] -------------------------------------------------------------------------
+
+[settings]
+enable_tools = [
+    "aqua:owenlamont/ryl",
+    "ast-grep",
+    "editorconfig-checker",
+    "hk",
+    "http:tree-sitter-python",
+    "http:tree-sitter-rust",
+    "http:tree-sitter-swift",
+    "jactionlint",
+    "node",
+    "pkl",
+    "pnpm",
+    "shellcheck",
+    "shfmt",
+    "tombi",
+    "tree-sitter",
+]

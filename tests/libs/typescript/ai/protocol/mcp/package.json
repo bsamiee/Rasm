@@ -18,7 +18,7 @@
     },
     "nx": {
         "targets": {
-            "test--vitest": {
+            "test": {
                 "inputs": [
                     "...",
                     "{workspaceRoot}/.config/mise/locks/npm-modelcontextprotocol-conformance/**/*"

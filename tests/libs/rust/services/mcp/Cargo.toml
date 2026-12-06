@@ -4,8 +4,9 @@
 name              = "rasm-mcp-tests"
 edition.workspace = true
 description       = "MCP suite: an everything server under the official conformance runner and raw line clients"
+publish           = false
 
-[package.metadata.nx.targets.test--nextest]
+[package.metadata.nx.targets.test]
 inputs = ["...", "{workspaceRoot}/.config/mise/locks/npm-modelcontextprotocol-conformance/**/*"]
 
 # --- [TARGETS] --------------------------------------------------------------------------

@@ -32,14 +32,18 @@ slsa                = false
 dotnet.cli_telemetry_optout         = true
 idiomatic_version_file_enable_tools = ["rust"]
 java.shorthand_vendor               = "corretto"
-python.uv_venv_auto                 = "source"
 
 # --- [ENV] ------------------------------------------------------------------------------
 
 [env]
 # --- [PATH]
 
-_.path = "node_modules/.bin"
+_.path = ["node_modules/.bin", '{{ vars.python_venv }}/{% if os() == "windows" %}Scripts{% else %}bin{% endif %}']
+
+# --- [PYTHON]
+
+UV_PROJECT  = '{% if vars.blender_external == "true" %}{{ config_root }}/libs/python/blender{% else %}.{% endif %}'
+VIRTUAL_ENV = "{% if vars.python_venv is dir %}{{ vars.python_venv }}{% endif %}"
 
 # --- [WORKSPACE_DIRECTORIES]
 
@@ -79,6 +83,7 @@ X_VCPKG_REGISTRIES_CACHE       = "{{ env.CACHE_DIR }}/vcpkg/registries"
 
 # --- [INSTALLED_TOOLS]
 
+BLENDER_BUILD_HASH = { tools = true, value = '{% set version = tools["http:blender"]?.version or "" %}{% if version %}{{ version | split(pat=".") | last }}{% endif %}' }
 GHIDRA_INSTALL_DIR = { tools = true, value = '{{ tools["github:NationalSecurityAgency/ghidra"]?.path or "" }}' }
 JAVAC_PLUGINS      = { tools = true, value = '{% for jar in ["checker-qual", "dataflow-errorprone", "dataflow-nullaway", "error-prone", "jspecify", "nullaway"] %}{% set tool = tools["http:" ~ jar]?.path %}{% if tool %}{{ tool }}/{{ jar }}.jar{% if not loop.last %}:{% endif %}{% endif %}{% endfor %}' }
 VCPKG_ROOT         = { tools = true, value = '{{ tools["github:microsoft/vcpkg-tool"]?.path or "" }}' }
@@ -86,7 +91,7 @@ VCPKG_ROOT         = { tools = true, value = '{{ tools["github:microsoft/vcpkg-t
 # --- [CMAKE]
 
 CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH"
-CMAKE_SYSTEM_ENVIRONMENT_ID     = { tools = true, value = '{% set xcode = env.SDKROOT | default(value="") | regex_replace(pattern="/Developer/.*", rep="/version.plist") %}{% set held = "" %}{% if xcode is file %}{% set_global held = xcode | hash_file %}{% endif %}{% for tool in ["cmake", "ninja", "conda:clangxx", "github:llvm/llvm-project", "github:microsoft/vcpkg-tool", "http:rhino-sdk-cpp", "llvm"] %}{% set_global held = held ~ ";" ~ (tools[tool]?.version or "") %}{% endfor %}{{ held | hash }}' }
+CMAKE_SYSTEM_ENVIRONMENT_ID     = { tools = true, value = '{% set xcode = env.SDKROOT | default(value="") | regex_replace(pattern="/Developer/.*", rep="/version.plist") %}{% set held = "" %}{% if xcode is file %}{% set_global held = xcode | hash_file %}{% endif %}{% for tool in ["cmake", "ninja", "conda:clangxx", "github:llvm/llvm-project", "github:microsoft/vcpkg-tool", "http:rhino-sdk-cpp"] %}{% set_global held = held ~ ";" ~ (tools[tool]?.version or "") %}{% endfor %}{{ held | hash }}' }
 
 # --- [SERVICES]
 
@@ -121,10 +126,6 @@ VCPKG_FORCE_SYSTEM_BINARIES = "1"
 [deps.blender]
 dir = "libs/python/blender"
 run = "uv sync --locked --no-active --all-packages"
-
-[deps.darkroom]
-dir = "products/apps/blender/darkroom"
-run = "uv sync --locked --no-active"
 
 [deps.msbuild-analyzer]
 dir     = "products/developer/nx/dotnet/analyzer"
@@ -186,8 +187,10 @@ final = "mise exec -- hk install"
 # --- [VARS] -----------------------------------------------------------------------------
 
 [vars]
+blender_external   = '''{% set root = config_root | replace(from="\\", to="/") %}{% set rel = cwd | replace(from="\\", to="/") | trim_start(pat=root) %}{% set matched = false %}{% for raw in read_toml(path=config_root ~ "/libs/python/blender/pyproject.toml")["tool"]["uv"]["workspace"]["members"] %}{% if raw is starting_with(pat="../../../") %}{% set pat = "^/" ~ (raw | trim_start(pat="../../../") | replace(from=".", to="\\.") | replace(from="**", to="GLOBSTAR") | replace(from="*", to="[^/]+") | replace(from="GLOBSTAR", to=".*")) ~ "(/|$)" %}{% if rel is matching(pat=pat) %}{% set_global matched = true %}{% endif %}{% endif %}{% endfor %}{{ matched }}'''
 docker_plugin      = 'plugins="$${DOCKER_CONFIG:-$$HOME/.docker}/cli-plugins" && mkdir -p "$$plugins" && for bin in "$$MISE_TOOL_INSTALL_PATH"/docker-*; do ln -sf "$$bin" "$$plugins/"; done'
 maven              = "https://maven-central.storage-download.googleapis.com/maven2"
+python_venv        = '''{% set root = config_root | replace(from="\\", to="/") %}{% set rel = cwd | replace(from="\\", to="/") | trim_start(pat=root) %}{% if vars.blender_external == "true" or rel == "/libs/python/blender" or rel is starting_with(pat="/libs/python/blender/") %}{{ config_root }}/libs/python/blender/.venv{% else %}{{ config_root }}/.venv{% endif %}'''
 tree_sitter_parser = 'language="$${MISE_TOOL_NAME#http:tree-sitter-}" && extension="$$MISE_CONFIG_ROOT/tools/ast-grep/grammars/$$language.js" && cd "$$MISE_TOOL_INSTALL_PATH" && { { [ -f "$$language.so" ] && ! [ "$$extension" -nt "$$language.so" ]; } || { { ! [ -f "$$extension" ] || tree-sitter generate -o src "$$extension"; } && tree-sitter build -o "$$language.so" .; }; } && mkdir -p "$$MISE_CONFIG_ROOT/.cache/ast-grep" && ln -sf "$$MISE_TOOL_INSTALL_PATH/$$language.so" "$$MISE_CONFIG_ROOT/.cache/ast-grep/$$language.so"'
 
 # --- [TOOL_ALIAS] -----------------------------------------------------------------------
@@ -291,6 +294,7 @@ regctl                                    = "latest"
 
 # --- [SERVICES]
 
+"aqua:rclone/rclone"                        = "latest"
 "conda:openssh"                             = { os = ["linux"], version = "latest" }
 doppler                                     = "latest"
 gh                                          = "latest"
@@ -315,6 +319,45 @@ pulumi                                      = "latest"
 resvg              = "latest"
 svg_to_ico         = { matching = "svg_to_ico.7z", os = ["windows"], version = "latest" }
 usvg               = { matching = "usvg", version = "latest" }
+
+# --- [BLENDER]
+
+[tools."http:blender"]
+postinstall      = '''{% if os() == "macos" %}
+set -eu
+dmg="$MISE_TOOL_INSTALL_PATH/bin/blender.dmg"
+[ -f "$dmg" ] || exit 0
+mountpoint="$(mktemp -d)"
+trap 'diskutil eject "$mountpoint" >/dev/null 2>&1 || true; rmdir "$mountpoint" 2>/dev/null || true' EXIT
+diskutil image attach --mountOptions nobrowse --readOnly --mountPoint "$mountpoint" "$dmg" >/dev/null
+rm -rf "$MISE_TOOL_INSTALL_PATH/Blender.app"
+ditto "$mountpoint/Blender.app" "$MISE_TOOL_INSTALL_PATH/Blender.app"
+printf '#!/bin/sh\nexec "%s/Blender.app/Contents/MacOS/Blender" "$@"\n' "$MISE_TOOL_INSTALL_PATH" > "$MISE_TOOL_INSTALL_PATH/bin/blender"
+chmod +x "$MISE_TOOL_INSTALL_PATH/bin/blender"
+rm -f "$dmg"
+{% endif %}'''
+version          = "latest"
+version_expr     = '''let all = fromJSON(body) | filter(#.risk_id == "alpha" and #.branch == "main"); let darwin = map(filter(all, #.platform == "darwin" and #.architecture == "arm64" and #.file_extension == "dmg"), { #.hash }); let win = map(filter(all, #.platform == "windows" and #.architecture == "amd64" and #.file_extension == "zip"), { #.hash }); filter(all, #.platform == "linux" and #.architecture == "x86_64" and #.file_extension == "xz" and #.hash in darwin and #.hash in win) | sortBy({ #.file_mtime }) | map({ #.version + "-" + #.risk_id + "+" + #.branch + "." + #.hash })'''
+version_list_url = "https://builder.blender.org/download/daily/archive/?format=json&v=1"
+
+[tools."http:blender".platforms.linux-x64]
+checksum_url     = "https://cdn.builder.blender.org/download/daily/archive/blender-{{ version }}-linux.x86_64-release.tar.xz.sha256"
+filter_bins      = ["blender"]
+strip_components = 1
+url              = "https://cdn.builder.blender.org/download/daily/archive/blender-{{ version }}-linux.x86_64-release.tar.xz"
+
+[tools."http:blender".platforms.macos-arm64]
+bin          = "blender.dmg"
+bin_path     = "bin"
+checksum_url = "https://cdn.builder.blender.org/download/daily/archive/blender-{{ version }}-darwin.arm64-release.dmg.sha256"
+format       = "raw"
+url          = "https://cdn.builder.blender.org/download/daily/archive/blender-{{ version }}-darwin.arm64-release.dmg"
+
+[tools."http:blender".platforms.windows-x64]
+checksum_url     = "https://cdn.builder.blender.org/download/daily/archive/blender-{{ version }}-windows.amd64-release.zip.sha256"
+filter_bins      = ["blender.exe"]
+strip_components = 1
+url              = "https://cdn.builder.blender.org/download/daily/archive/blender-{{ version }}-windows.amd64-release.zip"
 
 # --- [GHIDRA]
 

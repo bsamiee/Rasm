@@ -1,9 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
-import { createNodes } from '@rasm/nx-typescript';
+import plugin from '@rasm/nx-typescript';
 import { refused } from '@rasm/testing/errors';
-import { it, replacePath, refusalCases, typescript, type Workspace } from '@rasm/testing/nx';
+import { it, typescript, type Workspace } from '@rasm/testing/nx';
 import { assert, describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -22,7 +21,7 @@ describe('workspace root checks', () => {
         { case: '.jscpd.json beside .config/jscpd.json', files: { '.jscpd.json': '{"pattern":"**/*.ts"}', '.config/jscpd.json': '{"pattern":"**/*.ts"}' } },
         { case: 'the jscpd row of package.json', files: { 'package.json': '{"name":"root","type":"module","workspaces":["libs/*"],"jscpd":{"pattern":"**/*.ts"}}' } },
     ])('hashes for check--jscpd the configuration jscpd itself reads from $case', async ({ files }, { workspace }) => {
-        const graph = await workspace.write({ ...ROOT, ...files, 'libs/lib/index.ts': 'export {};' }).graph({ createNodes });
+        const graph = await workspace.write({ ...ROOT, ...files, 'libs/lib/index.ts': 'export {};' }).graph(plugin);
         const read = /^Using config from (?<config>.+)$/mu.exec(spawnSync(...workspace.spawned('jscpd', ['--debug', '.'], { encoding: 'utf-8' })).stderr)?.groups?.['config'] ?? '';
 
         await expect(hashed(workspace, graph, 'check--jscpd', 'jscpd')).resolves.toContain(read);
@@ -37,7 +36,7 @@ describe('workspace root checks', () => {
         { file: 'bin/check.MD', contents: '#!/usr/bin/env python3\nprint(2)\n', scanned: true },
     ])('reflects the jscpd ignore rule in the hash for $file', async ({ file, contents, scanned }, { workspace }) => {
         const config = { minLines: 1, minTokens: 1, format: ['markdown', 'python'], ignore: ['**/*[!/].{md,markdown,mkd}'] };
-        const graph = await workspace.write({ ...ROOT, '.jscpd.json': JSON.stringify(config), [file]: contents }).graph({ createNodes });
+        const graph = await workspace.write({ ...ROOT, '.jscpd.json': JSON.stringify(config), [file]: contents }).graph(plugin);
         const run = spawnSync(...workspace.spawned('jscpd', ['--fail-on-empty', '--reporters', 'silent', file], { encoding: 'utf-8' }));
 
         assert.strictEqual(run.status, scanned ? 0 : 1, run.stderr);
@@ -46,13 +45,11 @@ describe('workspace root checks', () => {
         expect(files.includes(file)).toBe(scanned);
     });
 
-    it.for(refusalCases('jscpd'))('refuses the graph with the command and $case of jscpd', async ({ scripts, refusal }, { workspace }) => {
-        replacePath(join(workspace.root, '.bin'), scripts);
-
-        await expect(workspace.write({ ...ROOT, '.jscpd.json': '{}' }).graph({ createNodes })).rejects.toSatisfy(refused(refusal));
+    it('refuses the graph when the jscpd configuration file is malformed, naming it', async ({ workspace }) => {
+        await expect(workspace.write({ ...ROOT, '.jscpd.json': '{not json' }).graph(plugin)).rejects.toSatisfy(refused(/\.jscpd\.json does not parse as a jscpd configuration/u));
     });
 
-    it('hashes the sources, manifests, configurations, and lockfile knip reads for check--knip, leaving out documents, stylesheets, and manifests no knip plugin reads', async ({ workspace }) => {
+    it('hashes the sources, manifests, configurations, and lockfile knip reads for check--typescript, leaving out documents, stylesheets, and manifests no knip plugin reads', async ({ workspace }) => {
         const graph = await workspace
             .install(typescript, new URL('../package.json', import.meta.resolve('knip')).href)
             .write({
@@ -68,8 +65,26 @@ describe('workspace root checks', () => {
                 'crates/core/Cargo.toml': '[package]\nname = "core"\n',
                 'libs/lib/pyproject.toml': '[project]\nname = "lib"\n',
             })
-            .graph({ createNodes }, { knipConfig: '.config/knip.json' });
+            .graph(plugin, { knipConfig: '.config/knip.json' });
 
-        await expect(hashed(workspace, graph, 'check--knip', 'knip')).resolves.toStrictEqual(['.config/knip.json', '.config/mise.toml', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'libs/lib/tsconfig.json', 'package-lock.json', 'package.json']);
+        await expect(hashed(workspace, graph, 'check--typescript', 'knip')).resolves.toStrictEqual(['.config/knip.json', '.config/mise.toml', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'libs/lib/tsconfig.json', 'package-lock.json', 'package.json']);
+    });
+
+    it('wires root clean -c cache and mergeable root fix for unowned scripts', async ({ workspace }) => {
+        const graph = await workspace
+            .install(typescript, import.meta.resolve('oxlint/package.json'))
+            .write({
+                'package.json': '{"name":"root","type":"module"}',
+                'pnpm-lock.yaml': '',
+                'pnpm-workspace.yaml': 'packages:\n    - libs/*\n',
+                'root.ts': 'export const root = 1;\n',
+                'libs/lib/package.json': '{"name":"lib"}',
+                'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
+                'libs/lib/index.ts': 'export {};\n',
+            })
+            .graph(plugin);
+
+        expect(graph.nodes['root']?.data.targets?.['clean']).toMatchObject({ executor: '@rasm/nx:clean', options: { cacheCommands: [['pnpm', 'store', 'prune']] }, configurations: { cache: { cache: true } } });
+        expect(graph.nodes['root']?.data.targets?.['fix']).toMatchObject({ executor: '@rasm/nx:run', options: { commands: [{ command: ['pnpm', 'exec', 'oxlint', '--fix', 'root.ts'], cwd: '.' }] } });
     });
 });

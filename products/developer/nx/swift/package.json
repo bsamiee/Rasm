@@ -1,0 +1,75 @@
+{
+    "name": "@rasm/nx-swift",
+    "version": "0.1.0",
+    "description": "Standalone Nx plugin inferring SwiftPM packages, Xcode projects, and Xcode workspaces with Apple delivery and Sparkle R2 publishing",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "products/developer/nx/swift"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "analyzer/dist/out/Products/Release/nx-swift-analyzer",
+        "executors.json",
+        "executors/*/schema.json",
+        "generators.json",
+        "generators/*/schema.json"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts",
+        "#/analyzer/binary": "./analyzer/dist/out/Products/Release/nx-swift-analyzer"
+    },
+    "exports": {
+        ".": "./plugin.ts",
+        "./version-actions": "./version-actions.ts",
+        "./executors.json": "./executors.json",
+        "./generators.json": "./generators.json",
+        "./executors/*": "./executors/*/executor.ts",
+        "./generators/*": "./generators/*/generator.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js",
+            "#/analyzer/binary": "./analyzer/dist/out/Products/Release/nx-swift-analyzer"
+        },
+        "exports": {
+            ".": "./dist/plugin.js",
+            "./version-actions": "./dist/version-actions.js",
+            "./executors.json": "./executors.json",
+            "./generators.json": "./generators.json",
+            "./executors/*": "./dist/executors/*/executor.js",
+            "./generators/*": "./dist/generators/*/generator.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public",
+        "executableFiles": [
+            "./analyzer/dist/out/Products/Release/nx-swift-analyzer"
+        ]
+    },
+    "dependencies": {
+        "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*",
+        "effect": "catalog:",
+        "which": "catalog:"
+    },
+    "devDependencies": {
+        "@nx/devkit": "catalog:",
+        "@types/node": "catalog:",
+        "@types/which": "catalog:",
+        "nx": "catalog:"
+    },
+    "peerDependencies": {
+        "@nx/devkit": "catalog:peers",
+        "nx": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    },
+    "executors": "./executors.json",
+    "generators": "./generators.json"
+}

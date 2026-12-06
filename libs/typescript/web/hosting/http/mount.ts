@@ -78,13 +78,14 @@ const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Recor
         readonly draining?: () => boolean;
     } = {},
 ) => {
+    const { draining, readiness } = options;
     const authServices = Layer.mergeAll(Identity.requireSignedInLayer, Identity.requireAllowedLayer).pipe(Layer.provideMerge(Identity.layer(app.access.allowedEmails, options)));
     const otlpProxy = resolveFlagOption(options.otlpProxy);
     const prometheus = resolveFlagOption(options.prometheus);
     const noContent = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('NoContent') });
     const serviceUnavailable = HttpServerResponse.empty({ status: HttpStatus.fromLiteral('ServiceUnavailable') });
-    const checkReadiness = options.readiness === undefined ? Effect.succeed(noContent) : options.readiness.pipe(Effect.tapError(Effect.logWarning), Effect.match({ onFailure: () => serviceUnavailable, onSuccess: () => noContent }));
-    const readinessHandler = options.draining === undefined ? checkReadiness : Effect.suspend(() => (options.draining?.() === true ? Effect.succeed(serviceUnavailable) : checkReadiness));
+    const checkReadiness = readiness === undefined ? Effect.succeed(noContent) : readiness.pipe(Effect.tapError(Effect.logWarning), Effect.match({ onFailure: () => serviceUnavailable, onSuccess: () => noContent }));
+    const readinessHandler = draining === undefined ? checkReadiness : Effect.suspend(() => (draining() ? Effect.succeed(serviceUnavailable) : checkReadiness));
     const optionalRoutes = Layer.mergeAll(
         HttpRouter.addAll([HttpRouter.route('GET', WebApp.probes.liveness, noContent), HttpRouter.route('GET', WebApp.probes.readiness, readinessHandler)]).pipe(Layer.provide(HttpRouter.disableLogger)),
         options.security === false ? Layer.empty : HttpRouter.middleware(Security.headers(options.security), { global: true }),
@@ -102,6 +103,7 @@ const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Recor
         HttpMiddleware.TracerDisabledWhen,
         HttpMiddleware.TracerDisabledWhen.useSync((existing) => (request: HttpServerRequest.HttpServerRequest) => existing(request) || Option.exists(HttpServerRequest.toURL(request), ({ pathname }) => disabledPaths.has(pathname))),
     );
+    const readJson = runtime.json;
     const resolved = Record.map(app.env, (binding, variable) =>
         WebApp.Binding.$match(binding, {
             Sqlite: () => runtime.sqlite(variable),
@@ -110,16 +112,7 @@ const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Recor
             Kv: () => (runtime.kv === undefined ? HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding._tag }, app.name)() : runtime.kv(variable)),
             Secret: () => Config.Redacted(variable),
             Text: ({ value }) => Config.String(variable).pipe(Config.withDefault(value)),
-            Json: ({ value }) => {
-                const readJson = runtime.json;
-                if (readJson === undefined) {
-                    return Config.schema(JsonFromString, variable).pipe(Config.withDefault(value));
-                }
-                return Effect.sync(() => {
-                    const bound = readJson(variable);
-                    return bound === undefined ? value : bound;
-                });
-            },
+            Json: ({ value }) => (readJson === undefined ? Config.schema(JsonFromString, variable).pipe(Config.withDefault(value)) : Effect.sync(() => readJson(variable) ?? value)),
         }),
     );
     const typed = boundSchema(app.env);

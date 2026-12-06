@@ -1,27 +1,32 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stderr } from 'node:process';
-import { readTargetOptions } from '@nx/devkit';
-import { createNodes } from '@rasm/nx-docker';
-import { execute } from '@rasm/nx/executors/clean';
+import docker from '@rasm/nx-docker';
+import { execute as clean } from '@rasm/nx/executors/clean';
 import { it, prependPath, taskGraph } from '@rasm/testing/nx';
-import { readNxJson } from 'nx/src/config/nx-json';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
-import { workspaceRoot } from 'nx/src/utils/workspace-root';
 import { describe, expect, onTestFinished, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { targetDefaults } = readNxJson(workspaceRoot);
 const HOSTED = {
-    'project.json': JSON.stringify({ name: 'workspace', targets: { 'check--lint': { command: 'true', cache: true } } }),
-    'nx.json': JSON.stringify({ targetDefaults }),
+    'project.json': JSON.stringify({ name: 'workspace', targets: { check: { command: 'true', cache: true } } }),
+    'nx.json': JSON.stringify({
+        targetDefaults: {
+            '{test,install}': [
+                {
+                    filter: { projects: ['tag:docker'] },
+                    dependsOn: ['...', 'docker:install'],
+                },
+            ],
+        },
+    }),
     '.config/mise.toml': '[tools]\n',
     '.gitignore': '.cache/\ntmp/\n',
 };
 const CLIENT = { 'node_modules/@testcontainers/postgresql/package.json': '{"name":"@testcontainers/postgresql","dependencies":{"testcontainers":"12.2.2"}}' };
-const SUITE = (folder: string, required: object, targets: readonly string[] = ['test--vitest']) => ({
+const SUITE = (folder: string, required: object, targets: readonly string[] = ['test']) => ({
     [`${folder}/project.json`]: JSON.stringify({ name: folder, targets: Object.fromEntries(targets.map((target) => [target, { command: 'true' }])) }),
     [`${folder}/package.json`]: JSON.stringify({ name: folder, private: true, ...required }),
 });
@@ -46,20 +51,20 @@ describe('root project', () => {
         homed(at(workspace.root), join(workspace.root, '.cache'));
         workspace.write(HOSTED);
 
-        const bare = await workspace.hashed(await workspace.graph({}), 'workspace', 'check--lint');
+        const bare = await workspace.hashed(await workspace.graph({}), 'workspace', 'check');
 
-        await expect(workspace.hashed(await workspace.graph({ createNodes }), 'workspace', 'check--lint')).resolves.toBe(bare);
+        await expect(workspace.hashed(await workspace.graph(docker), 'workspace', 'check')).resolves.toBe(bare);
     });
 });
 
 describe('engine project', () => {
-    it('holds Colima at a COLIMA_HOME inside the workspace, with clean--docker depending on no task', async ({ workspace }) => {
+    it('holds Colima at a COLIMA_HOME inside the workspace, with clean depending on no task', async ({ workspace }) => {
         homed(join(workspace.root, '.cache/colima'));
-        const graph = await workspace.write(HOSTED).graph({ createNodes });
+        const graph = await workspace.write(HOSTED).graph(docker);
 
-        const { dependencies } = taskGraph(graph, ['docker'], ['install--docker', 'clean--docker']);
+        const { dependencies } = taskGraph(graph, ['docker'], ['install', 'clean']);
 
-        expect([graph.nodes['docker']?.data.root, dependencies]).toStrictEqual(['.cache/colima', { 'docker:install--docker': [], 'docker:clean--docker': [] }]);
+        expect([graph.nodes['docker']?.data.root, graph.nodes['docker']?.data.metadata, dependencies]).toStrictEqual(['.cache/colima', { technologies: ['docker'] }, { 'docker:install': [], 'docker:clean': [] }]);
     });
 
     it.for([
@@ -69,9 +74,9 @@ describe('engine project', () => {
         const home = join(workspace.root, '.cache/colima');
         homed(home);
         prependPath(join(workspace.root, '.cache/bin'), { colima: `printf '%s\\n' "$1" >> "$COLIMA_HOME/commands"\nif [ "$1" = status ]; then exit ${code}; fi` });
-        const graph = await workspace.write(HOSTED).graph({ createNodes });
+        const graph = await workspace.write(HOSTED).graph(docker);
 
-        const { success } = await workspace.run(graph, 'docker', 'install--docker');
+        const { success } = await workspace.run(graph, 'docker', 'install');
 
         expect({ success, steps: readFileSync(join(home, 'commands'), 'utf-8').trimEnd().split('\n') }).toStrictEqual({ success: true, steps });
     });
@@ -80,11 +85,10 @@ describe('engine project', () => {
         const home = join(workspace.root, '.cache/colima');
         homed(home);
         prependPath(join(workspace.root, '.cache/bin'), { colima: `printf '%s\\n' "$*" >> "$COLIMA_HOME/commands"\nif [ "$1" = status ]; then exit 1; fi` });
-        const graph = await workspace.write(HOSTED).graph({ createNodes });
-        const context = workspace.context(graph, 'docker', 'install--docker');
+        const graph = await workspace.write(HOSTED).graph(docker);
 
-        const commands = await runCommands({ ...readTargetOptions({ project: 'docker', target: 'install--docker' }, context), args: ['--verbose'] }, context);
-        const { code } = await commands.getResults();
+        const task = await workspace.execute(runCommands, graph, 'docker', 'install', undefined, { args: ['--verbose'] });
+        const { code } = await task.getResults();
 
         const carrying = readFileSync(join(home, 'commands'), 'utf-8')
             .trimEnd()
@@ -99,13 +103,13 @@ describe('engine project', () => {
     it.for([
         { case: 'the default configuration', configuration: undefined, steps: ['colima status', 'colima start', 'colima update', 'colima ssh', 'docker image', 'docker builder'] },
         { case: 'configuration cache', configuration: 'cache', steps: ['colima delete', 'colima prune'] },
-    ])('runs $steps for clean--docker under $case on a stopped VM', async ({ configuration, steps }, { workspace }) => {
+    ])('runs $steps for clean under $case on a stopped VM', async ({ configuration, steps }, { workspace }) => {
         const recorded = join(workspace.root, 'commands');
         homed(join(workspace.root, '.cache/colima'));
         prependPath(join(workspace.root, '.cache/bin'), { colima: `printf 'colima %s\\n' "$1" >> '${recorded}'\nif [ "$1" = status ]; then exit 1; fi`, docker: `printf 'docker %s\\n' "$1" >> '${recorded}'` });
-        const graph = await workspace.write(HOSTED).graph({ createNodes });
+        const graph = await workspace.write(HOSTED).graph(docker);
 
-        await workspace.execute(execute, graph, 'docker', 'clean--docker', configuration);
+        await workspace.execute(clean, graph, 'docker', 'clean', configuration);
 
         expect(readFileSync(recorded, 'utf-8').trimEnd().split('\n')).toStrictEqual(steps);
     });
@@ -116,16 +120,32 @@ describe('engine project', () => {
         { home: 'outside the workspace', at: () => join(tmpdir(), 'colima') },
     ])('confirms the service manager engine answers under CACHE_DIR, holding no clean target, with COLIMA_HOME $home', async ({ at }, { workspace }) => {
         homed(at(), join(workspace.root, '.cache'));
-        const graph = await workspace.write(HOSTED).graph({ createNodes });
+        const graph = await workspace.write(HOSTED).graph(docker);
 
-        expect([graph.nodes['docker']?.data.root, graph.nodes['docker']?.data.targets?.['install--docker']?.options, Object.keys(graph.nodes['docker']?.data.targets ?? {})]).toStrictEqual(['.cache/docker', { command: 'docker version' }, ['install', 'install--docker']]);
+        expect([graph.nodes['docker']?.data.root, graph.nodes['docker']?.data.targets?.['install']?.options, Object.keys(graph.nodes['docker']?.data.targets ?? {})]).toStrictEqual(['.cache/docker', { command: 'docker version' }, ['install']]);
     });
 
-    it('infers no engine project with neither COLIMA_HOME nor CACHE_DIR inside the workspace', async ({ workspace }) => {
+    it('infers no engine project when COLIMA_HOME points at the workspace root or neither env sits inside the workspace', async ({ workspace }) => {
+        homed(workspace.root, join(tmpdir(), 'cache'));
+        const atRoot = await workspace.write(HOSTED).graph(docker);
         homed(undefined, join(tmpdir(), 'cache'));
-        const graph = await workspace.write(HOSTED).graph({ createNodes });
+        const outside = await workspace.graph(docker);
 
-        expect(Object.values(graph.nodes).map((node) => [node.name, Object.keys(node.data.targets ?? {})])).toStrictEqual([['workspace', ['check--lint']]]);
+        expect({
+            atRoot: Object.values(atRoot.nodes).map((node) => [node.name, Object.keys(node.data.targets ?? {})]),
+            outside: Object.values(outside.nodes).map((node) => [node.name, Object.keys(node.data.targets ?? {})]),
+        }).toStrictEqual({ atRoot: [['workspace', ['check']]], outside: [['workspace', ['check']]] });
+    });
+
+    it('honors custom target names and configurable bare tag', async ({ workspace }) => {
+        homed(join(workspace.root, '.cache/colima'));
+        const graph = await workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { testcontainers: '12.2.2' } }) }).graph(docker, {
+            tag: 'engine',
+            installTargetName: 'start-engine',
+            cleanTargetName: 'prune-engine',
+        });
+
+        expect([Object.keys(graph.nodes['docker']?.data.targets ?? {}).toSorted(), graph.nodes['suite']?.data.tags?.includes('engine'), graph.nodes['suite']?.data.tags?.includes('docker')]).toStrictEqual([['prune-engine', 'start-engine'], true, false]);
     });
 });
 
@@ -135,10 +155,10 @@ describe('engine clients', () => {
         { client: 'testcontainers through a module requiring it', required: { devDependencies: { '@testcontainers/postgresql': '12.2.2' } }, tagged: true },
         { client: '@pulumi/docker', required: { dependencies: { '@pulumi/docker': '5.4.0' } }, tagged: true },
         { client: 'no engine client', required: { devDependencies: { vitest: '4.1.0' } }, tagged: false },
-    ])('tags a package requiring $client: $tagged', async ({ required, tagged }, { workspace }) => {
-        const graph = await workspace.write({ ...HOSTED, ...CLIENT, ...SUITE('suite', required) }).graph({ createNodes });
+    ])('tags a package requiring $client with bare docker tag: $tagged', async ({ required, tagged }, { workspace }) => {
+        const graph = await workspace.write({ ...HOSTED, ...CLIENT, ...SUITE('suite', required) }).graph(docker);
 
-        expect(graph.nodes['suite']?.data.tags?.includes('host:docker')).toBe(tagged);
+        expect([graph.nodes['suite']?.data.tags?.includes('docker'), graph.nodes['suite']?.data.tags?.includes('host:docker')]).toStrictEqual([tagged, false]);
     });
 });
 
@@ -152,24 +172,24 @@ describe('engine edges', () => {
             ...HOSTED,
             ...CLIENT,
             ...SUITE('containers', { devDependencies: { '@testcontainers/postgresql': '12.2.2' } }),
-            ...SUITE('stack', { dependencies: { '@pulumi/docker': '5.4.0' } }, ['install--pulumi', 'test--vitest']),
+            ...SUITE('stack', { dependencies: { '@pulumi/docker': '5.4.0' } }, ['install', 'test']),
             ...SUITE('unrelated', { devDependencies: { vitest: '4.1.0' } }),
-            ...SUITE('bare', { devDependencies: { testcontainers: '12.2.2' } }, ['check--lint']),
+            ...SUITE('bare', { devDependencies: { testcontainers: '12.2.2' } }, ['check']),
         });
-        const graph = await workspace.graph({ createNodes });
+        const graph = await workspace.graph(docker);
         const written = vi.spyOn(stderr, 'write');
 
-        const { dependencies } = taskGraph(graph, ['containers', 'stack', 'unrelated'], ['test--vitest', 'install--pulumi']);
+        const { dependencies } = taskGraph(graph, ['containers', 'stack', 'unrelated'], ['test', 'install']);
 
         expect([dependencies, Object.keys(graph.nodes['bare']?.data.targets ?? {}), written.mock.calls]).toStrictEqual([
             {
-                'containers:test--vitest': [{ id: 'docker:install--docker' }],
-                'stack:install--pulumi': [{ id: 'docker:install--docker' }],
-                'stack:test--vitest': [{ id: 'docker:install--docker' }],
-                'unrelated:test--vitest': [],
-                'docker:install--docker': [],
+                'containers:test': [{ id: 'docker:install' }],
+                'stack:install': [{ id: 'docker:install' }],
+                'stack:test': [{ id: 'docker:install' }],
+                'unrelated:test': [],
+                'docker:install': [],
             },
-            ['check--lint'],
+            ['check'],
             [],
         ]);
     });
@@ -177,35 +197,44 @@ describe('engine edges', () => {
     it('hashes a tagged suite alike whether Colima or the service manager holds the engine', async ({ workspace }) => {
         workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { testcontainers: '12.2.2' } }) });
         homed(undefined, join(workspace.root, '.cache'));
-        const served = await workspace.hashed(await workspace.graph({ createNodes }), 'suite', 'test--vitest');
+        const served = await workspace.hashed(await workspace.graph(docker), 'suite', 'test');
         homed(join(workspace.root, '.cache/colima'), join(workspace.root, '.cache'));
 
-        await expect(workspace.hashed(await workspace.graph({ createNodes }), 'suite', 'test--vitest')).resolves.toBe(served);
+        await expect(workspace.hashed(await workspace.graph(docker), 'suite', 'test')).resolves.toBe(served);
     });
 });
 
 describe('inference cache', () => {
     it('tags a package by the current client options with an unchanged workspace', async ({ workspace }) => {
         workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { vitest: '4.1.0' } }) });
-        const bare = await workspace.graph({ createNodes }, { clients: [] });
-        const opted = await workspace.graph({ createNodes }, { clients: ['vitest'] });
+        const bare = await workspace.graph(docker, { clients: [] });
+        const opted = await workspace.graph(docker, { clients: ['vitest'] });
 
-        expect([bare, opted].map((graph) => graph.nodes['suite']?.data.tags?.includes('host:docker'))).toStrictEqual([false, true]);
+        expect([bare, opted].map((graph) => graph.nodes['suite']?.data.tags?.includes('docker'))).toStrictEqual([false, true]);
     });
 
     it('tags a package that gains an engine client after the last graph', async ({ workspace }) => {
-        await workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { vitest: '4.1.0' } }) }).graph({ createNodes });
+        await workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { vitest: '4.1.0' } }) }).graph(docker);
 
-        const graph = await workspace.write(SUITE('suite', { devDependencies: { testcontainers: '12.2.2' } })).graph({ createNodes });
+        const graph = await workspace.write(SUITE('suite', { devDependencies: { testcontainers: '12.2.2' } })).graph(docker);
 
-        expect(graph.nodes['suite']?.data.tags).toContain('host:docker');
+        expect(graph.nodes['suite']?.data.tags).toContain('docker');
     });
 
     it('tags a package that joins the workspace after the last graph', async ({ workspace }) => {
-        await workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { vitest: '4.1.0' } }) }).graph({ createNodes });
+        await workspace.write({ ...HOSTED, ...SUITE('suite', { devDependencies: { vitest: '4.1.0' } }) }).graph(docker);
 
-        const graph = await workspace.write(SUITE('joined', { devDependencies: { testcontainers: '12.2.2' } })).graph({ createNodes });
+        const graph = await workspace.write(SUITE('joined', { devDependencies: { testcontainers: '12.2.2' } })).graph(docker);
 
-        expect(graph.nodes['joined']?.data.tags).toContain('host:docker');
+        expect(graph.nodes['joined']?.data.tags).toContain('docker');
+    });
+
+    it('keeps upgrade inferred from Dockerfile.dev when Dockerfile is deleted on a warm graph', async ({ workspace }) => {
+        await workspace.write({ ...HOSTED, 'app/project.json': '{"name":"app"}', 'app/Dockerfile': 'FROM alpine:3.24\n', 'app/Dockerfile.dev': 'FROM alpine:3.24\n' }).graph(docker);
+        rmSync(join(workspace.root, 'app/Dockerfile'));
+
+        const graph = await workspace.graph(docker);
+
+        expect(graph.nodes['app']?.data.targets?.['upgrade']?.inputs).toContain('{workspaceRoot}/app/Dockerfile.dev');
     });
 });

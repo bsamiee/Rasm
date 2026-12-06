@@ -1,6 +1,5 @@
 {
     "name": "@rasm/infra",
-    "version": "0.1.0",
     "private": true,
     "description": "Pulumi programs for the repository, machines, and app hosting",
     "bin": "./stacks.ts",
@@ -39,7 +38,7 @@
             "pulumi": {
                 "hosts": {
                     "config": "hosting.config.ts",
-                    "buildTargetName": "build--vite"
+                    "buildTargetName": "build"
                 },
                 "packages": {
                     "hostinger": {
@@ -106,13 +105,13 @@
             ]
         },
         "targets": {
-            "deploy--pulumi": {
+            "deploy": {
                 "inputs": [
                     "...",
                     "deployed"
                 ]
             },
-            "dry-run--pulumi": {
+            "dry-run": {
                 "inputs": [
                     "...",
                     "deployed"

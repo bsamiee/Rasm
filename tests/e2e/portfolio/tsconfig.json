@@ -1,5 +1,19 @@
 {
     "extends": "../../../tsconfig.base.json",
-    "files": [],
-    "references": [{ "path": "./tsconfig.lib.json" }, { "path": "./tsconfig.spec.json" }]
+    "compilerOptions": {
+        "emitDeclarationOnly": true,
+        "lib": ["esnext", "dom"],
+        "types": ["node"]
+    },
+    "references": [
+        {
+            "path": "../../support/typescript"
+        },
+        {
+            "path": "../../../libs/typescript/data/object-storage"
+        },
+        {
+            "path": "../../../libs/typescript/web/hosting"
+        }
+    ]
 }

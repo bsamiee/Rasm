@@ -15,21 +15,21 @@
         "vitest": "catalog:"
     },
     "nx": {
-        "tags": [
-            "host:browser"
-        ],
+        "metadata": {
+            "host": "browser"
+        },
         "implicitDependencies": [
             "@rasm/portfolio"
         ],
         "targets": {
-            "test--vitest": {
+            "test": {
                 "dependsOn": [
                     "...",
                     {
                         "projects": [
                             "@rasm/portfolio"
                         ],
-                        "target": "build--vite"
+                        "target": "build"
                     }
                 ]
             }

@@ -4,5 +4,6 @@
         "types": ["node"]
     },
     "include": ["**/*.node.ts"],
+    "exclude": ["dist"],
     "references": [{ "path": "./tsconfig.shared.json" }, { "path": "../object-model/tsconfig.lib.json" }, { "path": "../../../graphics/iconography" }, { "path": "../../../developer/vite" }]
 }

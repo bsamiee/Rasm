@@ -45,16 +45,5 @@
         "indesign-uxp-types": "catalog:",
         "unplugin-macros": "catalog:",
         "vite": "catalog:"
-    },
-    "nx": {
-        "targets": {
-            "build--vite": {
-                "options": {
-                    "env": {
-                        "NODE_OPTIONS": "--disable-warning=ExperimentalWarning"
-                    }
-                }
-            }
-        }
     }
 }

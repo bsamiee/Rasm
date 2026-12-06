@@ -45,7 +45,7 @@ const pages = Effect.fn('pages')(function* (file: File, { concurrency }: { reado
     const fetches = yield* FiberSet.make<void, MediaError>();
     const fetchRange = yield* FiberSet.runtime(fetches)();
     const range: PDFDataRangeTransport = Object.assign(new PDFDataRangeTransport(file.size, null), {
-        requestDataRange: (begin: number, end: number) => fetchRange(Effect.tryPromise({ try: () => file.slice(begin, end).bytes(), catch: unreadable }).pipe(Effect.map((chunk) => range.onDataRange(begin, chunk)))),
+        requestDataRange: (begin: number, end: number) => fetchRange(Effect.tryPromise({ try: () => file.slice(begin, end).bytes(), catch: unreadable }).pipe(Effect.flatMap((chunk) => Effect.sync(() => range.onDataRange(begin, chunk))))),
     });
     const failed = fetches.pipe(FiberSet.join, Effect.andThen(Effect.interrupt));
     const document = yield* Effect.raceFirst(open({ range, disableAutoFetch: true, disableStream: true }, file.name), failed);
@@ -55,7 +55,11 @@ const pages = Effect.fn('pages')(function* (file: File, { concurrency }: { reado
     );
     return Array.map(proxies, (page, index) => ({
         ...Struct.pick(page.getViewport({ scale: 1 }), ['width', 'height']),
-        ...Record.getSomes({ label: Option.filter(Array.get(labels ?? [], index), String.isNonEmpty) }),
+        ...Array.get(labels ?? [], index).pipe(
+            Option.filter(String.isNonEmpty),
+            Option.map((label) => ({ label })),
+            Option.getOrUndefined,
+        ),
     }));
 }, Effect.scoped);
 

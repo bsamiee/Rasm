@@ -1,15 +1,14 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name              = "rasm-imaging"
-version           = "0.1.0"
-description       = "Image science: OCIO color, film formation, OIIO and EXR files, lenses and panoramas, sampling, and metering"
-license           = "MIT"
-authors           = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
-classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics", "Topic :: Scientific/Engineering :: Image Processing"]
-requires-python   = ">=3.13"
-import-names      = ["rasm.imaging"]
-import-namespaces = ["rasm"]
+name            = "rasm-imaging"
+version         = "0.1.0"
+description     = "Image science: OCIO color, film formation, OIIO and EXR files, lenses and panoramas, sampling, and metering"
+license         = "MIT"
+authors         = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
+classifiers     = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics", "Topic :: Scientific/Engineering :: Image Processing"]
+requires-python = ">=3.13"
+import-names    = ["rasm_imaging"]
 
 dependencies = [
     # --- [CORE]
@@ -48,5 +47,4 @@ requires      = ["uv_build>=0.13.8,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = "rasm.imaging"
 module-root = ""

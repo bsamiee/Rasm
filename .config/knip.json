@@ -2,7 +2,8 @@
     "$schema": "../node_modules/knip/schema.json",
     "exclude": ["catalog"],
     "treatConfigHintsAsErrors": true,
-    "ignoreBinaries": ["make", "mise", "uv"],
+    "treatTagHintsAsErrors": true,
+    "ignoreBinaries": ["cmake", "make", "uv"],
     "ignoreDependencies": ["@effect/language-service", "adobe", "claude-code", "indesign-uxp-types"],
     "ignoreExportsUsedInFile": true,
     "ignoreIssues": {
@@ -21,8 +22,7 @@
             "ignoreDependencies": ["@types/emscripten"]
         },
         "plugins/claude/sazandeh": {
-            "entry": ["skills/*/templates/*.ts", "skills/*/scripts/*/hooks/register.js"],
-            "ignoreDependencies": ["@rasm/vite", "vite"]
+            "entry": ["skills/*/templates/*.ts", "skills/*/scripts/*/hooks/register.js"]
         },
         "products/apps/adobe/atelier/server": {
             "ignoreDependencies": ["es5-shim"]

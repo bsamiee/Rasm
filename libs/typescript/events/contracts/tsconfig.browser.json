@@ -1,8 +1,0 @@
-{
-    "extends": "./tsconfig.json",
-    "compilerOptions": {
-        "lib": ["esnext", "dom"],
-        "types": []
-    },
-    "include": ["error.ts", "wire.ts"]
-}

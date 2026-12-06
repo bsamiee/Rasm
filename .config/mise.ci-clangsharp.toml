@@ -1,4 +1,0 @@
-# --- [TOOLS] ----------------------------------------------------------------------------
-
-[tools]
-"dotnet:ClangSharpPInvokeGenerator" = '{{ read_toml(path=config_root ~ "/.config/mise.lock")["tools"]["dotnet:ClangSharpPInvokeGenerator"][0]["version"] }}'

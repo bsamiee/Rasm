@@ -76,8 +76,8 @@ def main() -> None:
         assert installed.is_relative_to(directory)
         origin = _origin(addon)
         assert origin == installed / "__init__.py", f"Extension loaded from {origin}"
-        library = _origin(import_module(f"{package}.rasm.extension"))
-        assert library == installed / "rasm" / "extension" / "__init__.py", f"Library loaded from {library}"
+        library = _origin(import_module(f"{package}.rasm_extension"))
+        assert library == installed / "rasm_extension" / "__init__.py", f"Library loaded from {library}"
         members = [member for member in packed.infolist() if not member.is_dir()]
         for member in members:
             target = (installed / member.filename).resolve()

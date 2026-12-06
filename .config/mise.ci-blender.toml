@@ -1,0 +1,26 @@
+# --- [DEPS] -----------------------------------------------------------------------------
+
+[deps]
+disable = ["ast-grep", "msbuild-analyzer", "nx-swift", "playwright", "uv", "vcpkg"]
+
+# --- [ENV] ------------------------------------------------------------------------------
+
+[env]
+RUSTUP_TOOLCHAIN = "stable"
+
+# --- [HOOKS] ----------------------------------------------------------------------------
+
+[hooks]
+postinstall = ["mise deps install"]
+
+# --- [SETTINGS] -------------------------------------------------------------------------
+
+[settings]
+enable_tools = [
+    "http:blender",
+    "http:blender-ext",
+    "jq",
+    "node",
+    "pnpm",
+    "uv",
+]

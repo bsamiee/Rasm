@@ -172,12 +172,12 @@ def _ok[T](outcome: Result[T, object]) -> T:
 def run(addon: ModuleType, artifacts: Path) -> None:
     """Exercise preparation, cancellation, receipt repair, and resumed sparse delivery."""
     renders = import_module(f"{addon.__name__}.render.renders")
-    extension = import_module(f"{addon.__name__}.rasm.extension.data")
-    render = import_module(f"{addon.__name__}.rasm.extension.render")
+    extension = import_module(f"{addon.__name__}.rasm_extension.data")
+    render = import_module(f"{addon.__name__}.rasm_extension.render")
     identity = _ok(extension.Identity.read(addon.__name__))
-    plans = import_module(f"{addon.__name__}.rasm.extension.render._sessions.plans")
-    rendering = import_module(f"{addon.__name__}.rasm.rendering")
-    records = import_module(f"{addon.__name__}.rasm.records")
+    plans = import_module(f"{addon.__name__}.rasm_extension.render._sessions.plans")
+    rendering = import_module(f"{addon.__name__}.rasm_rendering")
+    records = import_module(f"{addon.__name__}.rasm_records")
     scene = bpy.context.scene
     assert scene is not None
     layer = bpy.context.view_layer

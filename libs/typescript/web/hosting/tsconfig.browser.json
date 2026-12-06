@@ -1,9 +1,0 @@
-{
-    "extends": "./tsconfig.json",
-    "compilerOptions": {
-        "lib": ["esnext", "dom"],
-        "types": []
-    },
-    "include": ["react/hydrate.ts"],
-    "references": [{ "path": "./tsconfig.lib.json" }]
-}

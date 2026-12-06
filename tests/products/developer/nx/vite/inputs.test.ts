@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { env } from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
-import { createNodes } from '@rasm/nx-vite';
+import plugin from '@rasm/nx-vite';
 import { refused } from '@rasm/testing/errors';
 import { it as nx, taskGraph, type Workspace } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
@@ -14,7 +14,7 @@ const INSTALLED = { vite: '8.0.0', dep: '1.0.0', forwarded: '1.0.0', unread: '1.
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hashed = (workspace: Workspace, graph: ProjectGraph, versions: Readonly<Record<string, string>> = INSTALLED, variables: Readonly<Record<string, string>> = {}) =>
-    workspace.hashed({ ...graph, externalNodes: Object.fromEntries(Object.entries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, 'web', 'build--vite', undefined, { ...env, ...variables });
+    workspace.hashed({ ...graph, externalNodes: Object.fromEntries(Object.entries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, 'web', 'build', undefined, { ...env, ...variables });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
     symlinkSync(join(workspace.root, 'libs/plugin'), join(workspace.root, 'node_modules/plugin'), 'dir');
 });
 
-describe('what build--vite hashes', () => {
+describe('what build hashes', () => {
     it.for([
         { case: 'a project source file', edit: { 'apps/web/main.ts': 'export const changed = 1;\n' }, changes: true },
         { case: 'a project spec file the production input leaves out', edit: { 'apps/web/main.spec.ts': 'export const changed = 1;\n' }, changes: false },
@@ -58,9 +58,9 @@ describe('what build--vite hashes', () => {
         { case: 'a docs file no project owns', edit: { 'docs/guide.md': '# Guide\n\nMore.\n' }, changes: false },
         { case: 'a gitignored dotenv file of the envDir', edit: { 'apps/web/.env.production.local': 'VITE_API=https://two.test\n' }, changes: true },
     ])('hashes again after an edit to $case: $changes', async ({ edit, changes }, { workspace }) => {
-        const before = await hashed(workspace, await workspace.graph({ createNodes }));
+        const before = await hashed(workspace, await workspace.graph(plugin));
 
-        const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }));
+        const after = await hashed(workspace, await workspace.write(edit).graph(plugin));
 
         expect(before !== after).toBe(changes);
     });
@@ -79,9 +79,9 @@ describe('what build--vite hashes', () => {
             'index.html': '<!doctype html>\n',
             'vite.config.ts': "import { named } from './libs/plugin/index.js';\nimport { outDir } from './tools/vite/base.ts';\n\nexport default { build: { outDir }, plugins: [{ name: named }] };\n",
         });
-        const before = await hashed(workspace, await workspace.graph({ createNodes }));
+        const before = await hashed(workspace, await workspace.graph(plugin));
 
-        const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }));
+        const after = await hashed(workspace, await workspace.write(edit).graph(plugin));
 
         expect(after).not.toBe(before);
     });
@@ -99,9 +99,9 @@ describe('what build--vite hashes', () => {
             'apps/web/base.ts': "export const outDir = 'dist';\n",
             'apps/web/vite.config.ts': "import { named } from './sub/index.js';\nimport { outDir } from './base.ts';\n\nexport default { build: { outDir }, plugins: [{ name: named }] };\n",
         });
-        const before = await hashed(workspace, await workspace.graph({ createNodes }));
+        const before = await hashed(workspace, await workspace.graph(plugin));
 
-        const after = await hashed(workspace, await workspace.write(edit).graph({ createNodes }));
+        const after = await hashed(workspace, await workspace.write(edit).graph(plugin));
 
         expect(after).not.toBe(before);
     });
@@ -112,7 +112,7 @@ describe('what build--vite hashes', () => {
         { moved: 'forwarded', changes: true },
         { moved: 'unread', changes: false },
     ])('hashes again after a new release of the installed package $moved: $changes', async ({ moved, changes }, { workspace }) => {
-        const graph = await workspace.graph({ createNodes });
+        const graph = await workspace.graph(plugin);
 
         const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, { ...INSTALLED, [moved]: '9.0.0' })]);
 
@@ -124,7 +124,7 @@ describe('what build--vite hashes', () => {
         { case: 'a variable under a custom envPrefix', variable: 'PUBLIC_API', config: "export default { envPrefix: 'PUBLIC_' };\n", changes: true },
         { case: 'a variable outside the envPrefix', variable: 'API', changes: false },
     ])('hashes again after a change to $case: $changes', async ({ variable, config, changes }, { workspace }) => {
-        const graph = await (config === undefined ? workspace : workspace.write({ 'apps/web/vite.config.ts': config })).graph({ createNodes });
+        const graph = await (config === undefined ? workspace : workspace.write({ 'apps/web/vite.config.ts': config })).graph(plugin);
 
         const [before, after] = await Promise.all([hashed(workspace, graph, INSTALLED, { [variable]: 'https://one.test' }), hashed(workspace, graph, INSTALLED, { [variable]: 'https://two.test' })]);
 
@@ -132,32 +132,32 @@ describe('what build--vite hashes', () => {
     });
 
     it('states its variable digest in words cmd.exe quoting accepts, which refuses a double quote or a line break', async ({ workspace }) => {
-        const graph = await workspace.write({ 'apps/web/vite.config.ts': "export default { envPrefix: ['VITE_', 'PUBLIC_'] };\n" }).graph({ createNodes });
+        const graph = await workspace.write({ 'apps/web/vite.config.ts': "export default { envPrefix: ['VITE_', 'PUBLIC_'] };\n" }).graph(plugin);
 
-        const digests = (graph.nodes['web']?.data.targets?.['build--vite']?.inputs ?? []).flatMap((input) => (typeof input === 'object' && 'runtime' in input ? [input.runtime] : []));
+        const digests = (graph.nodes['web']?.data.targets?.['build']?.inputs ?? []).flatMap((input) => (typeof input === 'object' && 'runtime' in input ? [input.runtime] : []));
 
         expect({ stated: digests.some((command) => command.includes('PUBLIC_')), refused: digests.filter((command) => /["\n]/u.test(command)) }).toStrictEqual({ stated: true, refused: [] });
     });
 
-    it('builds after the vite build of each dependency and never after its tsc or storybook build', async ({ workspace }) => {
+    it('builds after the build of each dependency and never after its storybook build', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'apps/web/package.json': '{"name":"web","type":"module","nx":{"implicitDependencies":["shared"]}}',
-                'libs/shared/package.json': '{"name":"shared","type":"module","nx":{"targets":{"build--vite":{"executor":"nx:noop"},"build--tsc":{"executor":"nx:noop"},"build--storybook":{"executor":"nx:noop"}}}}',
+                'libs/shared/package.json': '{"name":"shared","type":"module","nx":{"targets":{"build":{"executor":"nx:noop"},"build-storybook":{"executor":"nx:noop"}}}}',
             })
-            .graph({ createNodes });
+            .graph(plugin);
 
-        const { dependencies } = taskGraph(graph, ['web'], ['build--vite']);
+        const { dependencies } = taskGraph(graph, ['web'], ['build']);
 
-        expect(dependencies['web:build--vite']?.map(({ id }) => id).toSorted()).toStrictEqual(['shared:build--vite']);
+        expect(dependencies['web:build']?.map(({ id }) => id).toSorted()).toStrictEqual(['shared:build']);
     });
 });
 
 describe('resolving the config across graph passes', () => {
     it('refuses a config that throws in build mode, naming the config and the reason', async ({ workspace }) => {
-        const graphed = workspace.write({ 'apps/web/vite.config.ts': "throw new Error('config refused');\n" }).graph({ createNodes });
+        const graphed = workspace.write({ 'apps/web/vite.config.ts': "throw new Error('config refused');\n" }).graph(plugin);
 
-        await expect(graphed).rejects.toSatisfy(refused(/^apps\/web\/vite\.config\.ts: its worker ends before it answers: Error: config refused/u));
+        await expect(graphed).rejects.toSatisfy(refused(/apps\/web\/vite\.config\.ts[\s\S]*config refused/u));
     });
 
     it("never lets one config's env writes reach another config or the process inferring them", async ({ workspace }) => {
@@ -171,21 +171,21 @@ describe('resolving the config across graph passes', () => {
                 'apps/late/index.html': '<!doctype html>\n',
                 'apps/late/vite.config.ts': "export default { build: { outDir: process.env.VITE_OUT ?? 'dist' } };\n",
             })
-            .graph({ createNodes });
+            .graph(plugin);
 
-        expect({ outputs: graph.nodes['late']?.data.targets?.['build--vite']?.outputs, written: env['VITE_OUT'], mode: env['NODE_ENV'] }).toStrictEqual({ outputs: ['{workspaceRoot}/apps/late/dist'], written: undefined, mode: before['NODE_ENV'] });
+        expect({ outputs: graph.nodes['late']?.data.targets?.['build']?.outputs, written: env['VITE_OUT'], mode: env['NODE_ENV'] }).toStrictEqual({ outputs: ['{workspaceRoot}/apps/late/dist'], written: undefined, mode: before['NODE_ENV'] });
     });
 
     it('loads the config once while edits reach no file it loads, and again with the new value after one does', async ({ workspace, onTestFinished }) => {
         const counter = `${workspace.root}.loads`;
         onTestFinished(() => rmSync(counter, { force: true }));
         const loads = () => (existsSync(counter) ? readFileSync(counter, 'utf-8').length : 0);
-        await workspace.write({ 'apps/web/vite.config.ts': `import { appendFileSync } from 'node:fs';\nimport { outDir } from '../../tools/vite/base.ts';\n\nappendFileSync(${JSON.stringify(counter)}, 'x');\n\nexport default { build: { outDir } };\n` }).graph({ createNodes });
+        await workspace.write({ 'apps/web/vite.config.ts': `import { appendFileSync } from 'node:fs';\nimport { outDir } from '../../tools/vite/base.ts';\n\nappendFileSync(${JSON.stringify(counter)}, 'x');\n\nexport default { build: { outDir } };\n` }).graph(plugin);
 
-        await workspace.write({ 'docs/guide.md': '# Guide\n\nMore.\n', 'apps/web/main.ts': 'export const changed = 1;\n' }).graph({ createNodes });
+        await workspace.write({ 'docs/guide.md': '# Guide\n\nMore.\n', 'apps/web/main.ts': 'export const changed = 1;\n' }).graph(plugin);
         const reused = loads();
-        const graph = await workspace.write({ 'tools/vite/base.ts': "export const outDir = 'out';\n" }).graph({ createNodes });
+        const graph = await workspace.write({ 'tools/vite/base.ts': "export const outDir = 'out';\n" }).graph(plugin);
 
-        expect({ reused, reloaded: loads(), outputs: graph.nodes['web']?.data.targets?.['build--vite']?.outputs }).toStrictEqual({ reused: 1, reloaded: 2, outputs: ['{workspaceRoot}/apps/web/out'] });
+        expect({ reused, reloaded: loads(), outputs: graph.nodes['web']?.data.targets?.['build']?.outputs }).toStrictEqual({ reused: 1, reloaded: 2, outputs: ['{workspaceRoot}/apps/web/out'] });
     });
 });

@@ -1,14 +1,14 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name              = "rasm-testing"
-version           = "0.1.0"
-description       = "Outcomes a test step settles and a pytest plugin of HTTP servers a test hosts on a loopback port"
-license           = "MIT"
-classifiers       = ["Framework :: Pytest", "Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Software Development :: Testing"]
-requires-python   = ">=3.13"
-import-names      = ["rasm.testing"]
-import-namespaces = ["rasm"]
+name            = "rasm-testing"
+version         = "0.1.0"
+description     = "Outcomes a test step settles and a pytest plugin of HTTP servers a test hosts on a loopback port"
+license         = "MIT"
+authors         = [{ name = "Bardia Samiee", email = "b.samiee93@gmail.com" }]
+classifiers     = ["Framework :: Pytest", "Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Software Development :: Testing"]
+requires-python = ">=3.13"
+import-names    = ["rasm_testing"]
 
 dependencies = [
     "expression",   # Outcome a test step settles
@@ -36,7 +36,6 @@ requires      = ["uv_build>=0.13.8,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = "rasm.testing"
 module-root = ""
 
 # --- [RUFF] -----------------------------------------------------------------------------

@@ -1,34 +1,50 @@
-import { createNodes } from '@rasm/nx-vite';
+import plugin from '@rasm/nx-vite';
 import { listen, it as nx } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
-    workspace.install(import.meta.resolve('vite/package.json'), import.meta.resolve('@nx/vite/package.json'));
+    workspace.install(import.meta.resolve('vite/package.json'));
     workspace.write({ 'package.json': '{"name":"repo","type":"module","workspaces":["apps/*"]}', 'package-lock.json': '{}', 'apps/web/package.json': '{"name":"web","type":"module"}', 'apps/web/index.html': '<!doctype html>\n' });
 });
 
 describe('readiness of the Vite servers', () => {
-    it('waits for the ready signal of a config that loads nxReadySignal()', async ({ workspace }) => {
-        const graph = await workspace.write({ 'apps/web/vite.config.ts': "import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';\n\nexport default { plugins: [nxReadySignal()] };\n" }).graph({ createNodes });
+    it('waits for the ready signal of a config that loads an nx-ready-signal plugin', async ({ workspace }) => {
+        const graph = await workspace.write({ 'apps/web/vite.config.ts': "export default { plugins: [{ name: 'nx-ready-signal' }] };\n" }).graph(plugin);
 
-        expect([workspace.ready(graph, 'web', 'serve--vite')?.kind, workspace.ready(graph, 'web', 'preview--vite')?.kind]).toStrictEqual(['signal', 'signal']);
+        expect([workspace.ready(graph, 'web', 'serve')?.kind, workspace.ready(graph, 'web', 'preview')?.kind]).toStrictEqual(['signal', 'signal']);
     });
 
     it.for([
-        { target: 'serve--vite', block: 'server' },
-        { target: 'preview--vite', block: 'preview' },
+        { target: 'serve', block: 'server' },
+        { target: 'preview', block: 'preview' },
     ])('counts $target ready once the port of the $block block listens, and not before', async ({ target, block }, { workspace }) => {
         const [server, preview] = [await listen(), await listen()];
         await server.close();
         await preview.close();
-        const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default { server: { port: ${server.port}, strictPort: true }, preview: { port: ${preview.port}, strictPort: true } };\n` }).graph({ createNodes });
+        const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default { server: { port: ${server.port}, strictPort: true }, preview: { port: ${preview.port}, strictPort: true } };\n` }).graph(plugin);
         const settled = workspace.poll(graph, 'web', target);
 
-        const early = await settled('1500 millis');
+        const early = await settled('200 millis');
         await listen(block === 'server' ? server.port : preview.port);
 
         expect([early, await settled('20 seconds')]).toStrictEqual([false, true]);
+    });
+
+    it('honors port and host overrides and skips probing when the server picks its port', async ({ workspace }) => {
+        const graph = await workspace.write({ 'apps/web/vite.config.ts': "export default { server: { port: 0 }, preview: { port: 4410, host: '127.0.0.1' } };\n" }).graph(plugin);
+
+        expect({
+            ephemeral: workspace.ready(graph, 'web', 'serve'),
+            overridden: workspace.ready(graph, 'web', 'serve', { port: 4999 }),
+            customHost: workspace.ready(graph, 'web', 'preview'),
+            hostOverride: workspace.ready(graph, 'web', 'preview', { host: 'localhost', port: 4411 }),
+        }).toMatchObject({
+            ephemeral: null,
+            overridden: { kind: 'port', port: 4999 },
+            customHost: { kind: 'port', port: 4410, host: '127.0.0.1' },
+            hostOverride: { kind: 'port', port: 4411, host: 'localhost' },
+        });
     });
 });

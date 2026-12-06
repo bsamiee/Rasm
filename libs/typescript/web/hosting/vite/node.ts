@@ -1,11 +1,11 @@
-import { cp } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
+import { access } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { layer as nodeServices } from '@effect/platform-node/NodeServices';
-import { Effect, FileSystem, Option, Path, Predicate, Record, String } from 'effect';
-import { normalizePath, type Plugin, type Rolldown, searchForWorkspaceRoot, type UserConfig } from 'vite';
+import { Array, Effect, Function, Layer, Path, Predicate, Record, Struct } from 'effect';
+import type { Plugin, Rolldown, UserConfig } from 'vite';
 import { WebApp } from '#/app';
 import { HostingError } from '#/error';
+import { stageAssetTree } from '#/staging';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,46 +14,43 @@ const VIRTUAL_ENTRY_FILTER = { id: new RegExp(`^${RegExp.escape(VIRTUAL_ENTRY_ID
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const canonicalizePath = (fs: FileSystem.FileSystem, path: Path.Path, target: string, trailing: readonly string[] = []): Effect.Effect<string> =>
-    Effect.gen(function* () {
-        const current = path.resolve(target);
-        const resolved = yield* fs.realPath(current).pipe(Effect.option);
-        if (Option.isSome(resolved)) {
-            return trailing.length === 0 ? resolved.value : path.join(resolved.value, ...trailing.toReversed());
-        }
-        const parent = path.dirname(current);
-        if (parent === current) {
-            return trailing.length === 0 ? current : path.join(current, ...trailing.toReversed());
-        }
-        return yield* canonicalizePath(fs, path, parent, [...trailing, path.basename(current)]);
-    });
+const fileExists = (target: string) =>
+    Effect.tryPromise({ try: () => access(target), catch: Function.constVoid }).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+    );
 const stageClientAssets = Effect.fnUntraced(function* (sourceDir: string, serverOutDir: string) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const destination = path.join(serverOutDir, WebApp.bundle.assets);
-    const failed = HostingError.of({ _tag: 'AssetStagingFailed' }, destination);
-    const [canonicalSource, canonicalDest] = yield* Effect.all([canonicalizePath(fs, path, sourceDir), canonicalizePath(fs, path, destination)]);
-    if (Option.isSome(path.resolveWithin(canonicalSource, path.relative(canonicalSource, canonicalDest))) || Option.isSome(path.resolveWithin(canonicalDest, path.relative(canonicalDest, canonicalSource)))) {
-        return yield* failed();
-    }
-    yield* fs.remove(destination, { recursive: true, force: true }).pipe(Effect.mapError(failed));
-    yield* Effect.tryPromise({
-        try: () =>
-            cp(sourceDir, destination, {
-                recursive: true,
-                force: true,
-                filter: (source) => String.toLowerCase(path.extname(source)) !== '.map',
-            }),
-        catch: failed,
-    });
+    const path = yield* Path.Path;
+    yield* stageAssetTree(sourceDir, path.join(serverOutDir, WebApp.bundle.assets));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const nodePath = Effect.tryPromise({ try: () => import('@effect/platform-node/NodePath'), catch: HostingError.of({ _tag: 'InvalidConfiguration' }, '@effect/platform-node/NodePath') }).pipe(Effect.map(Struct.get('layer')), Layer.unwrap);
+
+const watchStageCloseBundle: Plugin['closeBundle'] = {
+    order: 'post',
+    handler(error) {
+        if (error !== undefined || !this.meta.watchMode || !this.environment.config.build.write) {
+            return;
+        }
+        const clientConfig = this.environment.config.environments['client'];
+        const serverConfig = this.environment.config.environments[WebApp.bundle.environment];
+        if (clientConfig === undefined || serverConfig === undefined || !clientConfig.build.write || !serverConfig.build.write) {
+            return;
+        }
+        const clientOutDir = resolve(this.environment.config.root, clientConfig.build.outDir);
+        const serverOutDir = resolve(this.environment.config.root, serverConfig.build.outDir);
+        return Effect.when(stageClientAssets(clientOutDir, serverOutDir), fileExists(clientOutDir)).pipe(Effect.asVoid, Effect.provide(nodePath), Effect.runPromise);
+    },
+};
 
 const nodeServer = (input: string | { readonly entry: string; readonly external?: readonly (string | RegExp)[] }): Plugin => {
     const { entry, external } = Predicate.isString(input) ? { entry: input, external: undefined } : input;
     return {
         name: '@rasm/web-hosting/vite/node',
         apply: 'build',
+        sharedDuringBuild: true,
         config: ({ build, environments }): UserConfig => ({
             builder: {},
             environments: {
@@ -64,9 +61,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                 },
                 [WebApp.bundle.environment]: {
                     consumer: 'server',
-                    resolve: {
-                        noExternal: true,
-                    },
+                    resolve: { noExternal: true },
                     build: {
                         outDir: environments?.[WebApp.bundle.environment]?.build?.outDir ?? join(build?.outDir ?? 'dist', WebApp.bundle.environment),
                         assetsDir: WebApp.bundle.chunks,
@@ -90,7 +85,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                     ? {
                           external: (Predicate.isFunction(existingExternal)
                               ? (source, importer, isResolved) => external.some((pattern) => (Predicate.isString(pattern) ? pattern === source : pattern.test(source))) || Boolean(existingExternal(source, importer, isResolved))
-                              : [...external]) satisfies Rolldown.ExternalOption,
+                              : [...(existingExternal === undefined ? [] : Array.ensure(existingExternal)), ...external]) satisfies Rolldown.ExternalOption,
                       }
                     : {};
             return {
@@ -109,57 +104,24 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
             };
         },
         applyToEnvironment(environment) {
-            const watchStageCloseBundle: Plugin['closeBundle'] = {
-                order: 'post',
-                handler(error) {
-                    if (error !== undefined || !this.meta.watchMode || !this.environment.config.build.write) {
-                        return;
-                    }
-                    const clientConfig = this.environment.config.environments['client'];
-                    const serverConfig = this.environment.config.environments[WebApp.bundle.environment];
-                    if (clientConfig === undefined || serverConfig === undefined || !clientConfig.build.write || !serverConfig.build.write) {
-                        return;
-                    }
-                    const clientOutDir = resolve(this.environment.config.root, clientConfig.build.outDir);
-                    const serverOutDir = resolve(this.environment.config.root, serverConfig.build.outDir);
-                    return Effect.gen(function* () {
-                        const fs = yield* FileSystem.FileSystem;
-                        if (yield* fs.exists(clientOutDir)) {
-                            yield* stageClientAssets(clientOutDir, serverOutDir);
-                        }
-                    }).pipe(Effect.provide(nodeServices), Effect.runPromise);
-                },
-            };
             if (environment.name === WebApp.bundle.environment) {
                 return {
                     name: '@rasm/web-hosting/vite/node:server',
-                    resolveId: {
-                        filter: VIRTUAL_ENTRY_FILTER,
-                        handler: (id) => id,
-                    },
+                    sharedDuringBuild: true,
+                    resolveId: { filter: VIRTUAL_ENTRY_FILTER, handler: (id) => id },
                     load: {
                         filter: VIRTUAL_ENTRY_FILTER,
                         handler() {
                             const entryPath = resolve(this.environment.config.root, entry);
-                            return Promise.all(['@effect/platform-node/NodeRuntime', '@rasm/telemetry/node'].map((specifier) => this.resolve(specifier, entryPath).then((resolved) => resolved?.id ?? fileURLToPath(import.meta.resolve(specifier))))).then(
-                                ([nodeRuntime, nodeTelemetry]) => `import { runMain } from ${JSON.stringify(nodeRuntime)};\nimport { NodeTelemetry } from ${JSON.stringify(nodeTelemetry)};\nimport served from ${JSON.stringify(entryPath)};\nrunMain(served, { teardown: NodeTelemetry.teardown });`,
-                            );
+                            return Promise.all(['@effect/platform-node/NodeRuntime', '@rasm/telemetry/node'].map((specifier) => this.resolve(specifier, entryPath).then((resolved) => resolved?.id ?? fileURLToPath(import.meta.resolve(specifier))))).then(([nodeRuntime, nodeTelemetry]) => ({
+                                code: `import { runMain } from ${JSON.stringify(nodeRuntime)};\nimport { NodeTelemetry } from ${JSON.stringify(nodeTelemetry)};\nimport served from ${JSON.stringify(entryPath)};\nrunMain(served, { teardown: NodeTelemetry.teardown });`,
+                                moduleType: 'js' as const,
+                                description: `Node server entry wrapper for ${entry}`,
+                            }));
                         },
                     },
                     outputOptions(outputOptions) {
-                        const defaults = {
-                            minify: outputOptions.minify === undefined || outputOptions.minify === true ? { mangle: false } : outputOptions.minify,
-                            sourcemapExcludeSources: outputOptions.sourcemapExcludeSources ?? true,
-                        };
-                        if (outputOptions.sourcemapPathTransform !== undefined) {
-                            return { ...outputOptions, ...defaults };
-                        }
-                        const workspace = searchForWorkspaceRoot(this.environment.config.root);
-                        return {
-                            ...outputOptions,
-                            ...defaults,
-                            sourcemapPathTransform: (source, map) => normalizePath(relative(workspace, resolve(dirname(map), source))),
-                        };
+                        return outputOptions.minify === undefined || outputOptions.minify === true ? { ...outputOptions, minify: { mangle: false } } : outputOptions;
                     },
                     closeBundle: watchStageCloseBundle,
                 };
@@ -167,6 +129,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
             if (environment.name === 'client') {
                 return {
                     name: '@rasm/web-hosting/vite/node:client-stage',
+                    sharedDuringBuild: true,
                     closeBundle: watchStageCloseBundle,
                 };
             }
@@ -184,14 +147,13 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                     if (client === undefined) {
                         return;
                     }
-                    const fs = yield* FileSystem.FileSystem;
-                    if (!client.isBuilt && (client.config.build.rolldownOptions.input !== undefined || (yield* fs.exists(resolve(client.config.root, 'index.html'))))) {
+                    if (!client.isBuilt && (client.config.build.rolldownOptions.input !== undefined || (yield* fileExists(resolve(client.config.root, 'index.html'))))) {
                         yield* Effect.promise(() => builder.build(client));
                     }
                     if (client.isBuilt && client.config.build.write && serverEnvironment.config.build.write) {
                         yield* stageClientAssets(resolve(client.config.root, client.config.build.outDir), resolve(serverEnvironment.config.root, serverEnvironment.config.build.outDir));
                     }
-                }).pipe(Effect.provide(nodeServices), Effect.runPromise),
+                }).pipe(Effect.provide(nodePath), Effect.runPromise),
         },
     };
 };

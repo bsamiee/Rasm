@@ -5,6 +5,7 @@
 [package]
 name              = "rasm-lints-tests"
 edition.workspace = true
+publish           = false
 
 # --- [NX]
 

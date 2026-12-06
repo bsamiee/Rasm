@@ -7,13 +7,6 @@
             "type": "boolean",
             "description": "Default from NX_DRY_RUN"
         },
-        "images": {
-            "type": "object",
-            "additionalProperties": {
-                "type": "string"
-            },
-            "description": "Image references by their name in nx.metadata.docker.images"
-        },
         "__unparsed__": {
             "type": "array",
             "$default": {
@@ -26,7 +19,6 @@
             }
         }
     },
-    "required": ["images"],
     "additionalProperties": true,
-    "description": "Moves image tags in nx.metadata.docker.images to the newest tag regctl tag ls lists with the same leading v, count of version numbers, and trailing text"
+    "description": "Upgrades image tag pins in nx.metadata.docker.images and Dockerfile FROM instructions via regctl"
 }

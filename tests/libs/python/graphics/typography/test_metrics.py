@@ -7,8 +7,8 @@ from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 from fontTools.ttLib import TTFont
 import msgspec
 
-from rasm.testing import settled
-from rasm.typography import Anchor, Binary, Corpus, Face, imported, Joining, Metrics, OrnamentFace, Pairs, planned, Source, Spacing, TextNaskh
+from rasm_testing import settled
+from rasm_typography import Anchor, Binary, Corpus, Face, imported, Joining, Metrics, OrnamentFace, Pairs, planned, Source, Spacing, TextNaskh
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

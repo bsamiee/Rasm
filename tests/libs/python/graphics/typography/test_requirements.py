@@ -5,7 +5,7 @@ import functools
 import msgspec
 import pytest
 
-from rasm.typography import Binary, Corpus, Identity, MarkClearance, MarkSide, PartClearance, Seam
+from rasm_typography import Binary, Corpus, Identity, MarkClearance, MarkSide, PartClearance, Seam
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

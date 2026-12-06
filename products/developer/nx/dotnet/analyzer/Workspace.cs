@@ -27,14 +27,15 @@ internal sealed record Mode(string Configuration, ImmutableArray<string> Outputs
 internal sealed record Node(
     string File,
     string Name,
+    string ProjectType,
     string Language,
     string Platform,
     ImmutableArray<string> Frameworks,
     bool Test,
+    string? TestHost,
     ImmutableArray<string> Benchmarks,
     bool Packable,
     bool Publishable,
-    bool Pushed,
     bool Versioned,
     Mode Evaluated,
     ImmutableArray<Mode> Declared,
@@ -45,18 +46,17 @@ internal sealed record Node(
     ImmutableArray<Package> Packages,
     ImmutableArray<string> Locks,
     ImmutableArray<string> Restored,
+    string AssetsFile,
     string TestResults,
     ImmutableArray<string> Platforms,
     ImmutableArray<string> Implicit,
-    ImmutableArray<string> Tags,
     ImmutableArray<string> Environment,
     ImmutableArray<string> Runtime,
-    ImmutableArray<string> External,
     Tracking? Releases);
 
 internal sealed record Failure(string File, string Message);
 
-internal sealed record Location(Seq<string> Build, Seq<string> NuGet, bool Pushed) {
+internal sealed record Location(Seq<string> Build, Seq<string> NuGet) {
     public Seq<string> Loaded => Build + NuGet;
 }
 
@@ -270,11 +270,6 @@ internal static partial class Workspace {
             .Map(Path.GetFullPath)
             .Distinct()
             .Filter(at => imports.Exists(import => import.Equals(at, StringComparison.OrdinalIgnoreCase)));
-        Seq<string> defined = catalogs.Choose(at => toSeq(ProjectRootElement.Open(at, collection).Properties).Map(static property => property.Name).Distinct() switch {
-            { IsEmpty: true } => None,
-            var names => Some($"{Relative(root, at)} defines {string.Join(", ", names)}"),
-        });
-        if (!defined.IsEmpty) return Error.New($"{string.Join("; ", defined)}, which no lock file records, so each property moves to Directory.Build.props and the central package file holds package rows alone");
         Seq<string> Held(Seq<string> files) =>
             files
                 .Filter(input => Under(input, root) && !Under(input, folder) && !bases.Exists(at => Under(input, at)) && !catalogs.Exists(at => at.Equals(input, StringComparison.OrdinalIgnoreCase)) && probing.FileExists(input))
@@ -288,14 +283,21 @@ internal static partial class Workspace {
         ImmutableArray<string> Stated(string type) => [.. instances.Bind(instance => toSeq(instance.GetItems(type))).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)];
         Seq<string> locks = instances.Map(LockFile).Distinct().Filter(probing.FileExists);
         Seq<string> hosted = instances.Bind(static instance => Seq(instance.GetPropertyValue("NuGetPackageRoot"), instance.GetPropertyValue("NetCoreRoot"))).Filter(static at => at.Length > 0).Distinct();
+        ProjectInstance primary = evaluated.Head.IfNone(outer);
+        string outputType = primary.GetPropertyValue("OutputType");
+        string projectType = outputType.Equals("Exe", StringComparison.OrdinalIgnoreCase) || outputType.Equals("WinExe", StringComparison.OrdinalIgnoreCase) ? "application" : "library";
+        string? testHost = instances.Map(static instance => instance.GetPropertyValue("TestHost").Trim()).Find(static value => value.Length > 0).ValueUnsafe();
+        string assetsFile = primary.GetPropertyValue("ProjectAssetsFile") is { Length: > 0 } assets ? Relative(root, Path.GetFullPath(Path.Combine(primary.Directory, assets))) : "";
         return located[folder].Map(held => (
             new Node(
                 file.Replace('\\', '/'),
                 outer.GetPropertyValue(Flag(outer, "IsPackable") ? "PackageId" : "MSBuildProjectName"),
-                evaluated.Head.IfNone(outer).GetPropertyValue("Language"),
+                projectType,
+                primary.GetPropertyValue("Language"),
                 outer.GetPropertyValue("Platform"),
                 [.. frameworks.Distinct(StringComparer.OrdinalIgnoreCase)],
                 instances.Exists(IsTest),
+                testHost,
                 [.. released
                     .Filter(static instance => instance.GetPropertyValue("OutputType").Equals("Exe", StringComparison.OrdinalIgnoreCase)
                         && toSeq(instance.GetItems("PackageReference")).Exists(static item => item.EvaluatedInclude.Equals("BenchmarkDotNet", StringComparison.OrdinalIgnoreCase)))
@@ -305,7 +307,6 @@ internal static partial class Workspace {
                     .Distinct()],
                 Flag(outer, "IsPackable"),
                 Flag(outer, "IsPublishable"),
-                held.Pushed,
                 ProjectRootElement.Open(path, collection).Properties.Any(static property => property.Name.Equals("Version", StringComparison.Ordinal)),
                 Described(defaultConfiguration, evaluated),
                 [.. declared.Map(mode => Described(mode.Configuration, mode.Instances))],
@@ -315,7 +316,7 @@ internal static partial class Workspace {
                     .Distinct()],
                 [.. Held(imports
                         .Append(content)
-                        .Append(Items(Seq("Compile", "AdditionalFiles", "PotentialEditorConfigFiles", "GlobalAnalyzerConfigFiles")))
+                        .Append(Items(Seq("Compile", "AdditionalFiles", "PotentialEditorConfigFiles", "GlobalAnalyzerConfigFiles", "UpToDateCheckInput")))
                         .Append(from instance in instances from target in toSeq(instance.Targets.Values) from input in toSeq(instance.ExpandString(target.Inputs).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) select Path.GetFullPath(Path.Combine(instance.Directory, input))))
                     .Append(held.Loaded)
                     .Distinct()
@@ -331,10 +332,11 @@ internal static partial class Workspace {
                     .Select(static dependency => new Package(dependency.Id, dependency.ResolvedVersion.ToNormalizedString(), dependency.ContentHash, dependency.Type is PackageDependencyType.Direct, [.. dependency.Dependencies.Select(static held => held.Id)]))],
                 [.. locks.Map(locked => Relative(root, locked))],
                 [.. instances
-                    .Bind(static instance => toSeq(instance.ImportPaths).Filter(import => Under(import, Extensions(instance))).Add(Path.GetFullPath(Path.Combine(instance.Directory, instance.GetPropertyValue("ProjectAssetsFile")))))
+                    .Bind(static instance => toSeq(instance.ImportPaths).Filter(import => Under(import, Extensions(instance))))
                     .Map(restored => Relative(root, restored))
                     .Distinct()
                     .Order(StringComparer.Ordinal)],
+                assetsFile,
                 Relative(root, Flag(outer, "UseArtifactsOutput")
                     ? Path.Combine(outer.GetPropertyValue("ArtifactsPath"), "test", Relative(root, path))
                     : Path.Combine(folder, "TestResults", Path.GetFileName(path))),
@@ -343,13 +345,8 @@ internal static partial class Workspace {
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Order(StringComparer.Ordinal)],
                 [.. toSeq(outer.GetItems("NxImplicitDependency")).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)],
-                Stated("NxTag"),
                 Stated("NxEnvironmentInput"),
                 Stated("NxRuntimeInput"),
-                [.. (from instance in instances from type in Seq("UpToDateCheckInput", "Reference") from item in toSeq(instance.GetItems(type)) select item.GetMetadataValue("HintPath") is { Length: > 0 } hinted ? hinted : item.GetMetadataValue("FullPath"))
-                    .Filter(input => !Under(input, root) && !hosted.Exists(at => Under(input, at)) && probing.FileExists(input))
-                    .Distinct()
-                    .Order(StringComparer.Ordinal)],
                 Seq("Shipped", "Unshipped").Map(kept => Path.Combine(folder, $"AnalyzerReleases.{kept}.md")).Filter(probing.FileExists).Map(at => Relative(root, at)) is [var shipped, var unshipped] ? new Tracking(shipped, unshipped) : null),
             Seq(file.Replace('\\', '/')) + inside + held.Loaded,
             bases + hosted + instances.Bind(static instance => Seq("ArtifactsPath", "PublishDir", "PackageOutputPath").Map(instance.GetPropertyValue)).Filter(static at => at.Length > 0).Map(at => Path.GetFullPath(Path.Combine(folder, at)))));
@@ -366,8 +363,7 @@ internal static partial class Workspace {
         Seq<string> entries = Ancestors(root, folder).Bind(at => listed[at]);
         return new Location(
             entries.Find(static entry => Path.GetFileName(entry).Equals("global.json", StringComparison.OrdinalIgnoreCase)).Map(found => Relative(root, found)).ToSeq(),
-            toSeq(settings.GetConfigFilePaths()).Choose(config => entries.Find(entry => entry.Equals(config, StringComparison.OrdinalIgnoreCase))).Map(found => Relative(root, found)),
-            !string.IsNullOrEmpty(SettingsUtility.GetDefaultPushSource(settings)));
+            toSeq(settings.GetConfigFilePaths()).Choose(config => entries.Find(entry => entry.Equals(config, StringComparison.OrdinalIgnoreCase))).Map(found => Relative(root, found)));
     }
 
     private static Seq<string> Ancestors(string root, string folder) =>

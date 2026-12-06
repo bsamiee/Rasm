@@ -8,6 +8,7 @@ import { ExtendScript } from '#/script.node';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const VIRTUAL_ENTRY = '\0extendscript-entry';
+const VIRTUAL_ENTRY_PATTERN = new RegExp(`^${RegExp.escape(VIRTUAL_ENTRY)}$`, 'u');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,17 +28,29 @@ const bundleScript: (entry: string, name?: string) => Promise<string> = function
                         : {
                               name: 'extendscript-entry',
                               enforce: 'pre',
-                              resolveId(source, from) {
-                                  if (from === VIRTUAL_ENTRY) {
-                                      return this.resolve(source, importer, { skipSelf: true }).then((resolved) => (resolved === null ? null : { ...resolved, moduleSideEffects: true }));
-                                  }
-                                  return source === VIRTUAL_ENTRY ? VIRTUAL_ENTRY : undefined;
+                              sharedDuringBuild: true,
+                              resolveId: {
+                                  filter: { id: [VIRTUAL_ENTRY_PATTERN, new RegExp(`^${RegExp.escape(entry)}$`, 'u')] },
+                                  handler(source, from) {
+                                      if (from === VIRTUAL_ENTRY) {
+                                          return this.resolve(source, importer, { skipSelf: true }).then((resolved) => (resolved === null ? null : { ...resolved, moduleSideEffects: true }));
+                                      }
+                                      return source === VIRTUAL_ENTRY ? VIRTUAL_ENTRY : undefined;
+                                  },
                               },
-                              load: (source) => (source === VIRTUAL_ENTRY ? `import ${JSON.stringify(entry)};` : undefined),
+                              load: {
+                                  filter: { id: VIRTUAL_ENTRY_PATTERN },
+                                  handler: () => ({
+                                      code: `import ${JSON.stringify(entry)};`,
+                                      moduleType: 'js' as const,
+                                      description: `Side-effect-preserving ExtendScript entry wrapper for ${entry}`,
+                                  }),
+                              },
                           },
                 ],
                 build: {
                     write: false,
+                    minify: false,
                     rolldownOptions: {
                         input: named ? entry : VIRTUAL_ENTRY,
                         platform: 'neutral',

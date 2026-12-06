@@ -1,0 +1,228 @@
+import { join, posix } from 'node:path';
+import { patch } from '@decimalturn/toml-patch';
+import { joinPathFragments, type Tree } from '@nx/devkit';
+import { updateLocks } from '@rasm/nx/update-locks';
+import { versionActions } from '@rasm/nx/version-actions';
+import { Array, Cause, Effect, Function, Option, Predicate, Record, Result, Schema, SemVer, SemVerRange, Struct } from 'effect';
+import { Toml } from 'effect/encoding';
+import { readReleases } from '#/registry';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const MANIFEST = 'Cargo.toml';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Options = Schema.Struct({
+    workspace: Schema.optionalKey(Schema.NonEmptyString),
+    registry: Schema.optionalKey(Schema.NonEmptyString),
+});
+
+const DependencyRow = Schema.Union([
+    Schema.String,
+    Schema.Struct({
+        version: Schema.optionalKey(Schema.String),
+        workspace: Schema.optionalKey(Schema.Boolean),
+        path: Schema.optionalKey(Schema.String),
+        optional: Schema.optionalKey(Schema.Boolean),
+    }),
+]);
+
+const Dependencies = Schema.optionalKey(Schema.Record(Schema.String, DependencyRow));
+
+const DependencyTables = Schema.Struct({
+    dependencies: Dependencies,
+    'dev-dependencies': Dependencies,
+    'build-dependencies': Dependencies,
+});
+
+const Manifest = DependencyTables.mapFields(
+    Struct.assign({
+        package: Schema.optionalKey(
+            Schema.Struct({
+                name: Schema.String,
+                version: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ workspace: Schema.Literal(true) })])),
+            }),
+        ),
+        target: Schema.optionalKey(Schema.Record(Schema.String, DependencyTables)),
+        workspace: Schema.optionalKey(
+            DependencyTables.mapFields(
+                Struct.assign({
+                    package: Schema.optionalKey(Schema.Struct({ version: Schema.optionalKey(Schema.String) })),
+                }),
+            ),
+        ),
+    }),
+);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const dependencyKind = (table: keyof typeof DependencyTables.fields, optional: boolean) => {
+    if (optional) {
+        return 'optionalDependencies' as const;
+    }
+    return table === 'dev-dependencies' ? ('devDependencies' as const) : ('dependencies' as const);
+};
+
+const normalizeComparator = (raw: string): string => {
+    const trimmed = raw.trim();
+    const prefixed = /^(?<op>>=|<=|>|<|=|\^|~)\s*(?<rest>.+)$/u.exec(trimmed);
+    if (prefixed?.groups !== undefined) {
+        return `${prefixed.groups['op'] ?? ''}${prefixed.groups['rest'] ?? ''}`;
+    }
+    return trimmed === '*' || /[*xX]/u.test(trimmed) ? trimmed : `^${trimmed}`;
+};
+
+const isExactRequirement = (requirement: string): boolean => {
+    const parts = requirement.split(',');
+    if (parts.length !== 1) {
+        return false;
+    }
+    const matched = /^=\s*(?<version>.+)$/u.exec(parts[0]?.trim() ?? '');
+    return matched?.groups?.['version'] !== undefined && Result.isSuccess(SemVer.parse(matched.groups['version']));
+};
+
+const readManifest = Effect.fnUntraced(function* (tree: Tree, file: string, root: string) {
+    const text = yield* versionActions.readText(tree, file);
+    const raw = yield* Effect.fromResult(Toml.parse(text));
+    const { package: crate, workspace, target, ...tables } = yield* Schema.decodeEffect(Manifest)(raw);
+    const collectRows = (scope: readonly string[], kinds: typeof DependencyTables.Type) =>
+        Struct.keys(DependencyTables.fields).flatMap((table) =>
+            Record.collect(kinds[table] ?? {}, (key, row) =>
+                Predicate.isString(row) || (row.path ?? row.workspace) === undefined
+                    ? []
+                    : [
+                          {
+                              file,
+                              text,
+                              raw,
+                              key,
+                              at: [...scope, table],
+                              kind: dependencyKind(table, row.optional === true),
+                              field: [...scope, table, key, 'version'],
+                              current: row.version,
+                              inherited: row.workspace === true,
+                              root: posix.dirname(joinPathFragments(root, row.path ?? '', MANIFEST)),
+                          },
+                      ],
+            ).flat(),
+        );
+    return {
+        file,
+        text,
+        raw,
+        crate,
+        shared: workspace?.package?.version,
+        catalog: collectRows(['workspace'], workspace ?? {}),
+        required: [...collectRows([], tables), ...Record.collect(target ?? {}, (platform, kinds) => collectRows(['target', platform], kinds)).flat()],
+    };
+});
+
+const setField = (value: Record<string, unknown>, [key, ...rest]: readonly string[], next: unknown): Record<string, unknown> =>
+    key === undefined ? value : { ...value, [key]: rest.length === 0 ? next : setField(Record.get(value, key).pipe(Option.filter(Predicate.isObject), Option.getOrElse(Record.empty)), rest, next) };
+
+const writePatched = (tree: Tree, edits: readonly { readonly file: string; readonly text: string; readonly raw: Readonly<Record<string, unknown>>; readonly field: readonly string[]; readonly value: string }[]) =>
+    Record.collect(Array.groupBy(edits, Struct.get('file')), (file, group) => {
+        const { text, raw } = Array.headNonEmpty(group);
+        const content = patch(
+            text,
+            group.reduce((held, edit) => setField(held, edit.field, edit.value), raw),
+        );
+        if (tree.read(file, 'utf-8') === content) {
+            return [];
+        }
+        tree.write(file, content);
+        return [`Updated ${file}`];
+    }).flat();
+
+const readCrate = Effect.fnUntraced(function* (tree: Tree, file: string, root: string, { workspace = file, registry }: typeof Options.Type) {
+    const own = yield* readManifest(tree, file, root);
+    const shared = workspace === file ? own : yield* readManifest(tree, workspace, posix.dirname(workspace));
+    const version = own.crate?.version ?? '0.0.0';
+    return {
+        registry,
+        name: own.crate?.name,
+        version: Predicate.isString(version) ? { ...own, field: ['package', 'version'], current: version, inherited: false } : { ...shared, field: ['workspace', 'package', 'version'], current: shared.shared ?? '0.0.0', inherited: true },
+        required: own.required.flatMap((row) => (row.inherited ? shared.catalog.filter(({ key }) => key === row.key).map((held) => ({ ...held, at: row.at, kind: row.kind })) : [row])),
+    };
+});
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const RustVersionActions: ReturnType<typeof versionActions> = versionActions({
+    manifests: [MANIFEST],
+    options: Options,
+    validate: Effect.fnUntraced(function* ({ actions, tree, root, options, manifestPath }) {
+        const file = manifestPath(MANIFEST);
+        const { version } = yield* readCrate(tree, file, root, options);
+        if (version.inherited && actions.releaseGroup.projectsRelationship === 'independent') {
+            return yield* new Cause.UnknownError(file, `${file}: version inherited from ${version.file}, ${actions.projectGraphNode.name} needs a fixed release group, ${actions.releaseGroup.name} is independent`);
+        }
+    }),
+    readSource: ({ tree, root, options, manifestPath }) => readCrate(tree, manifestPath(MANIFEST), root, options).pipe(Effect.map(({ version }) => ({ manifestPath: version.file, currentVersion: version.current }))),
+    readRegistry: Effect.fnUntraced(function* ({ tree, root, options, manifestPath }) {
+        const { name, registry } = yield* readCrate(tree, manifestPath(MANIFEST), root, options);
+        const releases = yield* readReleases(yield* Effect.fromNullishOr(name), { registry, cwd: join(tree.root, root) });
+        return Array.findFirst(releases, ({ yanked }) => !yanked).pipe(
+            Option.match({
+                onNone: Function.constNull,
+                onSome: ({ version }) => ({ currentVersion: SemVer.format(version), logText: `the sparse index of ${registry ?? 'crates.io'}` }),
+            }),
+        );
+    }),
+    readDependencies: ({ actions, tree, root, options, manifestPath }, projectGraph) =>
+        readCrate(tree, manifestPath(MANIFEST), root, options).pipe(
+            Effect.map(({ required }) => {
+                const roots = new Set(required.map(Struct.get('root')));
+                return (projectGraph.dependencies[actions.projectGraphNode.name] ?? []).filter(({ target }) => {
+                    const node = projectGraph.nodes[target];
+                    return node !== undefined && roots.has(node.data.root);
+                });
+            }),
+        ),
+    readDependency: ({ tree, root, options, manifestPath }, projectGraph, dependencyProjectName) =>
+        readCrate(tree, manifestPath(MANIFEST), root, options).pipe(
+            Effect.map(({ required }) => {
+                const node = projectGraph.nodes[dependencyProjectName];
+                const stated = node === undefined ? undefined : required.find((row) => row.root === node.data.root && row.current !== undefined);
+                return { currentVersion: stated?.current ?? null, dependencyCollection: stated?.at.join('.') ?? null };
+            }),
+        ),
+    updateVersion: ({ tree, root, options, manifestPath }, newVersion) => readCrate(tree, manifestPath(MANIFEST), root, options).pipe(Effect.map(({ version }) => writePatched(tree, [{ ...version, value: newVersion }]))),
+    updateDependencies: Effect.fnUntraced(function* ({ actions, tree, root, options, manifestPath }, projectGraph, dependenciesToUpdate) {
+        const { required } = yield* readCrate(tree, manifestPath(MANIFEST), root, options);
+        const preserve = versionActions.preservedDependencyCollections(actions.finalConfigForProject.preserveMatchingDependencyRanges);
+        const updatesByRoot = new Map(
+            Record.collect(dependenciesToUpdate, (name, value) => {
+                const node = projectGraph.nodes[name];
+                return node === undefined ? [] : [[node.data.root, value] as const];
+            }).flat(),
+        );
+        const matched = Array.filterMap(required, (row) => {
+            const nextValue = updatesByRoot.get(row.root);
+            return row.current !== undefined && nextValue !== undefined ? Result.succeed({ row, current: row.current, nextValue }) : Result.failVoid;
+        });
+        const edits = yield* Effect.forEach(matched, ({ row, current, nextValue }) => {
+            if (!preserve.has(row.kind) || isExactRequirement(current)) {
+                return Effect.succeed([{ ...row, value: nextValue }]);
+            }
+            const parsedRange = SemVerRange.parse(current.split(',').map(normalizeComparator).join(' '));
+            const parsedVersion = SemVer.parse(nextValue.replace(/^[~^=]\s*/u, ''));
+            if (Result.isFailure(parsedRange) || Result.isFailure(parsedVersion)) {
+                return Effect.succeed([{ ...row, value: nextValue }]);
+            }
+            if (SemVerRange.matches(parsedRange.success, parsedVersion.success)) {
+                return Effect.succeed(Array.empty<typeof row & { readonly value: string }>());
+            }
+            return Effect.fail(new Cause.UnknownError(row.file, `"preserveMatchingDependencyRanges" is enabled for "${row.kind}" and the new version "${nextValue}" is outside the current range "${current}" for "${row.key}" in manifest "${row.file}". Please update the range before releasing.`));
+        });
+        return writePatched(tree, edits.flat());
+    }),
+});
+
+const afterAllProjectsVersioned = updateLocks('Cargo.lock', ['cargo', 'update', '--workspace']);
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { afterAllProjectsVersioned };
+export default RustVersionActions;

@@ -168,6 +168,26 @@ describe(bundleScript, () => {
             assert.strictEqual(runInNewContext(`${script}\nhost.ExtendScriptHost.reply(function () { return { ink: [1, "two"] }; });`), '{"_tag":"Value","value":{"ink":[1,"two"]}}');
         }),
     );
+
+    it.effect(
+        'bundles an unnamed side-effecting entry through the filtered virtual wrapper into strict ES3',
+        Effect.fnUntraced(
+            function* () {
+                const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+                const folder = yield* fs.makeTempDirectoryScoped();
+                const entry = path.join(folder, 'effect.ts');
+                yield* fs.writeFileString(entry, 'const label = "ready";\n(globalThis as Record<string, unknown>)["seen"] = label;\n');
+                const script = yield* Effect.tryPromise({ try: () => bundleScript.call({ id: path.join(folder, 'caller.ts') }, './effect.ts'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) });
+                yield* Effect.try({ try: () => parse(script, ES3), catch: (cause) => new Cause.UnknownError(cause, script) });
+                const sandbox: { seen?: string; globalThis?: unknown } = {};
+                sandbox.globalThis = sandbox;
+                runInNewContext(script, sandbox);
+                assert.strictEqual(sandbox.seen, 'ready');
+            },
+            Effect.scoped,
+            Effect.provide(layer),
+        ),
+    );
 });
 
 it.layer(layer)('ExtendScript object model', (methods) => {

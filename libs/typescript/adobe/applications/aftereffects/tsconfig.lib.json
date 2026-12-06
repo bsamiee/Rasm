@@ -1,5 +1,6 @@
 {
     "extends": "../../platform/uxp/tsconfig.base.json",
+    "include": ["**/*.ts"],
     "exclude": ["dist", "**/*.node.ts"],
     "references": [
         {

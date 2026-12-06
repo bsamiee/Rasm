@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createNodes } from '@rasm/nx-typescript';
+import plugin from '@rasm/nx-typescript';
 import { execute } from '@rasm/nx-typescript/executors/upgrade';
 import { it, prependPath } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
@@ -47,7 +47,7 @@ describe('upgrade pins', () => {
     ])('holds $case, touching neither the catalog nor the lockfile: $name $pin', async ({ name, pin, tags, time }, { workspace }) => {
         prependPath(join(workspace.root, '.bin'), answering(workspace.root, 'pnpm'));
         const catalog = `packages: []\ncatalog:\n    ${name}: ${pin}\n`;
-        const graph = await workspace.write({ ...PNPM, 'pnpm-workspace.yaml': catalog, ...published(name, { tags, time }) }).graph({ createNodes });
+        const graph = await workspace.write({ ...PNPM, 'pnpm-workspace.yaml': catalog, ...published(name, { tags, time }) }).graph(plugin);
 
         const { success } = await workspace.execute(execute, graph, 'root', 'upgrade--pnpm');
 
@@ -61,7 +61,7 @@ describe('upgrade lock steps', () => {
         { manager: 'npm', files: { 'package.json': MANIFEST.pinned, 'package-lock.json': '' }, file: 'package.json', text: MANIFEST.moved, ran: ['npm install', 'npm dedupe'] },
     ])('moves a stable pin to the newer stable head and relocks with $manager', async ({ manager, files, file, text, ran: commands }, { workspace }) => {
         prependPath(join(workspace.root, '.bin'), answering(workspace.root, manager, 'npm'));
-        const graph = await workspace.write({ ...files, ...published('@react-aria/live-announcer', ANNOUNCER) }).graph({ createNodes });
+        const graph = await workspace.write({ ...files, ...published('@react-aria/live-announcer', ANNOUNCER) }).graph(plugin);
 
         const { success } = await workspace.execute(execute, graph, 'root', `upgrade--${manager}`);
 

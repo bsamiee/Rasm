@@ -1,0 +1,38 @@
+# --- [DEPS] -----------------------------------------------------------------------------
+
+[deps]
+disable = ["ast-grep", "blender", "msbuild-analyzer", "nx-swift", "playwright", "uv", "vcpkg"]
+
+# --- [ENV] ------------------------------------------------------------------------------
+
+[env]
+RUSTUP_TOOLCHAIN = "stable"
+
+# --- [HOOKS] ----------------------------------------------------------------------------
+
+[hooks]
+postinstall = ["mise deps install"]
+
+# --- [SETTINGS] -------------------------------------------------------------------------
+
+[settings]
+enable_tools = [
+    "carapace",
+    "conda:openssh",
+    "conda:zsh",
+    "gh",
+    "github:docker/buildx",
+    "github:harehare/mq",
+    "http:docker-cli",
+    "jq",
+    "jscpd",
+    "node",
+    "pnpm",
+    "sd",
+    "yq",
+]
+
+# --- [TOOLS] ----------------------------------------------------------------------------
+
+[tools]
+"conda:zsh" = { os = ["linux"], version = "latest" }

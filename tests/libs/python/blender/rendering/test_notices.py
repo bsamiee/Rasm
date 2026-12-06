@@ -14,10 +14,10 @@ import msgspec
 from opentelemetry.sdk.trace import TracerProvider
 import pytest
 
-from rasm.records import Fault, Outcome
-from rasm.rendering import Completed, Endpoint, Estimated, Failed, Forecast, Listener, published, Test
-from rasm.testing import raised
-from rasm.testing.hosting import Answer, Hosted, Received
+from rasm_records import Fault, Outcome
+from rasm_rendering import Completed, Endpoint, Estimated, Failed, Forecast, Listener, published, Test
+from rasm_testing import raised
+from rasm_testing.hosting import Answer, Hosted, Received
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

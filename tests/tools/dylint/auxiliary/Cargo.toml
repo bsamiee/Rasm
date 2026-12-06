@@ -3,6 +3,7 @@
 [package]
 name              = "rasm-lints-auxiliary"
 edition.workspace = true
+publish           = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

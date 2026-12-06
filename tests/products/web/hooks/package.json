@@ -20,14 +20,14 @@
             "@rasm/hooks"
         ],
         "targets": {
-            "test--vitest": {
+            "test": {
                 "dependsOn": [
                     "...",
                     {
                         "projects": [
                             "@rasm/hooks"
                         ],
-                        "target": "build--vite"
+                        "target": "build"
                     }
                 ]
             }

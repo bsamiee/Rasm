@@ -1,4 +1,4 @@
-import { Context, Schema, String } from 'effect';
+import { Context, Schema } from 'effect';
 import { UrlParams } from 'effect/http';
 import { HttpApiError, HttpApiMiddleware } from 'effect/http-api';
 
@@ -41,7 +41,7 @@ const Session = Object.assign(Schema.Literals(['signedOut', 'signedIn', 'allowed
     RequireSignedIn,
     RequireAllowed,
     paths: PATHS,
-    signIn: (target?: string) => (target === undefined || !String.isNonEmpty(target) ? PATHS.signIn : `${PATHS.signIn}?${UrlParams.toString({ return_to: target })}`),
+    signIn: (target?: string) => (target === undefined || target === '' ? PATHS.signIn : `${PATHS.signIn}?${UrlParams.toString({ return_to: target })}`),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

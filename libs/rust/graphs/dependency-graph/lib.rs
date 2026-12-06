@@ -109,6 +109,7 @@ pub fn remove<N, E>(evaluation: &mut Evaluation<N, E>, node: NodeIndex) -> Optio
     evaluation.remove_node(node).map(|weight| (weight, edges))
 }
 
+#[expect(clippy::expect_used, reason = "petgraph requires checked Acyclic::try_from for graphs and subgraphs acyclic by construction")]
 fn acyclic<N, E>(graph: StableDiGraph<N, E>) -> Evaluation<N, E> { Acyclic::try_from(graph).expect("an acyclic graph") }
 
 fn present<N, E>(graph: &StableDiGraph<N, E>, nodes: impl IntoIterator<Item = NodeIndex>) -> Result<(), DependencyError> {

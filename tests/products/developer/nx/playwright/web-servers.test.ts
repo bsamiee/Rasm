@@ -1,5 +1,5 @@
 import type { ProjectGraph } from '@nx/devkit';
-import { createNodes } from '@rasm/nx-playwright';
+import plugin from '@rasm/nx-playwright';
 import { Array, Filter, Option, Order, pipe, Predicate, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/fixtures';
@@ -17,14 +17,14 @@ const projects = (servers: Record.ReadonlyRecord<string, string>) =>
 const waits = (graph: ProjectGraph) =>
     pipe(
         graph.nodes,
-        Record.filterMap(Filter.fromPredicateOption(({ data }) => Option.fromUndefinedOr(data.targets?.['test--playwright']))),
+        Record.filterMap(Filter.fromPredicateOption(({ data }) => Option.fromUndefinedOr(data.targets?.['test']))),
         Record.map(({ dependsOn = [] }) => dependsOn.flatMap((on) => (Predicate.isString(on) ? [] : Array.ensure(on.projects ?? []).map((project) => `${project}:${on.target}:${on.waitFor ?? 'started'}`)))),
         Record.map((rows) => rows.toSorted(Order.String)),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('test--playwright dependencies on webServer tasks', () => {
+describe('test dependencies on webServer tasks', () => {
     it('waits until ready for the Nx task a reused webServer row runs, in each form a package manager spells it', async ({ workspace }) => {
         const graph = await workspace
             .write(
@@ -39,7 +39,7 @@ describe('test--playwright dependencies on webServer tasks', () => {
                     emptyWait: "{ command: 'nx run app1:serve', reuseExistingServer: true, wait: {} }",
                 }),
             )
-            .graph({ createNodes });
+            .graph(plugin);
 
         expect(waits(graph)).toStrictEqual({
             npx: ['app1:serve:ready'],
@@ -66,7 +66,7 @@ describe('test--playwright dependencies on webServer tasks', () => {
                     foreign: "{ command: 'npm run start', reuseExistingServer: true }",
                 }),
             )
-            .graph({ createNodes });
+            .graph(plugin);
 
         expect(waits(graph)).toStrictEqual({ launched: [], unstated: [], stdout: [], stderr: [], env: [], commandless: [], foreign: [] });
     });
@@ -78,7 +78,7 @@ describe('test--playwright dependencies on webServer tasks', () => {
                     listed: "[{ command: 'nx run app1:serve', reuseExistingServer: true }, { command: 'nx run api1:serve', reuseExistingServer: true }, { command: 'nx run api2:dev', reuseExistingServer: true }, { command: 'nx run app1:serve', reuseExistingServer: true }, { command: 'nx run api3:serve', reuseExistingServer: false }]",
                 }),
             )
-            .graph({ createNodes });
+            .graph(plugin);
 
         expect(waits(graph)).toStrictEqual({ listed: ['api1:serve:ready', 'api2:dev:ready', 'app1:serve:ready'] });
     });
@@ -91,9 +91,9 @@ describe('test--playwright dependencies on webServer tasks', () => {
                 'apps/e2e/store.media.js': 'module.exports = {};\n',
                 'apps/e2e/playwright.config.js': "module.exports = { webServer: { command: 'nx run app1:serve', reuseExistingServer: true }, projects: [{ name: 'suite', testIgnore: '**/*.media.js' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n",
             })
-            .graph({ createNodes }, { outputPath: '.artifacts/playwright/{projectName}' });
+            .graph(plugin, { outputPath: '.artifacts/playwright/{projectName}' });
 
-        expect(graph.nodes['e2e']?.data.targets?.['pack--playwright']?.dependsOn?.filter(Predicate.isObject)).toStrictEqual([{ projects: ['app1'], target: 'serve', waitFor: 'ready' }]);
+        expect(graph.nodes['e2e']?.data.targets?.['pack']?.dependsOn?.filter(Predicate.isObject)).toStrictEqual([{ projects: ['app1'], target: 'serve', waitFor: 'ready' }]);
     });
 
     it('warns, naming the command and config, about a reused row whose nx command names no task or a configuration dependsOn cannot state', async ({ workspace }) => {
@@ -107,7 +107,7 @@ describe('test--playwright dependencies on webServer tasks', () => {
                     foreign: "{ command: 'npm run start', reuseExistingServer: true }",
                 }),
             )
-            .graph({ createNodes });
+            .graph(plugin);
 
         expect(waits(graph)).toStrictEqual({ flagged: [], versioned: [], configured: [], foreign: [] });
         expect(warn.mock.calls.flat().toSorted(Order.String)).toStrictEqual([

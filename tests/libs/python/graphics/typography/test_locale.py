@@ -3,7 +3,7 @@
 from collections.abc import Callable
 import functools
 
-from rasm.typography import DotMatrix, Face, Locale, pieces, Source, TextNaskh
+from rasm_typography import DotMatrix, Face, Locale, pieces, Source, TextNaskh
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

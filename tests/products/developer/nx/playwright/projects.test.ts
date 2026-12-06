@@ -1,12 +1,16 @@
-import { createNodes } from '@rasm/nx-playwright';
+import plugin from '@rasm/nx-playwright';
 import { taskGraph } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 import { it } from '#/fixtures';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isFabricatedTag = (tag: string) => tag.startsWith('host:') || tag.startsWith('technology:');
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('projects test--playwright joins', () => {
-    it('infers a browser suite from each config file name playwright test loads, only where a project.json or a package.json the workspaces list sits beside it', async ({ workspace }) => {
+describe('projects test joins', () => {
+    it('infers a browser suite from each config file name playwright test loads, only where a project.json or a package.json the workspaces list sits beside it, with zero host:* tags', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'apps/ts/package.json': '{"name":"ts"}',
@@ -24,43 +28,91 @@ describe('projects test--playwright joins', () => {
                 'tools/unlisted/package.json': '{"name":"unlisted"}',
                 'tools/unlisted/playwright.config.js': 'module.exports = {};\n',
             })
-            .graph({ createNodes });
+            .graph(plugin);
 
-        expect(Object.fromEntries(Object.values(graph.nodes).map(({ data: { root, targets = {}, tags = [] } }) => [root, { suite: 'test--playwright' in targets, browser: tags.includes('host:browser') }]))).toStrictEqual(
-            Object.fromEntries(['apps/ts', 'apps/js', 'apps/mts', 'apps/mjs', 'apps/cts', 'tools/cjs'].map((root) => [root, { suite: true, browser: true }])),
+        expect(Object.fromEntries(Object.values(graph.nodes).map(({ data: { root, targets = {}, tags = [], metadata } }) => [root, { suite: 'test' in targets, playwright: metadata?.technologies?.includes('playwright') === true, fabricatedTags: tags.filter(isFabricatedTag) }]))).toStrictEqual(
+            Object.fromEntries(['apps/ts', 'apps/js', 'apps/mts', 'apps/mjs', 'apps/cts', 'tools/cjs'].map((root) => [root, { suite: true, playwright: true, fabricatedTags: [] }])),
         );
     });
 
-    it('runs test--playwright after the Vite build of each project the suite depends on, and after no other build', async ({ workspace }) => {
+    it('runs test after the build of each project the suite depends on, and after no storybook build', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'apps/e2e/package.json': '{"name":"e2e","nx":{"implicitDependencies":["extension","lib"]}}',
                 'apps/e2e/playwright.config.js': 'module.exports = {};\n',
-                'apps/extension/project.json': '{"name":"extension","targets":{"build--vite":{"executor":"nx:noop"},"build--storybook":{"executor":"nx:noop"}}}',
-                'apps/lib/project.json': '{"name":"lib","targets":{"build--tsc":{"executor":"nx:noop"}}}',
-                'apps/site/project.json': '{"name":"site","targets":{"build--vite":{"executor":"nx:noop"}}}',
+                'apps/extension/project.json': '{"name":"extension","targets":{"build":{"executor":"nx:noop"},"build-storybook":{"executor":"nx:noop"}}}',
+                'apps/lib/project.json': '{"name":"lib","targets":{"build":{"executor":"nx:noop"}}}',
+                'apps/site/project.json': '{"name":"site","targets":{"build":{"executor":"nx:noop"}}}',
             })
-            .graph({ createNodes });
+            .graph(plugin);
 
-        const { dependencies } = taskGraph(graph, ['e2e'], ['test--playwright']);
+        const { dependencies } = taskGraph(graph, ['e2e'], ['test']);
 
-        expect(dependencies['e2e:test--playwright']?.map(({ id }) => id)).toStrictEqual(['extension:build--vite']);
+        expect(dependencies['e2e:test']?.map(({ id }) => id).toSorted()).toStrictEqual(['extension:build', 'lib:build']);
     });
 
     it.for([
         { case: 'fails over a focused test', declared: 'test.only', success: false },
         { case: 'passes over the same test unfocused', declared: 'test', success: true },
-    ])('$case where the config states forbidOnly false, as the test--playwright key leaves CI out', async ({ declared, success }, { workspace }) => {
+    ])('$case where the config states forbidOnly false, as the test key leaves CI out', async ({ declared, success }, { workspace }) => {
         const graph = await workspace
             .write({
                 'apps/e2e/package.json': '{"name":"e2e"}',
                 'apps/e2e/playwright.config.js': "module.exports = { forbidOnly: false, reporter: [['list']] };\n",
                 'apps/e2e/focused.spec.js': `const { test } = require('@playwright/test');\n\n${declared}('passes', () => {});\n`,
             })
-            .graph({ createNodes });
+            .graph(plugin);
 
-        const result = await workspace.run(graph, 'e2e', 'test--playwright');
+        const result = await workspace.run(graph, 'e2e', 'test');
 
         expect(result.success).toBe(success);
+    });
+
+    it('escapes bracketed paths in per-target file exclusions and ignores empty outputPath', async ({ workspace }) => {
+        const config = "module.exports = { projects: [{ name: 'suite', testIgnore: '**/*.media.js' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/web/media' }] };\n";
+        const files = {
+            'apps/[web]/package.json': '{"name":"web"}',
+            'apps/[web]/playwright.config.js': config,
+            'apps/[web]/routes/[id].spec.js': 'module.exports = {};\n',
+            'apps/[web]/routes/[id].media.js': 'module.exports = {};\n',
+        };
+        const routed = await workspace.write(files).graph(plugin, { outputPath: '{workspaceRoot}/.artifacts/playwright/{projectName}' });
+        const emptyOutput = await workspace.graph(plugin, { outputPath: '' });
+
+        expect(routed.nodes['web']?.data.targets?.['test']?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/playwright/{projectName}/test-results']);
+        expect(routed.nodes['web']?.data.targets?.['test']?.inputs).toContain(String.raw`!{workspaceRoot}/apps/\[web\]/routes/\[id\].media.js`);
+        expect(routed.nodes['web']?.data.targets?.['pack']?.inputs).toContain(String.raw`!{workspaceRoot}/apps/\[web\]/routes/\[id\].spec.js`);
+        expect(emptyOutput.nodes['web']?.data.targets?.['test']?.outputs).toContain(String.raw`{workspaceRoot}/apps/\[web\]/test-results`);
+        expect(Object.keys(emptyOutput.nodes['web']?.data.targets ?? {})).not.toContain('pack');
+    });
+
+    it('honors custom test, pack, build, and clean target name options', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                'apps/e2e/package.json': '{"name":"e2e"}',
+                'apps/e2e/smoke.spec.js': 'module.exports = {};\n',
+                'apps/e2e/store.media.js': 'module.exports = {};\n',
+                'apps/e2e/playwright.config.js': "module.exports = { projects: [{ name: 'suite', testIgnore: '**/*.media.js' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n",
+            })
+            .graph(plugin, {
+                outputPath: '.artifacts/playwright/{projectName}',
+                testTargetName: 'e2e',
+                packTargetName: 'capture',
+                buildTargetName: 'compile',
+                cleanTargetName: 'purge',
+            });
+        const targets = graph.nodes['e2e']?.data.targets ?? {};
+
+        expect({
+            names: Object.keys(targets)
+                .filter((name) => name !== 'nx-release-publish')
+                .toSorted(),
+            testDependsOnCompile: targets['e2e']?.dependsOn?.includes('^compile'),
+            packDependsOnCompile: targets['capture']?.dependsOn?.includes('^compile'),
+        }).toStrictEqual({
+            names: ['capture', 'e2e', 'purge'],
+            testDependsOnCompile: true,
+            packDependsOnCompile: true,
+        });
     });
 });

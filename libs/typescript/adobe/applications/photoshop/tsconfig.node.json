@@ -4,5 +4,13 @@
         "types": ["node"]
     },
     "include": ["**/*.node.ts"],
-    "references": [{ "path": "../../platform/installation" }, { "path": "../../../macos/automation" }]
+    "exclude": ["dist"],
+    "references": [
+        {
+            "path": "../../platform/installation"
+        },
+        {
+            "path": "../../../macos/automation"
+        }
+    ]
 }

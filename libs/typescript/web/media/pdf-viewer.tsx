@@ -21,13 +21,13 @@ type Status = Found & { readonly failedPages: HashSet.HashSet<number> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const rotations = { UPRIGHT: 0, CLOCKWISE: 90, INVERTED: 180, COUNTERCLOCKWISE: 270 } as const;
+const ROTATIONS = { UPRIGHT: 0, CLOCKWISE: 90, INVERTED: 180, COUNTERCLOCKWISE: 270 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class View extends Schema.Opaque<View>()(
     Schema.Struct({
-        pagesRotation: Schema.Enum(rotations),
+        pagesRotation: Schema.Enum(ROTATIONS),
         scrollMode: Schema.Enum(ScrollMode),
         spreadMode: Schema.Enum(SpreadMode),
         currentPageNumber: Schema.Int,
@@ -36,6 +36,11 @@ class View extends Schema.Opaque<View>()(
 ) {}
 class Found extends Schema.Opaque<Found>()(Schema.Struct({ matchesCount: Schema.Struct({ current: Schema.Int, total: Schema.Int }), findState: Schema.optionalKey(Schema.Enum(FindState)) }).pipe(Schema.encodeKeys({ findState: 'state' }))) {}
 const Rendered = Schema.Struct({ pageNumber: Schema.Int, error: Schema.Unknown });
+const onSome = <A,>(option: Option.Option<A>, run: (value: A) => void): void => {
+    if (Option.isSome(option)) {
+        run(option.value);
+    }
+};
 const useViewer = (document: NonNullable<Parameters<PDFViewer['setDocument']>[0]>, { pinch, ...options }: Options & { readonly pinch?: { readonly drawingDelay: Duration.Input } }) => {
     const [container, setContainer] = useState<HTMLDivElement | null>(null);
     const [state, setState] = useState<AsyncResult.AsyncResult<PdfViewer, MediaError>>(AsyncResult.initial());
@@ -47,17 +52,19 @@ const useViewer = (document: NonNullable<Parameters<PDFViewer['setDocument']>[0]
     const panning = Option.filter(live, () => pan);
     useEffect(() => {
         const publish = (result: AsyncResult.AsyncResult<PdfViewer, MediaError>) => Effect.sync(() => setState(result));
-        const interrupt = Option.map(Option.fromNullOr(container), (element) =>
-            PdfViewer.mount(element, document, initial()).pipe(
-                Stream.runForEach(flow(AsyncResult.success, publish)),
-                Effect.catchCause(flow(AsyncResult.failure<PdfViewer, MediaError>, publish)),
-                Effect.onInterrupt(() => publish(AsyncResult.initial())),
-                Effect.runCallback,
+        return Option.fromNullOr(container).pipe(
+            Option.map((element) =>
+                PdfViewer.mount(element, document, initial()).pipe(
+                    Stream.runForEach(flow(AsyncResult.success, publish)),
+                    Effect.catchCause(flow(AsyncResult.failure<PdfViewer, MediaError>, publish)),
+                    Effect.onInterrupt(() => publish(AsyncResult.initial())),
+                    Effect.runCallback,
+                ),
             ),
+            Option.getOrUndefined,
         );
-        return Option.getOrUndefined(interrupt);
     }, [container, document]);
-    usePinch(({ offset: [target], origin }) => Option.map(pinching, ([{ pdfViewer }, { drawingDelay }]) => pdfViewer.updateScale({ scaleFactor: target / pdfViewer.currentScale, origin: [...origin], drawingDelay: Duration.toMillis(drawingDelay) })), {
+    usePinch(({ offset: [target], origin }) => onSome(pinching, ([{ pdfViewer }, { drawingDelay }]) => pdfViewer.updateScale({ scaleFactor: target / pdfViewer.currentScale, origin: [...origin], drawingDelay: Duration.toMillis(drawingDelay) })), {
         target: { current: container },
         enabled: Option.isSome(pinching),
         from: () => [Option.match(pinching, { onNone: () => 1 satisfies typeof DEFAULT_SCALE, onSome: ([{ pdfViewer }]) => pdfViewer.currentScale }), 0],
@@ -66,11 +73,11 @@ const useViewer = (document: NonNullable<Parameters<PDFViewer['setDocument']>[0]
         preventDefault: true,
         eventOptions: { passive: false },
     });
-    useDrag(({ delta: [x, y] }) => Option.map(panning, ({ pdfViewer }) => pdfViewer.panBy(x, y)), { target: { current: container }, enabled: Option.isSome(panning), pointer: { touch: true } });
+    useDrag(({ delta: [x, y] }) => onSome(panning, ({ pdfViewer }) => pdfViewer.panBy(x, y)), { target: { current: container }, enabled: Option.isSome(panning), pointer: { touch: true } });
     return {
         state,
         container: (props: Omit<ComponentProps<'div'>, 'children' | 'ref' | 'onDoubleClick'> & Readonly<Record<`data-${string}`, string | number | boolean | undefined>>) => (
-            <div {...props} data-pan={pan || undefined} onDoubleClick={() => Option.match(panning, { onNone: Function.constVoid, onSome: ({ pdfViewer }) => pdfViewer.increaseScale() })} ref={setContainer}>
+            <div {...props} data-pan={pan || undefined} onDoubleClick={() => onSome(panning, ({ pdfViewer }) => pdfViewer.increaseScale())} ref={setContainer}>
                 <div className="pdfViewer" />
             </div>
         ),
@@ -164,6 +171,7 @@ const useViewer = (document: NonNullable<Parameters<PDFViewer['setDocument']>[0]
                 .orNull(),
     };
 };
+
 class PdfViewer extends Data.Class<View & Status & { readonly pdfViewer: PDFViewer }> {
     static readonly TextLayerMode = { DISABLE: 0, ENABLE: 1, ENABLE_PERMISSIONS: 2 } as const satisfies typeof TextLayerMode;
     static readonly useViewer = useViewer;
@@ -188,12 +196,24 @@ class PdfViewer extends Data.Class<View & Status & { readonly pdfViewer: PDFView
                 observer.observe(container);
             };
             const updates = yield* Effect.acquireRelease(Queue.make<(status: Status) => Status, MediaError | Cause.Done>(), Queue.shutdown);
-            const viewed = () => Queue.offerUnsafe(updates, identity);
-            const found = (event: unknown) => Option.map(Schema.decodeUnknownOption(Found)(event), (update) => Queue.offerUnsafe(updates, Struct.assign(update)));
+            const viewed = () => {
+                Queue.offerUnsafe(updates, identity);
+            };
+            const found = (event: unknown) =>
+                onSome(Schema.decodeUnknownOption(Found)(event), (update) => {
+                    Queue.offerUnsafe(updates, Struct.assign(update));
+                });
             eventBus.on('pagesinit', () => Result.match(Result.try({ try: initialized, catch: MediaError.of('Unsupported', 'PDF viewer view') }), { onSuccess: viewed, onFailure: (error) => Queue.failCauseUnsafe(updates, Cause.fail(error)) }), { signal });
             ['pagechanging', 'scalechanging', 'rotationchanging', 'scrollmodechanged', 'spreadmodechanged'].forEach((name) => eventBus.on(name, viewed, { signal }));
             ['updatefindmatchescount', 'updatefindcontrolstate'].forEach((name) => eventBus.on(name, found, { signal }));
-            eventBus.on('pagerendered', (event: unknown) => Option.map(Schema.decodeUnknownOption(Rendered)(event), ({ pageNumber, error }) => Queue.offerUnsafe(updates, Struct.evolve({ failedPages: Predicate.isNullish(error) ? HashSet.remove(pageNumber) : HashSet.add(pageNumber) }))), { signal });
+            eventBus.on(
+                'pagerendered',
+                (event: unknown) =>
+                    onSome(Schema.decodeUnknownOption(Rendered)(event), ({ pageNumber, error }) => {
+                        Queue.offerUnsafe(updates, Struct.evolve({ failedPages: Predicate.isNullish(error) ? HashSet.remove(pageNumber) : HashSet.add(pageNumber) }));
+                    }),
+                { signal },
+            );
             linkService.setViewer(pdfViewer);
             linkService.setDocument(document);
             pdfViewer.setDocument(document);
@@ -208,7 +228,7 @@ class PdfViewer extends Data.Class<View & Status & { readonly pdfViewer: PDFView
         Object.assign(this.pdfViewer, view);
     }
     rotate(quarterTurns: number) {
-        Object.assign(this.pdfViewer, { pagesRotation: this.pagesRotation + quarterTurns * rotations.CLOCKWISE });
+        Object.assign(this.pdfViewer, { pagesRotation: this.pagesRotation + quarterTurns * ROTATIONS.CLOCKWISE });
     }
     find(query: string | readonly string[], type: '' | 'again' | 'highlightallchange' | 'casesensitivitychange' | 'entirewordchange' | 'diacriticmatchingchange', flags: Partial<Record<'caseSensitive' | 'entireWord' | 'findPrevious' | 'highlightAll' | 'matchDiacritics', boolean>> = {}) {
         this.pdfViewer.eventBus.dispatch('find', { source: this.pdfViewer, query, type, highlightAll: true, ...flags });

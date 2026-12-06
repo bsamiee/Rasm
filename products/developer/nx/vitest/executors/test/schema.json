@@ -18,6 +18,10 @@
             "type": "string",
             "description": "Folder of test attachments, relative to the workspace root"
         },
+        "benchmark": {
+            "type": "boolean",
+            "description": "Runs matching benchmark files instead of test files"
+        },
         "__unparsed__": {
             "type": "array",
             "$default": {
@@ -32,5 +36,5 @@
     },
     "required": ["config", "projects"],
     "additionalProperties": true,
-    "description": "Runs Vitest once over the projects of tasks sharing a configuration and arguments, an error no project owns failing each task"
+    "description": "Runs Vitest over configured projects (batched for test targets, serial for browser and benchmark targets), an error no project owns failing each task"
 }

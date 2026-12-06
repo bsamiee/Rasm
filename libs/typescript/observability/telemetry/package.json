@@ -67,8 +67,7 @@
         "@opentelemetry/sdk-node": "catalog:",
         "@opentelemetry/sdk-trace": "catalog:",
         "@types/node": "catalog:",
-        "effect": "catalog:",
-        "env-paths": "catalog:"
+        "effect": "catalog:"
     },
     "peerDependencies": {
         "@effect/opentelemetry": "catalog:peers",
@@ -90,8 +89,7 @@
         "@opentelemetry/sdk-metrics": "catalog:peers",
         "@opentelemetry/sdk-node": "catalog:peers",
         "@opentelemetry/sdk-trace": "catalog:peers",
-        "effect": "catalog:peers",
-        "env-paths": "catalog:peers"
+        "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@effect/opentelemetry": {
@@ -149,9 +147,6 @@
             "optional": true
         },
         "@opentelemetry/sdk-trace": {
-            "optional": true
-        },
-        "env-paths": {
             "optional": true
         }
     },

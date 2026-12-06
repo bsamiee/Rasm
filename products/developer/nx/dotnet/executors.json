@@ -7,15 +7,20 @@
             "schema": "./executors/build/schema.json",
             "description": "Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run, each decided by the binary log"
         },
-        "format": {
-            "implementation": "./dist/executors/format/executor#execute",
-            "schema": "./executors/format/schema.json",
-            "description": "Runs dotnet format commands on a project"
-        },
         "test": {
             "implementation": "./dist/executors/test/executor#execute",
             "schema": "./executors/test/schema.json",
-            "description": "Runs the project's tests and saves each run's reports separately"
+            "description": "Runs the project's tests, validates every TRX report, and cleans passing run directories"
+        },
+        "yak-pack": {
+            "implementation": "./dist/executors/yak-pack/executor#execute",
+            "schema": "./executors/yak-pack/schema.json",
+            "description": "Builds a Rhino Yak archive from the project's publish directory for its supported MSBuild platforms"
+        },
+        "yak-install": {
+            "implementation": "./dist/executors/yak-install/executor#execute",
+            "schema": "./executors/yak-install/schema.json",
+            "description": "Installs built Rhino Yak archives on macOS or Windows after uninstalling any earlier version"
         }
     }
 }

@@ -4,7 +4,7 @@ import functools
 
 from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 
-from rasm.typography import Anchors, Contextual, Face, Joining, Lifts, Single, Source, TextNaskh
+from rasm_typography import Anchors, Contextual, Face, Joining, Lifts, Single, Source, TextNaskh
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

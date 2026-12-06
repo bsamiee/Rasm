@@ -22,8 +22,8 @@ from opentelemetry.sdk.trace import SpanProcessor
 import pytest
 import structlog
 
-from rasm.telemetry import LogSettings
-from rasm.telemetry.process import instrumented
+from rasm_telemetry import LogSettings
+from rasm_telemetry.process import instrumented
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -145,7 +145,7 @@ def test_exit_waits_for_a_stuck_flush_no_longer_than_its_release(scope: Scope) -
 def test_a_crash_log_holding_a_dump_outlives_a_second_process(tmp_path: Path) -> None:
     """A process dumping a fatal error into its crash log keeps the dump after a second process of the service enters and exits, and the exiting process removes its own empty crash log."""
     entered = (
-        "import faulthandler, sys; from pathlib import Path; from rasm.telemetry import LogSettings; from rasm.telemetry.process import instrumented; "
+        "import faulthandler, sys; from pathlib import Path; from rasm_telemetry import LogSettings; from rasm_telemetry.process import instrumented; "
         "scope = instrumented(Path(sys.argv[1]), service='suite', version='1.2.3', settings=LogSettings(), scopes=()); scope.__enter__(); "
     )
     env = {key: value for key, value in os.environ.items() if not key.startswith(("OTEL_", "PYTHONFAULTHANDLER"))} | QUIET

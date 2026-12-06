@@ -7,7 +7,7 @@ from colour import RGB_to_HSV
 import numpy as np
 from scipy.ndimage import map_coordinates
 
-from rasm.extension.render import FollowUp, FollowUpSettings, Pixels, TemporalPlane
+from rasm_extension.render import FollowUp, FollowUpSettings, Pixels, TemporalPlane
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

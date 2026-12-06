@@ -1,0 +1,87 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "runs": {
+            "type": "array",
+            "description": "xcodebuild archive and build invocations without their -archivePath",
+            "default": [],
+            "items": {
+                "type": "array",
+                "minItems": 1,
+                "items": [
+                    {
+                        "type": "string"
+                    }
+                ],
+                "additionalItems": {
+                    "type": "string"
+                }
+            }
+        },
+        "symbols": {
+            "type": "string",
+            "description": "Folder each archived dSYM of an installed application is copied into, replacing the one there"
+        },
+        "products": {
+            "type": "array",
+            "description": "SwiftPM executable products built, signed under Apple Development, and atomically installed into ~/.local/bin/<product>",
+            "default": [],
+            "items": {
+                "type": "object",
+                "properties": {
+                    "run": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "swift build invocation writing the product",
+                        "items": [
+                            {
+                                "type": "string"
+                            }
+                        ],
+                        "additionalItems": {
+                            "type": "string"
+                        }
+                    },
+                    "sign": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "codesign invocation without its --sign <identity> and file",
+                        "items": [
+                            {
+                                "type": "string"
+                            }
+                        ],
+                        "additionalItems": {
+                            "type": "string"
+                        }
+                    },
+                    "product": {
+                        "type": "string",
+                        "description": "Executable product to install"
+                    }
+                },
+                "required": ["run", "sign", "product"],
+                "additionalProperties": true
+            }
+        },
+        "dryRun": {
+            "type": "boolean",
+            "description": "Prints planned install steps without building or replacing binaries, default from NX_DRY_RUN"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "additionalProperties": true,
+    "description": "Installs SwiftPM executables into ~/.local/bin and Xcode applications into INSTALL_PATH atomically, approving screen capture in replayd's ScreenCaptureApprovals.plist, copying archived dSYMs, relaunching SMAppService LaunchAgents bundles, and reporting stale running processes"
+}

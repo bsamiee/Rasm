@@ -289,6 +289,7 @@ struct Distortion {
     crs: NonNull<PJ>,
 }
 
+#[expect(unsafe_code, reason = "PROJ proj_factors uses proj-sys FFI until proj provides a safe wrapper")]
 impl Distortion {
     fn new(crs: &Crs) -> Result<Self, SiteError> {
         let refused = |message: String| crs.refused()(ProjCreateError::ProjError(message));
@@ -312,6 +313,7 @@ impl Distortion {
     }
 }
 
+#[expect(unsafe_code, reason = "PROJ context and CRS handles release through proj-sys FFI")]
 impl Drop for Distortion {
     fn drop(&mut self) {
         unsafe { proj_sys::proj_destroy(self.crs.as_ptr()) };

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempDisposableSync, mkdtempSync, readdirSync, realpathSyn
 import { createServer, type RequestListener } from 'node:http';
 import { url } from 'node:inspector';
 import { devNull, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join, relative } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type TaskGraph, type Tree } from '@nx/devkit';
@@ -24,7 +24,6 @@ import type { FileMapCache } from 'nx/src/project-graph/nx-deps-cache';
 import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { getReadyWhen } from 'nx/src/tasks-runner/readiness/ready-when';
-import { isContainedRelativePath } from 'nx/src/utils/path';
 import { resetWorkspaceContext } from 'nx/src/utils/workspace-context';
 import { setWorkspaceRoot, workspaceRoot } from 'nx/src/utils/workspace-root';
 import { expect, onTestFinished, type RunnerTestCase, TestRunner, test, vi } from 'vitest';
@@ -37,6 +36,9 @@ type Spawned<O> = readonly [file: string, args: readonly string[], options: O];
 
 const typescript = ['typescript', import.meta.resolve('@typescript/native/package.json')] as const;
 const REPORTING = Duration.seconds(5);
+const FILE_HOOK_TIMEOUT = Duration.toMillis(Duration.minutes(15));
+const TEMP_ROOT = realpathSync(tmpdir());
+const DEFAULT_PLUGINS = [new LoadedNxPlugin({ name: packageJsonName, createNodes: packageJsonNodes }, { plugin: packageJsonName }), new LoadedNxPlugin(ProjectJsonProjectsPlugin, { plugin: ProjectJsonProjectsPlugin.name })];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -48,6 +50,8 @@ const Manifest = Schema.Struct({
 const Listening = Schema.Struct({ port: Schema.Int });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isContained = (rel: string) => rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('../') && !rel.startsWith('..\\'));
 
 const environment = (root: string, set: Record.ReadonlyRecord<string, string> = {}) => {
     const inherited = Record.filter(env, (value, name): value is string => Predicate.isString(value) && !['NX_', 'VITEST', 'npm_'].some((prefix) => name.startsWith(prefix)) && !['NODE_ENV', 'NO_COLOR', 'VIRTUAL_ENV', 'GITHUB_ACTIONS'].includes(name));
@@ -66,9 +70,9 @@ const environment = (root: string, set: Record.ReadonlyRecord<string, string> = 
 function limitToTest(file: string, args: readonly string[]): Spawned<SpawnSyncOptionsWithBufferEncoding>;
 function limitToTest<O extends SpawnSyncOptions>(file: string, args: readonly string[], options: O): Spawned<O>;
 function limitToTest(file: string, args: readonly string[], options: SpawnSyncOptions = {}): Spawned<SpawnSyncOptions> {
-    const { timeout, result } = Option.getOrThrowWith(Option.fromUndefinedOr(TestRunner.getCurrentTest<RunnerTestCase | undefined>()), () => new Cause.NoSuchElementError(`${file}: spawned outside a test, its timeout bounds the child`));
+    const current = TestRunner.getCurrentTest<RunnerTestCase | undefined>();
     const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
-    const left = Math.max(1, (result?.startTime ?? now) + timeout - now);
+    const left = current === undefined ? FILE_HOOK_TIMEOUT : Math.max(1, (current.result?.startTime ?? now) + current.timeout - now);
     return [file, file === execPath && url() === undefined ? [`--process-timeout=${Math.max(1, left - Duration.toMillis(REPORTING))}ms`, ...args] : args, { ...options, timeout: left }];
 }
 
@@ -76,7 +80,7 @@ const refusalCases = (tool: string) => {
     const command = Schema.String.check(Schema.isPattern(new RegExp(`^${RegExp.escape(tool)} `, 'u')));
     return [
         { case: 'a missing executable', scripts: {}, refusal: Schema.TaggedStruct('PlatformError', { reason: Schema.TaggedStruct('NotFound', { method: Schema.Literal('spawn'), pathOrDescriptor: command }) }) },
-        { case: 'a non-zero exit', scripts: { [tool]: 'echo refused >&2\nexit 3' }, refusal: new RegExp(`^${RegExp.escape(tool)} .*exited 3\nrefused$`, 'u') },
+        { case: 'a non-zero exit', scripts: { [tool]: 'echo refused >&2\nexit 3' }, refusal: new RegExp(`^${RegExp.escape(tool)} .*exited 3: refused$`, 'u') },
     ];
 };
 
@@ -95,16 +99,26 @@ const prependPath = (folder: string, scripts: Record.ReadonlyRecord<string, stri
 
 const buildGraph = Effect.fnUntraced(function* <T>(root: string, { createNodes, createDependencies }: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options: T | undefined, files: FileMapCache | null) {
     resetWorkspaceContext();
-    const bound: NxPlugin = {
-        name: 'plugin-under-test',
-        ...(createNodes === undefined ? {} : { createNodes: [createNodes[0], (matched, _, context) => createNodes[1](matched, options, context)] }),
-        ...(createDependencies === undefined ? {} : { createDependencies: (_, context) => createDependencies(options, context) }),
-    };
-    const loaded = new LoadedNxPlugin(bound, { plugin: bound.name });
-    const defaults = [new LoadedNxPlugin({ name: packageJsonName, createNodes: packageJsonNodes }, { plugin: packageJsonName }), new LoadedNxPlugin(ProjectJsonProjectsPlugin, { plugin: ProjectJsonProjectsPlugin.name })];
-    const read = yield* Effect.promise(() => retrieveProjectConfigurations({ specifiedPlugins: [loaded], defaultPlugins: defaults }, root, readNxJson(root)));
+    const specifiedPlugins =
+        createNodes === undefined && createDependencies === undefined
+            ? []
+            : [
+                  new LoadedNxPlugin(
+                      {
+                          name: 'plugin-under-test',
+                          ...(createNodes === undefined ? {} : { createNodes: [createNodes[0], (matched, _, context) => createNodes[1](matched, options, context)] }),
+                          ...(createDependencies === undefined ? {} : { createDependencies: (_, context) => createDependencies(options, context) }),
+                      },
+                      { plugin: 'plugin-under-test' },
+                  ),
+              ];
+    const read = yield* Effect.promise(() => retrieveProjectConfigurations({ specifiedPlugins, defaultPlugins: DEFAULT_PLUGINS }, root, readNxJson(root)));
     const { fileMap, rustReferences } = yield* Effect.promise(() => retrieveWorkspaceFiles(root, read.projectRootMap));
-    return yield* Effect.promise(() => buildProjectGraphUsingProjectFileMap(read.projects, read.externalNodes, fileMap, rustReferences, files, [loaded], read.sourceMaps));
+    const result = yield* Effect.promise(() => buildProjectGraphUsingProjectFileMap(read.projects, read.externalNodes, fileMap, rustReferences, files, specifiedPlugins, read.sourceMaps));
+    if (root !== workspaceRoot) {
+        resetWorkspaceContext();
+    }
+    return result;
 });
 
 const taskGraph = (graph: ProjectGraph, projects: readonly string[], targets: readonly string[], configuration?: string, overrides: Record.ReadonlyRecord<string, unknown> = {}) => createTaskGraph(graph, {}, [...projects], [...targets], configuration, { ...overrides });
@@ -151,22 +165,55 @@ const taskTimes = (from: number, to: number): unknown => {
     return expect.schemaMatching(Schema.toStandardSchemaV1(Schema.Struct({ startTime: instant, endTime: instant }).check(Schema.makeFilter(({ startTime, endTime }) => startTime <= endTime || `ends at ${endTime} before it starts at ${startTime}`))));
 };
 
+const inputPaths = (inputs: readonly unknown[]): readonly string[] =>
+    inputs.flatMap((input) => {
+        if (Predicate.isString(input)) {
+            return [input];
+        }
+        if (Predicate.hasProperty(input, 'fileset') && Predicate.isString(input.fileset)) {
+            return [input.fileset];
+        }
+        if (Predicate.hasProperty(input, 'json') && Predicate.isString(input.json)) {
+            return [input.json];
+        }
+        return [];
+    });
+
+const optionCwds = (options: unknown, field: string) => {
+    const direct = Predicate.hasProperty(options, 'cwd') && Predicate.isString(options.cwd) ? [{ field: `${field}.cwd`, path: options.cwd }] : [];
+    const nested = ['commands', 'cacheCommands'].flatMap((key) =>
+        Predicate.hasProperty(options, key) && globalThis.Array.isArray(options[key]) ? options[key].flatMap((entry: unknown, index: number) => (Predicate.hasProperty(entry, 'cwd') && Predicate.isString(entry.cwd) ? [{ field: `${field}.${key}.${index}.cwd`, path: entry.cwd }] : [])) : [],
+    );
+    return [...direct, ...nested];
+};
+
+const isUnportablePath = (path: string) => {
+    const bare = path.startsWith('!') ? path.slice(1) : path;
+    return bare.includes('\\') || bare.startsWith('/') || /^[A-Za-z]:/u.test(bare);
+};
+
+const targetPaths = (project: string, target: string, { inputs = [], outputs: declared = [], options, configurations = {} }: NonNullable<ProjectGraph['nodes'][string]['data']['targets']>[string]) => [
+    ...inputPaths(inputs).map((path) => ({ project, field: `${target}.inputs`, path })),
+    ...declared.map((path) => ({ project, field: `${target}.outputs`, path })),
+    ...optionCwds(options, `${target}.options`).map((entry) => ({ project, ...entry })),
+    ...Record.collect(configurations, (config, configOptions) => optionCwds(configOptions, `${target}.configurations.${config}`))
+        .flat()
+        .map((entry) => ({ project, ...entry })),
+];
+
 const unportable = (graph: ProjectGraph) => {
-    const stated = Record.values(graph.nodes).flatMap(({ name, data: { root, targets = {} } }) => [
+    const stated = Record.values(graph.nodes).flatMap(({ name, data: { root, namedInputs = {}, targets = {} } }) => [
         { project: name, field: 'root', path: root },
-        ...Record.collect(targets, (target, { inputs = [], outputs: declared = [], options }) => [
-            ...[...inputs.filter(Predicate.isString), ...inputs.flatMap((input) => (Predicate.hasProperty(input, 'fileset') && Predicate.isString(input.fileset) ? [input.fileset] : []))].map((path) => ({ project: name, field: `${target}.inputs`, path })),
-            ...declared.map((path) => ({ project: name, field: `${target}.outputs`, path })),
-            ...(Predicate.hasProperty(options, 'cwd') && Predicate.isString(options.cwd) ? [{ project: name, field: `${target}.options.cwd`, path: options.cwd }] : []),
-        ]).flat(),
+        ...Record.collect(namedInputs, (group, entries) => inputPaths(entries).map((path) => ({ project: name, field: `namedInputs.${group}`, path }))).flat(),
+        ...Record.collect(targets, (target, config) => targetPaths(name, target, config)).flat(),
     ]);
-    return stated.filter(({ path }) => path.includes('\\') || path.startsWith('/') || /^[A-Za-z]:/u.test(path));
+    return stated.filter(({ path }) => isUnportablePath(path));
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Workspace {
-    readonly root = realpathSync(mkdtempSync(join(tmpdir(), 'nx-workspace-')));
+    readonly root = realpathSync(mkdtempSync(join(TEMP_ROOT, 'nx-workspace-')));
 
     static readonly scoped = Effect.acquireRelease(
         Effect.sync(() => enterWorkspace()),
@@ -204,7 +251,7 @@ class Workspace {
             readdirSync(this.root, { recursive: true, withFileTypes: true })
                 .filter((entry) => entry.isFile())
                 .map((entry) => relative(this.root, join(entry.parentPath, entry.name)))
-                .filter((file) => !ignored.some((folder) => isContainedRelativePath(relative(folder, file)))),
+                .filter((file) => !ignored.some((folder) => isContained(relative(folder, file)))),
         );
     }
     committed(...tags: readonly string[]) {
@@ -299,34 +346,63 @@ class Workspace {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const enterWorkspace = () => {
-    const [previous, workspace] = [{ cwd: cwd(), root: workspaceRoot, pixi: Record.filter(env, (value, name): value is string => Predicate.isString(value) && name.startsWith('PIXI_')) }, new Workspace()];
-    chdir(workspace.root);
-    setWorkspaceRoot(workspace.root);
-    Record.keys(previous.pixi).forEach((name) => {
-        Reflect.deleteProperty(env, name);
-    });
+const workspaces = {
+    active: [] as Workspace[],
+    origin: undefined as { readonly cwd: string; readonly root: string; readonly pixi: Readonly<Record<string, string>> } | undefined,
+};
+
+const enterWorkspace = (shared = false) => {
+    if (workspaces.origin === undefined) {
+        const pixi = Record.filter(env, (value, name): value is string => Predicate.isString(value) && name.startsWith('PIXI_'));
+        workspaces.origin = { cwd: cwd(), root: workspaceRoot, pixi };
+        Record.keys(pixi).forEach((name) => {
+            Reflect.deleteProperty(env, name);
+        });
+    }
+    const workspace = new Workspace();
+    if (shared) {
+        workspaces.active.unshift(workspace);
+    } else {
+        workspaces.active.push(workspace);
+    }
+    const current = workspaces.active.at(-1);
+    if (current !== undefined) {
+        chdir(current.root);
+        setWorkspaceRoot(current.root);
+        resetWorkspaceContext();
+    }
     return {
         workspace,
         close: () => {
-            chdir(previous.cwd);
-            setWorkspaceRoot(previous.root);
-            Object.assign(env, previous.pixi);
+            const index = workspaces.active.indexOf(workspace);
+            if (index !== -1) {
+                workspaces.active.splice(index, 1);
+            }
+            const next = workspaces.active.at(-1);
+            if (next !== undefined) {
+                chdir(next.root);
+                setWorkspaceRoot(next.root);
+            } else if (workspaces.origin !== undefined) {
+                chdir(workspaces.origin.cwd);
+                setWorkspaceRoot(workspaces.origin.root);
+                Object.assign(env, workspaces.origin.pixi);
+                workspaces.origin = undefined;
+            }
             rmSync(workspace.root, { recursive: true, force: true, maxRetries: 5 });
             resetWorkspaceContext();
         },
     };
 };
 
-const openWorkspace = (finished: (close: () => void) => void) => {
-    const { workspace, close } = enterWorkspace();
+const openWorkspace = (finished: (close: () => void) => void, shared = false) => {
+    const { workspace, close } = enterWorkspace(shared);
     finished(close);
     return workspace;
 };
 
 const it = test
     .extend('workspace', ({ onTestFinished: finished }) => openWorkspace(finished))
-    .extend('fileWorkspace', { scope: 'file' }, ({}, { onCleanup }) => openWorkspace(onCleanup))
+    .extend('fileWorkspace', { scope: 'file' }, ({}, { onCleanup }) => openWorkspace(onCleanup, true))
     .extend('scratch', ({}, { onCleanup }) => {
         const made = new DisposableStack();
         onCleanup(() => made.dispose());

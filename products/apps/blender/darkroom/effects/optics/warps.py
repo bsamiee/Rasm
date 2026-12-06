@@ -11,9 +11,9 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.extension.data import Identity, Key, Value
-from rasm.extension.nodes import composed, Expr, EXPRESSIONS, Interface, InterfacePanel, inverted, item_key, math, MenuItem, Socket, switched, textures, transformed, vector, xyz
-from rasm.extension.render import (
+from rasm_extension.data import Identity, Key, Value
+from rasm_extension.nodes import composed, Expr, EXPRESSIONS, Interface, InterfacePanel, inverted, item_key, math, MenuItem, Socket, switched, textures, transformed, vector, xyz
+from rasm_extension.render import (
     AFFINE,
     Border,
     BORDERS,
@@ -51,9 +51,9 @@ from rasm.extension.render import (
     value,
     valued,
 )
-from rasm.extension.scene import camera_type
-from rasm.imaging import Equirectangular, folded, from_polar, Homography, Panoramas, Quad, stream, to_polar
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm_extension.scene import camera_type
+from rasm_imaging import Equirectangular, folded, from_polar, Homography, Panoramas, Quad, stream, to_polar
+from rasm_records import accumulated, Fault, Outcome, paired, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

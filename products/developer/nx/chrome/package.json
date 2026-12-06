@@ -1,0 +1,62 @@
+{
+    "name": "@rasm/nx-chrome",
+    "version": "0.1.0",
+    "description": "Standalone Nx plugin for Chrome Manifest V3 extensions: packaging, unpacked install, Developer Dashboard deploy, versioning, and Chrome Web Store publishing",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "products/developer/nx/chrome"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "executors.json",
+        "executors/*/schema.json"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        ".": "./plugin.ts",
+        "./version-actions": "./version-actions.ts",
+        "./executors.json": "./executors.json",
+        "./executors/*": "./executors/*/executor.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            ".": "./dist/plugin.js",
+            "./version-actions": "./dist/version-actions.js",
+            "./executors.json": "./executors.json",
+            "./executors/*": "./dist/executors/*/executor.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*",
+        "effect": "catalog:",
+        "jsonc-parser": "catalog:",
+        "sharp": "catalog:"
+    },
+    "devDependencies": {
+        "@nx/devkit": "catalog:",
+        "@types/node": "catalog:",
+        "nx": "catalog:"
+    },
+    "peerDependencies": {
+        "@nx/devkit": "catalog:peers",
+        "nx": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    },
+    "executors": "./executors.json"
+}

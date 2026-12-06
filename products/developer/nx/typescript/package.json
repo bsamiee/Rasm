@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-typescript",
     "version": "0.1.0",
-    "description": "Nx plugin inferring TypeScript checks and builds per tsconfig.json, package checks and tarballs, and workspace jscpd, knip, and upgrade targets",
+    "description": "Nx plugin inferring TypeScript builds, batched Oxlint/tsc/publint/knip checks, fixes, package tarballs, Cloudflare Worker types, and workspace upgrades",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -15,6 +15,7 @@
         "executors/*/schema.json"
     ],
     "type": "module",
+    "sideEffects": false,
     "exports": {
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
@@ -31,24 +32,27 @@
         "access": "public"
     },
     "dependencies": {
-        "@nx/devkit": "catalog:",
+        "@nx/oxlint": "catalog:",
         "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*",
         "effect": "catalog:",
         "npm-package-arg": "catalog:",
         "yaml": "catalog:"
     },
     "devDependencies": {
         "@cloudflare/config": "catalog:",
+        "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
         "@types/npm-package-arg": "catalog:",
         "@typescript/native": "catalog:",
         "nx": "catalog:"
     },
     "peerDependencies": {
+        "@nx/devkit": "catalog:peers",
         "nx": "catalog:peers"
     },
     "engines": {
-        "node": ">=27"
+        "node": ">=27.0.0-0"
     },
     "executors": "./executors.json"
 }

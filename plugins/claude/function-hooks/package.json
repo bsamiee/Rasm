@@ -18,10 +18,5 @@
         "effect": "catalog:",
         "sh-syntax": "catalog:",
         "vite": "catalog:"
-    },
-    "nx": {
-        "tags": [
-            "host:claude-code"
-        ]
     }
 }

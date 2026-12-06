@@ -1,0 +1,187 @@
+import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import blender from '@rasm/nx-blender';
+import { execute as pack } from '@rasm/nx-blender/executors/pack';
+import { it, listen, prependPath } from '@rasm/testing/nx';
+import { describe, expect } from 'vitest';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const PLUGIN_MANIFEST = import.meta.resolve('@rasm/nx-blender/package.json');
+const SETTINGS = { outputPath: '.artifacts/blender/{projectName}' };
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+describe('@rasm/nx-blender:pack', () => {
+    it('stages sources of an extension whose folder name holds glob characters and caches exact zip outputs', async ({ workspace }) => {
+        const uv = `case "$*" in *--only-group*blender*) echo "group 'blender' not found" >&2; exit 2 ;; *export*) printf 'requires-python = "==3.13.*"\\npackages = []\\n' ;; *--target*) for folder; do :; done; mkdir -p "$folder" ;; *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; (cd "$2" && find . -type f | sort) > "$4/marker_tools-1.2.3.zip" ;; esac`;
+        prependPath(join(workspace.root, '.bin'), { uv });
+        const graph = await workspace
+            .install(PLUGIN_MANIFEST)
+            .write({
+                '.gitignore': 'node_modules\n.bin\n.artifacts\n',
+                'tools[1]/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n',
+                'tools[1]/pyproject.toml': '[project]\nname = "marker-tools"\nversion = "1.2.3"\n',
+                'tools[1]/panels/mark.py': '',
+            })
+            .graph(blender, SETTINGS);
+
+        await workspace.execute(pack, graph, 'marker-tools', 'pack');
+
+        const archive = '.artifacts/blender/marker-tools/marker_tools-1.2.3.zip';
+
+        expect(readFileSync(join(workspace.root, archive), 'utf-8')).toBe('./blender_manifest.toml\n./panels/mark.py\n./pyproject.toml\n');
+        expect([...workspace.cached(graph, 'marker-tools', 'pack')]).toStrictEqual([archive]);
+    });
+
+    it('packs a manifest-only extension without calling uv export and removes stale archives while keeping unrelated files', async ({ workspace }) => {
+        const calls = join(workspace.root, 'uv-calls.log');
+        const uv = `printf '%s\\n' "$*" >> "${calls}"; case "$*" in *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; printf 'packed' > "$4/marker_tools-1.2.3.zip" ;; esac`;
+        prependPath(join(workspace.root, '.bin'), { uv });
+        const graph = await workspace
+            .install(PLUGIN_MANIFEST)
+            .write({
+                '.gitignore': 'node_modules\n.bin\n.artifacts\n*.log\n',
+                'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n',
+                'tools/marker_tools-1.2.2.zip': 'stale archive',
+                'tools/notes.txt': 'kept',
+            })
+            .graph(blender);
+
+        await workspace.execute(pack, graph, 'marker_tools', 'pack');
+
+        expect(readdirSync(join(workspace.root, 'tools')).toSorted()).toStrictEqual(['blender_manifest.toml', 'marker_tools-1.2.3.zip', 'notes.txt']);
+        expect(readFileSync(calls, 'utf-8')).not.toContain('export');
+    });
+
+    it('refuses a pyproject requires-python that does not pin a single Python minor', async ({ workspace }) => {
+        const uv = `case "$*" in *--only-group*blender*) echo "group 'blender' not found" >&2; exit 2 ;; *export*) printf 'requires-python = ">=3.13"\\npackages = []\\n' ;; esac`;
+        prependPath(join(workspace.root, '.bin'), { uv });
+        const graph = await workspace
+            .install(PLUGIN_MANIFEST)
+            .write({
+                '.gitignore': 'node_modules\n.bin\n.artifacts\n',
+                'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n',
+                'tools/pyproject.toml': '[project]\nname = "marker-tools"\n',
+            })
+            .graph(blender, SETTINGS);
+
+        await expect(workspace.execute(pack, graph, 'marker-tools', 'pack')).rejects.toThrow(/a single Python minor/u);
+    });
+
+    it('downloads split-platform wheels verified by SHA-256 into wheelStore and reuses cached wheels on subsequent packs', async ({ workspace }) => {
+        const linuxBytes = Buffer.from('linux-wheel-bytes');
+        const macosBytes = Buffer.from('macos-wheel-bytes');
+        const linuxSha = createHash('sha256').update(linuxBytes).digest('hex');
+        const macosSha = createHash('sha256').update(macosBytes).digest('hex');
+        let fetches = 0;
+        const server = await listen(0, (request, response) => {
+            fetches += 1;
+            if (request.url === '/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl') {
+                response.end(linuxBytes);
+                return;
+            }
+            if (request.url === '/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl') {
+                response.end(macosBytes);
+                return;
+            }
+            response.writeHead(404).end();
+        });
+        const base = `http://127.0.0.1:${server.port}`;
+        const pylock = ['requires-python = "==3.13.*"', '[[packages]]', 'name = "demo"', `wheels = [{ url = "${base}/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl", hashes = { sha256 = "${linuxSha}" } }, { url = "${base}/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl", hashes = { sha256 = "${macosSha}" } }]`].join(
+            '\n',
+        );
+        const uv = [
+            'case "$*" in',
+            String.raw`  *--only-group*blender*) printf 'requires-python = "==3.13.*"\npackages = [{ name = "bpy" }]\n' ;;`,
+            `  *export*) printf '%s\\n' '${pylock}' ;;`,
+            '  *--target*)',
+            '    target="" ; plat=""',
+            '    while [ $# -gt 0 ]; do',
+            '      case "$1" in',
+            '        --python-platform) plat="$2"; shift 2 ;;',
+            '        --target) target="$2"; shift 2 ;;',
+            '        *) shift ;;',
+            '      esac',
+            '    done',
+            '    mkdir -p "$target/demo-1.0.0.dist-info"',
+            '    case "$plat" in',
+            String.raw`      *linux*) printf "Tag: cp313-cp313-manylinux_2_28_x86_64\n" > "$target/demo-1.0.0.dist-info/WHEEL" ;;`,
+            String.raw`      *darwin*) printf "Tag: cp313-cp313-macosx_11_0_arm64\n" > "$target/demo-1.0.0.dist-info/WHEEL" ;;`,
+            '    esac ;;',
+            '  *--source-dir*)',
+            '    src="" ; out=""',
+            '    while [ $# -gt 0 ]; do',
+            '      case "$1" in',
+            '        --source-dir) src="$2"; shift 2 ;;',
+            '        --output-dir) out="$2"; shift 2 ;;',
+            '        *) shift ;;',
+            '      esac',
+            '    done',
+            '    if grep -q linux-x64 "$src/blender_manifest.toml"; then cp "$src/blender_manifest.toml" "$out/marker_tools-1.2.3-linux_x64.zip"; fi',
+            '    if grep -q macos-arm64 "$src/blender_manifest.toml"; then cp "$src/blender_manifest.toml" "$out/marker_tools-1.2.3-macos_arm64.zip"; fi ;;',
+            'esac',
+        ].join('\n');
+        prependPath(join(workspace.root, '.bin'), { uv });
+        const wheelStore = '.cache/custom-wheels';
+        const graph = await workspace
+            .install(PLUGIN_MANIFEST)
+            .write({
+                '.gitignore': 'node_modules\n.bin\n.artifacts\n',
+                'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["linux-x64", "macos-arm64"]\n',
+                'tools/pyproject.toml': '[project]\nname = "marker-tools"\nversion = "1.2.3"\n',
+            })
+            .graph(blender, { ...SETTINGS, wheelStore });
+
+        await workspace.execute(pack, graph, 'marker-tools', 'pack');
+        await workspace.execute(pack, graph, 'marker-tools', 'pack');
+
+        expect(fetches).toBe(2);
+        expect(existsSync(join(workspace.root, wheelStore, `${linuxSha}.whl`))).toBe(true);
+        expect(existsSync(join(workspace.root, wheelStore, `${macosSha}.whl`))).toBe(true);
+        expect(readFileSync(join(workspace.root, '.artifacts/blender/marker-tools/marker_tools-1.2.3-linux_x64.zip'), 'utf-8')).toContain('./wheels/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl');
+        expect(readFileSync(join(workspace.root, '.artifacts/blender/marker-tools/marker_tools-1.2.3-macos_arm64.zip'), 'utf-8')).toContain('./wheels/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl');
+    });
+
+    it('consumes upstream build wheels before calling uv build for missing local packages and invokes vendored.py', async ({ workspace }) => {
+        const calls = join(workspace.root, 'uv-calls.log');
+        const uv = [
+            `printf '%s\\n' "$*" >> "${calls}"`,
+            'case "$*" in',
+            "  *--only-group*blender*) echo \"error: Group 'blender' is not defined in the project's dependency-groups table\" >&2; exit 2 ;;",
+            String.raw`  *export*) printf 'requires-python = "==3.13.*"\n[[packages]]\nname = "prebuilt-lib"\ndirectory = { path = "libs/prebuilt" }\n[[packages]]\nname = "fresh-lib"\ndirectory = { path = "libs/fresh" }\n' ;;`,
+            '  *build*--wheel*)',
+            '    out=""',
+            '    while [ $# -gt 0 ]; do case "$1" in --out-dir) out="$2"; shift 2 ;; *) shift ;; esac; done',
+            '    printf "wheel" > "$out/fresh_lib-0.1.0-py3-none-any.whl" ;;',
+            '  *--script*) exit 0 ;;',
+            '  *--target*) for folder; do :; done; mkdir -p "$folder" ;;',
+            '  *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; printf "zip" > "$4/marker_tools-1.2.3.zip" ;;',
+            'esac',
+        ].join('\n');
+        prependPath(join(workspace.root, '.bin'), { uv });
+        const graph = await workspace
+            .install(PLUGIN_MANIFEST)
+            .write({
+                '.gitignore': 'node_modules\n.bin\n.artifacts\n',
+                'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n',
+                'tools/pyproject.toml': '[project]\nname = "marker-tools"\n',
+                'libs/prebuilt/project.json': '{ "name": "prebuilt-lib", "targets": { "build": { "executor": "nx:noop", "outputs": ["{projectRoot}/dist"] } } }',
+                'libs/prebuilt/dist/prebuilt_lib-0.1.0-py3-none-any.whl': 'prebuilt',
+                'tools/project.json': '{ "name": "marker-tools", "implicitDependencies": ["prebuilt-lib"] }',
+            })
+            .graph(blender, SETTINGS);
+
+        await workspace.execute(pack, graph, 'marker-tools', 'pack');
+
+        const log = readFileSync(calls, 'utf-8');
+
+        expect(log).not.toContain('build libs/prebuilt');
+        expect(log).toContain('build libs/fresh --wheel');
+        expect(log).toContain('vendored.py');
+        expect(log).toContain('prebuilt_lib-0.1.0-py3-none-any.whl');
+        expect(log).toContain('fresh_lib-0.1.0-py3-none-any.whl');
+    });
+});

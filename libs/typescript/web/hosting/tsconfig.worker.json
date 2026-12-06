@@ -9,7 +9,7 @@
             "path": "./tsconfig.lib.json"
         },
         {
-            "path": "../../observability/telemetry/tsconfig.lib.json"
+            "path": "../../observability/telemetry"
         },
         {
             "path": "../../data/database"

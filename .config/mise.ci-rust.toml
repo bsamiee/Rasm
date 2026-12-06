@@ -1,0 +1,22 @@
+# --- [DEPS] -----------------------------------------------------------------------------
+
+[deps]
+disable = ["ast-grep", "blender", "msbuild-analyzer", "nx-swift", "playwright", "uv", "vcpkg"]
+
+# --- [SETTINGS] -------------------------------------------------------------------------
+
+[settings]
+enable_tools = [
+    "cargo-deny",
+    "cargo-nextest",
+    "conda:pkgconf",
+    "conda:sqlite",
+    "github:Boshen/cargo-shear",
+    "github:trailofbits/dylint",
+    "hk",
+    "jq",
+    "node",
+    "npm:@modelcontextprotocol/conformance",
+    "pnpm",
+    "rust",
+]

@@ -1,4 +1,4 @@
-"""Results a command returns, written by `rasm.cli.exited` as JSON lines or fault messages with an exit status."""
+"""Results a command returns, written by `rasm_cli.exited` as JSON lines or fault messages with an exit status."""
 
 from datetime import timedelta
 
@@ -7,8 +7,8 @@ import msgspec
 import pytest
 import sysexits
 
-from rasm.cli import exited
-from rasm.records import Fault, Reason
+from rasm_cli import exited
+from rasm_records import Fault, Reason
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

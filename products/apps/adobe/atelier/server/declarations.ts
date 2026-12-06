@@ -23,6 +23,13 @@ import { McpSchema } from 'effect/ai';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
+type Catalog = Effect.Success<ReturnType<typeof readDeclarations>>;
+type CatalogError = Effect.Error<typeof readInstalledOmv> | Effect.Error<ReturnType<typeof readDeclarations>> | Effect.Error<ReturnType<typeof readInstalledManifest>> | Effect.Error<ReturnType<typeof readDocuments>> | Cause.NoSuchElementError;
+interface DeclarationsShape {
+    readonly index: (host: typeof Host.Type) => Effect.Effect<Catalog['index'], CatalogError>;
+    readonly definition: (host: typeof Host.Type, name: string) => Effect.Effect<Effect.Success<ReturnType<Catalog['definition']>>, CatalogError | Effect.Error<ReturnType<Catalog['definition']>>>;
+    readonly check: (row: Listed, program: string, line: (at: number) => Option.Option<number>) => Effect.Effect<void, CatalogError | Cause.IllegalArgumentError, Effect.Services<typeof ToolCall>>;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -41,7 +48,7 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
+class Declarations extends Context.Service<Declarations, DeclarationsShape>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
         const [{ entries: rows }, server, { cache }, scope] = yield* Effect.all([ApplicationCatalog, Server, Cli, Effect.scope]);
         const opened = yield* TypeScriptDeclarations.open(join(import.meta.dirname, 'node_modules'), Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea)).pipe(Scope.provide(scope), cacheSuccess);

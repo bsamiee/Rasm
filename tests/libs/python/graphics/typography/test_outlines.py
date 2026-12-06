@@ -6,7 +6,7 @@ import functools
 import pathops
 import pytest
 
-from rasm.typography import Face, Joins, Outlines, pieces, Source, TextNaskh
+from rasm_typography import Face, Joins, Outlines, pieces, Source, TextNaskh
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

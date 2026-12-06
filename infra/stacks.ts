@@ -84,4 +84,4 @@ const stacks = Command.make(
     }),
 );
 
-stacks.pipe(Command.run({ version: manifest.version }), Effect.provide(layer), runMain());
+stacks.pipe(Command.run({ version: '0.0.0' }), Effect.provide(layer), runMain());

@@ -33,7 +33,7 @@ def _matched(artifacts: Path, name: str, actual: npt.ArrayLike, expected: npt.Ar
 def run(addon: ModuleType, artifacts: Path) -> None:
     """Apply asymmetric XYZW motion to two scene-linear gradients."""
     rows = import_module(f"{addon.__name__}.render.renders")
-    data = import_module(f"{addon.__name__}.rasm.extension.data")
+    data = import_module(f"{addon.__name__}.rasm_extension.data")
     identity = data.Identity.read(addon.__name__)
     assert isinstance(identity, Ok), identity
     scene = bpy.context.scene

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-pulumi",
     "version": "0.1.0",
-    "description": "Nx plugin running Pulumi Automation API programs as install, deploy, and dry-run targets, and generating and upgrading the SDKs they name",
+    "description": "Standalone Nx plugin running Pulumi Automation API programs as install, deploy, and dry-run targets, and generating and upgrading their SDKs and assets",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -15,6 +15,10 @@
         "executors/*/schema.json"
     ],
     "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
@@ -22,6 +26,9 @@
         "./package.json": "./package.json"
     },
     "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
         "exports": {
             ".": "./dist/plugin.js",
             "./executors.json": "./executors.json",
@@ -31,21 +38,20 @@
         "access": "public"
     },
     "dependencies": {
-        "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*",
         "effect": "catalog:",
-        "jsonc-parser": "catalog:",
-        "resolve.exports": "catalog:"
+        "jsonc-parser": "catalog:"
     },
     "devDependencies": {
-        "@types/node": "catalog:",
-        "nx": "catalog:"
+        "@nx/devkit": "catalog:",
+        "@types/node": "catalog:"
     },
     "peerDependencies": {
-        "nx": "catalog:peers"
+        "@nx/devkit": "catalog:peers"
     },
     "engines": {
-        "node": ">=27"
+        "node": ">=27.0.0-0"
     },
     "executors": "./executors.json"
 }

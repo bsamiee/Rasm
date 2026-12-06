@@ -3,5 +3,6 @@
     "compilerOptions": {
         "types": ["node"]
     },
-    "include": ["**/*.node.ts"]
+    "include": ["**/*.node.ts"],
+    "exclude": ["dist"]
 }

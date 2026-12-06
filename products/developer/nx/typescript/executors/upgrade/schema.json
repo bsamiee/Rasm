@@ -44,7 +44,8 @@
                 "required": ["package", "file", "path"],
                 "additionalProperties": true
             },
-            "description": "Pinned names limited to versions that a JSON file of an installed package, or of its optional dependency, holds as keys at path"
+            "description": "Pinned names limited to versions that a JSON file of an installed package, or of its optional dependency, holds as keys at path",
+            "default": {}
         },
         "unscripted": {
             "type": "array",
@@ -83,7 +84,7 @@
             }
         }
     },
-    "required": ["lock", "supported"],
+    "required": ["lock"],
     "additionalProperties": true,
     "description": "Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, installs without scripts once a package holding supported versions moves, moves supported-limited names against the installed packages, then runs the lock commands and the commands building what the unscripted install skipped"
 }

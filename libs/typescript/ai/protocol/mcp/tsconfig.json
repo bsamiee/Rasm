@@ -3,7 +3,8 @@
     "compilerOptions": {
         "types": ["node"]
     },
-    "include": ["**/*", "package.json"],
+    "include": ["**/*.ts"],
+    "exclude": ["dist"],
     "references": [
         {
             "path": "../../../observability/telemetry"

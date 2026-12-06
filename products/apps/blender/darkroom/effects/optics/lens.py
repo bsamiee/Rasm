@@ -14,10 +14,10 @@ import numpy as np
 import numpy.typing as npt
 import PyOpenColorIO
 
-from rasm.extension.commands import Answer, Call, Done, Operator, Save, Unchanged
-from rasm.extension.data import Key, rooted, Snapshot, Value
-from rasm.extension.nodes import Component, Expr, EXPRESSIONS, Interface, InterfacePanel, item_key, math, MenuItem, MenuItems, mixed, rgba, Socket, switched, vector
-from rasm.extension.render import (
+from rasm_extension.commands import Answer, Call, Done, Operator, Save, Unchanged
+from rasm_extension.data import Key, rooted, Snapshot, Value
+from rasm_extension.nodes import Component, Expr, EXPRESSIONS, Interface, InterfacePanel, item_key, math, MenuItem, MenuItems, mixed, rgba, Socket, switched, vector
+from rasm_extension.render import (
     Border,
     BORDERS,
     captured,
@@ -45,8 +45,8 @@ from rasm.extension.render import (
     Whole,
     with_alpha,
 )
-from rasm.imaging import Aperture, ImageFile, Radial, Raster, StMap, Storage
-from rasm.records import Fault, Outcome, paired, Reason
+from rasm_imaging import Aperture, ImageFile, Radial, Raster, StMap, Storage
+from rasm_records import Fault, Outcome, paired, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

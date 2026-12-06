@@ -6,12 +6,11 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Desktop">
+        <TestHost>rhino</TestHost>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
-        <_UserRhinoApplication>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/Applications/Rhino $(RhinoSdkMajor).app</_UserRhinoApplication>
-        <RhinoApplication Condition="'$(RhinoApplication)' == '' and Exists('$(_UserRhinoApplication)')">$(_UserRhinoApplication)</RhinoApplication>
-        <RhinoApplication Condition="'$(RhinoApplication)' == ''">/Applications/Rhino $(RhinoSdkMajor).app</RhinoApplication>
         <_RhinoCycles>$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/ManagedPlugIns/RhinoCycles.rhp</_RhinoCycles>
+        <_HasRhinoCycles>false</_HasRhinoCycles>
         <_HasRhinoCycles Condition="'$(CYCLES_METAL_PROFILING)' == '1' and $([MSBuild]::IsOSPlatform(`OSX`)) and Exists('$(_RhinoCycles)/RhinoCyclesCore.dll') and Exists('$(_RhinoCycles)/csycles.dll')">true</_HasRhinoCycles>
         <DefineConstants Condition="'$(_HasRhinoCycles)' == 'true'">$(DefineConstants);HAS_RHINO_CYCLES</DefineConstants>
         <IsTestProject Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestProject>
@@ -59,7 +58,8 @@
         <RuntimeHostConfigurationOption Include="ArtifactConfiguration" Value="$(Configuration.ToLowerInvariant())" />
         <RuntimeHostConfigurationOption Include="RepositoryRoot" Value="$(RepositoryRoot)" />
         <NxEnvironmentInput Include="CYCLES_METAL_PROFILING" />
-        <NxTag Include="host:rhino;os:darwin" />
+        <SupportedPlatform Remove="@(SupportedPlatform)" />
+        <SupportedPlatform Include="macOS" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

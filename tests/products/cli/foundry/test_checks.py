@@ -7,8 +7,8 @@ from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 import pytest
 
-from rasm.foundry._checks import inspected
-from rasm.records import Reason
+from rasm_foundry._checks import inspected
+from rasm_records import Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

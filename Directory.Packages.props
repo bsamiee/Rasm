@@ -1,4 +1,11 @@
 <Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Central Package Management">
+        <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+        <CentralPackageVersionOverrideEnabled>false</CentralPackageVersionOverrideEnabled>
+    </PropertyGroup>
+
     <!-- [PACKAGES] ────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Analyzers">
@@ -815,6 +822,8 @@
         <PackageVersion Include="Microsoft.Testing.Extensions.HangDump"                   Version="2.5.3" />                               <!-- Process dump capture for hung test runs -->
         <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport"                  Version="2.5.3" />                               <!-- TRX report generation for test runs -->
         <PackageVersion Include="Microsoft.Testing.Platform"                              Version="2.5.3" />                               <!-- Test execution platform hosting self-contained test applications -->
+        <PackageVersion Include="MSTest.TestAdapter"                                      Version="4.5.3" />                               <!-- MSTest runner adapter for Microsoft Testing Platform -->
+        <PackageVersion Include="MSTest.TestFramework"                                    Version="4.5.3" />                               <!-- MSTest assertions and test attributes -->
         <PackageVersion Include="NodaTime.Testing"                                        Version="3.3.7" />                               <!-- Fake clocks and time zone providers for date-time tests -->
         <PackageVersion Include="NSubstitute"                                             Version="6.2.0" />                               <!-- Typed substitutes, call arguments, and received-call inspection -->
         <PackageVersion Include="ReactiveUI.Testing.Reactive"                             Version="28.1.0" />                              <!-- Test scheduler for reactive view model code -->
@@ -832,92 +841,16 @@
     </ItemGroup>
 
     <ItemGroup Label="Transitive Pinning">
-        <PackageVersion Include="Aardvark.Base"                                           Version="[5.3.28, 5.4)" />                       <!-- Vector, matrix, and geometry primitives for visual computing -->
-        <PackageVersion Include="Aardvark.Base.IO"                                        Version="[5.3.28, 5.4)" />                       <!-- Binary IO for visual computing primitives, inside the range Aardvark.Geometry.PointTree requires -->
-        <PackageVersion Include="Aardvark.Data.Durable.Codec"                             Version="[0.4.4, 0.5)" />                        <!-- Binary serialization codecs for durable data definitions, inside the range Aardvark.Data.Points.Base and Aardvark.Geometry.PointSet require -->
-        <PackageVersion Include="Aardvark.Geometry"                                       Version="[5.3.28, 5.4)" />                       <!-- Geometry processing algorithms for visual computing -->
-        <PackageVersion Include="Antlr4.Runtime.Standard"                                 Version="4.13.1" />                              <!-- Parser runtime for generated C# parsers -->
-        <PackageVersion Include="Apache.Avro"                                             Version="1.12.2" />                              <!-- Data serialization and RPC framework with schema evolution -->
-        <PackageVersion Include="AsyncIO"                                                 Version="0.1.69" />                              <!-- Portable sockets exposing IO completion port semantics -->
-        <PackageVersion Include="Avalonia.Themes.Simple"                                  Version="12.2.1" />                              <!-- Simple control theme -->
-        <PackageVersion Include="AWSSDK.Core"                                             Version="4.1.1.3" />                             <!-- Core runtime shared by every service client -->
-        <PackageVersion Include="bblanchon.PDFium.Linux"                                  Version="160.0.8193" />                          <!-- Linux native binaries for PDFtoImage -->
-        <PackageVersion Include="bblanchon.PDFium.macOS"                                  Version="160.0.8193" />                          <!-- macOS native binaries for PDFtoImage -->
-        <PackageVersion Include="bblanchon.PDFium.Win32"                                  Version="160.0.8193" />                          <!-- Windows native binaries for PDFtoImage -->
-        <PackageVersion Include="BouncyCastle.Cryptography"                               Version="2.8.0-beta.349" />                      <!-- Ciphers, signatures, certificates, and TLS in managed code -->
-        <PackageVersion Include="BruTile"                                                 Version="6.0.0" />                               <!-- Map tile fetching for TMS, WMTS, and WMS-C services -->
-        <PackageVersion Include="Castle.Core"                                             Version="5.2.1" />                               <!-- Dynamic proxies, logging abstractions, and dictionary adapters -->
-        <PackageVersion Include="Celly"                                                   Version="1.2.1" />                               <!-- Common Expression Language parser, type checker, and evaluator -->
-        <PackageVersion Include="Celly.Protobuf"                                          Version="1.2.1" />                               <!-- Protobuf message types and well-known types for CEL evaluation -->
-        <PackageVersion Include="Chronicler.Core.Lean"                                    Version="2.0.0" />                               <!-- Deterministic type-owned state serialization with JSON transport and record hashes -->
-        <PackageVersion Include="DynamicObj"                                              Version="[8.0.0, 9)" />                          <!-- F# dynamic object model, inside the range Plotly.NET requires -->
-        <PackageVersion Include="FSharp.Core"                                             Version="11.0.101" />                            <!-- F# language core library and runtime -->
-        <PackageVersion Include="GenericTensor"                                           Version="1.0.5" />                               <!-- Tensor and matrix operations over generic element types -->
-        <PackageVersion Include="HonkSharp"                                               Version="1.0.3" />                               <!-- Declarative C# constructs for fluency, laziness, and functional style -->
         <PackageVersion Include="Humanizer.Core"                                          Version="3.0.10" />                              <!-- Human-readable formatting of strings, dates, numbers, and quantities -->
-        <PackageVersion Include="Irihi.Avalonia.Shared"                                   Version="0.5.0" />                               <!-- Shared Avalonia helpers and controls -->
-        <PackageVersion Include="Irihi.Avalonia.Shared.Contracts"                         Version="0.5.0" />                               <!-- Interface contracts for Avalonia dialogs and view models -->
-        <PackageVersion Include="Json.Net"                                                Version="1.0.33" />                              <!-- JSON serializer and deserializer -->
-        <PackageVersion Include="LBT.Newtonsoft.Json"                                     Version="13.0.3.2" />                            <!-- Repackaged Json.NET build -->
-        <PackageVersion Include="libplctag.NativeImport"                                  Version="2.0.0-alpha.12" />                      <!-- Native binaries with raw PLC communication bindings -->
-        <PackageVersion Include="librdkafka.redist"                                       Version="2.16.0" />                              <!-- Native client library binaries for Apache Kafka -->
-        <PackageVersion Include="Mapsui"                                                  Version="5.3.0-beta.1" />                        <!-- Interactive map rendering and layering for .NET UI frameworks -->
-        <PackageVersion Include="Mapsui.Rendering.Skia"                                   Version="5.3.0-beta.1" />                        <!-- Skia-based renderer for map layers and styles -->
-        <PackageVersion Include="Mapsui.Tiling"                                           Version="5.3.0-beta.1" />                        <!-- Tile layers and predefined tile sources for maps -->
-        <PackageVersion Include="Marten.Newtonsoft"                                       Version="10.0.0-rc.5" />                         <!-- Json.NET serializer for document database -->
-        <PackageVersion Include="MathNet.Numerics.FSharp"                                 Version="6.0.0-beta2" />                         <!-- F# numerics bindings aligned with MathNet.Numerics for OPTANO.Modeling -->
-        <PackageVersion Include="MathNet.Symbolics"                                       Version="0.25.0" />                              <!-- Symbolic algebra over F# expressions, required by OPTANO.Modeling -->
-        <PackageVersion Include="MicroCom.Runtime"                                        Version="0.11.7" />                              <!-- Runtime for IDL-generated cross-platform COM interop -->
-        <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Scripting"                 Version="5.12.0" />                              <!-- C# script execution over Roslyn, UVtools.Core dependency -->
-        <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild"               Version="5.12.0" />                              <!-- MSBuild project and solution loading into Roslyn workspaces -->
-        <PackageVersion Include="Microsoft.Data.Analysis"                                 Version="0.24.0" />                              <!-- DataFrame structures for tabular data exploration -->
         <PackageVersion Include="Microsoft.Extensions.Caching.Abstractions"               Version="11.0.0" />                              <!-- Cache entry and distributed cache contracts -->
         <PackageVersion Include="Microsoft.Extensions.Caching.Memory"                     Version="11.0.0" />                              <!-- In-memory cache with expiration and eviction policies -->
         <PackageVersion Include="Microsoft.Extensions.Diagnostics.Abstractions"           Version="11.0.0" />                              <!-- Meter factory and diagnostics dependency injection contracts -->
-        <PackageVersion Include="Microsoft.Extensions.Diagnostics.ExceptionSummarization" Version="11.0.1" />                              <!-- Exception summary extraction for low-cardinality telemetry -->
         <PackageVersion Include="Microsoft.Extensions.Http"                               Version="11.0.0" />                              <!-- HttpClient factory with named clients and handler pipelines -->
-        <PackageVersion Include="Microsoft.IdentityModel.Protocols"                       Version="8.25.0" />                              <!-- Protocol base types for OpenID Connect and WS-Federation -->
-        <PackageVersion Include="Microsoft.ML.CpuMath"                                    Version="6.0.0" />                               <!-- Vectorized CPU math kernels for machine learning workloads -->
-        <PackageVersion Include="Microsoft.ML.DataView"                                   Version="6.0.0" />                               <!-- IDataView abstractions for tabular machine learning data pipelines -->
-        <PackageVersion Include="Microsoft.Reactive.Testing"                              Version="7.0.0" />                               <!-- Test scheduler and recorded notification assertions for Rx -->
         <PackageVersion Include="Microsoft.Testing.Extensions.Telemetry"                  Version="2.5.3" />                               <!-- Testing platform telemetry -->
         <PackageVersion Include="Microsoft.Testing.Platform.MSBuild"                      Version="2.5.3" />                               <!-- MSBuild integration and entry point generation for testing platform -->
-        <PackageVersion Include="NaCl.Net"                                                Version="0.1.13" />                              <!-- Curve25519, XSalsa20, and Poly1305 cryptography primitives -->
-        <PackageVersion Include="NCalc.Core"                                              Version="7.6.0" />                               <!-- Core expression evaluation logic with functions and parameter handling -->
-        <PackageVersion Include="NCalc.Parser"                                            Version="7.6.0" />                               <!-- Parlot-based expression grammar parser with configurable separators -->
-        <PackageVersion Include="NetTopologySuite.Features"                               Version="2.2.0" />                               <!-- Geographic feature model pairing geometries with attribute tables -->
-        <PackageVersion Include="NetTopologySuite.IO.GeoJSON"                             Version="4.0.0" />                               <!-- GeoJSON reading and writing for geometries and features -->
         <PackageVersion Include="Newtonsoft.Json"                                         Version="14.0.1-beta2" />                        <!-- JSON serialization framework with LINQ to JSON -->
-        <PackageVersion Include="Nito.AsyncEx"                                            Version="5.1.2" />                               <!-- Async coordination primitives including locks, events, and context -->
-        <PackageVersion Include="NJsonSchema"                                             Version="11.6.2" />                              <!-- JSON Schema reading, generation, and validation -->
-        <PackageVersion Include="NJsonSchema.Annotations"                                 Version="11.6.2" />                              <!-- Attributes controlling JSON Schema generation -->
-        <PackageVersion Include="NJsonSchema.NewtonsoftJson"                              Version="11.6.2" />                              <!-- JSON Schema generation driven by Json.NET serialization contracts -->
-        <PackageVersion Include="NodaTime.Serialization.JsonNet"                          Version="3.3.0" />                               <!-- Json.NET converters for instants, durations, zones, and calendar dates -->
         <PackageVersion Include="NuGet.Resolver"                                          Version="8.0.0" />                               <!-- Dependency resolution of package graphs NuGet.Protocol consumers pin through central management -->
-        <PackageVersion Include="OneOf"                                                   Version="3.0.271" />                             <!-- Discriminated union types with exhaustive match semantics -->
-        <PackageVersion Include="OpenIddict.Abstractions"                                 Version="8.0.0-preview.8.3250" />            <!-- OAuth 2.0 and OpenID Connect primitives and abstractions -->
-        <PackageVersion Include="Parlot"                                                  Version="2.5.1" />                               <!-- Parser combinators with compiled parsers -->
-        <PackageVersion Include="Portable.System.DateTimeOnly"                            Version="9.0.2" />                               <!-- DateOnly and TimeOnly types for frameworks before .NET 6 -->
-        <PackageVersion Include="ProDataGrid.FormulaEngine"                               Version="12.2.0.1" />                              <!-- Excel-compatible formula parsing, evaluation, and recalculation -->
-        <PackageVersion Include="ProDataGrid.FormulaEngine.Excel"                         Version="12.2.0.1" />                              <!-- Excel worksheet function implementations for formula evaluation -->
-        <PackageVersion Include="protobuf-net"                                            Version="3.4.51" />                              <!-- Protocol Buffers serialization with code-first contracts -->
-        <PackageVersion Include="protobuf-net.Core"                                       Version="3.4.51" />                              <!-- Protocol Buffers serializer core attributes and runtime -->
-        <PackageVersion Include="ReactiveUI.Core"                                         Version="28.1.0" />                              <!-- Type-agnostic MVVM framework core built on reactive programming -->
-        <PackageVersion Include="ReactiveUI.Disposables"                                  Version="10.4.0" />                              <!-- Disposable lifetime composition primitives for reactive applications -->
-        <PackageVersion Include="ReactiveUI.Primitives"                                   Version="10.4.0" />                              <!-- Standalone reactive primitives for observable composition and scheduling -->
-        <PackageVersion Include="ReactiveUI.Primitives.Avalonia.Reactive"                 Version="10.4.0" />                              <!-- Avalonia UI-thread scheduler compiled against System.Reactive -->
-        <PackageVersion Include="ReactiveUI.Primitives.Core"                              Version="10.4.0" />                              <!-- Type-agnostic core types for reactive primitive implementations -->
-        <PackageVersion Include="ReactiveUI.Primitives.Reactive"                          Version="10.4.0" />                              <!-- Reactive primitives recompiled against System.Reactive types for interop -->
-        <PackageVersion Include="RecursiveDataAnnotationsValidation"                      Version="2.3.3" />                               <!-- Recursive DataAnnotations validation across nested object graphs -->
-        <PackageVersion Include="SharpZipLib"                                             Version="1.4.2" />                               <!-- Zip, GZip, Tar, and BZip2 compression and archiving -->
-        <PackageVersion Include="Silk.NET.Core"                                           Version="2.23.0" />                              <!-- Native binding infrastructure for graphics and audio APIs -->
-        <PackageVersion Include="SkiaSharp.NativeAssets.WebAssembly"                      Version="4.159.0" />               <!-- WebAssembly native binaries -->
-        <PackageVersion Include="Splat"                                                   Version="22.1.1" />                              <!-- Cross-platform service location and logging abstractions -->
-        <PackageVersion Include="SqlParserCS"                                             Version="0.6.6-release0000" />                   <!-- SQL statement parsing into abstract syntax trees -->
-        <PackageVersion Include="SSH.NET"                                                 Version="2026.0.1" />                            <!-- SSH, SFTP, and SCP client -->
-        <PackageVersion Include="StructuredFieldValues"                                   Version="0.8.1" />                               <!-- HTTP structured field values parsing per RFC 8941 -->
         <PackageVersion Include="System.ClientModel"                                      Version="1.17.0" />                              <!-- Primitives for cloud service client pipelines -->
-        <PackageVersion Include="System.CodeDom"                                          Version="11.0.0" />                              <!-- CodeDOM object model for code generation and compilation -->
         <PackageVersion Include="System.ComponentModel.Annotations"                       Version="5.0.0" />                               <!-- Data annotation attributes for validation and metadata -->
         <PackageVersion Include="System.Composition"                                      Version="11.0.0" />                              <!-- MEF composition engine for attributed parts -->
         <PackageVersion Include="System.Composition.AttributedModel"                      Version="11.0.0" />                              <!-- MEF export and import attribute model -->
@@ -927,21 +860,8 @@
         <PackageVersion Include="System.Composition.TypedParts"                           Version="11.0.0" />                              <!-- Typed part discovery and activation for MEF containers -->
         <PackageVersion Include="System.Configuration.ConfigurationManager"               Version="11.0.0" />                              <!-- Configuration file access for app settings and connection strings -->
         <PackageVersion Include="System.Diagnostics.EventLog"                             Version="11.0.0" />                              <!-- Windows event log services -->
-        <PackageVersion Include="System.IO.Packaging"                                     Version="11.0.0" />                              <!-- Open Packaging Conventions ZIP-based package reading and writing -->
-        <PackageVersion Include="System.Management"                                       Version="11.0.0" />                              <!-- WMI access to Windows management information and events -->
         <PackageVersion Include="System.Security.Cryptography.Pkcs"                       Version="11.0.0" />                              <!-- CMS signed and enveloped messages with PKCS #8 and #12 key containers -->
         <PackageVersion Include="System.Security.Cryptography.ProtectedData"              Version="11.0.0" />                              <!-- Windows DPAPI data protection encryption -->
-        <PackageVersion Include="System.Security.Cryptography.Xml"                        Version="11.0.0" />                              <!-- XML digital signature and encryption standards implementation -->
-        <PackageVersion Include="System.ServiceModel.Primitives"                          Version="10.1.0" />                              <!-- WCF client channel, contract, and binding primitives -->
-        <PackageVersion Include="System.Threading.RateLimiting"                           Version="11.0.0" />                              <!-- Rate limiting primitives including fixed window and token bucket -->
-        <PackageVersion Include="System.ValueTuple"                                       Version="4.6.2" />                               <!-- Value tuple types for frameworks without them -->
-        <PackageVersion Include="Tmds.DBus.Protocol"                                      Version="0.95.2" />                              <!-- Low-level D-Bus protocol implementation with NativeAOT compatibility -->
-        <PackageVersion Include="Uncodium.Eigensystems"                                   Version="1.1.2" />                               <!-- Eigenvalue and eigenvector computation for 3x3 matrices -->
-        <PackageVersion Include="Uncodium.SimpleStore"                                    Version="3.0.31" />                              <!-- Key-value store for blob data -->
-        <PackageVersion Include="Xbim.Common"                                             Version="6.1.605" />                             <!-- Common behaviors, interfaces, and metadata for BIM model handling -->
-        <PackageVersion Include="Xbim.Ifc"                                                Version="6.1.605" />                             <!-- Semantic loading, validation, and saving of IFC building models -->
-        <PackageVersion Include="Xbim.Ifc4"                                               Version="6.1.605" />                             <!-- IFC4 schema implementation including addenda and alignment schemas -->
-        <PackageVersion Include="Xbim.IO.Table"                                           Version="6.0.172" />                             <!-- Spreadsheet serialization of EXPRESS schema model data -->
     </ItemGroup>
 
     <!-- [RUNTIME_LINES] ───────────────────────────────────────────────────────────── -->

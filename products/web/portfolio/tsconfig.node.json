@@ -10,7 +10,7 @@
             "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
         },
         {
-            "path": "../../../libs/typescript/web/media/tsconfig.node.json"
+            "path": "../../../libs/typescript/web/media"
         },
         {
             "path": "../../../tests/support/typescript"

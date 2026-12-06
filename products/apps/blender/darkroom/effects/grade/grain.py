@@ -10,11 +10,11 @@ import numpy as np
 import numpy.typing as npt
 import PyOpenColorIO
 
-from rasm.extension.data import normalized, Ownership, Saved, Tag
-from rasm.extension.nodes import equal, Expr, EXPRESSIONS, Generated, Interface, InterfacePanel, MapRange, math, MenuItem, mixed, Socket, vector, where, WhiteNoise, xyz
-from rasm.extension.render import CLOCK, Clock, clocked, CompositorEffect, CompositorRecord, FilePath, GraphInputs, luminance, Mix, origin, PixelGrid, precise, SEED, space_item, tiled, timing
-from rasm.imaging import gaussian, GRAY, read_file, rng, stream, tiles
-from rasm.records import content_hash, ContentHash, Outcome, paired
+from rasm_extension.data import normalized, Ownership, Saved, Tag
+from rasm_extension.nodes import equal, Expr, EXPRESSIONS, Generated, Interface, InterfacePanel, MapRange, math, MenuItem, mixed, Socket, vector, where, WhiteNoise, xyz
+from rasm_extension.render import CLOCK, Clock, clocked, CompositorEffect, CompositorRecord, FilePath, GraphInputs, luminance, Mix, origin, PixelGrid, precise, SEED, space_item, tiled, timing
+from rasm_imaging import gaussian, GRAY, read_file, rng, stream, tiles
+from rasm_records import content_hash, ContentHash, Outcome, paired
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

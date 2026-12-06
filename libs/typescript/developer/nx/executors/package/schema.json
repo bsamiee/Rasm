@@ -1,0 +1,45 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "source": {
+            "type": "string",
+            "description": "Source file or directory relative to the workspace root; defaults to dependency build outputs when omitted"
+        },
+        "outputPath": {
+            "type": "string",
+            "description": "Output archive file path or output directory relative to the workspace root"
+        },
+        "name": {
+            "type": "string",
+            "description": "Archive file or base name when outputPath is a directory; defaults to the project name with .zip"
+        },
+        "exclude": {
+            "type": "array",
+            "description": "File extensions or glob patterns omitted from the archive",
+            "default": [".map"],
+            "items": {
+                "type": "string"
+            }
+        },
+        "dryRun": {
+            "type": "boolean",
+            "description": "Previews packaging without writing files, default from NX_DRY_RUN"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": ["outputPath"],
+    "additionalProperties": true,
+    "description": "Writes a deterministic ZIP archive preserving Unix modes from a source path or dependency outputs, replacing earlier archives"
+}

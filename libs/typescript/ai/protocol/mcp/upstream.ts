@@ -1,5 +1,5 @@
+import { createRequire } from 'node:module';
 import { Report } from '@rasm/agent-report';
-import manifest from '@rasm/mcp/package.json' with { type: 'json' };
 import type { Peer } from '@rasm/rpc/peer';
 import { Array, Cause, Context, Data, Duration, Effect, Equal, FiberMap, Function, Match, Option, Predicate, pipe, Queue, RcRef, Record, Ref, Result, Schedule, Schema, Stream, Struct, Tuple } from 'effect';
 import { McpClient, McpClientError, McpProtocol, McpSchema, McpServer } from 'effect/ai';
@@ -38,7 +38,7 @@ interface Primitive<A, P> {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CLIENT_INFO = Struct.pick(manifest, ['name', 'version', 'description']);
+const CLIENT_INFO = Result.getOrThrow(Schema.decodeUnknownResult(Schema.Struct({ name: Schema.String, version: Schema.String, description: Schema.String }))(createRequire(import.meta.url)('@rasm/mcp/package.json')));
 const PROTOCOLS = Array.filter(Server.protocols, (adapter) => adapter.protocolVersion !== McpProtocol.v2024_11_05.protocolVersion);
 const URI_TEMPLATE_SEGMENT = /\{(?<operator>[#&+./;?]?)(?<names>[^}]+)\}|[^{]+/gu;
 const URI_TEMPLATE_MODIFIER = /\*$|:\d+$/u;

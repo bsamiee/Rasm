@@ -16,7 +16,7 @@ import structlog
 from structlog.contextvars import bound_contextvars
 from structlog.typing import EventDict, WrappedLogger
 
-from rasm import telemetry
+import rasm_telemetry
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -51,7 +51,7 @@ def test_a_record_outside_a_span_and_without_a_level_holds_neither(handler: logg
 
 def test_an_entry_writes_its_fields_its_event_name_and_its_call_site(handler: logging.Handler, written: list[dict[str, object]]) -> None:
     """A bound logger's entry writes its fields under `attributes` beside the file, line, and function of the call, and its `otel.event.name` as `event_name` after the body."""
-    log = telemetry.logger("suite.entries")
+    log = rasm_telemetry.logger("suite.entries")
     log.addHandler(handler)
     log.setLevel(logging.INFO)
     try:
@@ -105,7 +105,7 @@ def test_a_credential_nested_at_any_depth_is_redacted(path: list[tuple[str, Call
     """A credential field under nested mappings, each one bare or inside a list or tuple, writes `[redacted]` where its value stood, every other part of the field written as given."""
     nested = partial(reduce, lambda held, level: {level[0]: level[1](held)}, path[::-1])
     stream = io.StringIO()
-    telemetry.LogSettings().handler(stream, service="suite", version="1.2.3").handle(
+    rasm_telemetry.LogSettings().handler(stream, service="suite", version="1.2.3").handle(
         logging.makeLogRecord({"msg": "sent", "levelno": logging.INFO, "name": "suite", **nested({field: secret, "frames": 48})})
     )
     attributes = msgspec.json.decode(stream.getvalue(), type=dict[str, object])["attributes"]
@@ -143,7 +143,9 @@ def test_added_processors_read_redacted_fields_and_write_attributes() -> None:
         return {**event_dict, "copied": event_dict["password"]}
 
     stream = io.StringIO()
-    telemetry.LogSettings().handler(stream, copied, service="suite", version="1.2.3").handle(logging.makeLogRecord({"msg": "sent", "levelno": logging.INFO, "name": "suite", "password": "hunter2"}))
+    rasm_telemetry.LogSettings().handler(stream, copied, service="suite", version="1.2.3").handle(
+        logging.makeLogRecord({"msg": "sent", "levelno": logging.INFO, "name": "suite", "password": "hunter2"})
+    )
     attributes = msgspec.json.decode(stream.getvalue(), type=dict[str, object])["attributes"]
     assert isinstance(attributes, dict)
     assert (attributes["password"], attributes["copied"]) == ("[redacted]", "[redacted]")
@@ -152,7 +154,7 @@ def test_added_processors_read_redacted_fields_and_write_attributes() -> None:
 def test_a_path_sink_creates_its_folder_and_rotates_past_its_size(tmp_path: Path) -> None:
     """A log path in a missing folder is created, and past `size` bytes the file rotates, keeping `files` rotated files compressed under `gzip`."""
     log = tmp_path / "logs" / "nested" / "suite.log"
-    handler = telemetry.LogSettings(size=400, files=2, gzip=True).handler(log, service="suite", version="1.2.3")
+    handler = rasm_telemetry.LogSettings(size=400, files=2, gzip=True).handler(log, service="suite", version="1.2.3")
     try:
         for frame in range(12):
             handler.handle(logging.makeLogRecord({"msg": f"frame {frame}", "levelno": logging.INFO, "name": "suite"}))
@@ -169,7 +171,7 @@ def test_a_path_sink_creates_its_folder_and_rotates_past_its_size(tmp_path: Path
 
 def test_an_entry_merges_context_local_fields(handler: logging.Handler, written: list[dict[str, object]]) -> None:
     """Fields bound to the context reach every entry logged inside it beside the entry's own, and no entry logged after it."""
-    log = telemetry.logger("suite.context")
+    log = rasm_telemetry.logger("suite.context")
     log.addHandler(handler)
     log.setLevel(logging.INFO)
     with bound_contextvars(job="Scene 1-24"):
@@ -187,7 +189,7 @@ def test_the_logger_ignores_structlog_process_configuration(handler: logging.Han
         raise structlog.DropEvent
 
     structlog.configure(processors=[dropped])
-    log = telemetry.logger("suite.configured")
+    log = rasm_telemetry.logger("suite.configured")
     log.addHandler(handler)
     log.setLevel(logging.INFO)
     log.info("kept")
@@ -200,7 +202,7 @@ def test_the_logger_ignores_structlog_process_configuration(handler: logging.Han
 
 def test_each_relayed_line_is_one_info_record_written_as_it_is_consumed(caplog: pytest.LogCaptureFixture) -> None:
     """Lines lose trailing space and keep leading space, blank lines are left out, a line that is no UTF-8 is its bytes' `repr`, and each is one `INFO` record under the scope once consumed, before the next line exists."""
-    lines = telemetry.relayed(iter([b"  indented frame 1 \r\n", b"\n", b" \t\n", b"\xffraw\n", b"last"]), caplog.handler, "blender.child")
+    lines = rasm_telemetry.relayed(iter([b"  indented frame 1 \r\n", b"\n", b" \t\n", b"\xffraw\n", b"last"]), caplog.handler, "blender.child")
     first = next(lines)
     assert [record.getMessage() for record in caplog.records] == [first]
     yielded = [first, *lines]
@@ -214,13 +216,13 @@ def test_each_relayed_line_is_one_info_record_written_as_it_is_consumed(caplog: 
 @pytest.mark.parametrize("name,level", [(" DeBug ", 10), ("WARNING", 30), ("critical", 50)])
 def test_a_level_name_reads_in_any_case_with_space_around_it(name: str, level: int) -> None:
     """A structlog level name, any case and surrounding space ignored, reads as its stdlib level number."""
-    settings = telemetry.LogSettings(level=name, filter={"httpx": name})
+    settings = rasm_telemetry.LogSettings(level=name, filter={"httpx": name})
     assert (settings.severity, settings.overrides) == (level, {"httpx": level})
 
 
 def test_unknown_level_names_read_as_notset_and_are_reported() -> None:
     """Names no stdlib level holds read as `NOTSET` (0), each reported with its setting and the names accepted."""
-    settings = telemetry.LogSettings(level="loud", filter={"httpx": "chatty", "anyio": "debug"})
+    settings = rasm_telemetry.LogSettings(level="loud", filter={"httpx": "chatty", "anyio": "debug"})
     assert (settings.severity, settings.overrides) == (0, {"httpx": 0, "anyio": 10})
     assert [(setting, value) for setting, value, _ in settings.unrecognized] == [("level", "loud"), ("filter", "httpx=chatty")]
     assert all({"debug", "warning", "critical"} <= set(accepted.split()) for _, _, accepted in settings.unrecognized)
@@ -231,5 +233,5 @@ def test_a_variable_supplies_each_field_an_argument_leaves_out(monkeypatch: pyte
     monkeypatch.setenv("LOG_LEVEL", "error")
     monkeypatch.setenv("LOG_FILES", "3")
     monkeypatch.setenv("LOG_FILTER", '{"httpx": "debug"}')
-    settings = telemetry.LogSettings(files=5)
+    settings = rasm_telemetry.LogSettings(files=5)
     assert (settings.severity, settings.files, settings.overrides) == (40, 5, {"httpx": 10})

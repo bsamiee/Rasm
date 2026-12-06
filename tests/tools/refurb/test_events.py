@@ -8,8 +8,8 @@ import pytest
 import structlog
 lazy from refurb.error import Error
 
-from rasm.refurb import fullname
-from rasm.refurb.events import check, ErrorLostLogFieldError
+from rasm_refurb import fullname
+from rasm_refurb.events import check, ErrorLostLogFieldError
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name            = "rasm-opencolorio-stubs"
+name            = "pyopencolorio-stubs"
 version         = "0.1.0"
 description     = "PyOpenColorIO stubs pybind11-stubgen generates at build time from the OpenColorIO release Blender bundles"
 license         = "MIT"

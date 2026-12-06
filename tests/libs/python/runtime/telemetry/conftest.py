@@ -10,7 +10,7 @@ from opentelemetry.test.globals_test import reset_logging_globals, reset_metrics
 import pytest
 import structlog
 
-from rasm.telemetry import LogSettings
+from rasm_telemetry import LogSettings
 
 # --- [SERVICES] -------------------------------------------------------------------------
 

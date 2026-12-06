@@ -3,15 +3,10 @@
 
     <PropertyGroup Label="Rhino Host">
         <RhinoHost>true</RhinoHost>
+        <CustomBeforeMicrosoftCSharpTargets>$(MSBuildThisFileDirectory)RhinoTest.targets</CustomBeforeMicrosoftCSharpTargets>
     </PropertyGroup>
 
     <Import Project="../../../Directory.Build.props" />
-
-    <PropertyGroup Label="Target Framework">
-        <TargetFramework />
-        <TargetFrameworks>$(RepoTargetFramework);$(RepoTargetFramework)-windows</TargetFrameworks>
-        <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    </PropertyGroup>
 
     <PropertyGroup Label="Configurations">
         <Configurations>Interface;Headless;Debug</Configurations>

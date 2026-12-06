@@ -9,7 +9,7 @@
             "binaryDir": "${sourceDir}/.artifacts/cmake/${presetName}",
             "installDir": "${sourceDir}/.artifacts/cmake/${presetName}/prefix",
             "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-            "errors": { "author": true, "unusedCli": true },
+            "errors": { "author": true, "unusedCli": true, "nonTargetDirective": true },
             "cacheVariables": {
                 "CMAKE_C_STANDARD": "23",
                 "CMAKE_CXX_STANDARD": "26",
@@ -41,11 +41,45 @@
                 "CMAKE_DISABLE_PRECOMPILE_HEADERS": true
             }
         },
+        {
+            "name": "tidy-fix",
+            "hidden": true,
+            "inherits": "tidy",
+            "environment": { "CLANG_TIDY_FIXES": "${sourceDir}/.artifacts/cmake/${presetName}/fixes" },
+            "cacheVariables": {
+                "CMAKE_C_CLANG_TIDY": "$env{CLANG_TIDY};--warnings-as-errors=-*",
+                "CMAKE_CXX_CLANG_TIDY": "$env{CLANG_TIDY};--warnings-as-errors=-*",
+                "CMAKE_OBJCXX_CLANG_TIDY": "$env{CLANG_TIDY};--warnings-as-errors=-*",
+                "CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR": "$env{CLANG_TIDY_FIXES}",
+                "CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR": "$env{CLANG_TIDY_FIXES}",
+                "CMAKE_OBJCXX_CLANG_TIDY_EXPORT_FIXES_DIR": "$env{CLANG_TIDY_FIXES}"
+            }
+        },
         { "name": "default", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         { "name": "release", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
-        { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero" } },
-        { "name": "tsan", "inherits": "llvm", "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] }, "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "thread" } },
+        {
+            "name": "asan",
+            "inherits": "llvm",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "RASM_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero",
+                "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/asan/vcpkg_installed",
+                "VCPKG_TARGET_TRIPLET": "llvm-asan"
+            }
+        },
+        {
+            "name": "tsan",
+            "inherits": "llvm",
+            "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] },
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "RASM_SANITIZERS": "thread",
+                "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/tsan/vcpkg_installed",
+                "VCPKG_TARGET_TRIPLET": "llvm-tsan"
+            }
+        },
         { "name": "lint", "inherits": ["llvm", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
+        { "name": "fix", "inherits": ["llvm", "tidy-fix"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         {
             "name": "unreal",
             "inherits": "tree",
@@ -73,8 +107,17 @@
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/xcode.cmake"
             }
         },
-        { "name": "xcode-asan", "inherits": "xcode", "cacheVariables": { "RASM_SANITIZERS": "address;undefined;nullability;local-bounds" } },
-        { "name": "xcode-lint", "inherits": ["xcode", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
+        {
+            "name": "xcode-asan",
+            "inherits": "xcode",
+            "cacheVariables": {
+                "RASM_SANITIZERS": "address;undefined;nullability;local-bounds",
+                "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode-asan/vcpkg_installed",
+                "VCPKG_TARGET_TRIPLET": "xcode-asan"
+            }
+        },
+        { "name": "xcode-lint", "inherits": ["xcode", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
+        { "name": "xcode-fix", "inherits": ["xcode", "tidy-fix"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
     ],
     "buildPresets": [
         { "name": "report", "hidden": true, "nativeToolOptions": ["-k", "0"] },
@@ -83,10 +126,12 @@
         { "name": "asan", "inherits": "report", "configurePreset": "asan" },
         { "name": "tsan", "inherits": "report", "configurePreset": "tsan" },
         { "name": "lint", "inherits": "report", "configurePreset": "lint" },
+        { "name": "fix", "inherits": "report", "configurePreset": "fix" },
         { "name": "unreal", "inherits": "report", "configurePreset": "unreal" },
         { "name": "xcode", "inherits": "report", "configurePreset": "xcode" },
         { "name": "xcode-asan", "inherits": "report", "configurePreset": "xcode-asan" },
-        { "name": "xcode-lint", "inherits": "report", "configurePreset": "xcode-lint" }
+        { "name": "xcode-lint", "inherits": "report", "configurePreset": "xcode-lint" },
+        { "name": "xcode-fix", "inherits": "report", "configurePreset": "xcode-fix" }
     ],
     "testPresets": [
         { "name": "report", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "jobs": "", "noTestsAction": "error" } },

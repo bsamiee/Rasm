@@ -3,6 +3,7 @@
 [package]
 name              = "rasm-numerical-analysis-tests"
 edition.workspace = true
+publish           = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

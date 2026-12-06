@@ -35,7 +35,7 @@
     },
     "nx": {
         "targets": {
-            "codegen--emscripten": {
+            "codegen": {
                 "executor": "nx:run-commands",
                 "options": {
                     "commands": [
@@ -72,9 +72,11 @@
                     "description": "Builds harfbuzzjs with Emscripten, config-override.h appended to its own, into dist"
                 }
             },
-            "clean--emscripten": {
+            "clean": {
+                "executor": "@rasm/nx:clean",
                 "options": {
                     "patterns": [
+                        "...",
                         "{projectRoot}/.cache/harfbuzzjs"
                     ]
                 },

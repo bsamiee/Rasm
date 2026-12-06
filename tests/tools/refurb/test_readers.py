@@ -4,7 +4,7 @@ from textwrap import dedent
 
 import pytest
 
-from rasm.refurb.readers import ErrorNameReadersError
+from rasm_refurb.readers import ErrorNameReadersError
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

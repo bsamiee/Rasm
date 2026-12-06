@@ -1,0 +1,34 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "cwd": {
+            "type": "string",
+            "description": "Cargo workspace root, relative to the Nx workspace root",
+            "default": "."
+        },
+        "dylint": {
+            "type": "boolean",
+            "description": "Runs cargo dylint upgrade --quiet before upgrading Cargo requirements when true",
+            "default": false
+        },
+        "dryRun": {
+            "type": "boolean",
+            "description": "Default from NX_DRY_RUN"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "additionalProperties": true,
+    "description": "Upgrades Dylint libraries when present, moves unpinned Cargo requirements to their newest releases including qualifying prereleases, formats manifests with Tombi when installed, and updates Cargo.lock"
+}

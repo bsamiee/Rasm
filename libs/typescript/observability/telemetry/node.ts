@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { dirname, join, parse } from 'node:path';
 import process, { type ProcessEventMap } from 'node:process';
 import type { TemporalityPreference } from '@effect/opentelemetry/OtelMetrics';
@@ -11,9 +12,9 @@ import type { IMetricReader, MetricProducer, PushMetricExporter } from '@opentel
 import type { StartSdkFromConfigOptions, StartSdkFromEnvOptions } from '@opentelemetry/sdk-node';
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
 import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, Cause, Config, Context, Duration, Effect, Equal, Exit, Formatter, Function, Layer, Logger, LogLevel, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, type Scope, String, Struct } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Equal, Exit, Formatter, Function, Layer, Logger, LogLevel, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, type Scope, String, Struct } from 'effect';
 import { HttpTraceContext } from 'effect/http';
-import envPaths from 'env-paths';
+import { UserDirectories } from 'effect/persistence';
 import { LogFilter } from '#/log-filter';
 import { LogRecord } from '#/log-record';
 import { NodeMetrics } from '#/node-metrics';
@@ -69,6 +70,18 @@ const MetricProtocol = Schema.Literals(Struct.keys(METRIC_EXPORTERS));
 const ConfigAttributeValue = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.String.pipe(Schema.Array, Schema.mutable), Schema.Finite.pipe(Schema.Array, Schema.mutable), Schema.Boolean.pipe(Schema.Array, Schema.mutable)]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const resolveLogDirectory = (serviceName: string) => {
+    const dirs = UserDirectories.make();
+    const resolve = process.platform === 'darwin' ? Effect.map(dirs.home, (home) => join(home, 'Library', 'Logs', serviceName)) : dirs.state(serviceName);
+    return resolve.pipe(
+        Effect.catchReason('PlatformError', 'NotFound', () => {
+            const home = homedir();
+            return Effect.provideService(resolve, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { ...process.env, HOME: home, USERPROFILE: home } }));
+        }),
+        Effect.orDie,
+    );
+};
 
 const readDiagLevel = Config.schema(NonEmptyToken, 'OTEL_LOG_LEVEL').pipe(Effect.map(diagLogLevelFromString), Effect.filterOrFail(Predicate.isNotUndefined), Effect.orElseSucceed(Function.constant(DiagLogLevel.WARN)));
 
@@ -547,12 +560,13 @@ const layerFromConfig = Effect.fnUntraced(function* (
         ...(Option.isSome(backupsOption) ? { backups: backupsOption.value } : undefined),
     };
     const resolvedTarget = results.target.pipe(readOption, Option.getOrElse(Function.constant(target)));
+    const resolvedFile = resolvedTarget === 'stderr' ? undefined : { path: file ?? join(yield* resolveLogDirectory(resource.serviceName), `${resource.serviceName}.log`), rotation: resolvedRotation };
     const base = layer({
         ...rest,
         resource,
         level: level ?? results.level.pipe(readOption, Option.getOrElse(References.MinimumLogLevel.defaultValue)),
         filter: { ...filter, ...results.filter.pipe(readOption, Option.getOrElse(Record.empty<string, LogLevel.LogLevel>)) },
-        ...(resolvedTarget === 'stderr' ? undefined : { file: { path: file ?? join(envPaths(resource.serviceName, { suffix: '' }).log, `${resource.serviceName}.log`), rotation: resolvedRotation } }),
+        ...(resolvedFile === undefined ? undefined : { file: resolvedFile }),
     });
     return Effect.forEach(
         Record.toEntries(Record.filterMap(results, (result) => (result._tag === 'Failure' ? Result.succeed(result.failure) : Result.failVoid))),

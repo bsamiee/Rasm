@@ -1,54 +1,58 @@
+import { copyFile, glob, readFile } from 'node:fs/promises';
 import { findPackageJSON } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import process from 'node:process';
-import { layer } from '@effect/platform-node/NodeServices';
 import { checks } from '@rasm/vite/checks';
 import { singleExecutable } from '@rasm/vite/single-executable';
-import { Array, Effect, FileSystem, Struct } from 'effect';
 import Macros from 'unplugin-macros/vite';
-import type { Plugin, Rolldown, UserConfigFnPromise } from 'vite';
+import { defineConfig, normalizePath, type Plugin, type Rolldown, withFilter } from 'vite';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const MACRO_IMPORT = /(?:^|[^\w$])['"]?type['"]?\s*:\s*['"]macro['"]/u;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const listFiles = (fs: FileSystem.FileSystem, root: string, pattern: string) =>
-    Effect.map(
-        fs.glob(pattern, { root }),
-        Array.map((file) => join(root, file)),
-    );
+const requirePackageDir = (manifest: string | undefined, specifier: string): string => {
+    if (manifest === undefined) {
+        throw new Error(`${specifier} resolves to no package.json`);
+    }
+    return dirname(manifest);
+};
+const compilerLibDir = (): string => {
+    const specifier = `@typescript/typescript-${process.platform}-${process.arch}`;
+    return join(requirePackageDir(findPackageJSON(specifier, import.meta.resolve('@typescript/native/package.json')), specifier), 'lib');
+};
+const listFiles = (cwd: string, pattern: string): Promise<string[]> => Array.fromAsync(glob(pattern, { cwd }), (file) => join(cwd, file)).then((files) => files.toSorted());
+const readAsset = ([fileName, originalFileName]: readonly [string, string]) => readFile(originalFileName).then((source) => ({ type: 'asset' as const, fileName, originalFileName, source }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default Effect.fnUntraced(
-    function* () {
-        const directory = import.meta.dirname;
-        const [fs, context] = yield* Effect.all([FileSystem.FileSystem, Effect.context<never>()]);
-        const compiler = Effect.map(Effect.fromNullishOr(findPackageJSON(`@typescript/typescript-${process.platform}-${process.arch}`, import.meta.resolve('@typescript/native/package.json'))), (found) => join(dirname(found), 'lib'));
-        const assets = Effect.gen(function* () {
-            const [vendors, root] = yield* Effect.all([
-                Effect.forEach([findPackageJSON('@types/photoshop', import.meta.url), findPackageJSON('@adobe/premierepro', import.meta.url), findPackageJSON('@adobe/cc-ext-uxp-types', import.meta.url), findPackageJSON('indesign-uxp-types', import.meta.url)], (found) => Effect.fromNullishOr(found)),
-                compiler,
-            ]);
-            const [declared, libraries] = yield* Effect.all([Effect.forEach(vendors, (manifest) => listFiles(fs, dirname(manifest), '**/{*.d.ts,package.json}')), listFiles(fs, root, '**/*.d.ts')]);
-            return yield* Effect.forEach([...Array.map(Array.flatten(declared), (file) => [relative(directory, file), file] as const), ...Array.map(libraries, (file) => [join('typescript', relative(root, file)), file] as const)], ([fileName, file]) =>
-                fs.readFile(file).pipe(Effect.bindTo('source'), Effect.map(Struct.assign({ fileName }))),
+const directory = import.meta.dirname;
+
+const declarations: Plugin = {
+    name: 'declarations',
+    apply: 'build',
+    sharedDuringBuild: true,
+    buildStart(this: Rolldown.PluginContext): Promise<void> {
+        const root = compilerLibDir();
+        const vendorDirs = [
+            requirePackageDir(findPackageJSON('@types/photoshop', import.meta.url), '@types/photoshop'),
+            requirePackageDir(findPackageJSON('@adobe/premierepro', import.meta.url), '@adobe/premierepro'),
+            requirePackageDir(findPackageJSON('@adobe/cc-ext-uxp-types', import.meta.url), '@adobe/cc-ext-uxp-types'),
+            requirePackageDir(findPackageJSON('indesign-uxp-types', import.meta.url), 'indesign-uxp-types'),
+        ];
+        return Promise.all([Promise.all(vendorDirs.map((dir) => listFiles(dir, '**/{*.d.ts,package.json}'))), listFiles(root, '**/*.d.ts')])
+            .then(([declared, libraries]) => Promise.all([...declared.flat().map((file) => [normalizePath(relative(directory, file)), file] as const), ...libraries.map((file) => [normalizePath(join('typescript', relative(root, file))), file] as const)].map(readAsset)))
+            .then((assets) =>
+                assets.forEach((asset) => {
+                    this.emitFile(asset);
+                }),
             );
-        });
-        const declarations = {
-            name: 'declarations',
-            apply: 'build',
-            buildStart(this: Rolldown.PluginContext): Promise<void> {
-                return Effect.flatMap(
-                    assets,
-                    Effect.forEach((asset) => Effect.sync(() => this.emitFile({ type: 'asset', ...asset })), { discard: true }),
-                ).pipe(Effect.runPromiseWith(context));
-            },
-            writeBundle: ({ dir = directory }) => Effect.runPromiseWith(context)(compiler.pipe(Effect.flatMap((root) => fs.copyFile(join(root, 'tsc.original'), join(dir, 'tsc'))))),
-        } satisfies Plugin;
-        return {
-            build: { rolldownOptions: { output: { codeSplitting: false } } },
-            plugins: [checks(), Macros(), declarations, yield* singleExecutable(join(directory, 'main.ts'), 'server')],
-        };
     },
-    Effect.provide(layer),
-    Effect.runPromise,
-) satisfies UserConfigFnPromise;
+    writeBundle: ({ dir = directory }) => copyFile(join(compilerLibDir(), 'tsc.original'), join(dir, 'tsc')),
+};
+
+export default defineConfig({
+    plugins: [checks(), withFilter(Macros(), { transform: { id: { include: [/\.[cm]?[jt]sx?$/u], exclude: [/node_modules/u, /\.d\.[cm]?ts$/u] }, code: MACRO_IMPORT } }), declarations, singleExecutable(join(directory, 'main.ts'), 'server')],
+});

@@ -4,15 +4,16 @@
 name              = "derang-tests"
 edition.workspace = true
 description       = "Debugger suite: the built derang binary driving one fixture program per language"
+publish           = false
 
 [package.metadata.cargo-shear]
 ignored = ["derang"] # Artifact dependency the suite reads through `CARGO_BIN_FILE_DERANG`, no source names it
 
 [package.metadata.nx]
 implicitDependencies = ["Derang.Fixture"] # The .NET fixture the suite builds at test time, whose sources hash into its tasks
-tags                 = ["os:darwin"]
+platforms            = ["darwin"]
 
-[package.metadata.nx.targets.test--nextest]
+[package.metadata.nx.targets.test]
 inputs = [
     "...",
     "{workspaceRoot}/.config/mise*.toml",

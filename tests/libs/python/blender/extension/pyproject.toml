@@ -7,19 +7,6 @@ requires-python = "==3.13.*"
 
 dependencies = ["expression", "rasm-extension", "rasm-records"]
 
-# --- [UV] -------------------------------------------------------------------------------
-
-[tool.uv.sources]
-rasm-extension = { workspace = "../../../../../libs/python/blender" }
-rasm-records   = { workspace = "../../../../.." }
-
-# --- [BLENDER] --------------------------------------------------------------------------
-
-[tool.rasm.blender]
-manifest  = "blender_manifest.toml"
-workspace = "../../../../../libs/python/blender"
-modes     = ["case", "ui"]
-
 # --- [RUFF] -----------------------------------------------------------------------------
 
 [tool.ruff]

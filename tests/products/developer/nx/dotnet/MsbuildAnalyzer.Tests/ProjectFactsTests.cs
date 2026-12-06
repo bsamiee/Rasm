@@ -14,13 +14,11 @@ public sealed class ProjectFactsWorkspace() : Analyzed(
         ("locked/App/packages.lock.json", Lock),
         ("locked/Custom/Custom.csproj", TempWorkspace.Project("<PropertyGroup><NuGetLockFilePath>locks/custom.json</NuGetLockFilePath></PropertyGroup>")),
         ("locked/Custom/locks/custom.json", JsonElement.Parse("""{ "version": 2, "dependencies": { "net10.0": {} } }""").GetRawText()),
-        ("stated/Plugin/Plugin.csproj", """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net10.0-windows</TargetFrameworks><EnableWindowsTargeting>true</EnableWindowsTargeting></PropertyGroup><ItemGroup><NxTag Include="host:rhino" /><NxImplicitDependency Include="Host" /></ItemGroup><ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'"><NxTag Include="os:windows" /><NxEnvironmentInput Include="HOST_INSTALLER" /></ItemGroup></Project>"""),
-        ("stated/External/External.csproj", TempWorkspace.Project($"""<ItemGroup><UpToDateCheckInput Include="{typeof(ProjectFactsTests).Assembly.Location}" /><UpToDateCheckInput Include="Inside.txt" /></ItemGroup>""")),
-        ("stated/External/Inside.txt", ""),
+        ("stated/Plugin/Plugin.csproj", """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net10.0-windows</TargetFrameworks><EnableWindowsTargeting>true</EnableWindowsTargeting><TestHost>rhino</TestHost></PropertyGroup><ItemGroup><NxImplicitDependency Include="Host" /></ItemGroup><ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'"><NxEnvironmentInput Include="HOST_INSTALLER" /></ItemGroup></Project>"""),
+        ("stated/App/App.csproj", TempWorkspace.Project("<PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>")),
         ("stated/Rules/Rules.csproj", TempWorkspace.Project()),
         ("stated/Rules/AnalyzerReleases.Shipped.md", ""),
         ("stated/Rules/AnalyzerReleases.Unshipped.md", ""),
-        ("release/nuget.config", """<configuration><config><add key="defaultPushSource" value="https://api.nuget.org/v3/index.json" /></config></configuration>"""),
         ("release/Directory.Build.props", "<Project><PropertyGroup><Version>2.0.0</Version></PropertyGroup></Project>"),
         ("release/Own/Own.csproj", TempWorkspace.Project("<PropertyGroup><Version>1.0.0</Version><PackageId>fixture-own</PackageId></PropertyGroup>")),
         ("release/Inherited/Inherited.csproj", TempWorkspace.Project("<PropertyGroup><IsPackable>false</IsPackable><PackageId>fixture-inherited</PackageId></PropertyGroup>"))
@@ -78,23 +76,28 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
     // --- [STATED]
 
     [Fact]
-    public void TagsEnvironmentInputsAndPlatformsComeFromEveryFrameworkEvaluationAndImplicitDependenciesFromTheProject() {
+    public void TestHostEnvironmentInputsAndPlatformsComeFromEveryFrameworkEvaluationAndImplicitDependenciesFromTheProject() {
         Node node = analyzed.Node("stated/Plugin/Plugin.csproj");
 
-        Assert.Equal(["host:rhino", "os:windows"], node.Tags);
+        Assert.Equal("rhino", node.TestHost);
+        Assert.Equal("library", node.ProjectType);
         Assert.Equal(["HOST_INSTALLER"], node.Environment);
         Assert.Equal(["Host"], node.Implicit);
         Assert.Equal(["Linux", "Windows", "macOS"], node.Platforms);
     }
 
     [Fact]
-    public void ExternalFilesAreTheBuildInputsOutsideTheWorkspace() =>
-        Assert.Equal([typeof(ProjectFactsTests).Assembly.Location], analyzed.Node("stated/External/External.csproj").External);
+    public void ExecutableProjectReportsApplicationProjectType() {
+        Node node = analyzed.Node("stated/App/App.csproj");
+
+        Assert.Equal("application", node.ProjectType);
+        Assert.Null(node.TestHost);
+    }
 
     [Fact]
     public void ReleaseNotesAreTheAnalyzerReleaseFilesOfTheProject() {
         Assert.Equal(new Tracking("stated/Rules/AnalyzerReleases.Shipped.md", "stated/Rules/AnalyzerReleases.Unshipped.md"), analyzed.Node("stated/Rules/Rules.csproj").Releases);
-        Assert.Null(analyzed.Node("stated/External/External.csproj").Releases);
+        Assert.Null(analyzed.Node("stated/App/App.csproj").Releases);
     }
 
     // --- [RELEASE]
@@ -104,8 +107,7 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
         Node own = analyzed.Node("release/Own/Own.csproj");
         Node inherited = analyzed.Node("release/Inherited/Inherited.csproj");
 
-        Assert.Equal(("fixture-own", true, true), (own.Name, own.Versioned, own.Pushed));
-        Assert.Equal(("Inherited", false, true), (inherited.Name, inherited.Versioned, inherited.Pushed));
-        Assert.False(analyzed.Node("graph/libs/Core/Core.csproj").Pushed);
+        Assert.Equal(("fixture-own", true), (own.Name, own.Versioned));
+        Assert.Equal(("Inherited", false), (inherited.Name, inherited.Versioned));
     }
 }

@@ -4,8 +4,8 @@ from hypothesis import given, strategies
 import numpy as np
 import pytest
 
-from rasm.imaging import Coding, Depth
-from rasm.testing import settled
+from rasm_imaging import Coding, Depth
+from rasm_testing import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -1,0 +1,147 @@
+import { Buffer } from 'node:buffer';
+import { hash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { execute as attach } from '@rasm/nx/executors/attach';
+import { prependPath, it as workspaced } from '@rasm/testing/nx';
+import { describe, expect, vi } from 'vitest';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ARCHIVE_CONTENT = 'archive';
+const ARCHIVE_DIGEST = `sha256:${hash('sha256', Buffer.from(ARCHIVE_CONTENT))}`;
+
+const rhino = {
+    'rhino/marker-1.2.4-rh8-any.yak': ARCHIVE_CONTENT,
+    'rhino/project.json': JSON.stringify({
+        name: 'marker',
+        targets: {
+            pack: { executor: 'nx:noop', outputs: ['{projectRoot}/*.yak'] },
+            attach: { executor: '@rasm/nx:attach', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*' }] },
+        },
+    }),
+};
+
+const releaseJson = (tag: string, assets: readonly { readonly name: string; readonly digest: string | null }[] = []) => JSON.stringify({ data: { repository: { release: { tagName: tag, releaseAssets: { nodes: assets } } } } });
+
+const noReleaseJson = JSON.stringify({ data: { repository: { release: null } } });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const it = workspaced
+    .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
+    .extend('baseGraph', { scope: 'file' }, ({ fileWorkspace }) => fileWorkspace.write(rhino).graph({}))
+    .extend('released', ({ workspace, baseGraph }) => (files: Readonly<Record<string, string>>, tags: readonly string[], release?: object, lookup = `printf '%s\\n' '${releaseJson('marker@1.2.4')}'`) => {
+        prependPath(join(workspace.root, '.bin'), { gh: String.raw`[ "$1 $2" = 'api graphql' ] && { ${lookup}; exit; }; printf '%s\n' "$@" > "$(dirname "$0")/../gh.txt"` });
+        const git = workspace.write({ '.gitignore': '.bin\n.artifacts\n*.yak\n*.txt\n', 'nx.json': JSON.stringify({ release: release ?? { projects: ['*'], projectsRelationship: 'independent' } }), ...files }).committed(...tags);
+        return { graph: baseGraph, git, recorded: (file: string) => (existsSync(join(workspace.root, file)) ? readFileSync(join(workspace.root, file), 'utf-8').trim().split('\n') : []) };
+    });
+
+describe('attach executor', () => {
+    it.for([
+        { case: 'its own tag', tags: ['other@2.0.0', 'marker@1.2.4'], release: undefined, uploaded: ['release', 'upload', 'marker@1.2.4', 'rhino/marker-1.2.4-rh8-any.yak'] },
+        { case: 'only the tag of another project', tags: ['other@2.0.0'], release: undefined, uploaded: [] },
+        { case: 'the tag a fixed releaseTag.pattern makes', tags: ['v1.2.4'], release: { projects: ['marker'], releaseTag: { pattern: 'v{version}' } }, uploaded: ['release', 'upload', 'v1.2.4', 'rhino/marker-1.2.4-rh8-any.yak'] },
+        {
+            case: 'the tag a group pattern naming its group makes',
+            tags: ['tools/marker@1.2.4'],
+            release: { groups: { tools: { projects: ['*'], projectsRelationship: 'independent', releaseTag: { pattern: '{releaseGroupName}/{projectName}@{version}' } } } },
+            uploaded: ['release', 'upload', 'tools/marker@1.2.4', 'rhino/marker-1.2.4-rh8-any.yak'],
+        },
+        {
+            case: 'a prerelease alone under a release tag stating strictPreid false',
+            tags: ['marker@1.2.4-beta.1'],
+            release: { projects: ['*'], projectsRelationship: 'independent', releaseTag: { strictPreid: false } },
+            uploaded: ['release', 'upload', 'marker@1.2.4-beta.1', 'rhino/marker-1.2.4-rh8-any.yak'],
+        },
+        { case: 'a prerelease alone under the strict preid Nx defaults to, which reads stable tags alone', tags: ['marker@1.2.4-beta.1'], release: undefined, uploaded: [] },
+    ])('uploads absent packed files without --clobber where HEAD holds $case: $uploaded', async ({ tags, release, uploaded }, { workspace, released }) => {
+        const { graph, recorded } = released(rhino, tags, release, `printf '%s\\n' '${releaseJson(tags.at(-1) ?? '')}'`);
+
+        await attach({}, workspace.context(graph, 'marker', 'attach'));
+
+        expect(recorded('gh.txt')).toStrictEqual(uploaded);
+    });
+
+    it.for([
+        { case: 'two releases tagged oldest first', tags: ['marker@1.2.3', 'marker@1.2.4'] },
+        { case: 'two releases tagged newest first', tags: ['marker@1.2.4', 'marker@1.2.3'] },
+        { case: 'a prerelease tagged before its release', tags: ['marker@1.2.4-beta.1', 'marker@1.2.4'] },
+        { case: 'a release tagged before its prerelease', tags: ['marker@1.2.4', 'marker@1.2.4-beta.1'] },
+    ])('uploads to the tag of the highest version where HEAD holds $case', async ({ tags }, { workspace, released }) => {
+        const { graph, recorded } = released(rhino, tags);
+
+        await attach({}, workspace.context(graph, 'marker', 'attach'));
+
+        expect(recorded('gh.txt')).toStrictEqual(['release', 'upload', 'marker@1.2.4', 'rhino/marker-1.2.4-rh8-any.yak']);
+    });
+
+    it('skips an asset whose remote digest matches while uploading only absent assets in the same release', async ({ workspace, released, log }) => {
+        const { graph, recorded } = released({ ...rhino, 'rhino/marker-1.2.4-rh9-any.yak': 'second' }, ['marker@1.2.4'], undefined, `printf '%s\\n' '${releaseJson('marker@1.2.4', [{ name: 'marker-1.2.4-rh8-any.yak', digest: ARCHIVE_DIGEST }])}'`);
+
+        await attach({}, workspace.context(graph, 'marker', 'attach'));
+
+        expect(recorded('gh.txt')).toStrictEqual(['release', 'upload', 'marker@1.2.4', 'rhino/marker-1.2.4-rh9-any.yak']);
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('digest matches'));
+    });
+
+    it('skips uploading entirely when every remote asset digest matches its local sha256', async ({ workspace, released, log }) => {
+        const { graph, recorded } = released(rhino, ['marker@1.2.4'], undefined, `printf '%s\\n' '${releaseJson('marker@1.2.4', [{ name: 'marker-1.2.4-rh8-any.yak', digest: ARCHIVE_DIGEST }])}'`);
+
+        await attach({}, workspace.context(graph, 'marker', 'attach'));
+
+        expect(recorded('gh.txt')).toStrictEqual([]);
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('digest matches'));
+    });
+
+    it.for([
+        { case: 'a differing digest', digest: 'sha256:0000' },
+        { case: 'no digest (null)', digest: null },
+    ])('fails without uploading when an existing release asset holds $case', async ({ digest }, { workspace, released }) => {
+        const { graph, recorded } = released(rhino, ['marker@1.2.4'], undefined, `printf '%s\\n' '${releaseJson('marker@1.2.4', [{ name: 'marker-1.2.4-rh8-any.yak', digest }])}'`);
+
+        await expect(attach({}, workspace.context(graph, 'marker', 'attach'))).rejects.toThrow(/digest mismatch/iu);
+        expect(recorded('gh.txt')).toStrictEqual([]);
+    });
+
+    it('creates the release of the tag with the packed files where GitHub answers that the tag has none', async ({ workspace, released }) => {
+        const { graph, recorded } = released(rhino, ['marker@1.2.4'], undefined, `printf '%s\\n' '${noReleaseJson}'`);
+
+        await attach({}, workspace.context(graph, 'marker', 'attach'));
+
+        expect(recorded('gh.txt')).toStrictEqual(['release', 'create', 'marker@1.2.4', '--verify-tag', 'rhino/marker-1.2.4-rh8-any.yak']);
+    });
+
+    it('fails where gh cannot read the release of the tag, and creates and uploads nothing', async ({ workspace, released }) => {
+        const { graph, recorded } = released(rhino, ['marker@1.2.4'], undefined, "echo 'HTTP 401: Bad credentials (https://api.github.com/graphql)' >&2; exit 1");
+
+        const attached = attach({}, workspace.context(graph, 'marker', 'attach'));
+
+        await expect(attached).rejects.toThrow(/^gh api graphql .+ exited 1: HTTP 401: Bad credentials \(https:\/\/api\.github\.com\/graphql\)$/u);
+        expect(recorded('gh.txt')).toStrictEqual([]);
+    });
+
+    it('uploads nothing where the project tag sits on an earlier commit than HEAD', async ({ workspace, released }) => {
+        const { graph, git, recorded } = released(rhino, ['marker@1.2.4']);
+        git('commit', '--quiet', '--allow-empty', '--message', 'later');
+
+        await attach({}, workspace.context(graph, 'marker', 'attach'));
+
+        expect(recorded('gh.txt')).toStrictEqual([]);
+    });
+
+    it('previews the upload and release creation without --clobber, stripping dry-run from forwarded words', async ({ workspace, released, log }) => {
+        const { graph, recorded } = released(rhino, []);
+
+        await attach({ dryRun: true, __unparsed__: ['--dry-run=true', '--repo', 'owner/marker'] }, workspace.context(graph, 'marker', 'attach'));
+
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^would run: gh release upload .+ rhino\/marker-1\.2\.4-rh8-any\.yak --repo owner\/marker\n.+: gh release create .+ --verify-tag rhino\/marker-1\.2\.4-rh8-any\.yak --repo owner\/marker$/u));
+        expect(recorded('gh.txt')).toStrictEqual([]);
+    });
+
+    it('refuses where the build it depends on wrote no file, naming the task', async ({ workspace, released }) => {
+        const { graph } = released({ 'rhino/project.json': rhino['rhino/project.json'] }, ['marker@1.2.4']);
+
+        await expect(attach({}, workspace.context(graph, 'marker', 'attach'))).rejects.toThrow('marker:pack');
+    });
+});

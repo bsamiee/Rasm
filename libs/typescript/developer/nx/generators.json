@@ -1,7 +1,7 @@
 {
     "generators": {
         "executor-schemas": {
-            "factory": "./dist/generators/executor-schemas/generator#generate",
+            "implementation": "./dist/generators/executor-schemas/generator#generate",
             "schema": "./generators/executor-schemas/schema.json",
             "description": "Writes the schema.json and description of each executors.json row from the options schema of its executor"
         }

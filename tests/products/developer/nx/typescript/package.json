@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-nx-typescript",
     "private": true,
-    "description": "@rasm/nx-typescript suites over project and task graphs in temporary workspaces, and tsc and pnpm runs of inferred targets",
+    "description": "@rasm/nx-typescript suites over project and task graphs in temporary workspaces, and tsc, oxlint, and pnpm runs of inferred targets",
     "type": "module",
     "devDependencies": {
         "@cloudflare/config": "catalog:",
@@ -12,6 +12,7 @@
         "cf": "catalog:",
         "nx": "catalog:",
         "oxlint": "catalog:",
+        "publint": "catalog:",
         "vitest": "catalog:"
     }
 }

@@ -4,5 +4,13 @@
         "types": ["node"]
     },
     "include": ["**/*.node.ts"],
-    "references": [{ "path": "../../platform/object-model/tsconfig.lib.json" }, { "path": "../../../system/process" }]
+    "exclude": ["dist"],
+    "references": [
+        {
+            "path": "../../platform/object-model/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../system/process"
+        }
+    ]
 }

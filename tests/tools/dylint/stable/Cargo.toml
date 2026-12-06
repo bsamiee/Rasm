@@ -4,6 +4,7 @@
 name              = "rasm-lints-tests-stable"
 edition.workspace = true
 rust-version      = "1.100"
+publish           = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

@@ -1,5 +1,9 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "files": [],
-    "references": [{ "path": "./tsconfig.browser.json" }, { "path": "./tsconfig.lib.json" }]
+    "compilerOptions": {
+        "lib": ["esnext", "dom"],
+        "types": ["node"]
+    },
+    "include": ["**/*.ts"],
+    "exclude": ["dist"]
 }

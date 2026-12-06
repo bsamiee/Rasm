@@ -4,6 +4,7 @@
 name              = "rasm-testing"
 edition.workspace = true
 description       = "Test fixtures kept after a failed test: folders"
+publish           = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

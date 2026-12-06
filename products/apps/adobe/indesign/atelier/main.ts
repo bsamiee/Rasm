@@ -1,6 +1,6 @@
 import { events } from '@rasm/indesign/events/listeners';
 import { adjust, call, change, findChange, font, fontSource, inspect, kerns, preflight, render, runs, typeset } from '@rasm/indesign/requests/handlers';
-import { Typeset } from '@rasm/indesign/requests/records';
+import { Adjust, Call, Change, FindChange, Inspect, Preflight, Typeset } from '@rasm/indesign/requests/records';
 import { InDesign } from '@rasm/indesign/scripting/application';
 import { read } from '@rasm/indesign/scripting/properties';
 import { suppressDialogs } from '@rasm/indesign/scripting/script-preferences';
@@ -20,7 +20,7 @@ import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpPlugin } from '@rasm/uxp/plugin';
 import { Spectrum } from '@rasm/uxp/spectrum';
 import { Array, Cause, Effect, Function, flow, Layer, Match, Number, Option, Record, Result, Schema, Scope, Semaphore, Stream, Struct } from 'effect';
-import { Tools } from '#/tools';
+import { Tool, Toolkit } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -118,6 +118,30 @@ const panel = Effect.fnUntraced(function* (root: HTMLElement, fork: <A, X>(work:
     );
     yield* Effect.sync(refresh);
 }, runScript);
+
+const Tools = Toolkit.make(
+    Tool.make('read', {
+        description: 'Reads an object view with named fields, or collection members with named fields. With no fields, a viewed object reads its collections, another object every field, and a member none. slice cuts members and style runs of text',
+        parameters: Inspect,
+        success: Inspect.Result,
+        failure: UxpPeer.Failure,
+    }).annotate(Tool.Readonly, true),
+    Tool.make('change', { description: 'Writes object fields in one undo step. One refused field rolls back the step, and the failure names each refused field by path', parameters: Change, success: Change.Result, failure: UxpPeer.Failure }),
+    Tool.make('call', { description: 'Calls an object or collection method (add, remove, place, exportFile) in one undo step. atelier://object-model/indesign/{name} lists its parameters', parameters: Call, success: Call.Result, failure: UxpPeer.Failure }),
+    Tool.make('find_change', {
+        description: 'Finds matches and, when change is given, changes each in one undo step, with preferences reset before and restored after. scope takes a document, story, text, or page item, the current document when absent. slice cuts listed matches',
+        parameters: FindChange,
+        success: FindChange.Result,
+        failure: UxpPeer.Failure,
+    }),
+    Tool.make('adjust', { description: 'Adds kerning, tracking, baseline shift, or mark offsets in one undo step. Text defaults refuse kerning', parameters: Adjust, success: Adjust.Result, failure: UxpPeer.Failure }),
+    Tool.make('preflight', {
+        description: 'Reads preflight issues per document, every open one with live preflight on when document is absent. With no profile, finished live results return at once, else a run under the live or working profile waits for its end',
+        parameters: Preflight,
+        success: Preflight.Result,
+        failure: UxpPeer.Failure,
+    }).annotate(Tool.Readonly, true),
+);
 
 UxpPlugin.serve({
     layer: UxpPlugin.dial({

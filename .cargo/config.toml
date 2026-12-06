@@ -25,26 +25,6 @@ max-crate-age  = "1 month"
 max-git-co-age = "1 week"
 max-git-db-age = "1 month"
 
-# --- [PROFILE] --------------------------------------------------------------------------
-
-# --- [DEV]
-
-# Cargo rejects member `[lints]` overrides with `workspace = true`, and Tombi's `Cargo.toml` schema rejects profile `rustflags`
-[profile.dev.package]
-rasm-site             = { rustflags = ["-Aunsafe_code"] }         # PROJ `proj_factors` uses `proj-sys` FFI until `proj` provides a wrapper
-rasm-process          = { rustflags = ["-Aunsafe_code"] }         # Windows `OpenProcessToken` and `CreateEnvironmentBlock`, the environment block they return read through raw pointers, `OpenProcess` with `RegisterWaitForSingleObject` and `UnregisterWaitEx` waiting on a process exit, tokio's `AsyncFd::register_with_interest` over an owned kqueue or pidfd, and the `TIOCNOTTY` ioctl releasing the controlling terminal
-derang                = { rustflags = ["-Aunsafe_code"] }         # Security.framework `SecStaticCodeCreateWithPath` and `SecCodeCopySigningInformation` filling out-pointers, the `kSecCodeInfo` key statics, and the CF dictionary casts reading the signing of a program lldb traces
-rasm-dependency-graph = { rustflags = ["-Aclippy::expect_used"] } # petgraph requires checked `Acyclic::try_from` for graphs and subgraphs acyclic by construction
-
-# --- [RELEASE]
-
-# Separate release and dev profiles require repeated overrides for `check` under release, bench, and dist
-[profile.release.package]
-rasm-site             = { rustflags = ["-Aunsafe_code"] }
-rasm-process          = { rustflags = ["-Aunsafe_code"] }
-derang                = { rustflags = ["-Aunsafe_code"] }
-rasm-dependency-graph = { rustflags = ["-Aclippy::expect_used"] }
-
 # --- [RESOLVER] -------------------------------------------------------------------------
 
 [resolver]
@@ -62,7 +42,8 @@ git                 = "shallow-deps"
 # --- [BUILD]
 
 checksum-freshness = true
-profile-rustflags  = true
+rustc-unicode      = true
+rustdoc-depinfo    = true
 
 # --- [CACHE]
 

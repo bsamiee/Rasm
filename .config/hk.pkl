@@ -38,6 +38,19 @@ steps {
   }
   ["clang-format"] = (Builtins.clang_format) {
     glob = "**/*.{c,cpp,cppm,ixx,cc,cxx,m,mm,hpp,hh,hxx,h,ipp,inl,tpp,metal}"
+    batch = true
+    check {
+      command {
+        argv =
+          List(
+            "clang-format",
+            "--dry-run",
+            "-Werror",
+            "--fail-on-incomplete-format",
+            "{{files}}",
+          )
+      }
+    }
     check_diff = new CommandSpec {
       command = new Command {
         argv =
@@ -130,7 +143,7 @@ steps {
   ["gersemi"] {
     glob = "**/{CMakeLists.txt,*.cmake}{,.in}"
     local gersemi =
-      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake .cache/vcpkg/functions/installed"#
+      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "${CACHE_DIR:-.cache}/vcpkg/functions/installed""#
     check = new CommandSpec {
       command = "\(gersemi) --check --diff {{files}}"
       effect = "read"
@@ -172,7 +185,7 @@ steps {
         "Java8ApiChecker", // Java 8 API restrictions conflict with scripts targeting Ghidra's JDK
         "MissingJavadoc", // Ghidra scripts use section dividers and need no Javadoc
         "RequireExplicitNullMarking",
-        "Var", // CLAUDE.md disallows checks that require `@Var` on reassigned locals
+        "Var", // AGENTS.md disallows checks that require `@Var` on reassigned locals
         "Varifier" // PMD's `UseExplicitTypes` rejects `var` added by fix
       )
     local lint = "-path" // Ghidra's release omits JARs its manifests list in `Class-Path`
@@ -196,6 +209,19 @@ steps {
   local clangConfigs = List("**/.clang-format", "**/.clang-tidy", "**/.clangd")
   ["oxfmt"] = (Builtins.oxfmt) {
     glob = (super.glob as List<String>) + clangConfigs
+    exclude =
+      (super.exclude as List<String>)
+        + List(
+          "**/*.md",
+          "**/*.toml",
+          "**/*.xcassets/**",
+          "**/*.icon/**",
+          "**/vcpkg.json",
+          "**/packages*.lock.json",
+          ".config/mise/locks/**",
+          "assets/**",
+          "plugins/*/*/skills/*/assets/**",
+        )
     depends = List("ryl", "stylelint")
   }
   ["pkl-format"] = (Builtins.pkl_format) { depends = "editorconfig-checker" }
@@ -212,11 +238,15 @@ steps {
     fix { command { argv = rustfmt + List("{{files}}") } }
   }
   ["ryl"] = (Builtins.ryl) {
+    local ryl = List("ryl", "check", "--no-progress")
     types = null
     match_any =
       List(new FileSelector { types = List("yaml") }, new FileSelector { glob = clangConfigs })
     depends = "jactionlint"
-    check { command { argv = List("ryl", "check", "--output-format", "standard", "{{files}}") } }
+    check { command { argv = ryl + List("--output-format", "standard", "{{files}}") } }
+    check_list_files { command { argv = ryl + List("--list-files", "{{files}}") } }
+    check_diff { command { argv = ryl + List("--diff", "{{files}}") } }
+    fix { command { argv = ryl + List("--fix", "{{files}}") } }
     diagnostic_format = "stylish"
   }
   ["shellcheck"] = (Builtins.shellcheck)
@@ -309,7 +339,7 @@ steps {
           for file do
             case "$file" in *"$newline"*) printf 'Nx cannot check a path containing a newline: %s\n' "$file" >&2; exit 1 ;; esac
           done
-          printf '%s\n' "$@" | env -u NO_COLOR FORCE_COLOR=0 pnpm nx affected -t check--tsc check--oxlint check--xcodebuild --stdin --outputStyle=static-failures-only
+          printf '%s\n' "$@" | env -u NO_COLOR FORCE_COLOR=0 pnpm nx affected -t check --stdin --outputStyle=static-failures-only
           """#
         effect = "write"
       }
@@ -323,13 +353,6 @@ steps {
     }
     ["swiftlint"] = (Builtins.swiftlint) {
       local swiftlint = List("swiftlint", "lint", "--quiet", "--config", ".config/swiftlint.yml")
-      env {
-        ["MACOSX_DEPLOYMENT_TARGET"] =
-          Regex(#"(?m)^MACOSX_DEPLOYMENT_TARGET *= *(\S+)"#)
-            .findMatchesIn(read("xcode.xcconfig").text)
-            .first
-            .groups[1]!!.value
-      }
       check { command { argv = swiftlint + List("{{files}}") } }
       fix { command { argv = swiftlint + List("--fix", "{{files}}") } }
       diagnostic_format = "gcc-paren"

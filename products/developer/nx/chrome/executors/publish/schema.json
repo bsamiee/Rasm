@@ -1,0 +1,39 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "dryRun": {
+            "type": "boolean",
+            "description": "Prints gate decisions and planned upload without uploading or submitting, default from NX_DRY_RUN"
+        },
+        "credential": {
+            "type": "string",
+            "description": "Environment variable holding the Chrome Web Store OAuth access token",
+            "default": "CHROME_WEB_STORE_TOKEN"
+        },
+        "publisher": {
+            "type": "string",
+            "description": "Environment variable holding the Chrome Web Store publisher ID",
+            "default": "CHROME_WEB_STORE_PUBLISHER"
+        },
+        "deployTarget": {
+            "type": "string",
+            "description": "Target that creates store.json and its item ID when absent",
+            "default": "deploy"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "additionalProperties": true,
+    "description": "Uploads packed Chrome extension archives to the Chrome Web Store API after gating on HEAD tag and credentials, then submits them for review"
+}

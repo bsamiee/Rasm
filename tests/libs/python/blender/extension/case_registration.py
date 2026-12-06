@@ -7,8 +7,8 @@ from typing import Annotated, override, TYPE_CHECKING
 import bpy
 from expression import Error, Ok
 
-from rasm.extension.data import Identity, Refusal, Registration
-from rasm.extension.settings import Attachment
+from rasm_extension.data import Identity, Refusal, Registration
+from rasm_extension.settings import Attachment
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

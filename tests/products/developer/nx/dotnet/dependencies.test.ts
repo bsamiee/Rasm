@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
-import { createDependencies, createNodes } from '@rasm/nx-dotnet';
+import plugin from '@rasm/nx-dotnet';
 import { Effect, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { it } from '#/analyzer';
@@ -28,7 +28,7 @@ describe('project references', () => {
                 'libs/Core/Core.csproj': project([]),
                 'libs/Shared/Shared.csproj': project([]),
             })
-            .graph({ createNodes, createDependencies });
+            .graph(plugin);
 
         expect(new Set(graph.dependencies['App'])).toStrictEqual(
             new Set([
@@ -39,13 +39,13 @@ describe('project references', () => {
     });
 
     it('links an NxImplicitDependency item to the project it names where another project sits in a folder of that name', async ({ workspace }) => {
-        const graph = await workspace.write({ 'apps/App/App.csproj': project([]).replace('<ItemGroup>', '<ItemGroup>\n    <NxImplicitDependency Include="Core" />'), 'Core/Shell.csproj': project([]), 'libs/Core/Core.csproj': project([]) }).graph({ createNodes, createDependencies });
+        const graph = await workspace.write({ 'apps/App/App.csproj': project([]).replace('<ItemGroup>', '<ItemGroup>\n    <NxImplicitDependency Include="Core" />'), 'Core/Shell.csproj': project([]), 'libs/Core/Core.csproj': project([]) }).graph(plugin);
 
         expect(graph.dependencies['App']).toStrictEqual([{ source: 'App', target: 'Core', type: 'implicit' }]);
     });
 
     it('infers both projects of a ProjectReference cycle with an edge each way', async ({ workspace }) => {
-        const graph = await workspace.write({ 'a/a.csproj': project(['../b/b.csproj']), 'b/b.csproj': project(['../a/a.csproj']) }).graph({ createNodes, createDependencies });
+        const graph = await workspace.write({ 'a/a.csproj': project(['../b/b.csproj']), 'b/b.csproj': project(['../a/a.csproj']) }).graph(plugin);
 
         expect([graph.dependencies['a'], graph.dependencies['b']]).toStrictEqual([[{ source: 'a', target: 'b', type: 'static' }], [{ source: 'b', target: 'a', type: 'static' }]]);
     });
@@ -64,7 +64,7 @@ describe('locked packages', () => {
                 },
             },
         };
-        const graph = await workspace.write({ 'apps/App/App.csproj': project([]), 'apps/App/packages.lock.json': JSON.stringify(lock) }).graph({ createNodes, createDependencies });
+        const graph = await workspace.write({ 'apps/App/App.csproj': project([]), 'apps/App/packages.lock.json': JSON.stringify(lock) }).graph(plugin);
 
         expect({
             serilog: graph.externalNodes?.['nuget:Serilog@4.3.0'],
@@ -103,16 +103,17 @@ describe('central package versions', () => {
                 'libs/Shared/Shared.csproj': project([]).replace('  </PropertyGroup>', `    <NuGetLockFilePath Condition="'$(SolutionName)' == 'First'">${lock}</NuGetLockFilePath>\n  </PropertyGroup>`),
                 [lockPath]: locked('4.3.0', 'c2VyaWxvZw=='),
             })
-            .graph({ createNodes, createDependencies });
-        const hashes = (held: ProjectGraph) => Promise.all(['First', 'Second'].map((solution) => workspace.hashed(held, solution, 'check--dotnet-restore')));
+            .graph(plugin);
+        const hashes = (held: ProjectGraph) => Promise.all(['First', 'Second'].map((solution) => workspace.hashed(held, solution, 'check--dotnet')));
         const before = await hashes(graph);
 
-        const after = await hashes(await workspace.write({ [lockPath]: locked('4.3.1', 'bmV4dA==') }).graph({ createNodes, createDependencies }));
+        const after = await hashes(await workspace.write({ [lockPath]: locked('4.3.1', 'bmV4dA==') }).graph(plugin));
 
         expect(after.map((hash, index) => hash !== before[index])).toStrictEqual([true, false]);
     });
 
-    it.for(['apps/App/Directory.Build.props', 'apps/App/restore.xml', 'apps/App/NuGet.Config', 'solutions/First/Directory.Solution.props', 'solutions/First/restore-settings.xml', 'solutions/First/before.First.sln.targets'])('hashes %s into only the solution restore that reads it', async (file, { workspace }) => {
+    it('hashes restore props, imports, NuGet configs, and solution targets into only the solution restore that reads them', async ({ workspace }) => {
+        const files = ['apps/App/Directory.Build.props', 'apps/App/restore.xml', 'apps/App/NuGet.Config', 'solutions/First/Directory.Solution.props', 'solutions/First/restore-settings.xml', 'solutions/First/before.First.sln.targets'] as const;
         const graph = await workspace
             .write({
                 'solutions/First/First.slnx': '<Solution><Project Path="../../apps/App/App.csproj" /></Solution>\n',
@@ -126,9 +127,11 @@ describe('central package versions', () => {
                 'solutions/First/before.First.sln.targets': '<Project />\n',
                 'solutions/First/restore-settings.xml': '<Project />\n',
             })
-            .graph({ createNodes, createDependencies });
+            .graph(plugin);
 
-        expect(['First', 'Second'].map((solution) => graph.nodes[solution]?.data.targets?.['check--dotnet-restore']?.inputs?.includes(`{workspaceRoot}/${file}`))).toStrictEqual([true, false]);
+        const [firstInputs, secondInputs] = [graph.nodes['First']?.data.targets?.['check--dotnet']?.inputs ?? [], graph.nodes['Second']?.data.targets?.['check--dotnet']?.inputs ?? []];
+
+        expect(files.map((file) => [firstInputs.includes(`{workspaceRoot}/${file}`), secondInputs.includes(`{workspaceRoot}/${file}`)])).toStrictEqual(files.map(() => [true, false]));
     });
 
     it('keeps native restore and catalog upgrade inputs scoped to the files each reads', async ({ workspace }) => {
@@ -145,7 +148,7 @@ describe('central package versions', () => {
                 [member]: nugetConfig('https://member.example/v3/index.json'),
                 [solution]: nugetConfig('https://solution.example/v3/index.json'),
             })
-            .graph({ createNodes, createDependencies });
+            .graph(plugin);
         const restoreGraph = join(workspace.root, 'restore-graph.json');
         execFileSync(...workspace.spawned('dotnet', ['msbuild', 'First.slnx', '-t:GenerateRestoreGraphFile', `-p:RestoreGraphOutputPath=${restoreGraph}`, '-p:RestoreLockedMode=true'], { cwd: join(workspace.root, 'solutions/First') }));
         const layout = Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Schema.String, Schema.Struct({ restore: Schema.Struct({ configFilePaths: Schema.Array(Schema.String) }) })) }));
@@ -154,15 +157,15 @@ describe('central package versions', () => {
 
         expect([configs.includes(join(workspace.root, member)), configs.includes(join(workspace.root, solution))]).toStrictEqual([true, false]);
 
-        const hash = await workspace.hashed(graph, 'First', 'check--dotnet-restore');
-        const after = await workspace.write({ [solution]: nugetConfig('https://changed.example/v3/index.json') }).graph({ createNodes, createDependencies });
+        const hash = await workspace.hashed(graph, 'First', 'check--dotnet');
+        const after = await workspace.write({ [solution]: nugetConfig('https://changed.example/v3/index.json') }).graph(plugin);
 
-        await expect(workspace.hashed(after, 'First', 'check--dotnet-restore')).resolves.toBe(hash);
+        await expect(workspace.hashed(after, 'First', 'check--dotnet')).resolves.toBe(hash);
         expect(after.nodes['First']?.data.targets?.['upgrade--dotnet']?.inputs).toContain(`{workspaceRoot}/${solution}`);
 
-        const importedChange = await workspace.write({ [imported]: '<Project><!-- changed --></Project>\n' }).graph({ createNodes, createDependencies });
+        const importedChange = await workspace.write({ [imported]: '<Project><!-- changed --></Project>\n' }).graph(plugin);
 
-        await expect(workspace.hashed(importedChange, 'First', 'check--dotnet-restore')).resolves.not.toBe(hash);
+        await expect(workspace.hashed(importedChange, 'First', 'check--dotnet')).resolves.not.toBe(hash);
     });
 
     it.for([
@@ -186,11 +189,11 @@ describe('central package versions', () => {
                 'apps/App/App.csproj': '<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include="Serilog" />\n  </ItemGroup>\n</Project>\n',
                 'apps/App/packages.lock.json': locked('4.3.0', 'c2VyaWxvZw=='),
             })
-            .graph({ createNodes, createDependencies });
-        const [built, checked] = [await workspace.hashed(before, 'App', 'build--dotnet'), await workspace.hashed(before, 'Workspace', 'check--dotnet-restore')];
+            .graph(plugin);
+        const [built, checked] = [await workspace.hashed(before, 'App', 'build'), await workspace.hashed(before, 'Workspace', 'check--dotnet')];
 
-        const after = await workspace.write(edited).graph({ createNodes, createDependencies });
+        const after = await workspace.write(edited).graph(plugin);
 
-        expect([built !== (await workspace.hashed(after, 'App', 'build--dotnet')), checked !== (await workspace.hashed(after, 'Workspace', 'check--dotnet-restore'))]).toStrictEqual([build, restore]);
+        expect([built !== (await workspace.hashed(after, 'App', 'build')), checked !== (await workspace.hashed(after, 'Workspace', 'check--dotnet'))]).toStrictEqual([build, restore]);
     });
 });

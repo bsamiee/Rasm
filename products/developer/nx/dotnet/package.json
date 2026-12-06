@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-dotnet",
     "version": "0.1.0",
-    "description": "Nx plugin inferring MSBuild projects, their restores, builds, checks, tests, fixes, and NuGet releases from one MSBuild evaluation of the workspace",
+    "description": "Standalone Nx plugin for .NET, MSBuild, NuGet, and Rhino Yak packages over one MSBuild evaluation of the workspace",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -14,16 +14,18 @@
         "analyzer/dist/*.dll",
         "analyzer/dist/*.deps.json",
         "analyzer/dist/*.runtimeconfig.json",
+        "analyzer/dist/*.sha256",
         "executors.json",
         "executors/*/schema.json"
     ],
     "type": "module",
+    "sideEffects": false,
     "imports": {
         "#/*.dll": "./*.dll"
     },
     "exports": {
         ".": "./plugin.ts",
-        "./release/version-actions": "./version-actions.ts",
+        "./version-actions": "./version-actions.ts",
         "./executors.json": "./executors.json",
         "./executors/*": "./executors/*/executor.ts",
         "./package.json": "./package.json"
@@ -34,7 +36,7 @@
         },
         "exports": {
             ".": "./dist/plugin.js",
-            "./release/version-actions": "./dist/version-actions.js",
+            "./version-actions": "./dist/version-actions.js",
             "./executors.json": "./executors.json",
             "./executors/*": "./dist/executors/*/executor.js",
             "./package.json": "./package.json"
@@ -42,44 +44,23 @@
         "access": "public"
     },
     "dependencies": {
-        "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
-        "@xml-tools/ast": "catalog:",
-        "@xml-tools/parser": "catalog:",
+        "@rasm/process": "workspace:*",
         "effect": "catalog:",
-        "slimdom": "catalog:",
         "which": "catalog:"
     },
     "devDependencies": {
+        "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
         "@types/which": "catalog:",
         "nx": "catalog:"
     },
     "peerDependencies": {
+        "@nx/devkit": "catalog:peers",
         "nx": "catalog:peers"
     },
     "engines": {
-        "node": ">=27"
+        "node": ">=27.0.0-0"
     },
-    "executors": "./executors.json",
-    "nx": {
-        "targets": {
-            "build--mise": {
-                "command": "mise deps install msbuild-analyzer",
-                "inputs": [
-                    "{workspaceRoot}/products/developer/nx/dotnet/analyzer/{*.cs,MsbuildAnalyzer.csproj,packages.lock.json}",
-                    "{workspaceRoot}/{.config/.globalconfig,.config/ClangSharp.targets,.editorconfig,Directory.Build.props,Directory.Build.targets,Directory.Packages.props,NuGet.config,global.json}",
-                    {
-                        "externalDependencies": []
-                    }
-                ],
-                "outputs": [
-                    "{projectRoot}/analyzer/dist"
-                ],
-                "metadata": {
-                    "description": "Publishes the MSBuild analyzer the plugin spawns into analyzer/dist through its mise deps row, which runs dotnet publish only where a source the row lists changed or an output is missing"
-                }
-            }
-        }
-    }
+    "executors": "./executors.json"
 }

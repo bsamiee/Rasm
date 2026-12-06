@@ -1,0 +1,366 @@
+{
+    // --- [CONFIGURATION] ---------------------------------------------------------------
+
+    "$schema": "../node_modules/@effect/tsgo/oxlint-schema.json",
+    "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node", "react", "jsx-a11y", "effecttsgo"],
+    "jsPlugins": ["@adobe/eslint-plugin-premierepro"],
+    "categories": { "correctness": "error", "suspicious": "error", "pedantic": "error", "perf": "error", "style": "error", "restriction": "error", "nursery": "error" },
+    "options": { "typeAware": true, "denyWarnings": true, "reportUnusedDisableDirectives": "error", "respectEslintDisableDirectives": false },
+
+    // --- [RULES] -----------------------------------------------------------------------
+
+    "rules": {
+        // --- [ADOBE_PREMIEREPRO]
+
+        "@adobe/premierepro/no-action-scope-escape": "error",
+        "@adobe/premierepro/no-async-in-empty-selection": "error",
+        "@adobe/premierepro/no-async-in-execute-transaction": "error",
+        "@adobe/premierepro/no-async-in-locked-access": "error",
+        "@adobe/premierepro/no-empty-selection-escape": "error",
+        "@adobe/premierepro/prefer-locked-access-wrapper": "error",
+        "@adobe/premierepro/prefer-undo-string": "error",
+        "@adobe/premierepro/require-action-lock-scope": "error",
+        "@adobe/premierepro/require-execute-transaction": "error",
+
+        // --- [EFFECTTSGO]
+
+        "effecttsgo/api-stability-leak": "off", // Effect v4 marks core modules (`Path`, `SqlClient`) unstable, which public wrappers expose
+        "effecttsgo/global-json": "off", // `effecttsgo/global-json-in-effect` covers Effect code; sync codecs and tool boundaries call `JSON` directly
+        "effecttsgo/missing-concurrency-option": "off", // Sequential execution is the default `Effect.all` and `Effect.forEach` contract
+        "effecttsgo/missing-pipeable-signature": "off", // Internal helpers take fixed arguments without dual pipeable overloads
+        "effecttsgo/node-builtin-import": "off", // Node boundary modules and build plugins import `node:` built-ins directly
+        "effecttsgo/prefer-effect-array": "off", // Native `Array` methods stay idiomatic for plain synchronous transforms
+        "effecttsgo/prefer-effect-number": "off", // Arithmetic comparisons and rounding stay idiomatic in graphics and geometry math
+        "effecttsgo/prefer-effect-record": "off", // Native `Object` lookups stay idiomatic in plain record helpers and ES5 host scripts
+        "effecttsgo/prefer-effect-string": "off", // Native `String` methods stay idiomatic for plain string operations
+        "effecttsgo/strict-effect-provide": "off", // Executors, test helpers, and layer composition call `Effect.provide` outside main entry points
+        "effecttsgo/yield-in-call-argument": "off", // Inline `yield*` arguments stay idiomatic in expression-oriented Effect generators
+
+        // --- [ESLINT]
+
+        "class-methods-use-this": ["error", { "ignoreOverrideMethods": true }],
+        "complexity": ["error", { "max": 30 }],
+        "func-names": ["error", "as-needed", { "generators": "never" }],
+        "id-length": "off", // `_` that `no-unused-vars` requires, Effect type parameters
+        "max-classes-per-file": "off", // Schema classes of one concept share a file, CLAUDE.md file organization
+        "max-lines": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
+        "max-lines-per-function": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
+        "max-nested-callbacks": ["error", { "max": 3 }],
+        "max-params": ["error", { "max": 10 }],
+        "max-statements": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
+        "new-cap": ["error", { "capIsNew": false }],
+        "no-bitwise": "off", // Flags the operators that binary formats and shell arithmetic are defined in
+        "no-magic-numbers": "off", // Constants stay only where they remove logic, CLAUDE.md
+        "no-empty-pattern": ["error", { "allowObjectPatternsAsParameters": true }], // Vitest and Playwright read a fixture's dependencies from its first parameter, an empty object pattern where it takes none
+        "no-param-reassign": ["error", { "props": true }],
+        "no-redeclare": "off", // Flags value and type pairs of one name, `tsc` reports redeclarations
+        "no-template-curly-in-string": "off", // Flags shell parameter expansions written as the string they are
+        "no-restricted-globals": [
+            "error",
+            { "name": "Buffer", "message": "Import `Buffer` from `node:buffer`, so the load graph sees the host module" },
+            { "name": "chrome", "message": "Call extension APIs through `browser`, which Chrome 148 and later define beside `chrome`" },
+            { "name": "clearImmediate", "message": "Import `clearImmediate` from `node:timers`, so the load graph sees the host module" },
+            { "name": "queueMicrotask", "message": "Schedule cooperative yields through `Effect.yieldNow`" },
+            { "name": "setImmediate", "message": "Import `setImmediate` from `node:timers`, so the load graph sees the host module" }
+        ],
+        "no-restricted-imports": [
+            "error",
+            {
+                "paths": [
+                    { "name": "@effect/platform-node", "message": "Import the module subpath (`@effect/platform-node/NodeRuntime`), the package entry evaluates every Node service module" },
+                    { "name": "adm-zip", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                    { "name": "archiver", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                    { "name": "diff", "message": "Diff text through `TextDiff` from `effect`" },
+                    { "name": "env-paths", "message": "Resolve per-user directories through `UserDirectories` from `effect/persistence`" },
+                    { "name": "fast-xml-builder", "message": "Encode XML through `Xml` from `effect/encoding`" },
+                    { "name": "fast-xml-parser", "message": "Parse XML through `Xml` from `effect/encoding`" },
+                    { "name": "fflate", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                    { "name": "fraction.js", "message": "Represent exact rational numbers through `Rational` from `effect`" },
+                    { "name": "ini", "message": "Parse INI through `Ini.parse` from `effect/encoding`" },
+                    { "name": "json5", "message": "Parse JSON5 through `Json5.parse` from `effect/encoding`" },
+                    { "name": "jsonc-parser", "importNames": ["parse", "parseTree"], "message": "Parse JSONC through `Jsonc.parse` from `effect/encoding`" },
+                    { "name": "jszip", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                    { "name": "node:perf_hooks", "message": "Read monotonic time through `Clock` from `effect`" },
+                    { "name": "node:timers", "message": "Schedule delays and intervals through `Effect.sleep`, `Effect.repeat` with a `Schedule`, or `Effect.yieldNow`" },
+                    { "name": "node:timers/promises", "message": "Schedule delays and intervals through `Effect.sleep`, `Effect.repeat` with a `Schedule`, or `Effect.yieldNow`" },
+                    { "name": "papaparse", "message": "Parse CSV through `Csv` from `effect/encoding`" },
+                    { "name": "rfc6902", "message": "Compute and apply JSON patches through `JsonPatch` from `effect`" },
+                    { "name": "semver", "message": "Parse and compare semantic versions through `SemVer` and `SemVerRange` from `effect`" },
+                    { "name": "shell-quote", "message": "Quote and format shell commands through `CommandLine` from `effect/process`" },
+                    { "name": "smol-toml", "message": "Parse TOML through `Toml.parse` from `effect/encoding`" },
+                    { "name": "verkit", "message": "Parse and compare semantic versions through `SemVer` and `SemVerRange` from `effect`" },
+                    { "name": "yaml", "importNames": ["parse"], "message": "Parse YAML through `Yaml.parse` from `effect/encoding`" }
+                ],
+                "patterns": [
+                    { "group": ["./**", "../**", ".", ".."], "message": "Import the package's own modules through `#/` and other packages by name" },
+                    { "regex": "^@noble/hashes(?:/|$)", "message": "Hash bytes through `hash` from `node:crypto` on Node or `effect/crypto`" },
+                    { "regex": "^csv-(?:parse|stringify)(?:/|$)", "message": "Parse and format CSV through `Csv` from `effect/encoding`" },
+                    { "regex": "^jose(?:/|$)", "message": "Sign, verify, and manage JOSE tokens through `effect/jose`" }
+                ]
+            }
+        ],
+        "no-ternary": "off", // Domain logic stays expression-oriented, CLAUDE.md
+        "no-undef": "off", // `tsc` owns undefined names, oxlint documents the overlap
+        "no-undefined": "off", // `no-shadow-restricted-names` owns the shadowing defect
+        "no-underscore-dangle": ["error", { "allow": ["__error", "__unparsed__", "_meta", "_path", "_tag"] }],
+        "no-unused-vars": ["error", { "args": "all", "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
+        "no-use-before-define": ["error", { "functions": false, "classes": false, "variables": false }],
+        "one-var": ["error", "never"],
+        "sort-imports": "off", // `oxfmt` `sortImports` owns import order
+        "sort-keys": "off", // Members follow domain order, CLAUDE.md file organization
+
+        // --- [IMPORT]
+
+        "import/consistent-type-specifier-style": "off", // Contradicts `typescript/consistent-type-imports` `inline-type-imports`
+        "import/default": "off", // Flags Vite `?inline` and UXP `indesign` imports, `tsc` reports TS1192
+        "import/extensions": [
+            "error",
+            "never",
+            {
+                "checkTypeImports": true,
+                "tsx": "always",
+                "json": "always",
+                "css": "always",
+                "svg": "always",
+                "pathGroupOverrides": [
+                    { "pattern": "#/**", "action": "enforce" },
+                    { "pattern": "**", "action": "ignore" }
+                ]
+            }
+        ],
+        "import/max-dependencies": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
+        "import/no-named-export": "off", // With `import/no-default-export` no export remains
+        "import/no-nodejs-modules": "off", // Scoped to browser code, `no-restricted-globals` requires `node:` imports
+        "import/no-unassigned-import": ["error", { "allow": ["**/*.css", "pdfjs-dist", "core-js/modules/*", "sh-syntax/vendors/wasm_exec"] }],
+        "import/prefer-default-export": "off", // Contradicts `import/no-default-export`
+
+        // --- [JSX_A11Y]
+
+        "jsx-a11y/media-has-caption": "off", // Demands a `<track>`, where open captions burned into the frames, which WCAG 1.2.2 accepts, carry none
+        "jsx-a11y/no-autofocus": ["error", { "ignoreNonDOM": true }],
+
+        // --- [NODE]
+
+        "node/no-sync": "off", // Tests read fixtures synchronously
+        "node/no-top-level-await": "off", // Guards `require(esm)` loading Vitest never uses
+
+        // --- [OXC]
+
+        "oxc/no-async-await": "off", // Effect `asyncFunction` owns `async` outside tests
+        "oxc/no-map-spread": "off", // Fix mutates objects in place, CLAUDE.md functional rule
+        "oxc/no-optional-chaining": "off", // Guards engines older than the `esnext` target
+        "oxc/no-rest-spread-properties": "off", // Guards engines older than the `esnext` target
+
+        // --- [PROMISE]
+
+        "promise/avoid-new": "off", // Effect `newPromise` owns the defect
+        "promise/prefer-await-to-callbacks": "off", // Pushes toward `async`, which Effect `asyncFunction` refuses
+        "promise/prefer-await-to-then": "off", // Pushes toward `async`, which Effect `asyncFunction` refuses
+        "promise/valid-params": "off", // Reads `Effect.catch(effect, handler)` as `Promise#catch`
+
+        // --- [REACT]
+
+        "react/capitalized-calls": "off", // Flags non-component constructors (`PdfDocument`)
+        "react/forbid-component-props": "off", // react-aria components take `className` and `style`
+        "react/function-component-definition": ["error", { "namedComponents": "arrow-function", "unnamedComponents": "arrow-function" }],
+        "react/jsx-filename-extension": ["error", { "extensions": ["tsx"] }],
+        "react/jsx-max-depth": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
+        "react/jsx-no-literals": "off", // Guards translation layers no project holds
+        "react/jsx-props-no-spreading": "off", // Components forward props to their react-aria component, `exceptions` lists each by hand
+        "react/no-multi-comp": ["error", { "ignoreStateless": true }],
+        "react/no-unstable-nested-components": ["error", { "allowAsProps": true }],
+        "react/react-in-jsx-scope": "off", // `jsx: react-jsx` imports the JSX runtime
+        "react/rules-of-hooks": "off", // Reads Effect and Playwright `use` calls as hooks, `**/*.tsx` enables it
+
+        // --- [TYPESCRIPT]
+
+        "typescript/consistent-return": "off", // `noImplicitReturns` owns the defect; flags `return yield*` in void Effect generators that `missingReturnYieldStar` requires
+        "typescript/consistent-type-exports": ["error", { "fixMixedExportsWithInlineTypeSpecifier": true }],
+        "typescript/consistent-type-imports": ["error", { "fixStyle": "inline-type-imports" }],
+        "typescript/explicit-function-return-type": "off", // Forces declarations inference states, CLAUDE.md checker rule
+        "typescript/explicit-member-accessibility": ["error", { "accessibility": "no-public" }],
+        "typescript/explicit-module-boundary-types": "off", // Forces declarations inference states, CLAUDE.md checker rule
+        "typescript/method-signature-style": "off", // Flags the method form a table of per-kind rows needs, as each row types its own parameter through method bivariance
+        "typescript/no-base-to-string": ["error", { "checkUnknown": true }],
+        "typescript/no-confusing-void-expression": ["error", { "ignoreArrowShorthand": true }],
+        "typescript/no-deprecated": ["error", { "allow": [{ "from": "package", "package": "@opentelemetry/semantic-conventions", "name": ["ATTR_GEN_AI_OPERATION_NAME", "ATTR_GEN_AI_PROMPT_NAME", "ATTR_GEN_AI_TOOL_NAME", "ATTR_MCP_METHOD_NAME", "ATTR_MCP_RESOURCE_URI", "METRIC_MCP_SERVER_OPERATION_DURATION"] }] }], // GenAI and MCP names moved to a repository publishing no package, values unchanged
+        "typescript/no-generated-empty-object-type": "off", // `Record<never, never>` is the empty case of `Data.TaggedEnum`
+        "typescript/no-invalid-void-type": "off", // Effect signatures take `void` type arguments (`Effect.callback<void>`)
+        "typescript/no-misused-spread": "off", // Flags class spreads (`{ ...this }`, `{ ...Pg }`), `allow` lists each class by hand
+        "typescript/no-unnecessary-type-arguments": "off", // Flags `Effect.context<never>()`, and omitting it widens `R` to `any` in `Effect.all`
+        "typescript/no-unnecessary-type-parameters": "off", // Counts a class parameter whose one use is its base type argument (`Data.Class<{ env: E }>`) as unused, the shape of every generic data class
+        "typescript/no-unsafe-class-instance-assignment": "off", // Flags every `Schema.Opaque` value, a plain object its class types and never constructs (`new(_: never)`), and host objects a runtime supplies (`D1Database` bindings, `process` as an `EventEmitter`), 142 of its 145 sites; its real finding, a literal standing for the `Schema.Class` `McpSchema.ClientCapabilities`, became `ClientCapabilities.make()`
+        "typescript/prefer-readonly-parameter-types": "off", // Forces declarations inference states, CLAUDE.md checker rule
+        "typescript/promise-function-async": "off", // Pushes toward `async`, which Effect `asyncFunction` refuses
+        "typescript/strict-boolean-expressions": "off", // Effect `strictBooleanExpressions` owns the defect
+        "typescript/unbound-method": "off", // Flags `Intl` getters `lib.d.ts` types as methods, and `import.meta.resolve`
+
+        // --- [UNICORN]
+
+        "unicorn/import-style": ["error", { "styles": { "node:path": { "named": true, "default": false } }, "checkDynamicImport": false }],
+        "unicorn/explicit-length-check": "off", // Reads a boolean field named `length` as a collection length
+        "unicorn/max-nested-calls": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
+        "unicorn/no-array-callback-reference": "off", // Point-free calls, CLAUDE.md functional rule
+        "unicorn/no-array-for-each": "off", // Fix writes a `for...of` loop, CLAUDE.md keeps imperative code at boundaries
+        "unicorn/no-array-method-this-argument": "off", // Reads the function of `Effect.forEach` and `Record.map` as `thisArg`
+        "unicorn/no-array-reduce": "off", // Fix writes a `for` loop, CLAUDE.md keeps imperative code at boundaries
+        "unicorn/no-array-sort": "off", // Reads Effect's pure data-last `Array.sort(order)` as the mutating `Array#sort`
+        "unicorn/no-instanceof-builtins": ["error", { "useErrorIsError": true }],
+        "unicorn/no-null": "off", // Host APIs take `null` (`combineOptionsForExecutor`)
+        "unicorn/no-useless-undefined": ["error", { "checkArguments": false, "checkArrowFunctionBody": false }],
+        "unicorn/number-literal-case": "off", // `oxfmt` writes hex literal case the other way
+        "unicorn/prefer-number-coercion": "off", // Fix reads CSS lengths (`80px`) through `Number`, which returns `NaN`
+        "unicorn/prefer-query-selector": "off", // `getElementById` reads an id without `CSS.escape`
+        "unicorn/text-encoding-identifier-case": ["error", { "withDash": true }],
+        "unicorn/throw-new-error": "off" // Flags `Schema.TaggedError<X>()(...)` class heritage calls
+    },
+
+    // --- [OVERRIDES] -------------------------------------------------------------------
+
+    "overrides": [
+        {
+            "files": ["**/*.config.ts"],
+            "rules": {
+                "no-restricted-imports": [
+                    "error",
+                    {
+                        "paths": [
+                            { "name": "@effect/platform-node", "message": "Import the module subpath (`@effect/platform-node/NodeRuntime`), the package entry evaluates every Node service module" },
+                            { "name": "adm-zip", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                            { "name": "archiver", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                            { "name": "diff", "message": "Diff text through `TextDiff` from `effect`" },
+                            { "name": "env-paths", "message": "Resolve per-user directories through `UserDirectories` from `effect/persistence`" },
+                            { "name": "fast-xml-builder", "message": "Encode XML through `Xml` from `effect/encoding`" },
+                            { "name": "fast-xml-parser", "message": "Parse XML through `Xml` from `effect/encoding`" },
+                            { "name": "fflate", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                            { "name": "fraction.js", "message": "Represent exact rational numbers through `Rational` from `effect`" },
+                            { "name": "ini", "message": "Parse INI through `Ini.parse` from `effect/encoding`" },
+                            { "name": "json5", "message": "Parse JSON5 through `Json5.parse` from `effect/encoding`" },
+                            { "name": "jsonc-parser", "importNames": ["parse", "parseTree"], "message": "Parse JSONC through `Jsonc.parse` from `effect/encoding`" },
+                            { "name": "jszip", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                            { "name": "node:perf_hooks", "message": "Read monotonic time through `Clock` from `effect`" },
+                            { "name": "node:timers", "message": "Schedule delays and intervals through `Effect.sleep`, `Effect.repeat` with a `Schedule`, or `Effect.yieldNow`" },
+                            { "name": "node:timers/promises", "message": "Schedule delays and intervals through `Effect.sleep`, `Effect.repeat` with a `Schedule`, or `Effect.yieldNow`" },
+                            { "name": "papaparse", "message": "Parse CSV through `Csv` from `effect/encoding`" },
+                            { "name": "rfc6902", "message": "Compute and apply JSON patches through `JsonPatch` from `effect`" },
+                            { "name": "semver", "message": "Parse and compare semantic versions through `SemVer` and `SemVerRange` from `effect`" },
+                            { "name": "shell-quote", "message": "Quote and format shell commands through `CommandLine` from `effect/process`" },
+                            { "name": "smol-toml", "message": "Parse TOML through `Toml.parse` from `effect/encoding`" },
+                            { "name": "verkit", "message": "Parse and compare semantic versions through `SemVer` and `SemVerRange` from `effect`" },
+                            { "name": "yaml", "importNames": ["parse"], "message": "Parse YAML through `Yaml.parse` from `effect/encoding`" }
+                        ],
+                        "patterns": [
+                            { "group": ["**/package.json", "#/package.json"], "message": "Build helpers read the project manifest from the directory they take" },
+                            { "group": ["./**", "../**", ".", ".."], "message": "Import the package's own modules through `#/` and other packages by name" },
+                            { "regex": "^@noble/hashes(?:/|$)", "message": "Hash bytes through `hash` from `node:crypto` on Node or `effect/crypto`" },
+                            { "regex": "^csv-(?:parse|stringify)(?:/|$)", "message": "Parse and format CSV through `Csv` from `effect/encoding`" },
+                            { "regex": "^jose(?:/|$)", "message": "Sign, verify, and manage JOSE tokens through `effect/jose`" }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "files": ["**/*.config.ts", "**/server/main.ts", "**/nx/*/plugin.ts", "**/version-actions.ts", "**/conformance/*/rule.ts", "**/.storybook/*.{ts,tsx}", "**/tools/ast-grep/grammars/*.js"],
+            "rules": {
+                "import/no-default-export": "off" // Loaders read default exports
+            }
+        },
+        {
+            "files": ["**/*.es5.ts"], // Adobe hosts run ES3 (ExtendScript) or ES5 (Acrobat SpiderMonkey 24), swc lowers syntax alone
+            "rules": {
+                "guard-for-in": "off",
+                "no-nested-ternary": "off",
+                "no-param-reassign": ["error", { "props": false }], // ES3 has no `Reflect.set`, a host object takes each key by assignment
+                "no-throw-literal": "off", // A refusal crosses the reply as the thrown record's fields, which an `Error` instance never stringifies
+                "prefer-named-capture-group": "off",
+                "prefer-object-has-own": "off",
+                "require-unicode-regexp": "off",
+                "typescript/no-base-to-string": "off",
+                "typescript/no-unsafe-type-assertion": "off", // ES3 has no `Reflect.set`, and host interfaces hold no index signature an assignment writes through
+                "typescript/only-throw-error": "off",
+                "typescript/prefer-string-starts-ends-with": "off",
+                "unicorn/no-nested-ternary": "off",
+                "unicorn/prefer-at": "off",
+                "unicorn/prefer-code-point": "off",
+                "unicorn/prefer-number-properties": "off",
+                "unicorn/prefer-spread": "off", // Spread lowers to `Array.from` helpers ES3 lacks
+                "unicorn/prefer-string-replace-all": "off"
+            }
+        },
+        { "files": ["**/worker.ts"], "rules": { "unicorn/require-post-message-target-origin": "off" } }, // Worker `postMessage` takes no `targetOrigin`
+        { "files": ["**/*.tsx"], "rules": { "react/rules-of-hooks": "error" } },
+        {
+            "files": ["**/plugins/claude/*/hooks/*.ts", "**/plugins/claude/*/skills/*/templates/*.ts", "**/plugins/claude/*/skills/*/scripts/*/hooks/*.js", "**/libs/typescript/ai/harness/claude-code/**/*.ts"], // Claude Code engine modules: a plugin's hooks module files, a skill's template and script mods, and the modules of the engine boundary library
+            "rules": {
+                "func-style": "off", // `claude plugin validate` takes `register` and every function receiving `$` only as a `function` declaration
+                "node/callback-return": "off", // Hooks await `next`, a `claude-code` continuation
+                "unicorn/catch-error-name": "off" // Reads the engine `$` a `claude-code` `on(...).catch` handler takes first as a rejection value
+            }
+        },
+        {
+            "files": ["**/adobe/platform/uxp/host.ts"], // UXP host runtime, `UxpHost.evaluate` runs caller source
+            "rules": { "typescript/no-implied-eval": "off", "typescript/no-unsafe-call": "off" }
+        },
+        {
+            "files": ["**/adobe/platform/extendscript/vite.node.ts"], // unplugin-macros calls a macro export with its `MacroContext` as `this`
+            "rules": { "oxc/no-this-in-exported-function": "off" }
+        },
+        {
+            "files": ["**/*.test.{ts,tsx}", "**/*.spec.ts", "**/*.stories.tsx"],
+            "rules": {
+                "effecttsgo/async-function": "off" // Test runners and Storybook play functions take async callbacks
+            }
+        },
+        {
+            "files": ["**/*.test.{ts,tsx}"],
+            "plugins": ["vitest"],
+            "rules": {
+                "vitest/consistent-test-it": ["error", { "fn": "it" }],
+                "vitest/no-importing-vitest-globals": "off", // Contradicts `prefer-importing-vitest-globals`
+                "vitest/no-standalone-expect": ["error", { "additionalTestBlockFunctions": ["it", "it.each", "it.for", "it.effect", "it.effect.each", "it.live", "it.live.each"] }],
+                "vitest/prefer-called-times": "off", // Contradicts `vitest/prefer-called-once`
+                "vitest/prefer-expect-assertions": ["error", { "onlyFunctionsWithExpectInLoop": true, "onlyFunctionsWithExpectInCallback": true }], // Tests asserting in a loop or callback alone, where a skipped callback leaves the test vacuous
+                "vitest/prefer-lowercase-title": ["error", { "ignore": ["describe"] }],
+                "vitest/prefer-to-be-falsy": "off", // Contradicts `prefer-strict-boolean-matchers`
+                "vitest/prefer-to-be-truthy": "off", // Contradicts `prefer-strict-boolean-matchers`
+                "vitest/require-hook": "off", // Shared suites register cases by a top-level call
+                "vitest/require-test-timeout": "off", // Configuration states departures from defaults
+                "vitest/require-top-level-describe": "off", // Forces a `describe` restating the file subject
+                "vitest/valid-title": ["error", { "ignoreTypeOfDescribeName": true }] // `vitest/prefer-describe-function-title` names a `describe` by the function it tests
+            }
+        },
+        {
+            "files": ["**/*.js"], // Claude Code and Tree-sitter supply untyped arguments and globals to their scripts
+            "rules": {
+                "effecttsgo/async-function": "off",
+                "effecttsgo/strict-boolean-expressions": "off",
+                "typescript/no-unsafe-argument": "off",
+                "typescript/no-unsafe-assignment": "off",
+                "typescript/no-unsafe-call": "off",
+                "typescript/no-unsafe-member-access": "off",
+                "typescript/no-unsafe-return": "off"
+            }
+        },
+        {
+            "files": ["**/plugins/claude/*/workflows/*.js"], // Claude Code workflow scripts: the host reads `meta` as the first statement and runs the body as one async function
+            "rules": {
+                "import/exports-last": "off", // `export const meta` opens the script
+                "unicorn/prefer-module": "off" // The body's top-level `return` is the run's result
+            }
+        },
+        {
+            "files": ["**/products/apps/chrome/**/*.ts"], // Browser extension modules ship to Chrome, where `node:` built-ins never resolve
+            "excludeFiles": ["**/*.config.ts", "**/tests/**"],
+            "rules": {
+                "import/no-nodejs-modules": "error"
+            }
+        },
+        {
+            "files": ["**/tools/ast-grep/grammars/*.js"],
+            "rules": {
+                "no-underscore-dangle": "off" // Tree-sitter grammars name hidden rules `_x`
+            }
+        }
+    ]
+}

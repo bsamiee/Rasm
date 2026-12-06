@@ -1,0 +1,9 @@
+{
+    "executors": {
+        "preview": {
+            "implementation": "./dist/executors/preview/executor#execute",
+            "schema": "./executors/preview/schema.json",
+            "description": "Serves a built Storybook static output directory over HTTP and emits an Nx ready signal once listening"
+        }
+    }
+}

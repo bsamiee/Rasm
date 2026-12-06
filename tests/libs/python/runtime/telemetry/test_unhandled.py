@@ -12,7 +12,7 @@ import msgspec
 import pytest
 from structlog.stdlib import BoundLogger
 
-from rasm.telemetry import logger, unhandled
+from rasm_telemetry import logger, unhandled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

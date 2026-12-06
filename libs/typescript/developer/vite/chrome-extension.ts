@@ -1,63 +1,80 @@
-import { join, parse } from 'node:path';
-import { layer } from '@effect/platform-node/NodeServices';
-import { Frame } from '@rasm/iconography/frame';
-import { Icon } from '@rasm/iconography/icon';
-import { Renderer } from '@rasm/iconography/renderer';
-import { Theme } from '@rasm/iconography/theme';
-import { Array, Cause, Effect, FileSystem, Layer, Predicate, Schema } from 'effect';
-import { build, type Plugin, type ResolvedBuildEnvironmentOptions, type UserConfig, type UserConfigFnPromise } from 'vite';
+import { glob, readFile } from 'node:fs/promises';
+import { join, posix, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Array, Cause, Effect, Order, Predicate, Record, Schema } from 'effect';
+import { build, normalizePath, type Plugin, type ResolvedBuildEnvironmentOptions, type UserConfig, type UserConfigFnPromise } from 'vite';
 import { checks } from '#/checks';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const STORE = { width: 128, padding: 16 } as const;
+const STORE_ICON = { width: 128, padding: 16 } as const;
 const INJECTION = { query: /\?.*$/u, global: 'injected' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Manifest = Schema.fromJsonString(
+const ExtensionManifest = Schema.fromJsonString(
     Schema.Struct({
-        minimum_chrome_version: Schema.String,
-        icons: Schema.Record(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)), Schema.String),
-        background: Schema.Struct({ service_worker: Schema.String }),
-        action: Schema.optionalKey(Schema.Struct({ default_popup: Schema.optionalKey(Schema.String) })),
-        side_panel: Schema.optionalKey(Schema.Struct({ default_path: Schema.String })),
-        options_ui: Schema.optionalKey(Schema.Struct({ page: Schema.String })),
-        web_accessible_resources: Schema.Struct({ resources: Schema.Array(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
+        minimum_chrome_version: Schema.optionalKey(Schema.NonEmptyString),
+        icons: Schema.optionalKey(Schema.Record(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)), Schema.NonEmptyString)),
+        background: Schema.optionalKey(Schema.Struct({ service_worker: Schema.NonEmptyString })),
+        action: Schema.optionalKey(Schema.Struct({ default_popup: Schema.optionalKey(Schema.NonEmptyString) })),
+        side_panel: Schema.optionalKey(Schema.Struct({ default_path: Schema.NonEmptyString })),
+        options_ui: Schema.optionalKey(Schema.Struct({ page: Schema.NonEmptyString })),
+        web_accessible_resources: Schema.Struct({ resources: Schema.Array(Schema.NonEmptyString) }).pipe(Schema.Array, Schema.optionalKey),
     }),
 );
 
-const Brand = Schema.fromJsonString(Schema.Struct({ config: Schema.Struct({ brand: Schema.String }) }));
+const PackageBrand = Schema.fromJsonString(Schema.Struct({ config: Schema.Struct({ brand: Schema.NonEmptyString }) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const collectAssets = Effect.fnUntraced(function* (directory: string, source: string, icons: (typeof Manifest.Type)['icons']) {
-    const [fs, renderer] = yield* Effect.all([FileSystem.FileSystem, Renderer]);
-    const localeListing = fs.readDirectory(join(directory, '_locales')).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([] as readonly string[])));
-    const [localeEntries, icon, { config }] = yield* Effect.all([localeListing, Icon.fromDirectory(join(directory, 'icons'), 'mark'), Effect.flatMap(fs.readFileString(join(directory, 'package.json')), Schema.decodeEffect(Brand))]);
-    const locales = yield* Effect.filter(
-        localeEntries,
-        (entry) =>
-            fs.stat(join(directory, '_locales', entry)).pipe(
-                Effect.map((info) => info.type === 'Directory'),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
-            ),
+const normalizeRelative = (entry: string) => posix.normalize(entry.replace(/^\/+/u, ''));
+
+const entryStem = (entry: string) => posix.join(posix.dirname(entry), posix.parse(entry).name);
+
+const readUtf8 = (filePath: string) => Effect.tryPromise({ try: () => readFile(filePath, 'utf-8'), catch: (cause) => new Cause.UnknownError(cause, `failed to read ${filePath}`) });
+
+const renderIcons = Effect.fnUntraced(function* (directory: string, icons: NonNullable<(typeof ExtensionManifest.Type)['icons']>) {
+    const entries = Object.entries(icons);
+    if (entries.length === 0) {
+        return Array.empty<{ readonly fileName: string; readonly source: Uint8Array }>();
+    }
+    const [{ Frame }, { Icon }, { Renderer }, { Theme }, { layer: nodeServices }] = yield* Effect.tryPromise({
+        try: () => Promise.all([import('@rasm/iconography/frame'), import('@rasm/iconography/icon'), import('@rasm/iconography/renderer'), import('@rasm/iconography/theme'), import('@effect/platform-node/NodeServices')]),
+        catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography icon renderer'),
+    });
+    const [icon, { config }] = yield* Effect.all([Icon.fromDirectory(join(directory, 'icons'), 'mark').pipe(Effect.provide(nodeServices)), readUtf8(join(directory, 'package.json')).pipe(Effect.flatMap(Schema.decodeEffect(PackageBrand)))], { concurrency: 'unbounded' });
+    const theme = yield* Schema.decodeEffect(Theme)({ color: config.brand });
+    const renderer = yield* Effect.provide(Renderer, Renderer.layer);
+    return yield* Effect.forEach(
+        entries,
+        ([size, rawFileName]) => {
+            const width = Number(size);
+            const frame = width === STORE_ICON.width ? Frame.cases.OpticalPad.make({ width, padding: STORE_ICON.padding }) : Frame.square(icon.select(width), width);
+            return Effect.map(renderer.png(icon, { theme, frame }), (source) => ({ fileName: normalizeRelative(rawFileName), source }));
+        },
         { concurrency: 'unbounded' },
     );
-    const theme = yield* Schema.decodeEffect(Theme)({ color: config.brand });
-    const assets = yield* Effect.all(
+});
+
+const collectExtensionAssets = Effect.fnUntraced(function* (directory: string, manifestPath: string) {
+    const [source, localeFiles] = yield* Effect.all([readUtf8(manifestPath), Effect.tryPromise({ try: () => globalThis.Array.fromAsync(glob('_locales/*/messages.json', { cwd: directory })), catch: (cause) => new Cause.UnknownError(cause, `failed to scan locales in ${directory}`) })], { concurrency: 'unbounded' });
+    const manifest = yield* Schema.decodeEffect(ExtensionManifest)(source);
+    const [messages, icons] = yield* Effect.all(
         [
-            ...locales.map((locale) => Effect.map(fs.readFile(join(directory, '_locales', locale, 'messages.json')), (file) => ({ fileName: `_locales/${locale}/messages.json`, source: file }))),
-            ...Object.entries(icons).map(([size, rawFileName]) => {
-                const width = Number(size);
-                const frame = width === STORE.width ? Frame.cases.OpticalPad.make({ width, padding: STORE.padding }) : Frame.square(icon.select(width), width);
-                const fileName = rawFileName.replace(/^\/+/u, '');
-                return Effect.map(renderer.png(icon, { theme, frame }), (file) => ({ fileName, source: file }));
-            }),
+            Effect.forEach(
+                Array.sort(localeFiles, Order.String),
+                (fileName) => {
+                    const originalFileName = join(directory, fileName);
+                    return Effect.tryPromise({ try: () => readFile(originalFileName), catch: (cause) => new Cause.UnknownError(cause, `failed to read ${originalFileName}`) }).pipe(Effect.map((file) => ({ fileName: normalizePath(fileName), originalFileName, source: file })));
+                },
+                { concurrency: 'unbounded' },
+            ),
+            renderIcons(directory, manifest.icons ?? {}),
         ],
         { concurrency: 'unbounded' },
     );
-    return [{ fileName: 'manifest.json', source }, ...assets];
+    return [{ fileName: 'manifest.json', originalFileName: manifestPath, source }, ...messages, ...icons];
 });
 
 const bundleInjection = (entry: string, root: string, target: ResolvedBuildEnvironmentOptions['target']) =>
@@ -81,74 +98,95 @@ const bundleInjection = (entry: string, root: string, target: ResolvedBuildEnvir
         Effect.map(({ output: [chunk] }) => chunk),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const injection = (): Plugin => ({
+const injectionPlugin = (): Plugin => ({
     name: '@rasm/vite/chrome-extension:injection',
     enforce: 'pre',
+    sharedDuringBuild: true,
     resolveId: {
         order: 'pre',
         filter: { id: /\?injection$/u },
         handler(source, importer, options) {
-            return this.resolve(source, importer, options).then((resolved) => (resolved?.external === false ? `\0${resolved.id}` : resolved));
+            return this.resolve(source, importer, { ...options, skipSelf: true }).then((resolved) => (resolved?.external === false ? `\0${resolved.id}` : resolved));
         },
     },
     load: {
         filter: { id: /^\0.*\?injection$/u },
         handler(id) {
-            return bundleInjection(id.slice(1).replace(INJECTION.query, ''), this.environment.config.root, this.environment.config.build.target).pipe(
-                Effect.tap((chunk) =>
-                    Effect.sync(() => {
-                        for (const module of chunk.moduleIds) {
-                            if (!module.startsWith('\0')) {
-                                this.addWatchFile(module.replace(INJECTION.query, ''));
-                            }
-                        }
-                    }),
-                ),
-                Effect.map(({ code, exports }) => ({
-                    code: exports.map((name) => (name === 'default' ? `export default function (...args) { ${code}; return ${INJECTION.global}.default(...args); }` : `export const ${name} = function (...args) { ${code}; return ${INJECTION.global}[${JSON.stringify(name)}](...args); };`)).join('\n'),
-                    moduleType: 'js' as const,
-                })),
+            const entry = id.slice(1).replace(INJECTION.query, '');
+            return bundleInjection(entry, this.environment.config.root, this.environment.config.build.target).pipe(
+                Effect.map(({ code, exports, moduleIds }) => {
+                    moduleIds
+                        .filter((module) => !module.startsWith('\0'))
+                        .forEach((module) => {
+                            this.addWatchFile(module.replace(INJECTION.query, ''));
+                        });
+                    return {
+                        code: exports.map((name) => (name === 'default' ? `export default function (...args) { ${code}; return ${INJECTION.global}.default(...args); }` : `export const ${name} = function (...args) { ${code}; return ${INJECTION.global}[${JSON.stringify(name)}](...args); };`)).join('\n'),
+                        moduleType: 'js' as const,
+                        description: `Self-contained IIFE injection wrapper for ${entry}`,
+                    };
+                }),
                 Effect.runPromise,
             );
         },
     },
 });
 
-const chrome = (directory: string): UserConfigFnPromise =>
-    Effect.fnUntraced(
-        function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const source = yield* fs.readFileString(join(directory, 'manifest.json'));
-            const manifest = yield* Schema.decodeEffect(Manifest)(source);
-            const context = yield* Effect.context<Effect.Services<ReturnType<typeof collectAssets>>>();
-            const embedded = (manifest.web_accessible_resources ?? []).flatMap(({ resources }) => resources.filter((resource) => resource.endsWith('.html') && !resource.includes('*')));
-            const pages = [manifest.action?.default_popup, manifest.side_panel?.default_path, manifest.options_ui?.page, ...embedded].filter(Predicate.isNotUndefined).map((page) => page.replace(/^\/+/u, ''));
-            const sw = parse(manifest.background.service_worker.replace(/^\/+/u, ''));
-            return {
-                build: {
-                    target: `chrome${manifest.minimum_chrome_version}`,
-                    assetsInlineLimit: () => true,
-                    modulePreload: { polyfill: false },
-                    sourcemap: true,
-                    rolldownOptions: { input: [join(sw.dir, `${sw.name}.ts`), ...pages].map((entry) => join(directory, entry)), output: { entryFileNames: '[name].js', sourcemapExcludeSources: true } },
-                },
-                plugins: [
-                    checks(),
-                    injection(),
-                    {
-                        name: '@rasm/vite/chrome-extension:manifest',
-                        generateBundle() {
-                            return collectAssets(directory, source, manifest.icons).pipe(Effect.flatMap(Effect.forEach((file) => Effect.sync(() => this.emitFile({ type: 'asset', ...file })), { discard: true })), Effect.runPromiseWith(context));
-                        },
-                    },
-                ],
-            } satisfies UserConfig;
+const createExtensionConfig = (root: string, manifestPath: string, manifest: typeof ExtensionManifest.Type): UserConfig => {
+    const embedded = (manifest.web_accessible_resources ?? []).flatMap(({ resources }) => resources.filter((resource) => resource.endsWith('.html') && !resource.includes('*')));
+    const pages = Array.dedupe([manifest.action?.default_popup, manifest.side_panel?.default_path, manifest.options_ui?.page, ...embedded].filter(Predicate.isNotUndefined).map(normalizeRelative));
+    const serviceWorker = manifest.background === undefined ? undefined : entryStem(normalizeRelative(manifest.background.service_worker));
+    const input = Record.fromEntries([...(serviceWorker === undefined ? [] : [[serviceWorker, join(root, `${serviceWorker}.ts`)] as const]), ...pages.map((page) => [entryStem(page), join(root, page)] as const)]);
+    const hasIcons = Object.keys(manifest.icons ?? {}).length > 0;
+    return {
+        build: {
+            ...(manifest.minimum_chrome_version !== undefined && { target: `chrome${manifest.minimum_chrome_version}` }),
+            assetsInlineLimit: () => true,
+            modulePreload: { polyfill: false },
+            sourcemap: true,
+            rolldownOptions: { input, output: { entryFileNames: '[name].js' } },
         },
-        Effect.provide(Layer.provideMerge(Renderer.layer, layer)),
-        Effect.runPromise,
-    );
+        plugins: [
+            checks(),
+            injectionPlugin(),
+            {
+                name: '@rasm/vite/chrome-extension:manifest',
+                sharedDuringBuild: true,
+                configResolved(config) {
+                    const dependency = normalizePath(manifestPath);
+                    if (!config.configFileDependencies.includes(dependency)) {
+                        config.configFileDependencies.push(dependency);
+                    }
+                },
+                buildStart() {
+                    this.addWatchFile(manifestPath);
+                    this.addWatchFile(join(root, '_locales'));
+                    if (hasIcons) {
+                        this.addWatchFile(join(root, 'package.json'));
+                        this.addWatchFile(join(root, 'icons'));
+                    }
+                },
+                generateBundle() {
+                    return Effect.gen({ self: this }, function* () {
+                        (yield* collectExtensionAssets(root, manifestPath)).forEach((asset) => {
+                            this.emitFile({ type: 'asset', ...asset });
+                        });
+                    }).pipe(Effect.runPromise);
+                },
+            },
+        ],
+    };
+};
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const chrome = (directory: string): UserConfigFnPromise =>
+    Effect.fnUntraced(function* () {
+        const root = resolve(directory);
+        const manifestPath = fileURLToPath(import.meta.resolve(pathToFileURL(join(root, 'manifest.json')).href));
+        const manifest = yield* readUtf8(manifestPath).pipe(Effect.flatMap(Schema.decodeEffect(ExtensionManifest)));
+        return createExtensionConfig(root, manifestPath, manifest);
+    }, Effect.runPromise);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

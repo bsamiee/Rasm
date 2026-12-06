@@ -6,8 +6,8 @@ from types import ModuleType
 import bpy
 from expression import Error, NOTHING, Ok, Some
 
-from rasm.extension.data import Identity, Ownership, Saved
-from rasm.records import Fault, Outcome, Reason
+from rasm_extension.data import Identity, Ownership, Saved
+from rasm_records import Fault, Outcome, Reason
 
 # --- [OPERATIONS] ------------------------------------------------------------------------
 

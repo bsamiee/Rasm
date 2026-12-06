@@ -1,0 +1,55 @@
+{
+    "name": "@rasm/nx-claude-code",
+    "version": "0.1.0",
+    "description": "Nx plugin inferring Claude Code plugin packaging, installation, release versioning, and Claude/Codex marketplace sync from .claude-plugin/plugin.json manifests",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "products/developer/nx/claude-code"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "generators.json",
+        "generators/*/schema.json"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        ".": "./plugin.ts",
+        "./version-actions": "./version-actions.ts",
+        "./generators.json": "./generators.json",
+        "./generators/*": "./generators/*/generator.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "exports": {
+            ".": "./dist/plugin.js",
+            "./version-actions": "./dist/version-actions.js",
+            "./generators.json": "./generators.json",
+            "./generators/*": "./dist/generators/*/generator.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*",
+        "effect": "catalog:",
+        "jsonc-parser": "catalog:"
+    },
+    "devDependencies": {
+        "@nx/devkit": "catalog:",
+        "@types/node": "catalog:",
+        "nx": "catalog:"
+    },
+    "peerDependencies": {
+        "@nx/devkit": "catalog:peers",
+        "nx": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    },
+    "generators": "./generators.json"
+}

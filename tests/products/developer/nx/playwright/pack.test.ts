@@ -1,9 +1,7 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
-import { createNodes } from '@rasm/nx-playwright';
-import { execute } from '@rasm/nx/executors/clean';
-import { environment } from '@rasm/testing/nx';
-import { describe, expect, vi } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import plugin from '@rasm/nx-playwright';
+import { describe, expect } from 'vitest';
 import { it as installed } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -19,23 +17,29 @@ const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
     workspace.write({ 'apps/e2e/package.json': '{"name":"e2e"}', 'apps/e2e/smoke.spec.js': drawn('smoke'), 'apps/e2e/store.media.js': drawn('tile') });
 });
 
-describe('pack--playwright of config projects whose own outputDir sits under outputPath', () => {
-    it('writes the images of those projects alone into its outputs, and test--playwright leaves them unrun and undeclared', async ({ workspace }) => {
-        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media') }).graph({ createNodes }, routed);
+describe('pack of config projects whose own outputDir sits under outputPath', () => {
+    it('writes the images of those projects alone into its outputs, without depending on or hashing test files, and test leaves them unrun and undeclared', async ({ workspace }) => {
+        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media') }).graph(plugin, routed);
 
-        const tested = await workspace.run(graph, 'e2e', 'test--playwright');
+        const tested = await workspace.run(graph, 'e2e', 'test');
         const before = workspace.files('node_modules', 'tmp');
-        const packed = await workspace.run(graph, 'e2e', 'pack--playwright');
+        const packed = await workspace.run(graph, 'e2e', 'pack');
         const written = workspace.files('node_modules', 'tmp').difference(before);
 
         expect({
             succeeded: [tested.success, packed.success],
+            packDependsOnTest: graph.nodes['e2e']?.data.targets?.['pack']?.dependsOn?.includes('test') ?? false,
+            packExcludesSpec: graph.nodes['e2e']?.data.targets?.['pack']?.inputs?.includes('!{workspaceRoot}/apps/e2e/smoke.spec.js') ?? false,
+            testExcludesMedia: graph.nodes['e2e']?.data.targets?.['test']?.inputs?.includes('!{workspaceRoot}/apps/e2e/store.media.js') ?? false,
             imagedByTest: [...before].filter((file) => file.endsWith('.png')).map((file) => file.split('/').slice(0, 4).join('/')),
             imagedByPack: [...written].filter((file) => file.endsWith('.png')),
-            cachedByPack: [...workspace.cached(graph, 'e2e', 'pack--playwright')].filter((file) => file.endsWith('.png')),
-            cachedByTest: [...workspace.cached(graph, 'e2e', 'test--playwright')].filter((file) => file.endsWith('tile.png')),
+            cachedByPack: [...workspace.cached(graph, 'e2e', 'pack')].filter((file) => file.endsWith('.png')),
+            cachedByTest: [...workspace.cached(graph, 'e2e', 'test')].filter((file) => file.endsWith('tile.png')),
         }).toStrictEqual({
             succeeded: [true, true],
+            packDependsOnTest: false,
+            packExcludesSpec: true,
+            testExcludesMedia: true,
             imagedByTest: ['.artifacts/playwright/e2e/test-results'],
             imagedByPack: [expect.stringMatching(/^\.artifacts\/playwright\/e2e\/media\/[^/]+\/tile\.png$/u)],
             cachedByPack: [expect.stringMatching(/^\.artifacts\/playwright\/e2e\/media\/[^/]+\/tile\.png$/u)],
@@ -44,19 +48,19 @@ describe('pack--playwright of config projects whose own outputDir sits under out
     });
 
     it('declares outputs apart from test--playwright that hold every file its run writes, leaving the files test--playwright wrote as they were', async ({ workspace }) => {
-        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media', "[['html', { open: 'never' }]]") }).graph({ createNodes }, routed);
-        const ran = await workspace.run(graph, 'e2e', 'test--playwright');
-        const tested = new Map([...workspace.cached(graph, 'e2e', 'test--playwright')].map((file) => [file, readFileSync(join(workspace.root, file), 'utf-8')]));
+        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media', "[['html', { open: 'never' }]]") }).graph(plugin, routed);
+        const ran = await workspace.run(graph, 'e2e', 'test');
+        const tested = new Map([...workspace.cached(graph, 'e2e', 'test')].map((file) => [file, readFileSync(join(workspace.root, file), 'utf-8')]));
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = await workspace.run(graph, 'e2e', 'pack--playwright');
+        const { success } = await workspace.run(graph, 'e2e', 'pack');
 
-        const packed = workspace.cached(graph, 'e2e', 'pack--playwright');
+        const packed = workspace.cached(graph, 'e2e', 'pack');
 
         expect({
             succeeded: [ran.success, success],
             written: [tested.size > 0, packed.size > 0],
-            shared: [...packed].filter((file) => workspace.cached(graph, 'e2e', 'test--playwright').has(file)),
+            shared: [...packed].filter((file) => workspace.cached(graph, 'e2e', 'test').has(file)),
             undeclared: [...workspace.files('node_modules', 'tmp').difference(before)].filter((file) => !packed.has(file)),
             changed: [...tested].filter(([file, text]) => !existsSync(join(workspace.root, file)) || readFileSync(join(workspace.root, file), 'utf-8') !== text).map(([file]) => file),
         }).toStrictEqual({ succeeded: [true, true], written: [true, true], shared: [], undeclared: [], changed: [] });
@@ -83,13 +87,13 @@ describe('pack--playwright of config projects whose own outputDir sits under out
                 'apps/e2e/stop.js': track('teardown'),
                 'apps/e2e/store.media.js': `${drawn('tile')}\ntest.beforeAll(() => require('@playwright/test').expect(require('node:fs').readFileSync('../../${log}', 'utf-8')).toBe(${JSON.stringify(`${tested}setup\n`)}));`,
             })
-            .graph({ createNodes }, routed);
-        const before = await workspace.run(graph, 'e2e', 'test--playwright');
+            .graph(plugin, routed);
+        const before = await workspace.run(graph, 'e2e', 'test');
         const phases = () => readFileSync(join(workspace.root, log), 'utf-8');
         const afterTest = phases();
-        const after = await workspace.run(graph, 'e2e', 'pack--playwright');
+        const after = await workspace.run(graph, 'e2e', 'pack');
 
-        const artifacts = [...workspace.cached(graph, 'e2e', 'pack--playwright')]
+        const artifacts = [...workspace.cached(graph, 'e2e', 'pack')]
             .filter((file) => file.endsWith('.png'))
             .map((file) => dirname(dirname(file)))
             .sort();
@@ -104,98 +108,47 @@ describe('pack--playwright of config projects whose own outputDir sits under out
     });
 
     it('keeps under test--playwright a project inheriting the config outputDir test--playwright routes its results to', async ({ workspace }) => {
-        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media').replace('module.exports = {', "module.exports = { outputDir: '../../.artifacts/playwright/e2e/test-results',") }).graph({ createNodes }, routed);
+        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media').replace('module.exports = {', "module.exports = { outputDir: '../../.artifacts/playwright/e2e/test-results',") }).graph(plugin, routed);
         const targets = graph.nodes['e2e']?.data.targets ?? {};
 
-        expect(targets).toHaveProperty(['test--playwright', 'options', 'command'], expect.stringContaining('--project=suite'));
-        expect(targets).toHaveProperty(['pack--playwright', 'options', 'command'], expect.not.stringContaining('--project=suite'));
+        expect(targets).toHaveProperty(['test', 'options', 'command'], expect.stringContaining('--project=suite'));
+        expect(targets).toHaveProperty(['pack', 'options', 'command'], expect.not.stringContaining('--project=suite'));
     });
 
     it('infers no pack--playwright where no file matches the testMatch of the project under outputPath, and runs test--playwright', async ({ workspace }) => {
         const graph = await workspace
             .remove('apps/e2e/store.media.js')
             .write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media') })
-            .graph({ createNodes }, routed);
+            .graph(plugin, routed);
 
-        const { success } = await workspace.run(graph, 'e2e', 'test--playwright');
+        const { success } = await workspace.run(graph, 'e2e', 'test');
 
         expect(success).toBe(true);
-        expect(Object.keys(graph.nodes['e2e']?.data.targets ?? {})).not.toContain('pack--playwright');
+        expect(Object.keys(graph.nodes['e2e']?.data.targets ?? {})).not.toContain('pack');
     });
 
     it.for([
         { case: 'an outputDir outside outputPath', outputDir: 'media', options: routed },
         { case: 'no outputPath', outputDir: '../../.artifacts/playwright/e2e/media', options: {} },
     ])('infers no pack--playwright and runs every project under test--playwright for $case', async ({ outputDir, options }, { workspace }) => {
-        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config(outputDir) }).graph({ createNodes }, options);
+        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config(outputDir) }).graph(plugin, options);
 
-        const { success } = await workspace.run(graph, 'e2e', 'test--playwright');
+        const { success } = await workspace.run(graph, 'e2e', 'test');
 
         expect(success).toBe(true);
-        expect(Object.keys(graph.nodes['e2e']?.data.targets ?? {})).not.toContain('pack--playwright');
+        expect(Object.keys(graph.nodes['e2e']?.data.targets ?? {})).not.toContain('pack');
         expect([...workspace.files('node_modules', 'tmp')].filter((file) => file.endsWith('tile.png'))).toHaveLength(1);
     });
 
     it('infers no test--playwright where every project of the config writes under outputPath, and draws their images with pack--playwright alone', async ({ workspace }) => {
-        const graph = await workspace.remove('apps/e2e/smoke.spec.js').write({ 'apps/e2e/playwright.config.js': "module.exports = { reporter: [['list']], projects: [{ name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n" }).graph({ createNodes }, routed);
+        const graph = await workspace.remove('apps/e2e/smoke.spec.js').write({ 'apps/e2e/playwright.config.js': "module.exports = { reporter: [['list']], projects: [{ name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n" }).graph(plugin, routed);
 
-        const { success } = await workspace.run(graph, 'e2e', 'pack--playwright');
+        const { success } = await workspace.run(graph, 'e2e', 'pack');
 
         expect({
-            targets: Object.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:test|pack)--playwright$/u.test(name)),
+            targets: Object.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:test|pack)$/u.test(name)),
             success,
             imaged: [...workspace.files('node_modules', 'tmp')].filter((file) => file.endsWith('tile.png')).map((file) => file.split('/').slice(0, 4).join('/')),
-        }).toStrictEqual({ targets: ['pack--playwright'], success: true, imaged: ['.artifacts/playwright/e2e/media'] });
-    });
-});
-
-describe('clean--playwright', () => {
-    it('keeps the transform cache a passing run wrote under a plain clean and empties it under configuration cache', async ({ workspace, scratch, onTestFinished }) => {
-        const cache = scratch('playwright-transform-');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
-        vi.stubEnv('PLAYWRIGHT_TRANSFORM_CACHE_DIR', cache);
-        vi.stubEnv('PATH', environment(workspace.root).PATH);
-        const graph = await workspace.write({ 'apps/e2e/typed.spec.ts': "import { test } from '@playwright/test';\n\ntest('typed', () => {});\n", 'apps/e2e/playwright.config.js': config('media') }).graph({ createNodes });
-        const cleaned = async (configuration?: 'cache') => {
-            await workspace.execute(execute, graph, 'e2e', 'clean--playwright', configuration);
-            return existsSync(cache) ? readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length : 0;
-        };
-
-        const { success } = await workspace.run(graph, 'e2e', 'test--playwright');
-        const written = readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length;
-        const kept = await cleaned();
-        const left = await cleaned('cache');
-
-        expect({ success, wrote: written > 0, kept: kept === written, left }).toStrictEqual({ success: true, wrote: true, kept: true, left: 0 });
-    });
-});
-
-describe('declared outputs of test--playwright', () => {
-    it.for([
-        { case: 'in the folders the config states, one outside the project', options: {}, reporter: "[['html', { open: 'never', outputFolder: 'reports/html' }], ['blob', { outputDir: '../../reports/blob' }], ['junit', { outputFile: 'reports/junit.xml' }]]", writes: 'junit.xml' },
-        { case: 'in the default folders of the html and blob reporters', options: {}, reporter: "[['html', { open: 'never' }], ['blob']]", writes: 'index.html' },
-        { case: 'under outputPath, whatever folders the config states', options: routed, reporter: "[['html', { open: 'never', outputFolder: 'reports/html' }], ['blob']]", writes: 'index.html' },
-        { case: 'under outputPath and in the file a reporter states', options: routed, reporter: "[['junit', { outputFile: 'reports/junit.xml' }]]", writes: 'junit.xml' },
-        { case: 'in the default file of the perfetto reporter', options: {}, reporter: "[['perfetto']]", writes: 'perfetto.json' },
-        { case: 'under outputPath for the perfetto reporter', options: routed, reporter: "[['perfetto']]", writes: 'perfetto.json' },
-    ])('hold every file a passing run writes $case', async ({ options, reporter, writes }, { workspace }) => {
-        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('media', reporter) }).graph({ createNodes }, options);
-        const before = workspace.files('node_modules', 'tmp');
-
-        const { success } = await workspace.run(graph, 'e2e', 'test--playwright');
-
-        const written = workspace.files('node_modules', 'tmp').difference(before);
-
-        expect({ success, reached: [...written].some((file) => basename(file) === writes), undeclared: [...written.difference(workspace.cached(graph, 'e2e', 'test--playwright'))] }).toStrictEqual({ success: true, reached: true, undeclared: [] });
-    });
-
-    it('routes no folder under outputPath to the json and junit reporters, which print to stdout when no file name reaches them', async ({ workspace }) => {
-        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('media', "[['html', { open: 'never' }], ['json'], ['junit']]") }).graph({ createNodes }, routed);
-        const target = graph.nodes['e2e']?.data.targets?.['test--playwright'];
-
-        expect(target).toHaveProperty('options.env', { PLAYWRIGHT_HTML_OUTPUT_DIR: '../../.artifacts/playwright/e2e/html' });
-        expect(target?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/playwright/{projectName}/test-results', '{workspaceRoot}/.artifacts/playwright/{projectName}/html']);
+        }).toStrictEqual({ targets: ['pack'], success: true, imaged: ['.artifacts/playwright/e2e/media'] });
     });
 });

@@ -4,8 +4,15 @@
         "composite": false,
         "noEmit": true,
         "lib": ["esnext", "dom"],
-        "types": ["vite/client"]
+        "types": ["node", "vite/client"]
     },
-    "include": [".storybook/preview.ts", "*.stories.ts", "*.stories.tsx"],
-    "references": [{ "path": "./tsconfig.lib.json" }, { "path": "../../../../tests/support/typescript" }]
+    "include": [".storybook/main.ts", ".storybook/preview.ts", "*.stories.ts", "*.stories.tsx"],
+    "references": [
+        {
+            "path": "./tsconfig.lib.json"
+        },
+        {
+            "path": "../../../../tests/support/typescript"
+        }
+    ]
 }

@@ -1,6 +1,18 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": { "noEmit": true },
-    "files": [],
-    "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }]
+    "compilerOptions": {
+        "noEmit": true,
+        "lib": ["esnext", "dom"],
+        "module": "preserve",
+        "types": ["chrome", "vite/client", "web", "node"]
+    },
+    "include": ["**/*", "_locales/*/messages.json"],
+    "references": [
+        {
+            "path": "../../../../libs/typescript/web/overlay"
+        },
+        {
+            "path": "../../../../libs/typescript/developer/vite"
+        }
+    ]
 }

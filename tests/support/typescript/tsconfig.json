@@ -1,6 +1,7 @@
 {
     "extends": "../../../tsconfig.base.json",
     "compilerOptions": {
+        "emitDeclarationOnly": true,
         "lib": ["esnext", "dom"],
         "types": ["chrome", "node"]
     },

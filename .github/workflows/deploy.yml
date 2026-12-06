@@ -7,10 +7,13 @@ on:
         types: [deploy]
     schedule:
         - cron: '0 8 * * *'
+    workflow_dispatch: {}
 
 concurrency:
     group: ${{ github.workflow }}
     queue: max
+
+permissions: {}
 
 env:
     GIT_CONFIG_COUNT: '1'
@@ -26,21 +29,25 @@ jobs:
         name: Affected
         if: ${{ github.event_name == 'push' && github.run_attempt == '1' }}
         runs-on: ubuntu-26.04
-        timeout-minutes: 30
+        timeout-minutes: 20
         permissions:
             contents: read
             actions: read
         outputs:
             infra: ${{ steps.affected.outputs.infra }}
         steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Check out history
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0
                   filter: blob:none
+                  persist-credentials: false
             - id: base
-              uses: $/.github/actions/base
+              name: Resolve last green deploy commit
+              uses: $/.github/actions/resolve-base
             - &restore
               id: graph
+              name: Restore Nx project graph cache
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: &graph |-
@@ -50,19 +57,22 @@ jobs:
                       !.cache/nx/workspace-data/xcode-packages
                       !.cache/nx/workspace-data/file-map.json
                   key: nx-${{ runner.os }}-${{ github.job }}-
-            - &tools
-              uses: $/.github/actions/tools
+            - name: Set up deploy check tools
+              uses: $/.github/actions/setup-runner
               with:
-                  mise-env: ci-graph
+                  mise-env: ci-deploy
             - id: affected
+              name: Check if @rasm/infra deploy is affected
               if: ${{ steps.base.outputs.base != '' }}
               env:
                   NX_BASE: ${{ steps.base.outputs.base }}
               run: |-
-                  projects="$(nx show projects --affected --withTarget=deploy--pulumi --exclude='*,!@rasm/infra' --json)"
+                  set -o pipefail
+                  projects="$(nx show projects --affected --projects=@rasm/infra --withTarget=deploy --json)"
                   infra="$(jq 'length > 0' <<< "${projects}")"
-                  printf "infra=%s\n" "${infra}" >> "${GITHUB_OUTPUT}"
+                  printf 'infra=%s\n' "${infra}" >> "${GITHUB_OUTPUT}"
             - &save
+              name: Save Nx project graph cache
               if: ${{ !cancelled() && !endsWith(steps.graph.outputs.cache-matched-key, hashFiles('.cache/nx/workspace-data/*.hash')) }}
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
@@ -80,29 +90,42 @@ jobs:
             contents: read
             id-token: write
         steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Check out target commit
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: ${{ case(github.event_name == 'push' && github.run_attempt == '1', github.sha, 'main') }}
+                  persist-credentials: false
             - *restore
-            - *tools
-            - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+            - name: Set up deploy tools
+              uses: $/.github/actions/setup-runner
+              with:
+                  mise-env: ci-deploy
+                  github-token: ''
+            - name: Authenticate to Google Cloud
+              uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
               with:
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
-            - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+            - name: Join Tailscale network
+              uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
               with:
                   oauth-client-id: ${{ vars.TAILSCALE_CLIENT_ID }}
                   audience: ${{ vars.TAILSCALE_AUDIENCE }}
                   tags: tag:deploy
-            - run: mkdir -p ~/.ssh && printf "%s\n" "Host *" "    StrictHostKeyChecking accept-new" >> ~/.ssh/config
+            - name: Accept machine SSH host keys on first contact
+              run: mkdir -p ~/.ssh && printf '%s\n' 'Host *' '    StrictHostKeyChecking accept-new' >> ~/.ssh/config
             - id: bootstrap
+              name: Bootstrap remote machines
               run: MISE_ENV="${MISE_ENV},remote" mise bootstrap remote --all --only accounts,packages,files,services --yes
-            - if: ${{ !cancelled() && steps.bootstrap.outcome != 'skipped' }}
-              run: nx deploy @rasm/infra
+            - name: Apply Pulumi infrastructure stacks
+              if: ${{ !cancelled() && steps.bootstrap.outcome != 'skipped' }}
               env: &doppler
                   DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
-            - run: nx dry-run @rasm/infra --configuration=converged
+              run: nx deploy @rasm/infra
+            - name: Verify stack convergence
               env: *doppler
+              run: nx dry-run @rasm/infra --configuration=converged
             - *save
-            - if: ${{ always() }}
+            - name: Clean up BuildKit container builders
+              if: ${{ always() }}
               run: docker buildx ls --format json | jq --raw-output 'select(.Driver == "docker-container") | .Name' | xargs --no-run-if-empty docker buildx rm --force

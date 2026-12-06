@@ -8,6 +8,7 @@
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
+        "@rasm/nx": "workspace:*",
         "@rasm/nx-dotnet": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
@@ -17,7 +18,7 @@
     },
     "nx": {
         "targets": {
-            "test--vitest": {
+            "test": {
                 "inputs": [
                     "...",
                     "{workspaceRoot}/products/developer/nx/dotnet/analyzer/{*.cs,MsbuildAnalyzer.csproj,packages.lock.json}",

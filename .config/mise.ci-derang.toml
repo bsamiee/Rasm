@@ -1,0 +1,27 @@
+# --- [DEPS] -----------------------------------------------------------------------------
+
+[deps]
+disable = ["ast-grep", "blender", "nx-swift", "playwright", "uv", "vcpkg"]
+
+# --- [SETTINGS] -------------------------------------------------------------------------
+
+[settings]
+enable_tools = [
+    "cargo-nextest",
+    "dotnet",
+    "github:microsoft/vscode-js-debug",
+    "github:trailofbits/dylint",
+    "github:vadimcn/codelldb",
+    "github:viewizard/dncdbg",
+    "http:lldb",
+    "jq",
+    "node",
+    "pnpm",
+    "rust",
+    "yq",
+]
+
+# --- [TOOLS] ----------------------------------------------------------------------------
+
+[tools]
+"http:lldb" = { bin_path = "bin", filter_bins = ["lldb-dap"], os = ["macos"], postinstall = { run = 'find "$MISE_TOOL_INSTALL_PATH" -mindepth 2 -maxdepth 2 ! -name "lldb*" ! -name "liblldb*" ! -name "debugserver" -exec rm -rf {} +', when = "always" }, strip_components = 1, url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-{{ version }}/LLVM-{{ version }}-macOS-ARM64.tar.zst", version = "latest", version_expr = 'fromJSON(body) | filter(not #.prerelease and any(#.assets, #.name endsWith "-macOS-ARM64.tar.zst")) | map({ trimPrefix(#.tag_name, "llvmorg-") }) | sortVersions()', version_list_url = "https://api.github.com/repos/llvm/llvm-project/releases?per_page=30" }

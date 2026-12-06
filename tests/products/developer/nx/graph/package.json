@@ -3,10 +3,13 @@
     "private": true,
     "description": "Project graph suites over the real workspace: what each plugin spawns and writes while Nx builds the graph, and benchmarks of graph creation and one task per ecosystem",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts",
+        "#/*.json": "./*.json"
+    },
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
-        "@rasm/nx-distribution": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
@@ -15,11 +18,32 @@
     },
     "nx": {
         "targets": {
-            "test--vitest": {
+            "test": {
                 "inputs": [
                     "...",
-                    "{workspaceRoot}/products/developer/nx/**/*"
+                    {
+                        "input": "production",
+                        "projects": [
+                            "@rasm/nx-*"
+                        ]
+                    },
+                    {
+                        "input": "production",
+                        "projects": [
+                            "@rasm/nx-*"
+                        ],
+                        "dependencies": true
+                    }
                 ]
+            },
+            "bench-workspace": {
+                "executor": "nx:run-commands",
+                "cache": false,
+                "parallelism": false,
+                "options": {
+                    "command": "node harness.ts",
+                    "cwd": "{projectRoot}"
+                }
             }
         }
     }

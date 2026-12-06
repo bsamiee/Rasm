@@ -9,10 +9,6 @@
         "url": "git+https://github.com/bsamiee/Rasm.git",
         "directory": "tests/support/typescript"
     },
-    "files": [
-        "dist/**/*.js",
-        "dist/**/*.d.ts"
-    ],
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -27,18 +23,6 @@
         "./storybook": "./storybook.ts",
         "./storybook-preview": "./storybook-preview.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "exports": {
-            "./errors": "./dist/errors.js",
-            "./nx": "./dist/nx.js",
-            "./path": "./dist/path.js",
-            "./playwright": "./dist/playwright.js",
-            "./storybook": "./dist/storybook.js",
-            "./storybook-preview": "./dist/storybook-preview.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@axe-core/playwright": "catalog:",

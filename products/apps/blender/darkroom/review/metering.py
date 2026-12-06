@@ -13,13 +13,13 @@ import msgspec
 import numpy as np
 import PyOpenColorIO
 
-from rasm.extension import render
-from rasm.extension.commands import Answer, Button, Call, Chord, Done, Empty, Operator, Placement
-from rasm.extension.data import Acquisitions, assigned, Declaration, Descriptor, Handle, Handler, Identity, Job, Resource, root_in, rooted, Setting, Timer
-from rasm.extension.render import Enabled, entered, fingerprinted, Latest, path_key, PreviewFeed, PreviewScene, queue, Rank, rate, READ, value, valued, viewed
-from rasm.extension.scene import camera_frame
-from rasm.extension.settings import Attachment
-from rasm.extension.ui import (
+from rasm_extension import render
+from rasm_extension.commands import Answer, Button, Call, Chord, Done, Empty, Operator, Placement
+from rasm_extension.data import Acquisitions, assigned, Declaration, Descriptor, Handle, Handler, Identity, Job, Resource, root_in, rooted, Setting, Timer
+from rasm_extension.render import Enabled, entered, fingerprinted, Latest, path_key, PreviewFeed, PreviewScene, queue, Rank, rate, READ, value, valued, viewed
+from rasm_extension.scene import camera_frame
+from rasm_extension.settings import Attachment
+from rasm_extension.ui import (
     AreaQuery,
     Canvas,
     captured,
@@ -41,8 +41,8 @@ from rasm.extension.ui import (
     Tool,
     Tools,
 )
-from rasm.imaging import applied, DisplayView, ImageFile, Lattice, Logarithmic, Meter, processor, Quad, Region
-from rasm.records import accumulated, ContentHash, Fault, Outcome, paired, Reason
+from rasm_imaging import applied, DisplayView, ImageFile, Lattice, Logarithmic, Meter, processor, Quad, Region
+from rasm_records import accumulated, ContentHash, Fault, Outcome, paired, Reason
 
 from ..catalog import chain
 from ..effects.grade.exposure import exposure, gain, STOPS

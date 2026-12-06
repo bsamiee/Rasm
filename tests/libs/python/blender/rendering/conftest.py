@@ -1,6 +1,6 @@
 """Loopback HTTP fixtures for render notice delivery."""
 
-from rasm.testing import hosting
+from rasm_testing import hosting
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 

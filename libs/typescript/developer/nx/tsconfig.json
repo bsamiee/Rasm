@@ -3,5 +3,11 @@
     "compilerOptions": {
         "types": ["node"]
     },
-    "include": ["**/*", "package.json", "executors.json"]
+    "include": ["**/*.ts"],
+    "exclude": ["dist"],
+    "references": [
+        {
+            "path": "../../system/process"
+        }
+    ]
 }

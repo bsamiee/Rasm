@@ -10,8 +10,8 @@ import msgspec
 import numpy as np
 import PyOpenColorIO
 
-from rasm.extension.data import Descriptor, Key
-from rasm.extension.nodes import (
+from rasm_extension.data import Descriptor, Key
+from rasm_extension.nodes import (
     Expr,
     grouped,
     Interface,
@@ -33,7 +33,7 @@ from rasm.extension.nodes import (
     WhiteNoise,
     xyz,
 )
-from rasm.extension.render import (
+from rasm_extension.render import (
     block_mean,
     blurred,
     CLOCK,
@@ -54,8 +54,8 @@ from rasm.extension.render import (
     uv_mapped,
     with_alpha,
 )
-from rasm.imaging import stream
-from rasm.records import Outcome, paired
+from rasm_imaging import stream
+from rasm_records import Outcome, paired
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

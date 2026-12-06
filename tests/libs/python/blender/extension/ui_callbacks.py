@@ -8,9 +8,9 @@ from types import ModuleType
 import bpy
 from expression import Ok, Option, Some
 
-from rasm.extension.data import Registration, Subscription, Timer
-from rasm.extension.ui import AreaQuery, Canvas, Drawing, DrawingPart, Metrics, Overlay, Rect, Signal
-from rasm.records import Outcome
+from rasm_extension.data import Registration, Subscription, Timer
+from rasm_extension.ui import AreaQuery, Canvas, Drawing, DrawingPart, Metrics, Overlay, Rect, Signal
+from rasm_records import Outcome
 
 # --- [OPERATIONS] ------------------------------------------------------------------------
 

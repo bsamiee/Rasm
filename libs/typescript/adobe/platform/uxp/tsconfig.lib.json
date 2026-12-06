@@ -1,9 +1,10 @@
 {
     "extends": "./tsconfig.base.json",
+    "include": ["**/*.ts"],
     "exclude": ["dist", "**/*.shared.ts", "**/*.node.ts"],
     "references": [
         {
-            "path": "../../../observability/telemetry/tsconfig.lib.json"
+            "path": "../../../observability/telemetry"
         },
         {
             "path": "../../../data/search"

@@ -11,6 +11,4 @@
         <ProjectReference Include="$(RepositoryRoot)products/apps/rhino/Arches/Arches.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" />
         <SupportedPlatform Remove="Windows" />
     </ItemGroup>
-
-    <Import Project="../../../../support/dotnet/Rhino/RhinoTest.targets" />
 </Project>

@@ -5,12 +5,12 @@
     "properties": {
         "dryRun": {
             "type": "boolean",
-            "description": "Previews a project without a tag or credential too, default from NX_DRY_RUN"
+            "description": "Prints gate decisions and expanded commands and runs preview without requiring a tag or credentials, default from NX_DRY_RUN"
         },
-        "publish": {
+        "commands": {
             "type": "array",
             "minItems": 1,
-            "description": "Argument list packed files are appended to",
+            "description": "Shell commands run serially through nx:run-commands; tokens {args.file}, {args.version}, {args.tag}, {args.distTag}, and {args.scratch} substitute shell-quoted",
             "items": [
                 {
                     "type": "string"
@@ -22,24 +22,30 @@
         },
         "preview": {
             "type": "array",
-            "minItems": 1,
-            "description": "Arguments appended in a dry run, which prints the command alone without them",
-            "items": [
-                {
-                    "type": "string"
-                }
-            ],
-            "additionalItems": {
+            "description": "Shell commands run serially in dry-run mode",
+            "items": {
                 "type": "string"
             }
         },
-        "credential": {
-            "type": "string",
-            "description": "Environment variable holding the credential or the OIDC token request of trusted publishing, unset or empty skipping the publish"
+        "credentials": {
+            "type": "array",
+            "description": "Environment variables that must all be set and non-empty to publish, unset or empty skipping the publish",
+            "default": [],
+            "items": {
+                "type": "string"
+            }
         },
-        "flag": {
+        "cwd": {
             "type": "string",
-            "description": "Flag passing the credential to a tool that reads no variable"
+            "description": "Working directory relative to the workspace root",
+            "default": "."
+        },
+        "env": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "string"
+            },
+            "description": "Environment variables supplied to the commands"
         },
         "__unparsed__": {
             "type": "array",
@@ -53,8 +59,8 @@
             }
         }
     },
-    "required": ["publish", "credential"],
+    "required": ["commands"],
     "additionalProperties": true,
-    "description": "Publishes packed files to a registry or store, and skips a project without a credential or a tag of it at HEAD",
+    "description": "Publishes release files after gating on HEAD tag, credentials, and registry version check, substituting shell-quoted tokens",
     "hidden": true
 }

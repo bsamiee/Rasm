@@ -416,7 +416,7 @@ default-groups   = [
     "typography",
     "visualization",
 ]
-preview-features = ["lockfile-format-check"]
+preview-features = ["detect-module-conflicts", "lockfile-format-check", "venv-safe-clear", "workspace-metadata"]
 
 # --- [RESOLUTION]
 
@@ -439,7 +439,7 @@ extra-build-variables    = { pdal = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCL
 
 [tool.uv.workspace]
 members = ["libs/python/*/*", "products/cli/*", "tests/libs/python/*/*", "tests/products/cli/*", "tests/support/python", "tests/tools/refurb", "tools/refurb"] # Folders of support and tools hold other languages beside their Python member
-exclude = ["libs/python/blender/*", "tests/libs/python/blender/*"]                                                                                             # Members of the libs/python/blender uv root, which locks Blender's Python apart
+exclude = ["libs/python/blender/*", "products/apps/blender/*", "tests/libs/python/blender/*"]                                                                  # Members of the libs/python/blender uv root, which locks Blender's Python apart
 
 [tool.uv.sources]
 rasm-cli        = { workspace = true }
@@ -457,7 +457,7 @@ rasm-typography = { workspace = true }
 
 cache_dir              = "$MYPY_CONFIG_FILE_DIR/.cache/mypy"
 exclude_gitignore      = true
-explicit_package_bases = true                                # Each run names modules from its working folder, the member root holding the `rasm` namespace folder
+explicit_package_bases = true                                # Each run names modules from its working folder, the member root
 plugins                = ["pydantic.mypy"]                   # Typed `__init__` and `model_construct` of each pydantic model, frozen models under a settings base, and no explicit `Any` in a synthesized signature
 
 # --- [STRICTNESS]
@@ -580,11 +580,10 @@ quiet      = true
 # --- [RUFF] -----------------------------------------------------------------------------
 
 [tool.ruff]
-format             = { exclude = ["*.md"], docstring-code-format = true, skip-magic-trailing-comma = true }
-line-length        = 200
-namespace-packages = ["products/cli/*/rasm", "libs/python/*/*/rasm", "tools/refurb/rasm", "tests/support/python/rasm"]               # PEP 420 `rasm` folders, read as packages so each module resolves under `rasm.<name>`
-preview            = true
-src                = ["products/cli/*", "libs/python/*/*", "tests/support/python", "tools/refurb", "plugins/*/*/skills/*/templates"] # Skill templates are top-level modules of the folder their host loads them from
+format      = { exclude = ["*.md"], docstring-code-format = true, skip-magic-trailing-comma = true }
+line-length = 200
+preview     = true
+src         = ["products/cli/*", "libs/python/*/*", "tests/support/python", "tools/refurb", "plugins/*/*/skills/*/templates"] # Skill templates are top-level modules of the folder their host loads them from
 
 [tool.ruff.lint]
 select                    = ["ALL"]
@@ -692,11 +691,11 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 
 # --- [LIBRARIES]
 
-"libs/python/blender/extension/rasm/extension/data/_lifecycle/reports.py" = ["import-private-name"]                                        # opentelemetry-semantic-conventions holds `process.exit.code` in `_incubating` alone
-"libs/python/blender/rendering/rasm/rendering/_batch/supervision.py"      = ["import-private-name"]                                        # opentelemetry-api holds `EnvironmentSetter` in private `_envcarrier` alone
-"libs/python/runtime/telemetry/rasm/telemetry/_entries.py"                = ["banned-api"]                                                 # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
-"libs/python/runtime/telemetry/rasm/telemetry/export.py"                  = ["import-private-name"]                                        # opentelemetry-api holds the entry point lookup the SDK caches in private `_importlib_metadata` alone
-"libs/python/runtime/telemetry/rasm/telemetry/process.py"                 = ["banned-api", "import-private-name", "private-member-access"] # Composition root the `logging` rows name, opentelemetry-api holds environment carriers and its cached entry point lookup, the SDK its exporter name resolution, and system-metrics its default table in private members alone
+"libs/python/blender/extension/rasm_extension/data/_lifecycle/reports.py" = ["import-private-name"]                                        # opentelemetry-semantic-conventions holds `process.exit.code` in `_incubating` alone
+"libs/python/blender/rendering/rasm_rendering/_batch/supervision.py"      = ["import-private-name"]                                        # opentelemetry-api holds `EnvironmentSetter` in private `_envcarrier` alone
+"libs/python/runtime/telemetry/rasm_telemetry/_entries.py"                = ["banned-api"]                                                 # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
+"libs/python/runtime/telemetry/rasm_telemetry/export.py"                  = ["import-private-name"]                                        # opentelemetry-api holds the entry point lookup the SDK caches in private `_importlib_metadata` alone
+"libs/python/runtime/telemetry/rasm_telemetry/process.py"                 = ["banned-api", "import-private-name", "private-member-access"] # Composition root the `logging` rows name, opentelemetry-api holds environment carriers and its cached entry point lookup, the SDK its exporter name resolution, and system-metrics its default table in private members alone
 
 # --- [TEMPLATES]
 

@@ -15,9 +15,9 @@
         "executors/*/schema.json"
     ],
     "type": "module",
+    "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts",
-        "#/*.json": "./*.json"
+        "#/*": "./*.ts"
     },
     "exports": {
         ".": "./plugin.ts",
@@ -27,8 +27,7 @@
     },
     "publishConfig": {
         "imports": {
-            "#/*": "./dist/*.js",
-            "#/*.json": "./*.json"
+            "#/*": "./dist/*.js"
         },
         "exports": {
             ".": "./dist/plugin.js",
@@ -39,23 +38,22 @@
         "access": "public"
     },
     "dependencies": {
-        "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
         "effect": "catalog:"
     },
     "devDependencies": {
+        "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
-        "nx": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     },
     "peerDependencies": {
-        "nx": "catalog:peers",
+        "@nx/devkit": "catalog:peers",
         "vite": "catalog:peers",
         "vitest": "catalog:peers"
     },
     "engines": {
-        "node": ">=27"
+        "node": ">=27.0.0-0"
     },
     "executors": "./executors.json"
 }

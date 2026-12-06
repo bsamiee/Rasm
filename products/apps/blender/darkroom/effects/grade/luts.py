@@ -12,10 +12,10 @@ import numpy as np
 import numpy.typing as npt
 import PyOpenColorIO
 
-from rasm.extension.commands import Answer, Call, Done, Open, Operator, Save, Unchanged
-from rasm.extension.data import Callbacks, choices, enum_choices, EnumItem, Identity, Key, rooted, Value
-from rasm.extension.nodes import Expr, Interface, Socket
-from rasm.extension.render import (
+from rasm_extension.commands import Answer, Call, Done, Open, Operator, Save, Unchanged
+from rasm_extension.data import Callbacks, choices, enum_choices, EnumItem, Identity, Key, rooted, Value
+from rasm_extension.nodes import Expr, Interface, Socket
+from rasm_extension.render import (
     captured,
     ColorSpace,
     CompositorEffect,
@@ -37,8 +37,8 @@ from rasm.extension.render import (
     value,
     valued,
 )
-from rasm.imaging import bracketed, converted, corrections, cube_split, Lattice, located, LutFormat, LutOutput, pixels, processor, Rational
-from rasm.records import Fault, Outcome, paired, Reason, typed
+from rasm_imaging import bracketed, converted, corrections, cube_split, Lattice, located, LutFormat, LutOutput, pixels, processor, Rational
+from rasm_records import Fault, Outcome, paired, Reason, typed
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

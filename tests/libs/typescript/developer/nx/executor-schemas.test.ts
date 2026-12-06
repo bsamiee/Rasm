@@ -16,7 +16,7 @@ const it = workspaced.extend('tree', ({ workspace }) => {
         'packages/plugin/package.json': '{ "name": "plugin", "type": "module", "executors": "./executors.json" }',
         'packages/plugin/executors.json': '{ "executors": { "run": { "implementation": "./executor.js#execute", "schema": "./schema.json", "description": "Stale" } } }',
         'packages/plugin/executor.js':
-            "import { Schema } from 'effect';\n\nconst Run = Schema.Struct({ cwd: Schema.String.annotate({ description: 'Folder the command runs in', default: '.' }) }).annotate({ description: 'Runs the command in its folder' });\nexport const execute = Object.assign(() => Promise.resolve({ success: true }), { options: Run });\n",
+            "import { Schema } from 'effect';\n\nconst Run = Schema.Struct({ cwd: Schema.String.annotate({ description: 'Folder the command runs in', default: '.' }) }).annotate({ description: 'Runs the command in its folder' });\nconst execute = Object.assign(() => Promise.resolve({ success: true }), { options: Run });\nexport { execute };\n",
         'packages/other/package.json': '{ "name": "other" }',
     });
     workspace.install(import.meta.resolve('effect/package.json'));
@@ -42,7 +42,7 @@ describe('executor-schemas sync generator', () => {
     });
 
     it('refuses a row whose implementation exports no options schema, naming the row', async ({ workspace, tree }) => {
-        workspace.write({ 'packages/plugin/executor.js': 'export const execute = () => Promise.resolve({ success: true });\n' });
+        workspace.write({ 'packages/plugin/executor.js': 'const execute = () => Promise.resolve({ success: true });\nexport { execute };\n' });
 
         await expect(generate(tree)).rejects.toThrow(/^packages\/plugin\/executors\.json run: /u);
     });

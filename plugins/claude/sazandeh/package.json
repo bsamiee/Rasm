@@ -8,13 +8,6 @@
     "type": "module",
     "devDependencies": {
         "@rasm/claude-code": "workspace:*",
-        "@rasm/vite": "workspace:*",
-        "effect": "catalog:",
-        "vite": "catalog:"
-    },
-    "nx": {
-        "tags": [
-            "host:claude-code"
-        ]
+        "effect": "catalog:"
     }
 }

@@ -1,0 +1,91 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "descriptor": {
+            "type": "string",
+            "description": ".uproject or .uplugin, relative to the workspace root as each other path"
+        },
+        "hosts": {
+            "type": "array",
+            "description": ".uproject files loading the descriptor, their engine associations naming its engines",
+            "default": [],
+            "items": {
+                "type": "string"
+            }
+        },
+        "dependencies": {
+            "type": "array",
+            "description": "Plug-ins passed to BuildPlugin as -Dependencies",
+            "default": [],
+            "items": {
+                "type": "string"
+            }
+        },
+        "arguments": {
+            "type": "array",
+            "description": "Build configuration, then UnrealBuildTool arguments, for the editor target of each host, none building no editor",
+            "default": [],
+            "items": {
+                "type": "string"
+            }
+        },
+        "databases": {
+            "type": "array",
+            "description": "Plug-in folders relative to the .uproject, those outside it receiving a copy of its compile_commands.json, none writing no database",
+            "default": [],
+            "items": {
+                "type": "string"
+            }
+        },
+        "package": {
+            "type": "string",
+            "description": "Folder BuildPlugin writes a package per engine release into, after each nx.packages project installs via CMake with UNREAL_ENGINE_ROOT set, absent packaging nothing"
+        },
+        "report": {
+            "type": "string",
+            "description": "Folder receiving the automation report and editor log of each host, absent running no tests"
+        },
+        "checkFab": {
+            "type": "boolean",
+            "enum": [true],
+            "description": "Validates Fab store packaging rules without writing archives"
+        },
+        "archive": {
+            "type": "string",
+            "description": "Folder emptied, then receiving a Fab-validated source archive per engine, absent archiving nothing"
+        },
+        "builds": {
+            "type": "string",
+            "description": "Folder of BuildPlugin packages that checks, archives, and installs read",
+            "default": "."
+        },
+        "users": {
+            "type": "array",
+            "description": ".uproject files enabling a plug-in from elsewhere, each receiving the package of its engine",
+            "default": [],
+            "items": {
+                "type": "string"
+            }
+        },
+        "engineIdentity": {
+            "type": "string",
+            "description": "Graph-stamped digest of engine Build.version and compiler identity for cache keying"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": ["descriptor"],
+    "additionalProperties": true,
+    "description": "Runs Unreal Engine builds, clang database generation, static analysis, Fab checks, automation tests, packaging, and installation across each host engine"
+}

@@ -1,5 +1,6 @@
 {
     "extends": "../../../../../tsconfig.base.json",
+    "include": ["**/*.ts", "budgets.json", "package.json"],
     "compilerOptions": {
         "noEmit": true,
         "types": ["node"]
@@ -7,9 +8,6 @@
     "references": [
         {
             "path": "../../../../support/typescript"
-        },
-        {
-            "path": "../../../../../products/developer/nx/distribution"
         },
         {
             "path": "../../../../../libs/typescript/developer/nx"

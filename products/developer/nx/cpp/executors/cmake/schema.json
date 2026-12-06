@@ -1,0 +1,113 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "tree": {
+            "type": "string",
+            "description": "Folder of the presets file, relative to the workspace root"
+        },
+        "presets": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Configure presets (and optional cmake --build arguments) run for this target",
+            "items": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "configure": {
+                            "type": "string",
+                            "description": "Configure preset run first"
+                        },
+                        "build": {
+                            "type": "array",
+                            "minItems": 1,
+                            "description": "cmake --build preset or folder for the targets of the project",
+                            "items": [
+                                {
+                                    "type": "string"
+                                }
+                            ],
+                            "additionalItems": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "required": ["configure"],
+                    "additionalProperties": true
+                }
+            ],
+            "additionalItems": {
+                "type": "object",
+                "properties": {
+                    "configure": {
+                        "type": "string",
+                        "description": "Configure preset run first"
+                    },
+                    "build": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "cmake --build preset or folder for the targets of the project",
+                        "items": [
+                            {
+                                "type": "string"
+                            }
+                        ],
+                        "additionalItems": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "required": ["configure"],
+                "additionalProperties": true
+            }
+        },
+        "commands": {
+            "type": "array",
+            "description": "Argument lists run in order after each preset configure and optional build",
+            "items": {
+                "type": "array",
+                "minItems": 1,
+                "items": [
+                    {
+                        "type": "string"
+                    }
+                ],
+                "additionalItems": {
+                    "type": "string"
+                }
+            }
+        },
+        "applyFixes": {
+            "type": "boolean",
+            "enum": [true],
+            "description": "Applies exported clang-tidy YAML fixes from CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR with clang-apply-replacements after each build"
+        },
+        "graphed": {
+            "type": "boolean",
+            "enum": [true],
+            "description": "Fails when configuring adds a project to the graph that this run did not select"
+        },
+        "outputs": {
+            "type": "array",
+            "description": "Paths the target outputs name as {options.outputs.<n>}",
+            "items": {
+                "type": "string"
+            }
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": ["tree", "presets"],
+    "additionalProperties": true,
+    "description": "Configures CMake presets, records File API replies, optionally builds project targets, applies exported clang-tidy fixes, and runs follow-up commands"
+}

@@ -1,4 +1,5 @@
 include_guard(GLOBAL)
+cmake_policy(VERSION 4.5)
 
 # --- [TOOLCHAIN] ------------------------------------------------------------------------
 

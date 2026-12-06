@@ -5,6 +5,7 @@
     "minTokens": 100000,
     "similarity": 0.8,
     "pattern": "**/*.{ts,mts,cts,tsx,js,mjs,cjs,es,es6,jsx,py,pyi,pyx,rs,swift,cs,csx,c,h,m,metal,cpp,cc,cxx,c++,cppm,ixx,mm,hpp,hh,hxx,h++,inl,ipp,tpp,java}",
+    "ignore": ["assets/**", "plugins/*/*/skills/*/assets/**", ".artifacts/**", ".cache/**", "**/dist/**"],
     "formatsExts": { "cpp": ["mm", "m", "metal"] },
     "absolute": true,
     "exitCode": 1,

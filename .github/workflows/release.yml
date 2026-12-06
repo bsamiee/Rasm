@@ -1,5 +1,7 @@
 name: Release
 
+run-name: Release${{ inputs.projects != '' && format(' {0}', inputs.projects) || '' }}${{ inputs.specifier != '' && format(' ({0})', inputs.specifier) || '' }}${{ inputs.dry-run && ' [dry-run]' || '' }}
+
 on:
     workflow_dispatch:
         inputs:
@@ -20,11 +22,12 @@ concurrency:
 
 cache-mode: none
 
+permissions: {}
+
 env:
     GIT_CONFIG_COUNT: '1'
     GIT_CONFIG_KEY_0: advice.defaultBranchName
     GIT_CONFIG_VALUE_0: 'false'
-    GH_TOKEN: ${{ github.token }}
 
 defaults:
     run:
@@ -39,56 +42,122 @@ jobs:
             contents: write
         outputs:
             commit: ${{ steps.released.outputs.commit }}
-            projects: ${{ steps.released.outputs.projects }}
-            publishers: ${{ steps.released.outputs.publishers }}
             deliver: ${{ steps.released.outputs.deliver }}
+            deliver_publish: ${{ steps.released.outputs.deliver_publish }}
+            publishers: ${{ steps.released.outputs.publishers }}
+            needs_cmake: ${{ steps.released.outputs.needs_cmake }}
+            needs_apple_certs: ${{ steps.released.outputs.needs_apple_certs }}
             browser: ${{ steps.released.outputs.browser }}
             unreal: ${{ steps.released.outputs.unreal }}
-            engines: ${{ steps.images.outputs.engines }}
+            engines: ${{ steps.released.outputs.engines }}
         steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Check out full repository history
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0
             - &xcode
+              name: Select latest stable Xcode
               if: ${{ runner.os == 'macOS' }}
               uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
               with:
                   xcode-version: latest-stable
-            - &tools
-              uses: $/.github/actions/tools
+            - name: Set up release tools
+              uses: $/.github/actions/setup-runner
               with:
-                  mise-env: ci
-            - &configure
-              run: nx run-many --targets=configure--cmake
-            - run: nx release ${SPECIFIER:+"${SPECIFIER}"} ${PROJECTS:+--projects="${PROJECTS}"} --skip-publish --dry-run=${{ inputs.dry-run }}
+                  mise-env: ci-release
+                  rust: true
+                  metal: true
+                  cache-mise: false
+                  github-token: ''
+            - name: Configure CMake presets for project discovery
+              run: nx run-many --targets=configure
+            - name: Run nx release versioning and GitHub releases
               env:
+                  GH_TOKEN: ${{ github.token }}
                   SPECIFIER: ${{ inputs.specifier }}
                   PROJECTS: ${{ inputs.projects }}
+                  DRY_RUN: ${{ inputs.dry-run }}
                   GIT_AUTHOR_NAME: github-actions[bot]
                   GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
                   GIT_COMMITTER_NAME: github-actions[bot]
                   GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+              run: nx release ${SPECIFIER:+"${SPECIFIER}"} ${PROJECTS:+--projects="${PROJECTS}"} --skip-publish --dry-run="${DRY_RUN}"
             - id: released
+              name: Classify tagged projects by delivery channel
               run: |-
+                  set -o pipefail
                   commit="$(git rev-parse HEAD)"
                   [[ "${commit}" != "${GITHUB_SHA}" ]] || exit 0
                   tags="$(git tag --points-at HEAD)"
-                  nx run-many --targets=attach --configuration=release --graph=stdout | jq --raw-output --arg tags "${tags}" --arg commit "${commit}" '
-                      .graph.nodes as $nodes | .tasks as {tasks: $tasks, dependencies: $edges} | INDEX($tasks[] | select(.target.target == "attach"); .target.project) as $attach
-                      | ($tags | split("\n") | map(select(. != "") | sub("@[^@]*$"; ""))) as $tagged
-                      | def reach: (. + [.[] | $edges[.][].id] | unique) as $next | if $next == . then . else $next | reach end;
-                      reduce ($tagged[] | select($attach[.] or IN("host:unreal"; $nodes[.].data.tags[]?))) as $project ({projects: $tagged, deliver: [], browser: [], unreal: []};
-                          [$nodes[$project].data.tags[]?, ([$attach[$project].id // empty] | reach[] | $nodes[$tasks[.].target.project].data.tags[]?)] as $reached
-                          | .[if IN("host:unreal"; $reached[]) then "unreal" elif IN("host:browser"; $reached[]) then "browser" else "deliver" end] += [$project])
-                      | map_values(join(",")) + {commit: $commit, publishers: ([$tagged[] | $nodes[.].data.targets["nx-release-publish"].metadata.technologies[]?] | unique | tojson)}
-                      | to_entries[] | "\(.key)=\(.value)"' >> "${GITHUB_OUTPUT}"
-            - id: images
-              uses: $/.github/actions/images
+                  engines="$(node --input-type=module -e 'import { execFileSync } from "node:child_process"; import { readFileSync } from "node:fs"; const files = execFileSync("git", ["ls-files", "-z", "--", "*.uproject"], { encoding: "utf8" }).split("\0").filter(Boolean); console.log(JSON.stringify([...new Set(files.map((f) => JSON.parse(readFileSync(f, "utf8")).EngineAssociation).filter((v) => typeof v === "string" && /^[0-9.]+$/.test(v)))].sort()));')"
+                  jq --raw-output --arg tags "${tags}" --arg commit "${commit}" --argjson engines "${engines}" '
+                      .nodes as $n | .dependencies as $d | ($tags | split("\n") | map(select(. != "") | sub("@[^@]*$"; ""))) as $tagged |
+                      def has_tech($p; $t): ($n[$p].data.metadata.technologies // []) | index($t) != null; def has_target($p; $t): ($n[$p].data.targets // {}) | has($t);
+                      def reaches_cpp: {q: [.], seen: {}} | until(.q | length == 0; .q[0] as $c | .q = .q[1:] | if .seen[$c] then . else .seen[$c] = true | .q += [($d[$c] // [])[].target] end) | .seen | keys | any(has_tech(.; "cpp"));
+                      ($tagged | map(select(has_tech(.; "unreal")))) as $unreal |
+                      ($tagged | map(select((has_tech(.; "unreal") | not) and has_tech(.; "chrome")))) as $browser |
+                      ($tagged | map(select((has_tech(.; "unreal") | not) and (has_tech(.; "chrome") | not) and has_target(.; "attach")))) as $deliver |
+                      ($tagged | map(select((has_tech(.; "unreal") | not) and (has_tech(.; "chrome") | not) and has_target(.; "nx-release-publish")))) as $deliver_publish |
+                      (($deliver + $deliver_publish) | unique) as $deliver_all |
+                      {commit: $commit, deliver: ($deliver | join(",")), deliver_publish: ($deliver_publish | join(",")), browser: ($browser | join(",")), unreal: ($unreal | join(",")),
+                       engines: (if ($unreal | length) > 0 then ($engines | tojson) else "[]" end),
+                       publishers: ([$deliver_publish[] | $n[.].data.targets["nx-release-publish"].metadata.technologies[]?] | unique | tojson),
+                       needs_cmake: (($deliver_all | any(reaches_cpp)) | tostring),
+                       needs_apple_certs: (($deliver_all | any(has_tech(.; "swift") or has_tech(.; "xcode"))) | tostring)}
+                      | to_entries[] | "\(.key)=\(.value)"' .cache/nx/workspace-data/project-graph.json >> "${GITHUB_OUTPUT}"
+
+    browser:
+        name: Browser release
+        needs: version
+        if: ${{ needs.version.outputs.browser != '' }}
+        runs-on: ubuntu-26.04
+        timeout-minutes: 60
+        environment:
+            name: release
+            deployment: false
+        permissions:
+            contents: write
+            id-token: write
+        steps:
+            - &released
+              name: Check out release commit
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: ${{ needs.version.outputs.commit }}
+                  fetch-depth: 0
+                  persist-credentials: false
+            - name: Set up browser release tools
+              uses: $/.github/actions/setup-runner
+              with:
+                  mise-env: ci-browser
+                  cache-mise: false
+                  github-token: ''
+            - name: Attach Chrome extension archives and media
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  PROJECTS: ${{ needs.version.outputs.browser }}
+              run: nx run-many --targets=attach --configuration=release --projects="${PROJECTS}"
+            - id: google
+              name: Authenticate to Google Cloud for Chrome Web Store
+              uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+              with:
+                  workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
+                  service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
+                  token_format: access_token
+                  access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+                  create_credentials_file: false
+                  export_environment_variables: false
+            - name: Publish Chrome extensions
+              env:
+                  PROJECTS: ${{ needs.version.outputs.browser }}
+                  CHROME_WEB_STORE_TOKEN: ${{ steps.google.outputs.access_token }}
+                  CHROME_WEB_STORE_PUBLISHER: ${{ vars.CHROME_WEB_STORE_PUBLISHER }}
+              run: nx run-many --targets=nx-release-publish --configuration=release --projects="${PROJECTS}"
 
     deliver:
         name: Deliver
-        needs: [version, browser]
-        if: ${{ !failure() && !cancelled() && needs.version.outputs.projects != '' }}
+        needs: version
+        if: ${{ needs.version.outputs.deliver != '' || needs.version.outputs.deliver_publish != '' }}
         runs-on: xcode-27
         timeout-minutes: 120
         environment:
@@ -106,78 +175,64 @@ jobs:
             ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
             ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
         steps:
-            - &released
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  ref: ${{ needs.version.outputs.commit }}
-                  fetch-depth: 0
+            - *released
             - *xcode
-            - *tools
-            - *configure
+            - name: Set up delivery tools
+              uses: $/.github/actions/setup-runner
+              with:
+                  mise-env: ci-release
+                  rust: true
+                  metal: ${{ needs.version.outputs.needs_cmake == 'true' }}
+                  cache-mise: false
+                  github-token: ''
+            - name: Configure CMake presets
+              if: ${{ needs.version.outputs.needs_cmake == 'true' }}
+              run: nx run-many --targets=configure
             - id: development
-              if: ${{ env.APPLE_DEVELOPMENT_P12 != '' }}
+              name: Import Apple Development certificate
+              if: ${{ needs.version.outputs.needs_apple_certs == 'true' && env.APPLE_DEVELOPMENT_P12 != '' }}
               uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
               with:
                   p12-file-base64: ${{ env.APPLE_DEVELOPMENT_P12 }}
                   p12-password: ${{ env.APPLE_DEVELOPMENT_P12_PASSWORD }}
-            - if: ${{ env.DEVELOPER_ID_P12 != '' }}
+            - name: Import Developer ID certificate
+              if: ${{ needs.version.outputs.needs_apple_certs == 'true' && env.DEVELOPER_ID_P12 != '' }}
               uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
               with:
                   create-keychain: ${{ steps.development.outcome == 'skipped' }}
                   keychain-password: ${{ steps.development.outputs.keychain-password }}
                   p12-file-base64: ${{ env.DEVELOPER_ID_P12 }}
                   p12-password: ${{ env.DEVELOPER_ID_P12_PASSWORD }}
-            - &attach
-              if: ${{ needs.version.outputs[github.job] != '' }}
-              run: nx run-many --targets=attach --configuration=release --projects="${PROJECTS}"
+            - name: Attach release archives to GitHub Releases
+              if: ${{ needs.version.outputs.deliver != '' }}
               env:
-                  PROJECTS: ${{ needs.version.outputs[github.job] }}
-            - id: google
-              if: ${{ contains(fromJSON(needs.version.outputs.publishers), 'chrome') }}
-              uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
-              with:
-                  workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
-                  service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
-                  token_format: access_token
-                  access_token_scopes: https://www.googleapis.com/auth/chromewebstore
-                  create_credentials_file: false
-                  export_environment_variables: false
+                  GH_TOKEN: ${{ github.token }}
+                  PROJECTS: ${{ needs.version.outputs.deliver }}
+              run: nx run-many --targets=attach --configuration=release --projects="${PROJECTS}"
             - id: nuget
+              name: Authenticate to NuGet via OIDC
               if: ${{ contains(fromJSON(needs.version.outputs.publishers), 'dotnet') }}
               uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
               with:
                   user: ${{ github.repository_owner }}
             - id: crates
+              name: Authenticate to crates.io via OIDC
               if: ${{ contains(fromJSON(needs.version.outputs.publishers), 'rust') }}
               uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-            - run: nx run-many --targets=nx-release-publish --configuration=release --projects="${PROJECTS}"
+            - name: Publish packages and Sparkle feeds
+              if: ${{ needs.version.outputs.deliver_publish != '' }}
               env:
-                  PROJECTS: ${{ needs.version.outputs.projects }}
+                  PROJECTS: ${{ needs.version.outputs.deliver_publish }}
                   NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
                   CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
                   YAK_TOKEN: ${{ secrets.YAK_TOKEN }}
                   BLENDER_EXTENSIONS_TOKEN: ${{ secrets.BLENDER_EXTENSIONS_TOKEN }}
-                  CHROME_WEB_STORE_TOKEN: ${{ steps.google.outputs.access_token }}
-                  CHROME_WEB_STORE_PUBLISHER: ${{ vars.CHROME_WEB_STORE_PUBLISHER }}
                   SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
                   SPARKLE_FEED_BUCKET: ${{ vars.SPARKLE_FEED_BUCKET }}
-                  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-                  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-
-    browser:
-        name: Browser
-        needs: version
-        if: ${{ needs.version.outputs.browser != '' }}
-        runs-on: ubuntu-26.04
-        timeout-minutes: 120
-        permissions:
-            contents: write
-        steps:
-            - *released
-            - uses: $/.github/actions/tools
-              with:
-                  mise-env: ci-browser
-            - *attach
+                  RCLONE_S3_ENDPOINT: ${{ vars.RCLONE_S3_ENDPOINT }}
+                  RCLONE_S3_ACCESS_KEY_ID: ${{ secrets.RCLONE_S3_ACCESS_KEY_ID }}
+                  RCLONE_S3_SECRET_ACCESS_KEY: ${{ secrets.RCLONE_S3_SECRET_ACCESS_KEY }}
+              run: nx run-many --targets=nx-release-publish --configuration=release --projects="${PROJECTS}"
 
     unreal:
         name: Unreal Engine ${{ matrix.engine }}
@@ -205,5 +260,15 @@ jobs:
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'
         steps:
             - *released
-            - *tools
-            - *attach
+            - name: Set up Unreal release tools
+              uses: $/.github/actions/setup-runner
+              with:
+                  mise-env: ci-unreal
+                  rust: true
+                  cache-mise: false
+                  github-token: ''
+            - name: Attach Unreal plugin archives to GitHub Releases
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  PROJECTS: ${{ needs.version.outputs.unreal }}
+              run: nx run-many --targets=attach --configuration=release --projects="${PROJECTS}"

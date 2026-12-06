@@ -6,9 +6,9 @@ from types import ModuleType
 import bpy
 from expression import Ok
 
-from rasm.extension.data import Identity, instances, meshed, Registration, written
-from rasm.extension.nodes import End, Graph, INPUTS, Interface, Link, made, Node, NodeGroup, Socket
-from rasm.extension.render import view_layer_split
+from rasm_extension.data import Identity, instances, meshed, Registration, written
+from rasm_extension.nodes import End, Graph, INPUTS, Interface, Link, made, Node, NodeGroup, Socket
+from rasm_extension.render import view_layer_split
 
 # --- [OPERATIONS] ------------------------------------------------------------------------
 

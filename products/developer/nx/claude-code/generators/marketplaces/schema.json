@@ -1,0 +1,18 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "version": 2,
+    "description": "Writes the marketplace Claude Code and Codex read from every plugin folder under plugins/, keeping each released plugin's archive source",
+    "type": "object",
+    "properties": {
+        "marketplace": {
+            "type": "string",
+            "description": "Path to the marketplace manifest relative to the workspace root",
+            "default": ".claude-plugin/marketplace.json"
+        },
+        "pluginsDir": {
+            "type": "string",
+            "description": "Root directory containing harness plugin subdirectories",
+            "default": "plugins"
+        }
+    }
+}

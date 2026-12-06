@@ -8,9 +8,9 @@ from types import ModuleType
 import bpy
 from expression import NOTHING, Ok, Option, Some
 
-from rasm.extension.commands import Answer, Call, Done, Empty, Gesture, Modal, Operator, Travel
-from rasm.extension.data import Registration
-from rasm.records import Outcome
+from rasm_extension.commands import Answer, Call, Done, Empty, Gesture, Modal, Operator, Travel
+from rasm_extension.data import Registration
+from rasm_records import Outcome
 
 # --- [OPERATIONS] ------------------------------------------------------------------------
 

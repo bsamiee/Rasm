@@ -1,5 +1,22 @@
 {
     "executors": {
+        "build": {
+            "implementation": "./dist/executors/build/executor#execute",
+            "schema": "./executors/build/schema.json",
+            "description": "Removes declared stale TypeScript emit globs, then compiles one or more TypeScript programs"
+        },
+        "check": {
+            "implementation": "./dist/executors/check/executor#execute",
+            "batchImplementation": "./dist/executors/check/executor#execute",
+            "preferBatch": true,
+            "schema": "./executors/check/schema.json",
+            "description": "Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, and knip workspace checks"
+        },
+        "pack": {
+            "implementation": "./dist/executors/pack/executor#execute",
+            "schema": "./executors/pack/schema.json",
+            "description": "Packs a workspace package into a tarball using the workspace package manager"
+        },
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#execute",
             "schema": "./executors/upgrade/schema.json",

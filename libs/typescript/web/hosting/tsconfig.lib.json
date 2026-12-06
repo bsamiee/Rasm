@@ -1,13 +1,14 @@
 {
     "extends": "./tsconfig.json",
     "compilerOptions": {
+        "lib": ["esnext", "dom"],
         "types": ["node"]
     },
-    "include": ["**/*"],
-    "exclude": ["dist", "cloudflare/serve.ts", "cloudflare/worker.ts", "react/hydrate.ts"],
+    "include": ["**/*.ts"],
+    "exclude": ["dist", "cloudflare/serve.ts", "cloudflare/worker.ts"],
     "references": [
         {
-            "path": "../../observability/telemetry/tsconfig.lib.json"
+            "path": "../../observability/telemetry"
         },
         {
             "path": "../../data/object-storage/tsconfig.lib.json"
@@ -19,7 +20,7 @@
             "path": "../../graphics/iconography"
         },
         {
-            "path": "../../data/database/tsconfig.lib.json"
+            "path": "../../data/database"
         }
     ]
 }

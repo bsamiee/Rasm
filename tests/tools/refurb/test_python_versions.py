@@ -8,9 +8,9 @@ from hypothesis import example, given, strategies
 import pytest
 lazy from refurb.error import Error
 
-from rasm.refurb.flattening import ErrorChainFlatteningError
-from rasm.refurb.frozen_mappings import ErrorLiteralMappingProxyError
-from rasm.refurb.subscripts import ErrorUnsubscriptableBuiltinError
+from rasm_refurb.flattening import ErrorChainFlatteningError
+from rasm_refurb.frozen_mappings import ErrorLiteralMappingProxyError
+from rasm_refurb.subscripts import ErrorUnsubscriptableBuiltinError
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

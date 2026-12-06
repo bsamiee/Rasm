@@ -1,0 +1,110 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "oxlint": {
+            "type": "object",
+            "properties": {
+                "config": {
+                    "type": "string"
+                },
+                "denyWarnings": {
+                    "type": "boolean"
+                },
+                "maxWarnings": {
+                    "type": "number"
+                },
+                "nestedProjectRoots": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "lintFilePatterns": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            },
+            "additionalProperties": true,
+            "description": "Oxlint options forwarded to @nx/oxlint in one batched process across all tasks"
+        },
+        "tsc": {
+            "type": "object",
+            "properties": {
+                "commands": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": [
+                        {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": [
+                                {
+                                    "type": "string"
+                                }
+                            ],
+                            "additionalItems": {
+                                "type": "string"
+                            }
+                        }
+                    ],
+                    "additionalItems": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": [
+                            {
+                                "type": "string"
+                            }
+                        ],
+                        "additionalItems": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "cwd": {
+                    "type": "string"
+                }
+            },
+            "required": ["commands"],
+            "additionalProperties": true,
+            "description": "TypeScript noEmit type-checking commands run for projects without a build target"
+        },
+        "publint": {
+            "type": "boolean",
+            "description": "Lints the packed tarball against package.json with publint --strict",
+            "default": false
+        },
+        "knip": {
+            "type": "object",
+            "properties": {
+                "config": {
+                    "type": "string"
+                },
+                "workspaces": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            },
+            "additionalProperties": true,
+            "description": "Workspace-wide unused files, exports, and dependencies check via knip"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "additionalProperties": true,
+    "description": "Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, and knip workspace checks"
+}
