@@ -7,8 +7,8 @@ use core::range::RangeInclusive;
 use core::{cmp, iter};
 
 use basin::{
-    ArctanLoss, BoxBounds, CauchyLoss, ConstraintDescription, ConstraintSet, ConstraintSolveError, Constraints, Executor, HuberLoss, IncumbentRef, Jacobian, LossFunction, Residual,
-    RobustLeastSquares, SoftL1Loss, SquaredLoss, TerminationReport, TrustRegionReflective,
+    ArctanLoss, BoxBounds, CauchyLoss, ConstraintDescription, ConstraintSet, ConstraintSolveError, Constraints, Executor, HuberLoss, Jacobian, LossFunction, Residual, RobustLeastSquares, SoftL1Loss,
+    SquaredLoss, TerminationReport, TrustRegionReflective,
 };
 use faer::MatRef;
 use faer::linalg::svd::SvdError;
@@ -524,7 +524,7 @@ where
                 source => RegressionError::Search(Box::new(source)),
             })
             .and_then(|result| {
-                let (point, cost) = result.incumbent_record().map(|IncumbentRef { param, cost, .. }| (param.clone(), cost)).ok_or(AnalysisError::NoConvergence)?;
+                let (point, cost) = result.state.best().map(|(param, cost)| (param.clone(), cost)).ok_or(AnalysisError::NoConvergence)?;
                 Ok(Minimum { point, cost, report: result.report })
             })
         })

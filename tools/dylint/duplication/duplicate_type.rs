@@ -565,7 +565,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 .filter_map(DefId::as_local)
                 .flat_map(|owner| tcx.hir_attrs(tcx.local_def_id_to_hir_id(owner)))
                 .filter_map(|attribute| match attribute {
-                    Attribute::Tool { item: unparsed, .. } | Attribute::DeriveHelper(unparsed) => Some(&**unparsed),
+                    Attribute::Tool(unparsed) | Attribute::DeriveHelper(unparsed) => Some(&**unparsed),
                     Attribute::Parsed(_) => None,
                 })
                 .collect::<Vec<&AttrItem>>()

@@ -270,11 +270,11 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-algorithms", from: "1.2.1"),
         .package(url: "https://github.com/apple/swift-async-algorithms", from: "1.1.7"),
         .package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.10.0"),
-        .package(url: "https://github.com/apple/swift-collections", from: "1.7.6"),
+        .package(url: "https://github.com/apple/swift-collections", from: "1.7.7"),
 
         // --- [SYSTEM]
 
-        .package(url: "https://github.com/apple/swift-configuration", from: "1.5.0", traits: [.defaults, "PropertyList", "Reloading", "Logging"]),
+        .package(url: "https://github.com/apple/swift-configuration", from: "1.5.2", traits: [.defaults, "PropertyList", "Reloading", "Logging"]),
         .package(url: "https://github.com/swift-server/swift-service-lifecycle", from: "2.13.0"),
         .package(url: "https://github.com/swiftlang/swift-subprocess", from: "1.0.2"),
 

@@ -85,7 +85,7 @@ fn upcast(cx: &LateContext<'_>, method: LocalDefId) -> Option<DefId> {
                     ty::ProjectionClause { projection_term: alias, term: alias.to_term(tcx, ty::IsRigid::No) },
                 )))
             });
-        let auto_traits = elaborate(tcx, param_env.caller_bounds().all_clauses_interned(tcx).iter())
+        let auto_traits = elaborate(tcx, param_env.caller_bounds().all_clauses(tcx).iter())
             .filter_only_self()
             .filter_map(Clause::as_trait_clause)
             .filter(|bound| bound.skip_binder().polarity == ty::ClausePolarity::Positive && bound.self_ty().skip_binder().is_self_param() && tcx.trait_is_auto(bound.def_id()))

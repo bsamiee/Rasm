@@ -97,7 +97,7 @@ pub enum TypesetError {
     #[error(transparent)]
     NativeFont(NativeFontError),
     #[error("cannot render diagram {}", path.get_without_slash())]
-    Diagram { path: VirtualPath, source: RenderError },
+    Diagram { path: VirtualPath, source: Box<RenderError> },
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 {
-  "originHash" : "d5f277de795dd80bfe20741d05d0cbfc6f7dcde5d5793600c8e2e66cf8b7aedf",
+  "originHash" : "9b873bb705ffd08b6cd662c52b12942f61e17f4df1e14ddc1354b5d8b0c42644",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -22,7 +22,7 @@
     {
       "identity" : "swift-algorithms",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-algorithms.git",
+      "location" : "https://github.com/apple/swift-algorithms",
       "state" : {
         "revision" : "87e50f483c54e6efd60e885f7f5aa946cee68023",
         "version" : "1.2.1"
@@ -33,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-asn1.git",
       "state" : {
-        "revision" : "97fd57437fc94cfa6b62f2b8f84c50f433534e17",
-        "version" : "1.7.5"
+        "revision" : "811e7af3a1829600a9bc34e03ff70d2e849c28c7",
+        "version" : "1.7.6"
       }
     },
     {
@@ -87,8 +87,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-collections",
       "state" : {
-        "revision" : "88754449ab766a739610b660e117762115fabc9c",
-        "version" : "1.7.6"
+        "revision" : "1fafba0208bc3daf47ecd707fc41d2f40c4337e7",
+        "version" : "1.7.7"
       }
     },
     {
@@ -105,8 +105,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-configuration",
       "state" : {
-        "revision" : "0b0c23215764302f7db752b079c024fbaff12e62",
-        "version" : "1.5.0"
+        "revision" : "cd1d17ab39db8103d98114b67fe6ee63bb125c2e",
+        "version" : "1.5.2"
       }
     },
     {
@@ -175,7 +175,7 @@
     {
       "identity" : "swift-metrics",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-metrics.git",
+      "location" : "https://github.com/apple/swift-metrics",
       "state" : {
         "revision" : "5da0b6ea2a89dcce222eec559289e298d357d0a5",
         "version" : "2.13.1"
@@ -186,8 +186,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-nio.git",
       "state" : {
-        "revision" : "b003027fc38b649a43e9aad77c3d4e4a2c5b6997",
-        "version" : "2.105.2"
+        "revision" : "7b21dca05cdb80b9806b3000ccc375d3306544e5",
+        "version" : "2.105.3"
       }
     },
     {
@@ -195,8 +195,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-nio-extras.git",
       "state" : {
-        "revision" : "4858e3120f71175373f835181b437116021c4c6e",
-        "version" : "1.35.3"
+        "revision" : "4534b6f4cbe78fb0948613f9c141c7f2542e5664",
+        "version" : "1.35.4"
       }
     },
     {
@@ -247,7 +247,7 @@
     {
       "identity" : "swift-otel-semantic-conventions",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swift-otel/swift-otel-semantic-conventions.git",
+      "location" : "https://github.com/swift-otel/swift-otel-semantic-conventions",
       "state" : {
         "revision" : "b364ec4f8fc03dc45c09d32015d8ffd9776c6ea4",
         "version" : "1.44.0"
@@ -267,8 +267,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-protobuf.git",
       "state" : {
-        "revision" : "fed2f76413026cb0ae90999a8c9116949dfe6aa6",
-        "version" : "1.41.0"
+        "revision" : "e4042831ebb4b6774a88d8c7fa75df6e1b25cd1b",
+        "version" : "1.42.1"
       }
     },
     {
@@ -319,7 +319,7 @@
     {
       "identity" : "swift-w3c-trace-context",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swift-otel/swift-w3c-trace-context.git",
+      "location" : "https://github.com/swift-otel/swift-w3c-trace-context",
       "state" : {
         "revision" : "32ac5402972037710376c48cef91350b85dfd971",
         "version" : "1.0.0"

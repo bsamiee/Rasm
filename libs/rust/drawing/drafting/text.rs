@@ -6,13 +6,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use fontdb::{Database, Source};
-use fontique::{Attributes, Collection, CollectionOptions, FallbackKey, QueryFamily, SourceCache, Synthesis};
+use fontique::{Attributes, Collection, CollectionOptions, FallbackKey, QueryFamily, SourceCache};
 use itertools::Itertools as _;
 use kurbo::{Affine, BezPath, Circle, Line, PathEl, Point, Rect, Shape as _, Triangle, Vec2};
 use linebender_resource_handle::{Blob, FontData};
 use linesweeper::FillRule;
 use nonempty_collections::NEVec;
-use parlance::{FontFamily, FontFamilyName, FontVariation, GenericFamily, Script, Tag};
+use parlance::{FontFamily, FontFamilyName, FontVariation, GenericFamily, Script, Synthesis};
 use parley::{Alignment, AlignmentOptions, Cluster, FontContext, FontFeatures, Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty};
 use rasm_drawing::{Anchor, Baseline, Color, Element, Glyph, GlyphRun, Placement, Region, Span, Target, Text, Width};
 use skrifa::{DrawMemory, Font, GlyphId, PathSink, ScaleError, ScalerFont};
@@ -369,7 +369,7 @@ fn registered<'faces>(faces: &'faces HashMap<(u64, u32), Face>, font: &FontData)
     faces.get(&(font.data.id(), font.index)).ok_or(DraftingError::Face { index: font.index, defect: Defect::Unregistered })
 }
 
-fn varied(synthesis: &Synthesis) -> Arc<[FontVariation]> { synthesis.variation_settings().iter().map(|&(tag, value)| FontVariation { tag: Tag::from_bytes(tag.to_be_bytes()), value }).collect() }
+fn varied(synthesis: &Synthesis) -> Arc<[FontVariation]> { synthesis.variation_settings().map(|(tag, value)| FontVariation { tag, value }).collect() }
 
 fn instance(font: &Font, variations: &[FontVariation]) -> Font {
     font.instance_builder().variations(variations.iter().map(|variation| (skrifa::Tag::from_be_bytes(variation.tag.to_bytes()), variation.value))).build()

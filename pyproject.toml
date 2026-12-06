@@ -421,16 +421,16 @@ preview-features = ["lockfile-format-check"]
 # --- [RESOLUTION]
 
 environments          = [
-    "sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython'",
 ]
 prerelease            = "allow"
 required-environments = [
-    "sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "sys_platform == 'win32' and platform_machine == 'AMD64'",
-]                                                               # Each needs a wheel or source distribution of every package its markers select, else `uv lock` fails
+    "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython'",
+]                                                                                                               # Each needs a wheel or source distribution of every package its markers select, else `uv lock` fails
 
 # --- [BUILDS]
 
@@ -861,15 +861,15 @@ ignore_names      = ["[!_]*", "_*_"] # Public names are API, `_x_` and `__x__` n
 
 [tool.pytest]
 addopts                   = [
-    "--disable-plugin-autoload",              # Loads the plugins named below alone, never every `pytest11` entry point the environment holds
+    "--disable-plugin-autoload",                # Loads the plugins named below alone, never every `pytest11` entry point the environment holds
     "-p",
     "hypothesispytest",
     "-p",
-    "pytester",                               # Inner pytest runs for the suites of pytest plugins
+    "pytester",                                 # Inner pytest runs for the suites of pytest plugins
     "-p",
     "randomly",
     "-p",
-    "pytest_socket",                          # Named by its module to distinguish it from Python's `socket` module
+    "pytest_socket",                            # Named by its module to distinguish it from Python's `socket` module
     "-p",
     "timeout",
     "--tb=short",
@@ -877,13 +877,13 @@ addopts                   = [
     "--disable-socket",
     "--allow-unix-socket",
 ]
-cache_dir                 = ".cache/pytest"
+cache_dir                 = "$CACHE_DIR/pytest"
 collect_imported_tests    = false
 empty_parameter_set_mark  = "fail_at_collect"
 filterwarnings            = ["error"]
 strict                    = true
 timeout                   = "30"
-tmp_path_retention_policy = "failed"          # Keeps the folders of failed tests alone
+tmp_path_retention_policy = "failed"            # Keeps the folders of failed tests alone
 
 # --- [TOMBI] ----------------------------------------------------------------------------
 

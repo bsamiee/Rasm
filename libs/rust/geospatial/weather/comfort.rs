@@ -1,6 +1,6 @@
 use core::range::RangeInclusive;
 
-use basin::{BrentRoot, BrentRootError};
+use basin::{BrentRoot, RootError};
 use itertools::Either;
 use rasm_solar_geometry::Sun;
 use solar_positioning::SolarPosition;
@@ -149,8 +149,8 @@ fn root<F>(equation: F, start: f64, last: f64) -> Result<Option<f64>, WeatherErr
 where F: Fn(f64) -> f64 {
     match BrentRoot::new(start, last).solve(|at| Ok::<_, !>(equation(at))) {
         Ok(found) => Ok(Some(found.root())),
-        Err(BrentRootError::NotBracketed { .. }) => Ok(None),
-        Err(BrentRootError::InvalidInterval { lower, upper }) => Ok(lower.total_cmp(&upper).is_eq().then_some(lower)),
+        Err(RootError::NotBracketed { .. }) => Ok(None),
+        Err(RootError::InvalidInterval { lower, upper }) => Ok(lower.total_cmp(&upper).is_eq().then_some(lower)),
         Err(source) => Err(WeatherError::Root(source)),
     }
 }

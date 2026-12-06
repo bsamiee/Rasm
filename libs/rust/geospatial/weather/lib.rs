@@ -6,7 +6,7 @@ use core::num::{NonZero, ParseIntError};
 use core::range::Range;
 use core::{fmt, iter};
 
-use basin::BrentRootError;
+use basin::RootError;
 use gauss_quad::GaussLegendre;
 use grib::GribError;
 use itertools::Itertools as _;
@@ -232,7 +232,7 @@ pub enum WeatherError {
     #[error(transparent)]
     Time(#[from] jiff::Error),
     #[error(transparent)]
-    Root(#[from] BrentRootError<!>),
+    Root(#[from] RootError<!>),
 }
 
 impl From<NEVec<Refusal>> for WeatherError {

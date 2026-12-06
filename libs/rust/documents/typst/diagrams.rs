@@ -148,7 +148,7 @@ where
         let compiled = crate::compile::<T>(&*project);
         current = present(accessed(&mut project.files), &project.files);
         if current.keys().all(|&id| settled(project.files.loader(), &failures, id)) {
-            return Compilation { output: compiled, evidence, errors: failures.into_iter().map(|(id, source)| TypesetError::Diagram { path: id.vpath().clone(), source }).collect() };
+            return Compilation { output: compiled, evidence, errors: failures.into_iter().map(|(id, source)| TypesetError::Diagram { path: id.vpath().clone(), source: Box::new(source) }).collect() };
         }
     }
 }

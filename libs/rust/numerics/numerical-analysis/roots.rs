@@ -3,7 +3,7 @@ use core::num::NonZero;
 use core::ops::ControlFlow;
 use core::range::RangeInclusive;
 
-use basin::{BoxBounds, Brent, Constrained, ConstraintSet, ConstraintSolveError, CostFunction, IncumbentRef, PointState, RootError, Toms748Root};
+use basin::{BoxBounds, Brent, Constrained, ConstraintSet, ConstraintSolveError, CostFunction, PointState, RootError, Toms748Root};
 use faer::MatRef;
 use faer::linalg::evd::EvdError;
 use itertools::Itertools as _;
@@ -59,7 +59,8 @@ where F: Fn(f64) -> Result<f64, AnalysisError> {
     let bracket = *interval;
     let problem = Constrained::new(Equation(cost), ConstraintSet::new().with_bounds(BoxBounds::new(Some(interval.start), Some(interval.last))));
     let search = Brent::new().with_relative_position_tolerance(tolerance.get()).with_absolute_position_tolerance(resolution(bracket));
-    let executor = hooks.0.cloned().into_iter().fold(basin::Executor::new(problem, search, PointState::new(f64::midpoint(interval.start, interval.last))), basin::Executor::with_cancellation_token);
+    let executor =
+        hooks.0.cloned().into_iter().fold(basin::Executor::new(problem, search, PointState::new(f64::midpoint(interval.start, interval.last))).into_local(), basin::Executor::with_cancellation_token);
     hooks
         .1
         .into_iter()
@@ -71,7 +72,7 @@ where F: Fn(f64) -> Result<f64, AnalysisError> {
             source => AnalysisError::Root { bracket, source: RootSource::Basin(Box::new(source)) },
         })
         .and_then(|result| {
-            let incumbent = result.incumbent_record().map(|IncumbentRef { param, cost: least, .. }| (*param, least));
+            let incumbent = result.state.best().map(|(&param, least)| (param, least));
             match (result.report.termination.is_converged(), incumbent) {
                 (true, Some(found)) => Ok(found),
                 (true, None) | (false, _) => Err(AnalysisError::SearchStopped { bracket, report: result.report }),
