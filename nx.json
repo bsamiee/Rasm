@@ -124,7 +124,7 @@
     },
     "sync": {
         "applyChanges": true,
-        "globalGenerators": ["@rasm/nx:executor-schemas"]
+        "globalGenerators": ["@rasm/nx:executor-schemas", "@rasm/nx-distribution:marketplaces"]
     },
     "release": {
         "projects": ["tag:release"],

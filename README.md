@@ -65,7 +65,8 @@ Rasm/
 ├── .cargo/                   # Rust
 ├── .github/
 ├── .config/                  # Tool configuration and Xcode workspace of every app and root package
-├── .claude-plugin/           # Marketplace for Claude Code and Codex
+├── .claude-plugin/           # Claude Code marketplace, written by nx sync from plugins/shared and plugins/claude
+├── .agents/                  # Codex marketplace, written by nx sync from plugins/shared and plugins/codex
 ├── .vscode/
 ├── CLAUDE.md                 # Agent standards, linked as AGENTS.md
 ├── LICENSE

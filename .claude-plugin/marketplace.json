@@ -9,24 +9,20 @@
     },
     "plugins": [
         {
+            "name": "adobe",
+            "source": "./plugins/shared/adobe"
+        },
+        {
             "name": "blender",
-            "source": "./plugins/shared/blender",
-            "category": "Coding"
+            "source": "./plugins/shared/blender"
         },
         {
             "name": "code",
-            "source": "./plugins/shared/code",
-            "category": "Coding"
+            "source": "./plugins/shared/code"
         },
         {
             "name": "cpp",
-            "source": "./plugins/shared/cpp",
-            "category": "Coding"
-        },
-        {
-            "name": "adobe",
-            "source": "./plugins/shared/adobe",
-            "category": "Coding"
+            "source": "./plugins/shared/cpp"
         },
         {
             "name": "delegate",
@@ -38,15 +34,11 @@
             "description": "Claude Code background agents for outside agent commands, with skills for Antigravity and Codex runs, path audits, and scored reviews across models",
             "author": {
                 "name": "Bardia Samiee"
-            },
-            "policy": {
-                "installation": "NOT_AVAILABLE"
             }
         },
         {
             "name": "dotnet",
-            "source": "./plugins/shared/dotnet",
-            "category": "Coding"
+            "source": "./plugins/shared/dotnet"
         },
         {
             "name": "dreamweave",
@@ -58,9 +50,6 @@
             "description": "Claude Code auto-memory: a memory skill, a MEMORY.md index generated with git history, pointers and refusals on the calls each memory names, and whole skill text after compaction",
             "author": {
                 "name": "Bardia Samiee"
-            },
-            "policy": {
-                "installation": "NOT_AVAILABLE"
             }
         },
         {
@@ -77,48 +66,27 @@
         },
         {
             "name": "github",
-            "source": "./plugins/shared/github",
-            "category": "Coding"
+            "source": "./plugins/shared/github"
         },
         {
             "name": "media",
-            "source": "./plugins/shared/media",
-            "category": "Coding"
+            "source": "./plugins/shared/media"
         },
         {
             "name": "msbuild",
-            "source": "./plugins/shared/msbuild",
-            "category": "Coding"
-        },
-        {
-            "name": "orchestration",
-            "source": "./plugins/codex/orchestration",
-            "description": "Codex threads, parallel agents, and reviews across models",
-            "defaultEnabled": false,
-            "author": {
-                "name": "Bardia Samiee"
-            },
-            "category": "Coding",
-            "interface": {
-                "displayName": "Orchestration",
-                "shortDescription": "Codex threads, parallel agents, and reviews across models",
-                "brandColor": "#090909"
-            }
+            "source": "./plugins/shared/msbuild"
         },
         {
             "name": "product",
-            "source": "./plugins/claude/product",
-            "category": "Coding"
+            "source": "./plugins/claude/product"
         },
         {
             "name": "python",
-            "source": "./plugins/shared/python",
-            "category": "Coding"
+            "source": "./plugins/shared/python"
         },
         {
             "name": "rhino",
-            "source": "./plugins/shared/rhino",
-            "category": "Coding"
+            "source": "./plugins/shared/rhino"
         },
         {
             "name": "risman",
@@ -134,8 +102,7 @@
         },
         {
             "name": "rust",
-            "source": "./plugins/shared/rust",
-            "category": "Coding"
+            "source": "./plugins/shared/rust"
         },
         {
             "name": "sazandeh",
@@ -147,40 +114,31 @@
             "description": "Claude Code skills that ask the owner through dialogs and build mods on @rasm/claude-code, with templates and a preview of every surface",
             "author": {
                 "name": "Bardia Samiee"
-            },
-            "policy": {
-                "installation": "NOT_AVAILABLE"
             }
         },
         {
             "name": "search",
-            "source": "./plugins/shared/search",
-            "category": "Coding"
+            "source": "./plugins/shared/search"
         },
         {
             "name": "swift",
-            "source": "./plugins/shared/swift",
-            "category": "Coding"
+            "source": "./plugins/shared/swift"
         },
         {
             "name": "terminal",
-            "source": "./plugins/shared/terminal",
-            "category": "Coding"
+            "source": "./plugins/shared/terminal"
         },
         {
             "name": "tool",
-            "source": "./plugins/shared/tool",
-            "category": "Coding"
+            "source": "./plugins/shared/tool"
         },
         {
             "name": "typescript",
-            "source": "./plugins/shared/typescript",
-            "category": "Coding"
+            "source": "./plugins/shared/typescript"
         },
         {
             "name": "writing",
-            "source": "./plugins/shared/writing",
-            "category": "Coding"
+            "source": "./plugins/shared/writing"
         }
     ]
 }
