@@ -146,14 +146,13 @@ const execute = executor(
             ),
             {
                 onSome: Effect.succeed,
-                onNone: () =>
-                    Effect.gen(function* () {
-                        const global = yield* Effect.findFirst(
-                            ancestorDirectories(projectFile).map((at) => path.join(at, 'global.json')),
-                            (at) => Effect.match(fs.stat(at), { onFailure: () => false, onSuccess: ({ type }) => type === 'File' }),
-                        );
-                        return Option.map(global, (at) => readJsonFile<{ test?: { runner?: string } }>(at).test?.runner?.toLowerCase()).pipe(Option.getOrUndefined);
-                    }),
+                onNone: Effect.fnUntraced(function* () {
+                    const global = yield* Effect.findFirst(
+                        ancestorDirectories(projectFile).map((at) => path.join(at, 'global.json')),
+                        (at) => Effect.match(fs.stat(at), { onFailure: () => false, onSuccess: ({ type }) => type === 'File' }),
+                    );
+                    return Option.map(global, (at) => readJsonFile<{ test?: { runner?: string } }>(at).test?.runner?.toLowerCase()).pipe(Option.getOrUndefined);
+                }),
             },
         );
         yield* fs.makeDirectory(directory, { recursive: true });
