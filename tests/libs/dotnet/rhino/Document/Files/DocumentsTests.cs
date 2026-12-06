@@ -65,7 +65,8 @@ public sealed class DocumentsTests(Fixtures fixtures) {
     public async Task ScriptedRefusesAHeadlessDocumentAsUnsupported() =>
         Assert.Equal(RhinoReason.Unsupported, (await Expect<Fault<RhinoReason>>.FailAsync(RhinoHost.Headless(static held => IO.lift(() => Documents.Scripted(held))))).Reason);
 
-    [Fact(Skip = "configuration Headless runs Rhino without views", SkipType = typeof(RhinoHost), SkipUnless = nameof(RhinoHost.Interfaced))]
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task ScriptRunsItsCommandInTheViewedDocumentItNames() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Seq<double> lines = await RhinoHost.RunAsync((
