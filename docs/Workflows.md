@@ -42,12 +42,17 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Rows `Rust check` and `Rust test` run Linux projects tagged `technology:rust`, target `check` apart from `test,build`, as both builds share no compile unit
 - Row `Rust Windows check` runs `check--clippy` of Rust projects no other OS tag limits on a Windows runner, as `rust-toolchain.toml` names no `targets` and no other machine compiles a `cfg(windows)` branch
 - Plugin `@rasm/nx-cargo` tags each crate `technology:rust` and root project `rasm` none, as crate names share no prefix
-- Plugin `@rasm/nx-cmake` tags each C++ project with a build or clang-tidy target `technology:cmake` and none by OS, and row `macOS` adds each tagged project its graph holds
-- Row `macOS` alone holds `xcode` family projects, and target `check` lints each C++ project under every clang-tidy preset holding it
-- Rows setting `cmake` run `build--cmake` and `test--ctest` again per configuration a C++ project of their graph holds beside its default
+- Plugin `@rasm/nx-cmake` tags each C++ project with a build or clang-tidy target `technology:cmake` and none by OS
+- Plugin `@rasm/nx-dotnet` tags each project `technology:dotnet` and `@rasm/nx-apple` `technology:<technology>` per technology it builds (`swift`, `xcode`), as macOS rows split Darwin projects by tag
+- Rows setting `cmake` configure the preset family it names (`llvm`, `xcode`) before selecting tasks, as the graph holds configurations of configured presets alone
+- Target `check` lints each C++ project under every clang-tidy preset of the configured family holding it
+- Rows setting `cmake` run `build--cmake` and `test--ctest` again per configuration a C++ project of their row holds beside its default
 - Row `Windows` sets no `cmake`, as no C++ project builds there, and takes LLVM for the `clang++` .NET bindings read
 - Row `Browser` runs `host:browser` projects over `check,test,build,pack`
-- Row `macOS` runs `check,test,build,pack--dotnet` for Darwin projects on `xcode-27` with Xcode `latest-stable`. Rhino, Metal, Unreal and Claude Code host tests are excluded
+- Darwin projects run on 4 `xcode-27` rows with Xcode `latest-stable`, as a free plan runs 5 macOS jobs at once and job `version` of `Release` takes the fifth
+- Row `macOS` runs Swift, Xcode, TypeScript, and Rust projects, row `macOS .NET` .NET projects with `pack--dotnet` over the `xcode` family their native packages build in
+- Rows `macOS C++ LLVM` and `macOS C++ Xcode` run C++ projects under their family, as clang-tidy under each family outlasts every other macOS task
+- Rows on `xcode-27` exclude Rhino, Metal, Unreal and Claude Code host tests
 - Row `Windows` runs `check,test` over `os:win32` projects and excludes Rust, Metal and Claude Code
 - Row `Windows` runs Rhino compile checks. Manual `rhino-windows` runs the licensed tests
 - Action `tools` deletes Android SDK, system .NET, GHC, and CodeQL on hosted Linux with under 40 GiB free, as LLVM unpacks to about 12 GB
@@ -124,14 +129,14 @@ Actions caches and cargo state of each workflow:
 - GitHub-hosted jobs cache no pnpm store, as restoring its archive takes longer than the downloads a warm store saves
 - Jobs loading `ci-linux` restore `.cache/uv` before mise bootstrap
 - CI rows setting `cmake` restore vcpkg binary archives and registry data before tool setup, as mise provider `vcpkg` writes the registry data
-- Cache entries of vcpkg save from pushes to `main` keyed by a hash of their archives, which vcpkg names by ABI hash
-- CI rows setting `cmake` run `configure--cmake` before selecting tasks
+- Cache entries of vcpkg save from pushes to `main` keyed by preset family and a hash of their archives, which vcpkg names by ABI hash
+- Rows missing an entry of their family restore the newest entry of their OS, holding the registry data every family reads
 - Past the 10 GB repository limit GitHub evicts caches by oldest last access
-- Rust rows keep cargo state in bucket `cargo` through `runs-on/cache`, as a state per row and lock would pass the 10 GB repository limit
+- Rows setting `cargo` keep cargo state in bucket `cargo` through `runs-on/cache`, as a state per row and lock would pass the 10 GB repository limit
 - Cargo state holds the cargo build folder, Dylint outputs and drivers, and the registry and git database of the mise cargo home
 - Saves drop cargo units a passing run left older than the checkout, as a restored state otherwise keeps each earlier lock's units
 - Cargo state keys name row, architecture, `rust-toolchain.toml`, and `Cargo.lock`, and a changed lock restores the newest state of its toolchain
-- Rust rows restore state only where `nx show projects` lists a project in scope for their targets
+- Rows setting `cargo` restore state only where `nx show projects` lists a crate owning an affected task of their targets
 - Pushes missing the exact state key run Rust tasks past the Nx cache, then save state, as state saved over cache hits lacks the new build
 - Restores holding no state count as a miss, as `runs-on/cache` leaves `cache-hit` empty where it restores nothing and `false` for a prefix match alone
 
@@ -199,7 +204,7 @@ Sources of run, job, and task times and cache hits:
 - Rows upload `project-graph.json` beside it, and a task machines hash apart differs in an input or in its project's configuration there
 - Row `macOS` uploads each `test--xcodebuild` result bundle, holding attachments and window captures of failing tests
 - Rows upload each CMake build tree's `CMakeConfigureLog.yaml` and `LastTest.log`, where a failed configure and a failed suite write their detail
-- Rows upload `.artifacts/crashes`, where fuzz harnesses write each failing input and row `macOS` copies every `.ips` crash report of the run
+- Rows upload `.artifacts/crashes`, where fuzz harnesses write each failing input and macOS rows copy every `.ips` crash report of the run
 - Nx requires a complete TRX for each .NET test module. CI uploads reports from `.artifacts/dotnet/test`
 - To list .NET tests in the default Debug configuration, run `dotnet test --project <project> --list-tests`
 - Rows upload each .NET crash dump, and failed rows the managed stacks `dotnet-dump analyze` prints for every thread

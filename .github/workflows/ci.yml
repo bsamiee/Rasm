@@ -85,7 +85,7 @@ jobs:
                       mise: ci-linux,ci-llvm,ci-clangsharp
                       targets: check,test,build
                       checks: true
-                      cmake: true
+                      cmake: llvm
                       exclude: tag:technology:rust,tag:os:*,!tag:os:linux,tag:host:rhino,tag:host:metal,tag:host:browser,tag:host:unreal,tag:host:claude-code
                     - name: Rust check
                       runner: ubuntu-26.04
@@ -114,11 +114,29 @@ jobs:
                     - name: macOS
                       runner: xcode-27
                       mise: ci
-                      targets: check,test,build,pack--dotnet
+                      targets: check,test,build
                       checks: true
-                      cmake: true
+                      cargo: darwin
                       steps: --step swiftlint --step swift-format --step plutil --step xcprojformatter
-                      exclude: '*,!tag:technology:cmake,tag:os:*,!tag:os:darwin,tag:host:rhino,tag:host:metal,tag:host:unreal,tag:host:claude-code'
+                      exclude: '*,!tag:os:darwin,tag:technology:dotnet,tag:host:rhino,tag:host:metal,tag:host:unreal,tag:host:claude-code'
+                    - name: macOS .NET
+                      runner: xcode-27
+                      mise: ci
+                      targets: check,test,build,pack--dotnet
+                      cmake: xcode
+                      exclude: '*,!tag:os:darwin,tag:technology:swift,tag:technology:xcode,tag:npm:*,tag:technology:rust,tag:host:rhino,tag:host:metal,tag:host:unreal,tag:host:claude-code'
+                    - name: macOS C++ LLVM
+                      runner: xcode-27
+                      mise: ci
+                      targets: check,test,build
+                      cmake: llvm
+                      exclude: &cmake '*,!tag:technology:cmake'
+                    - name: macOS C++ Xcode
+                      runner: xcode-27
+                      mise: ci
+                      targets: check,test,build
+                      cmake: xcode
+                      exclude: *cmake
                     - name: Windows
                       runner: windows-2025
                       mise: ci,ci-llvm
@@ -159,7 +177,8 @@ jobs:
                   path: &vcpkg |-
                       .cache/vcpkg/archives
                       .cache/vcpkg/registries
-                  key: vcpkg-${{ runner.os }}-${{ runner.arch }}-
+                  key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-
+                  restore-keys: vcpkg-${{ runner.os }}-${{ runner.arch }}-
             - if: ${{ runner.os == 'macOS' }}
               uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
               with:
@@ -175,7 +194,9 @@ jobs:
             - if: ${{ runner.os == 'macOS' }}
               run: sudo security authorizationdb write system.privilege.taskport allow
             - if: ${{ matrix.cmake }}
-              run: nx run-many --targets=configure--cmake
+              run: nx run-many --targets=configure--cmake --configuration="${FAMILY}"
+              env:
+                  FAMILY: ${{ matrix.cmake }}
             - if: ${{ !cancelled() && matrix.checks }}
               run: nx sync:check
             - if: ${{ !cancelled() && matrix.checks }}
@@ -193,7 +214,8 @@ jobs:
                   scope=()
                   [[ -z "${NX_BASE}" ]] || scope=(--affected)
                   projects="$(nx show projects "${scope[@]}" --withTarget="${TARGETS}" --exclude="${EXCLUDE}" --json)"
-                  affected="$(jq 'length > 0' <<< "${projects}")"
+                  crates="$(nx show projects --projects=tag:technology:rust --json)"
+                  affected="$(jq --argjson crates "${crates}" 'any(.[]; IN($crates[]))' <<< "${projects}")"
                   printf "affected=%s\n" "${affected}" >> "${GITHUB_OUTPUT}"
             - id: state
               if: ${{ !cancelled() && matrix.cargo && steps.scope.outputs.affected == 'true' }}
@@ -221,8 +243,9 @@ jobs:
                   NX_SKIP_NX_CACHE: ${{ inputs.uncached == true }}
             - if: ${{ !cancelled() && matrix.cmake }}
               run: |-
-                  nx graph --print | jq --raw-output --binary '
-                      [.graph.nodes[] | .name as $project | .data.targets | .["build--cmake", "test--ctest"] // empty
+                  row="$(nx show projects --exclude="${EXCLUDE}" --json)"
+                  nx graph --print | jq --raw-output --binary --argjson row "${row}" '
+                      [.graph.nodes[] | select(.name | IN($row[])) | .name as $project | .data.targets | .["build--cmake", "test--ctest"] // empty
                           | .defaultConfiguration as $default | .configurations | keys[] | select(. != $default) | {configuration: ., $project}]
                       | group_by(.configuration)[]
                       | "\(.[0].configuration) \(["*"] + (map("!\(.project)") | unique) | join(","))"
@@ -249,7 +272,7 @@ jobs:
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: *vcpkg
-                  key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.cache/vcpkg/archives/**') }}
+                  key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ hashFiles('.cache/vcpkg/archives/**') }}
             - if: ${{ failure() && hashFiles('.artifacts/dotnet/**/*.dmp') != '' }}
               run: find .artifacts/dotnet -name '*.dmp' -exec sh -c 'dotnet-dump analyze "$1" -c clrthreads -c "clrstack -all" -c exit > "$1.txt" 2>&1' _ {} \;
             - if: ${{ always() && runner.os == 'macOS' }}
@@ -322,7 +345,7 @@ jobs:
               run: dotnet workload install macos --version 11.0.100.1
             - name: Configure native dependencies
               if: ${{ runner.os == 'macOS' }}
-              run: nx run-many --targets=configure--cmake
+              run: nx run-many --targets=configure--cmake --configuration=xcode
             - name: Verify .NET host test selection
               run: |-
                   nx graph --print | jq --exit-status --arg projects "${PROJECTS}" --arg configuration "${CONFIGURATION}" '
