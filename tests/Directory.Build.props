@@ -4,8 +4,8 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Test Applications">
+        <OutputType>Exe</OutputType>
         <IsTestApplication>true</IsTestApplication>
         <IsTestProject>true</IsTestProject>
-        <TestingPlatformCommandLineArguments />
     </PropertyGroup>
 </Project>

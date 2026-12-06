@@ -90,6 +90,13 @@ MA0053.exceptions_should_be_sealed = true
 MA0053.public_class_should_be_sealed = true
 MA0185.treat_opaque_runtime_types_as_culture_sensitive = true
 
+# --- [MSTEST_ANALYZERS] -----------------------------------------------------------------
+
+# `All` leaves each opposing pair off. Constructors and `Dispose` keep fields `readonly`
+dotnet_diagnostic.MSTEST0015.severity = error
+dotnet_diagnostic.MSTEST0020.severity = error
+dotnet_diagnostic.MSTEST0021.severity = error
+
 # --- [RASM_ANALYZERS] -------------------------------------------------------------------
 
 RASM3110.types = T:MathNet.Numerics.RootFinding.Bisection|T:MathNet.Numerics.RootFinding.Brent|T:MathNet.Numerics.RootFinding.Broyden|T:MathNet.Numerics.RootFinding.NewtonRaphson|T:MathNet.Numerics.RootFinding.RobustNewtonRaphson|T:MathNet.Numerics.RootFinding.Secant|T:Rhino.PersistentSettings|T:Rhino.Collections.ArchivableDictionary

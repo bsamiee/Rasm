@@ -16,11 +16,11 @@
       },
       "Grasshopper2": {
         "type": "Direct",
-        "requested": "[9.1.26315.13001, )",
-        "resolved": "9.1.26315.13001",
-        "contentHash": "HTM0pi1CIe0h7ArUZw4krPr3dWLZ7hJ7MisgitNWXxe9OSPJJk2rgtYZWsuzvnnMORhclEYT+6gHEgS0blSKAg==",
+        "requested": "[9.2.26335.9001-rc, )",
+        "resolved": "9.2.26335.9001-rc",
+        "contentHash": "T2AxalhuSjv2wpruO6Y4Ar2K9W2YkpItRLVRygE/n7iN2uS5sKoarnZYV1ZVgBMhxQm2sS8Eoa90hPBAoShvFQ==",
         "dependencies": {
-          "RhinoCommon": "[9.1.26315.13001]"
+          "RhinoCommon": "[9.2.26335.9001-rc]"
         }
       },
       "LanguageExt.Core": {
@@ -77,6 +77,15 @@
         "resolved": "18.12.1",
         "contentHash": "sQt7NpnselT1gP1a7bTfhmfHYV0jbavst/8mOoWTMSjXhXzWPssqgBoIwrxNsgJUa7XQzD2raSRMAFfmlepxNw=="
       },
+      "Microsoft.VisualStudio.Threading.Only": {
+        "type": "Direct",
+        "requested": "[18.12.1, )",
+        "resolved": "18.12.1",
+        "contentHash": "2i4Gy3X3M0W7KM9ZfAQBH0C5xEPXfy3JpgH8DPPkGcIe0bSEbuG1cIJlxlq2COGf8NeKGmUWRQOI1OjDVDndZg==",
+        "dependencies": {
+          "Microsoft.VisualStudio.Validation": "17.13.22"
+        }
+      },
       "Microsoft.WindowsDesktop.App.Ref": {
         "type": "Direct",
         "requested": "[10.0.15, 11.0.0)",
@@ -107,9 +116,9 @@
       },
       "RhinoCommon": {
         "type": "Direct",
-        "requested": "[9.1.26315.13001, )",
-        "resolved": "9.1.26315.13001",
-        "contentHash": "zm7nJp+qmW8Sid27U/TsNEoaxmNTIlTQdrTyA8ISdS+TjhWORojBFAFPc1fCsdeQMGSwNRdWGP3wWB0j6G/8kw==",
+        "requested": "[9.2.26335.9001-rc, )",
+        "resolved": "9.2.26335.9001-rc",
+        "contentHash": "vR2Uu/IGRGqj+xs/ebeQqMT2g3qrmMmOwdnC0GBeoEeJG/73wdZ4CU0TvE9YuMKXrtc4hXCZBGXodzvLxFEsAw==",
         "dependencies": {
           "System.Drawing.Common": "8.0.0"
         }
@@ -406,11 +415,11 @@
       },
       "Grasshopper": {
         "type": "CentralTransitive",
-        "requested": "[9.1.26315.13001, )",
-        "resolved": "9.1.26315.13001",
-        "contentHash": "9orvgf87nphdcFfapnnEkVIa67JPBTtOK51kyTT4y4PlUOik90G2CNePtrP8PCN2PgJRg0zZcdzhiRjCf2Ko2g==",
+        "requested": "[9.2.26335.9001-rc, )",
+        "resolved": "9.2.26335.9001-rc",
+        "contentHash": "WQktA8sztB5+51Rs1c4gg6pQH0HrDx4VYcBZxUT0v3bHUZgMKvS7LxYpY8i8gIWXmyhCbdmXQrbc+bhO3vooaQ==",
         "dependencies": {
-          "RhinoCommon": "[9.1.26315.13001]"
+          "RhinoCommon": "[9.2.26335.9001-rc]"
         }
       },
       "HiraokaHyperTools.sqlite-vec": {
@@ -624,15 +633,6 @@
         "contentHash": "HmA8NReM+qPtk+CaYVT1WF24r0r0Xs1AXYItMZnjHysmv/5wtWvDamrIE8DCr/gCr4ZjptsmuV0ELoWHwY4l9w==",
         "dependencies": {
           "Microsoft.Testing.Platform": "[2.5.3, 3.0.0)"
-        }
-      },
-      "Microsoft.VisualStudio.Threading.Only": {
-        "type": "CentralTransitive",
-        "requested": "[18.12.1, )",
-        "resolved": "18.12.1",
-        "contentHash": "2i4Gy3X3M0W7KM9ZfAQBH0C5xEPXfy3JpgH8DPPkGcIe0bSEbuG1cIJlxlq2COGf8NeKGmUWRQOI1OjDVDndZg==",
-        "dependencies": {
-          "Microsoft.VisualStudio.Validation": "17.13.22"
         }
       },
       "Microsoft.Win32.SystemEvents": {
@@ -882,11 +882,11 @@
       },
       "Grasshopper2": {
         "type": "Direct",
-        "requested": "[9.1.26315.13001, )",
-        "resolved": "9.1.26315.13001",
-        "contentHash": "HTM0pi1CIe0h7ArUZw4krPr3dWLZ7hJ7MisgitNWXxe9OSPJJk2rgtYZWsuzvnnMORhclEYT+6gHEgS0blSKAg==",
+        "requested": "[9.2.26335.9001-rc, )",
+        "resolved": "9.2.26335.9001-rc",
+        "contentHash": "T2AxalhuSjv2wpruO6Y4Ar2K9W2YkpItRLVRygE/n7iN2uS5sKoarnZYV1ZVgBMhxQm2sS8Eoa90hPBAoShvFQ==",
         "dependencies": {
-          "RhinoCommon": "[9.1.26315.13001]"
+          "RhinoCommon": "[9.2.26335.9001-rc]"
         }
       },
       "LanguageExt.Core": {
@@ -900,12 +900,6 @@
         "requested": "[3.0.342, )",
         "resolved": "3.0.342",
         "contentHash": "g8p2VDRGOui0eTVEOG0MOS6ib4IPNVDwSSier3o95S1xeJltMF8ntpuBWzzmn6A6Y5a0VcEmeGkrMLNXPs/QeQ=="
-      },
-      "Microsoft.macOS.Ref.net10.0_26.0": {
-        "type": "Direct",
-        "requested": "[26.0.11017, )",
-        "resolved": "26.0.11017",
-        "contentHash": "LpFdOvwwe+dvXxQQaud0gnCSOgDOcOgWlKxFBkK3/uUSRDprhauoM7q6Ycsmx0G9yLGTBCS2oQXqyaJptdX6bw=="
       },
       "Microsoft.Testing.Extensions.CrashDump": {
         "type": "Direct",
@@ -943,6 +937,15 @@
         "resolved": "18.12.1",
         "contentHash": "sQt7NpnselT1gP1a7bTfhmfHYV0jbavst/8mOoWTMSjXhXzWPssqgBoIwrxNsgJUa7XQzD2raSRMAFfmlepxNw=="
       },
+      "Microsoft.VisualStudio.Threading.Only": {
+        "type": "Direct",
+        "requested": "[18.12.1, )",
+        "resolved": "18.12.1",
+        "contentHash": "2i4Gy3X3M0W7KM9ZfAQBH0C5xEPXfy3JpgH8DPPkGcIe0bSEbuG1cIJlxlq2COGf8NeKGmUWRQOI1OjDVDndZg==",
+        "dependencies": {
+          "Microsoft.VisualStudio.Validation": "17.13.22"
+        }
+      },
       "Microsoft.WindowsDesktop.App.Ref": {
         "type": "Direct",
         "requested": "[10.0.15, 11.0.0)",
@@ -973,9 +976,9 @@
       },
       "RhinoCommon": {
         "type": "Direct",
-        "requested": "[9.1.26315.13001, )",
-        "resolved": "9.1.26315.13001",
-        "contentHash": "zm7nJp+qmW8Sid27U/TsNEoaxmNTIlTQdrTyA8ISdS+TjhWORojBFAFPc1fCsdeQMGSwNRdWGP3wWB0j6G/8kw==",
+        "requested": "[9.2.26335.9001-rc, )",
+        "resolved": "9.2.26335.9001-rc",
+        "contentHash": "vR2Uu/IGRGqj+xs/ebeQqMT2g3qrmMmOwdnC0GBeoEeJG/73wdZ4CU0TvE9YuMKXrtc4hXCZBGXodzvLxFEsAw==",
         "dependencies": {
           "System.Drawing.Common": "8.0.0"
         }
@@ -1272,11 +1275,11 @@
       },
       "Grasshopper": {
         "type": "CentralTransitive",
-        "requested": "[9.1.26315.13001, )",
-        "resolved": "9.1.26315.13001",
-        "contentHash": "9orvgf87nphdcFfapnnEkVIa67JPBTtOK51kyTT4y4PlUOik90G2CNePtrP8PCN2PgJRg0zZcdzhiRjCf2Ko2g==",
+        "requested": "[9.2.26335.9001-rc, )",
+        "resolved": "9.2.26335.9001-rc",
+        "contentHash": "WQktA8sztB5+51Rs1c4gg6pQH0HrDx4VYcBZxUT0v3bHUZgMKvS7LxYpY8i8gIWXmyhCbdmXQrbc+bhO3vooaQ==",
         "dependencies": {
-          "RhinoCommon": "[9.1.26315.13001]"
+          "RhinoCommon": "[9.2.26335.9001-rc]"
         }
       },
       "HiraokaHyperTools.sqlite-vec": {
@@ -1490,15 +1493,6 @@
         "contentHash": "HmA8NReM+qPtk+CaYVT1WF24r0r0Xs1AXYItMZnjHysmv/5wtWvDamrIE8DCr/gCr4ZjptsmuV0ELoWHwY4l9w==",
         "dependencies": {
           "Microsoft.Testing.Platform": "[2.5.3, 3.0.0)"
-        }
-      },
-      "Microsoft.VisualStudio.Threading.Only": {
-        "type": "CentralTransitive",
-        "requested": "[18.12.1, )",
-        "resolved": "18.12.1",
-        "contentHash": "2i4Gy3X3M0W7KM9ZfAQBH0C5xEPXfy3JpgH8DPPkGcIe0bSEbuG1cIJlxlq2COGf8NeKGmUWRQOI1OjDVDndZg==",
-        "dependencies": {
-          "Microsoft.VisualStudio.Validation": "17.13.22"
         }
       },
       "Microsoft.Win32.SystemEvents": {

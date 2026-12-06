@@ -35,12 +35,10 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino">
-        <PackageVersion Include="Grasshopper"                                             Version="$(RhinoVersion)" />                     <!-- Grasshopper 1 reference assemblies Grasshopper and GH_IO -->
-        <PackageVersion Include="Grasshopper2"                                            Version="$(RhinoVersion)" />                     <!-- Grasshopper 2 reference assemblies Grasshopper2 and GrasshopperIO -->
+        <PackageVersion Include="Grasshopper;Grasshopper2;RhinoCommon"                      Version="$(RhinoSdkVersion)" />                  <!-- Rhino SDK reference assemblies for Rhino and both Grasshopper generations -->
         <PackageVersion Include="Krafs.Publicizer"                                        Version="2.3.2" />                               <!-- Compile access to internal and private members of a referenced assembly -->
         <PackageVersion Include="Rhino.Inside"                                            Version="9.0.26322.17400-beta" />                <!-- Resolver and runtime bootstrap loading RhinoCommon and RhinoCore from the installed Rhino on macOS and Windows -->
         <PackageVersion Include="Rhino3dm"                                                Version="9.2.0-beta.2" />                        <!-- openNURBS geometry access for reading and writing 3dm files -->
-        <PackageVersion Include="RhinoCommon"                                             Version="$(RhinoVersion)" />                     <!-- Rhino SDK assemblies RhinoCommon, Rhino.UI, and Eto with Windows Forms targeting on every platform -->
     </ItemGroup>
 
     <ItemGroup Label="Platform References">
@@ -806,6 +804,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Testing">
+        <PackageVersion Include="BenchmarkDotNet"                                         Version="0.16.0-preview.2" />                     <!-- Isolated Release benchmarks, allocation measurements, and statistical reports -->
+        <PackageVersion Include="BenchmarkDotNet.Annotations"                             Version="0.16.0-preview.2" />                     <!-- Benchmark and lifecycle attributes -->
         <PackageVersion Include="CsCheck"                                                 Version="5.0.1" />                               <!-- Property-based testing with shrinking, concurrency, and performance checks -->
         <PackageVersion Include="Microsoft.CodeAnalysis.Analyzer.Testing"                 Version="5.15.0-1.26576.1" />                    <!-- Analyzer test state, markup, expected diagnostics, and reference assemblies for every test framework -->
         <PackageVersion Include="Microsoft.CodeAnalysis.CodeFix.Testing"                  Version="5.15.0-1.26576.1" />                    <!-- Code fix test state with incremental and fix-all iterations and the verifier base class -->

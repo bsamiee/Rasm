@@ -26,18 +26,10 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
-        <RepoTargetFramework>net10.0</RepoTargetFramework> <!-- Runtime the RhinoVersion release ships, which every library a Rhino product loads targets -->
+        <RepoTargetFramework>net10.0</RepoTargetFramework> <!-- Target framework of libraries that load into Rhino -->
         <TargetFramework>$(RepoTargetFramework)</TargetFramework>
         <RollForward>Major</RollForward>
         <LangVersion>preview</LangVersion>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Features">
-        <EmbedMetalLibrary Condition="'$(EmbedMetalLibrary)' == ''">false</EmbedMetalLibrary>
-        <IsTestApplication Condition="'$(IsTestApplication)' == ''">false</IsTestApplication>
-        <IsTestProject Condition="'$(IsTestProject)' == ''">false</IsTestProject>
-        <NeedsMacOSDeploymentTarget Condition="'$(NeedsMacOSDeploymentTarget)' == ''">false</NeedsMacOSDeploymentTarget>
-        <RhinoHost Condition="'$(RhinoHost)' == ''">false</RhinoHost>
     </PropertyGroup>
 
     <PropertyGroup Label="Apple Deployment">
@@ -55,11 +47,11 @@
         <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
         <AnalysisLevel>latest-all</AnalysisLevel>
         <MeziantouAnalysisMode>all-errors</MeziantouAnalysisMode>
+        <MSTestAnalysisMode>All</MSTestAnalysisMode>
     </PropertyGroup>
 
     <PropertyGroup Label="Configurations">
         <Configuration>Release</Configuration>
-        <NativePreset Condition="'$(NativePreset)' == ''"></NativePreset>
     </PropertyGroup>
 
     <PropertyGroup Label="Configurations" Condition="'$(RhinoHost)' == 'true' and $([MSBuild]::IsOSPlatform(`OSX`))">
@@ -82,7 +74,9 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino">
-        <RhinoVersion>9.1.26315.13001</RhinoVersion>
+        <RhinoSdkVersion>9.2.26335.9001-rc</RhinoSdkVersion>
+        <RhinoSdkBuild>$(RhinoSdkVersion.Split(`-`)[0])</RhinoSdkBuild>
+        <RhinoSdkMajor>$(RhinoSdkBuild.Split(`.`)[0])</RhinoSdkMajor>
     </PropertyGroup>
 
     <PropertyGroup Label="Runtime Lines">

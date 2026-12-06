@@ -19,11 +19,11 @@
       },
       "Grasshopper2": {
         "type": "Direct",
-        "requested": "[9.1.26315.13001, )",
-        "resolved": "9.1.26315.13001",
-        "contentHash": "HTM0pi1CIe0h7ArUZw4krPr3dWLZ7hJ7MisgitNWXxe9OSPJJk2rgtYZWsuzvnnMORhclEYT+6gHEgS0blSKAg==",
+        "requested": "[9.2.26335.9001-rc, )",
+        "resolved": "9.2.26335.9001-rc",
+        "contentHash": "T2AxalhuSjv2wpruO6Y4Ar2K9W2YkpItRLVRygE/n7iN2uS5sKoarnZYV1ZVgBMhxQm2sS8Eoa90hPBAoShvFQ==",
         "dependencies": {
-          "RhinoCommon": "[9.1.26315.13001]"
+          "RhinoCommon": "[9.2.26335.9001-rc]"
         }
       },
       "Kiwi": {
@@ -79,9 +79,9 @@
       },
       "RhinoCommon": {
         "type": "Direct",
-        "requested": "[9.1.26315.13001, )",
-        "resolved": "9.1.26315.13001",
-        "contentHash": "zm7nJp+qmW8Sid27U/TsNEoaxmNTIlTQdrTyA8ISdS+TjhWORojBFAFPc1fCsdeQMGSwNRdWGP3wWB0j6G/8kw==",
+        "requested": "[9.2.26335.9001-rc, )",
+        "resolved": "9.2.26335.9001-rc",
+        "contentHash": "vR2Uu/IGRGqj+xs/ebeQqMT2g3qrmMmOwdnC0GBeoEeJG/73wdZ4CU0TvE9YuMKXrtc4hXCZBGXodzvLxFEsAw==",
         "dependencies": {
           "System.Drawing.Common": "8.0.0"
         }

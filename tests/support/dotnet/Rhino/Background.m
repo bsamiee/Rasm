@@ -3,10 +3,13 @@
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+static IMP StandardUserDefaults;
 static IMP OrderWindow;
 static IMP SetActivationPolicy;
 static IMP DocumentClassForType;
 static IMP SetIsVisible;
+static IMP RunModalSession;
+static _Thread_local BOOL LicenseProgress;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -70,10 +73,14 @@ __attribute__((used, section("__DATA,__interpose"))) static struct {
 };
 
 static NSUserDefaults* Standard(id self, SEL _cmd) {
+    CFStringRef domain = Domain();
+    if (domain == NULL) {
+        return ((NSUserDefaults * (*)(id, SEL)) StandardUserDefaults)(self, _cmd);
+    }
     static NSUserDefaults* defaults;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        defaults = [[NSUserDefaults alloc] initWithSuiteName:(__bridge NSString*)Domain()];
+        defaults = [[NSUserDefaults alloc] initWithSuiteName:(__bridge NSString*)domain];
     });
     return defaults;
 }
@@ -155,8 +162,14 @@ static NSModalResponse RefusedModal(id self, SEL _cmd, NSWindow* window) {
     return NSModalResponseAbort;
 }
 
-static void RefusedSession(NSApplication* self, SEL _cmd, NSWindow* window, NSWindow* relative) {
-    fprintf(stderr, "[background] modal session kept unordered: %s '%s' %s\n", object_getClassName(window), window.title.UTF8String, Texts(window.contentView).UTF8String);
+static void UnshownSession(NSApplication* self, SEL _cmd, NSWindow* window, NSWindow* relative) {
+    if (!LicenseProgress) {
+        Alert([NSString stringWithFormat:@"modal session refused: %s '%@' %@", object_getClassName(window), window.title, Texts(window.contentView)]);
+    }
+}
+
+static NSModalResponse RestrictedSession(NSApplication* self, SEL _cmd, NSModalSession session) {
+    return LicenseProgress ? ((NSModalResponse (*)(id, SEL, NSModalSession))RunModalSession)(self, _cmd, session) : NSModalResponseAbort;
 }
 
 static Class DocumentClass(NSDocumentController* self, SEL _cmd, NSString* type) {
@@ -178,7 +191,7 @@ static Class DocumentClass(NSDocumentController* self, SEL _cmd, NSString* type)
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 __attribute__((constructor)) static void Background(void) {
-    method_setImplementation(class_getClassMethod([NSUserDefaults class], @selector(standardUserDefaults)), (IMP)Standard);
+    StandardUserDefaults = method_setImplementation(class_getClassMethod([NSUserDefaults class], @selector(standardUserDefaults)), (IMP)Standard);
     OrderWindow = method_setImplementation(class_getInstanceMethod([NSWindow class], @selector(orderWindow:relativeTo:)), (IMP)Unordered);
     method_setImplementation(class_getInstanceMethod([NSWindow class], @selector(orderFrontRegardless)), (IMP)Unshown);
     method_setImplementation(class_getInstanceMethod([NSWindow class], @selector(makeKeyAndOrderFront:)), (IMP)Unshown);
@@ -190,6 +203,11 @@ __attribute__((constructor)) static void Background(void) {
     method_setImplementation(class_getInstanceMethod([NSRunningApplication class], @selector(activateWithOptions:)), (IMP)Unactivated);
     method_setImplementation(class_getInstanceMethod([NSAlert class], @selector(runModal)), (IMP)RefusedAlert);
     method_setImplementation(class_getInstanceMethod([NSApplication class], @selector(runModalForWindow:)), (IMP)RefusedModal);
-    method_setImplementation(class_getInstanceMethod([NSApplication class], NSSelectorFromString(@"_orderFrontModalWindow:relativeToWindow:")), (IMP)RefusedSession);
+    method_setImplementation(class_getInstanceMethod([NSApplication class], NSSelectorFromString(@"_orderFrontModalWindow:relativeToWindow:")), (IMP)UnshownSession);
+    RunModalSession = method_setImplementation(class_getInstanceMethod([NSApplication class], @selector(runModalSession:)), (IMP)RestrictedSession);
     DocumentClassForType = method_setImplementation(class_getInstanceMethod([NSDocumentController class], @selector(documentClassForType:)), (IMP)DocumentClass);
 }
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+void RasmRhinoSetLicenseProgress(int active) { LicenseProgress = active != 0; }
