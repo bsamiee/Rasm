@@ -1,6 +1,7 @@
+import { hash } from 'node:crypto';
 import { isIPv4 } from 'node:net';
 import aws from '@pulumi/aws';
-import { DnsRecord, getZoneOutput } from '@pulumi/cloudflare';
+import { AccountToken, DnsRecord, getAccountApiTokenPermissionGroupsListOutput, getZoneOutput, R2Bucket, R2BucketLifecycle } from '@pulumi/cloudflare';
 import { remote } from '@pulumi/command';
 import { Container, type ContainerArgs, getRegistryImageOutput, Network, Provider, RemoteImage, Tag, type types, Volume } from '@pulumi/docker';
 import dockerBuild from '@pulumi/docker-build';
@@ -12,7 +13,7 @@ import { Secret } from '@pulumiverse/doppler';
 import { containers } from '@rasm/testing/containers';
 import { Session } from '@rasm/web-hosting/auth/session';
 import type { planContainer } from '@rasm/web-hosting/node/container';
-import { Array, Data, Duration, Effect, Function, Option, Predicate, Record, String, Struct, UndefinedOr } from 'effect';
+import { Array, Data, Duration, Effect, Function, Option, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
 import type { configs, identified } from '#/repository-stack';
 
@@ -24,6 +25,7 @@ type Role = Data.TaggedEnum<{
     Runner: { readonly label: string };
     Apps: { readonly owner: string };
     History: { readonly name: string };
+    NixCache: { readonly name: string; readonly kept: Duration.Duration; readonly repositories: readonly `${string}/${string}`[] };
 }>;
 interface Row {
     readonly address: string;
@@ -37,7 +39,10 @@ const hosts = {
     'lucky.parametric-arsenal.cloud': {
         address: '31.97.131.41',
         tags: ['tag:server'],
-        roles: [{ _tag: 'History', name: 'atuin' }],
+        roles: [
+            { _tag: 'History', name: 'atuin' },
+            { _tag: 'NixCache', name: 'nix-cache', kept: Duration.days(30), repositories: ['bsamiee/Parametric_Forge'] },
+        ],
     },
     'derby.parametric-arsenal.cloud': {
         address: '45.90.223.193',
@@ -53,10 +58,14 @@ const entrypoints = { web: 80, websecure: 443 } as const;
 const { images } = manifest.nx.metadata.docker;
 const { assets } = manifest.nx.metadata.pulumi;
 const local = { host: 'local.rasm.localhost', owner: 'owner@rasm.localhost' } as const;
+const tailnetCidrs = '100.64.0.0/10,fd7a:115c:a1e0::/48';
+const r2Scopes = ['Workers R2 Storage Bucket Item Read', 'Workers R2 Storage Bucket Item Write'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Role = Data.taggedEnum<Role>();
+const BucketScope = Schema.Struct({ id: Schema.NonEmptyString, name: Schema.Literals(r2Scopes) });
+const BucketScopes = Schema.Array(BucketScope).check(Schema.isBetweenLength(r2Scopes.length, r2Scopes.length));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -289,6 +298,115 @@ const synced = (machine: Machine, { name }: Data.TaggedEnum.Value<Role, 'History
     return { [name]: serving.urn.apply(() => `https://${address}`) };
 };
 
+const nixCached = (machine: Machine, { name, kept, repositories }: Data.TaggedEnum.Value<Role, 'NixCache'>, accountId: string, secrets: Readonly<Record<'NIX_CACHE_API_TOKEN' | 'NIX_CACHE_DB_PASSWORD' | 'NIX_CACHE_SIGNING_KEY', Input<string>>>) => {
+    const [port, dbName, dbUser] = [5751, `${name}-db`, 'niks3'] as const;
+    const bucket = new R2Bucket(name, { accountId, name }, { protect: true });
+    const lifecycle = new R2BucketLifecycle(`${name}-lifecycle`, {
+        accountId,
+        bucketName: bucket.name,
+        rules: [
+            {
+                id: 'abort-incomplete-multipart-uploads',
+                enabled: true,
+                conditions: { prefix: '' },
+                abortMultipartUploadsTransition: { condition: { type: 'Age', maxAge: Duration.toSeconds(Duration.days(2)) } },
+            },
+        ],
+    });
+    const permissionGroups = getAccountApiTokenPermissionGroupsListOutput({ accountId, scope: 'com.cloudflare.edge.r2.bucket' }).results.apply((rows) =>
+        Schema.decodePromise(BucketScopes)(Array.dedupeWith(rows.filter(Schema.is(BucketScope)), (left, right) => left.name === right.name)).then(Array.map(({ id }) => ({ id }))),
+    );
+    const r2Token = new AccountToken(`${name}-r2`, {
+        accountId,
+        name: `${name} R2`,
+        policies: [{ effect: 'allow', permissionGroups, resources: jsonStringify(bucket.name.apply((bucketName) => ({ [`com.cloudflare.edge.r2.bucket.${accountId}_default_${bucketName}`]: '*' }))) }],
+    });
+    const database = machine.contained(dbName, ['CMD-SHELL', `pg_isready -U ${dbUser} -d ${dbUser}`], {
+        image: machine.pulled(images.postgres),
+        envs: [`POSTGRES_USER=${dbUser}`, `POSTGRES_DB=${dbUser}`, interpolate`POSTGRES_PASSWORD=${secrets.NIX_CACHE_DB_PASSWORD}`],
+        mounts: [{ type: 'volume', source: machine.kept(dbName, { protect: true }), target: '/var/lib/postgresql/data' }],
+    });
+    const { address, named, labels } = machine.routed(name, port, {
+        [`traefik.http.routers.${name}.service`]: name,
+        [`traefik.http.routers.${name}-internal.rule`]: `Host(\`${name}.${machine.zone}\`) && (PathPrefix(\`/metrics\`) || PathPrefix(\`/api/cache-stats\`))`,
+        [`traefik.http.routers.${name}-internal.entrypoints`]: Machine.entrypoint,
+        [`traefik.http.routers.${name}-internal.middlewares`]: `${name}-tailnet`,
+        [`traefik.http.routers.${name}-internal.service`]: name,
+        [`traefik.http.middlewares.${name}-tailnet.ipallowlist.sourcerange`]: tailnetCidrs,
+    });
+    const oidc = {
+        providers: {
+            github: {
+                issuer: 'https://token.actions.githubusercontent.com',
+                audience: `https://${address}`,
+                rules: [{ bound_claims: { repository: [...repositories], ref: ['refs/heads/main'] }, scopes: ['read', 'write'] }],
+            },
+        },
+    };
+    const serving = machine.contained(
+        name,
+        ['CMD', 'wget', '--quiet', '--spider', `http://127.0.0.1:${port}/readyz`],
+        {
+            image: machine.pulled(images.niks3),
+            envs: [
+                'NIKS3_DB_FILE=/run/db-url',
+                `NIKS3_HTTP_ADDR=:${port}`,
+                `NIKS3_S3_ENDPOINT=${accountId}.r2.cloudflarestorage.com`,
+                interpolate`NIKS3_S3_BUCKET=${bucket.name}`,
+                'NIKS3_S3_REGION=auto',
+                'NIKS3_S3_USE_SSL=true',
+                'NIKS3_S3_ACCESS_KEY_PATH=/run/s3-access-key',
+                'NIKS3_S3_SECRET_KEY_PATH=/run/s3-secret-key',
+                'NIKS3_API_TOKEN_PATH=/run/api-token',
+                'NIKS3_SIGN_KEY_PATHS=/run/signing-key',
+                'NIKS3_OIDC_CONFIG=/run/oidc.json',
+                `NIKS3_CACHE_URL=https://${address}`,
+                'NIKS3_ENABLE_READ_PROXY=true',
+                'NIKS3_READ_REDIRECT_TTL=15m',
+                'NIKS3_ABORT_INCOMPLETE_UPLOADS_DAYS=0',
+            ],
+            uploads: [
+                { file: '/run/db-url', content: interpolate`postgres://${dbUser}:${secrets.NIX_CACHE_DB_PASSWORD}@${dbName}:5432/${dbUser}?sslmode=disable\n`, permissions: '0600' },
+                { file: '/run/s3-access-key', content: interpolate`${r2Token.id}\n`, permissions: '0600' },
+                { file: '/run/s3-secret-key', content: secret(r2Token.value.apply((raw) => `${hash('sha256', raw)}\n`)), permissions: '0600' },
+                { file: '/run/api-token', content: interpolate`${secrets.NIX_CACHE_API_TOKEN}\n`, permissions: '0600' },
+                { file: '/run/signing-key', content: interpolate`${secrets.NIX_CACHE_SIGNING_KEY}\n`, permissions: '0600' },
+                { file: '/run/oidc.json', content: jsonStringify(oidc), permissions: '0644' },
+            ],
+            labels,
+        },
+        { dependsOn: [proxied(machine), database, lifecycle, ...named] },
+    );
+    const [hours, unit] = [Math.ceil(Duration.toHours(kept)), `niks3-gc-${name}`] as const;
+    const gcRemoved = `systemctl disable --now ${unit}.timer 2>/dev/null || true; rm -f "/etc/systemd/system/${unit}.service" "/etc/systemd/system/${unit}.timer"; systemctl daemon-reload`;
+    const gcInstalled = [
+        'set -eu',
+        `install -m 644 /dev/stdin "/etc/systemd/system/${unit}.service" <<'EOF'`,
+        '[Unit]',
+        `Description=Garbage-collect ${name} binary cache closures older than ${hours}h`,
+        'Requires=docker.service',
+        'After=docker.service',
+        '[Service]',
+        'Type=oneshot',
+        `ExecStart=/usr/bin/docker exec ${name} /bin/niks3 gc --server-url http://127.0.0.1:${port} --auth-token-path /run/api-token --older-than=${hours}h`,
+        'EOF',
+        `install -m 644 /dev/stdin "/etc/systemd/system/${unit}.timer" <<'EOF'`,
+        '[Unit]',
+        `Description=Weekly garbage collection for ${name} binary cache`,
+        '[Timer]',
+        'OnCalendar=Sun *-*-* 03:00 UTC',
+        'RandomizedDelaySec=1800',
+        'Persistent=true',
+        '[Install]',
+        'WantedBy=timers.target',
+        'EOF',
+        'systemctl daemon-reload',
+        `systemctl enable --now ${unit}.timer`,
+    ].join('\n');
+    const gc = new remote.Command(`${machine.name}-${unit}`, { connection: { host: machine.name }, addPreviousOutputInEnv: false, logging: 'stderr', create: gcInstalled, update: gcInstalled, delete: gcRemoved, triggers: [`${name}:${port}:${hours}`] }, { dependsOn: [serving] });
+    return { [name]: all([serving.urn, gc.id]).apply(() => `https://${address}`) };
+};
+
 const hosted = (machine: Machine, { owner }: Data.TaggedEnum.Args<Role, 'Apps'>, storage: ReturnType<typeof stored>, rows: Readonly<Record<'AUTHELIA_SESSION_SECRET' | 'AUTHELIA_STORAGE_ENCRYPTION_KEY' | 'AUTHELIA_OWNER_PASSWORD_HASH', string>>) => {
     const [port, { guard, forwarded }] = [9091, Machine];
     const { address, named, labels } = machine.routed(guard, port, {
@@ -334,7 +452,7 @@ const installed = (rows: Parameters<typeof stored>[1] & Parameters<typeof hosted
 const provisioned = (
     host: keyof typeof hosts,
     { project, owner, repository, engines, runner: user }: Effect.Success<typeof identified>,
-    rows: Parameters<typeof installed>[0] & Readonly<Record<'EPIC_GHCR_TOKEN' | 'GITHUB_TOKEN' | 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN' | 'NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN' | 'ATUIN_PASSWORD', string>>,
+    rows: Parameters<typeof installed>[0] & Readonly<Record<'ATUIN_PASSWORD' | 'CLOUDFLARE_ACCOUNT_ID' | 'EPIC_GHCR_TOKEN' | 'GITHUB_TOKEN' | 'NIX_CACHE_API_TOKEN' | 'NIX_CACHE_DB_PASSWORD' | 'NIX_CACHE_SIGNING_KEY' | 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN' | 'NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN', string>>,
 ) =>
     Effect.sync(() => {
         const registries = [{ address: 'ghcr.io', username: owner, password: rows.EPIC_GHCR_TOKEN }];
@@ -346,6 +464,12 @@ const provisioned = (
                 Bucket: (settings) => exposed(settings, storage(machine), project, repository),
                 Apps: (settings) => hosted(machine, settings, storage(machine), rows),
                 History: (settings) => synced(machine, settings, owner, secret(rows.ATUIN_PASSWORD)),
+                NixCache: (settings) =>
+                    nixCached(machine, settings, rows.CLOUDFLARE_ACCOUNT_ID, {
+                        NIX_CACHE_API_TOKEN: secret(rows.NIX_CACHE_API_TOKEN),
+                        NIX_CACHE_DB_PASSWORD: secret(rows.NIX_CACHE_DB_PASSWORD),
+                        NIX_CACHE_SIGNING_KEY: secret(rows.NIX_CACHE_SIGNING_KEY),
+                    }),
                 Runner: ({ label }) => {
                     const runner = { ...assets['actions-runner'], user, drained: Duration.hours(2) } as const;
                     const [folder, tools, unit, archive] = [`/home/${runner.user}/actions-runner-${label}`, `/home/${runner.user}/actions-tools-${label}`, `actions.runner.${label}.service`, `/tmp/actions-runner-${label}.tar.gz`];
