@@ -142,11 +142,12 @@ Java members and signatures of classes from jars on a classpath, more than one c
 javap -cp '<jar>:<jar>' <package.Class> <package.Class>
 ```
 
-Nix option type, default, and declaring file from search.nixos.org, `--scope` taking its value after `=`, as a spaced value joins the query and returns no option, then the doc comment, type, and file of a nixpkgs `lib` function or builtin:
+Nix option type, default, and declaring file from search.nixos.org, `--scope` taking its value after `=`, as a spaced value joins the query and returns no option, then a `lib` function's doc comment, type, and file at the nixpkgs a flake locks, `<input>` that input's name, and `rg` over its `lib/` where the name is unknown:
 
 ```bash
 nh search options --scope=<nixpkgs|home-manager|nix-darwin> --json '<option>' | jq -c '.results[] | {option_name, option_type, option_default, option_source}'
-printf ':doc lib.<path>\n' | nix repl --expr '{ lib = (builtins.getFlake "nixpkgs").lib; }'
+printf ':doc lib.<path>\n' | nix repl --expr '{ lib = (builtins.getFlake "<main>").inputs.<input>.lib; }'
+rg -n -B12 '<term>' "$(nix eval --raw --impure --expr '(builtins.getFlake "<main>").inputs.<input>.outPath')/lib" --glob '*.nix'
 ```
 
 CLI flags of each subcommand of one name from the tool's carapace completer as JSON (`Longhand`, `Shorthand`, `Usage`), `Short` telling same-named subcommands apart and a tool without a completer printing nothing:
