@@ -3,7 +3,7 @@ import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { infer } from '@rasm/nx/inference';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
-import { Array, Effect, Glob, identity, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Glob, identity, Order, type Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
@@ -13,7 +13,7 @@ import { MANIFEST, PYTEST, readWorkspace } from '#/workspace';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Workspace = Effect.Success<ReturnType<typeof readWorkspace>>;
-type Checker = {
+interface Checker {
     readonly target: string;
     readonly command: Array.NonEmptyReadonlyArray<string>;
     readonly cwd?: string;
@@ -30,7 +30,7 @@ type Checker = {
     readonly scoped?: boolean;
     readonly resolve?: () => ReturnType<Workspace['projects'][number]['environment']>;
     readonly cacheable?: boolean;
-};
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -118,7 +118,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
             list: (paths: readonly string[]) => [
                 ...pytest.list(paths),
                 ...paths.flatMap((at) => {
-                    const directory = at.replace(/[[?*]/gu, '[$&]');
+                    const directory = at.replaceAll(/[[?*]/gu, '[$&]');
                     return [`--ignore-glob=${posix.join(directory, BENCHMARKS)}`, `--ignore-glob=${posix.join(directory, '*', BENCHMARKS)}`];
                 }),
             ],
@@ -252,12 +252,16 @@ const { createNodes } = infer(import.meta.url, '**/uv.lock', function* (locks, w
     const globs = Array.dedupe(members.flatMap(({ checks }) => checks.flatMap(Struct.get('patterns'))));
     const files = yield* Effect.promise(() => multiGlobWithWorkspaceContext(workspaceRoot, globs));
     const matched = new Map(globs.map((glob, index) => [glob, files[index] ?? []] as const));
+    const applies =
+        (belongs: Predicate.Predicate<string>) =>
+        ({ ignore, patterns, scoped }: (typeof members)[number]['checks'][number]) =>
+            patterns.some((glob) => (matched.get(glob) ?? []).some((file) => (ignore === undefined || !matchesGlob(posix.basename(file), ignore)) && (!scoped || belongs(file))));
     const [shallowest = ''] = Array.sortWith(locks, (lock) => ancestorDirectories(lock).length, Order.Number);
     return members.map(({ lock, name, root, dependencies, checks, patterns, targets }) => {
         const foreign = members.filter((member) => member.lock !== lock).map(Struct.get('root'));
         const excluded = outermostRoots([...foreign, ...generated].filter((at) => at !== root && contains(root, at)));
         const belongs = (file: string) => excluded.every((at) => !contains(at, file));
-        const applicable = checks.filter(({ ignore, patterns: globs, scoped }) => globs.some((glob) => (matched.get(glob) ?? []).some((file) => (ignore === undefined || !matchesGlob(posix.basename(file), ignore)) && (!scoped || belongs(file)))));
+        const applicable = checks.filter(applies(belongs));
         const excludedArguments = excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(root, at)).replaceAll(' ', String.raw`\ `)}/`]);
         const excludedInputs = excluded.map((at) => `!${input(at, '**', '*')}`);
         const folders = Array.cartesianWith(Array.take(applicable, 1), Array.fromNullishOr(environmentPath), (_, at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));

@@ -8,7 +8,11 @@ import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ToolEnvironment = { readonly group: string | undefined; readonly selection: readonly string[]; readonly projects: string[] };
+interface ToolEnvironment {
+    readonly group: string | undefined;
+    readonly selection: readonly string[];
+    readonly projects: string[];
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
