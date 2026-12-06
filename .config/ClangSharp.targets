@@ -6,7 +6,6 @@
         <NativeMember Condition="'$(NativeMember)' == ''"></NativeMember>
         <_BindingResourcesStamp>$(IntermediateOutputPath)bindings.resources</_BindingResourcesStamp>
         <_BindingVersionStamp>$(IntermediateOutputPath)bindings.version</_BindingVersionStamp>
-        <_InterfaceDigestStamp>$(IntermediateOutputPath)interface-digest.stamp</_InterfaceDigestStamp>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
@@ -26,7 +25,6 @@
         <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.toml" Condition="Exists('$(RepositoryRoot).config/mise.toml')" />
         <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.ci-clangsharp.lock" Condition="Exists('$(RepositoryRoot).config/mise.ci-clangsharp.lock')" />
         <_BindingToolchainInput Include="$(RepositoryRoot).config/mise.ci-llvm.lock" Condition="Exists('$(RepositoryRoot).config/mise.ci-llvm.lock')" />
-        <_InterfaceDigestHeader Include="$(RepositoryRoot)$(NativeMember)/**/*.h" Condition="'$(NativeMember)' != ''" />
         <FileWrites Include="$(_BindingResourcesStamp);$(_BindingVersionStamp)" />
     </ItemGroup>
 
@@ -117,15 +115,14 @@
         <OnError ExecuteTargets="DeletePartialBindings" />
     </Target>
 
-    <Target Name="WriteInterfaceDigest" BeforeTargets="CoreCompile" DependsOnTargets="ListBindingInputs" Condition="'$(NativeMember)' != ''" Inputs="@(_InterfaceDigestHeader);$(MSBuildThisFileDirectory)cmake/digest.cmake;$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs;$(_InterfaceDigestStamp)">
+    <Target Name="WriteInterfaceDigest" BeforeTargets="CoreCompile" DependsOnTargets="ListBindingInputs" Condition="'$(NativeMember)' != ''">
         <Exec Command="cmake -P &quot;$(MSBuildThisFileDirectory)cmake/digest.cmake&quot;" WorkingDirectory="$(RepositoryRoot)$(NativeMember)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
         </Exec>
         <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" Lines="@(_BindingSet->HasMetadata('LibraryPath')->'namespace %(Namespace)%3B');internal static partial class NativeMethods {;@(_BindingSet->HasMetadata('LibraryPath')->'    public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B');@(_BindingSet->HasMetadata('LibraryPath')->'    static NativeMethods() => global::Rasm.ClangSharp.BundledNativeLibrary.Register(typeof(NativeMethods).Assembly, &quot;%(LibraryPath)&quot;)%3B');}" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <Touch Files="$(_InterfaceDigestStamp)" AlwaysCreate="true" />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
-            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs;$(_InterfaceDigestStamp)" />
+            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.InterfaceDigest.g.cs" />
         </ItemGroup>
     </Target>
 
