@@ -32,7 +32,7 @@ internal sealed partial class LayerReader {
     public bool View { get; }
 }
 
-[Union]
+[RegularUnion]
 internal abstract partial record OutputWrite {
     private OutputWrite(OutputPath path) => Path = path;
 

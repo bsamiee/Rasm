@@ -5,7 +5,7 @@ namespace Rasm.Rhino.Modeling.Solids;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record BrepCut {
     public sealed record ByBrep(Brep Cutter) : BrepCut;
     public sealed record ByBreps(IterableNE<Brep> Cutters) : BrepCut;
@@ -13,13 +13,13 @@ public abstract partial record BrepCut {
     public sealed record ByProjection(IterableNE<GeometryBase> Cutters, Vector3d Normal, bool PlanView) : BrepCut;
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record ConnectAt {
     public sealed record Edges(int Edge0, int Edge1) : ConnectAt;
     public sealed record Picks(Point3d Pick0, Point3d Pick1) : ConnectAt;
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record WireCutter {
     public sealed record Closed(IterableNE<Curve> Curves, Option<(double Depth, bool BothSides)> Depth) : WireCutter;
     public sealed record Open(Curve Curve, Vector3d TrimDirection, bool BothSides, Option<(double Depth, double TrimDepth, bool TrimBothSides)> Depth) : WireCutter;

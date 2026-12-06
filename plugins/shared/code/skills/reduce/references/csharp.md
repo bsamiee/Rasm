@@ -137,7 +137,7 @@ C# states behavior on nominal types, and its compiler and source generators writ
 - Text forms: `[ObjectFactory<string>]` with one `Validate` and one `ToValue` writes `Parse`, `TryParse`, `IParsable`, and serializer conversions
 - Smart enums: `[SmartEnum]` items holding data and `[UseDelegateFromConstructor]` behavior replace an `enum` and a `switch` per reader
 - Item sets: `Items` lists a set once, and generic code reaches `Items`, `Get`, and `TryGet` of every set through `ISmartEnum<TKey, T, TError>`
-- Unions: `[Union]` abstract partial record with nested `sealed` cases closes a hierarchy under a private constructor and an exhaustive `Switch`
+- Unions: `[RegularUnion]` partial record, `closed` on .NET 11, closes nested `sealed` cases under a private constructor and an exhaustive `Switch`
 - Language unions: `union X(A, B)` closes a union over existing types, and switch expressions missing a case fail CS8509
 - Accessors: `[UnsafeAccessor]` extern methods read non-public host members by signature, in place of reflection over a name string
 
@@ -169,7 +169,7 @@ Host rules apply where a compiler or generator refuses a form, each proved by on
 - Extension blocks compile only inside a top-level, non-generic static class (CS9283), never nested in their concept's type or generic over it
 - `file` applies to types alone (CS0106), and members their own file alone reads stay `private`
 - `union` declarations need `IUnion` and `UnionAttribute` (CS0518, CS0656), held in .NET 11 reference pack and absent from .NET 10
-- Frameworks lacking `IUnion` (Rhino's .NET 10 runtime, `netstandard2.0`) take Thinktecture `[Union]`
+- Frameworks lacking `IUnion` (Rhino's .NET 10 runtime, `netstandard2.0`) take Thinktecture `[RegularUnion]`
 - Types a validating factory gates keep a private constructor, as primary constructors compile `public`, `protected` on abstract types
 - Thinktecture types refuse primary constructors (TTRESG043), as their generator owns a private one
 
@@ -177,20 +177,20 @@ Host rules apply where a compiler or generator refuses a form, each proved by on
 
 C# code repeats patterns below, each a candidate a map confirms before any rebuild:
 
-| [INDEX] | [PATTERN]                 | [LOOK_FOR]                                                 | [REBUILD]                                    |
-| :-----: | :------------------------ | :--------------------------------------------------------- | :------------------------------------------- |
-|  [01]   | Operations beside types   | `Xs`, `XOps`, `XExtensions`, `XFactory` class over `X`     | Members, static factories, static extensions |
-|  [02]   | Hand-rolled equality      | `Equals` and `GetHashCode` over member tuple or comparer   | Record, `[ComplexValueObject]` members       |
-|  [03]   | Repeated guards           | `Fault.Unless` rule over one primitive across types        | One `[ValueObject<T>]` holding rule          |
-|  [04]   | Hand-rolled results       | `bool Try*(out T)`, `null` lookup, `(bool, T)`, `IsSome ?` | `Option`, `Fin`, `Match`, tuple `Apply`      |
-|  [05]   | Hand-rolled text forms    | `Parse` beside `ToString` override on one value type       | `[ObjectFactory<string>]`, `IParsable`       |
-|  [06]   | Constructor boilerplate   | Fields set from parameters, field beside its property      | Primary constructor, record, `field`         |
-|  [07]   | Enums with switches       | `enum` or key string branched in many members              | Smart enum items holding data, delegates     |
-|  [08]   | Flags and kind fields     | Exclusive booleans, `is` tests, kind beside payload fields | `[Union]` record, nested `sealed` cases      |
-|  [09]   | Per-type copies           | Overloads differing by numeric type or per-type value      | Generic member, `static abstract` member     |
-|  [10]   | Restated copies           | Constructor restating members, `List<T>` filled once       | `with`, collection expression                |
-|  [11]   | Interface per implementer | `IX` with one implementer                                  | `sealed` concrete type, `Func` value         |
-|  [12]   | Visibility past readers   | `public` in product code, `internal` type one file reads   | `internal`, `file`, `private`                |
+| [INDEX] | [PATTERN]                 | [LOOK_FOR]                                                 | [REBUILD]                                      |
+| :-----: | :------------------------ | :--------------------------------------------------------- | :--------------------------------------------- |
+|  [01]   | Operations beside types   | `Xs`, `XOps`, `XExtensions`, `XFactory` class over `X`     | Members, static factories, static extensions   |
+|  [02]   | Hand-rolled equality      | `Equals` and `GetHashCode` over member tuple or comparer   | Record, `[ComplexValueObject]` members         |
+|  [03]   | Repeated guards           | `Fault.Unless` rule over one primitive across types        | One `[ValueObject<T>]` holding rule            |
+|  [04]   | Hand-rolled results       | `bool Try*(out T)`, `null` lookup, `(bool, T)`, `IsSome ?` | `Option`, `Fin`, `Match`, tuple `Apply`        |
+|  [05]   | Hand-rolled text forms    | `Parse` beside `ToString` override on one value type       | `[ObjectFactory<string>]`, `IParsable`         |
+|  [06]   | Constructor boilerplate   | Fields set from parameters, field beside its property      | Primary constructor, record, `field`           |
+|  [07]   | Enums with switches       | `enum` or key string branched in many members              | Smart enum items holding data, delegates       |
+|  [08]   | Flags and kind fields     | Exclusive booleans, `is` tests, kind beside payload fields | `[RegularUnion]` record, nested `sealed` cases |
+|  [09]   | Per-type copies           | Overloads differing by numeric type or per-type value      | Generic member, `static abstract` member       |
+|  [10]   | Restated copies           | Constructor restating members, `List<T>` filled once       | `with`, collection expression                  |
+|  [11]   | Interface per implementer | `IX` with one implementer                                  | `sealed` concrete type, `Func` value           |
+|  [12]   | Visibility past readers   | `public` in product code, `internal` type one file reads   | `internal`, `file`, `private`                  |
 
 Rows hold under conditions below:
 - Row [01] -> generic `X<T>` takes static class `X` inferring `T`, and foreign `X` takes static extension block

@@ -5,7 +5,7 @@ namespace Rasm.Rhino.Modeling;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record CurveFit {
     internal (SweepRebuild RebuildType, int RebuildPointCount, double RefitTolerance) Parameters => Switch(
         asIs: static _ => (SweepRebuild.None, 0, 0d), rebuild: static fit => (SweepRebuild.Rebuild, fit.Count, 0d), refit: static fit => (SweepRebuild.Refit, 0, fit.Tolerance));
@@ -17,7 +17,7 @@ public abstract partial record CurveFit {
     public sealed record Refit(double Tolerance) : CurveFit;
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record SweepDefinition {
 
     // --- [STATE]

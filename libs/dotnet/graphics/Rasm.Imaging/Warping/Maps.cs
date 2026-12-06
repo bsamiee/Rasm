@@ -52,7 +52,7 @@ public sealed partial class PoseShake {
             .Map(_ => new PoseShake(rate, amplitude, rotation, zoom, octaves, seed));
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Displacement {
     public sealed record Twirl(float Angle, ShortSideLength Radius, float Falloff, int Arms, float ArmOffset) : Displacement;
 
@@ -95,7 +95,7 @@ public abstract partial record Displacement {
     }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record CoordinateMap {
 
     // --- [SAMPLING]

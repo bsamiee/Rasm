@@ -25,7 +25,7 @@ public sealed partial class Progress {
     public static Option<Progress> Of(long done, long total) => total > 0 && done >= 0 && done <= total ? Some(new Progress(done, total)) : None;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Loading<T> where T : notnull {
     public Option<T> Held => Switch(pending: static _ => Option<T>.None, ready: static ready => Some(ready.Value), failed: static _ => Option<T>.None);
 

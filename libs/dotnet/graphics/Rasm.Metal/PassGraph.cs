@@ -19,7 +19,7 @@ namespace Rasm.Metal;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 internal abstract partial record Work {
     public sealed record Frame : Work;
     public sealed record Guide(GuideRole Role) : Work;

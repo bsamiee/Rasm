@@ -32,7 +32,7 @@ internal sealed partial class RunEnd {
     public static readonly RunEnd Failed = new("failed");
 }
 
-[Union]
+[RegularUnion]
 internal abstract partial record RunState {
     public Fin<Unit> Free => this is Active active ? Fault.Of(DarkroomReason.Running, active.ProcessId) : unit;
 

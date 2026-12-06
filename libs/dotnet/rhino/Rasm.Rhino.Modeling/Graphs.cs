@@ -83,7 +83,7 @@ public sealed partial class Adjacency {
     internal partial TopologyGraph OfNetwork((Seq<Curve> Curves, Seq<(int Start, int End)> Ends, ILookup<int, int> Incident, int Joints) network);
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record TopologySource {
     public sealed record BrepTopology(Brep Brep) : TopologySource;
 

@@ -31,7 +31,7 @@ public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<Ar
 
 public sealed record RecordUpgrade<T>(Func<ArchivableDictionary, Fin<T>> Read, Option<string> Earlier = default);
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record StoredRecord<T> {
     public Option<T> Present => Switch(decoded: static decoded => Some(decoded.Value), absent: static _ => Option<T>.None, newer: static _ => Option<T>.None);
 

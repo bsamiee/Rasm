@@ -5,7 +5,7 @@ namespace Rasm.Rhino.Modeling.Intersections;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union<BoundingBox, Sphere>(SkipToString = true, SkipEqualityComparison = true, MapMethods = SwitchMapMethodsGeneration.None)]
+[AdHocUnion<BoundingBox, Sphere>(SkipToString = true, SkipEqualityComparison = true, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class SearchRegion;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

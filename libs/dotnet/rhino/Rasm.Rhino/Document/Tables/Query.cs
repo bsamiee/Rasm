@@ -42,7 +42,7 @@ public sealed record PickCapture(
             || Optional(reference.SelectionView()).Map(static view => view.MainViewport.Id)));
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ObjectTarget {
 
     // --- [CASES]

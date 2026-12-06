@@ -62,7 +62,7 @@ public sealed partial class ChartSamples {
             .Apply((_, _) => new ChartSamples(chart, gamut, patches)).As();
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ChartPlacement {
     private ChartPlacement(ColorChart chart, FrameQuad quad, float footprint) => (Chart, Quad, Footprint) = (chart, quad, footprint);
 
@@ -119,7 +119,7 @@ public abstract partial record ChartPlacement {
     }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ChartFinding {
     public sealed record Reversed : ChartFinding;
     public sealed record Distorted(Angle Smallest, Angle Largest) : ChartFinding;

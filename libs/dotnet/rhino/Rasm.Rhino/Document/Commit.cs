@@ -7,7 +7,7 @@ namespace Rasm.Rhino.Document;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 public abstract partial record RedrawPolicy {
     public sealed record Silent() : RedrawPolicy;
 

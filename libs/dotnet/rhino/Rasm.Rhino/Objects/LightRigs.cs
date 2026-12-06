@@ -11,7 +11,7 @@ namespace Rasm.Rhino.Objects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record RigEmitter {
     public sealed record PointLight : RigEmitter;
 
@@ -28,14 +28,14 @@ public sealed record RigLight(string Slot, string Name, RigEmitter Emitter, Angl
     public Option<LightPower> Power { get; init; }
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record RigTarget {
     public sealed record Subjects(IterableNE<Guid> Ids) : RigTarget;
 
     public sealed record Fixed(Point3d Focus, double Radius) : RigTarget;
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record RigBasis {
     public sealed record World : RigBasis;
 

@@ -51,7 +51,7 @@ public sealed partial class MapReading {
         };
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [JsonDerivedType(typeof(Raindrops), nameof(Raindrops))]
 [JsonDerivedType(typeof(Blocks), nameof(Blocks))]
 [JsonDerivedType(typeof(Canvas), nameof(Canvas))]

@@ -13,7 +13,7 @@ namespace Rasm.UI.Controls;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Tool {
     public sealed record Select : Tool;
 

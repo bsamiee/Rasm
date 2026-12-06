@@ -9,7 +9,7 @@ namespace Rasm.Rhino.Document.Tables;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 public abstract partial record LayerRef {
     public sealed record Row(ComponentRef<Layer> Address) : LayerRef;
 
@@ -36,7 +36,7 @@ public sealed record PlotWeight {
     public double ToHost() => millimeters;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record LinetypeRef {
     public sealed record Continuous() : LinetypeRef;
 

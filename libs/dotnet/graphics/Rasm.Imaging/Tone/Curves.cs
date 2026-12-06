@@ -7,7 +7,7 @@ namespace Rasm.Imaging.Tone;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ToneCurveShape {
     internal Seq<FrameStatistic> Statistics => Switch(
         sigmoid: static _ => [],

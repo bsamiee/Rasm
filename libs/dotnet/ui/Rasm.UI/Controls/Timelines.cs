@@ -9,7 +9,7 @@ namespace Rasm.UI.Controls;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Timing {
     private Timing(StyleRole role) => Role = role;
 

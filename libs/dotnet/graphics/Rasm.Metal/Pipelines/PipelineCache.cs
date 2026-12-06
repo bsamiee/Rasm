@@ -24,7 +24,7 @@ namespace Rasm.Metal.Pipelines;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 internal abstract partial record TextureBinding {
     public sealed record Pass(PixelPass Source) : TextureBinding;
     public sealed record Texels(ImmutableArray<Vector4> Values, int Width) : TextureBinding;

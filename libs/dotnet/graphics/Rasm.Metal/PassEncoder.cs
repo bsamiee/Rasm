@@ -28,7 +28,7 @@ public sealed record FrameTextures(IMTLTexture Read, IMTLTexture Write, FrozenDi
         work is Work.Frame ? Some(Read) : work is Work.Guide guide && Guides.TryGetValue(guide.Role, out IMTLTexture? texture) ? Some(texture) : None;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 internal abstract partial record Output {
     internal sealed record Frame(MPSImage Target) : Output;
     internal sealed record ReadBack : Output;

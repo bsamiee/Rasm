@@ -51,7 +51,7 @@ public sealed partial class PageDialog {
             .Bind(name => new Macro(Command, [new ScriptStep.Pick(name)]).Run(doc));
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PageSubject {
     public sealed record Objects : PageSubject {
         public Option<ObjectType> SupportedTypes { get; init; }
@@ -63,7 +63,7 @@ public abstract partial record PageSubject {
     public sealed record Viewport(HashSet<ViewportType> ViewportTypes) : PageSubject;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Placement {
     public sealed record Last : Placement;
 
@@ -74,7 +74,7 @@ public abstract partial record Placement {
     public sealed record Floating : Placement;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record View {
     public required Type Identity { get; init => field = Conversions.Identified(value).ThrowIfFail(); }
     public required string Caption { get; init; }
@@ -143,7 +143,7 @@ public sealed record ViewStore {
     public Option<Func<RhinoDoc, IO<BindingGroup>>> Bindings { get; init; }
 }
 
-[Union<ControlRows, HolderRow, ContainerRow>(T1Name = "Control", T2Name = "Holder", T3Name = "Container")]
+[AdHocUnion<ControlRows, HolderRow, ContainerRow>(T1Name = "Control", T2Name = "Holder", T3Name = "Container")]
 public sealed partial class Child {
     internal bool Fill =>
         Switch(control: static row => row.Fill, holder: static _ => true, container: static row => row.Map(split: true, tabs: true, disclosure: false, tiles: false));

@@ -8,7 +8,7 @@ namespace Rasm.Rhino.Modeling.Intersections;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Sets<T> {
     internal (IEnumerable<T> First, IEnumerable<T>? Second) Operands => Switch<(IEnumerable<T>, IEnumerable<T>?)>(
         within: static set => (set.Items, null), between: static set => (set.A, set.B));

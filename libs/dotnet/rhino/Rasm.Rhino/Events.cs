@@ -96,7 +96,7 @@ public sealed partial class RenderSetting {
     internal RasmRhinoRenderingInfo Lowered { get; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ObjectEvent {
     public sealed record MeshUpdated(RhinoObject Owner, MeshType Mesh) : ObjectEvent;
 
@@ -111,14 +111,14 @@ public abstract partial record ObjectEvent {
     public sealed record DecalChanged(RhinoObject Owner, Option<uint> Crc, Option<uint> Previous) : ObjectEvent;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ViewEvent {
     public sealed record DisplayModeSettingsChanged(Guid Mode) : ViewEvent;
 
     public sealed record BeforePostReadViewUpdate(RhinoDoc Document, bool Merge) : ViewEvent;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record RuiFileEvent {
     public sealed record Opened(Guid File) : RuiFileEvent;
 
@@ -131,7 +131,7 @@ public abstract partial record RuiFileEvent {
     public sealed record MacroModified(Guid File, Guid Macro) : RuiFileEvent;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ApplicationEvent {
     public sealed record LazyTimer : ApplicationEvent;
 
@@ -142,7 +142,7 @@ public abstract partial record ApplicationEvent {
     public sealed record AliasesChanged(AliasChange Change, int Index, Option<CommandAlias> Previous) : ApplicationEvent;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ContentEvent {
     public sealed record Renaming(Guid Content, Option<RhinoDoc> Document) : ContentEvent;
 
@@ -181,7 +181,7 @@ public abstract partial record ContentEvent {
     public sealed record DisplayUpdateEnded : ContentEvent;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record RenderingEvent {
     public sealed record SettingsChanged(RhinoDoc Document, RenderSetting Setting) : RenderingEvent;
 
@@ -198,7 +198,7 @@ public abstract partial record RenderingEvent {
     public sealed record TextureMappingsChanged(RhinoDoc Document, Guid Mapping) : RenderingEvent;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record RenderWindowEvent {
     public sealed record ChannelChanged : RenderWindowEvent;
 

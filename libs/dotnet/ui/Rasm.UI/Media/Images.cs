@@ -41,7 +41,7 @@ public sealed partial class ImageRendering {
     internal SKSamplingOptions Sampling(float density) => density > 1f ? magnified : minified;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ImageSource {
     public abstract SKImageInfo Info { get; }
 

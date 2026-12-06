@@ -29,7 +29,7 @@ internal interface IStreamed<TSelf, TStep> where TSelf : Gesture, IStreamed<TSel
     public TSelf Folded(TStep step);
 }
 
-[Union]
+[RegularUnion]
 internal abstract partial record Gesture {
     internal sealed record Scroll(Vector2 At, Vector2 Travel) : Gesture, IStreamed<Scroll, Vector2> {
         static Scroll IStreamed<Scroll, Vector2>.Of(Vector2 at, Vector2 step) => new(at, step);
@@ -132,7 +132,7 @@ Collection expressions build spans, arrays, and types with a collection builder 
 ```csharp
 internal sealed record Face(string Caption, Option<string> Glyph);
 
-[Union]
+[RegularUnion]
 internal abstract partial record Node {
     internal sealed record Text(string Value) : Node;
     internal sealed record Art(string Source) : Node;

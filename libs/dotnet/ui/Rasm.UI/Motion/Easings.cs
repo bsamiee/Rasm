@@ -40,7 +40,7 @@ public sealed partial class Easing {
     private static double Acceleration(double s, double first, double second) => (6d * (1d - s) * (second - (2d * first))) + (6d * s * (1d - (2d * second) + first));
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record TimingCurve {
 
     // --- [SAMPLING]

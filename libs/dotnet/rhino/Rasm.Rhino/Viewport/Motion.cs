@@ -19,7 +19,7 @@ internal sealed record ViewportMotion(ViewportRef Row, CameraPose Opening) {
     public uint Written { get; init; } = Row.Viewport.ChangeCounter;
 }
 
-[Union]
+[RegularUnion]
 internal abstract partial record Phase {
     internal sealed record Running(EnvIO Source) : Phase;
 

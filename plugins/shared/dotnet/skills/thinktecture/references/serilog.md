@@ -48,13 +48,13 @@ internal sealed partial class Bounds {
     public decimal Upper { get; }
 }
 
-[Union<Amount, string>]
+[AdHocUnion<Amount, string>]
 internal sealed partial class AmountOrText;
 
-[Union<Bounds, int>]
+[AdHocUnion<Bounds, int>]
 internal sealed partial class BoundsOrNumber;
 
-[Union<Status, string>]
+[AdHocUnion<Status, string>]
 internal sealed partial class StatusOrText;
 
 [SmartEnum]
@@ -64,7 +64,7 @@ internal sealed partial class Channel {
     public int LineLimit { get; }
 }
 
-[Union]
+[RegularUnion]
 internal abstract partial record Shape {
     internal sealed record Circle(double Radius) : Shape;
 }

@@ -12,7 +12,7 @@ namespace Rasm.Rhino.UI.Inputs;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ListColumn<TItem> where TItem : notnull {
     private ListColumn(Option<string> caption) => Caption = caption;
 

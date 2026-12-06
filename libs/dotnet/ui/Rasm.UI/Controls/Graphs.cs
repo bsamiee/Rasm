@@ -24,7 +24,7 @@ public sealed record Socket(Key Node, Key Port);
 
 public sealed record Wire(Socket From, Socket To);
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Group {
     private Group(Key key, string title) => (Key, Title) = (key, title);
 

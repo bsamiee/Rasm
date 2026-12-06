@@ -45,7 +45,7 @@ public sealed class Edit : Traversable<Edit> {
         Traverse(parsed, edit).As().Match(Succ: typed => edited(typed.As()), Fail: error => when(edit.Phase == EditPhase.Commit, IO.fail<Unit>(error)).As());
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Selection {
     public static Selection Empty { get; } = new Many([]);
 

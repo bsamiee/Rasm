@@ -21,10 +21,10 @@ Events are immutable, serializable data objects holding the minimum information 
 - Payloads describe the occurrence, not a mutable entity snapshot
 - Events that cause state transitions belong in the persistent history, and transient notifications stay distinct from them
 
-Each event is a sealed record case nested in one abstract partial base that `[Union]` closes, and the shared identity sits on the base through a private constructor that the cases pass it to:
+Each event is a sealed record case nested in one abstract partial base that `[RegularUnion]` closes, and the shared identity sits on the base through a private constructor that the cases pass it to:
 
 ```csharp
-[Union]
+[RegularUnion]
 internal abstract partial record Event {
     private Event(Guid entryId) => EntryId = entryId;
 

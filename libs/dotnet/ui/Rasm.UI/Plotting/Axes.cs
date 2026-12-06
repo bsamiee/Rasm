@@ -37,7 +37,7 @@ public sealed partial class AxisRange : IInterpolated<AxisRange> {
 
 public sealed record Tick(float Value, bool Major);
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Axis : IInterpolated<Axis> {
     private const float Resolution = 0.01f;
 

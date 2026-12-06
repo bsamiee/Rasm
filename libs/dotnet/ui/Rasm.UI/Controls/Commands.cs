@@ -63,7 +63,7 @@ public sealed record CommandPresentation(Key Key, string Caption) {
         state.Contains(StyleState.Busy) ? new View.Box { Role = StyleRole.Spinner, Align = UnitPoint.Center } : new View.Glyph(art) { Align = UnitPoint.Center };
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Command<TGate, TInvoke> where TGate : notnull where TInvoke : notnull {
 
     // --- [STATE]

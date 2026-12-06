@@ -6,7 +6,7 @@ namespace Rasm.UI.Media;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Shape {
     public sealed record Rounded : Shape;
 

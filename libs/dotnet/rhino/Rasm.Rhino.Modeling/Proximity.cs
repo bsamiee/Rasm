@@ -6,7 +6,7 @@ namespace Rasm.Rhino.Modeling;
 
 public sealed record Closest(Point3d Point, Option<ComponentIndex> Component, Seq<double> Parameters, Option<Vector3d> Normal);
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Interior {
     public sealed record Solid : Interior {
         private Solid(Brep brep) => Brep = brep;

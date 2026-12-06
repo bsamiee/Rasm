@@ -12,7 +12,7 @@ namespace Rasm.Rhino.Render.Settings;
 
 public sealed record RenderSettingsScope(RenderSettings Settings, LengthUnit Units);
 
-[Union]
+[RegularUnion]
 public abstract partial record RenderSettingsSource {
     public Option<RhinoDoc> Document => Switch(live: static live => Some(live.Doc), section: static section => Some(section.Doc), archive: static _ => None, detached: static _ => None);
 

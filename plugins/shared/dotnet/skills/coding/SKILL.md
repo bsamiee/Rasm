@@ -290,7 +290,7 @@ Use `dotnet:thinktecture` for value type validation.
 Model each valid state a consumer inspects as a distinct case. States differing only by a tag are one record keyed by a smart enum item holding the data consumers read. Special values of one formula are one record of its parameters. Counting values a type has (a product multiplies its fields' counts, `Option<A>` adds one) exposes unneeded states:
 
 ```csharp
-[Union]
+[RegularUnion]
 internal abstract partial record Shape {
     public double Area => Switch(
         circle: static circle => double.Pi * circle.Radius * circle.Radius,

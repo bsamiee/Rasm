@@ -10,7 +10,7 @@ namespace Darkroom.Queue;
 
 internal sealed record NoticeSettings(Uri Server, Option<string> Topic);
 
-[Union]
+[RegularUnion]
 internal abstract partial record QueueEvent {
     private QueueEvent(NtfyPriority priority, Option<string> tag, string title) => (Priority, Tag, Title) = (priority, tag, title);
 

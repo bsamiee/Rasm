@@ -33,14 +33,14 @@ public sealed record TransformPick(WorldPick Pick, Option<Transform> Xform);
 
 public sealed record Entered<TValue>(TValue Value, bool GotDefault);
 
-[Union]
+[RegularUnion]
 public abstract partial record SelectionEnd {
     public sealed record OnEnter : SelectionEnd;
     public sealed record AtMinimum : SelectionEnd;
     public sealed record AtCount(int Maximum) : SelectionEnd;
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record NumberEntry<T> {
     private NumberEntry(bool zero) => Zero = zero;
     public bool Zero { get; }
@@ -125,7 +125,7 @@ public sealed record StageTransitions<TStage, TValue>(
     Func<TValue, IO<StageStep<TStage, TValue>>> Done,
     Accepts<StageStep<TStage, TValue>> Accept);
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record StageStep<TStage, TValue> {
     internal static IO<Next<(TStage Current, Seq<TStage> Earlier), TValue>> Transition(
         (TStage Current, Seq<TStage> Earlier) trail, Func<TStage, StageTransitions<TStage, TValue>, IO<StageStep<TStage, TValue>>> prompt) =>

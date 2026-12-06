@@ -156,7 +156,7 @@ internal static class Lookups {
 External input refines into typed cases in stages: the read comes in as a `Func<string>` dependency that another implementation can replace, `IO.lift` captures a read failure on the error channel, the text classifies once, and application code consumes the classified case:
 
 ```csharp
-[Union]
+[RegularUnion]
 internal abstract partial record Input {
     internal sealed record Text(string Value) : Input;
     internal sealed record Empty : Input;
@@ -177,7 +177,7 @@ Code that needs a number handles `Number` directly and prompts again for the oth
 Union cases can hold the union type itself, and a union of that kind models a tree (configuration, expressions, UI hierarchies, document fragments), while wire serialization stays with `System.Text.Json` at the host boundary:
 
 ```csharp
-[Union]
+[RegularUnion]
 internal abstract partial record Node {
     internal sealed record Text(string Value) : Node;
     internal sealed record Number(decimal Value) : Node;

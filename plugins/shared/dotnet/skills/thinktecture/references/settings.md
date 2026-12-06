@@ -44,7 +44,7 @@ Attribute settings of value objects, smart enums, ad hoc unions, and regular uni
 | :-----: | :---------------------------- | :--------------------- | :------------------------------------------------------------------- |
 |  [01]   | `T1Name` to `T5Name`          | Type name              | Renames `IsX`, `AsX`, `CreateX`, `NormalizeX`, and the `Switch` arm  |
 |  [02]   | `DefaultStringComparison`     | `OrdinalIgnoreCase`    | Comparison for `string` members in `Equals` and `GetHashCode`        |
-|  [03]   | `Skip*` settings              | `false`                | `SkipToString`, or `SkipEqualityComparison` for equality members     |
+|  [03]   | `Skip*` settings              | `false`                | `SkipToString`, `SkipEqualityComparison`, `SkipCSharpUnion`          |
 |  [04]   | `ConstructorAccessModifier`   | `Public`               | Constructors and factory methods, never the operators                |
 |  [05]   | Conversion settings           | `Implicit`, `Explicit` | `ConversionFromValue`, `ConversionToValue`, `None` disables one      |
 |  [06]   | `T1IsNullableReferenceType`   | `false`                | Types a reference member as `T1?` and allows `null`                  |

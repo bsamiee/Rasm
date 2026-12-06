@@ -12,14 +12,14 @@ namespace Rasm.Rhino.Viewport.Printing;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 public abstract partial record PageSource {
     public sealed record ViewSet(ViewportSet Set, CaptureRequest Request, Option<ViewportType> Kind = default) : PageSource;
 
     public sealed record Named(string Name, ViewportTarget Viewport, CaptureRequest Request) : PageSource;
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record RasterSource {
     public sealed record Printed(PageSource Source) : RasterSource;
 
@@ -32,7 +32,7 @@ public abstract partial record RasterSource {
     public sealed record Depth(ViewportTarget Viewport, Action<ZBufferCapture> Setup) : RasterSource;
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record PdfSource {
     public sealed record Captured(PageSource Source, Seq<PageMark> Marks) : PdfSource;
 

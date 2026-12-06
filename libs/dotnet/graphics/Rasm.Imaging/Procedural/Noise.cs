@@ -163,7 +163,7 @@ public sealed partial class WaveNoise {
             : Fault.Of(ImagingReason.Range, (distortion, phase, detailScale));
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [JsonDerivedType(typeof(Perlin), nameof(Perlin))]
 [JsonDerivedType(typeof(Voronoi), nameof(Voronoi))]
 [JsonDerivedType(typeof(Gabor), nameof(Gabor))]
@@ -199,7 +199,7 @@ public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, Short
     public static NoiseSource Default { get; } = new(NoiseBasis.Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f), 0f, 0f, 0f);
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record ProceduralField {
     public sealed record Normals(HashSeed Seed, Option<int> Lines) : ProceduralField;
 

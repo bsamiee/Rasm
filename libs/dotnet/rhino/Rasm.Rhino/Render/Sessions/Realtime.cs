@@ -107,7 +107,7 @@ public sealed partial class HudControl {
         Subscriptions.On<EventHandler, EventArgs>(add, remove, static handler => (sender, args) => handler(sender, args), label);
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record HudEvent {
     public sealed record Clicked(HudControl Control, HudGesture Gesture) : HudEvent;
     public sealed record MaxPassesEdited(int MaxPasses) : HudEvent;

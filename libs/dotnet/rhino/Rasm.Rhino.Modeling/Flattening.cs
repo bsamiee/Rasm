@@ -6,12 +6,12 @@ namespace Rasm.Rhino.Modeling;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union<Surface, Brep>(SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
+[AdHocUnion<Surface, Brep>(SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class UnrollSource;
 
 public sealed record UnrollResult(Seq<Brep> Flat, Seq<(Curve Curve, Option<int> Source)> Curves, Seq<Point3d> Points, Seq<(TextDot Dot, Option<int> Source)> Dots);
 
-[Union<Surface, Mesh>(SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
+[AdHocUnion<Surface, Mesh>(SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class SquishSource;
 
 public sealed record SquishResult(

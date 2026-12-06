@@ -11,7 +11,7 @@ namespace Rasm.Rhino.Blocks;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None, ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None, ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PlannedMember {
     public Seq<RowEdit<ObjectAttributes>> Attributes { get; init; }
 
@@ -20,7 +20,7 @@ public abstract partial record PlannedMember {
     public sealed record Instance(string Definition, Transform Xform) : PlannedMember;
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None, ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None, ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PlannedDefinition {
     public abstract DefinitionMetadata Metadata { get; init; }
 

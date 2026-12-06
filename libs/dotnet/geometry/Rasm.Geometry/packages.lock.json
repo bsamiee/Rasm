@@ -34,9 +34,9 @@
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
-        "requested": "[3.0.342, )",
-        "resolved": "3.0.342",
-        "contentHash": "g8p2VDRGOui0eTVEOG0MOS6ib4IPNVDwSSier3o95S1xeJltMF8ntpuBWzzmn6A6Y5a0VcEmeGkrMLNXPs/QeQ=="
+        "requested": "[3.0.344, )",
+        "resolved": "3.0.344",
+        "contentHash": "SoujFQ4sDV+tx0NzVKq6mfjpguPJHySmylKoSJvh/FlHc38Dd4R43a9kNF1zH8inxtB40pzkbgUuk5Sk2l3PWA=="
       },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
@@ -64,31 +64,31 @@
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "Direct",
-        "requested": "[10.6.0, )",
-        "resolved": "10.6.0",
-        "contentHash": "KtEHcDcq3dkz9HTdK90t20fzlrqycnp0x5XagG16SHnsdHRNmcPaBMNQPEzhzkXi14OksRjPGiTjOFR9+SfvhA==",
+        "requested": "[11.0.0-beta01, )",
+        "resolved": "11.0.0-beta01",
+        "contentHash": "lg6RmzY6oqBvrS5TIbUIHgyxbydvMRawN+K4+Be+gpR6drwUfM6Y0W/ZhOl7m++Y8Hyrhrpxao7CHyx/AG7rPg==",
         "dependencies": {
-          "Thinktecture.Runtime.Extensions.Analyzers": "10.6.0",
-          "Thinktecture.Runtime.Extensions.Refactorings": "10.6.0",
-          "Thinktecture.Runtime.Extensions.SourceGenerator": "10.6.0"
+          "Thinktecture.Runtime.Extensions.Analyzers": "11.0.0-beta01",
+          "Thinktecture.Runtime.Extensions.Refactorings": "11.0.0-beta01",
+          "Thinktecture.Runtime.Extensions.SourceGenerator": "11.0.0-beta01"
         }
       },
       "Thinktecture.Runtime.Extensions.Analyzers": {
         "type": "Transitive",
-        "resolved": "10.6.0",
-        "contentHash": "lCJqqGjoUf/x8WrMhUZDYSfE/IlzhIukvvExMmeQn7QOcfmVBZzQObfm8LeORA5HOjm2WmrCje4/pWOU7xXqwg=="
+        "resolved": "11.0.0-beta01",
+        "contentHash": "HJH8Y9v+Zv7rGRkuuSORavIGOHrZPtKc2H19vlQXXjQ99jrjIytDGwqrSk7xI50H/xnzXrJ9b80GygfTSLM5CA=="
       },
       "Thinktecture.Runtime.Extensions.Refactorings": {
         "type": "Transitive",
-        "resolved": "10.6.0",
-        "contentHash": "aOLMNhuUO8DMYkZntJFMrhvsn91Ai51+9YFhj8cOy9/XAg2iewkdmrjkE9sVXZm+QCzjDnlImhOKZOP1h4un6A=="
+        "resolved": "11.0.0-beta01",
+        "contentHash": "Jp5EhAhj7Iu44EExZqzsmSs8cyDpwvhR0eXyrHG+8X4Usr05bHhUqIwgCuDzTcNRXGOTxYy50M6jAWWJ0/3JJg=="
       },
       "rasm.telemetry.api": {
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, 11.0.0)",
-          "Thinktecture.Runtime.Extensions": "[10.6.0, )"
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta01, )"
         }
       },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
@@ -108,9 +108,9 @@
       },
       "Thinktecture.Runtime.Extensions.SourceGenerator": {
         "type": "CentralTransitive",
-        "requested": "[10.6.0, )",
-        "resolved": "10.6.0",
-        "contentHash": "Jw3+e90caB67fLwod+dVgEBimjEEVW/K7wpQs4G5/3iZeHJUWsBSYBjwh2eVkQGhmyAClGldK/4awKuqGunvyA=="
+        "requested": "[11.0.0-beta01, )",
+        "resolved": "11.0.0-beta01",
+        "contentHash": "jcnuuy6RYxVpEzY4jHUMqJJOQQoDvhh+1G82YLihLUvNjLxo18N0uQgBGTbUE5lFCDHOs5DdidSck3W46bOEyA=="
       }
     }
   }

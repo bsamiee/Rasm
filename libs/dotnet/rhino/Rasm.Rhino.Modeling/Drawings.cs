@@ -13,7 +13,7 @@ public sealed record DrawingSubject(GeometryBase Geometry, object Tag) {
     public Seq<Plane> Clips { get; init; }
 }
 
-[Union<Point3d, Vector3d, ViewportInfo>(SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
+[AdHocUnion<Point3d, Vector3d, ViewportInfo>(SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class SilhouetteFrame;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

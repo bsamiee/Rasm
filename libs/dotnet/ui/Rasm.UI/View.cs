@@ -15,7 +15,7 @@ namespace Rasm.UI;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Key {
     private const char Prefix = '#';
 
@@ -32,7 +32,7 @@ public abstract partial record Key {
     public sealed record Handle : Key;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads, MapMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads, MapMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public abstract partial record View {
     private View(Option<Painting> painting = default) => Painting = painting.IfNone(Painting.Frame);
 
@@ -184,7 +184,7 @@ internal sealed partial class Painting {
     internal bool Inherits { get; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Trigger {
     private Trigger(Seq<Act> acts, bool atPointer, Option<AccessRole> anchorRole = default) => (Acts, AtPointer, AnchorRole) = (acts, atPointer, anchorRole);
 

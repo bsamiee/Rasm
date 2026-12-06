@@ -16,7 +16,7 @@ namespace Rasm.Rhino.Render.Effects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 public abstract partial record EffectSource {
     public sealed record Document(RhinoDoc Doc) : EffectSource {
         public HostEvent<Unit> Changed =>
@@ -26,7 +26,7 @@ public abstract partial record EffectSource {
     public sealed record Section(EtoPostEffectCollapsibleSection Host) : EffectSource;
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record EffectEntry {
     private EffectEntry(Guid id) => Id = id;
 

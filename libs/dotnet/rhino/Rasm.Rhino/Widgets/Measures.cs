@@ -7,7 +7,7 @@ namespace Rasm.Rhino.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ValueFormat {
     public sealed record Length : ValueFormat {
         public int Dimension { get; init; } = 1;

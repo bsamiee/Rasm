@@ -152,7 +152,7 @@ public sealed record Brush(PlotPlane Value, Func<Edit<PlotPlane>, IO<Unit>> Edit
     private static Option<Axis.Band> Banded(PlotPlane plane, PhysicalAxis along) => plane.Dimension(along).Bind(static axis => Optional(axis as Axis.Band));
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Legend {
     private static readonly Figure Line = new Figure.Path([new Vector2(0f, 0.5f), new Vector2(1f, 0.5f)]);
     private static readonly Figure Area = new Figure.Region();

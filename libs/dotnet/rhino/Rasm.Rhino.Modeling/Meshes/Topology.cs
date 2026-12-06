@@ -4,7 +4,7 @@ namespace Rasm.Rhino.Modeling.Meshes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record MeshSplit {
     internal virtual Func<MeshSplitOptions> Configuration => static () => new MeshSplitOptions();
 
@@ -23,14 +23,14 @@ public abstract partial record MeshSplit {
     public sealed record AtUnweldedEdges : MeshSplit;
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record MeshExtraction {
     public sealed record NonManifoldEdges(bool Selective) : MeshExtraction;
     public sealed record DuplicateFaces : MeshExtraction;
     public sealed record Faces(Seq<int> Indices) : MeshExtraction;
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record MeshManifold {
     public static IO<MeshManifold> Of(Mesh mesh) =>
         IO.lift(MeshManifold () => (Manifold: mesh.IsManifold(topologicalTest: true, out bool isOriented, out bool hasBoundary), Oriented: isOriented, Boundary: hasBoundary) switch {

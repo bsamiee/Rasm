@@ -16,7 +16,7 @@ public sealed partial class QuadSplit {
         Steps.Count<Mesh>(mesh => mesh.Faces.ConvertNonPlanarQuadsToTriangles(Conversions.Unset(planarTolerance), Conversions.Unset(angleTolerance), Key), static count => count >= 0);
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record FacePatch {
     public sealed record VertexEdge(ComponentIndex Vertex, int Edge) : FacePatch;
 

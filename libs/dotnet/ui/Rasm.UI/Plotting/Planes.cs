@@ -14,7 +14,7 @@ namespace Rasm.UI.Plotting;
 
 public sealed record PlaneAxis(PhysicalAxis Along, Axis Axis);
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
     public abstract Option<Axis> Dimension(PhysicalAxis along);
 

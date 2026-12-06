@@ -6,19 +6,19 @@ namespace Rasm.Rhino.Modeling.Meshes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Refinement {
     public sealed record CatmullClark : Refinement;
 
     public sealed record Loop(LoopFormula Formula) : Refinement;
 }
 
-[Union<Brep, Mesh, Seq<Mesh>>(T3Name = "Blocks", SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
+[AdHocUnion<Brep, Mesh, Seq<Mesh>>(T3Name = "Blocks", SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class QuadSource;
 
 public sealed record Meshable(Seq<GeometryBase> Items, MeshingParameters Meshing);
 
-[Union<Seq<Mesh>, PointCloud, Meshable, Mesh>(T1Name = "Meshes", T2Name = "Cloud", SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
+[AdHocUnion<Seq<Mesh>, PointCloud, Meshable, Mesh>(T1Name = "Meshes", T2Name = "Cloud", SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class ShrinkWrapSource;
 
 [SmartEnum]
@@ -30,7 +30,7 @@ public sealed partial class HullMethod {
     internal partial (Mesh? Hull, IEnumerable<int[]>? Facets) Build(Seq<Point3d> points, Tolerances tolerances);
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record PatchOuter {
     public sealed record Outline(Polyline Boundary, Option<Surface> Pullback) : PatchOuter;
 

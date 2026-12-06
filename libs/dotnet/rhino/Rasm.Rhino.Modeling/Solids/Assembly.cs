@@ -2,7 +2,7 @@ namespace Rasm.Rhino.Modeling.Solids;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record TopologyTrim {
     public sealed record Along(int Edge, bool Rev3d, Curve Curve, Option<IsoStatus> Iso) : TopologyTrim;
 
@@ -11,7 +11,7 @@ public abstract partial record TopologyTrim {
 
 public sealed record TopologyLoop(BrepLoopType Type, IterableNE<TopologyTrim> Trims);
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record TopologyFace {
     public sealed record Trimmed(int Surface, bool Reversed, IterableNE<TopologyLoop> Loops) : TopologyFace;
 

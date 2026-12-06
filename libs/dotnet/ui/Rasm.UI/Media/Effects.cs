@@ -153,7 +153,7 @@ internal sealed record PaintTarget(SKColorSpace Space, SKRect Frame, Func<ColorV
     internal Option<SKPoint> Pointer { get; init; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Filter {
 
     // --- [CHAINS]

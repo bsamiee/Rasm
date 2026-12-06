@@ -10,7 +10,7 @@ namespace Rasm.Rhino.Objects;
 
 public sealed record CageDirection(int Order, int PointCount);
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record LocalizerShape {
     public sealed record Control : LocalizerShape;
 

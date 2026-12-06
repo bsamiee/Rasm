@@ -9,7 +9,7 @@ namespace Rasm.Imaging.Filtering;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record EdgeSource {
     public sealed record Color : EdgeSource;
     public sealed record Hue : EdgeSource;
@@ -19,7 +19,7 @@ public abstract partial record EdgeSource {
     public sealed record Luma(Gamut Working) : EdgeSource;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ContourMarks {
     public sealed record Identity : ContourMarks;
     public sealed record Silhouette(Projection Lens, double Step) : ContourMarks;

@@ -89,7 +89,7 @@ public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
         };
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record AnalysisDefinition {
 
     // --- [DEFINITIONS]

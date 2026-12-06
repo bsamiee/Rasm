@@ -31,7 +31,7 @@ public sealed record GradingRgbmsw(float Red, float Green, float Blue, float Mas
     internal GradingRgbmsw(float start, float width) : this(1f, 1f, 1f, 1f, start, width) { }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ZoneCurve {
     public sealed record Identity : ZoneCurve;
 

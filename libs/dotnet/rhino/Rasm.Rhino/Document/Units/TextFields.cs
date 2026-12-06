@@ -8,14 +8,14 @@ namespace Rasm.Rhino.Document.Units;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 public abstract partial record FieldRun {
     public sealed record Literal(string Text) : FieldRun;
 
     public sealed record Evaluator(string Function, Seq<Option<string>> Arguments) : FieldRun;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record TitleSource {
     public virtual Option<string> Key => None;
 

@@ -26,7 +26,7 @@ public sealed partial class CurveMeasure {
     internal partial Fin<double> Resolve(Curve curve, double value);
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record CurveAddress {
     public sealed record Along(CurveMeasure Measure, double Value) : CurveAddress;
 

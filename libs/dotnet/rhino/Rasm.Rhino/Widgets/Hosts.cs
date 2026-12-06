@@ -24,7 +24,7 @@ namespace Rasm.Rhino.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record WidgetHost {
     public sealed record Overlay : WidgetHost {
         public Option<RhinoDoc> Document { get; init; }

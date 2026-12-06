@@ -100,7 +100,7 @@ public sealed record ConduitChannel {
         });
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record ConduitBinding {
     public sealed record Everywhere : ConduitBinding;
 

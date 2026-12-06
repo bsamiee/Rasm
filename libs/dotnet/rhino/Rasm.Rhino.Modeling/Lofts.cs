@@ -24,10 +24,10 @@ public sealed partial class NetworkContinuity {
     public static readonly NetworkContinuity Curvature = new(3);
 }
 
-[Union<Point3d, BrepTrim>(T1Name = "Apex", T2Name = "Tangent", SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
+[AdHocUnion<Point3d, BrepTrim>(T1Name = "Apex", T2Name = "Tangent", SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class LoftEnd;
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record LoftEnds {
     public sealed record Fitted : LoftEnds {
         public Option<Point3d> Start { get; init; }
@@ -84,14 +84,14 @@ public sealed record Loft(Seq<Curve> Sections) {
             None: static () => (Point3d.Unset, Option<BrepTrim>.None));
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record DevelopableLoft {
     public sealed record Density(bool Reverse0, bool Reverse1, int Count) : DevelopableLoft;
 
     public sealed record Rulings(Seq<Point2d> Fixed) : DevelopableLoft;
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record NetworkMethod {
     public sealed record AutoSorted(Seq<Curve> Curves, NetworkContinuity Continuity) : NetworkMethod;
 

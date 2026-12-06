@@ -121,7 +121,7 @@ public sealed partial class FrameStatistic {
     public bool PerChannel { get; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record WhiteLevel {
     public virtual Seq<FrameStatistic> Statistics => [];
 
@@ -132,7 +132,7 @@ public abstract partial record WhiteLevel {
     }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ColorTransform {
     public virtual Seq<ColorTransform> Steps => [this];
     public virtual Seq<FrameStatistic> Statistics => [];

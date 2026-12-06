@@ -42,7 +42,7 @@ internal sealed record ArchFrame(Plane Plane, double Length) {
 
 internal sealed record Haunch(Curve Soffit, Curve Enclosure, Seq<Curve> Extrados);
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 internal abstract partial record Intrados {
     public abstract IO<Curve> Whole(Tolerances tolerances, ArchFrame frame);
 

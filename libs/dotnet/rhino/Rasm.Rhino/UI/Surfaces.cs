@@ -9,7 +9,7 @@ namespace Rasm.Rhino.UI;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 internal abstract partial record Drag {
     internal sealed record Pressed(PointF From) : Drag;
 

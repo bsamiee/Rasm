@@ -14,7 +14,7 @@ internal delegate bool SettingRead<T>(PersistentSettings settings, string key, o
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record SettingsRoot {
     internal abstract Fin<PersistentSettings> Settings { get; }
 

@@ -10,7 +10,7 @@ namespace Rasm.Rhino.Document.Tables;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 public abstract partial record ComponentRef<T> {
     public sealed record ById(Guid Id) : ComponentRef<T>;
 
@@ -70,7 +70,7 @@ public sealed class RowEdit<T> where T : class {
 
 public sealed record RowSpec<T>(string Key, Seq<RowEdit<T>> Edits) where T : class;
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record RowPlan<TRow, TSpec> {
     internal Option<TSpec> Wanted => Switch(create: static create => Some(create.Spec), change: static change => Some(change.Spec), remove: static _ => None, order: static _ => None);
 

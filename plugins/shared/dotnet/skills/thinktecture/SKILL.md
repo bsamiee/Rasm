@@ -13,7 +13,7 @@ Covers declaring types `Thinktecture.Runtime.Extensions` generates (value object
 - [03]-[SERILOG](references/serilog.md): Serilog destructuring policy with its depth limits and string rendering
 
 Package names omit prefix `Thinktecture.Runtime.Extensions.` and analyzer codes omit prefix `TTRESG`:
-- `Analyzers` reports 048, 049, 098, 100 to 110, and 1000 as warnings, 1001 as information, and every other rule as an error
+- `Analyzers` reports 048, 049, 098, 100 to 112, and 1000 as warnings, 1001 and 1002 as information, and every other rule as an error
 - Every generated type is `partial` (006), a non-partial enclosing type fails with `CS0260`
 
 ## [01]-[VALUE_OBJECTS]
@@ -227,24 +227,29 @@ String keys use `StringComparer.OrdinalIgnoreCase` for equality, the hash code, 
 
 ## [03]-[UNIONS]
 
-Ad hoc unions combine existing types that share no base, regular unions are class hierarchies where every case derives from one abstract partial base and holds its own properties and behavior, and smart enum items can return a union:
+Ad hoc unions combine existing types that share no base, regular unions are class hierarchies where every case derives from one partial base and holds its own properties and behavior, and smart enum items can return a union:
 
-| [INDEX] | [ASPECT]    | [AD_HOC_UNION]                                          | [REGULAR_UNION]                                              |
-| :-----: | :---------- | :------------------------------------------------------ | :----------------------------------------------------------- |
-|  [01]   | Declaration | `partial class`, `partial struct`, `ref partial struct` | `partial class` or `partial record`, generated as `abstract` |
-|  [02]   | Attribute   | `[Union<T1, T2>]` up to 5 types, or `[AdHocUnion]`      | `[Union]` on the base                                        |
-|  [03]   | Cases       | Type arguments                                          | Nested types that derive from the base                       |
-|  [04]   | Generic     | `TypeParamRef1` to `TypeParamRef5` name type parameters | Base can be generic, a case cannot (053)                     |
+| [INDEX] | [ASPECT]    | [AD_HOC_UNION]                                          | [REGULAR_UNION]                                             |
+| :-----: | :---------- | :------------------------------------------------------ | :---------------------------------------------------------- |
+|  [01]   | Declaration | `partial class`, `partial struct`, `ref partial struct` | `partial class` or `partial record`, `abstract` or `closed` |
+|  [02]   | Attribute   | `[AdHocUnion<T1, T2>]` up to 5 types, or `[AdHocUnion]` | `[RegularUnion]` on the base                                |
+|  [03]   | Cases       | Type arguments                                          | Nested types that derive from the base                      |
+|  [04]   | Generic     | `TypeParamRef1` to `TypeParamRef5` name type parameters | Base can be generic, a case cannot (053)                    |
+
+`[Union]` and `[Union<T1, T2>]` are the earlier names, which 1002 flags, as .NET 11 `System.Runtime.CompilerServices.UnionAttribute` makes `[Union]` ambiguous (CS0104) in a file importing both namespaces.
 
 ### [03.1]-[AD_HOC_UNIONS]
 
 `[AdHocUnion]` with `typeof` exists for a member type a generic attribute cannot spell (`List<string?>`):
 - Both forms generate `IsX` and `AsX` named after the member type (`IsString`, `AsInt32`) and `Value` as `object`
+- Unions on `net11.0` are C# unions: the generator adds `[System.Runtime.CompilerServices.Union]`, `HasValue`, and `TryGetValue`
+- C# union semantics make `x is null` test the content and let .NET 11 `System.Text.Json` serialize the union with no Thinktecture converter
+- `SkipCSharpUnion = true` keeps a union out of C# union semantics, and a configuration a C# union cannot hold is 086 until it is set
 - `Normalize{Member}` partial hooks per stateful member run first in the generated constructor before any null check
 - Equality, `ToString`, `Switch`, `Value`, and every serializer read the normalized value
 
 ```csharp
-[Union<string, int>(T1Name = "Text", T2Name = "Count")]
+[AdHocUnion<string, int>(T1Name = "Text", T2Name = "Count")]
 internal sealed partial class TextOrCount {
     static partial void NormalizeText(ref string text) => text = text?.Trim() ?? "";
 }
@@ -272,6 +277,8 @@ internal sealed partial class TextOrCount {
 ### [03.2]-[REGULAR_UNIONS]
 
 Generator gives the base a private constructor, types declared outside the base cannot derive from it:
+- Bases are `abstract` on `net10.0` and `closed` on `net11.0`, where 111 flags `abstract`
+- `switch` expressions over a `closed` base need no discard arm, and a discard arm after every case is `CS8510`
 - Class cases are `sealed` or keep private constructors (054), record cases are `sealed` (055)
 - Non-abstract cases are no less accessible than the base (056), a nested type that does not derive from the base is 106
 - Positional record cases are the natural form, abstract members hold behavior that needs no dependency
@@ -279,7 +286,7 @@ Generator gives the base a private constructor, types declared outside the base 
 - Cases with an invariant keep a private constructor and a static `Validated` over `Unless` checks
 
 ```csharp
-[Union]
+[RegularUnion]
 internal abstract partial record Phase {
     public abstract bool CanCancel();
 
@@ -302,9 +309,10 @@ internal static class Transitions {
 ```
 
 - Cases with a single-parameter constructor of a type unique among the cases get an implicit conversion from that type to the base
-- `ConversionFromValue = None` on `[Union]` removes the operators
-- Class cases with `[Union]` become nested unions with their own cases, records cannot nest a union
+- `ConversionFromValue = None` on `[RegularUnion]` removes the operators
+- Class cases with `[RegularUnion]` become nested unions with their own cases, records cannot nest a union
 - Outer `Switch` prefixes nested arm names with the parent (`failureNotFound`)
+- `Switch` and `Map` take no arm for a nested union type itself, `SwitchPartially` and `MapPartially` keep it as their fallback
 - `NestedUnionParameterNames = Simple` drops the prefix and collides when nested unions share a case name
 - `[UnionSwitchMapOverload(StopAt = [typeof(Nested)])]` adds an exhaustive overload with one arm per `StopAt` type in place of its cases
 - Cases can be value objects or smart enums, the union names the kind and each case owns its value and rules
@@ -365,7 +373,7 @@ static ValidationError? Validate(T? value, IFormatProvider? provider, out TSelf?
 Ad hoc unions serialize no discriminator, a `string` factory is their one wire format, `Validate` assigns a member through the implicit conversion and `ToValue` renders the active case through `Switch`:
 
 ```csharp
-[Union<string, int>(T1Name = "Text", T2Name = "Count")]
+[AdHocUnion<string, int>(T1Name = "Text", T2Name = "Count")]
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.All, UseForModelBinding = true)]
 internal sealed partial class TextOrCount {
     public static ValidationError? Validate(string? value, IFormatProvider? provider, out TextOrCount? item) {

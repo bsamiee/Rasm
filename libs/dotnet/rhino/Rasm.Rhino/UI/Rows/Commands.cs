@@ -23,7 +23,7 @@ public sealed record CommandAppearance(string Name, string Caption) {
     internal bool Labeled => Presented.Exists(static display => display != ButtonDisplay.Icon);
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public abstract partial record Invoke {
     public Option<Keys> Shortcut { get; init; }
 
@@ -34,7 +34,7 @@ public abstract partial record Invoke {
     public sealed record Popup(Func<RowScope, IO<Seq<Seq<Command<Invoke>>>>> Groups) : Invoke;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Command<TInvoke> where TInvoke : notnull {
     private Command(CommandAppearance appearance) => Appearance = appearance;
 

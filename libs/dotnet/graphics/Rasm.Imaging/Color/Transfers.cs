@@ -12,14 +12,14 @@ namespace Rasm.Imaging.Color;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record LowerSegment {
     public sealed record Logarithmic(float Joint, LogCurve Curve) : LowerSegment;
 
     public sealed record Power(float Joint, float Scale, float Shift, float Exponent) : LowerSegment;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<ImagingReason>>]
 public abstract partial record Transfer : IConvertible<string> {

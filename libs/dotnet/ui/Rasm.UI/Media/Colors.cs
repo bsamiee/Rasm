@@ -10,7 +10,7 @@ namespace Rasm.UI.Media;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record ColorValue {
     public Fraction Alpha { get; init; } = Fraction.MaxValue;
     public Option<ColorValue> Fallback { get; init; }
@@ -55,7 +55,7 @@ public sealed record DataSeries(uint Ordinal) {
 
 public sealed record Stop(ColorValue Color, Fraction At);
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record ColorRamp {
 
     // --- [STOPS]

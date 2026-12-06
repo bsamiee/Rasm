@@ -51,7 +51,7 @@ public sealed partial class JpegColor {
     internal JpegColorType Type { get; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record RasterCodec {
     public sealed record Png(bool Wide) : RasterCodec;
 
@@ -65,7 +65,7 @@ public abstract partial record RasterCodec {
     }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ImageFile {
 
     // --- [CASES]

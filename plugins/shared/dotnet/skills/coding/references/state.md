@@ -109,7 +109,7 @@ internal static class ListGenerator {
 
 ## [04]-[GENERALIZATION]
 
-`State<int, A>` specializes `State<S, A>` with an integer seed, and other state types use the same `Map`, `Bind`, and `State.pure`. Numbering the leaves of a tree in traversal order uses an integer counter as the state: a leaf pairs its value with the current count and returns the incremented count, and a branch numbers its left subtree, then its right subtree with the state the left returned. `Tree<T>` is a generic `[Union]`, and numbering needs no dependency and sits on an abstract member:
+`State<int, A>` specializes `State<S, A>` with an integer seed, and other state types use the same `Map`, `Bind`, and `State.pure`. Numbering the leaves of a tree in traversal order uses an integer counter as the state: a leaf pairs its value with the current count and returns the incremented count, and a branch numbers its left subtree, then its right subtree with the state the left returned. `Tree<T>` is a generic `[RegularUnion]`, and numbering needs no dependency and sits on an abstract member:
 
 ```csharp
 internal static class Numbering {
@@ -117,7 +117,7 @@ internal static class Numbering {
     public static Tree<(int Number, T Value)> Numbered<T>(Tree<T> tree) => tree.Number().Run(0).Value;
 }
 
-[Union]
+[RegularUnion]
 internal abstract partial record Tree<T> {
     public abstract State<int, Tree<(int Number, T Value)>> Number();
 

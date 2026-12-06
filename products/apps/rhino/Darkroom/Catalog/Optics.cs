@@ -13,7 +13,7 @@ namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [JsonDerivedType(typeof(Specks), nameof(Specks))]
 internal abstract partial record LensDirt {
     public abstract PixelPass Soil(PixelExtent extent);
@@ -146,7 +146,7 @@ internal sealed record AxialAberration(ShortSideLength Radius, Iris Aperture) : 
             .Map(static pass => Some(pass));
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [JsonDerivedType(typeof(Natural), nameof(Natural))]
 [JsonDerivedType(typeof(Outline), nameof(Outline))]
 internal abstract partial record Vignette : IPixelStage<Vignette> {

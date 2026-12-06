@@ -11,7 +11,7 @@ namespace Rasm.Rhino.Viewport;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 public abstract partial record CameraLens {
     public sealed record Parallel(double Extent) : CameraLens;
 

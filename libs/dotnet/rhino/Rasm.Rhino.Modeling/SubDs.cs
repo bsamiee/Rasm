@@ -2,7 +2,7 @@ namespace Rasm.Rhino.Modeling;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record ChainSeed {
     public sealed record Sorted(Seq<uint> Edges) : ChainSeed;
 

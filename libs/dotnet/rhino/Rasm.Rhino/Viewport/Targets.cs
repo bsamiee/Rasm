@@ -13,7 +13,7 @@ namespace Rasm.Rhino.Viewport;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 public abstract partial record ViewportTarget {
     public sealed record Active : ViewportTarget;
 
@@ -26,7 +26,7 @@ public abstract partial record ViewportTarget {
     public static ViewportTarget Of(Option<Guid> viewport) => viewport.Match<ViewportTarget>(Some: static id => new Id(id), None: static () => new Active());
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record ViewportSet {
     public sealed record One(ViewportTarget Target) : ViewportSet;
 

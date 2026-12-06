@@ -13,7 +13,7 @@ namespace Rasm.Rhino.Commands;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record PickRegion {
     public sealed record PointPick(System.Drawing.Point Client) : PickRegion;
 

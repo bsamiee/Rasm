@@ -118,7 +118,7 @@ public sealed partial class Interpolation {
 
 public sealed record Marker(GlyphSource Art, float Size);
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Floor : IInterpolated<Floor> {
     public Option<Floor> Toward(Floor to, float progress) =>
         Switch(
@@ -131,7 +131,7 @@ public abstract partial record Floor : IInterpolated<Floor> {
     public sealed record Lower(Samples Samples) : Floor;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public abstract partial record Figure : IInterpolated<Figure> {
     public bool Continuous => this is Path or Curve or Graph;
 

@@ -33,7 +33,7 @@ public sealed record Overlay(BoundingBox Bounds, Action<DisplayPipeline> Draw) {
             NativeMethods.rasm_rhino_display_image_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), handle, destination(pipeline))), unit));
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record DisplayImage {
 
     // --- [CASES]

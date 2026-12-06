@@ -29,7 +29,7 @@ public sealed record TemporalDenoiseGuides(PixelPass DiffuseAlbedo, PixelPass Sp
     public Option<PixelPass> TransparencyOverlay { get; init; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record UpscaleMethod {
     public sealed record Spatial(UpscaleColorMode ColorMode) : UpscaleMethod;
     public sealed record Temporal(TemporalInputs Inputs) : UpscaleMethod;

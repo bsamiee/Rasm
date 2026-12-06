@@ -4,7 +4,7 @@ namespace Rasm.Rhino.Modeling;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record CurveShape {
     public sealed record Linear(Line Value) : CurveShape;
 
@@ -47,7 +47,7 @@ public abstract partial record CurveShape {
             planar: static _ => Option<IO<Curve>>.None);
 }
 
-[Union<Cone, Cylinder, Sphere, Torus>(SkipEqualityComparison = true, SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
+[AdHocUnion<Cone, Cylinder, Sphere, Torus>(SkipEqualityComparison = true, SkipToString = true, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class AnalyticShape {
     public static Option<AnalyticShape> Recognize(Tolerances tolerances, Surface surface) =>
         surface.TryGetSphere(out Sphere sphere, tolerances.Absolute) ? Some<AnalyticShape>(sphere)
@@ -66,7 +66,7 @@ public sealed partial class AnalyticShape {
             };
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record SurfaceShape {
     public sealed record Planar(Plane Value) : SurfaceShape;
 

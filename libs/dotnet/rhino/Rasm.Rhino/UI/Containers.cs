@@ -12,7 +12,7 @@ public sealed record TabRow(string Caption, IterableNE<Child> Body) {
     public Option<IconResource> Icon { get; init; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ContainerRow {
     public sealed record Split(string Name, IterableNE<Child> First, IterableNE<Child> Second) : ContainerRow {
         public double Position { get; init; } = 0.5d;

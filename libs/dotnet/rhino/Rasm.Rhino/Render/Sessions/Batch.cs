@@ -13,7 +13,7 @@ namespace Rasm.Rhino.Render.Sessions;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record RenderStart {
     private RenderStart(bool fastPreview) => FastPreview = fastPreview;
 

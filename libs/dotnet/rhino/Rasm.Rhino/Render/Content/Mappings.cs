@@ -6,7 +6,7 @@ namespace Rasm.Rhino.Render.Content;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record MappingPrimitive {
     public static IO<Option<MappingPrimitive>> Of(TextureMapping mapping) =>
         IO.lift(() => mapping.MappingType).Bind(kind => kind switch {

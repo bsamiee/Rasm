@@ -9,7 +9,7 @@ namespace Rasm.Rhino.UI.Inputs;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 public abstract partial record ReadoutSource<TValue> where TValue : notnull {
     public sealed record Model(ReadModel<TValue> Read) : ReadoutSource<TValue>;
 

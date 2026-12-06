@@ -52,7 +52,7 @@ internal sealed record QueueState(Seq<QueuedEntry> Entries) {
     public IO<Unit> Written(RhinoDoc doc) => ArchivableDictionaries.Write(RenderSettingsSources.Dictionary(new RenderSettingsSource.Live(doc)), Codec, this);
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 internal abstract partial record QueueEdit {
     public IO<QueueState> Committed(RhinoDoc doc) =>
         from prior in QueueState.Read(doc)

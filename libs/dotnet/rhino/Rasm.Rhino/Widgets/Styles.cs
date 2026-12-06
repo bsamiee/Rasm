@@ -110,7 +110,7 @@ public sealed partial class WidgetStyleState {
     internal RasmRhinoStyleState Lowered { get; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record WidgetPaint {
 
     // --- [CASES]

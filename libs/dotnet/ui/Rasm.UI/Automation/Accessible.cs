@@ -66,7 +66,7 @@ public sealed partial class AccessRole {
     internal bool Picks { get; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record AccessValue {
     public abstract string Spoken(CultureInfo culture);
 

@@ -11,7 +11,7 @@ namespace Rasm.Rhino.Widgets;
 
 // --- [READOUTS]
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ReadoutRun {
     public sealed record Text(string Content) : ReadoutRun;
 
@@ -76,7 +76,7 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
     public bool ByLength { get; init; } = true;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Motion {
     public abstract Property By { get; init; }
     public Seq<(Scalar From, Scalar To)> Spans { get; init; }
@@ -100,7 +100,7 @@ public abstract partial record Motion {
 
 // --- [DRAGS]
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record DragConstraint {
     public sealed record OnLine(Line Line) : DragConstraint;
 
@@ -170,7 +170,7 @@ public sealed record Sweep(Interval Horizontal, Interval Vertical) {
     public Option<int> LongitudeHighlight { get; init; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record WidgetShape {
     public sealed record Box : WidgetShape;
 
@@ -209,7 +209,7 @@ public sealed partial class RulerSide {
     internal RasmRhinoRulerFlags Flags { get; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record RulerFacing {
     public sealed record View : RulerFacing;
 
@@ -218,7 +218,7 @@ public abstract partial record RulerFacing {
     public sealed record In(Plane Plane) : RulerFacing;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Primitive {
     public sealed record Geometry(GeometryBase Value) : Primitive {
         public Option<Gradient> Fill { get; init; }
@@ -277,7 +277,7 @@ public abstract partial record Primitive {
 
 // --- [PARTS]
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PartFrame {
     public sealed record Model(Plane Plane) : PartFrame;
 
@@ -290,7 +290,7 @@ public abstract partial record PartFrame {
     }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PartInput {
     public sealed record Passive : PartInput;
 
@@ -333,7 +333,7 @@ public sealed record CellSize(Scalar Width, Scalar Height) {
         new(new Place(from, 0d, 0d), new Place(to, 0d, 0d), new Place(to, Height, 0d), new Place(from, Height, 0d)) { Closed = true };
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PanelField {
     public sealed record Drawn(Func<CellSize, Widget> Of) : PanelField;
 

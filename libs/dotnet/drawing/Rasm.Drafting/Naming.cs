@@ -44,7 +44,7 @@ public sealed partial class FieldRole {
     public int Compare(string left, string right) => Rank(left).CompareTo(Rank(right)) is var order and not 0 ? order : string.CompareOrdinal(left, right);
 }
 
-[Union(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record NameLayout {
     internal abstract string Compose(Seq<NameField> fields, HashMap<NameField, string> entries);
     internal abstract Option<HashMap<NameField, string>> Split(Seq<NameField> fields, string text);

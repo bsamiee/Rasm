@@ -10,7 +10,7 @@ namespace Rasm.Imaging.Filtering;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ImageFilter {
     public sealed record Gaussian(double Sigma, WrapMode Border) : ImageFilter;
     public sealed record Separable(ImmutableArray<double> Row, ImmutableArray<double> Column, WrapMode Border) : ImageFilter;
@@ -35,7 +35,7 @@ public abstract partial record ImageFilter {
     public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, Option<SignalLight> Paper, BlendingMode Mode) : ImageFilter;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PointSpread {
 
     // --- [CONVOLUTION]

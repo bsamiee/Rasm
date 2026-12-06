@@ -23,7 +23,7 @@ internal sealed partial class GradingLog {
     public LutSpace Space { get; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [JsonDerivedType(typeof(Encoded), nameof(Encoded))]
 [JsonDerivedType(typeof(Log), nameof(Log))]
 internal abstract partial record LutInput {

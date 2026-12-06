@@ -48,6 +48,7 @@
         <AnalysisLevel>latest-all</AnalysisLevel>
         <MeziantouAnalysisMode>all-errors</MeziantouAnalysisMode>
         <MSTestAnalysisMode>All</MSTestAnalysisMode>
+        <NoWarn>$(NoWarn);NU5104</NoWarn> <!-- Packages below 1.0 pin prerelease dependencies -->
     </PropertyGroup>
 
     <PropertyGroup Label="Configurations">

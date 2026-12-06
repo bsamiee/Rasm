@@ -40,7 +40,7 @@ public sealed partial class RevisionIndex {
         string.Concat(LanguageExt.List.unfold(Ordinal, rest => rest is 0 ? None : Some((Alphabet.Symbols[(rest - 1) % Alphabet.Symbols.Length], (rest - 1) / Alphabet.Symbols.Length))).Reverse());
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record TitleValue {
     public sealed record Text(string Value) : TitleValue;
 
@@ -59,7 +59,7 @@ public sealed partial class TitleFormat {
     public partial Fin<TitleValue> Parse(RevisionAlphabet alphabet, string text);
 }
 
-[Union(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial class TitleField {
     private TitleField(bool mandatory, TitleFormat format) => (Mandatory, Format) = (mandatory, format);
     public abstract string Name { get; }

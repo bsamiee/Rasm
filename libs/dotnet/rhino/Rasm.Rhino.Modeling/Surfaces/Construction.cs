@@ -38,7 +38,7 @@ public sealed partial class PointGrid {
             : Fault.Of(RhinoReason.OutOfRange, (Points: points.Count, UCount: uCount));
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record PointSurface {
     public sealed record Through(bool UClosed, bool VClosed) : PointSurface;
 

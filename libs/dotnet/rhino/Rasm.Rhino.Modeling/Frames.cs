@@ -7,7 +7,7 @@ namespace Rasm.Rhino.Modeling;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Alignment {
     internal Option<(SweepFrame Frame, Vector3d Normal)> Host => Switch(
         freeform: static _ => Some((SweepFrame.Freeform, Vector3d.Unset)),
@@ -71,7 +71,7 @@ public sealed record SweepRail(Curve Path) {
         Conversions.Required(toSeq(edge.TrimIndices()).Head, edge.EdgeIndex).Map(trim => Along(edge.Brep.Trims[trim]));
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Spacing {
     public sealed record Count(int Stations) : Spacing;
 
@@ -114,7 +114,7 @@ public abstract partial record Spacing {
         });
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Law {
     public abstract double At(double t);
 
@@ -170,7 +170,7 @@ public sealed record LawPlacement {
 
 public sealed record Station(double Parameter, double Normalized, Plane Frame);
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Frames {
 
     // --- [CASES]

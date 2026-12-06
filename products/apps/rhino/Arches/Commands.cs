@@ -9,7 +9,7 @@ namespace Arches;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 internal abstract partial record ArchStage {
     public sealed record Starting(ArchChoice Choice, bool BothSides) : ArchStage;
 

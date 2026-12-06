@@ -12,7 +12,7 @@ namespace Rasm.Rhino.Blocks;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record LinkedModel {
     public sealed record Opened(uint Document) : LinkedModel;
 

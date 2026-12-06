@@ -57,7 +57,7 @@ public sealed record FileTypeRow(Guid PlugInId, string Description, Seq<string> 
             .Strict();
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record StepOutcome {
     public sealed record Imported(Seq<Guid> Objects) : StepOutcome;
 

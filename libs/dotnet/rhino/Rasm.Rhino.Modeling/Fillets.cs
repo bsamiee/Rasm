@@ -24,7 +24,7 @@ public sealed partial class ArcDegree {
     internal partial bool Arcs(SurfaceFilletBase engine, int railDegree, bool extend, List<Brep> fillets);
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record FilletSection {
     public sealed record Lines : FilletSection;
 
@@ -84,7 +84,7 @@ public sealed record FilletOptions {
     public CurveAlignment Alignment { get; init; } = CurveAlignment.Ignore;
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record FilletContact {
     public sealed record Faces(BrepFace A, Point2d UvA, BrepFace B, Point2d UvB, double Radius) : FilletContact {
         public Option<double> SecondRadius { get; init; }

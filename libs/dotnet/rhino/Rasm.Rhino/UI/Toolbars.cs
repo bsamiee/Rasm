@@ -51,7 +51,7 @@ public sealed partial class MacroEntry {
     public string Prefix { get; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ScriptValue {
     public string Text =>
         Switch(
@@ -66,7 +66,7 @@ public abstract partial record ScriptValue {
     public sealed record Number(double Value) : ScriptValue;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ScriptStep {
     public static ScriptStep Pause { get; } = new Pick(nameof(Pause));
     public static ScriptStep Enter { get; } = new Pick(nameof(Enter));
@@ -99,7 +99,7 @@ public sealed record ToolbarTab(ToolbarRow Toolbar) {
     public Option<ToolbarGroupRow> Sidebar { get; init; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ToolbarPlacement {
     private ToolbarPlacement(ToolbarSide side) => Side = side;
 
@@ -137,7 +137,7 @@ public sealed record RuiFile {
     public Seq<Command<Macro>.Menu> Menus { get; init; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record MenuEntry {
     private MenuEntry(Guid id) => Id = id;
 

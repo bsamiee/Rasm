@@ -37,7 +37,7 @@ public sealed record PlanarGeometry {
         };
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record ConcaveCriterion {
     public sealed record MaximumEdgeLength(double Length) : ConcaveCriterion;
 
@@ -46,7 +46,7 @@ public abstract partial record ConcaveCriterion {
     public sealed record Alpha(double Radius) : ConcaveCriterion;
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record PlanarEnclosure {
     public sealed record Rectangle(Rectangle3d Bounds) : PlanarEnclosure;
 

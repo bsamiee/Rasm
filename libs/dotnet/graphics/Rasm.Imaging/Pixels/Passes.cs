@@ -89,19 +89,19 @@ public sealed record PixelKernel<TParameters> : PixelKernel where TParameters : 
     }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ImageSource {
     public sealed record Frame(PixelFrame Data) : ImageSource;
     public sealed record File(string Path, Option<string> Layer) : ImageSource;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PullField {
     public sealed record Illumination(Projection.Rectilinear Lens) : PullField;
     public sealed record Coverage(DistanceField Field, float Band) : PullField;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PositionalOperation {
     public sealed record Pull(SignalLight Color, PullField Field) : PositionalOperation;
     public sealed record Matte(PixelPass Table) : PositionalOperation;
@@ -126,7 +126,7 @@ public abstract partial record PositionalOperation {
     public sealed record Reciprocal : PositionalOperation;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial class PixelPass {
 
     // --- [ALPHA]

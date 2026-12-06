@@ -66,7 +66,7 @@ public sealed partial class SequenceNumber : IMinMaxValue<SequenceNumber> {
         validationError = value >= MinValue._value ? null : Fault.Of(RhinoReason.OutOfRange, value);
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record OutputVersioning {
     public sealed record Unversioned : OutputVersioning;
 
@@ -96,7 +96,7 @@ public sealed record OutputConvention(char Separator, string VersionMark, int Ve
     }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<RhinoReason>>]
 public abstract partial record OutputFolder : IConvertible<string> {
@@ -124,7 +124,7 @@ public abstract partial record OutputFolder : IConvertible<string> {
             besideDocument: static (documentPath, beside) => Conversions.Required(documentPath).Map(path => Path.Join([Path.GetDirectoryName(path), .. beside.Segments])));
 }
 
-[Union]
+[RegularUnion]
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<RhinoReason>>]
 public abstract partial record Stem : IConvertible<string> {

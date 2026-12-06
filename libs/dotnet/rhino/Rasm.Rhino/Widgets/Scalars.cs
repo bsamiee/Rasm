@@ -22,7 +22,7 @@ public sealed record Property<A>(Measure<A> Of, uint First, string Caption) : Pr
     }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Scalar {
 
     // --- [CASES]

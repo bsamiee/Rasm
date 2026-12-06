@@ -7,7 +7,7 @@ namespace Rasm.UI.Input;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 internal abstract partial record PointerCapture {
     private PointerCapture(Seq<Key> owner, Seq<Key> hit) => (Owner, Hit) = (owner, hit);
 
@@ -21,7 +21,7 @@ internal abstract partial record PointerCapture {
     internal sealed record Handle(Seq<Key> Owner, SKPoint From, float Start) : PointerCapture(Owner, Owner);
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 internal abstract partial record Latch {
     private Latch(Seq<Key> owner) => Owner = owner;
 

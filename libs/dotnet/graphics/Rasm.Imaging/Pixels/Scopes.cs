@@ -13,7 +13,7 @@ namespace Rasm.Imaging.Pixels;
 
 public sealed record LevelRange(float Low, float High);
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Scope {
     private Scope(int planes) => Planes = planes;
 
@@ -60,7 +60,7 @@ public abstract partial record Scope {
     public sealed record Chromaticity(PixelExtent Plot, ColorEncoding Signal) : Scope(planes: 1);
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Measurement {
     public sealed record Luminance(FrameStatistic Statistic, Gamut Working) : Measurement;
     public sealed record Percentiles(float Low, float High, Option<Gamut> Working) : Measurement;
@@ -74,7 +74,7 @@ public abstract partial record Measurement {
     public sealed record Temperature(Gamut Working, Option<Rectangle> Region) : Measurement;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record MeasuredValue {
     public sealed record Statistic(Vector4 Value) : MeasuredValue;
     public sealed record Levels(float Low, float High) : MeasuredValue;

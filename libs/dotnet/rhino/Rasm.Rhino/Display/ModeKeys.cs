@@ -49,7 +49,7 @@ public sealed record ModeKey(Option<string> Section, string Name) {
     private static int Mask(Seq<TechnicalStyle> styles) => styles.Fold(0, static (mask, style) => mask | style.Line.Bit);
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record ModeValue {
 
     // --- [CASES]

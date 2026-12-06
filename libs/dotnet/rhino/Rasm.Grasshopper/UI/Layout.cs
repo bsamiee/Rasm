@@ -68,7 +68,7 @@ internal sealed partial class LayoutAxis {
     public partial bool SpacesGaps(SnappingSettings settings);
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record ObjectPlacement {
     public string Verb => Switch(
         align: static _ => "Align", space: static p => p.Gap.IsSome ? "Stack" : "Distribute", level: static _ => "Level",

@@ -7,7 +7,7 @@ namespace Rasm.Rhino.PlugIns.Licenses;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 public abstract partial record Entitlement {
     public sealed record Entitled(Option<string> Signature) : Entitlement;
 

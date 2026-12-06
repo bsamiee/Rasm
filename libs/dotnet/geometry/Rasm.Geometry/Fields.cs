@@ -41,7 +41,7 @@ public sealed partial class Combination {
     public partial Option<Bounds> Bounded(Seq<Option<Bounds>> operands);
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record ScalarField {
 
     // --- [EVALUATION]

@@ -28,7 +28,7 @@ internal sealed partial class PackageUse {
     public bool Quits { get; }
 }
 
-[Union]
+[RegularUnion]
 internal abstract partial record QueueTarget {
     private static readonly NamePart JobsPart = NamePart.Create("jobs");
 

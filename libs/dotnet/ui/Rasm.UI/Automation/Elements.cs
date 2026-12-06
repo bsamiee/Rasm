@@ -101,7 +101,7 @@ public sealed partial class ElementChange {
         toHashSet(element.Children.Filter(static child => child.States.Contains(StyleState.Selected)).Map(static child => child.Id));
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record AccessibilityNotice {
     public sealed record Announced(string Text, bool Interrupts) : AccessibilityNotice;
 

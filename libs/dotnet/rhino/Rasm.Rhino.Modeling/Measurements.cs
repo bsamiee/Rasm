@@ -5,7 +5,7 @@ namespace Rasm.Rhino.Modeling;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record MassSource {
     public sealed record Shape(GeometryBase Geometry) : MassSource;
     public sealed record Limit(SubD Subdivision, SubDToBrepOptions Options) : MassSource;

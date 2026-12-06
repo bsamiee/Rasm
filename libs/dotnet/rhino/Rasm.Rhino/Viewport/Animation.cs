@@ -24,7 +24,7 @@ public sealed partial class AnimationQuality {
     internal bool RenderPreview { get; }
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record AnimationPath {
     public sealed record FromCurve(Guid CurveId) : AnimationPath;
 
@@ -37,7 +37,7 @@ public abstract partial record AnimationPath {
         Conversions.Present(curve).Match<AnimationPath>(Some: static id => new FromCurve(id), None: () => new FromPoints(toSeq(points)));
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record AnimationKind {
     public sealed record Turntable(Seq<Point3d> Camera, Seq<Point3d> Target) : AnimationKind {
         public static Turntable Orbit(RhinoViewport viewport, int frames) =>

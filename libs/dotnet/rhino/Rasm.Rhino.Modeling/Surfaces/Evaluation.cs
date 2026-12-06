@@ -10,7 +10,7 @@ public sealed record SurfaceJet(Point3d Point, Vector3d Normal, Seq<Seq<Vector3d
         du >= 0 && dv >= 0 && du <= Orders.Count - dv && du + dv is > 0 and var order ? Orders[order - 1].At(dv) : None;
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record CurvatureSource {
     public sealed record OnSurface(Surface Surface, Seq<Point2d> At) : CurvatureSource;
 

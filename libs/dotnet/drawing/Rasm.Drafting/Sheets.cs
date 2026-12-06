@@ -57,7 +57,7 @@ public sealed record DraftingConvention {
     internal static bool Measured(Length length) => QuantityValue.IsFinite(length.Value) && length >= Length.Zero;
 }
 
-[Union(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial class SheetSize {
     private SheetSize((Length Short, Length Long) sides, DraftingConvention convention) => (Sides, Convention) = (sides, convention);
     public abstract string Name { get; }
@@ -119,7 +119,7 @@ public sealed record ZoneGrid(Seq<Length> Columns, Seq<Length> Rows, DraftingCon
     public string Row(int index) => (Convention.ZoneLetters, Convention.RowsFromTop ? Rows.Count - index : index) switch { var (letters, row) => new(letters[row % letters.Length], (row / letters.Length) + 1) };
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record FrameMark {
     public sealed record Stroke(LineWeight Weight, Seq<(Length X, Length Y)> Points) : FrameMark;
 

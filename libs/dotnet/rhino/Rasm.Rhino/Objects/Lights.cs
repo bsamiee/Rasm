@@ -32,7 +32,7 @@ public sealed partial class ColorFilter {
             : Fault.Of(RhinoReason.OutOfRange, (red, green, blue));
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record LightShape {
     public LightStyle Style => Switch(
         pointLight: static point => point.CameraRelative ? LightStyle.CameraPoint : LightStyle.WorldPoint,
@@ -85,7 +85,7 @@ public abstract partial record LightShape {
         };
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record LightColor {
     internal abstract (Color Diffuse, double Gain) Emitted(float gamma);
 
@@ -102,7 +102,7 @@ public abstract partial record LightColor {
     }
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record LightPower {
     internal abstract void Write(Light light);
 

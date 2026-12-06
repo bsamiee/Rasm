@@ -40,7 +40,7 @@ public sealed partial class PaperAxis {
     public Vector3d Along(Vector3d offset) => _direction * (offset * _direction);
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record Arrangement {
     public sealed record Grid(Seq<Seq<Guid>> Rows, FrameAlignment Across, FrameAlignment Down) : Arrangement;
 

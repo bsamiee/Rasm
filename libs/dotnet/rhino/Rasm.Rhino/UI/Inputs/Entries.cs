@@ -11,7 +11,7 @@ namespace Rasm.Rhino.UI.Inputs;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 public abstract partial record EntryForm {
     public sealed record SingleLine : EntryForm;
 

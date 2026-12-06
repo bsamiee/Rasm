@@ -35,7 +35,7 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
     // --- [STATE]
 
-    [Union]
+    [RegularUnion]
     private abstract partial record SkinLoad {
         public Option<int> Percent =>
             Switch(

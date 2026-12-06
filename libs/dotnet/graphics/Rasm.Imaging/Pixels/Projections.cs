@@ -50,7 +50,7 @@ public sealed record PanoramaView(Angle Heading, Angle Elevation, Angle Roll) {
     public Quaternion Rotation => Quaternion.CreateFromYawPitchRoll(-(float)Heading.Radians, (float)Elevation.Radians, (float)Roll.Radians);
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Projection {
     private Projection(PixelExtent extent) => Extent = extent;
 

@@ -78,7 +78,7 @@ public sealed partial class Act {
     internal bool Activates { get; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Target {
     public sealed record Focused : Target;
 
@@ -89,7 +89,7 @@ public abstract partial record Target {
     public sealed record Surface : Target;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record InputEvent {
     public KeyModifiers Modifiers { get; init; } = KeyModifiers.Empty;
 

@@ -23,7 +23,7 @@ public sealed partial class RollSide {
     public int Sign { get; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Roll {
     public sealed record Line(int Arches) : Roll;
     public sealed record Circle(int Fixed, int Rolling, RollSide Side) : Roll;
@@ -31,7 +31,7 @@ public abstract partial record Roll {
 
 public sealed record HarmonicTerm(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine);
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record AnalyticCurve {
     private AnalyticCurve(Seq<double> joins) => Joins = joins;
     public Seq<double> Joins { get; }

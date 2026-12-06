@@ -17,7 +17,7 @@ public interface ICommandInput<TSelf> where TSelf : CommandInput, ICommandInput<
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 public abstract partial record SelectionAnswer {
     public sealed record Whole : SelectionAnswer;
 
@@ -26,7 +26,7 @@ public abstract partial record SelectionAnswer {
     public sealed record Skipped : SelectionAnswer;
 }
 
-[Union]
+[RegularUnion]
 public abstract partial record CommandInput {
     internal virtual Unit Configure(Command command) => unit;
 

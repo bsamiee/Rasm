@@ -14,7 +14,7 @@ namespace Rasm.Rhino.UI.Inputs;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Thumbnail {
     public void Paint(Graphics graphics, RectangleF bounds, Color color) =>
         Switch(

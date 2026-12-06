@@ -51,7 +51,7 @@ public sealed partial class SnapshotOperation {
     internal partial Fin<string> Script(Seq<string> names, SnapshotName name);
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record SnapshotChange {
 
     // --- [CASES]

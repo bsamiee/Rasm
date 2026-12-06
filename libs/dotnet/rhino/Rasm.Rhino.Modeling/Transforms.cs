@@ -4,7 +4,7 @@ namespace Rasm.Rhino.Modeling;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+[RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Decomposition {
     public Transform Composed => Switch(
         rigid: static part => Transform.Translation(part.Translation) * part.Rotation,

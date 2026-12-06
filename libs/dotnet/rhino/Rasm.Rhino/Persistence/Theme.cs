@@ -25,7 +25,7 @@ public sealed partial class Zone {
     public Func<ThemeZone> Live { get; }
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ThemeKey {
     public Option<bool> Dark { get; init; }
 
@@ -43,7 +43,7 @@ public abstract partial record ThemeKey {
     public sealed record Ground : ThemeKey;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ColorBinding {
 
     // --- [CASES]
@@ -109,7 +109,7 @@ public sealed partial class ColorChannel {
         };
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ColorModifier {
 
     // --- [CASES]

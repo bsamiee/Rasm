@@ -4,7 +4,7 @@ namespace Rasm.UI.Media;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PathEffect {
     internal virtual bool Timed => false;
 

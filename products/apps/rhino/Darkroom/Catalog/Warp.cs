@@ -132,7 +132,7 @@ internal sealed record Glass(
     private bool Flat => this is { Strength: 0f, Blur.IsNone: true };
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [JsonDerivedType(typeof(Rectilinear), nameof(Rectilinear))]
 [JsonDerivedType(typeof(Equirectangular), nameof(Equirectangular))]
 [JsonDerivedType(typeof(Cylindrical), nameof(Cylindrical))]

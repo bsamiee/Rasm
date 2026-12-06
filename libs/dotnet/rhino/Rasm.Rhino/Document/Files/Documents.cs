@@ -12,7 +12,7 @@ namespace Rasm.Rhino.Document.Files;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union]
+[RegularUnion]
 public abstract partial record DocumentSource {
     public sealed record Live(RhinoDoc Doc) : DocumentSource;
 
