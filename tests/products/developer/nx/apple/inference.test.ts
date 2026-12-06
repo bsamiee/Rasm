@@ -96,10 +96,8 @@ const settings = (workspace: Workspace, argv: readonly string[]) => Effect.runSy
 
 const invoked = (action: string) => [['xcodebuild', action, '-workspace', 'Fixture.xcworkspace', '-skipMacroValidation', '-skipPackagePluginValidation', '-onlyUsePackageVersionsFromResolvedFile', '-scheme', 'Fixture-Package', '-destination', `platform=macOS,arch=${machine()},variant=macos`]];
 
-const compiledBy =
-    (folder: string) =>
-    ({ targets }: typeof Described.Type) =>
-        targets.flatMap(({ path, sources }) => sources.map((source) => join(folder, path, source)));
+const compiledBy = (workspace: Workspace, folder: string) =>
+    Effect.runSync(Schema.decodeEffect(Described)(execFileSync(...workspace.spawned('swift', ['package', '--package-path', folder, 'describe', '--type', 'json'], { encoding: 'utf-8' })))).targets.flatMap(({ path, sources }) => sources.map((source) => join(folder, path, source)));
 
 const resolved = (path: string): string => (existsSync(path) ? realpathSync(path) : join(resolved(dirname(path)), basename(path)));
 
@@ -125,8 +123,7 @@ const it = nx.extend('fixture', { scope: 'file' }, async ({ fileWorkspace }, { o
     const graph = await fileWorkspace.write({ ...PACKAGES, ...XCODE, [SHARED]: 'SWIFT_TREAT_WARNINGS_AS_ERRORS = NO\n' }).graph({ createNodes, createDependencies }, { outputPath: 'dist' });
     vi.unstubAllEnvs();
     const fetched = ['packages/remote/Package.resolved', 'packages/remote/.build/workspace-state.json', 'packages/remote/.build/checkouts'].filter((at) => existsSync(join(fileWorkspace.root, at)));
-    const described = await Effect.runPromise(Effect.forEach(['packages/consumer', 'packages/kit'], (folder) => Effect.map(Schema.decodeEffect(Described)(execFileSync(...fileWorkspace.spawned('swift', ['package', '--package-path', folder, 'describe', '--type', 'json'], { encoding: 'utf-8' }))), compiledBy(folder))));
-    return { root: fileWorkspace.root, graph, workspace: fileWorkspace, fetched, compiled: described.flat() };
+    return { root: fileWorkspace.root, graph, workspace: fileWorkspace, fetched };
 });
 
 describe('SwiftPM packages as swift package describe reports them', () => {
@@ -200,7 +197,8 @@ describe('SwiftPM packages as swift package describe reports them', () => {
         });
     });
 
-    it('hashes every source file SwiftPM compiles for a package and each local package it depends on, and no source of another package', ({ fixture: { graph, compiled } }) => {
+    it('hashes every source file SwiftPM compiles for a package and each local package it depends on, and no source of another package', ({ fixture: { graph, workspace } }) => {
+        const compiled = ['packages/consumer', 'packages/kit'].flatMap((folder) => compiledBy(workspace, folder));
         const inputs = (graph.nodes['Consumer']?.data.targets?.['build--swift-build']?.inputs ?? []).filter(Predicate.isString).map((input) => input.replace(/^\{workspaceRoot\}\//u, ''));
         const covered = (file: string) => inputs.some((input) => matchesGlob(file, input));
 
