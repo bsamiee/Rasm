@@ -142,6 +142,13 @@ Java members and signatures of classes from jars on a classpath, more than one c
 javap -cp '<jar>:<jar>' <package.Class> <package.Class>
 ```
 
+Nix option type, default, and declaring file from search.nixos.org, `--scope` taking its value after `=`, as a spaced value joins the query and returns no option, then the doc comment, type, and file of a nixpkgs `lib` function or builtin:
+
+```bash
+nh search options --scope=<nixpkgs|home-manager|nix-darwin> --json '<option>' | jq -c '.results[] | {option_name, option_type, option_default, option_source}'
+printf ':doc lib.<path>\n' | nix repl --expr '{ lib = (builtins.getFlake "nixpkgs").lib; }'
+```
+
 CLI flags of each subcommand of one name from the tool's carapace completer as JSON (`Longhand`, `Shorthand`, `Usage`), `Short` telling same-named subcommands apart and a tool without a completer printing nothing:
 
 ```bash
@@ -321,6 +328,13 @@ Rust newest version on crates.io:
 
 ```bash
 cargo search <crate> --limit 1
+```
+
+Nix newest nixpkgs version on `nixos-unstable`, then past versions with date and nixpkgs commit from NixHub, which can trail the channel:
+
+```bash
+nh search packages --json -l 3 '<name>' | jq -c '.results[] | {package_attr_name, package_pversion, package_mainProgram}'
+xh -b https://search.devbox.sh/v2/pkg name==<name> | jq -r '.releases[] | [.version, .last_updated[:10], (.platforms[] | select(.system == "<system>") | .commit_hash)] | @tsv'
 ```
 
 GitHub release notes body alone, `Not Found` means no release exists for the tag and its changelog holds release notes:
