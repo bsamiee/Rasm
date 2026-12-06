@@ -19,6 +19,7 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.records import Case, content_hash, ContentHash, Count, Fault, Outcome, Reason, RecordFile
+from rasm.rendering._batch.control import ControlAddress
 from rasm.rendering._outputs import Output
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -115,6 +116,13 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
     outputs: Mapping[Output, str]
     passes: tuple[str, ...]
     prerequisites: tuple[Annotated[int, msgspec.Meta(ge=0)], ...] = ()
+    raw_frames: tuple[int, ...] = ()
+    raw_source: int | None = None
+
+    @property
+    def raw_path(self) -> Path:
+        """Raw frame receipts beside this producer snapshot."""
+        return Path(self.file).with_suffix(".raw")
 
     @property
     def title(self) -> str:
@@ -140,11 +148,23 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
         if unknown := ({prerequisite for job in self.jobs for prerequisite in job.prerequisites}.difference(range(len(self.jobs)))):
             raise ValueError(unknown)
         TopologicalSorter({part: job.prerequisites for part, job in enumerate(self.jobs)}).prepare()
+        if orphaned := tuple(job.raw_source for job in self.jobs if job.raw_source is not None and (job.raw_source not in job.prerequisites or not self.jobs[job.raw_source].raw_frames)):
+            raise ValueError("raw sources must be producer prerequisites", orphaned)
 
     @property
     def key(self) -> ContentHash:
-        """Content hash identifying queue."""
-        return content_hash(RenderQueue, self)
+        """Content hash preserving the saved keys of queues without temporal fields."""
+        jobs: list[dict[str, object]] = []
+        for job in self.jobs:
+            fields: dict[str, object] = msgspec.structs.asdict(job)
+            if not job.raw_frames:
+                del fields["raw_frames"]
+            if job.raw_source is None:
+                del fields["raw_source"]
+            jobs.append(fields)
+        fields: dict[str, object] = msgspec.structs.asdict(self)
+        fields["jobs"] = jobs
+        return content_hash(RenderQueue, fields)
 
     @property
     def stem(self) -> str:
@@ -179,21 +199,21 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
     """Progress record of one queue run."""
 
     queue: ContentHash
-    process: int
+    control: ControlAddress | None = None
     marks: tuple[FrameTime, ...] = ()
     ending: Ending | None = None
     pending: tuple[tuple[int, int], ...] = ()
 
     @classmethod
-    def resumed(cls, found: Option[tuple[Self, datetime.datetime]], key: ContentHash, process: int) -> Self:
+    def resumed(cls, found: Option[tuple[Self, datetime.datetime]], key: ContentHash, control: ControlAddress | None = None) -> Self:
         """Starts run, resuming the observed record of the same queue that did not succeed."""
         return (
             found
             .map(lambda observed: observed[0])
             .filter(lambda held: held.queue == key)
             .filter(lambda held: held.ending is not Ending.SUCCEEDED)
-            .map(lambda held: msgspec.structs.replace(held, process=process, ending=None))
-            .default_with(lambda: cls(queue=key, process=process))
+            .map(lambda held: msgspec.structs.replace(held, control=control, ending=None))
+            .default_with(lambda: cls(queue=key, control=control))
         )
 
     @property
@@ -211,10 +231,10 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
         total = sum(len(job.frames.numbers) for job in queue.jobs)
         return Fraction(total - sum(self._remaining_counts(queue)), total)
 
-    def phase(self, beat: datetime.datetime, now: datetime.datetime, stale: datetime.timedelta, /) -> _Phase:
-        """Returns ending when set, else stopped once the heartbeat is `stale` old, else active."""
+    def phase(self, beat: datetime.datetime, now: datetime.datetime, stale: datetime.timedelta, /, *, owned: bool) -> _Phase:
+        """Returns the ending, live ownership, or recent heartbeat of a legacy run."""
         ending: Option[_Phase] = option.of_optional(self.ending)
-        return ending.default_with(lambda: Liveness.ACTIVE if now - beat < stale else Liveness.STOPPED)
+        return ending.default_with(lambda: Liveness.ACTIVE if owned or (self.control is None and now - beat < stale) else Liveness.STOPPED)
 
     def forecast(self, queue: RenderQueue, now: datetime.datetime) -> Option[Forecast]:
         """Forecasts renders left at each job's measured seconds per weight, the mean rate for unmeasured jobs, `NOTHING` before any mark or past the longest duration."""

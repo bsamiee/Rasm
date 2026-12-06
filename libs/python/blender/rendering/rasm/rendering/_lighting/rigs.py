@@ -166,7 +166,7 @@ class Matched(Case, frozen=True, kw_only=True):
             )
             return Arranged(
                 lights=(key, fill, *rim.to_list(), *accents)[: self.count],
-                ambient=Option
+                ambient=option
                 .of_optional(self.ambient)
                 .map(lambda offset: AmbientLight(color=filtered(reading.ambient), stops=math.log2(peak(reading.ambient)) - math.log2(peak(reading.key)) + offset))
                 .to_optional(),

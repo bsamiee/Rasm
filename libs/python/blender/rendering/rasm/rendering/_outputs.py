@@ -217,15 +217,23 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
             .map(lambda paths: paths[0])
         )
 
-    def next_version(self, root: Path, fields: Fields) -> int:
-        """Returns next version past matching files under root, ignoring version and frame."""
+    def next_version(self, root: Path, fields: Fields, *, stem_suffixes: tuple[str, ...] = ()) -> int:
+        """Returns next version past matching files, allowing known suffixes before or without a file extension."""
         held = {key: count for key, count in fields.numbers.items() if key not in {NumberKey.VERSION, NumberKey.FRAME}}
+
+        def spellings(file: Path) -> set[str]:
+            relative = file.relative_to(root)
+            stem = relative.with_suffix("").as_posix()
+            suffixed = {text.removesuffix(suffix) for text in (stem, relative.as_posix()) for suffix in stem_suffixes if suffix and text.endswith(suffix)}
+            return {stem, *suffixed}
+
         return 1 + max(
             (
                 name.numbers[NumberKey.VERSION]
                 for file in root.rglob("*")
                 if file.is_file()
-                for name in self.parse(file.relative_to(root).with_suffix("").as_posix()).to_option().to_list()
+                for text in spellings(file)
+                for name in self.parse(text).to_option().to_list()
                 if NumberKey.VERSION in name.numbers and fields.texts.items() <= name.texts.items() and held.items() <= name.numbers.items()
             ),
             default=0,

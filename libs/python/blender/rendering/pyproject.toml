@@ -19,6 +19,7 @@ dependencies = [
     "opentelemetry-api",                   # Span around each program a run starts, and trace context written into its environment
     "opentelemetry-instrumentation-httpx", # Client span and trace context of each notice request
     "opentelemetry-semantic-conventions",  # `error.type` of a failed program span
+    "portalocker",                         # Exclusive local queue and worker ownership
     "rasm-imaging",                        # Image analysis the light rigs read
     "rasm-records",                        # Fault model, field domains, and record files
     "rasm-telemetry",                      # Program output relayed as records through the handler of a run log
