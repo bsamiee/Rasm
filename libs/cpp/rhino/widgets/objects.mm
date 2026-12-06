@@ -1,3 +1,5 @@
+#include <boost/scope/scope_exit.hpp>
+
 #include <algorithm>
 #include <bit>
 #include <concepts>
@@ -45,6 +47,7 @@ struct ObjectBinding {
     unsigned int document;
     bool follows;
     bool hosted;
+    bool transforming{};
 };
 
 namespace {
@@ -363,7 +366,12 @@ public:
 
     auto VetoTransformObject(CRhinoDoc&, bool deletes, bool, bool) const -> bool override { return !deletes; }
 
-    auto ApplyTransformation(const ON_Xform& xform) -> void override { raise(*binding(), RasmRhinoDisplayEventKindTransformed, xform); }
+    auto ApplyTransformation(const ON_Xform& xform) -> void override {
+        const std::shared_ptr<ObjectBinding> held = binding();
+        const bool prior = std::exchange(held->transforming, true);
+        const auto restored = boost::scope::make_scope_exit([&held, prior] { held->transforming = prior; });
+        raise(*held, RasmRhinoDisplayEventKindTransformed, xform);
+    }
 
     auto GetXformTrans(ON_Xform& frame) const -> bool override {
         frame = ON_Xform::IdentityTransformation;
@@ -414,9 +422,9 @@ protected:
 
     auto DeleteFromDocNotification() -> void override {
         CRhinoWidget::DeleteFromDocNotification();
-        post([binding = binding(), kind = std::exchange(deleted_, false) ? RasmRhinoDisplayEventKindRemoved : RasmRhinoDisplayEventKindDetached] {
-            raise(*binding, kind, ON_Xform::IdentityTransformation);
-        });
+        const bool removed = std::exchange(deleted_, false) || binding()->transforming;
+        const auto kind = removed ? RasmRhinoDisplayEventKindRemoved : RasmRhinoDisplayEventKindDetached;
+        post([binding = binding(), kind] { raise(*binding, kind, ON_Xform::IdentityTransformation); });
     }
 
 private:

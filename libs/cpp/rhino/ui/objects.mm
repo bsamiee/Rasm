@@ -7,7 +7,10 @@
 #import <Foundation/NSAttributedString.h>
 #import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSUUID.h>
+#import <Foundation/NSValue.h>
 #include <magic_enum/magic_enum_flags.hpp>
+#import <objc/runtime.h>
 
 #include <algorithm>
 #include <array>
@@ -44,13 +47,6 @@
 #include "rhino/ui/state.hpp"
 #include "rhino/ui/ui.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-__attribute__((objc_runtime_name("RasmRhinoKeyCommand" RASM_RHINO_INTERFACE_DIGEST_STRING)))
-@interface RasmRhinoKeyCommand : NSResponder
-@property (nonatomic) SEL command;
-@end
-
 namespace rasm::rhino::ui {
 
 namespace {
@@ -71,6 +67,11 @@ enum class Key : std::uint8_t {
     Increase,
     Decrease,
 };
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr char command_key{};
+constexpr char command_class_key{};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -180,12 +181,60 @@ auto cursor_of(RasmRhinoInputKind kind, bool held) -> NSCursor* {
 
 // --- [KEYS]
 
+auto remember_command(NSResponder* responder, SEL command) -> void {
+    objc_setAssociatedObject(responder, &command_key, [NSValue value:static_cast<const void*>(&command) withObjCType:static_cast<const char*>(@encode(SEL))], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+auto command_class() -> Class {
+    const Class base = NSResponder.class;
+    if (const Class existing = objc_getAssociatedObject(base, &command_class_key); existing != Nil) {
+        return existing;
+    }
+    NSString* const name = [@"RasmRhinoKeyCommand_" stringByAppendingString:[NSUUID UUID].UUIDString];
+    const char* const name_bytes = name.UTF8String;
+    const SEL interpret = @selector(doCommandBySelector:);
+    const SEL insert = @selector(insertText:);
+    Protocol* const bindings = @protocol(NSStandardKeyBindingResponding);
+    const char* const command_types = protocol_getMethodDescription(bindings, interpret, NO, YES).types;
+    const char* const text_types = protocol_getMethodDescription(bindings, insert, NO, YES).types;
+    if (name_bytes == nullptr || command_types == nullptr || text_types == nullptr) {
+        return Nil;
+    }
+    const Class subclass = objc_allocateClassPair(base, name_bytes, 0);
+    if (subclass == Nil) {
+        return Nil;
+    }
+    const IMP capture = imp_implementationWithBlock(^(NSResponder* target, SEL command) {
+        remember_command(target, command);
+    });
+    const IMP capture_text = imp_implementationWithBlock(^(NSResponder* target, id text) {
+        NSString* const string = [static_cast<NSObject*>(text) isKindOfClass:NSAttributedString.class] ? static_cast<NSAttributedString*>(text).string : static_cast<NSString*>(text);
+        if (string.length == 1U && [NSCharacterSet.whitespaceCharacterSet characterIsMember:[string characterAtIndex:0]]) {
+            remember_command(target, @selector(performClick:));
+        }
+    });
+    if (!class_addMethod(subclass, interpret, capture, command_types) || !class_addMethod(subclass, insert, capture_text, text_types)) {
+        objc_disposeClassPair(subclass);
+        imp_removeBlock(capture);
+        imp_removeBlock(capture_text);
+        return Nil;
+    }
+    objc_registerClassPair(subclass);
+    objc_setAssociatedObject(base, &command_class_key, subclass, OBJC_ASSOCIATION_ASSIGN);
+    return subclass;
+}
+
 auto key_of(NSEvent* event) -> std::optional<Key> {
     if (event.type != NSEventTypeKeyDown) {
         return std::nullopt;
     }
-    RasmRhinoKeyCommand* const commands = [RasmRhinoKeyCommand new];
+    NSResponder* const commands = [command_class() new];
+    if (commands == nil) {
+        return std::nullopt;
+    }
     [commands interpretKeyEvents:@[ event ]];
+    SEL command = nullptr;
+    [static_cast<NSValue*>(objc_getAssociatedObject(commands, &command_key)) getValue:static_cast<void*>(&command) size:sizeof(SEL)];
     const std::array bindings{
         KeyBinding{.command = @selector(cancelOperation:), .key = Key::Cancel},
         KeyBinding{.command = @selector(performClick:), .key = Key::Press},
@@ -202,7 +251,7 @@ auto key_of(NSEvent* event) -> std::optional<Key> {
         KeyBinding{.command = @selector(moveLeftAndModifySelection:), .key = Key::Decrease},
         KeyBinding{.command = @selector(moveDownAndModifySelection:), .key = Key::Decrease},
     };
-    const auto bound = std::ranges::find(bindings, commands.command, &KeyBinding::command);
+    const auto bound = std::ranges::find(bindings, command, &KeyBinding::command);
     return bound == bindings.end() ? std::nullopt : std::optional{bound->key};
 }
 
@@ -1107,20 +1156,3 @@ extern "C" RasmRhinoStatus rasm_rhino_ui_object_focus(RasmRhinoSession* session,
 }
 
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-@implementation RasmRhinoKeyCommand
-
-- (void)doCommandBySelector:(SEL)selector {
-    self.command = selector;
-}
-
-- (void)insertText:(id)text {
-    NSString* const string = [static_cast<NSObject*>(text) isKindOfClass:NSAttributedString.class] ? static_cast<NSAttributedString*>(text).string : static_cast<NSString*>(text);
-    if (string.length == 1U && [NSCharacterSet.whitespaceCharacterSet characterIsMember:[string characterAtIndex:0]]) {
-        self.command = @selector(performClick:);
-    }
-}
-
-@end

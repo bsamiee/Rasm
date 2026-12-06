@@ -33,6 +33,5 @@ target_sources(
     PUBLIC FILE_SET HEADERS BASE_DIRS "${CMAKE_SOURCE_DIR}/libs/cpp" FILES ${headers}
 )
 set_source_files_properties(runtime/library.mm PROPERTIES COMPILE_DEFINITIONS "RASM_RHINO_INTERFACE_DIGEST=0x${digest}ULL")
-set_source_files_properties(ui/objects.mm PROPERTIES COMPILE_DEFINITIONS "RASM_RHINO_INTERFACE_DIGEST_STRING=\"${digest}\"")
 target_compile_definitions(rasm-rhino INTERFACE "RASM_RHINO_INTERFACE_DIGEST=0x${digest}ULL")
 target_link_libraries(rasm-rhino PRIVATE rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope "${app_kit}")
