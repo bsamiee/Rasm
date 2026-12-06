@@ -27,6 +27,8 @@
         "sh-syntax": "catalog:"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
@@ -41,9 +43,13 @@
         ],
         "targets": {
             "typegen--claude-code": {
-                "command": "version=\"$(claude --version | cut -d ' ' -f 1)\" && found=\"$(jq -r '.plugins[][].installPath + \"/.claude-plugin/types/claude-code/index.d.ts\"' \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json\" | xargs rg --no-messages --files-with-matches --max-count 1 --fixed-strings \"// Written by Claude Code ${version}.\" | head -n 1)\" && test -n \"${found}\" || { printf 'claude-code declarations: no installed mod holds those of Claude Code %s, run claude --plugin-dir <install path of an installed mod> once\\n' \"${version}\" >&2; exit 1; }; mkdir -p .artifacts/claude-code && cp \"${found}\" .artifacts/claude-code/index.d.ts",
+                "command": "node typegen.node.ts",
+                "options": {
+                    "cwd": "{projectRoot}"
+                },
                 "cache": true,
                 "inputs": [
+                    "{projectRoot}/typegen.node.ts",
                     {
                         "runtime": "claude --version"
                     },
@@ -55,7 +61,7 @@
                     "{workspaceRoot}/.artifacts/claude-code"
                 ],
                 "metadata": {
-                    "description": "Copies the declarations Claude Code writes beside an installed mod at its running version into .artifacts/claude-code"
+                    "description": "Starts one interactive Claude Code session on a temporary mod and copies the declarations it writes into .artifacts/claude-code"
                 }
             }
         }

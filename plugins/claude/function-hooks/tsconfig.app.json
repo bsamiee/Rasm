@@ -7,16 +7,16 @@
             "path": "../../../libs/typescript/system/shell"
         },
         {
-            "path": "../../../libs/typescript/ai/protocol/report"
-        },
-        {
             "path": "../../../libs/typescript/system/process"
         },
         {
-            "path": "../../../libs/typescript/ai/harness/policy"
+            "path": "../../../libs/typescript/ai/harness/claude-code/tsconfig.lib.json"
         },
         {
-            "path": "../../../libs/typescript/ai/harness/claude-code"
+            "path": "../../../libs/typescript/ai/protocol/report"
+        },
+        {
+            "path": "../../../libs/typescript/ai/harness/policy"
         }
     ],
     "nx": {

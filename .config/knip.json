@@ -2,7 +2,7 @@
     "$schema": "../node_modules/knip/schema.json",
     "exclude": ["catalog"],
     "treatConfigHintsAsErrors": true,
-    "ignoreBinaries": ["jq", "make", "mise", "uv"],
+    "ignoreBinaries": ["make", "mise", "uv"],
     "ignoreDependencies": ["@effect/language-service", "adobe", "claude-code", "indesign-uxp-types"],
     "ignoreExportsUsedInFile": true,
     "ignoreIssues": {

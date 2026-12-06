@@ -1,20 +1,5 @@
 {
-    "extends": "./tsconfig.base.json",
-    "compilerOptions": {
-        "lib": ["esnext", "webworker"]
-    },
-    "references": [
-        {
-            "path": "../../../system/process"
-        },
-        {
-            "path": "../../../system/shell"
-        },
-        {
-            "path": "../../protocol/report"
-        },
-        {
-            "path": "../policy"
-        }
-    ]
+    "extends": "../../../../../tsconfig.base.json",
+    "files": [],
+    "references": [{ "path": "./tsconfig.lib.json" }, { "path": "./tsconfig.node.json" }]
 }

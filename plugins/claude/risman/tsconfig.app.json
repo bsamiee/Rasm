@@ -7,7 +7,7 @@
             "path": "../../../libs/typescript/ai/protocol/mcp"
         },
         {
-            "path": "../../../libs/typescript/ai/harness/claude-code"
+            "path": "../../../libs/typescript/ai/harness/claude-code/tsconfig.lib.json"
         }
     ],
     "nx": {

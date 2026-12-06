@@ -3,7 +3,7 @@
     "compilerOptions": { "noEmit": true },
     "references": [
         {
-            "path": "../../../libs/typescript/ai/harness/claude-code"
+            "path": "../../../libs/typescript/ai/harness/claude-code/tsconfig.lib.json"
         }
     ],
     "nx": {

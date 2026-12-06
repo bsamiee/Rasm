@@ -1,0 +1,21 @@
+{
+    "extends": "./tsconfig.base.json",
+    "compilerOptions": {
+        "lib": ["esnext", "webworker"]
+    },
+    "exclude": ["dist", "**/*.node.ts"],
+    "references": [
+        {
+            "path": "../../../system/process"
+        },
+        {
+            "path": "../../../system/shell"
+        },
+        {
+            "path": "../../protocol/report"
+        },
+        {
+            "path": "../policy"
+        }
+    ]
+}
