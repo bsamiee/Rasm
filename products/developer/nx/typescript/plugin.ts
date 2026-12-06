@@ -395,7 +395,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                 'check--knip': Option.map(knip, ({ inputs }) => ({
                     executor: 'nx:run-commands',
                     options: { command },
-                    dependsOn: [{ projects: ['*', ...foreign], target: 'codegen' }],
+                    dependsOn: [{ projects: ['*', ...foreign], target: 'codegen--*' }],
                     cache: true,
                     inputs: [posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'), ...inputs, posix.join('{workspaceRoot}', getLockFileName(manager)), { externalDependencies: ['knip'] }],
                     metadata: { technologies: ['knip'], description: 'Reports unused files, exports, and dependencies of every workspace package this host builds, after their codegen', help: { command: `${exec} knip --help`, example: { args: ['--production'] } } },
