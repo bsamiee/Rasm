@@ -31,24 +31,27 @@ blender = [
     "typing_extensions==4.14.1",
     "urllib3==2.4.0",
     "zstandard==0.25.0",
-]                                # Versions Blender bundles, the lock holds each at it
+]                                                                                        # Versions Blender bundles, the lock holds each at it
 dev     = [
     # --- [CHECKERS]
 
-    "mypy",                      # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
-    "pydantic",                  # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
-    "rasm-refurb",               # Refurb checks over mypy types Ruff lacks, loaded by refurb as a plugin
-    "refurb",                    # FURB checks Ruff lacks, over a mypy build
-    "ty",                        # Type checker of every member
-    "vulture",                   # Private functions, classes, methods, and attributes nothing reads
+    "mypy",                                                                              # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
+    "pydantic",                                                                          # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
+    "rasm-refurb",                                                                       # Refurb checks over mypy types Ruff lacks, loaded by refurb as a plugin
+    "refurb",                                                                            # FURB checks Ruff lacks, over a mypy build
+    "ty",                                                                                # Type checker of every member
+    "vulture",                                                                           # Private functions, classes, methods, and attributes nothing reads
 
     # --- [STUBS]
 
-    "fake-bpy-module-latest",    # Stubs for bpy, bmesh, mathutils, and gpu
-    "rasm-opencolorio-stubs",    # Stubs for PyOpenColorIO generated from the OpenColorIO Blender bundles
+    "fake-bpy-module-latest",                                                            # Stubs for bpy, bmesh, mathutils, and gpu
+    "rasm-opencolorio-stubs",                                                            # Stubs for PyOpenColorIO generated from the OpenColorIO Blender bundles
     "scipy-stubs",
     "types-networkx",
+    "types-psutil",
 ]
+test    = ["hypothesis", "pytest", "pytest-randomly", "pytest-socket", "pytest-timeout"]
+bench   = [{ include-group = "test" }, "pytest-benchmark==5.3.1"]
 
 # --- [UV] -------------------------------------------------------------------------------
 
@@ -77,7 +80,17 @@ required-environments = [
 build-constraint-dependencies = ["numpy==2.3.4", "opencolorio==2.5.0", "pybind11-stubgen==3.0.0"] # Builds generating the PyOpenColorIO stubs import the NumPy and OpenColorIO releases Blender bundles, through the pybind11-stubgen parser the build hook composes
 
 [tool.uv.workspace]
-members = ["extension", "imaging", "opencolorio-stubs", "rendering", "../../../tests/libs/python/blender/extension", "../../../tests/libs/python/blender/rendering"]
+members = [
+    "extension",
+    "imaging",
+    "opencolorio-stubs",
+    "rendering",
+    "../../../tests/libs/python/blender/extension",
+    "../../../tests/libs/python/blender/imaging",
+    "../../../tests/libs/python/blender/rendering",
+    "../../../tests/products/apps/blender/darkroom",
+    "../../../tests/support/blender",
+]
 
 [tool.uv.sources]
 rasm-extension         = { workspace = true }
@@ -97,7 +110,7 @@ extend = "../../../pyproject.toml"
 # --- [TY] -------------------------------------------------------------------------------
 
 [tool.ty]
-environment     = { python-platform = "all" }                                                                                        # ty merges no parent table and takes `requires-python` from the table holder, so each 3.13 root states its own
+environment     = { python-platform = "all", extra-paths = ["../../../tests/libs/python/blender"] }                                  # Blender loads the test consumer as a package rather than installing it into the checker environment
 project-manager = { project = "uv" }                                                                                                 # uv names the workspace root and environment, as preview rule `missing-direct-dependency` needs both under `all = "error"`
 rules           = { all = "error", unsound-assignment = "ignore", unsound-return = "ignore", unused-type-ignore-comment = "ignore" } # mypy infers the lambdas ty reads as `Unknown` in an annotated assignment or return, `no-any-return` owns `Any` returned, `unused-ignore` unused `type: ignore` comments
 
