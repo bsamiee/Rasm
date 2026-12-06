@@ -200,7 +200,11 @@ public abstract partial record ImageFile {
             : (width, tiff.StripSize() / tiff.ScanlineSize(), tiff.ScanlineSize());
         int color = photometric is Photometric.RGB ? 3 : 1;
         int interleaved = separate ? 1 : samples;
-        Seq<(int Sample, int Component)> sampled = [.. Seq(0, 1, 2).Map(component => (color is 3 ? component : 0, component)), .. samples > color ? Seq((color, 3)) : []];
+        Option<(ExtraSample Kind, int Sample)> alpha = tiff.GetField(TiffTag.EXTRASAMPLES) is [_, { Value: ExtraSample[] extras }]
+            ? toSeq(extras).Map((kind, index) => (Kind: kind, Sample: color + index))
+                .Find(held => held.Sample < samples && held.Kind is ExtraSample.ASSOCALPHA or ExtraSample.UNASSALPHA)
+            : None;
+        Seq<(int Sample, int Component)> sampled = [.. Seq(0, 1, 2).Map(component => (color is 3 ? component : 0, component)), .. alpha.Map(static held => (held.Sample, 3)).ToSeq()];
         Seq<(int Plane, int Column, int Component)> rows = sampled.Map(held => separate ? (held.Sample, 0, held.Component) : (0, held.Sample, held.Component)).Strict();
         return photometric is not (Photometric.RGB or Photometric.MINISBLACK) || samples < color
             ? IO.fail<SixLabors.ImageSharp.Image<RgbaVector>>(Fault.Of(ImagingReason.Unsupported, (path, photometric, samples)))
@@ -218,7 +222,7 @@ public abstract partial record ImageFile {
                     select (Top: top * down, Left: left * across, Plane: (short)plane))
                 .TraverseM(at => Decoded(image, block, values, at, token))
                 .As();
-            if (tiff.GetFieldDefaulted(TiffTag.EXTRASAMPLES) is [_, { Value: ExtraSample[] and [ExtraSample.ASSOCALPHA, ..] }] && samples > color)
+            if (alpha.Exists(static held => held.Kind is ExtraSample.ASSOCALPHA))
                 image.ProcessPixelRows(Unassociated);
             ExifProfile oriented = new();
             oriented.SetValue(ExifTag.Orientation, (ushort)tiff.GetFieldDefaulted(TiffTag.ORIENTATION)[0].ToInt());
