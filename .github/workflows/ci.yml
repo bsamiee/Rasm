@@ -24,7 +24,7 @@ on:
                 default: false
 
 concurrency:
-    group: ${{ format('{0}-{1}', github.workflow, case(github.event_name == 'pull_request', github.ref, github.run_id)) }}
+    group: ${{ format('{0}-{1}', github.workflow, github.ref) }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -218,7 +218,7 @@ jobs:
             - if: ${{ !cancelled() }}
               run: nx "${NX_RUN}" --targets="${TARGETS}" --exclude="${EXCLUDE}"
               env:
-                  NX_SKIP_NX_CACHE: ${{ inputs.uncached == true || github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
+                  NX_SKIP_NX_CACHE: ${{ inputs.uncached == true }}
             - if: ${{ !cancelled() && matrix.cmake }}
               run: |-
                   nx graph --print | jq --raw-output --binary '
@@ -234,15 +234,6 @@ jobs:
                       exit "${failed}"
                   }
             - wait-all: true
-            - if: ${{ github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
-              run: |-
-                  for unit in .cache/cargo/*/build/*/*; do
-                      stale=true
-                      for file in "${unit}"/fingerprint/*; do
-                          [[ ! "${file}" -nt .git/HEAD ]] || stale=false
-                      done
-                      [[ "${stale}" == false ]] || rm -rf "${unit}"
-                  done
             - if: ${{ !cancelled() && github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
