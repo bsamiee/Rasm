@@ -49,7 +49,19 @@ const workspaceTargets = ({ root: cwd, members, lock, configs, deny, sheared, co
             'check--cargo-shear': { cache: true, ...shear() },
             'fix--cargo-shear': shear('--fix'),
         }),
+        ...(linted && {
+            'upgrade--dylint': {
+                executor: '@rasm/nx:upgrade',
+                options: { cwd, commands: [{ apply: ['cargo', 'dylint', 'upgrade', '--quiet'] }] },
+                inputs: graph,
+                metadata: {
+                    description: 'Moves clippy_utils and the toolchain channel together to the newest clippy_utils release, the nightly its rust-clippy commit builds on',
+                    help: { command: 'cargo dylint upgrade --help', example: { options: { dryRun: true } } },
+                },
+            },
+        }),
         'upgrade--cargo': {
+            ...(linted && { dependsOn: ['upgrade--dylint'] }),
             inputs: graph,
             metadata: { help: { command: 'cargo upgrade --help', example: { options: { dryRun: true } } } },
         },
