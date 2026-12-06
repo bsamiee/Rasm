@@ -1,8 +1,7 @@
 import { dirname, join } from 'node:path';
-import { layer } from '@effect/platform-node/NodeServices';
 import { globAsync, readJson, type Tree, updateJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
-import { spawn } from '@rasm/nx/runtime';
+import { run, spawn } from '@rasm/nx/runtime';
 import { Array, Cache, Effect, Equal, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
@@ -67,14 +66,13 @@ const sync = Effect.fnUntraced(function* (tree: Tree, dumped: ReturnType<typeof 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const generate = Effect.fnUntraced(
-    function* (tree: Tree) {
-        const [files, cache] = yield* Effect.all([Effect.promise(() => globAsync(tree, ['**/*.{xcodeproj,xcworkspace}/xcshareddata/xcschemes/*.xcscheme'])), Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: dump(tree.root) })]);
-        const written = yield* Effect.forEach(files.toSorted(), (file) => sync(tree, (folder) => Cache.get(cache, folder), file));
-        return { outOfSyncMessage: 'Schemes or test plans list other targets than swift package dump-package', outOfSyncDetails: written.flat() } satisfies SyncGeneratorResult;
-    },
-    (effect) => Effect.runPromise(Effect.provide(effect, layer)),
-);
+const schemes = Effect.fnUntraced(function* (tree: Tree) {
+    const [files, cache] = yield* Effect.all([Effect.promise(() => globAsync(tree, ['**/*.{xcodeproj,xcworkspace}/xcshareddata/xcschemes/*.xcscheme'])), Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: dump(tree.root) })]);
+    const written = yield* Effect.forEach(files.toSorted(), (file) => sync(tree, (folder) => Cache.get(cache, folder), file));
+    return { outOfSyncMessage: 'Schemes or test plans list other targets than swift package dump-package', outOfSyncDetails: written.flat() } satisfies SyncGeneratorResult;
+});
+
+const generate = (tree: Tree) => run(schemes(tree));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
