@@ -92,7 +92,7 @@ describe('analysis cache', () => {
 
         const after = await workspace.write({ 'build/Common.msbuild': '<Project>\n  <ItemGroup>\n    <NxTag Include="edited" />\n  </ItemGroup>\n</Project>\n' }).graph({ createNodes, createDependencies });
 
-        expect([before.nodes['App']?.data.tags ?? [], after.nodes['App']?.data.tags ?? []]).toStrictEqual([[], ['edited']]);
+        expect([before.nodes['App']?.data.tags ?? [], after.nodes['App']?.data.tags ?? []]).toStrictEqual([['technology:dotnet'], ['technology:dotnet', 'edited']]);
     });
 
     it('keeps no analysis MSBuild failed to evaluate, refusing the graph with its error on every read', async ({ workspace, scratch }) => {

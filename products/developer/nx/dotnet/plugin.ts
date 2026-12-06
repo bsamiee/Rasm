@@ -296,7 +296,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...P
                 metadata: { technologies: ['dotnet', node.language] },
                 targets: inferTargets(node, reach(references, index), listed, replay),
                 ...(node.versioned && { release: { version: { versionActionsOptions: { manifest: basename(node.file), releases: reach(unreleased, index).flatMap(({ releases }) => Array.fromNullishOr(releases)) } } } }),
-                ...(node.tags.length > 0 && { tags: [...node.tags] }),
+                tags: ['technology:dotnet', ...node.tags],
             };
             const externalNodes = Record.fromIterableWith(node.packages, (reference): readonly [string, ProjectGraphExternalNode] => [formatExternalName(reference), { type: 'nuget', name: formatExternalName(reference), data: { version: reference.version, packageName: reference.id, hash: reference.hash } }]);
             return [node.file, { projects: { [dirname(node.file)]: project }, externalNodes }] as const;
