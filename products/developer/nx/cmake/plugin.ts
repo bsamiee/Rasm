@@ -32,7 +32,7 @@ const inferTarget = <R extends { readonly configuration: { readonly name: string
 
 const workspacePath = (at: string) => posix.join('{workspaceRoot}', at);
 
-const inferProjects = ({ tree, name: top, presets, planned, configures, readings }: Entry, workspace: Workspace) => {
+const inferProjects = ({ tree, name: top, presets, planned, configures, families, readings }: Entry, workspace: Workspace) => {
     const configurations = planned.flatMap((plan) => readings.filter(({ preset }) => preset === plan.configure).map((reading) => ({ ...reading, ...plan, lint: { configure: plan.configure, build: plan.build === undefined ? [locate(tree, reading.folder)] : ['--preset', plan.build] } })));
     const roots = new Map([tree, ...configurations.flatMap(({ members }) => members.map(Struct.get('root')))].map((root) => [root, root] as const));
     const projects = Record.fromIterableWith(roots.keys(), (root) => {
@@ -88,7 +88,7 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
                 'configure--cmake': {
                     ...configured,
                     options: { tree, presets: configures },
-                    configurations: Record.fromIterableWith(planned, (plan) => [plan.name, { presets: [plan.configure] }] as const),
+                    configurations: { ...Record.fromIterableWith(planned, (plan) => [plan.name, { presets: [plan.configure] }] as const), ...Record.map(families, (held) => ({ presets: held })) },
                     metadata: { help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
                 },
             }),

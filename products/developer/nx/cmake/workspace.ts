@@ -23,7 +23,7 @@ const Preset = Schema.Struct({ name: Schema.String, configurePreset: Schema.opti
 const Presets = Schema.fromJsonString(
     Schema.Struct({
         include: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-        ...Struct.Record(['buildPresets', 'testPresets', 'packagePresets'], Preset.pipe(Schema.Array, Schema.optionalKey)),
+        ...Struct.Record(['configurePresets', 'buildPresets', 'testPresets', 'packagePresets'], Preset.pipe(Schema.Array, Schema.optionalKey)),
         workflowPresets: Schema.Struct({ name: Schema.String, steps: Schema.NonEmptyArray(Schema.Struct({ type: Schema.Literals(['configure', 'build', 'test', 'package']), name: Schema.String })) }).pipe(Schema.Array, Schema.optionalKey),
     }),
 );
@@ -185,6 +185,13 @@ const evaluate = Effect.fnUntraced(function* (workspaceRoot: string, file: strin
               })
         : [...(shown.get('configure') ?? [])].map((name) => ({ name, configure: name, build: findPreset('build', name), test: findPreset('test', name), package: findPreset('package', name) }));
     const configures = Array.dedupe(planned.map(Struct.get('configure')));
+    const declared = read.flatMap(({ presets }) => presets.configurePresets ?? []);
+    const parents = Record.fromIterableWith(declared, ({ name, inherits = [] }) => [name, Array.ensure(inherits)] as const);
+    const lineage = (name: string): readonly string[] => [name, ...(parents[name] ?? []).flatMap(lineage)];
+    const families = Record.filter(
+        Record.fromIterableWith(declared, ({ name }) => [name, configures.filter((preset) => lineage(preset).includes(name))] as const),
+        Array.isReadonlyArrayNonEmpty,
+    );
     const readings = Array.getSomes(yield* Effect.forEach(configures, (preset) => Effect.catchNoSuchElement(readTree(workspaceRoot, tree, preset)), { concurrency: 'unbounded' }));
     const [top] = parseProject(yield* fs.readFileString(join(workspaceRoot, manifest)));
     const unread = Array.difference(configures, readings.map(Struct.get('preset')));
@@ -194,6 +201,7 @@ const evaluate = Effect.fnUntraced(function* (workspaceRoot: string, file: strin
         presets: files,
         planned,
         configures,
+        families,
         readings,
         warnings: [
             ...(unread.length === 0 ? [] : [`${file}: no File API reply of configure presets ${unread.join(', ')}, nx run-many -t configure--cmake writes it`]),
