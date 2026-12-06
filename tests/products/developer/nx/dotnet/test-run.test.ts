@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { normalizePath } from '@nx/devkit';
 import { createDependencies, createNodes } from '@rasm/nx-dotnet';
 import { execute } from '@rasm/nx-dotnet/executors/test';
-import { prependPath } from '@rasm/testing/nx';
+import { prependPath, type Workspace } from '@rasm/testing/nx';
+import { Function } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
@@ -40,6 +41,10 @@ const COUNTERS = 'total="1" executed="1" passed="1" failed="0" error="0" timeout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const build = Function.memoize((workspace: Workspace) => {
+    execFileSync(...workspace.write(FIXTURE).spawned('dotnet', ['build', PROJECT, '-c', 'Release'], { stdio: 'inherit' }));
+    return workspace;
+});
 const project = (properties: string, items: string) => `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>${properties}</PropertyGroup><ItemGroup>${items}</ItemGroup></Project>`;
 const trx = (results: string, counters: string, outcome = 'Completed', info = '') =>
     `<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010" id="714ca03d-b2d2-4572-a9e1-45ca2dec0726"><Results>${results}</Results><TestDefinitions><UnitTest id="${TEST_ID}"><Execution id="${EXECUTION_ID}" /></UnitTest></TestDefinitions><TestEntries><TestEntry ${IDS} /></TestEntries><ResultSummary outcome="${outcome}"><Counters ${counters} />${info}</ResultSummary></TestRun>`;
@@ -47,11 +52,7 @@ const trx = (results: string, counters: string, outcome = 'Completed', info = ''
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = base
-    .extend('built', { scope: 'file' }, ({ fileWorkspace }) => {
-        const workspace = fileWorkspace.write(FIXTURE);
-        execFileSync(...workspace.spawned('dotnet', ['build', PROJECT, '-c', 'Release'], { stdio: 'inherit' }));
-        return workspace;
-    })
+    .extend('built', ({ fileWorkspace }) => build(fileWorkspace))
     .extend('discovered', ({ workspace }) => {
         const benchmark = '<PackageReference Include="BenchmarkDotNet" />';
         return workspace
@@ -206,7 +207,7 @@ it('keeps host tests out of the ordinary test aggregate', ({ discovered }) => {
     const targets = (name: string) => discovered.nodes[name]?.data.targets ?? {};
 
     expect(targets('Cases')).toHaveProperty('test--dotnet');
-    expect(targets('Cases')['test--dotnet']).toMatchObject({ cache: false, options: { frameworks: ['net11.0'] } });
+    expect(targets('Cases')['test--dotnet']).toMatchObject({ cache: true, options: { frameworks: ['net11.0'] } });
     expect(targets('Host')).not.toHaveProperty('test');
     expect(targets('Host')['test-host--dotnet']).toMatchObject({ cache: false });
 });
