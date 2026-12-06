@@ -323,9 +323,9 @@ pub(crate) enum Subject {
     Value {
         #[schemars(description = "Ref from a stop or an earlier read")]
         reference: u64,
-        #[schemars(description = "Zero-based offset in the same child list returned without paging")]
+        #[schemars(description = "Zero-based child offset, counting elements alone in arrays an adapter pages")]
         start: Option<u64> = None,
-        #[schemars(description = "Maximum children to return; 0 or absent reads to the end")]
+        #[schemars(description = "Maximum children to return, 0 reading to the end; absent reads one page of arrays an adapter pages and every child elsewhere")]
         count: Option<u64> = None,
         #[schemars(description = "Levels of children read below the value, 1 when absent")]
         depth: Option<NonZero<u8>> = None,

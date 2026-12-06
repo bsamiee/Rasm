@@ -137,6 +137,7 @@ pub(crate) struct State {
     announced: Option<SocketAddr> = None,
     output: Output = Output { .. },
     seen: Seen = Seen { .. },
+    containers: BTreeMap<(usize, u64), inspection::Container> = BTreeMap::new(),
 }
 
 #[derive(Debug, Clone)]
@@ -407,6 +408,7 @@ impl Core {
                     let entry = index == self.first_program() && mem::take(&mut held.entry) && matches!(event.reason, StoppedEventReason::Entry | StoppedEventReason::Pause);
                     let cause = held.registry.hit(index, event.hit_breakpoint_ids.as_deref().unwrap_or_default()).or_else(|| entry.then_some(Cause::Entry));
                     own.threads.extend(event.thread_id);
+                    held.containers.retain(|&(program, _), _| program != index);
                     held.stops = held.stops.saturating_add(1);
                     let others = held.phase.stops().into_iter().flat_map(NEVec::iter).filter(|other| (other.program, other.event.thread_id) != (index, event.thread_id)).cloned().collect();
                     held.phase = Phase::Stopped(NEVec::from((Stop { event, program: index, cause, sequence: held.stops, .. }, others)));

@@ -20,7 +20,7 @@ use tokio_stream::wrappers::IntervalStream;
 use url::{ParseError, Url};
 
 use super::breakpoints::{self, BindingState};
-use super::inspection::{self, ExceptionInfo, Selection, exception_rows, variable};
+use super::inspection::{self, Container, ExceptionInfo, Selection, exception_rows, variable};
 use super::{Core, GRACE, Phase, Session, SourcePath, State, Stop, wire_name};
 use crate::tools::{Action, Context, Derang, Evaluate, Form, Lifecycle, Location, Read, Resume, Subject, Thread};
 use crate::{DerangError, Fault};
@@ -170,7 +170,8 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
         let chosen = inspection::locals(&scopes);
         let several = chosen.len() > 1;
         let read = stream::iter(chosen).then(async |scope| {
-            let listed = inspection::variables(&debuggee, scope.variables_reference, None, None).await?;
+            let (listed, ..) = inspection::variables(&debuggee, Container::from(scope), 0, None).await?;
+            inspection::keep_containers(session, program, listed.iter().map(Container::from));
             let rows = listed.into_iter().enumerate().map(|(position, value)| {
                 let row = variable("local", position, &value, whole).facts(several.then(|| format!("scope {}", scope.name)));
                 (row.cut(2), value)
@@ -183,7 +184,7 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
     let native = session.adapter.language.profile().native;
     let referenced = locals.iter().flatten().filter(|(_, value)| value.variables_reference > 0 && value.indexed_variables.is_none() && !native).take(SHOWN_LOCALS);
     let read = stream::iter(referenced).then(async |(_, value)| {
-        let listed = inspection::variables(&debuggee, value.variables_reference, None, Some(SHOWN_LOCALS.saturating_cast())).await?;
+        let (listed, ..) = inspection::variables(&debuggee, Container::from(value), 0, Some(SHOWN_LOCALS.saturating_cast())).await?;
         Ok::<_, DerangError>(listed.into_iter().map(|child| (format!("{}.{}", value.name, child.name), child.value)).collect_vec())
     });
     let (children, refused): (Vec<_>, Vec<_>) = read.collect::<Vec<_>>().await.into_iter().partition_result();
