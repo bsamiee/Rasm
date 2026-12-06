@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Tests of the Arches Rhino plug-in</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Rhino Plug-In">
+        <ProjectReference Include="$(RepositoryRoot)products/apps/rhino/Arches/Arches.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" />
+        <SupportedPlatform Remove="Windows" />
+    </ItemGroup>
+
+    <Import Project="../../../../support/dotnet/Rhino/RhinoTest.targets" />
+</Project>

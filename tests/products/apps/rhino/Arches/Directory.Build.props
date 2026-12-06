@@ -1,0 +1,10 @@
+<Project>
+    <Import Project="../../../../support/dotnet/Rhino/RhinoTest.props" />
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Target Framework">
+        <TargetFrameworks />
+        <TargetFramework>$(RepoTargetFramework)</TargetFramework>
+    </PropertyGroup>
+</Project>
