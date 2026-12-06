@@ -77,6 +77,10 @@
             "source": "./plugins/shared/msbuild"
         },
         {
+            "name": "orchestration",
+            "source": "./plugins/codex/orchestration"
+        },
+        {
             "name": "product",
             "source": "./plugins/claude/product"
         },
