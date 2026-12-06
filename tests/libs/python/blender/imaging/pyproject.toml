@@ -1,0 +1,13 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name            = "rasm-imaging-tests"
+version         = "0.1.0"
+requires-python = "==3.13.*"
+
+dependencies = ["flip-evaluator", "hypothesis", "numpy", "opencolorio", "pytest", "rasm-imaging", "rasm-testing"]
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../../pyproject.toml"
