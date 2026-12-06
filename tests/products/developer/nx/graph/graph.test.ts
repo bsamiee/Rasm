@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { workspaceRoot } from '@nx/devkit';
 import { limitToTest, it } from '@rasm/testing/nx';
 import { Option, Schema } from 'effect';
+import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -51,6 +52,6 @@ describe('warm workspace graph', () => {
 
         const events = Option.getOrThrow(Schema.decodeOption(Schema.Array(Event))(readFileSync(trace, 'utf-8').trim().split('\n')));
 
-        expect([events.some(({ what }) => what === 'git'), events.filter(({ owned }) => owned)]).toStrictEqual([true, []]);
+        expect([events.some(({ what }) => what.startsWith(nxProjectGraph)), events.filter(({ owned }) => owned)]).toStrictEqual([true, []]);
     });
 });
