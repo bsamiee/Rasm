@@ -24,7 +24,7 @@ on:
                 default: false
 
 concurrency:
-    group: ${{ format('{0}-{1}', github.workflow, github.ref) }}
+    group: ${{ format('{0}-{1}', github.workflow, case(github.event_name == 'pull_request', github.ref, github.run_id)) }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
