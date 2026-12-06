@@ -28,8 +28,8 @@
             "name": "delegate",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.2.0/delegate.zip",
-                "sha256": "d8031f5460a5f7809f235799e21004f91785cd51dcfce626bff7b337a58af202"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.1.0/delegate.zip",
+                "sha256": "7ab3a384d9961c49f2329591e8d88d719bfefb3d16905eae9facbba9557d6251"
             },
             "description": "Claude Code background agents for outside agent commands, with skills for Antigravity and Codex runs, path audits, and scored reviews across models",
             "author": {
@@ -44,8 +44,8 @@
             "name": "dreamweave",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/dreamweave%400.2.0/dreamweave.zip",
-                "sha256": "347d01660c7bfeb92681f3f033bbfc56bb68317b8ffa837eb66d1c4cb859f903"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/dreamweave%400.1.0/dreamweave.zip",
+                "sha256": "920ffbc7ceda3c3fc00771b9a2e7c81b54be30fce7b54f5c554c765ec910998c"
             },
             "description": "Claude Code auto-memory: a memory skill, a MEMORY.md index generated with git history, pointers and refusals on the calls each memory names, and whole skill text after compaction",
             "author": {
@@ -56,8 +56,8 @@
             "name": "function-hooks",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/function-hooks%400.3.2/function-hooks.zip",
-                "sha256": "c439f5d28cc8b540b4a76f1818758ffec3cb71cd869cee71014134538b6f22a7"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/function-hooks%400.1.0/function-hooks.zip",
+                "sha256": "7c3ad3e369a08d8b4c351c9a0664a2023f13ce86570f7c51c601d8da98ff9633"
             },
             "description": "Claude Code hooks that rewrite or refuse shell commands",
             "author": {
@@ -92,8 +92,8 @@
             "name": "risman",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/risman%400.2.0/risman.zip",
-                "sha256": "fc5a81e015f0c4b3e95e2807e35ca8161c2f9b55ca07f55d32a8a90149cfe005"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/risman%400.1.0/risman.zip",
+                "sha256": "18666853318f815bfc98f0d44b8642d6c1fd8a2c1651f76caa01e6ddc1ce1c6b"
             },
             "description": "Claude Code hooks that bind each agent to its handle on local @rasm/mcp servers and deliver the events of the applications it attached",
             "author": {
@@ -108,8 +108,8 @@
             "name": "sazandeh",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/sazandeh%400.3.0/sazandeh.zip",
-                "sha256": "a4dd0ac8cbc862dcbad1ace9896d0896aff317433dce072e6ccd4ed554b92477"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/sazandeh%400.1.0/sazandeh.zip",
+                "sha256": "7637e315f64044377b828917bc8fcf68bd9a6194c94a011ac20dcbb37b7b4e4a"
             },
             "description": "Claude Code skills that ask the owner through dialogs and build mods on @rasm/claude-code, with templates and a preview of every surface",
             "author": {
