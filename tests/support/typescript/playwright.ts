@@ -138,14 +138,17 @@ const branded = Effect.fnUntraced(function* ({ folder, root }: { readonly folder
 });
 
 const still = (element: Element): Promise<void> => {
-    const running = element.getAnimations({ subtree: true }).filter((animation) => animation instanceof CSSTransition && animation.playState === 'running');
-    if (running.length > 0) {
-        return Promise.allSettled(running.map((animation) => animation.finished)).then(() => still(element));
-    }
-    element.getAnimations({ subtree: true }).forEach((animation) => {
-        animation.pause();
-    });
-    return Promise.resolve();
+    const settled = (): Promise<void> => {
+        const running = element.getAnimations({ subtree: true }).filter((animation) => animation instanceof CSSTransition && animation.playState === 'running');
+        if (running.length > 0) {
+            return Promise.allSettled(running.map((animation) => animation.finished)).then(settled);
+        }
+        element.getAnimations({ subtree: true }).forEach((animation) => {
+            animation.pause();
+        });
+        return Promise.resolve();
+    };
+    return settled();
 };
 
 const themed = (mark: string) => {
