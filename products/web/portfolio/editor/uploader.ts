@@ -153,7 +153,7 @@ const uppy = Atom.make((get) => {
     get.mount(preprocessing);
     return instance;
 }).pipe(Atom.keepAlive);
-const files = MediaUploader.select(rawUppy, ({ files: queued }) => Object.values(queued));
+const files = MediaUploader.select(rawUppy, ({ files: queued }) => Object.values(queued)).pipe(Atom.withEquality(Equivalence.Array(Equivalence.strictEqual<UppyFile<UploadMeta, Body>>())));
 const pending = Atom.make((get) => Array.filterMap(get(files), (file) => (file.progress.uploadComplete === true ? Result.failVoid : Result.succeed(file.meta.destination)))).pipe(Atom.withEquality(Equivalence.Array(Equivalence.strictEqual<Destination>())));
 const Uploader = { Destination, destination, uppy, files, pending } as const;
 
