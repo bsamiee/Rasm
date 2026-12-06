@@ -693,6 +693,7 @@ overrides:
   '@effect/opentelemetry>@opentelemetry/resources': 3.1.2
   '@effect/opentelemetry>@opentelemetry/sdk-logs': 3.1.2
   '@effect/opentelemetry>@opentelemetry/sdk-metrics': 3.1.2
+  '@effect/sql-pglite>@electric-sql/pglite': 0.6.1
   '@opentelemetry/api': 1.10.0
   '@pulumi/pulumi': 3.280.0-alpha.x23bdb43
   '@types/ssh2>@types/node': 26.6.11
@@ -5811,9 +5812,6 @@ packages:
 
   '@effect/wa-sqlite@0.2.1':
     resolution: {integrity: sha512-vMnGIHKWSIFnDf7+n7lP2vyXPzORJotkaRI8LKyJw3eNjsvFopHYVaaGSeMSSVTm/w45pC5T4JdLrD6nxSR4oQ==}
-
-  '@electric-sql/pglite@0.5.17':
-    resolution: {integrity: sha512-8SvKjiUjaU+0O0dbxjOfN+jXz14TEqDWbwDkYOW1aQ11y/ph2JvFVI27ABBo5nfw+ZfSqy4hKCNlbnbB1TDE+g==}
 
   '@electric-sql/pglite@0.6.1':
     resolution: {integrity: sha512-vdKk6mgzw8uqouCyPa20eNhPafF1OI5LXTvdWBj2plJhDHT2j5ohDdVdZUClJrWwU5MZZB018z68qZec/JmjRw==}
@@ -14097,7 +14095,7 @@ snapshots:
 
   '@effect/sql-pglite@4.2.0(effect@4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d))':
     dependencies:
-      '@electric-sql/pglite': 0.5.17
+      '@electric-sql/pglite': 0.6.1
       effect: 4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d)
 
   '@effect/sql-sqlite-bun@4.2.0(effect@4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d))':
@@ -14154,8 +14152,6 @@ snapshots:
       vitest: 5.2.0-beta.1(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.2.0-beta.1)(@vitest/ui@5.2.0-beta.1)(vite@8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))
 
   '@effect/wa-sqlite@0.2.1': {}
-
-  '@electric-sql/pglite@0.5.17': {}
 
   '@electric-sql/pglite@0.6.1': {}
 

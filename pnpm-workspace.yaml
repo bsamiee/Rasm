@@ -648,7 +648,7 @@ catalogs:
         '@effect/sql-sqlite-do': ^4.2.0
         '@effect/sql-sqlite-node': ^4.2.0
         '@effect/sql-sqlite-wasm': ^4.2.0
-        '@electric-sql/pglite': ^0.5.17
+        '@electric-sql/pglite': ^0.6.1
         '@google-cloud/storage': ^9.0.0
         '@nx/devkit': '>=24.1.0-0'
         '@nx/web': '>=24.1.0-0' # Nx resolves the executor from the workspace's own `@nx/web`, released in step with its `nx`
@@ -712,6 +712,7 @@ overrides:
     '@effect/opentelemetry>@opentelemetry/resources': 'catalog:'
     '@effect/opentelemetry>@opentelemetry/sdk-logs': 'catalog:'
     '@effect/opentelemetry>@opentelemetry/sdk-metrics': 'catalog:'
+    '@effect/sql-pglite>@electric-sql/pglite': 'catalog:' # An older nested PGlite server fails to load PL/pgSQL beside contrib extensions `@rasm/database` takes from the catalog build
     '@opentelemetry/api': 'catalog:' # `@pulumi/pulumi` and the OpenTelemetry packages under it hold an older API, and a second copy splits every `vitest` snapshot
     '@pulumi/pulumi': 'catalog:'
     '@types/ssh2>@types/node': 'catalog:'
