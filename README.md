@@ -149,7 +149,7 @@ hk runs each `.config/hk.pkl` step whose glob matches a selected file:
 - `hk fix` -> applies fixes to uncommitted files
 - `hk check <paths>`, `hk fix <paths>` -> checks or fixes named files
 - `hk check --all` -> checks every tracked file
-- Commits run hook `commit-msg` alone, which checks each message's type and its scope against `nx show projects`
+- Commits run hook `commit-msg` alone, which checks each message's type and its scope against `nx show projects` and refuses a breaking marker
 
 Nx runs targets its `nx.json` plugins infer, and a task whose inputs match an earlier run replays from the local or remote cache:
 - `nx affected -t <target>` -> runs each task of a target whose inputs a change since `origin/main` reaches, uncommitted files included

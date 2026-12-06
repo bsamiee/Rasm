@@ -375,6 +375,13 @@ hooks {
           effect = "read"
         }
       }
+      ["breaking-marker"] {
+        check = new CommandSpec {
+          command =
+            #"! { sed -n 1p "{{commit_msg_file}}" | rg -q '^[^\s():!]+(\s*\(.+\))?!: ' || rg -q '^([^#].*)?BREAKING CHANGE:' "{{commit_msg_file}}"; } || { printf 'commit-msg: breaking marker refused\ncause: nx release turns a breaking commit into a minor bump at 0.x\nfix: subject without ! before the colon, body without BREAKING CHANGE:\n' >&2; exit 1; }"#
+          effect = "read"
+        }
+      }
     }
   }
   ["pre-commit"] { enabled = false }
