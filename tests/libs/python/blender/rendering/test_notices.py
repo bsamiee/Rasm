@@ -1,7 +1,8 @@
 """Queue notice fields and delivery through an ntfy listener."""
 
 from collections.abc import Callable, Iterator, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta, UTC
+from email.utils import format_datetime
 import re
 import socket
 from typing import Annotated
@@ -76,10 +77,10 @@ def _refusal(outcome: Outcome[None], /) -> int:
             pytest.fail(f"no status refusal: {outcome}")
 
 
-@pytest.mark.parametrize("status", [400, 404, 412, 500])
+@pytest.mark.parametrize("status", [428, 430, 502, 504])
 def test_a_refused_notice_is_one_fault_sent_once(server: Server, status: int) -> None:
     """Other HTTP errors return the response as a fault after one attempt."""
-    url, received = server(iter([Answer(status=status)]))
+    url, received = server(iter([Answer(status=status, headers={"retry-after": "0"})]))
     assert _refusal(published(Listener(server=Endpoint(url=url), topic="studio"), Test())) == status
     assert len(received) == 1
 
@@ -98,22 +99,39 @@ def test_a_busy_server_retries_the_notice_after_its_retry_after_delay(server: Se
 def test_a_retry_after_date_in_the_past_retries_the_notice_at_once(server: Server, past: str) -> None:
     """A past Retry-After in any HTTP-date form allows an immediate retry."""
     url, received = server(iter([Answer(status=503, headers={"retry-after": past})]))
+    endpoint = Endpoint(url=url, deadline=timedelta(milliseconds=900))
+    assert published(Listener(server=endpoint, topic="studio"), Test()) == Ok(None)
+    assert len(received) == 2
+
+
+def test_a_retry_after_date_in_the_future_defers_the_request(hosted: Hosted) -> None:
+    """The second request arrives on or after the server's HTTP-date."""
+    reopen = datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=3)
+    arrivals: list[datetime] = []
+
+    def answering(_: Received) -> Answer:
+        arrivals.append(datetime.now(UTC))
+        return Answer(status=503, headers={"retry-after": format_datetime(reopen, usegmt=True)}) if len(arrivals) == 1 else Answer()
+
+    url, received = hosted(answering)
     assert published(Listener(server=Endpoint(url=url), topic="studio"), Test()) == Ok(None)
-    first, second = received
-    assert second.at - first.at < timedelta(milliseconds=500)
+    first, second = arrivals
+    assert len(received) == 2
+    assert first < reopen <= second
 
 
 def test_a_server_that_stays_busy_receives_six_attempts(server: Server) -> None:
     """Persistent 503 responses exhaust all six attempts and return the final response as a fault."""
-    url, received = server(iter([Answer(status=503, headers={"retry-after": "0"})] * 10))
-    assert _refusal(published(Listener(server=Endpoint(url=url), topic="studio"), Test())) == 503
+    headers = {"retry-after": "0"}
+    url, received = server(iter([Answer(status=503, headers=headers)] * 5 + [Answer(status=429, headers=headers)]))
+    assert _refusal(published(Listener(server=Endpoint(url=url), topic="studio"), Test())) == 429
     assert len(received) == 6
 
 
 def test_a_retry_past_the_deadline_leaves_the_first_refusal(server: Server) -> None:
     """A server delay past the deadline leaves the first 503 as the outcome."""
     url, received = server(iter([Answer(status=503, headers={"retry-after": "5"})]))
-    assert _refusal(published(Listener(server=Endpoint(url=url, deadline=timedelta(seconds=1)), topic="studio"), Test())) == 503
+    assert _refusal(published(Listener(server=Endpoint(url=url, deadline=timedelta(seconds=3)), topic="studio"), Test())) == 503
     assert len(received) == 1
 
 
@@ -130,10 +148,11 @@ def test_a_notice_carries_the_current_trace(hosted: Hosted) -> None:
 
 def test_a_notice_answer_past_the_timeout_is_a_read_fault(hosted: Hosted) -> None:
     """A response arriving after the socket timeout produces a ReadTimeout fault."""
-    url, _ = hosted(lambda _: Answer(delay=timedelta(milliseconds=150)))
-    outcome = published(Listener(server=Endpoint(url=url, timeout=timedelta(milliseconds=50)), topic="studio"), Test())
+    url, received = hosted(lambda _: Answer(delay=timedelta(seconds=1)))
+    outcome = published(Listener(server=Endpoint(url=url, timeout=timedelta(milliseconds=250)), topic="studio"), Test())
     with pytest.raises(httpx2.ReadTimeout):
         raised(outcome)
+    assert len(received) == 1
 
 
 @pytest.mark.enable_socket
@@ -142,7 +161,7 @@ def test_a_notice_to_a_closed_port_is_a_connect_fault() -> None:
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         port = unused.getsockname()[1]
-    outcome = published(Listener(server=Endpoint(url=f"http://127.0.0.1:{port}"), topic="studio"), Test())
+    outcome = published(Listener(server=Endpoint(url=f"http://127.0.0.1:{port}", timeout=timedelta(seconds=1)), topic="studio"), Test())
     with pytest.raises(httpx2.ConnectError):
         raised(outcome)
 

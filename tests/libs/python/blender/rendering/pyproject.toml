@@ -9,12 +9,9 @@ dependencies = [
     # --- [CORE]
 
     "expression",            # Results and options used to exercise notice publishing
-    "hypothesis",            # Plugin the shared pytest table loads
+    "hypothesis",            # Generated notice durations
     "msgspec",               # Decode ntfy publish requests
     "pytest",                # Fixtures, parameters, and raised refusals
-    "pytest-randomly",       # Random test order and seeds
-    "pytest-socket",         # Connections refused to every test hosting no server
-    "pytest-timeout",        # Per-test deadline
     "rasm-records",          # Faults returned from failed notice delivery
     "rasm-rendering",        # Render notices and publishing
     "rasm-testing[hosting]", # HTTP server a test hosts, its answers, the requests it received, and the exception a refused outcome raises
@@ -23,6 +20,12 @@ dependencies = [
 
     "httpx2",                # Exceptions held in notice delivery faults
     "opentelemetry-sdk",     # Recording span whose trace a request header carries
+
+    # --- [IMAGING]
+
+    "numpy",                 # Light placement reference planes
+    "opencolorio",           # Scene-linear colorspace used by light placement
+    "rasm-imaging",          # Reads lighting from scene-linear references
 ]
 
 # --- [UV] -------------------------------------------------------------------------------
