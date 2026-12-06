@@ -53,7 +53,6 @@
         ".cargo/rustc-source": true,
         ".config/.pixi": true,
         ".nx": true,
-        "docs/research": true,
         "**/.archive/**": true,
         "**/.build/**": true,
         "**/.cloudflare/**": true,
@@ -134,7 +133,6 @@
         "**/__pycache__/**",
         "**/archetype-resources/**",
         "**/dist/**",
-        "**/docs/research/**",
         "**/META-INF/maven/**",
         "**/node_modules/**",
         "**/xcuserdata/**"
@@ -142,7 +140,7 @@
     "java.import.gradle.enabled": false,
     "java.import.maven.enabled": false,
     "java.project.referencedLibraries": ["${GHIDRA_INSTALL_DIR}/Ghidra/**/lib/*.jar"],
-    "java.project.resourceFilters": ["__pycache__", "dist", "node_modules", "research", "rustc-source", "xcuserdata", "\\.(archive|artifacts|build|cache|cloudflare|git|nx|pixi|swiftpm|venv)"],
+    "java.project.resourceFilters": ["__pycache__", "dist", "node_modules", "rustc-source", "xcuserdata", "\\.(archive|artifacts|build|cache|cloudflare|git|nx|pixi|swiftpm|venv)"],
     "java.project.sourcePaths": ["plugins/shared/tool/skills/ghidra/scripts"],
 
     // --- [JSON] ------------------------------------------------------------------------
@@ -203,8 +201,7 @@
         "**/dist/**",
         "**/node_modules/**",
         "**/xcuserdata/**",
-        "assets/**",
-        "docs/research/**"
+        "assets/**"
     ],
 
     // --- [TYPESCRIPT] ------------------------------------------------------------------
