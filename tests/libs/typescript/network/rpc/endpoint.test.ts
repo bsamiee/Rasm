@@ -1,17 +1,19 @@
 import { createServer } from 'node:http';
-import { NodeHttpClient, NodeHttpServer } from '@effect/platform-node';
+import { layerFetch } from '@effect/platform-node/NodeHttpClient';
+import { layer as served } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, it } from '@effect/vitest';
 import { Endpoint } from '@rasm/rpc/endpoint';
 import { RpcError } from '@rasm/rpc/error';
 import { Serialization } from '@rasm/rpc/serialization';
 import { Context, Effect, Layer, Metric, Schema, Stream } from 'effect';
-import { HttpClient, HttpRouter, HttpServer } from 'effect/http';
+import { HttpBody, HttpClient, HttpIncomingMessage, HttpRouter, HttpServer } from 'effect/http';
 import { OpenRpc, Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Bound = Schema.Struct({ port: Schema.Int });
+const Discovery = Schema.Struct({ openrpc: Schema.String });
 const Item = Schema.Struct({ id: Schema.String, count: Schema.Int }).annotate({ identifier: 'Item' });
 
 const ApiRpcs = RpcGroup.make(Rpc.make('getItem', { payload: { id: Schema.String }, success: Item, error: RpcError }).annotate(OpenRpc.Summary, 'Fetch item by ID'), Rpc.make('streamItems', { payload: { count: Schema.Int }, success: Item, error: RpcError, stream: true }), Rpc.make('ping', { success: Schema.String }));
@@ -24,7 +26,7 @@ const ApiHandlers = ApiRpcs.toLayer({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('Endpoint', () => {
+describe(Endpoint, () => {
     it.effect(
         'generates OpenRPC 1.3.2 spec with shared components.schemas, RpcError codes, and x-effect-stream',
         Effect.fnUntraced(function* () {
@@ -56,23 +58,20 @@ describe('Endpoint', () => {
                 telemetry: true,
             });
             const routes = api.serveHttp({ path: '/rpc', discoveryPath: '/openrpc.json', discoverMethod: true }).pipe(Layer.provide(ApiHandlers));
-            const services = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }), NodeHttpServer.layer(createServer, { port: 0 })));
+            const services = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }), served(createServer, { port: 0 })));
             const bound = yield* Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address);
 
-            const client = yield* api.clientHttp(`http://127.0.0.1:${bound.port}/rpc`).pipe(Effect.provide(NodeHttpClient.layerFetch));
+            const client = yield* api.clientHttp(`http://127.0.0.1:${bound.port}/rpc`).pipe(Effect.provide(layerFetch));
             assert.deepStrictEqual(yield* client.getItem({ id: 'abc' }), { id: 'abc', count: 3 });
             const missing = yield* Effect.flip(client.getItem({ id: 'missing' }));
             assert.strictEqual(missing._tag, 'RpcError');
 
-            const httpClient = yield* Effect.provide(HttpClient.HttpClient, NodeHttpClient.layerFetch);
+            const httpClient = yield* Effect.provide(HttpClient.HttpClient, layerFetch);
             const docResponse = yield* httpClient.get(`http://127.0.0.1:${bound.port}/openrpc.json`);
-            const docJson = yield* docResponse.json;
-            assert.strictEqual((docJson as { readonly openrpc: string }).openrpc, '1.3.2');
+            const document = yield* HttpIncomingMessage.schemaBodyJson(Discovery)(docResponse);
+            assert.strictEqual(document.openrpc, '1.3.2');
 
-            const discoverRes = yield* httpClient.post(`http://127.0.0.1:${bound.port}/rpc`, {
-                headers: { 'content-type': 'application/json' },
-                body: { _tag: 'Uint8Array', body: new TextEncoder().encode(`${JSON.stringify({ jsonrpc: '2.0', id: 'd1', method: 'rpc.discover' })}\n`), contentType: 'application/json' },
-            });
+            const discoverRes = yield* httpClient.post(`http://127.0.0.1:${bound.port}/rpc`, { body: HttpBody.text('{"jsonrpc":"2.0","id":"d1","method":"rpc.discover"}\n', 'application/json') });
             const discoverText = yield* discoverRes.text;
             assert.isTrue(discoverText.includes('"openrpc":"1.3.2"'));
         }, Effect.scoped),
@@ -83,7 +82,7 @@ describe('Endpoint', () => {
         Effect.fnUntraced(function* () {
             const api = Endpoint.make(ApiRpcs, { serialization: Serialization.layerMsgpack(), telemetry: true });
             const routes = api.serveHttp({ path: '/ws', protocol: 'websocket' }).pipe(Layer.provide(ApiHandlers));
-            const services = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }), NodeHttpServer.layer(createServer, { port: 0 })));
+            const services = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }), served(createServer, { port: 0 })));
             const bound = yield* Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address);
 
             const client = yield* api.clientWebSocket(`ws://127.0.0.1:${bound.port}/ws`).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal));

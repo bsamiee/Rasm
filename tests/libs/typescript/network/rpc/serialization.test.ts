@@ -9,7 +9,7 @@ const ENCODER = new TextEncoder();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('Serialization', () => {
+describe(Serialization.msgpack, () => {
     it.effect(
         'frames and decodes chunked MessagePack payloads and batches',
         Effect.fnUntraced(function* () {
@@ -32,9 +32,15 @@ describe('Serialization', () => {
         Effect.fnUntraced(function* () {
             const codec = Serialization.msgpack({ maxFrameSize: 32 });
             const errors: unknown[] = [];
-            const parser = codec.makeUnsafe({ onDecodeError: (error) => errors.push(error) });
+            const parser = codec.makeUnsafe({
+                onDecodeError: (error) => {
+                    errors.push(error);
+                },
+            });
             const oversized = new Uint8Array([0, 0, 0, 64, 1, 2, 3, 4]);
-            assert.throws(() => parser.decode(oversized), RpcSerialization.MaxBufferSizeExceeded);
+            assert.throws(() => {
+                parser.decode(oversized);
+            }, RpcSerialization.MaxBufferSizeExceeded);
             const emptyFrame = new Uint8Array([0, 0, 0, 0]);
             assert.deepStrictEqual(parser.decode(emptyFrame), []);
             assert.strictEqual(errors.length, 1);
@@ -45,20 +51,28 @@ describe('Serialization', () => {
             yield* Effect.void;
         }),
     );
+});
 
+describe(Serialization.contentLength, () => {
     it.effect(
         'frames Content-Length JSON-RPC messages and blocks malformed or duplicate header smuggling',
         Effect.fnUntraced(function* () {
             const codec = Serialization.contentLength({ maxHeaderSize: 128, maxFrameSize: 1024 });
             const errors: unknown[] = [];
-            const parser = codec.makeUnsafe({ onDecodeError: (error) => errors.push(error) });
+            const parser = codec.makeUnsafe({
+                onDecodeError: (error) => {
+                    errors.push(error);
+                },
+            });
             const encoded = parser.encode({ _tag: 'Request', id: 'req-1', tag: 'sum', payload: { a: 1, b: 2 }, headers: [] });
             assert.isTrue(encoded instanceof Uint8Array);
             const bytes = encoded instanceof Uint8Array ? encoded : new Uint8Array();
             const decoded = [...parser.decode(bytes.subarray(0, 12)), ...parser.decode(bytes.subarray(12))];
             assert.strictEqual(decoded.length, 1);
             const smuggled = ENCODER.encode('Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}');
-            assert.throws(() => parser.decode(smuggled), Cause.IllegalArgumentError);
+            assert.throws(() => {
+                parser.decode(smuggled);
+            }, Cause.IllegalArgumentError);
             const badJson = ENCODER.encode('Content-Length: 3\r\n\r\n{{{');
             assert.deepStrictEqual(parser.decode(badJson), []);
             assert.strictEqual(errors.length, 1);
@@ -66,7 +80,9 @@ describe('Serialization', () => {
             yield* Effect.void;
         }),
     );
+});
 
+describe(Serialization.forContentType, () => {
     it.effect(
         'resolves serializers by content-type ignoring parameters and casing',
         Effect.fnUntraced(function* () {

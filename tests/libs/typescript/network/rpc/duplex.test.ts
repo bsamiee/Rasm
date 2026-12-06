@@ -1,4 +1,5 @@
-import { NodeSocket, NodeSocketServer } from '@effect/platform-node';
+import { layerNet } from '@effect/platform-node/NodeSocket';
+import { layer as listening } from '@effect/platform-node/NodeSocketServer';
 import { assert, describe, it } from '@effect/vitest';
 import { Duplex } from '@rasm/rpc/duplex';
 import { Serialization } from '@rasm/rpc/serialization';
@@ -15,29 +16,26 @@ const ServerRpcs = RpcGroup.make(Rpc.make('greet', { payload: { name: Schema.Str
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const queueSocket = (incoming: Queue.Queue<Uint8Array | string, Cause.Done>, outgoing: Queue.Queue<Uint8Array | string, Cause.Done>): Socket.Socket => {
+    const pull = Queue.takeAll(incoming).pipe(Effect.mapError(() => Socket.SocketError.make({ reason: Socket.SocketCloseError.make({ code: 1000 }) })));
+    const write = (chunk: Uint8Array | string | Socket.CloseEvent) => (Socket.isCloseEvent(chunk) ? Queue.end(outgoing).pipe(Effect.asVoid) : Queue.offer(outgoing, chunk).pipe(Effect.asVoid));
+    return Socket.make({
+        reader: Effect.succeed({ pull, upgrade: Socket.SocketUpgradeError.unsupported }),
+        writer: Effect.succeed({
+            write,
+            writeAll: (chunks) => Effect.forEach(chunks, write, { discard: true }),
+        }),
+    });
+};
+
 const makeSocketPair = Effect.fnUntraced(function* () {
     const [aToB, bToA] = yield* Effect.all([Queue.unbounded<Uint8Array | string, Cause.Done>(), Queue.unbounded<Uint8Array | string, Cause.Done>()]);
-    const closeError = (code: number, closeReason?: string) => Socket.SocketError.make({ reason: Socket.SocketCloseError.make({ code, closeReason }) });
-    const makeHalf = (incoming: Queue.Queue<Uint8Array | string, Cause.Done>, outgoing: Queue.Queue<Uint8Array | string, Cause.Done>): Socket.Socket => {
-        const pull = Queue.take(incoming).pipe(
-            Effect.map((item) => [item] as const),
-            Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : closeError(1000))),
-        );
-        const write = (chunk: Uint8Array | string | Socket.CloseEvent) => (Socket.isCloseEvent(chunk) ? Queue.end(outgoing).pipe(Effect.asVoid) : Queue.offer(outgoing, chunk).pipe(Effect.asVoid));
-        return Socket.make({
-            reader: Effect.succeed({ pull, upgrade: Socket.SocketUpgradeError.unsupported }),
-            writer: Effect.succeed({
-                write,
-                writeAll: (chunks) => Effect.forEach(chunks, write, { discard: true }),
-            }),
-        });
-    };
-    return [makeHalf(bToA, aToB), makeHalf(aToB, bToA), () => Effect.all([Queue.end(aToB), Queue.end(bToA)], { discard: true })] as const;
+    return [queueSocket(bToA, aToB), queueSocket(aToB, bToA), () => Effect.all([Queue.end(aToB), Queue.end(bToA)], { discard: true })] as const;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('Duplex', () => {
+describe(Duplex.connect, () => {
     for (const [label, serialization] of [
         ['ndjson', RpcSerialization.layerNdjson],
         ['ndJsonRpc', RpcSerialization.layerNdJsonRpc({ controlMessages: true })],
@@ -78,7 +76,7 @@ describe('Duplex', () => {
                 onPingTimeout: Ref.set(timedOut, true),
             }).pipe(Effect.provide([leftHandlers, RpcSerialization.layerNdjson]));
 
-            const callFiber = yield* Effect.forkChild(Effect.exit(connection.client.greet({ name: 'silent' })));
+            const callFiber = yield* connection.client.greet({ name: 'silent' }).pipe(Effect.exit, Effect.forkChild);
             yield* TestClock.adjust(Duration.seconds(1));
             yield* TestClock.adjust(Duration.seconds(2));
             yield* connection.closed;
@@ -87,15 +85,16 @@ describe('Duplex', () => {
             assert.isTrue(yield* Ref.get(timedOut));
         }, Effect.scoped),
     );
+});
 
+describe(Duplex.listen, () => {
     it.live(
-        'accepts TCP peers via Duplex.listen, runs onPeer, and closes peer when onPeer fails',
+        'accepts a TCP peer Duplex.dial connects and runs onPeer against its client',
         Effect.fnUntraced(function* () {
             const received = yield* Deferred.make<string>();
             const serverHandlers = ServerRpcs.toLayer({ greet: ({ name }) => Effect.succeed(`tcp:${name}`) });
             const clientHandlers = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(`ack:${text}`) });
-            const serverLayer = NodeSocketServer.layer({ port: 0, host: '127.0.0.1' });
-            const serverCtx = yield* Layer.build(serverLayer);
+            const serverCtx = yield* Layer.build(listening({ port: 0, host: '127.0.0.1' }));
             const { port } = yield* Schema.decodeUnknownEffect(Bound)(Context.get(serverCtx, SocketServer.SocketServer).address);
 
             const serverEnv = yield* Layer.build(Layer.mergeAll(serverHandlers, Serialization.layerMsgpack()));
@@ -109,7 +108,7 @@ describe('Duplex', () => {
                     ),
             }).pipe(Effect.provide(Context.merge(serverCtx, serverEnv)), Effect.forkScoped({ startImmediately: true }));
 
-            const clientEnv = yield* Layer.build(Layer.mergeAll(NodeSocket.layerNet({ host: '127.0.0.1', port }), clientHandlers, Serialization.layerMsgpack()));
+            const clientEnv = yield* Layer.build(Layer.mergeAll(layerNet({ host: '127.0.0.1', port }), clientHandlers, Serialization.layerMsgpack()));
             const peer = yield* Duplex.dial({ local: ClientRpcs, remote: ServerRpcs }).pipe(Effect.provide(clientEnv));
             const [greeted, pushed] = yield* Effect.all([peer.client.greet({ name: 'duplex' }), Deferred.await(received)], { concurrency: 2 }).pipe(Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, 'TCP duplex round-trip timed out')) }));
             assert.deepStrictEqual([greeted, pushed], ['tcp:duplex', 'ack:welcome']);

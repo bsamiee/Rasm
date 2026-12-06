@@ -5,7 +5,7 @@ import { withCircuitBreaker } from '@rasm/rpc/middleware/circuit-breaker';
 import { Deadline } from '@rasm/rpc/middleware/deadline';
 import { RateLimit } from '@rasm/rpc/middleware/rate-limit';
 import { Telemetry } from '@rasm/rpc/middleware/telemetry';
-import { Context, Duration, Effect, Exit, Fiber, Layer, Metric, Option, Ref, Schema, Stream } from 'effect';
+import { Context, Duration, Effect, Fiber, Layer, Metric, Option, Ref, Schema, Stream } from 'effect';
 import { Headers } from 'effect/http';
 import { CircuitBreaker, RateLimiter } from 'effect/persistence';
 import { Rpc, RpcClient, RpcGroup, RpcTest } from 'effect/rpc';
@@ -13,12 +13,12 @@ import { TestClock } from 'effect/testing';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class CurrentUser extends Context.Service<CurrentUser, { readonly id: string }>()('@rasm/test-rpc/CurrentUser') {}
-class TokenStore extends Context.Service<TokenStore, { readonly lookup: (token: string) => Effect.Effect<Option.Option<string>> }>()('@rasm/test-rpc/TokenStore') {}
+class CurrentUser extends Context.Service<CurrentUser, { readonly id: string }>()('@rasm/test-rpc/middleware.test/CurrentUser') {}
+class TokenStore extends Context.Service<TokenStore, { readonly lookup: (token: string) => Effect.Effect<Option.Option<string>> }>()('@rasm/test-rpc/middleware.test/TokenStore') {}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const UserAuth = makeAuth(CurrentUser, '@rasm/test-rpc/UserAuth');
+const UserAuth = makeAuth(CurrentUser, '@rasm/test-rpc/middleware.test/UserAuth');
 
 const SlowRpcs = RpcGroup.make(
     Rpc.make('echo', { payload: { value: Schema.String }, success: Schema.String, error: RpcError }),
@@ -40,7 +40,7 @@ describe('Middleware', () => {
             const handlers = Group.toLayer({
                 echo: ({ value }, { headers }) => Ref.set(seenHeaders, Headers.get(headers, 'x-trace')).pipe(Effect.as(value)),
                 slow: ({ delayMs }) => Effect.sleep(Duration.millis(delayMs)).pipe(Effect.as('done')),
-                ticks: ({ intervalMs }) => Stream.repeatEffect(Effect.sleep(Duration.millis(intervalMs)).pipe(Effect.as(1))),
+                ticks: ({ intervalMs }) => Effect.sleep(Duration.millis(intervalMs)).pipe(Effect.as(1), Stream.fromEffectRepeat),
                 failUnavailable: () => RpcError.of({ _tag: 'Unavailable', detail: 'down' }, 'failUnavailable'),
             });
             const raw = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, Deadline.server({ max: Duration.seconds(5) })]));
@@ -50,15 +50,14 @@ describe('Middleware', () => {
             assert.strictEqual(echoed, 'ok');
             assert.deepStrictEqual(yield* Ref.get(seenHeaders), Option.some('keep-me'));
 
-            const slowFiber = yield* Effect.forkChild(Effect.exit(client.slow({ delayMs: 500 })));
+            const slowFiber = yield* client.slow({ delayMs: 500 }).pipe(Effect.flip, Effect.forkChild);
             yield* TestClock.adjust(Duration.millis(150));
-            const slowExit = yield* Fiber.join(slowFiber);
-            assert.isTrue(Exit.isFailure(slowExit));
+            const slowError = yield* Fiber.join(slowFiber);
 
-            const streamFiber = yield* Effect.forkChild(Effect.exit(Stream.runCollect(RpcClient.withHeaders(client.ticks({ intervalMs: 30 }), { 'x-trace': 'stream-header' }))));
+            const streamFiber = yield* client.ticks({ intervalMs: 30 }, { headers: { 'x-trace': 'stream-header' } }).pipe(Stream.runCollect, Effect.flip, Effect.forkChild);
             yield* TestClock.adjust(Duration.millis(150));
-            const streamExit = yield* Fiber.join(streamFiber);
-            assert.isTrue(Exit.isFailure(streamExit));
+            const streamError = yield* Fiber.join(streamFiber);
+            assert.deepStrictEqual([slowError.reason._tag, streamError.reason._tag], ['DeadlineExceeded', 'DeadlineExceeded']);
         }, Effect.scoped),
     );
 
@@ -103,9 +102,15 @@ describe('Middleware', () => {
         'authenticates bearer tokens via Middleware.auth capturing server service dependencies',
         Effect.fnUntraced(function* () {
             const store = Layer.succeed(TokenStore)({ lookup: (token) => Effect.succeed(token === 'secret' ? Option.some('user-42') : Option.none()) });
-            const serverAuth = UserAuth.bearer((token, context) => TokenStore.use((tokens) => tokens.lookup(token)).pipe(Effect.flatMap((found) => (Option.isSome(found) ? Effect.succeed({ id: found.value }) : RpcError.of({ _tag: 'Unauthorized', detail: 'unknown token' }, context.rpc._tag))))).pipe(
-                Layer.provide(store),
-            );
+            const serverAuth = UserAuth.bearer(
+                Effect.fnUntraced(function* (token, context) {
+                    const tokens = yield* TokenStore;
+                    return yield* Option.match(yield* tokens.lookup(token), {
+                        onNone: () => RpcError.of({ _tag: 'Unauthorized', detail: 'unknown token' }, context.rpc._tag),
+                        onSome: (id) => Effect.succeed({ id }),
+                    });
+                }),
+            ).pipe(Layer.provide(store));
             const handlers = AuthRpcs.toLayer({ whoami: () => CurrentUser.use((user) => Effect.succeed(user.id)) });
             const authed = yield* RpcTest.makeClient(AuthRpcs).pipe(Effect.provide([handlers, serverAuth, UserAuth.client('secret')]));
             const rejected = yield* RpcTest.makeClient(AuthRpcs).pipe(Effect.provide([handlers, serverAuth, UserAuth.client('wrong')]));

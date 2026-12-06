@@ -5,7 +5,7 @@ import { HttpServerRespondable } from 'effect/http';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('RpcError', () => {
+describe(RpcError, () => {
     it.effect(
         'maps all 7 tagged reasons to JSON-RPC codes, HTTP statuses, ProblemDetails responses, and ErrorReporter metadata',
         Effect.fnUntraced(function* () {
