@@ -9,6 +9,7 @@
 - Checkers report defects, a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
 - Apps and windows an agent opens take no focus and stay behind the user's work, inside or outside the project unless requested
 - Tests are written only at the user's request
+- Projects are alpha below 1.0, so changes break freely with no adapter, deprecation, or migration path, and commits hold no breaking marker
 
 [DEPENDENCY_SOURCES]: External dependencies, SDKs, and APIs are primary sources, newest release, every capability integrated, deep usage over surface usage:
 - ALWAYS close a dependency gap with a package, its configuration, a newer release, or a typed decode at the boundary, never a copy of its types
@@ -37,18 +38,18 @@ Values come from the code, host, or package that already states them:
 - Use `hk check` and `hk fix` to lint and format changed files, and `nx affected -t <target>` to build, check, and test affected projects
 - Use `xcrun simctl` and `xcresulttool` for simulators and test results
 
-| [INDEX] | [TOOL]      | [GUIDANCE]                                                                                                                |
-| :-----: | :---------- | :------------------------------------------------------------------------------------------------------------------------ |
-|  [01]   | `outline`   | `ast-grep outline <paths> --view expanded` runs once over a target's paths, as each process loads every catalog           |
-|  [02]   | `fd`        | `-g` with a wildcard can miss files `-I` finds, so file lists a compiler or checker reads come from `git ls-files`        |
-|  [03]   | `rg`        | Literals, comments, and prose, symbol readers coming from a compiler, `-t ts` covering `.mts` and `.cts`                  |
-|  [04]   | `jq`/`yq`   | `yq` has no `r` subcommand, `jq` needs `-r` for shell values and `[]?` on optional arrays                                 |
-|  [05]   | `sd`        | `-A` matches across lines, `-F` takes fixed strings, `--` precedes an argument opening with `-`                           |
-|  [06]   | `hyperfine` | `-S` runs each command in `sh`, `--metrics time_wall_clock,instructions` counts instructions beside time                  |
-|  [07]   | `duckdb`    | `duckdb -c '<sql>'` queries CSV, Parquet, and JSON files in place, `-json` for machine output                             |
-|  [08]   | `xh`        | Exits 4 or 5 on a 4xx or 5xx, `Name:value` sets a header, `k==v` a query, `k=v` a JSON body sent by POST                  |
-|  [09]   | `gh`        | `gh run watch <id> --exit-status` waits for a workflow run and exits with its result                                      |
-|  [10]   | `mq`        | `mq '.h2' <file.md>` reads Markdown nodes by selector, `.code("<lang>")` code blocks, `-F json` with positions            |
+| [INDEX] | [TOOL]      | [GUIDANCE]                                                                                                         |
+| :-----: | :---------- | :----------------------------------------------------------------------------------------------------------------- |
+|  [01]   | `outline`   | `ast-grep outline <paths> --view expanded` runs once over a target's paths, as each process loads every catalog    |
+|  [02]   | `fd`        | `-g` with a wildcard can miss files `-I` finds, so file lists a compiler or checker reads come from `git ls-files` |
+|  [03]   | `rg`        | Literals, comments, and prose, symbol readers coming from a compiler, `-t ts` covering `.mts` and `.cts`           |
+|  [04]   | `jq`/`yq`   | `yq` has no `r` subcommand, `jq` needs `-r` for shell values and `[]?` on optional arrays                          |
+|  [05]   | `sd`        | `-A` matches across lines, `-F` takes fixed strings, `--` precedes an argument opening with `-`                    |
+|  [06]   | `hyperfine` | `-S` runs each command in `sh`, `--metrics time_wall_clock,instructions` counts instructions beside time           |
+|  [07]   | `duckdb`    | `duckdb -c '<sql>'` queries CSV, Parquet, and JSON files in place, `-json` for machine output                      |
+|  [08]   | `xh`        | Exits 4 or 5 on a 4xx or 5xx, `Name:value` sets a header, `k==v` a query, `k=v` a JSON body sent by POST           |
+|  [09]   | `gh`        | `gh run watch <id> --exit-status` waits for a workflow run and exits with its result                               |
+|  [10]   | `mq`        | `mq '.h2' <file.md>` reads Markdown nodes by selector, `.code("<lang>")` code blocks, `-F json` with positions     |
 
 ## [02]-[FILE_ORGANIZATION]
 
