@@ -101,7 +101,7 @@ public sealed record Frame {
          from pipeline in IO.lift(Conversions.Required(view.DisplayPipeline, subject: view.ActiveViewportID))
          from address in IO.lift(() => Interop.NativeNonConstPointer(pipeline))
          from available in IO.lift(Fault.Unless(address != IntPtr.Zero, RhinoReason.Missing, view.ActiveViewportID))
-         from samples in IO.lift(() => ReadDepth(view.ActiveViewportID, address, extent, area))
+         from samples in IO.lift(ReadDepth(view.ActiveViewportID, address, extent, area))
          from result in body((color, samples.Depth, samples.Min, samples.Max))
          select result).Bracket().OnUiThread();
 
