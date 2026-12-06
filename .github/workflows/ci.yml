@@ -115,15 +115,15 @@ jobs:
                       runner: xcode-27
                       mise: ci
                       targets: check,test,build
-                      checks: true
                       cargo: darwin
-                      steps: --step swiftlint --step swift-format --step plutil --step xcprojformatter
                       exclude: '*,!tag:os:darwin,tag:technology:dotnet,tag:host:rhino,tag:host:metal,tag:host:unreal,tag:host:claude-code'
                     - name: macOS .NET
                       runner: xcode-27
                       mise: ci
                       targets: check,test,build,pack--dotnet
+                      checks: true
                       cmake: xcode
+                      steps: --step swiftlint --step swift-format --step plutil --step xcprojformatter
                       exclude: '*,!tag:os:darwin,tag:technology:swift,tag:technology:xcode,tag:npm:*,tag:technology:rust,tag:host:rhino,tag:host:metal,tag:host:unreal,tag:host:claude-code'
                     - name: macOS C++ LLVM
                       runner: xcode-27

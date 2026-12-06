@@ -58,9 +58,10 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Action `tools` deletes Android SDK, system .NET, GHC, and CodeQL on hosted Linux with under 40 GiB free, as LLVM unpacks to about 12 GB
 - Rows pull public test images with no Docker Hub sign-in, as Docker Hub applies no rate limit to GitHub-hosted runners
 - Jobs leave out `host:claude-code` projects, as no runner holds the engine declarations their programs list
-- Rows `Linux` and `macOS` run `nx sync:check` and `nx conformance:check`, as CI task runs skip sync, no Nx task runs conformance, and Apple projects enter the macOS graph alone
-- Rows `Linux` and `macOS` run `nx conformance:check` and `hk check` as background steps, and tasks run past a failed check
-- Row `macOS` runs `hk check` steps `swiftlint`, `swift-format`, `plutil`, and `xcprojformatter`, as hk defines them on macOS alone
+- Rows `Linux` and `macOS .NET` run `nx sync:check` and `nx conformance:check`, as CI task runs skip sync, no Nx task runs conformance, and Apple projects enter the macOS graph alone
+- Row `macOS .NET` holds the macOS graph checks, as its graph alone among Darwin rows holds the `xcode` family targets .NET projects depend on
+- Rows `Linux` and `macOS .NET` run `nx conformance:check` and `hk check` as background steps, and tasks run past a failed check
+- Row `macOS .NET` runs `hk check` steps `swiftlint`, `swift-format`, `plutil`, and `xcprojformatter`, as hk defines them on macOS alone
 - Workflow env `HK_LIBGIT2` runs `hk check` through `git`, as libgit2 fails on a file a partial clone lacks where `git` lists names without it
 - Row `Windows` runs no graph check, hk step, or background step, as background steps on Windows hit `event.json` locks and a cancel stops every step
 - Selenium Manager downloads stable Firefox and `geckodriver` for WebDriver suites, and the runner image holds the libraries Firefox loads
