@@ -36,7 +36,7 @@ describe('one MSBuild run per batch', () => {
 
         expect(Record.fromIterableWith(ran, ({ task, result }) => [task, result] as const)).toMatchObject({
             'lib:build--dotnet': { success: true, terminalOutput: '' },
-            'bad:build--dotnet': { success: false, terminalOutput: expect.stringMatching(/Linked\.cs\(1,\d+\): (warning|error) CS1030: .*diagnostic from linked compilation/u) },
+            'bad:build--dotnet': { success: false, terminalOutput: expect.stringMatching(/Linked\.cs\(1,\d+\): (?:warning|error) CS1030: .*diagnostic from linked compilation/u) as unknown },
         });
     });
 
