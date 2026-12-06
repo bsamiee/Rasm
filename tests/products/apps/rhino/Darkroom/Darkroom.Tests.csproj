@@ -1,0 +1,77 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Tests of Darkroom queue planning and installed Yak rendering in Rhino for Mac</Description>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino Desktop">
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
+        <_UserRhinoApplication>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/Applications/Rhino $(RhinoSdkMajor).app</_UserRhinoApplication>
+        <RhinoApplication Condition="'$(RhinoApplication)' == '' and Exists('$(_UserRhinoApplication)')">$(_UserRhinoApplication)</RhinoApplication>
+        <RhinoApplication Condition="'$(RhinoApplication)' == ''">/Applications/Rhino $(RhinoSdkMajor).app</RhinoApplication>
+        <_RhinoCycles>$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/ManagedPlugIns/RhinoCycles.rhp</_RhinoCycles>
+        <_HasRhinoCycles Condition="'$(CYCLES_METAL_PROFILING)' == '1' and $([MSBuild]::IsOSPlatform(`OSX`)) and Exists('$(_RhinoCycles)/RhinoCyclesCore.dll') and Exists('$(_RhinoCycles)/csycles.dll')">true</_HasRhinoCycles>
+        <DefineConstants Condition="'$(_HasRhinoCycles)' == 'true'">$(DefineConstants);HAS_RHINO_CYCLES</DefineConstants>
+        <IsTestProject Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestProject>
+        <IsTestingPlatformApplication Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestingPlatformApplication>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino">
+        <PackageReference Include="RhinoCommon" />
+        <Reference Include="csycles" Condition="'$(_HasRhinoCycles)' == 'true'" HintPath="$(_RhinoCycles)/csycles.dll" ExternallyResolved="true" Private="false" />
+        <Reference Include="RhinoCyclesCore" Condition="'$(_HasRhinoCycles)' == 'true'" HintPath="$(_RhinoCycles)/RhinoCyclesCore.dll" ExternallyResolved="true" Private="false" />
+    </ItemGroup>
+
+    <ItemGroup Label="Platform References">
+        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
+        <Reference Include="System.Windows.Forms" Condition="$([MSBuild]::IsOSPlatform(`OSX`))">
+            <HintPath>$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/System.Windows.Forms.dll</HintPath>
+            <Private>true</Private>
+        </Reference>
+    </ItemGroup>
+
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="$(RepositoryRoot)products/apps/rhino/Darkroom/Darkroom.csproj" ReferenceOutputAssembly="false" ResolvePlugInBody="true" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino Desktop">
+        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute">
+            <_Parameter1>macos$(MacOSDeploymentTarget)</_Parameter1>
+        </AssemblyAttribute>
+        <None Update="rendered_frames.py" CopyToOutputDirectory="PreserveNewest" />
+        <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$(RhinoApplication)" />
+        <RuntimeHostConfigurationOption Include="RhinoSdkBuild" Value="$(RhinoSdkBuild)" />
+        <RuntimeHostConfigurationOption Include="PublishedArtifacts" Value="$(ArtifactsPath)/publish" />
+        <RuntimeHostConfigurationOption Include="ArtifactConfiguration" Value="$(Configuration.ToLowerInvariant())" />
+        <RuntimeHostConfigurationOption Include="RepositoryRoot" Value="$(RepositoryRoot)" />
+        <NxEnvironmentInput Include="CYCLES_METAL_PROFILING" />
+        <NxTag Include="host:rhino;os:darwin" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="ResolveDarkroomBody" AfterTargets="ResolveProjectReferences" BeforeTargets="ResolveAssemblyReferences">
+        <ItemGroup>
+            <_BodyProject Include="@(_MSBuildProjectReferenceExistent->WithMetadataValue('ResolvePlugInBody', 'true'))" />
+        </ItemGroup>
+        <MSBuild Projects="@(_BodyProject)" Targets="GetPlugInBody"
+                Properties="%(_BodyProject.SetConfiguration);%(_BodyProject.SetPlatform);%(_BodyProject.SetTargetFramework)"
+                RemoveProperties="%(_BodyProject.GlobalPropertiesToRemove)">
+            <Output TaskParameter="TargetOutputs" ItemName="Reference" />
+        </MSBuild>
+    </Target>
+</Project>
