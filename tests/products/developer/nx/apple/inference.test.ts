@@ -317,6 +317,7 @@ describe('Xcode projects and their shared schemes', () => {
     it('installs the application into the applications folder xcodebuild names, its bundle identifier approved for screen capture in the replayd ledger under the home xcodebuild states', async ({ fixture: { root, graph, workspace }, onTestFinished }) => {
         const applications = join(root, 'installed');
         vi.stubEnv('CFFIXED_USER_HOME', root);
+        vi.stubEnv('XDG_CONFIG_HOME', join(root, '.config'));
         onTestFinished(() => {
             vi.unstubAllEnvs();
         });
@@ -449,6 +450,7 @@ describe('a package a workspace scheme lists', () => {
 
     it('passes every test the scheme lists through the run executor', async ({ fixture: { root, graph, workspace }, onTestFinished }) => {
         vi.stubEnv('CFFIXED_USER_HOME', root);
+        vi.stubEnv('XDG_CONFIG_HOME', join(root, '.config'));
         onTestFinished(() => {
             vi.unstubAllEnvs();
         });

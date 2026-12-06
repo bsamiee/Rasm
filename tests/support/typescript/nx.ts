@@ -51,7 +51,7 @@ const Listening = Schema.Struct({ port: Schema.Int });
 
 const environment = (root: string, set: Record.ReadonlyRecord<string, string> = {}) => {
     const inherited = Record.filter(env, (value, name): value is string => Predicate.isString(value) && !['NX_', 'VITEST', 'npm_'].some((prefix) => name.startsWith(prefix)) && !['NODE_ENV', 'NO_COLOR', 'VIRTUAL_ENV', 'GITHUB_ACTIONS'].includes(name));
-    return { ...inherited, NX_DAEMON: 'false', NX_TUI: 'false', FORCE_COLOR: '0', PATH: [join(root, 'node_modules/.bin'), ...Option.toArray(Record.get(inherited, 'PATH'))].join(delimiter), ...set };
+    return { ...inherited, NX_DAEMON: 'false', NX_TUI: 'false', NX_WORKSPACE_DATA_DIRECTORY: join(root, '.nx', 'workspace-data'), NUGET_PACKAGES: join(import.meta.dirname, '../../../.cache/nuget/packages'), FORCE_COLOR: '0', PATH: [join(root, 'node_modules/.bin'), ...Option.toArray(Record.get(inherited, 'PATH'))].join(delimiter), ...set };
 };
 
 function limitToTest(file: string, args: readonly string[]): Spawned<SpawnSyncOptionsWithBufferEncoding>;
