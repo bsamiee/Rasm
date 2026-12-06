@@ -18,7 +18,6 @@ public sealed class InputWorkspace() : Analyzed(
         ("plain/Plain/Plain.csproj", TempWorkspace.Project()),
         ("nearest/global.json", "{}"),
         ("nearest/apps/global.json", "{}"),
-        ("nearest/Directory.Build.rsp", ""),
         ("nearest/Directory.Build.props", "<Project />"),
         ("nearest/apps/Lib/Directory.Build.props", "<Project />"),
         ("nearest/apps/Lib/Lib.csproj", TempWorkspace.Project()),
@@ -66,8 +65,8 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
     // --- [ANCESTOR_FILES]
 
     [Fact]
-    public void NearestGlobalJsonAndResponseFileAreInputsAndTheProjectFolderIsLeftToItsDefaultInputs() =>
-        Assert.Equal(["nearest/Directory.Build.rsp", "nearest/apps/global.json"], analyzed.Node("nearest/apps/Lib/Lib.csproj").Inputs);
+    public void TheNearestGlobalJsonIsAnInputAndTheProjectFolderIsLeftToItsDefaultInputs() =>
+        Assert.Equal(["nearest/apps/global.json"], analyzed.Node("nearest/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
     public void EveryAncestorCodeStyleAndNuGetFileIsAnInputSpelledAsOnDisk() =>
@@ -77,11 +76,11 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
 
     [Fact]
     public void LoadedFilesAreTheImportsOutsideTheProjectFolderAndNoFileOnlyTheCompilerReads() =>
-        Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props"], analyzed.Node("shared/apps/Lib/Lib.csproj").Loaded);
+        Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props"], analyzed.Node("shared/apps/Lib/Lib.csproj").TestInputs);
 
     [Fact]
-    public void LoadedAncestorFilesAreTheSdkResponseAndNuGetFilesAndNoCodeStyleFile() =>
-        Assert.Equal(["cascading/NuGet.Config", "cascading/apps/Lib/nuget.config"], analyzed.Node("cascading/apps/Lib/Lib.csproj").Loaded);
+    public void LoadedAncestorFilesIncludeNuGetFilesButNotCodeStyleFiles() =>
+        Assert.Equal(["cascading/NuGet.Config", "cascading/apps/Lib/nuget.config"], analyzed.Node("cascading/apps/Lib/Lib.csproj").TestInputs);
 
     // --- [CENTRAL_PACKAGES]
 
@@ -90,7 +89,7 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
         Node node = analyzed.Node("central/apps/Lib/Lib.csproj");
 
         Assert.Equal(["central/Directory.Build.props"], node.Inputs);
-        Assert.Equal(["central/Directory.Build.props"], node.Loaded);
+        Assert.Equal(["central/Directory.Build.props"], node.TestInputs);
         Assert.Contains("central/Directory.Packages.props", analyzed.Report.Evaluated, StringComparer.Ordinal);
     }
 

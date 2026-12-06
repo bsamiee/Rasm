@@ -23,7 +23,7 @@ const SOURCE = format({ dir: dirname(dirname(ANALYZER)), name: parse(ANALYZER).n
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Mode = Schema.Struct({ configuration: Schema.String, outputs: Schema.Array(Schema.String), published: Schema.Array(Schema.String), documents: Schema.Array(Schema.String), packed: Schema.String });
+const Mode = Schema.Struct({ configuration: Schema.String, outputs: Schema.Array(Schema.String), published: Schema.Array(Schema.String), documents: Schema.Array(Schema.String), packed: Schema.String, testFrameworks: Schema.Array(Schema.String) });
 class Node extends Schema.Opaque<Node>()(
     Schema.Struct({
         file: Schema.String,
@@ -32,6 +32,7 @@ class Node extends Schema.Opaque<Node>()(
         platform: Schema.String,
         frameworks: Schema.Array(Schema.String),
         test: Schema.Boolean,
+        benchmarks: Schema.Array(Schema.String),
         packable: Schema.Boolean,
         publishable: Schema.Boolean,
         pushed: Schema.Boolean,
@@ -40,12 +41,12 @@ class Node extends Schema.Opaque<Node>()(
         declared: Schema.Array(Mode),
         references: Schema.Array(Schema.Struct({ root: Schema.String, declared: Schema.String, linked: Schema.Boolean })),
         inputs: Schema.Array(Schema.String),
-        loaded: Schema.Array(Schema.String),
+        testInputs: Schema.Array(Schema.String),
         bases: Schema.Array(Schema.String),
         packages: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, hash: Schema.String, direct: Schema.Boolean, dependencies: Schema.Array(Schema.String) })),
         locks: Schema.Array(Schema.String),
         restored: Schema.Array(Schema.String),
-        results: Schema.Array(Schema.String),
+        testResults: Schema.String,
         platforms: Schema.Array(Schema.String),
         implicit: Schema.Array(Schema.String),
         tags: Schema.Array(Schema.String),
@@ -84,7 +85,14 @@ const locateHost = Effect.fnUntraced(function* (workspaceRoot: string, matched: 
     const [host, published, editable] = yield* Effect.all([Effect.promise(() => which('dotnet', { nothrow: true })), fs.exists(ANALYZER), fs.exists(SOURCE)], { concurrency: 'unbounded' });
     if (host === null || !published) {
         const reason = host === null ? 'dotnet absent' : `${relative(workspaceRoot, ANALYZER)} absent, ${describePublish(workspaceRoot)}`;
-        yield* Effect.when(Effect.logWarning(`no MSBuild project: ${reason}`), Effect.succeed(matched.some((file) => PROJECTS.includes(extname(file)))));
+        if (matched.some((file) => PROJECTS.includes(extname(file)))) {
+            const required = yield* Config.Boolean('NX_DOTNET_REQUIRE_PROJECT_GRAPH').pipe(Config.withDefault(false));
+            const message = `no MSBuild project: ${reason}`;
+            if (required) {
+                return yield* new Cause.UnknownError(reason, message);
+            }
+            yield* Effect.logWarning(message);
+        }
         return Option.none<string>();
     }
     const folder = normalizePath(relative(workspaceRoot, dirname(SOURCE)));
@@ -114,13 +122,14 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, matched: rea
     const nodes = report.nodes.map((node) => ({
         ...node,
         inputs: track(node.inputs),
-        loaded: track(node.loaded),
+        testInputs: track(node.testInputs),
         references: node.references.filter(({ linked, root }) => linked || !foreignRoots.has(root)),
         test: node.test && !foreign.includes(node),
+        benchmarks: node.test || foreign.includes(node) ? [] : node.benchmarks,
         versioned: node.versioned && (node.packable || node.publishable),
         tags: [...Option.getOrElse(findPlatforms(node), Array.empty<NodeJS.Platform>).map((os) => `os:${os}`), ...node.tags],
     }));
-    const sources = Array.dedupe([...matched, '**/{*.props,*.targets,global.json,Directory.Build.rsp,nuget.config,NuGet.config,NuGet.Config}', ...report.evaluated, ...nodes.flatMap(({ locks }) => locks), ...Object.values(solutions).flatMap(({ members, inputs, upgrade }) => [...members, ...inputs, ...upgrade])]);
+    const sources = Array.dedupe([...matched, '**/{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}', ...report.evaluated, ...nodes.flatMap(({ locks }) => locks), ...Object.values(solutions).flatMap(({ members, inputs, upgrade }) => [...members, ...inputs, ...upgrade])]);
     const installed = Array.dedupe([ANALYZER, ...nodes.flatMap((node) => [...node.restored, ...node.external].map((at) => resolve(workspaceRoot, at)))]);
     return { ...report, nodes, solutions, sources, installed, failures: report.failures.map(({ file, message }): [string, Error] => [file, new Cause.UnknownError(file, message)]) };
 });
@@ -143,9 +152,14 @@ const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option
     const root = dirname(node.file);
     const project = posix.join('{projectRoot}', basename(node.file));
     const verb = node.publishable ? 'publish' : 'build';
+    const hosted = node.tags.some((tag) => tag.startsWith('host:'));
+    const benchmark = node.benchmarks.length > 0;
+    const reports = posix.relative(root, node.testResults);
+    const buildDependencies = ['^build--dotnet', ...(node.implicit.length > 0 ? [{ projects: [...node.implicit], target: 'build--*' }] : [])];
     const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [
         ...rows,
         ...node.bases.filter((base) => root !== '.' && ancestorDirectories(base).includes(root)).map((base) => `!${posix.join('{projectRoot}', posix.relative(root, base), '**')}`),
+        ...(node.test && reports !== '' && isContainedRelativePath(reports) ? [`!${posix.join('{projectRoot}', reports, '**')}`] : []),
         { runtime: 'dotnet --version' },
         ...node.environment.map((name) => ({ env: name })),
         ...node.runtime.map((runtime) => ({ runtime })),
@@ -166,7 +180,7 @@ const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option
                     solution: modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const),
                 };
             }),
-            dependsOn: ['^build--dotnet', ...(node.implicit.length > 0 ? [{ projects: [...node.implicit], target: 'build--*' }] : [])],
+            dependsOn: buildDependencies,
             metadata: metadata(verb),
         },
         'check--dotnet-build': {
@@ -186,22 +200,35 @@ const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option
             metadata: metadata('format'),
         },
         ...(node.test && {
-            'test--dotnet': {
-                executor: 'nx:run-commands',
-                ...configure(({ configuration }) => ({
-                    parallel: false,
-                    cwd: '{projectRoot}',
-                    commands: [
-                        { command: ['dotnet', 'restore', '--no-dependencies', `-p:Configuration=${configuration}`], forwardAllArgs: false },
-                        ...node.results.map((at) => ({ command: ['node', '--eval', "fs.globSync('**/*.trx', { cwd: process.argv[1] }).forEach((at) => fs.rmSync(path.join(process.argv[1], at)))", posix.relative(root, at)], forwardAllArgs: false })),
-                        ['dotnet', 'test', '--no-build', '--configuration', configuration],
-                    ],
+            [hosted ? 'test-host--dotnet' : 'test--dotnet']: {
+                executor: 'test',
+                ...configure(({ configuration, testFrameworks }) => ({
+                    project,
+                    configuration,
+                    resultsDirectory: node.testResults,
+                    frameworks: testFrameworks,
                 })),
                 dependsOn: ['build--dotnet'],
-                cache: true,
-                inputs: readInputs(node.loaded, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, 'platform'),
-                outputs: [...node.results.map((at) => posix.join('{workspaceRoot}', at)), posix.join('{projectRoot}', '{options.results-directory}')],
+                cache: false,
+                parallelism: !hosted,
+                inputs: readInputs(node.testInputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, 'platform', { env: 'DOTNET_TEST_RUNNER' }),
+                outputs: [],
                 metadata: metadata('test'),
+            },
+        }),
+        ...(benchmark && {
+            'bench--dotnet': {
+                executor: 'nx:run-commands',
+                options: {
+                    cwd: '{projectRoot}',
+                    commands: [{ command: ['dotnet', 'build', basename(node.file), '--configuration', 'Release', '-warnAsError'], forwardAllArgs: false }, ...node.benchmarks.map((assembly) => ['dotnet', 'exec', posix.relative(root, assembly)])],
+                    parallel: false,
+                },
+                cache: false,
+                parallelism: false,
+                dependsOn: buildDependencies,
+                inputs: compileInputs('default'),
+                metadata: metadata('exec'),
             },
         }),
         ...(node.packable && {

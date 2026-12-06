@@ -11,6 +11,11 @@
             "implementation": "./dist/executors/format/executor#execute",
             "schema": "./executors/format/schema.json",
             "description": "Runs dotnet format commands on a project"
+        },
+        "test": {
+            "implementation": "./dist/executors/test/executor#execute",
+            "schema": "./executors/test/schema.json",
+            "description": "Runs the project's tests and saves each run's reports separately"
         }
     }
 }

@@ -47,6 +47,7 @@
         "@xml-tools/ast": "catalog:",
         "@xml-tools/parser": "catalog:",
         "effect": "catalog:",
+        "slimdom": "catalog:",
         "which": "catalog:"
     },
     "devDependencies": {

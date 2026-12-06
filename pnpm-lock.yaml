@@ -573,6 +573,9 @@ catalogs:
     sharp:
       specifier: 0.35.5
       version: 0.35.5
+    slimdom:
+      specifier: 4.3.5
+      version: 4.3.5
     spectral.js:
       specifier: 3.0.0
       version: 3.0.0
@@ -2782,6 +2785,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.0(patch_hash=527dab87d94915e449027ec80aa19812c03b6f3e337f6cf92302101aa87e4a0d)
+      slimdom:
+        specifier: 'catalog:'
+        version: 4.3.5
       which:
         specifier: 'catalog:'
         version: 7.0.0
@@ -11533,6 +11539,9 @@ packages:
   sisteransi@1.0.5:
     resolution: {integrity: sha512-bLGGlR1QxBcynn2d5YmDX4MGjlZvy2MRBDRNHLJ8VI6l6+9FUiyTFNJ0IveOSP0bcXgVDPRcfGqA0pjaqUpfVg==}
 
+  slimdom@4.3.5:
+    resolution: {integrity: sha512-MoxdfngDk7nf8Vun0xB2AYBiHv3Qlua3Frf12n8ZLmXtfZoapfAQOKLSMCsemSyEU1UIyd503LJfYKJE+dxDTg==}
+
   smol-toml@1.9.0:
     resolution: {integrity: sha512-hpd+HLON7HdZXqYchMM/+LaTTbdK0AU3NngIJ4KVyWbY9bfQqdL9cD+4yf6dUoU2Ap4VsU0JkQi6FxAI1B2mXQ==}
     engines: {node: '>= 18'}
@@ -19510,6 +19519,8 @@ snapshots:
       totalist: 3.0.1
 
   sisteransi@1.0.5: {}
+
+  slimdom@4.3.5: {}
 
   smol-toml@1.9.0: {}
 

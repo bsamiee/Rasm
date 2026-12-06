@@ -72,6 +72,7 @@ const it = serverless
 
 describe('analyzer build', () => {
     it('infers no MSBuild project where the analyzer is absent and launches nothing, warning once with the command that builds it', async ({ workspace, scratch }) => {
+        vi.stubEnv('NX_DOTNET_REQUIRE_PROJECT_GRAPH', undefined);
         const { logged, launches } = reporting(scratch('dotnet-reporting-'));
 
         const graph = await workspace.write({ 'Workspace.slnx': '<Solution />\n', 'apps/App/App.csproj': LIBRARY, ...REPORT }).graph({ createNodes, createDependencies });

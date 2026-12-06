@@ -30,6 +30,15 @@ const runtime = (inputs: readonly unknown[] = []) => Array.findLast(inputs, (inp
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('analysis cache', () => {
+    it('refuses an absent dotnet instead of selecting no .NET work when the graph is required', async ({ workspace, scratch }) => {
+        vi.stubEnv('NX_DOTNET_REQUIRE_PROJECT_GRAPH', 'true');
+        replacePath(scratch('dotnet-required-'), {});
+
+        const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph({ createNodes, createDependencies });
+
+        await expect(graph).rejects.toSatisfy(refused(/no MSBuild project: dotnet absent/u));
+    });
+
     it('reuses the analysis while no file the evaluation read changes, and analyzes again once an SDK lands beside the dotnet on PATH', async ({ workspace, scratch }) => {
         const shim = counted(workspace, scratch('dotnet-counted-'));
         const read = async () => {
@@ -127,6 +136,7 @@ describe('files outside the workspace', () => {
 
 describe('analyzer process', () => {
     it('infers every project of another ecosystem and no MSBuild project where no folder of PATH holds dotnet, warning once', async ({ workspace, scratch }) => {
+        vi.stubEnv('NX_DOTNET_REQUIRE_PROJECT_GRAPH', undefined);
         replacePath(scratch('dotnet-absent-'), {});
         const logged = vi.spyOn(console, 'warn').mockReturnValue(undefined);
 

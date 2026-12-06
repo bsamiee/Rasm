@@ -74,9 +74,9 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
         Assert.Empty(Assert.Single(analyzed.Node("apps/Private/Private.csproj").Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal)).Published);
 
     [Fact]
-    public void TestResultsSitUnderTheBuildOfATestingPlatformApplicationTheProjectOfAVsTestProjectAndTheArtifactsTestFolder() {
-        Assert.Equal(["tests/Platform/bin/Debug/net10.0/TestResults", "tests/Platform/bin/Release/net10.0/TestResults"], analyzed.Node("tests/Platform/Platform.csproj").Results);
-        Assert.Equal(["tests/VsTest/TestResults"], analyzed.Node("tests/VsTest/VsTest.csproj").Results);
-        Assert.Equal(["layout/artifacts/test/ApiTests"], analyzed.Node("layout/tests/ApiTests/ApiTests.csproj").Results);
+    public void TestResultsSitUnderAProjectSpecificTestFolderOutsideTheBuildOutputs() {
+        Assert.Equal("tests/Platform/TestResults/Platform.csproj", analyzed.Node("tests/Platform/Platform.csproj").TestResults);
+        Assert.Equal("tests/VsTest/TestResults/VsTest.csproj", analyzed.Node("tests/VsTest/VsTest.csproj").TestResults);
+        Assert.Equal("layout/artifacts/test/layout/tests/ApiTests/ApiTests.csproj", analyzed.Node("layout/tests/ApiTests/ApiTests.csproj").TestResults);
     }
 }

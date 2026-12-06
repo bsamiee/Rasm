@@ -25,11 +25,11 @@ const TESTED = {
     'out/Lib/Lib.dll': 'lib',
     'out/Tests/Tests.dll': 'tests',
     ...report([
-        node('libs/Lib/Lib.csproj', { inputs: ['.globalconfig', 'Directory.Build.props'], loaded: ['Directory.Build.props'], evaluated: mode('Debug', { outputs: ['out/Lib'] }) }),
+        node('libs/Lib/Lib.csproj', { inputs: ['.globalconfig', 'Directory.Build.props'], testInputs: ['Directory.Build.props'], evaluated: mode('Debug', { outputs: ['out/Lib'] }) }),
         node('tests/Tests/Tests.csproj', {
             test: true,
             inputs: ['.globalconfig', 'Directory.Build.props'],
-            loaded: ['Directory.Build.props'],
+            testInputs: ['Directory.Build.props'],
             references: [{ root: 'libs/Lib', declared: 'tests/Tests/Tests.csproj', linked: true }],
             evaluated: mode('Debug', { outputs: ['out/Tests'] }),
         }),

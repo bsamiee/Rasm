@@ -22,6 +22,24 @@ const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('one MSBuild run per batch', () => {
+    it('fails only the project compiling a warning in another project root', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                'lib/lib.csproj': project([]),
+                'bad/bad.csproj': project([]).replace('</ItemGroup>', '<Compile Include="../shared/Linked.cs" Link="Linked.cs" /></ItemGroup>'),
+                'shared/Linked.cs': '#warning diagnostic from linked compilation\n',
+                ...declared({ lib: [], bad: [] }),
+            })
+            .graph({});
+
+        const ran = await Array.fromAsync(execute(taskGraph(graph, ['lib', 'bad'], ['build--dotnet']), { 'lib:build--dotnet': { project: 'lib/lib.csproj', command: DEBUG }, 'bad:build--dotnet': { project: 'bad/bad.csproj', command: DEBUG } }, {}, workspace.context(graph, 'bad', 'build--dotnet')));
+
+        expect(Record.fromIterableWith(ran, ({ task, result }) => [task, result] as const)).toMatchObject({
+            'lib:build--dotnet': { success: true, terminalOutput: '' },
+            'bad:build--dotnet': { success: false, terminalOutput: expect.stringMatching(/Linked\.cs\(1,\d+\): (warning|error) CS1030: .*diagnostic from linked compilation/u) },
+        });
+    });
+
     it('reports each project from the binary log of the run, a failing one with its own compiler errors alone', async ({ workspace }) => {
         const graph = await workspace
             .write({

@@ -82,6 +82,7 @@ catalog:
     isomorphic-dompurify: 4.9.0
     parse5: 8.1.1 # HTML parser reading host-stated markup, InDesign tool hints among it, as plain text
     property-information: 7.2.0 # HTML, ARIA, and XML attribute metadata and React property name mappings
+    slimdom: 4.3.5 # Well-formed XML report parsing with DOM queries
 
     # --- [TEXT]
 

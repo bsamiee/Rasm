@@ -1,0 +1,40 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "project": {
+            "type": "string",
+            "description": "Project file, relative to the workspace root"
+        },
+        "configuration": {
+            "type": "string",
+            "description": "MSBuild configuration to test"
+        },
+        "resultsDirectory": {
+            "type": "string",
+            "description": "Project report directory, relative to the workspace root"
+        },
+        "frameworks": {
+            "type": "array",
+            "description": "Test frameworks evaluated for this configuration",
+            "items": {
+                "type": "string"
+            }
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": ["project", "configuration", "resultsDirectory", "frameworks"],
+    "additionalProperties": true,
+    "description": "Runs the project's tests and saves each run's reports separately"
+}

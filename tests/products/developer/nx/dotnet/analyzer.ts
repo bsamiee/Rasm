@@ -10,7 +10,7 @@ const SERVERLESS = { UseSharedCompilation: 'false' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const mode = (configuration: string, stated: Readonly<Record<string, unknown>> = {}) => ({ configuration, outputs: [], published: [], documents: [], packed: '', ...stated });
+const mode = (configuration: string, stated: Readonly<Record<string, unknown>> = {}) => ({ configuration, outputs: [], published: [], documents: [], packed: '', testFrameworks: [], ...stated });
 
 const node = (file: string, stated: Readonly<Record<string, unknown>> = {}) => ({
     file,
@@ -19,6 +19,7 @@ const node = (file: string, stated: Readonly<Record<string, unknown>> = {}) => (
     platform: 'AnyCPU',
     frameworks: [],
     test: false,
+    benchmarks: [],
     packable: false,
     publishable: false,
     pushed: false,
@@ -27,12 +28,12 @@ const node = (file: string, stated: Readonly<Record<string, unknown>> = {}) => (
     declared: [],
     references: [],
     inputs: [],
-    loaded: [],
+    testInputs: [],
     bases: [],
     packages: [],
     locks: [],
     restored: [],
-    results: [],
+    testResults: '',
     platforms: [],
     implicit: [],
     tags: [],

@@ -45,6 +45,7 @@ const execute = batchExecutor(
                     const configurations = Record.collect(solution, (project, configuration) => ({ name: 'ProjectConfiguration', attributes: { Project: project, AbsolutePath: path.resolve(root, project) }, children: [configuration] }));
                     const events = Stream.fromIterable(Xml.toEvents({ name: 'SolutionConfiguration', attributes: {}, children: configurations }));
                     yield* events.pipe(Stream.pipeThroughChannel(Xml.encode()), Stream.run(fs.sink(path.join(folder, 'solution'))), Effect.when(Effect.succeed(configurations.length > 0)));
+                    const properties = configurations.length > 0 ? `CurrentSolutionConfigurationContents=$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)solution'))` : '';
                     yield* fs.writeFileString(
                         file,
                         `<Project>
@@ -52,14 +53,11 @@ const execute = batchExecutor(
                                 <ProjectReference Include="$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)projects').Split('%0A'))" />
                                 <RestoreGraphProjectInputItems Include="@(ProjectReference)" />
                             </ItemGroup>
-                            <PropertyGroup Condition="Exists('$(MSBuildThisFileDirectory)solution')">
-                                <Solution>CurrentSolutionConfigurationContents=$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)solution'))</Solution>
-                            </PropertyGroup>
-                            ${['Build', 'Rebuild', 'Clean', 'Publish', 'Pack'].map((target) => `<Target Name="${target}"><MSBuild Projects="@(ProjectReference)" Targets="${target}" Properties="$(Solution)" BuildInParallel="true" /></Target>`).join('')}
+                            ${['Build', 'Rebuild', 'Clean', 'Publish', 'Pack'].map((target) => `<Target Name="${target}"><MSBuild Projects="@(ProjectReference)" Targets="${target}" Properties="${properties}" BuildInParallel="true" /></Target>`).join('')}
                             <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
                         </Project>`,
                     );
-                    const run = spawn(['dotnet', verb, file, ...switches, `-bl:${log}`, ...words], { cwd: root });
+                    const run = spawn(['dotnet', verb, file, ...switches, '-warnAsError', `-bl:${log}`, ...words], { cwd: root });
                     const built = yield* run.pipe(
                         Effect.map(Result.succeed),
                         Effect.catchTag('UnknownError', (error) => Effect.mapError(Effect.as(fs.access(log), Result.fail(error.message)), Function.constant(error))),
