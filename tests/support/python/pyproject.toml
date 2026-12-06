@@ -11,17 +11,17 @@ import-names      = ["rasm.testing"]
 import-namespaces = ["rasm"]
 
 dependencies = [
-    "expression",    # Outcome a test step settles
-    "pytest",        # Fixtures, collection hook, markers, and test failure
-    "pytest-socket", # `enable_socket` marker a plugin adds to each test reaching a server
-    "rasm-records",  # Fault results and their report text
+    "expression",   # Outcome a test step settles
+    "pytest",       # Fixtures, collection hook, markers, and test failure
+    "rasm-records", # Fault results and their report text
 ]
 
 [project.optional-dependencies]
 hosting = [
-    "anyio",     # Event loop thread a test hosts servers on, and its clock on each received request
-    "hypercorn", # HTTP/1.1 and h2c server answering from a function of the test on a loopback port
-    "msgspec",   # Request and answer records of a hosted server
+    "anyio",         # Event loop thread serving HTTP and timing each request
+    "hypercorn",     # HTTP/1.1 and h2c server on a loopback port
+    "msgspec",       # Request and response records
+    "pytest-socket", # Socket permission marker for tests requesting the event loop
 ]
 
 [project.urls]
