@@ -440,10 +440,6 @@ const ensureReturning: NonNullable<NonNullable<Engine['Service']['rows']>['ensur
     const held = insertInto(body, sql.literal('*'), sql`ON CONFLICT (${keys()}) DO SELECT`);
     return sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${projection(outer)} FROM held t ORDER BY ${keys(outer)}`;
 };
-const ensureAtomic: NonNullable<NonNullable<Engine['Service']['rows']>['ensure']> = ({ sql, atomic, table, prefix, order, onConflictDoNothing, keys, projection, insertInto }, body) => {
-    const found = sql`SELECT ${projection()} FROM ${table} WHERE (${keys()}) IN (SELECT ${order} FROM jsonb_array_elements(${body}) e(value)) ORDER BY ${keys(prefix)}`;
-    return Effect.map(atomic([insertInto(body, sql.literal('1'), onConflictDoNothing), found]), Array.lastNonEmpty);
-};
 const pgRows: Omit<NonNullable<Engine['Service']['rows']>, 'search' | 'ensure' | 'batchAtomic'> = {
     jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(field))}`,
     element: (sql, { kind }, text) => columnStorage[kind].element(sql, text),
@@ -623,7 +619,7 @@ const planPg: Engine['Service']['plan'] = Effect.fnUntraced(function* (sql: SqlC
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const postgresDialect = (names: Engine['Service']['names'], options: { readonly doSelect?: boolean; readonly batchAtomic?: boolean; readonly singleConnection?: boolean } = {}): Effect.Effect<Engine['Service']> =>
+const postgresDialect = (names: Engine['Service']['names'], options: { readonly batchAtomic?: boolean; readonly singleConnection?: boolean } = {}): Effect.Effect<Engine['Service']> =>
     Effect.map(
         Effect.cachedWithTTL(Effect.map(trigramNamespace(undefined), Struct.get('namespace')), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
         (extension): Engine['Service'] => ({
@@ -634,7 +630,7 @@ const postgresDialect = (names: Engine['Service']['names'], options: { readonly 
             rows: {
                 ...pgRows,
                 ...(options.batchAtomic === false ? {} : { batchAtomic: true }),
-                ensure: options.doSelect === false ? ensureAtomic : ensureReturning,
+                ensure: ensureReturning,
                 search: searchPg(extension),
             },
         }),

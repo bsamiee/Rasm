@@ -15,7 +15,7 @@ type PgliteConfig = PgliteCreateConfig | PgliteLiveConfig;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const timestamptzPattern = /^(?<year>\d{4,})(?<date>-\d{2}-\d{2}) (?<time>\d{2}:\d{2}:\d{2}(?:\.\d+)?)(?<sign>[+-])(?<tzHour>\d{2})(?::(?<tzMinute>\d{2})(?::(?<tzSecond>\d{2}))?)?(?<bc> BC)?$/u;
-const dialectOptions = { doSelect: false, batchAtomic: false, singleConnection: true } as const;
+const dialectOptions = { batchAtomic: false, singleConnection: true } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
