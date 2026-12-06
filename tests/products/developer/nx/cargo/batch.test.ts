@@ -56,7 +56,8 @@ describe('cargo batch', () => {
 
         const results = await workspace.batch(execute, graph, projects, 'build--cargo');
 
-        const printed = [...written.mock.calls.map(([chunk]) => String(chunk)), ...logged.mock.calls.map(([text]) => String(text)), ...Object.values(results).map(({ terminalOutput }) => terminalOutput)].join('');
+        const printed = [...written.mock.calls.map(([chunk]) => String(chunk)), ...logged.mock.calls.map(([text]) => String(text)), ...Record.values(results).map(({ terminalOutput }) => terminalOutput)].join('');
+
         expect(printed.split('cannot find function').length - 1).toBe(1);
     });
 
@@ -80,6 +81,7 @@ describe('cargo batch', () => {
         const results = await workspace.batch(execute, graph, ['app', 'two'], 'build--cargo');
 
         const after = vi.getRealSystemTime();
+
         expect(results).toStrictEqual({ 'two:build--cargo': taskTimes(before, after), 'app:build--cargo': taskTimes(before, after) });
         expect((results['app:build--cargo']?.endTime ?? 0) - (results['two:build--cargo']?.endTime ?? 0)).toBeGreaterThan(0);
     });
@@ -120,6 +122,7 @@ describe('nextest batch', () => {
         const results = await workspace.batch(execute, graph, ['app', 'two'], 'test--nextest');
 
         const after = vi.getRealSystemTime();
+
         expect(results).toStrictEqual({ 'two:test--nextest': taskTimes(before, after), 'app:test--nextest': taskTimes(before, after) });
         expect(['two', 'app'].filter((crate) => (results[`${crate}:test--nextest`]?.endTime ?? 0) < Number(readFileSync(join(workspace.root, 'crates', crate, 'ran'), 'utf-8')))).toStrictEqual([]);
     });

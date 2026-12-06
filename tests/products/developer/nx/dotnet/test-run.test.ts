@@ -96,10 +96,12 @@ it('keeps both framework reports for each repeated Nx test run, apart from the b
     expect([first.length, both.length]).toStrictEqual([2, 4]);
     expect(both).toStrictEqual(expect.arrayContaining(first));
     expect(new Set(both.map((file) => file.split('/').at(-2)?.split('_')[0]))).toStrictEqual(new Set(['net10.0', 'net11.0']));
+
     const rerun = await built.graph({ createNodes, createDependencies });
     const withReports = await built.hashed(rerun, 'application', 'test--dotnet', 'release');
     built.remove(...[...built.files()].filter((file) => normalizePath(file).startsWith('tests/application/TestResults/')));
     const cleared = await built.graph({ createNodes, createDependencies });
+
     await expect(built.hashed(cleared, 'application', 'test--dotnet', 'release')).resolves.toBe(withReports);
 });
 
@@ -171,6 +173,7 @@ it.for([
     const graph = await built.graph({ createNodes, createDependencies });
 
     const words = [...options, '--', '--filter-method', '*OnlyInEleven', '--report-trx-filename', '.selected.trx'];
+
     await expect(built.execute(execute, graph, 'application', 'test--dotnet', 'release', { __unparsed__: words })).resolves.toStrictEqual({ success: true });
 });
 
@@ -221,16 +224,20 @@ it('selects tests after changes to project references or linked runtime inputs a
         targets: ['test--dotnet', 'test-host--dotnet'],
         touchedFiles: calculateFileChanges(['libs/Core/Entry.cs']),
     });
+
     expect(affectedTaskIds).toStrictEqual(new Set(['Cases:test--dotnet', 'Host:test-host--dotnet']));
+
     const linked = await computeAffectedTasks({
         projectGraph: discovered,
         nxJson: readNxJson(workspace.root),
         targets: ['test--dotnet', 'test-host--dotnet'],
         touchedFiles: calculateFileChanges(['shared/fixture.txt']),
     });
+
     expect(linked.affectedTaskIds).toStrictEqual(new Set(['Cases:test--dotnet']));
 
     const hash = await workspace.hashed(discovered, 'Cases', 'test--dotnet');
     const edited = await workspace.write({ 'shared/fixture.txt': 'changed test input' }).graph({ createNodes, createDependencies });
+
     await expect(workspace.hashed(edited, 'Cases', 'test--dotnet')).resolves.not.toBe(hash);
 });

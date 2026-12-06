@@ -30,6 +30,7 @@ it('builds a project in a configuration its reference in a folder holding XML pu
     const declared = workspace.cached(graph, 'App', 'build--dotnet', 'interface').union(workspace.cached(graph, 'Core', 'build--dotnet'));
     const written = [...workspace.files().difference(before)];
     const [inside, outside] = Array.partition(written, (file) => (declared.has(file) ? Result.succeed(file) : Result.fail(file)));
+
     expect({ success, inside: new Set(inside.map((file) => file.split('/').slice(0, 4).join('/'))), outside: new Set(outside.map((file) => file.split('/').slice(0, 4).join('/'))) }).toStrictEqual({
         success: true,
         inside: new Set(['apps/App/bin/Interface', `${folder}/bin/Debug`]),
@@ -52,6 +53,7 @@ it('builds a reference in the configuration it shares with a project whose defau
     const { success } = await workspace.execute(execute, graph, 'App', 'build--dotnet', 'staging');
 
     const built = [...workspace.files().difference(before)].filter((file) => file.includes('/bin/')).map((file) => file.split('/').slice(0, 4).join('/'));
+
     expect({ success, built: new Set(built) }).toStrictEqual({ success: true, built: new Set(['apps/App/bin/Staging', 'libs/Core/bin/Staging']) });
 });
 
@@ -66,5 +68,6 @@ it.for([
     const { success } = await workspace.execute(execute, graph, 'Tool', target);
 
     const produced = [...workspace.files().difference(before)].filter((file) => written.test(file));
+
     expect({ success, produced: produced.length, cached: produced.filter((file) => workspace.cached(graph, 'Tool', target).has(file)).length }).toStrictEqual({ success: true, produced: 1, cached: 1 });
 });

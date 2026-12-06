@@ -54,7 +54,7 @@ const roles = (workspace: Workspace, graph: ProjectGraph) =>
                     name: graph.nodes[name]?.data.name,
                     pack: 'pack--dotnet' in targets,
                     test: 'test--dotnet' in targets,
-                    verb: Option.getOrUndefined(Option.map(Schema.decodeUnknownOption(execute.options)(targets['build--dotnet']?.options), ({ command: [verb] }) => verb)),
+                    verb: Option.map(Schema.decodeUnknownOption(execute.options)(targets['build--dotnet']?.options), ({ command: [verb] }) => verb).pipe(Option.getOrUndefined),
                     windows: (graph.nodes[name]?.data.tags ?? []).includes('os:win32'),
                     references: new Set((graph.dependencies[name] ?? []).flatMap(({ target }) => [graph.nodes[target]?.data.root ?? target])),
                 },

@@ -35,7 +35,7 @@ describe('platforms a host runs on', () => {
         };
         workspace.write({ ...files, ...ENGINE });
         const engined = await targets('darwin');
-        workspace.remove(...Object.keys(ENGINE));
+        workspace.remove(...Record.keys(ENGINE));
 
         const [darwin, linux, windows] = [await targets('darwin'), await targets('linux'), await targets('win32')];
 

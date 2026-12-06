@@ -3,7 +3,7 @@ import type { ProjectGraph, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import UvVersionActions from '@rasm/nx-uv/release/version-actions';
 import { versionActions } from '@rasm/testing/nx';
-import { Arbitrary, Effect, Option, Schema, Struct } from 'effect';
+import { Arbitrary, Array, Effect, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -26,8 +26,8 @@ const Release = Schema.Struct({
 });
 const RELEASES = Arbitrary.schema(Release).pipe(
     Arbitrary.map(({ release, pre }) => ({
-        semver: [release.join('.'), ...Option.toArray(Option.map(Option.fromUndefinedOr(pre), (held) => held.join('.')))].join('-'),
-        pep440: [release.join('.'), ...Option.toArray(Option.map(Option.fromUndefinedOr(pre), ([id, number]) => `${SPELLED[id]}${number}`))].join(''),
+        semver: [release.join('.'), ...Array.fromNullishOr(pre).map((held) => held.join('.'))].join('-'),
+        pep440: [release.join('.'), ...Array.fromNullishOr(pre).map(([id, number]) => `${SPELLED[id]}${number}`)].join(''),
     })),
 );
 
@@ -62,6 +62,7 @@ describe('project version', () => {
 
     it('refuses to read a source version SemVer cannot state, naming it', async () => {
         expect.hasAssertions();
+
         const versions = ['1!1.0.0', '1.0.0.post1', '1.0.0.dev1', '1.0.0+local', '1.0.0.1'];
 
         const refusals = await Promise.all(versions.map(read));

@@ -17,7 +17,7 @@ export default createConformanceRule({
         const validator = new Ajv({ strict: false, allErrors: true });
         const configured = validator.compile(project);
         const { projects } = readProjectsConfigurationFromProjectGraph(projectGraph);
-        const nodes = Object.values(projectGraph.nodes);
+        const nodes = Record.values(projectGraph.nodes);
         const declared = nodes.flatMap(({ name, data }) => Record.collect(data.targets ?? {}, (target, configuration) => ({ name, target, configuration })));
         const names = Array.dedupe(declared.map(Struct.get('target')));
         const entries = declared.flatMap(({ name, target, configuration }) =>
@@ -42,7 +42,7 @@ export default createConformanceRule({
                 declared,
                 Array.flatMap(({ name, target, configuration }) => ['', ...Record.keys(configuration.configurations ?? {})].map((named) => ({ name, label: createTaskId(name, target, named), configuration, named }))),
                 Array.map(({ name, label, configuration, named }) => ({ name, label, checked: Result.try((): unknown => combineOptionsForExecutor({}, named, configuration, getExecutorInformation(...parseExecutor(configuration.executor ?? 'nx:run-commands'), tree.root, projects).schema, null, null)) })),
-                Array.filterMap(({ name, label, checked }) => Result.map(Result.flip(checked), (cause) => ({ sourceProject: name, message: `${label} ${Error.isError(cause) ? cause.message : Formatter.format(cause)}` }))),
+                Array.filterMap(({ name, label, checked }) => Result.flip(checked).pipe(Result.map((cause) => ({ sourceProject: name, message: `${label} ${Error.isError(cause) ? cause.message : Formatter.format(cause)}` })))),
             ),
             ...entries
                 .filter(({ stated, expanded }) => !expanded.some((selected) => selected.dependencies === true || (stated.projects === undefined && isGlobPattern(stated.target)) || selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))))

@@ -274,6 +274,7 @@ describe('hosts lacking a tool the plugin reads', () => {
         const graph = await workspace.graph({ createNodes, createDependencies });
 
         const viewer = Record.keys(graph.nodes['Viewer']?.data.targets ?? {});
+
         expect({
             swiftTargets: viewer.includes('build--swift-build'),
             xcodeTargets: viewer.filter((target) => target.endsWith('--xcodebuild')),

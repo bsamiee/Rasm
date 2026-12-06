@@ -19,9 +19,7 @@ const Docker = Schema.Struct({ images: Schema.Record(Schema.String, Schema.Strin
 
 const { createNodes } = infer(import.meta.url, '**/package.json', function* (files, { workspaceRoot, options, isProject, relativize, memoize }) {
     const { clients, ...sizes } = yield* Schema.decodeUnknownEffect(Options)(options);
-    const flags = Object.entries(sizes)
-        .map(([flag, size]) => `--${flag} ${size} `)
-        .join('');
+    const flags = Record.collect<string, number, string>(sizes, (flag, size) => `--${flag} ${size} `).join('');
     const start = (args: string) =>
         `mkdir -p "$COLIMA_HOME" && { colima status > /dev/null 2>&1 || { colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${flags}--cpus "$(($(getconf _NPROCESSORS_ONLN) / 2))"${args} && colima update && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'; }; }`;
     const colima = {

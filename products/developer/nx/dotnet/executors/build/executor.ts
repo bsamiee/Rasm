@@ -60,7 +60,7 @@ const execute = batchExecutor(
                     const run = spawn(['dotnet', verb, file, ...switches, '-warnAsError', `-bl:${log}`, ...words], { cwd: root });
                     const built = yield* run.pipe(
                         Effect.map(Result.succeed),
-                        Effect.catchTag('UnknownError', (error) => Effect.mapError(Effect.as(fs.access(log), Result.fail(error.message)), Function.constant(error))),
+                        Effect.catchTag('UnknownError', (error) => fs.access(log).pipe(Effect.as(Result.fail(error.message)), Effect.mapError(Function.constant(error)))),
                     );
                     const { projects: outcomes, batchErrors } = yield* Effect.flatMap(spawn(['dotnet', fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll')), 'results', root, log], { cwd: root, env: { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1' } }), Schema.decodeEffect(Outcomes));
                     const output = Result.merge(built);

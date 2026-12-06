@@ -26,7 +26,7 @@ const { createNodes } = infer(import.meta.url, '**/package.json', function* (fil
             const root = posix.dirname(file);
             const { name = root, bin, exports, main, dependencies, devDependencies, nx } = readJsonFile<Partial<PackageJson>>(posix.join(workspaceRoot, file));
             const { hosts, ...pulumi } = yield* Schema.decodeUnknownEffect(Pulumi)(nx?.metadata?.['pulumi'] ?? {});
-            return { file, root, name, exports: exports ?? main ?? 'index.js', commands: Predicate.isString(bin) ? [bin] : Object.values(bin ?? {}), dependencies: { ...dependencies, ...devDependencies }, hosts: Predicate.isString(hosts) ? { config: hosts } : hosts, ...pulumi };
+            return { file, root, name, exports: exports ?? main ?? 'index.js', commands: Predicate.isString(bin) ? [bin] : Record.values(bin ?? {}), dependencies: { ...dependencies, ...devDependencies }, hosts: Predicate.isString(hosts) ? { config: hosts } : hosts, ...pulumi };
         }),
     );
     const manifests = rows.map(([, manifest]) => manifest);

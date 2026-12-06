@@ -39,6 +39,7 @@ describe('readDependencies', () => {
 
         const exported = execFileSync(...workspace.spawned('uv', ['export', '--frozen', '--package', 'application', '--no-hashes', '--no-emit-project', '--quiet'], { encoding: 'utf-8' }));
         const editable = exported.split('\n').flatMap((row) => (row.startsWith('-e ') ? [normalize(row.slice('-e '.length))] : []));
+
         expect([dependencies.map(({ target }) => graph.nodes[target]?.data.root), graph.dependencies['application']?.map(({ target }) => target).toSorted()]).toStrictEqual([editable, ['internal', 'library']]);
         expect(editable).toStrictEqual(['packages/library']);
     });

@@ -70,6 +70,7 @@ describe('running the tsc targets', () => {
 
         const written = workspace.files('node_modules', 'tmp').difference(before);
         const cached = workspace.cached(graph, 'lib', target);
+
         expect(success).toBe(true);
         expect([...written]).toContain(emitted);
         expect([...written.difference(cached)]).toStrictEqual([]);
@@ -89,7 +90,9 @@ describe('running the tsc targets', () => {
     it('checks a program its tsconfig sets noEmit for without writing a file or inferring a build', async ({ workspace }) => {
         workspace.install(typescript).write({ ...LIB, 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"outDir":"dist","declaration":true,"noEmit":true}}' });
         const graph = await workspace.graph({ createNodes });
+
         expect(graph.nodes['lib']?.data.targets?.['build--tsc']).toBeUndefined();
+
         const before = workspace.files('node_modules', 'tmp');
 
         const { success } = await workspace.run(graph, 'lib', 'check--tsc');

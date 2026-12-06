@@ -54,6 +54,7 @@ describe('build--storybook and preview--storybook', () => {
         const { success } = await workspace.run(graph, 'site', 'build--storybook');
 
         const written = workspace.files('node_modules', 'tmp').difference(before);
+
         expect({ success, index: written.has(index), undeclared: [...written.difference(workspace.cached(graph, 'site', 'build--storybook'))] }).toStrictEqual({ success: true, index: true, undeclared: [] });
     });
 
@@ -73,6 +74,7 @@ describe('build--storybook and preview--storybook', () => {
 
         const { baseUrl } = await Schema.decodeUnknownPromise(Schema.Struct({ baseUrl: Schema.String }))(listening.value);
         const { entries } = await HttpClient.get(new URL('index.json', `${baseUrl}/`)).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Indexed)), Effect.provide(FetchHttpClient.layer), Effect.runPromise);
+
         expect({ after: taskGraph(graph, ['site'], ['preview--storybook']).dependencies['site:preview--storybook'], built, stories: Object.keys(entries) }).toStrictEqual({ after: [{ id: 'site:build--storybook' }], built: [], stories: ['label--shown'] });
     });
 });

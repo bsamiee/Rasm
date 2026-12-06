@@ -163,7 +163,7 @@ const inferTargets = (workspace: Workspace, member: Workspace['projects'][number
                 const row = {
                     executor: 'nx:run-commands',
                     cache: cacheable,
-                    options: { command: [...run, ...command, ...list(paths.map((at) => posix.relative(cwd, at) || '.'))], cwd, ...(Object.keys(env).length > 0 && { env }) },
+                    options: { command: [...run, ...command, ...list(paths.map((at) => posix.relative(cwd, at) || '.'))], cwd, ...(Struct.keys(env).length > 0 && { env }) },
                     inputs: [
                         ...Array.cartesianWith(paths, sources, (at, glob) => input(at, '**', glob)),
                         ...exclusions,

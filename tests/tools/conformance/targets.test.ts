@@ -30,12 +30,14 @@ describe('targets', () => {
                 'check--tsc': run({ dependsOn: ['build--tsc'] }),
             },
         });
+
         await expect(checked(app, lib)).resolves.toStrictEqual([]);
     });
 
     it('reports a project outside the project schema beside a valid project, and options outside their executor schema under each configuration', async () => {
         const rows = ['lib | lib data/targets/build/dependsOn', 'lib | lib:build:broken ', 'lib | lib:missing '];
         const lib = project('lib', { targets: { build: run({ dependsOn: [{ target: 'build', projects: ['app'], dependencies: true }], configurations: { broken: { parallel: 'yes' } } }), missing: { executor: '@rasm/absent:run' } } });
+
         expect(reported(await checked(lib, app), rows)).toStrictEqual(rows);
     });
 
@@ -72,6 +74,7 @@ describe('targets', () => {
                 'check--tsc': run(),
             },
         });
+
         expect(reported(await checked(app, lib), rows)).toStrictEqual(rows);
     });
 
@@ -79,6 +82,7 @@ describe('targets', () => {
         const rows = ['lib | lib:build depends on build,', 'lib | lib:build--tsc depends on codegen,'];
         const lib = project('lib', { targets: { build: run({ dependsOn: ['^build'] }), 'build--tsc': run({ dependsOn: ['app:codegen'] }) } });
         const peer = project('peer', { targets: { build: aggregate('build'), 'build--tsc': run() } });
+
         expect(reported(await checked(app, lib, peer), rows)).toStrictEqual(rows);
     });
 });

@@ -86,7 +86,7 @@ const relate = (workspaceRoot: string, packages: readonly ReturnType<typeof desc
     const nodes = [...packages, ...packages.flatMap(({ targets }) => targets)];
     const graph = Graph.fromSnapshot({ type: 'directed', nodes: nodes.map((data, index) => ({ index, data })), edges: links.map(({ from, to }, index) => ({ index, source: nodes.indexOf(from), target: nodes.indexOf(to), data: undefined })) });
     const edges = links.map(({ from, to, ...edge }) => ({ ...edge, source: from.root, target: to.root }));
-    const reach = (start: readonly (typeof nodes)[number][]) => [...Graph.values(Graph.dfs(graph, { start: start.map((node) => nodes.indexOf(node)) }))];
+    const reach = (start: readonly (typeof nodes)[number][]) => [...graph.pipe(Graph.dfs({ start: start.map((node) => nodes.indexOf(node)) }), Graph.values)];
     return {
         packageAt: (at: string) => Array.fromNullishOr(placed.get(resolve(workspaceRoot, at))),
         edges: Array.dedupeWith(edges, (left, right) => left.source === right.source && left.target === right.target),

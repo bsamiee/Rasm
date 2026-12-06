@@ -213,6 +213,7 @@ describe('SwiftPM packages as swift package describe reports them', () => {
         const { success } = await workspace.execute(execute, graph, 'Signer', 'build--swift-build');
 
         const declared = outputs(graph, 'Signer', 'build--swift-build');
+
         expect({ success, declared: declared.length, missing: declared.filter((output) => !existsSync(join(workspace.root, output))), files: workspace.files('tmp', 'packages/signer/.build') }).toStrictEqual({ success: true, declared: 1, missing: [], files: before });
     });
 

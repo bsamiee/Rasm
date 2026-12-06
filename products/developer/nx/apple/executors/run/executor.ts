@@ -19,7 +19,7 @@ const execute = executor(
         const cleared = { ...Record.map(tasked, Function.constUndefined), GIT_CONFIG_COUNT: `${count + 1}`, [`GIT_CONFIG_KEY_${count}`]: 'status.branch', [`GIT_CONFIG_VALUE_${count}`]: 'false' };
         yield* Effect.forEach(bundles, ({ kept }) => fs.remove(kept, { recursive: true, force: true }), { discard: true });
         yield* Effect.forEach(runs, (argv, index) => spawn([...argv, ...words, ...(bundles[index] === undefined ? [] : ['-resultBundlePath', bundles[index].written])], { cwd, env: cleared, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true }).pipe(
-            Effect.ensuring(Effect.orDie(Effect.forEach(bundles, ({ written, kept }) => Effect.when(Effect.andThen(fs.makeDirectory(dirname(kept), { recursive: true }), fs.rename(written, kept)), fs.exists(written)), { discard: true }))),
+            Effect.ensuring(Effect.orDie(Effect.forEach(bundles, ({ written, kept }) => fs.makeDirectory(dirname(kept), { recursive: true }).pipe(Effect.andThen(fs.rename(written, kept)), Effect.when(fs.exists(written))), { discard: true }))),
         );
     },
 );

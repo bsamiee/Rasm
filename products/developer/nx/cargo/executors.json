@@ -23,7 +23,7 @@
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#execute",
             "schema": "./executors/upgrade/schema.json",
-            "description": "Moves each unpinned requirement to its newest release with cargo upgrade, then the lock with cargo update; a crates.io prerelease counts above a stable requirement where it names no commit build and is no older than the newest stable release"
+            "description": "Moves each unpinned requirement to its newest release with cargo upgrade, formats the manifests it edits with tombi, then moves the lock with cargo update; a crates.io prerelease counts above a stable requirement where it names no commit build and is no older than the newest stable release"
         }
     }
 }

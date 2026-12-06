@@ -28,6 +28,7 @@ describe('inferred projects', () => {
         const graph = await workspace.write(crates).graph(cargo);
 
         const { packages } = await Effect.runPromise(Schema.decodeEffect(Listed)(execFileSync(...workspace.spawned('cargo', ['metadata', '--no-deps', '--format-version', '1'], { encoding: 'utf-8' }))));
+
         expect(
             Object.values(graph.nodes)
                 .map(({ data }) => data.root)
@@ -209,6 +210,7 @@ describe('stored readings', () => {
         const graph = await workspace.graph(cargo);
 
         const { commands } = await targetOptions(execute.options, graph, 'cli', 'install--cargo');
+
         expect(commands.map(({ args }) => args[0])).toStrictEqual([`+${folder}`]);
     });
 

@@ -70,6 +70,7 @@ printf '%s\n' '<rss />' > "$6"`,
         const { success } = await execute({ exports: [{ archive }] }, workspace.context(graph, 'Relay', 'nx-release-publish'));
 
         const read = (file: string) => readFileSync(join(workspace.root, file), 'utf-8').trim();
+
         expect({ success, key: read('appcast-key'), prefix: read('appcast-prefix'), body: read('r2-body'), args: read('r2-args').split('\n') }).toStrictEqual({
             success: true,
             key: 'fixture-key',

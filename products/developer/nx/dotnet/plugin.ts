@@ -75,7 +75,7 @@ const formatExternalName = ({ id, version }: Node['packages'][number]) => `nuget
 const findPlatforms = ({ platforms }: Node) =>
     Option.all(platforms.map((identifier) => Record.get(PLATFORMS, identifier.toLowerCase()))).pipe(
         Option.map(Array.dedupe),
-        Option.filter(({ length }) => length > 0 && length < new Set(Object.values(PLATFORMS)).size),
+        Option.filter(({ length }) => length > 0 && length < new Set(Record.values(PLATFORMS)).size),
     );
 
 const describePublish = (workspaceRoot: string) => `${CommandLine.display(['dotnet', 'publish', relative(workspaceRoot, SOURCE), '--output', relative(workspaceRoot, dirname(ANALYZER))])} builds it`;
@@ -107,13 +107,13 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, matched: rea
     const argv = ['dotnet', ANALYZER, workspaceRoot] as const;
     const timeout = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
     const [fs, limit, dumps] = yield* Effect.all([FileSystem.FileSystem, timeout, Config.option(Config.String('DOTNET_DbgMiniDumpName'))]);
-    yield* Effect.forEach(Option.toArray(dumps), (at) => fs.makeDirectory(dirname(at), { recursive: true }), { discard: true });
+    yield* Option.match(dumps, { onNone: () => Effect.void, onSome: (at) => fs.makeDirectory(dirname(at), { recursive: true }) });
     const report = yield* spawn(argv, { cwd: workspaceRoot, env: ENVIRONMENT, stdin: Stream.encodeText(Stream.make(matched.join('\n'))), detached: undefined, forceKillAfter: '100 millis' }).pipe(
         Effect.timeoutOrElse({ duration: limit, orElse: () => new Cause.UnknownError(limit, `${CommandLine.display(argv)} ran past ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`) }),
         Effect.flatMap(Schema.decodeEffect(Report)),
         Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${relative(workspaceRoot, ANALYZER)} report unreadable, ${describePublish(workspaceRoot)}`)),
     );
-    const read = Array.dedupe([...report.nodes.flatMap(({ inputs }) => inputs), ...Object.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])]);
+    const read = Array.dedupe([...report.nodes.flatMap(({ inputs }) => inputs), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])]);
     const tracked = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, read)));
     const track = (paths: readonly string[]) => paths.filter((at) => tracked.has(at));
     const solutions = Record.map(report.solutions, ({ members, inputs, upgrade }) => ({ members: members.filter(isContainedRelativePath), inputs: track(inputs), upgrade: track(upgrade) }));
@@ -129,7 +129,7 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, matched: rea
         versioned: node.versioned && (node.packable || node.publishable),
         tags: [...Option.getOrElse(findPlatforms(node), Array.empty<NodeJS.Platform>).map((os) => `os:${os}`), ...node.tags],
     }));
-    const sources = Array.dedupe([...matched, '**/{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}', ...report.evaluated, ...nodes.flatMap(({ locks }) => locks), ...Object.values(solutions).flatMap(({ members, inputs, upgrade }) => [...members, ...inputs, ...upgrade])]);
+    const sources = Array.dedupe([...matched, '**/{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}', ...report.evaluated, ...nodes.flatMap(({ locks }) => locks), ...Record.values(solutions).flatMap(({ members, inputs, upgrade }) => [...members, ...inputs, ...upgrade])]);
     const installed = Array.dedupe([ANALYZER, ...nodes.flatMap((node) => [...node.restored, ...node.external].map((at) => resolve(workspaceRoot, at)))]);
     return { ...report, nodes, solutions, sources, installed, failures: report.failures.map(({ file, message }): [string, Error] => [file, new Cause.UnknownError(file, message)]) };
 });
@@ -209,7 +209,7 @@ const inferTargets = (node: Node, closure: readonly Node[], paths: Option.Option
                     frameworks: testFrameworks,
                 })),
                 dependsOn: ['build--dotnet'],
-                cache: false,
+                cache: !hosted,
                 parallelism: !hosted,
                 inputs: readInputs(node.testInputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, 'platform', { env: 'DOTNET_TEST_RUNNER' }),
                 outputs: [],
@@ -263,8 +263,8 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/*{${[...P
     );
     const readHost = Effect.fnUntraced(function* ({ probed, variables }: Effect.Success<ReturnType<typeof analyze>>) {
         const [hosts, exist] = yield* Effect.all([sdks, Effect.forEach(probed, fs.exists, { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
-        const set = Record.fromEntries(Object.entries(env).map(([name, value]) => [name.toLowerCase(), value] as const));
-        return [...files, ...hosts, ...Array.zipWith(probed, exist, (at, exists) => `${at} ${exists}`), ...variables.map((name) => `${name}=${set[name.toLowerCase()] ?? ''}`)];
+        const set = Record.mapKeys(env, String.toLowerCase);
+        return [...files, ...hosts, ...Array.zipWith(probed, exist, (at, exists) => `${at} ${exists}`), ...variables.map((name) => `${name}=${set[String.toLowerCase(name)] ?? ''}`)];
     });
     const { nodes, solutions } = yield* workspace.memoize('msbuild', analyze(workspaceRoot, files), readHost);
     yield* workspace.link(({ projects }) => findDependencies(nodes, projects));

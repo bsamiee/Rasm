@@ -84,6 +84,7 @@ describe('build--uxp and build--chrome', () => {
         await workspace.execute(execute, graph, 'com.example.panel', 'build--uxp');
 
         const written = workspace.files('tmp').difference(before);
+
         expect([...written]).toStrictEqual([...workspace.cached(graph, 'com.example.panel', 'build--uxp')]);
         expect(written.size).toBe(1);
     });
@@ -100,6 +101,7 @@ describe('build--uxp and build--chrome', () => {
         await workspace.execute(execute, graph, 'com.example.panel', 'build--uxp');
 
         const archives = globSync('.artifacts/distribution/com.example.panel/*.ccx', { cwd: workspace.root });
+
         expect(archives).toHaveLength(1);
         expect(archives.flatMap((archive) => listed(workspace, archive))).toStrictEqual(['index.html', 'manifest.json', 'scripts/main.js']);
     });
@@ -110,6 +112,7 @@ describe('build--uxp and build--chrome', () => {
         await workspace.execute(execute, graph, 'com.example.panel', 'build--uxp');
 
         const left = readdirSync(join(workspace.root, '.artifacts/distribution/com.example.panel'));
+
         expect(left.filter((name) => name.endsWith('.ccx')).flatMap((archive) => listed(workspace, join('.artifacts/distribution/com.example.panel', archive)))).toStrictEqual(['index.html', 'manifest.json', 'scripts/main.js']);
         expect(left).toContain('notes.txt');
     });
@@ -188,6 +191,7 @@ describe('build--yak', () => {
         await workspace.execute(execute, graph, 'marker', 'build--yak');
 
         const [, ...inspected] = readFileSync(log, 'utf-8').trim().split('\n');
+
         expect({ inspected: inspected.map((file) => basename(file)), packed: readFileSync(join(workspace.root, '.artifacts/distribution/marker/marker-1.2.3-rh9_2-any.yak'), 'utf-8').trim().split('\n') }).toStrictEqual({ inspected: ['manifest.yml', 'marker.dll'], packed: ['./manifest.yml', './marker.dll'] });
     });
 

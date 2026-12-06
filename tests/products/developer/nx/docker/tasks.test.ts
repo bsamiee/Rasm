@@ -92,6 +92,7 @@ describe('engine project', () => {
             .map((line) => line.split(' '))
             .filter((words) => words.includes('--verbose'))
             .map(([command]) => command);
+
         expect({ code, carrying }).toStrictEqual({ code: 0, carrying: ['start'] });
     });
 

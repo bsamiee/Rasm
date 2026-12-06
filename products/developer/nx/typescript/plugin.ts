@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { createRequire, findPackageJSON } from 'node:module';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
+import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import type { loadConfig } from '@cloudflare/config';
 import { DependencyType, detectPackageManager, type RawProjectGraphDependency, readJsonFile, type TargetConfiguration } from '@nx/devkit';
@@ -8,7 +9,7 @@ import { findProjectForPath, getCatalogManager, getLockFileName, globWithWorkspa
 import { infer, type Workspace } from '@rasm/nx/inference';
 import { spawn } from '@rasm/nx/runtime';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
-import { Array, Cause, Effect, FileSystem, Option, Predicate, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, FileSystem, flow, Function, Option, Predicate, Record, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import npa from 'npm-package-arg';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { isContainedRelativePath } from 'nx/src/utils/path';
@@ -18,10 +19,10 @@ import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 
 const MANIFEST = 'package.json';
 const MANAGERS = {
-    npm: { pack: ['pack'], to: ['--pack-destination'], lock: ['install', 'dedupe'], prune: ['cache', 'verify'] },
-    pnpm: { pack: ['pack'], to: ['--out', '%s.tgz'], lock: ['dedupe'], prune: ['store', 'prune'] },
-    yarn: { pack: ['pack'], to: ['--out', '%s.tgz'], lock: ['install', 'dedupe'], prune: ['cache', 'clean'] },
-    bun: { pack: ['pm', 'pack'], to: ['--destination'], lock: ['install', 'dedupe'], prune: ['pm', 'cache', 'rm'] },
+    npm: { pack: ['pack'], to: ['--pack-destination'], lock: ['install', 'dedupe'], unscripted: ['--ignore-scripts'], prune: ['cache', 'verify'] },
+    pnpm: { pack: ['pack'], to: ['--out', '%s.tgz'], lock: ['dedupe'], unscripted: ['--ignore-scripts'], prune: ['store', 'prune'] },
+    yarn: { pack: ['pack'], to: ['--out', '%s.tgz'], lock: ['install', 'dedupe'], unscripted: ['--mode=skip-build'], prune: ['cache', 'clean'] },
+    bun: { pack: ['pm', 'pack'], to: ['--destination'], lock: ['install', 'dedupe'], unscripted: ['--ignore-scripts'], prune: ['pm', 'cache', 'rm'] },
 } as const;
 const TSCONFIG = 'tsconfig.json';
 const SCRIPTS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
@@ -47,6 +48,8 @@ const Oxlintrc = Schema.Struct({ ...JsPlugins.fields, extends: Schema.Unknown.pi
 
 const findManifest = UndefinedOr.liftThrowable(findPackageJSON);
 
+const hosted = (systems: readonly string[] = []) => !systems.includes(`!${platform}`) && (systems.includes(platform) || systems.every((system) => system.startsWith('!')));
+
 const readJscpd = (workspaceRoot: string, config: string) =>
     spawn(['jscpd', '--debug', '.'], { cwd: workspaceRoot }).pipe(
         Effect.flatMap(Schema.decodeEffect(JscpdOptions)),
@@ -63,7 +66,7 @@ const readKnip = (manifest: string) =>
         Effect.map(({ Plugins }) => ({
             sources: [MANIFEST],
             installed: [manifest],
-            inputs: Array.dedupe(Object.values(Plugins).flatMap(({ config, isRootOnly }) => Array.cartesianWith([isRootOnly ? '{workspaceRoot}' : '{workspaceRoot}/**'], Predicate.isFunction(config) ? [] : config, posix.join))),
+            inputs: Array.dedupe(Record.values(Plugins).flatMap(({ config, isRootOnly }) => Array.cartesianWith([isRootOnly ? '{workspaceRoot}' : '{workspaceRoot}/**'], Predicate.isFunction(config) ? [] : config, posix.join))),
         })),
     );
 
@@ -205,7 +208,7 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
         const next = Array.dedupe(found.flatMap(Struct.get('bases'))).filter(({ config, inline }) => inline !== undefined || !seen.has(config));
         return [found, Option.liftPredicate({ pending: next, seen: new Set([...seen, ...next.map(Struct.get('config'))]) }, () => next.length > 0)] as const;
     });
-    const governing = yield* Effect.forEach(configs, (config) => Effect.map(Stream.runCollect(Stream.paginate({ pending: [{ config }], seen: new Set([config]) }, follow)), (chain) => ({ config, files: chain.flatMap(Struct.get('files')), named: chain.flatMap(Struct.get('named')) })));
+    const governing = yield* Effect.forEach(configs, (config) => Stream.runCollect(Stream.paginate({ pending: [{ config }], seen: new Set([config]) }, follow)).pipe(Effect.map((chain) => ({ config, files: chain.flatMap(Struct.get('files')), named: chain.flatMap(Struct.get('named')) }))));
     const backends = ['tsrs', 'oxlint-tsgolint'].filter((name) => findManifest(name, join(workspaceRoot, MANIFEST)) !== undefined);
     return (root: string, { dependsOn, inputs }: Required<Pick<TargetConfiguration, 'dependsOn' | 'inputs'>>) => {
         const held = governing.filter(({ config }) => ancestorDirectories(posix.join(root, TSCONFIG)).includes(posix.dirname(config)) || ancestorDirectories(config).includes(root));
@@ -273,16 +276,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
     );
     const read = yield* workspace.forEach(configs, (config) => Effect.flatMap(Effect.fromNullishOr(results[config]), Effect.fromResult));
     const built = read.filter(([, { commands }]) => Array.isReadonlyArrayNonEmpty(commands));
-    const oxlint = yield* Effect.transposeOption(
-        Option.as(
-            Option.fromUndefinedOr(findManifest('oxlint', base)),
-            readOxlint(
-                workspaceRoot,
-                exec,
-                built.map(([config]) => posix.dirname(config)),
-            ),
-        ),
-    );
+    const oxlint = yield* Option.fromUndefinedOr(findManifest('oxlint', base)).pipe(Option.as(readOxlint(workspaceRoot, exec, built.map(flow(Tuple.get(0), posix.dirname)))), Effect.transposeOption);
     const synced = findManifest('@nx/js', base) === undefined ? {} : { syncGenerators: ['@nx/js:typescript-sync'] };
     const help = (flag: string) => ({ command: `${exec} tsc --help`, example: { args: [flag] } });
     const programs = built.map(([config, { commands, outputs, informed, cleared, sources, ignored }]) => {
@@ -317,7 +311,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                   },
                   'check--tsc': { executor: 'nx:noop', dependsOn: ['build--tsc'], inputs: tsc.inputs, metadata: { description: 'Type-checks through build--tsc', help: help('--extendedDiagnostics') } },
               };
-        const project = { metadata: { technologies: ['typescript'] }, targets: { ...targets, ...Option.getOrUndefined(Option.map(oxlint, (lint) => lint(root, typed))) } };
+        const project = { metadata: { technologies: ['typescript'] }, targets: { ...targets, ...Option.match(oxlint, { onNone: Function.constUndefined, onSome: (lint) => lint(root, typed) }) } };
         return [config, { projects: { [root]: project } }] as const;
     });
 
@@ -325,6 +319,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
         pack,
         to: [flag, ...template],
         lock,
+        unscripted,
         prune,
     } = MANAGERS[manager];
     const argv = [manager, ...pack];
@@ -375,12 +370,13 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
         held.filter((file) => file === MANIFEST),
         Effect.fnUntraced(function* () {
             const config = yield* Effect.findFirst(scanned, (at) => fs.exists(join(workspaceRoot, at)));
-            const jscpd = yield* Effect.transposeOption(Option.map(config, (at) => workspace.memoize(at, readJscpd(workspaceRoot, at))));
-            const knip = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(findManifest('knip', base)), (at) => workspace.memoize(at, readKnip(at))));
-            const command = ['knip', ...(knipConfig === undefined ? [] : ['--config', knipConfig])];
+            const jscpd = yield* Option.map(config, (at) => workspace.memoize(at, readJscpd(workspaceRoot, at))).pipe(Effect.transposeOption);
+            const knip = yield* Option.map(Option.fromUndefinedOr(findManifest('knip', base)), (at) => workspace.memoize(at, readKnip(at))).pipe(Effect.transposeOption);
+            const foreign = manifests.flatMap(([, { manifest }]) => (hosted(manifest.os) || manifest.name === undefined ? [] : [`!${manifest.name}`]));
+            const command = ['knip', ...(knipConfig === undefined ? [] : ['--config', knipConfig]), ...foreign.flatMap((excluded) => ['--workspace', excluded])];
             const targets = Record.getSomes<string, TargetConfiguration>({
                 [`upgrade--${manager}`]: Option.some({
-                    options: { supported, lock: lock.map((step) => [manager, step]) },
+                    options: { supported, lock: lock.map((step) => [manager, step]), unscripted },
                     metadata: { help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } },
                 }),
                 [`clean--${manager}`]: Option.some({
@@ -399,9 +395,10 @@ const { createNodes, createDependencies } = infer(import.meta.url, `**/{${TSCONF
                 'check--knip': Option.map(knip, ({ inputs }) => ({
                     executor: 'nx:run-commands',
                     options: { command },
+                    dependsOn: [{ projects: ['*', ...foreign], target: 'codegen' }],
                     cache: true,
                     inputs: [posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'), ...inputs, posix.join('{workspaceRoot}', getLockFileName(manager)), { externalDependencies: ['knip'] }],
-                    metadata: { technologies: ['knip'], description: 'Reports unused files, exports, and dependencies of every workspace package', help: { command: `${exec} knip --help`, example: { args: ['--production'] } } },
+                    metadata: { technologies: ['knip'], description: 'Reports unused files, exports, and dependencies of every workspace package this host builds, after their codegen', help: { command: `${exec} knip --help`, example: { args: ['--production'] } } },
                 })),
             });
             return { projects: { '.': { metadata: { technologies: [manager] }, targets } } };

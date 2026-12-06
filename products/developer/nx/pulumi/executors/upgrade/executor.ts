@@ -57,7 +57,7 @@ const execute = executor(Upgrade, function* ({ dryRun }, { project, root }) {
     const text = yield* fs.readFileString(join(root, file));
     const edits = moves.flatMap(({ path, edits: values }) => values.flatMap(([key, value]) => modify(text, ['nx', 'metadata', 'pulumi', ...path, key], value, {})));
     yield* dryRun || edits.length === 0 ? Effect.void : fs.writeFileString(join(root, file), applyEdits(text, edits));
-    yield* Record.isEmptyRecord(failures) ? Effect.void : Effect.fail(Object.values(failures));
+    yield* Record.isEmptyRecord(failures) ? Effect.void : Effect.fail(Record.values(failures));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

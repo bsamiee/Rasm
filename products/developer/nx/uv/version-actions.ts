@@ -58,7 +58,7 @@ const parseRequirement = (row: string) => {
     return { head, name: normalize(name), specifier, marker, bounded: String.isNonEmpty(specifier.trim()) };
 };
 
-const parse = (text: string, requirement: Schema.Codec<string> = Schema.String) => Effect.flatMap(Effect.fromResult(Toml.parse(text)), Schema.decodeUnknownEffect(Manifest(requirement)));
+const parse = (text: string, requirement: Schema.Codec<string> = Schema.String) => Toml.parse(text).pipe(Effect.fromResult, Effect.flatMap(Schema.decodeUnknownEffect(Manifest(requirement))));
 
 const read = (tree: Tree, { data }: ProjectGraphProjectNode) =>
     Effect.fromNullishOr(tree.read(joinPathFragments(data.root, MANIFEST), 'utf-8')).pipe(
@@ -77,17 +77,13 @@ const read = (tree: Tree, { data }: ProjectGraphProjectNode) =>
 const UvVersionActions = versionActions(import.meta.url, {
     manifest: MANIFEST,
     lock: ['uv', 'lock', '--no-locked'],
-    read: ({ text }) =>
-        Effect.bindTo(
-            Effect.flatMap(parse(text), ({ project: { version } }) => semver(version)),
-            'currentVersion',
-        ),
+    read: ({ text }) => Effect.flatMap(parse(text), ({ project: { version } }) => semver(version)).pipe(Effect.bindTo('currentVersion')),
     write: ({ file, text }, next) => Effect.map(Effect.all([parse(text), pep440(next)]), ([manifest, version]) => ({ [file]: patch(text, { ...manifest, project: { ...manifest.project, version } }) })),
     readRegistry: Effect.fnUntraced(function* ({ projectGraphNode }, tree) {
         const { name } = yield* read(tree, projectGraphNode);
         const compile = ['uv', '--color', 'never', 'pip', 'compile', '-', '--no-deps', '--quiet', '--format', 'pylock.toml'] as const;
         const stdout = yield* spawn(compile, { cwd: join(tree.root, projectGraphNode.data.root), stdin: Stream.encodeText(Stream.make(name)) });
-        const { packages } = yield* Effect.flatMap(Effect.fromResult(Toml.parse(stdout)), Schema.decodeUnknownEffect(Pylock));
+        const { packages } = yield* Toml.parse(stdout).pipe(Effect.fromResult, Effect.flatMap(Schema.decodeUnknownEffect(Pylock)));
         return { currentVersion: yield* semver(packages[0].version), logText: compile.join(' ') };
     }),
     readRequirement: Effect.fnUntraced(

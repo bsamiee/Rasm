@@ -49,7 +49,10 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
             building.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset }))),
             (left, right) => left.preset === right.preset,
         );
-        const manifests = Array.dedupe(configurations.flatMap(({ manifest }) => Array.fromNullishOr(manifest)).filter((manifest) => findProjectForPath(manifest, roots) === root));
+        const manifests = Array.dedupeWith(
+            configurations.flatMap(({ vcpkg }) => Array.fromNullishOr(vcpkg)).filter(({ manifest }) => findProjectForPath(manifest, roots) === root),
+            (left, right) => left.manifest === right.manifest,
+        );
         const launched = linted.flatMap(({ configuration }) => configuration.tidy);
         const programs = Array.dedupe(launched.flatMap(({ launcher }) => launcher.split(';', 1))).filter((program) => !posix.isAbsolute(program));
         const configs = launched.flatMap(({ config }) =>
@@ -133,9 +136,12 @@ const inferProjects = ({ tree, name: top, presets, planned, configures, readings
             ),
             ...(manifests.length > 0 && {
                 'upgrade--vcpkg': {
-                    options: { cwd: root, commands: manifests.map((manifest) => ['vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(root, posix.dirname(manifest))}`]).map((apply) => ({ apply, preview: [...apply, '--dry-run', '--quiet'] })) },
-                    inputs: manifests.map((manifest) => workspacePath(posix.join(posix.dirname(manifest), '{vcpkg,vcpkg-configuration}.json'))),
-                    metadata: { description: `Moves the baselines of ${manifests.join(', ')} to the newest commit of each registry`, help: { command: 'vcpkg help x-update-baseline', example: { options: { dryRun: true } } } },
+                    options: {
+                        cwd: root,
+                        commands: manifests.map(({ manifest, installed }) => ['vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(root, posix.dirname(manifest))}`, `--x-install-root=${locate(root, installed)}`, '--x-wait-for-lock']).map((apply) => ({ apply, preview: [...apply, '--dry-run', '--quiet'] })),
+                    },
+                    inputs: manifests.map(({ manifest }) => workspacePath(posix.join(posix.dirname(manifest), '{vcpkg,vcpkg-configuration}.json'))),
+                    metadata: { description: `Moves the baselines of ${manifests.map(Struct.get('manifest')).join(', ')} to the newest commit of each registry`, help: { command: 'vcpkg help x-update-baseline', example: { options: { dryRun: true } } } },
                 },
             }),
         };

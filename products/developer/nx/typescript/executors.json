@@ -3,7 +3,7 @@
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#execute",
             "schema": "./executors/upgrade/schema.json",
-            "description": "Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since, stable before prerelease, then runs the lock commands"
+            "description": "Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, installs without scripts, moves supported-limited names against the installed packages, then runs the lock commands"
         }
     }
 }

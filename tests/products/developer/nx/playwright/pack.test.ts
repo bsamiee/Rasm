@@ -52,6 +52,7 @@ describe('pack--playwright of config projects whose own outputDir sits under out
         const { success } = await workspace.run(graph, 'e2e', 'pack--playwright');
 
         const packed = workspace.cached(graph, 'e2e', 'pack--playwright');
+
         expect({
             succeeded: [ran.success, success],
             written: [tested.size > 0, packed.size > 0],
@@ -92,6 +93,7 @@ describe('pack--playwright of config projects whose own outputDir sits under out
             .filter((file) => file.endsWith('.png'))
             .map((file) => dirname(dirname(file)))
             .sort();
+
         expect({ before: before.success, after: after.success, afterTest, afterPack: phases(), artifacts }).toStrictEqual({
             before: true,
             after: true,
@@ -185,6 +187,7 @@ describe('declared outputs of test--playwright', () => {
         const { success } = await workspace.run(graph, 'e2e', 'test--playwright');
 
         const written = workspace.files('node_modules', 'tmp').difference(before);
+
         expect({ success, reached: [...written].some((file) => basename(file) === writes), undeclared: [...written.difference(workspace.cached(graph, 'e2e', 'test--playwright'))] }).toStrictEqual({ success: true, reached: true, undeclared: [] });
     });
 

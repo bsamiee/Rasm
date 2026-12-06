@@ -133,6 +133,7 @@ describe('test mode', () => {
         const test = await workspace.graph({ createNodes });
 
         const owners = ({ nodes }: typeof test) => Object.values(nodes).flatMap(({ name, data }) => (data.targets?.['test--vitest'] === undefined ? [] : [name]));
+
         expect([owners(production), owners(test)]).toStrictEqual([['a'], ['b']]);
     });
 

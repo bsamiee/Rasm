@@ -46,8 +46,8 @@ const evaluate = Effect.fnUntraced(function* ({ entry, outDir, command }: { read
     const paged = existsSync(page);
     const buildable = library || paged || config.builder !== undefined || built.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
     const signals = config.plugins.some(({ name }) => name === nxReadySignal().name);
-    const modules = yield* Effect.promise(() => Promise.all(edges.filter(([, specifier]) => specifier === '@cloudflare/build-output-utils').map(([url]): Promise<unknown> => import(url))));
-    const emitted = yield* Schema.decodeUnknownEffect(Builds)(modules);
+    const outputs = edges.filter(([, specifier]) => specifier === '@cloudflare/build-output-utils');
+    const emitted = yield* Effect.forEach(outputs, ([url]) => Effect.promise((): Promise<unknown> => import(url)), { concurrency: 'unbounded' }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Builds)));
     return {
         page,
         cache: config.cacheDir,

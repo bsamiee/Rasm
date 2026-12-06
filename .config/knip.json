@@ -24,9 +24,6 @@
             "entry": ["skills/*/templates/*.ts", "skills/*/scripts/*/hooks/register.js"],
             "ignoreDependencies": ["@rasm/vite", "vite"]
         },
-        "products/apps/adobe/*/atelier": {
-            "entry": ["main.ts"]
-        },
         "products/apps/adobe/atelier/server": {
             "ignoreDependencies": ["es5-shim"]
         },

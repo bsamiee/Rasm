@@ -83,7 +83,7 @@ const readWorkspace = Effect.fnUntraced(function* (workspaceRoot: string, lock: 
         ).pipe(Effect.mapError((errors) => new Cause.UnknownError(errors, `${lock}: ${errors.join('; ')}`))),
     );
     const read = (file: string, keys: readonly string[]) => keys.reduce<unknown>((table, key) => (Predicate.hasProperty(table, key) ? table[key] : undefined), tables.get(file));
-    const project = (id: string) => Option.getOrUndefined(Option.flatMap(Record.get(locals, id), (at) => Schema.decodeUnknownOption(Project)(read(posix.join(at, MANIFEST), ['project']))));
+    const project = (id: string) => Option.flatMap(Record.get(locals, id), (at) => Schema.decodeUnknownOption(Project)(read(posix.join(at, MANIFEST), ['project']))).pipe(Option.getOrUndefined);
     const dependencies = (id: string) => (resolution[id]?.dependencies ?? []).map(Struct.get('id'));
     const extras = (id: string) => [id, ...(resolution[id]?.optional_dependencies ?? []).map(Struct.get('id'))];
     const names = (ids: Iterable<string>) => Array.dedupe(Array.fromIterable(ids).flatMap((id) => (id in locals ? Array.fromNullishOr(resolution[id]?.name) : []))).toSorted();

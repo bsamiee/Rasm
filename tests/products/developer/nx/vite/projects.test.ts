@@ -73,7 +73,7 @@ describe('projects the Vite targets join', () => {
         const { type: inferred, data } = graph.nodes['web'] ?? {};
 
         expect({
-            targets: Object.keys(data?.targets ?? {})
+            targets: Record.keys(data?.targets ?? {})
                 .filter((name) => /^(?:build|serve|preview)--vite$/u.test(name))
                 .toSorted(),
             type: inferred,

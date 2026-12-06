@@ -153,11 +153,15 @@ describe('central package versions', () => {
         const configs = decoded.projects[join(workspace.root, projectPath)]?.restore.configFilePaths ?? [];
 
         expect([configs.includes(join(workspace.root, member)), configs.includes(join(workspace.root, solution))]).toStrictEqual([true, false]);
+
         const hash = await workspace.hashed(graph, 'First', 'check--dotnet-restore');
         const after = await workspace.write({ [solution]: nugetConfig('https://changed.example/v3/index.json') }).graph({ createNodes, createDependencies });
+
         await expect(workspace.hashed(after, 'First', 'check--dotnet-restore')).resolves.toBe(hash);
         expect(after.nodes['First']?.data.targets?.['upgrade--dotnet']?.inputs).toContain(`{workspaceRoot}/${solution}`);
+
         const importedChange = await workspace.write({ [imported]: '<Project><!-- changed --></Project>\n' }).graph({ createNodes, createDependencies });
+
         await expect(workspace.hashed(importedChange, 'First', 'check--dotnet-restore')).resolves.not.toBe(hash);
     });
 

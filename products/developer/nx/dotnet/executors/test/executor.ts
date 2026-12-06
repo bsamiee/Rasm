@@ -1,6 +1,6 @@
 import { readJsonFile } from '@nx/devkit';
 import { executor, spawn } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Console, Effect, FileSystem, Formatter, Option, Path, PathFilter, Schema, String } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, flow, Formatter, Option, Path, PathFilter, Schema, String } from 'effect';
 import { ancestorDirectories } from 'nx/src/utils/registry-config/utils';
 import { type Element, parseXmlDocument } from 'slimdom';
 
@@ -12,6 +12,10 @@ const TRX_REPORTS = PathFilter.select('**/*.[tT][rR][xX]', { dot: true });
 const PASS_COUNTS = ['total', 'executed', 'passed'];
 const OTHER_COUNTS = ['failed', 'error', 'timeout', 'aborted', 'inconclusive', 'passedButRunAborted', 'notRunnable', 'notExecuted', 'disconnected', 'warning', 'completed', 'inProgress', 'pending'];
 const RESULT_TYPES = new Set(['UnitTestResult', 'TestResultAggregation']);
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Runner = Schema.Literals(['microsoft.testing.platform', 'vstest']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -139,22 +143,16 @@ const execute = executor(
         const cwd = path.dirname(projectFile);
         const directory = path.resolve(root, resultsDirectory, configuration);
         yield* spawn(['dotnet', 'restore', projectFile, '--no-dependencies', `-p:Configuration=${configuration}`, '-warnAsError'], { cwd });
-        const runner = yield* Option.match(
-            Option.filter(
-                Option.map(override, (name) => name.trim().toLowerCase()),
-                (name) => name === 'microsoft.testing.platform' || name === 'vstest',
-            ),
-            {
-                onSome: Effect.succeed,
-                onNone: Effect.fnUntraced(function* () {
-                    const global = yield* Effect.findFirst(
-                        ancestorDirectories(projectFile).map((at) => path.join(at, 'global.json')),
-                        (at) => Effect.match(fs.stat(at), { onFailure: () => false, onSuccess: ({ type }) => type === 'File' }),
-                    );
-                    return Option.map(global, (at) => readJsonFile<{ test?: { runner?: string } }>(at).test?.runner?.toLowerCase()).pipe(Option.getOrUndefined);
-                }),
-            },
-        );
+        const runner = yield* Option.match(override.pipe(Option.map(flow(String.trim, String.toLowerCase)), Option.filter(Schema.is(Runner))), {
+            onSome: Effect.succeed,
+            onNone: Effect.fnUntraced(function* () {
+                const global = yield* Effect.findFirst(
+                    ancestorDirectories(projectFile).map((at) => path.join(at, 'global.json')),
+                    (at) => Effect.match(fs.stat(at), { onFailure: () => false, onSuccess: ({ type }) => type === 'File' }),
+                );
+                return Option.map(global, (at) => readJsonFile<{ test?: { runner?: string } }>(at).test?.runner?.toLowerCase()).pipe(Option.getOrUndefined);
+            }),
+        });
         yield* fs.makeDirectory(directory, { recursive: true });
         const reports = yield* fs.makeTempDirectory({ directory, prefix: 'run-' });
         const [orchestrator, module] = Array.splitWhere(words, (word) => word === '--');

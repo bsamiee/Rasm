@@ -42,6 +42,7 @@ describe('readiness of storybook dev', () => {
 
         const lines = chunks.join('').split('\n');
         const [address, started] = [lines.findIndex((line) => /https?:\/\/[^\s/]+:\d+\//u.test(line)), lines.findIndex((line) => line.endsWith('dependent-started'))];
+
         expect({ announced: address >= 0, started: started >= 0, after: started > address }).toStrictEqual({ announced: true, started: true, after: true });
     });
 });

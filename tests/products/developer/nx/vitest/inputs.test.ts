@@ -54,6 +54,7 @@ describe('test--vitest inference reused across graph runs', () => {
 
     it('reuses the inferred targets of a root configuration while a file it never reads changes', async ({ workspace }) => {
         await workspace.write({ ...ROOT, [LOADS]: '', 'vitest.config.ts': `${counted('.')}export default { test: { projects: ['packages/*'] } };\n`, 'packages/a/package.json': '{"name":"a"}' }).graph({ createNodes });
+
         expect(loads(workspace.root)).toBeGreaterThan(0);
 
         const graph = await workspace.write({ [LOADS]: '', 'packages/a/notes.md': '# a\n' }).graph({ createNodes });

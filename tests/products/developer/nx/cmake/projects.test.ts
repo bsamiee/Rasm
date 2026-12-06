@@ -68,7 +68,9 @@ describe('inferred projects', () => {
         const configuring = configureTrees(workspace, await workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }).graph(cmake));
 
         await expect(configuring).rejects.toSatisfy(refused(/^cmake --preset default .*exited/u));
+
         const kept = await workspace.graph(cmake);
+
         expect(Record.keys(kept.nodes)).toStrictEqual(['Fixture']);
     });
 
@@ -118,7 +120,9 @@ describe('graph cache', () => {
         workspace.write({ ...tree, 'CMakePresets.json': presets({ pending: {} }) });
         const warned = vi.spyOn(console, 'warn');
         await workspace.graph(cmake);
+
         expect(warned).toHaveBeenCalledWith(expect.stringContaining('configure presets pending'));
+
         warned.mockClear();
 
         await workspace.graph(cmake);

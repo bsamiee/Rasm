@@ -42,6 +42,7 @@ describe('workspace root checks', () => {
 
         assert.strictEqual(run.status, scanned ? 0 : 1, run.stderr);
         const files = await hashed(workspace, graph, 'check--jscpd', 'jscpd');
+
         expect(files.includes(file)).toBe(scanned);
     });
 

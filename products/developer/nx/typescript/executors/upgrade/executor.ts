@@ -3,16 +3,29 @@ import { join } from 'node:path';
 import { readJsonFile } from '@nx/devkit';
 import { getCatalogManager } from '@nx/devkit/internal';
 import { executor, spawn } from '@rasm/nx/runtime';
-import { Array, Boolean, Cause, Console, DateTime, Effect, FileSystem, Filter, flow, Match, Option, Order, Predicate, Record, Result, Schema, SemVer, Struct } from 'effect';
+import { Array, Boolean, Cause, Console, DateTime, Effect, FileSystem, Filter, Match, Option, Order, Predicate, Record, Result, Schema, SemVer } from 'effect';
 import npa from 'npm-package-arg';
 import { fetchRegistryMetadata } from 'nx/src/utils/min-release-age/packument';
 import { packageRegistryView, parseRegistryViewJson } from 'nx/src/utils/package-manager';
 import { CST, Parser } from 'yaml';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Pin {
+    readonly file: string;
+    readonly tokens: readonly CST.Token[];
+    readonly name: string;
+    readonly token: CST.Token;
+    readonly registry: string;
+    readonly version: SemVer.SemVer;
+    readonly spelled: string;
+}
+type Bounds = Readonly<Record<string, readonly (readonly [tag: string, version: string])[]>>;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Releases = Schema.Struct({ distTags: Schema.Record(Schema.String, Schema.String), time: Schema.Record(Schema.String, Schema.DateTimeUtcFromString) });
-const Release = Schema.Struct({ deprecated: Schema.optionalKey(Schema.String) });
+const Release = Schema.Struct({ deprecated: Schema.optionalKey(Schema.String), dependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.optionalKey) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,6 +46,52 @@ const select = (token: CST.Token | undefined): ReturnType<typeof read> =>
               ),
           );
 
+const unanswered = (subject: string) => (cause: unknown) => new Cause.UnknownError(cause, `${subject}: no releases read from its registry`);
+
+const releases = (registry: string) => Effect.tryPromise({ try: () => fetchRegistryMetadata(registry), catch: unanswered(registry) }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Releases)));
+
+const manifest = (registry: string, version: string) => Effect.tryPromise({ try: () => packageRegistryView(registry, version, ['deprecated', 'dependencies', 'version', '--json']), catch: unanswered(`${registry}@${version}`) }).pipe(Effect.map(parseRegistryViewJson), Effect.flatMap(Schema.decodeUnknownEffect(Release)));
+
+const siblings = (dependencies: Readonly<Record<string, string>>, seen: ReadonlySet<string>) =>
+    Record.toEntries(dependencies).flatMap(([name, spec]) => {
+        const parsed = npa.resolve(name, spec);
+        const { type, name: registry, fetchSpec: version } = parsed.type === 'alias' ? parsed.subSpec : parsed;
+        return type === 'version' && registry !== null && version !== null && !seen.has(registry) ? [{ registry, version, seen: new Set([...seen, registry]) }] : [];
+    });
+
+const complete = (dependencies: Readonly<Record<string, string>>, seen: ReadonlySet<string>): Effect.Effect<boolean, Cause.UnknownError | Schema.SchemaError> => Effect.map(Effect.forEach(siblings(dependencies, seen), released, { concurrency: 'unbounded' }), Boolean.every);
+
+const released = Effect.fnUntraced(function* ({ registry, version, seen }: { readonly registry: string; readonly version: string; readonly seen: ReadonlySet<string> }) {
+    const { time } = yield* releases(registry);
+    return Record.has(time, version) && (yield* complete((yield* manifest(registry, version)).dependencies ?? {}, seen));
+});
+
+const installable = Effect.fnUntraced(function* (registry: string, version: string) {
+    const { deprecated, dependencies = {} } = yield* manifest(registry, version);
+    return deprecated === undefined && (yield* complete(dependencies, new Set([registry])));
+});
+
+const ranked = Order.mapInput(Order.Tuple([SemVer.Order, Boolean.Order, DateTime.Order]), ({ version, published }: { readonly version: SemVer.SemVer; readonly published: DateTime.Utc }) => [SemVer.release(version), !SemVer.isPrerelease(version), published] as const);
+
+const newest = Effect.fnUntraced(function* ({ name, registry, version }: Pin, bounds: Bounds) {
+    const { distTags, time } = yield* releases(registry);
+    const pin = { version, published: time[SemVer.format(version)] ?? DateTime.makeUnsafe(0) };
+    const heads = (bounds[name] ?? Record.toEntries(distTags)).flatMap(([tag, text]) => Option.toArray(Option.all({ tag: Option.some(tag), version: Result.getSuccess(SemVer.parse(text)), published: Record.get(time, text) })));
+    const newer = heads.filter((head) => ranked(head, pin) > 0 && DateTime.isGreaterThanOrEqualTo(head.published, pin.published)).toSorted(Order.flip(ranked));
+    return yield* Effect.findFirst(newer, (head) => installable(registry, SemVer.format(head.version)));
+});
+
+const advance = Effect.fnUntraced(function* (pins: readonly Pin[], bounds: Bounds, { root, dryRun }: { readonly root: string; readonly dryRun: boolean }) {
+    const fs = yield* FileSystem.FileSystem;
+    const [moved, failures] = yield* Effect.partition(Record.values(Array.groupBy(pins, ({ name, spelled, version }) => `${name}@${spelled}${SemVer.format(version)}`)), (group) => Effect.map(newest(Array.headNonEmpty(group), bounds), (head) => Array.cartesian(group, Option.toArray(head))), { concurrency: 16 });
+    const moves = moved.flat();
+    yield* Effect.forEach(moves, ([{ file, name, version }, head]) => Console.log(`${name} ${SemVer.format(version)} -> ${SemVer.format(head.version)} (${head.tag}, published ${DateTime.formatIso(head.published)}) in ${file}`), { discard: true });
+    yield* Effect.forEach(moves, ([{ token, spelled }, head]) => Effect.sync(() => CST.setScalarValue(token, `${spelled}${SemVer.format(head.version)}`)), { discard: true });
+    const written = dryRun ? [] : [...new Map(moves.map(([{ file, tokens }]) => [file, tokens] as const))];
+    yield* Effect.forEach(written, ([file, tokens]) => fs.writeFileString(join(root, file), tokens.map((token) => CST.stringify(token)).join('')), { discard: true });
+    return { written, failures };
+});
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const execute = executor(
@@ -40,12 +99,14 @@ const execute = executor(
         dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
         lock: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Commands run in order from the workspace root once a pin moves' }),
         supported: Schema.Record(Schema.String, Schema.Struct({ package: Schema.String, file: Schema.String, path: Schema.Array(Schema.String) })).annotate({ description: 'Pinned names limited to versions that a JSON file of an installed package, or of its optional dependency, holds as keys at path' }),
+        unscripted: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Flags each lock command takes to install without lifecycle scripts', default: [] }),
     }).annotate({
-        description: 'Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since, stable before prerelease, then runs the lock commands',
+        description:
+            'Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, installs without scripts, moves supported-limited names against the installed packages, then runs the lock commands',
     }),
-    function* ({ dryRun, lock, supported }, { root, projectsConfigurations }) {
+    function* ({ dryRun, lock, supported, unscripted = [] }, { root, projectsConfigurations }) {
         const fs = yield* FileSystem.FileSystem;
-        const bounds = yield* Effect.all(
+        const installed = Effect.all(
             Record.map(
                 supported,
                 Effect.fnUntraced(function* ({ package: owner, file, path }) {
@@ -62,11 +123,11 @@ const execute = executor(
                         catch: (cause) => new Cause.UnknownError(cause, `${owner} and its installed optional dependencies hold no ${file}`),
                     });
                     const listing = path.reduce<unknown>((node, key) => (Predicate.hasProperty(node, key) ? node[key] : undefined), document);
-                    return Predicate.isObject(listing) ? Object.keys(listing).map((version) => [owner, version] as const) : yield* new Cause.UnknownError(document, `${file} of ${owner} holds no object at ${path.join('.')}`);
+                    return Predicate.isObject(listing) ? Record.keys(listing).map((version) => [owner, version] as const) : yield* new Cause.UnknownError(document, `${file} of ${owner} holds no object at ${path.join('.')}`);
                 }),
             ),
         );
-        const files = yield* Effect.filter(Array.dedupe([...(getCatalogManager(root)?.getCatalogDefinitionFilePaths() ?? []), ...Object.values(projectsConfigurations.projects).map((project) => join(project.root, 'package.json'))]), (file) => fs.exists(join(root, file)));
+        const files = yield* Effect.filter(Array.dedupe([...(getCatalogManager(root)?.getCatalogDefinitionFilePaths() ?? []), ...Record.values(projectsConfigurations.projects).map((project) => join(project.root, 'package.json'))]), (file) => fs.exists(join(root, file)));
         const opened = yield* Effect.forEach(files, (file) => Effect.map(fs.readFileString(join(root, file)), (text) => ({ file, tokens: [...new Parser().parse(text)] })));
         const rows = opened.flatMap(({ file, tokens }) => tokens.flatMap(select).map((row) => ({ file, tokens, ...row })));
         const pinned = rows.flatMap(({ name, token, ...row }) =>
@@ -81,33 +142,13 @@ const execute = executor(
                 }),
             ),
         );
-        const ranked = Order.mapInput(Order.Tuple([SemVer.Order, Boolean.Order, DateTime.Order]), ({ version, published }: { readonly version: SemVer.SemVer; readonly published: DateTime.Utc }) => [SemVer.release(version), !SemVer.isPrerelease(version), published] as const);
-        const [moved, failures] = yield* Effect.partition(
-            Object.values(Array.groupBy(pinned, ({ name, spelled, version }) => `${name}@${spelled}${SemVer.format(version)}`)),
-            Effect.fnUntraced(function* (pins) {
-                const { name, registry, version } = Array.headNonEmpty(pins);
-                const unanswered = (cause: unknown) => new Cause.UnknownError(cause, `${registry}: no releases read from its registry`);
-                const { distTags, time } = yield* Effect.tryPromise({ try: () => fetchRegistryMetadata(registry), catch: unanswered }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Releases)));
-                const pin = { version, published: time[SemVer.format(version)] ?? DateTime.makeUnsafe(0) };
-                const heads = (bounds[name] ?? Record.toEntries(distTags)).flatMap(([tag, text]) => Option.toArray(Option.all({ tag: Option.some(tag), version: Result.getSuccess(SemVer.parse(text)), published: Record.get(time, text) })));
-                const newer = heads.filter((head) => ranked(head, pin) > 0 && DateTime.isGreaterThanOrEqualTo(head.published, pin.published)).toSorted(Order.flip(ranked));
-                const newest = yield* Effect.findFirst(newer, (head) =>
-                    Effect.tryPromise({ try: () => packageRegistryView(registry, SemVer.format(head.version), ['deprecated', 'version', '--json']), catch: unanswered }).pipe(
-                        Effect.map(parseRegistryViewJson),
-                        Effect.flatMap(Schema.decodeUnknownEffect(Release)),
-                        Effect.map(flow(Struct.get('deprecated'), Predicate.isUndefined)),
-                    ),
-                );
-                return Array.cartesianWith(pins, Option.toArray(newest), (row, head) => ({ ...row, head }));
-            }),
-            { concurrency: 16 },
-        );
-        const moves = moved.flat();
-        yield* Effect.forEach(moves, ({ file, name, version, head }) => Console.log(`${name} ${SemVer.format(version)} -> ${SemVer.format(head.version)} (${head.tag}, published ${DateTime.formatIso(head.published)}) in ${file}`), { discard: true });
-        yield* Effect.forEach(moves, ({ token, spelled, head }) => Effect.sync(() => CST.setScalarValue(token, `${spelled}${SemVer.format(head.version)}`)), { discard: true });
-        const written = dryRun ? [] : [...new Map(moves.map(({ file, tokens }) => [file, tokens]))];
-        yield* Effect.forEach(written, ([file, tokens]) => fs.writeFileString(join(root, file), tokens.map((token) => CST.stringify(token)).join('')), { discard: true });
-        yield* Effect.forEach(written.length === 0 ? [] : lock, (argv) => spawn(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        const relock = (flags: readonly string[]) => Effect.forEach(lock, (argv) => spawn([...argv, ...flags], { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        const limited = (row: Pin) => Record.has(supported, row.name);
+        const free = yield* advance(pinned.filter(Predicate.not(limited)), {}, { root, dryRun });
+        yield* free.written.length === 0 ? Effect.void : relock(unscripted);
+        const held = yield* advance(pinned.filter(limited), yield* installed, { root, dryRun });
+        yield* free.written.length + held.written.length === 0 ? Effect.void : relock([]);
+        const failures = [...free.failures, ...held.failures];
         yield* failures.length === 0 ? Effect.void : Effect.fail(failures);
     },
 );

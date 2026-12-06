@@ -59,7 +59,7 @@ const execute = executor(
         );
         yield* stale.some(({ home }) => home === env['HOME']) ? Effect.ignore(spawn(['killall', '-HUP', 'replayd'], { cwd })) : Effect.void;
         const kept = Array.cartesianWith(Array.fromNullishOr(symbols), applications, (folder, { archive, FULL_PRODUCT_NAME }) => [join(archive, 'dSYMs', `${FULL_PRODUCT_NAME}.dSYM`), resolve(cwd, folder, `${FULL_PRODUCT_NAME}.dSYM`)] as const);
-        yield* Effect.forEach(kept, ([from, to]) => Effect.when(Effect.andThen(fs.remove(to, { recursive: true, force: true }), fs.copy(from, to)), fs.exists(from)), { discard: true });
+        yield* Effect.forEach(kept, ([from, to]) => fs.remove(to, { recursive: true, force: true }).pipe(Effect.andThen(fs.copy(from, to)), Effect.when(fs.exists(from))), { discard: true });
         const pairs = applications.map(({ folder, FULL_PRODUCT_NAME, INSTALL_PATH }) => [join(folder, FULL_PRODUCT_NAME), join(INSTALL_PATH, FULL_PRODUCT_NAME)] as const);
         yield* install(pairs);
         yield* Effect.forEach(pairs, ([, to]) => Effect.when(spawn(['open', '-n', '-g', '-j', '-W', to], { cwd }), fs.exists(join(to, 'Contents', 'Library', 'LaunchAgents'))), { discard: true });

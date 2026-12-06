@@ -105,6 +105,7 @@ describe('one MSBuild run per batch', () => {
         );
 
         const after = vi.getRealSystemTime();
+
         expect(ran).toStrictEqual({ 'lib:build--dotnet': taskTimes(before, after), 'app:build--dotnet': taskTimes(before, after) });
         expect((ran['app:build--dotnet']?.endTime ?? 0) - (ran['lib:build--dotnet']?.endTime ?? 0)).toBeGreaterThan(0);
     });

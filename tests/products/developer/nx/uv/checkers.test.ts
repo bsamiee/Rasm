@@ -95,6 +95,7 @@ describe('checker targets', () => {
         const runs = [await workspace.run(graph, 'library', 'check--mypy'), await workspace.run(graph, 'library', 'test--pytest'), await workspace.run(graph, 'library', 'check--mypy'), await workspace.run(graph, 'library', 'test--pytest')];
 
         const kept = workspace.files('.venv');
+
         expect(runs.map(({ success }) => success)).toStrictEqual([true, true, true, true]);
         expect(['dev/pyvenv.cfg', 'test/pyvenv.cfg', '.mypy_cache/CACHEDIR.TAG', '.pytest_cache/CACHEDIR.TAG'].filter((file) => !kept.has(`tmp/environments/library/${file}`))).toStrictEqual([]);
     });
@@ -214,6 +215,7 @@ describe('checker targets', () => {
         const result = await workspace.run(graph, 'uv-tutorial', 'check--ty');
 
         const installed = new Set([...workspace.files('.venv')].filter((file) => file.startsWith('tmp/environments/uv-tutorial/dev/') && file.endsWith('.dist-info/METADATA')).map((file) => posix.basename(posix.dirname(file)).replace(/-[^-]+\.dist-info$/u, '')));
+
         expect([result.success, installed.has('ty'), installed.has('iniconfig')]).toStrictEqual([true, true, false]);
     });
 
@@ -243,6 +245,7 @@ describe('checker targets', () => {
         const edited = await workspace.write({ [file]: content }).graph(uv);
 
         const after = await Promise.all(tasks.map(({ project, target }) => workspace.hashed(edited, project, target)));
+
         expect(after.map((hash, index) => hash === before[index])).toStrictEqual([false, false, false]);
     });
 
@@ -268,6 +271,7 @@ describe('checker targets', () => {
         await workspace.write(edited).graph(uv);
 
         const [after, failed] = [await workspace.hashed(graph, project, target), await workspace.run(graph, project, target)];
+
         expect([passed.success, failed.success, after === before]).toStrictEqual([true, false, false]);
     });
 
@@ -317,6 +321,7 @@ describe('checker targets', () => {
         const edits = await workspace.write(edited).graph(uv);
 
         const after = await Promise.all(changed.map(({ project, target }) => workspace.hashed(edits, project, target)));
+
         expect(changed.map(({ project, target }, index) => ({ project, target, changes: after[index] !== before[index] }))).toStrictEqual(changed);
     });
 
@@ -342,6 +347,7 @@ describe('checker targets', () => {
 
         const options = await Promise.all(Record.keys(ranges).map((name) => targetOptions(Commanded, graph, name, 'check--mypy')));
         const floors = Array.zipWith(Record.keys(ranges), options, (name, { command }) => [name, /--python-version (?<minor>\S+)/u.exec(command)?.groups?.['minor']] as const);
+
         expect(Record.fromEntries(floors)).toStrictEqual({ floored: '3.13', wildcard: '3.13', compatible: '3.13', above: '3.12', bounded: '3.13', excluding: '3.13' });
     });
 
@@ -379,6 +385,7 @@ describe('checker targets', () => {
         await workspace.write({ 'proj/conftest.py': '' }).graph(uv);
 
         const after = await workspace.hashed(graph, 'library', 'test--pytest');
+
         expect(after).not.toBe(before);
     });
 });

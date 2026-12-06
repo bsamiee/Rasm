@@ -38,7 +38,7 @@ describe('@rasm/nx-distribution under Windows path separators', () => {
         const graph = await workspace.write({ ...files, ...ENGINE }).graph({ createNodes });
 
         expect(unportable(graph)).toStrictEqual([]);
-        expect(Object.keys(graph.nodes).toSorted()).toStrictEqual(['Game', 'Marker', 'Retired', 'Tools', 'arches', 'com.example.bridge', 'site']);
+        expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['Game', 'Marker', 'Retired', 'Tools', 'arches', 'com.example.bridge', 'site']);
     });
 
     it('builds a nested project under its parent-relative engine, naming each plug-in manifest it loads by workspace path, after installing the one outside its folders, linking only the plug-ins it enables', async ({ workspace }) => {

@@ -165,7 +165,7 @@ const { createNodes, preTasksExecution, postTasksExecution } = infer(
                 );
         }, Effect.provide(FetchHttpClient.layer)),
         after: Effect.fnUntraced(function* (_, { taskResults }) {
-            const results = Object.values(taskResults);
+            const results = Record.values(taskResults);
             const unsuccessful = (yield* ANNOTATED) ? results.filter(({ status }) => status === 'failure' || status === 'stopped') : [];
             yield* Effect.forEach(unsuccessful, ({ task: { id }, status, code }) => Effect.log(`::error title=${id.replaceAll(/[%\r\n:,]/gu, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[%\r\n]/gu, encodeURIComponent)}`), { discard: true });
             yield* Effect.when(

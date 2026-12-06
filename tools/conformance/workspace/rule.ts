@@ -23,9 +23,9 @@ export default createConformanceRule({
             const valid = validator.compile(settings);
             const nxJson = readNxJson(tree) ?? {};
             const { error, nxReleaseConfig } = yield* Effect.promise(() => createNxReleaseConfig(projectGraph, fileMapCache.fileMap.projectFileMap, nxJson.release));
-            const selected = new Set(Object.values(nxReleaseConfig?.groups ?? {}).flatMap(({ projects }) => projects));
+            const selected = new Set(Record.values(nxReleaseConfig?.groups ?? {}).flatMap(({ projects }) => projects));
             const installed = pipe(
-                Object.values(projectGraph.externalNodes ?? {}),
+                Record.values(projectGraph.externalNodes ?? {}),
                 Array.filter(({ type, data }) => type === 'npm' && ALIGNED.has(data.packageName)),
                 Array.groupBy(({ data }) => data.version),
                 Record.collect((version, held) => `${version} (${Array.dedupe(held.map(({ data }) => data.packageName)).join(', ')})`),
@@ -34,7 +34,7 @@ export default createConformanceRule({
                 ...(valid(nxJson) ? [] : [{ file: 'nx.json', message: `nx.json ${validator.errorsText(valid.errors)}` }]),
                 ...(installed.length > 1 ? [{ workspaceViolation: true, message: `Installs nx and its migration group at ${installed.join('; ')}, move each to one version` }] : []),
                 ...(error === null
-                    ? Object.values(projectGraph.nodes)
+                    ? Record.values(projectGraph.nodes)
                           .filter(({ name, data: { release = {} } }) => !selected.has(name) && Object.values(release).some(Predicate.isNotUndefined))
                           .map(({ name }) => ({ sourceProject: name, message: `${name} holds release configuration outside nx.json release projects, select the project or drop it` }))
                     : [{ file: 'nx.json', message: `nx.json release ${error.code} ${Formatter.format(error.data)}` }]),

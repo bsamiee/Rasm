@@ -100,14 +100,13 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, tree: strin
     const { folder, failed, projects, targets, files, source, built, variable, tidy } = yield* readReply(workspaceRoot, tree, preset);
     const fs = yield* FileSystem.FileSystem;
     const cwd = join(workspaceRoot, tree);
-    const manifest = variable('VCPKG_MANIFEST_DIR');
-    const stated = Option.all({ manifest, installed: variable('VCPKG_INSTALLED_DIR'), triplet: variable('VCPKG_TARGET_TRIPLET') });
+    const stated = Option.all({ manifest: variable('VCPKG_MANIFEST_DIR'), installed: variable('VCPKG_INSTALLED_DIR'), triplet: variable('VCPKG_TARGET_TRIPLET') });
     const listed = Effect.flatMap(spawn(['ctest', '--test-dir', folder, '--show-only=json-v1'], { cwd }), decode(Tests, `ctest --test-dir ${folder}`));
-    const ported = Effect.forEach(Option.toArray(stated), (at) => findPorts({ ...at, overlays: variable(OVERLAYS) }, cwd));
+    const ported = Option.map(stated, (at) => findPorts({ ...at, overlays: variable(OVERLAYS) }, cwd)).pipe(Effect.transposeOption);
     const [{ backtraceGraph, tests }, ports] = yield* Effect.all([listed, ported], { concurrency: 'unbounded' });
     const rooted = [
         ...projects.map((project) => ({ ...project, manifest: posix.join(project.root, MANIFEST), artifacts: Array.empty<string>() })),
-        ...ports.flat().map(({ name, root, directory, artifacts }) => ({ name, root: source(root), directory: source(directory), manifest: posix.join(source(root), 'vcpkg.json'), install: false, directories: [], artifacts: artifacts.map(source) })),
+        ...Option.getOrElse(ports, Array.empty).map(({ name, root, directory, artifacts }) => ({ name, root: source(root), directory: source(directory), manifest: posix.join(source(root), 'vcpkg.json'), install: false, directories: [], artifacts: artifacts.map(source) })),
     ];
     const sources = [...files.inputs, ...targets.flatMap(({ sources: compiled = [], interfaceSources = [] }) => [...compiled, ...interfaceSources])].map(({ path }) => source(path));
     const candidates = Array.dedupe([...rooted.map(Struct.get('manifest')), ...sources]).map(escapeGlob);
@@ -154,8 +153,8 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, tree: strin
     const globs = (files.globsDependent ?? [])
         .filter(({ relative: base, paths }) => Array.isReadonlyArrayEmpty(paths) || paths.some((path) => inputs.includes(source(join(...Array.fromNullishOr(base), path)))))
         .map(({ expression, recurse }) => source(recurse === true ? join(dirname(expression), '**', basename(expression)) : expression));
-    const manifests = Option.toArray(manifest).map((at) => source(join(at, 'vcpkg.json')));
-    return { preset, failed, folder: built('.'), tidy, inputs, globs: Array.dedupe(globs).filter((at) => isContainedRelativePath(at) && !ancestorDirectories(at).includes(built('.'))), manifest: manifests.find((at) => inputs.includes(at)), members, edges };
+    const manifests = Option.toArray(stated).map(({ manifest, installed }) => ({ manifest: source(join(manifest, 'vcpkg.json')), installed: source(installed) }));
+    return { preset, failed, folder: built('.'), tidy, inputs, globs: Array.dedupe(globs).filter((at) => isContainedRelativePath(at) && !ancestorDirectories(at).includes(built('.'))), vcpkg: manifests.find(({ manifest }) => inputs.includes(manifest)), members, edges };
 });
 
 const evaluate = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {

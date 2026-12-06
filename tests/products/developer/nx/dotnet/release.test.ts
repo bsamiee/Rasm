@@ -42,6 +42,7 @@ describe('release of a packable project stating its Version', () => {
         flushChanges(workspace.root, tree.listChanges());
 
         const read = (file: string) => readFileSync(join(workspace.root, file), 'utf-8');
+
         expect({
             version: evaluated(workspace),
             shipped: [read('libs/Lib/AnalyzerReleases.Shipped.md'), read('libs/Rules/AnalyzerReleases.Shipped.md')],
@@ -64,6 +65,7 @@ describe('release of a packable project stating its Version', () => {
         flushChanges(workspace.root, tree.listChanges());
 
         const read = (file: string) => readFileSync(join(workspace.root, file), 'utf-8');
+
         expect([evaluated(workspace), read('libs/Lib/AnalyzerReleases.Shipped.md'), read('libs/Lib/AnalyzerReleases.Unshipped.md')]).toStrictEqual(['1.3.0-alpha.1', FILES['libs/Lib/AnalyzerReleases.Shipped.md'], FILES['libs/Lib/AnalyzerReleases.Unshipped.md']]);
     });
 

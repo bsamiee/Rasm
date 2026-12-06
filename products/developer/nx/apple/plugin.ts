@@ -54,8 +54,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, FILES, functi
     const { workspaceRoot, forEach, link } = workspace;
     const fs = yield* FileSystem.FileSystem;
     const manifests = (yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, ['**/Package.swift']))).toSorted();
-    const selected = Effect.firstSuccessOf([Config.String('DEVELOPER_DIR'), fs.readLink('/var/db/xcode_select_link'), Effect.map(spawn(['xcode-select', '--print-path'], { cwd: workspaceRoot }), (at) => at.trim())]);
-    const developer = yield* Effect.option(Effect.tap(selected, (path) => fs.access(path)));
+    const developer = yield* Effect.firstSuccessOf([Config.String('DEVELOPER_DIR'), fs.readLink('/var/db/xcode_select_link'), Effect.map(spawn(['xcode-select', '--print-path'], { cwd: workspaceRoot }), (at) => at.trim())]).pipe(Effect.tap(fs.access), Effect.option);
     const containers = yield* xcodeContainers(workspace, files, manifests, developer);
     const packages = yield* swiftPackages(workspace, manifests, developer, containers);
     const parts = [...packages.parts, ...containers.map((container) => xcodePart(workspace, container, packages))];

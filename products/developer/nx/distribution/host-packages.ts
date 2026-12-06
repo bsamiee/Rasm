@@ -10,7 +10,7 @@ import { install } from '@rasm/nx/install';
 import { type executor, spawn } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
-import { Array, Cause, Config, Console, Duration, Effect, FileSystem, Glob, Match, Option, Order, pipe, Predicate, Record, Result, Schedule, Schema, type Scope, SemVer, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, Console, Duration, Effect, FileSystem, flow, Glob, Match, Option, Order, pipe, Predicate, Record, Result, Schedule, Schema, type Scope, SemVer, Stream, String, Struct } from 'effect';
 import { Toml, Yaml, Zip } from 'effect/encoding';
 import { HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
@@ -345,7 +345,7 @@ const settings = (page: string, controls: readonly Control[], fields: Readonly<R
     controls.flatMap(({ role, name = '', value, checked = false }) =>
         Match.value(role).pipe(
             Match.when('checkbox', () => (checked === (Schema.is(Data)(name) ? data.includes(name) : true) ? [] : [{ said: `${checked ? 'clear' : 'check'} "${name}"`, apply: press(page, 'checkbox', name) }])),
-            Match.when(Match.is('textbox', 'combobox'), (kind) => Option.toArray(Option.filter(Record.get(fields, name), (want) => want !== value)).map((want) => ({ said: `set ${kind} "${name}" to ${JSON.stringify(want)}`, apply: { textbox: fill, combobox: choose }[kind](page, name, want) }))),
+            Match.when(Match.is('textbox', 'combobox'), (kind) => Option.toArray(Record.get(fields, name)).flatMap((want) => (want === value ? [] : [{ said: `set ${kind} "${name}" to ${JSON.stringify(want)}`, apply: { textbox: fill, combobox: choose }[kind](page, name, want) }]))),
             Match.orElse(() => []),
         ),
     );
@@ -377,7 +377,7 @@ const HOSTS: readonly Host[] = [
                     return Option.some({ name: id, version, ...(supported !== undefined && { platforms: supported, foreign: !supported.includes(`${BLENDER[platform]}-${arch}`) }) });
                 }),
             ),
-        write: (text, version) => Effect.map(Effect.fromResult(Toml.parse(text)), (document) => patch(text, { ...document, version })),
+        write: (text, version) => Effect.fromResult(Toml.parse(text)).pipe(Effect.map((document) => patch(text, { ...document, version }))),
         build: { executor: 'extension-build', command: 'blender_ext.py build', help: `uv ${BUILDER.map(quoteShellArg).join(' ')} build --help`, options: (manifest) => ({ manifest, builder: BUILDER }) },
         check: { command: 'blender_ext.py validate', help: `uv ${BUILDER.map(quoteShellArg).join(' ')} validate --help`, argv: ['uv', ...BUILDER, 'validate'] },
         install: {
@@ -401,11 +401,11 @@ const HOSTS: readonly Host[] = [
                         const state = `lists ${listed.map((extension) => [extension.version, ...(extension.platforms ?? [])].join(' ')).join(', ') || 'no version'}`;
                         const push = Effect.promise(() => openAsBlob(at)).pipe(
                             Effect.map((archive) => HttpClientRequest.bodyFormDataRecord(HttpClientRequest.post(`${store}/api/v1/extensions/${name}/versions/upload/`), { version_file: new File([archive], basename(at)) })),
-                            Effect.flatMap((request) => HttpClient.execute(HttpClientRequest.bearerToken(request, token))),
+                            Effect.flatMap((request) => request.pipe(HttpClientRequest.bearerToken(token), HttpClient.execute)),
                             Effect.flatMap(
                                 HttpClientResponse.matchStatus({
                                     404: () => Effect.succeed(`holds no extension ${name}, its first version uploads by hand at ${store}/submit/`),
-                                    orElse: (response) => Effect.flatMap(HttpClientResponse.filterStatusOk(response), Struct.get('text')),
+                                    orElse: flow(HttpClientResponse.filterStatusOk, Effect.flatMap(Struct.get('text'))),
                                 }),
                             ),
                         );
@@ -435,7 +435,7 @@ const HOSTS: readonly Host[] = [
             const sdks = yield* Effect.forEach(
                 Record.toEntries(nativeSdks),
                 Effect.fnUntraced(function* ([variable, version]) {
-                    const header = join(yield* Effect.flatMap(Config.option(Config.String(variable)), Effect.fromOption), version);
+                    const header = join(yield* Config.String(variable).pipe(Config.option, Effect.flatMap(Effect.fromOption)), version);
                     const stubs = yield* fs.glob('lib/*.tbd', { root: dirname(header) });
                     const libraries = yield* Effect.forEach(stubs, (stub) => Effect.flatMap(fs.readFileString(join(dirname(header), stub)), Schema.decodeEffect(Stub)));
                     return { header, names: libraries.flatMap(({ main_library }) => main_library.install_names) };
@@ -456,14 +456,14 @@ const HOSTS: readonly Host[] = [
             const retag = (name: string) => name.replace(/(?<=-)(?:any|rh\d+_\d+)(?=-(?:mac|win|any)\.yak$)/iu, (built) => (built.localeCompare(tag, 'en', { numeric: true }) < 0 ? tag : built));
             yield* Effect.forEach(yield* fs.glob('*.yak', { root: stage }), (name) => fs.copyFile(join(stage, name), join(dirname(file), retag(name))), { discard: true });
         }),
-        install: { command: 'yak install, loaded at the next start', help: 'yak install --help', platforms: Struct.keys(YAK), run: ({ at, name }, words) => Effect.asVoid(Effect.andThen(spawn(['yak', 'uninstall', name]), spawn(['yak', 'install', at, ...words]))) },
+        install: { command: 'yak install, loaded at the next start', help: 'yak install --help', platforms: Struct.keys(YAK), run: ({ at, name }, words) => spawn(['yak', 'uninstall', name]).pipe(Effect.andThen(spawn(['yak', 'install', at, ...words])), Effect.asVoid) },
         publish: {
             store: 'https://yak.rhino3d.com',
             command: 'yak push',
             credential: 'YAK_TOKEN',
             open: ({ at, name, version }, store, token, { __unparsed__: words }) =>
                 HttpClient.get(`${store}/versions/${name}/${version}`).pipe(
-                    Effect.flatMap(HttpClientResponse.matchStatus({ 404: () => Effect.succeed<typeof Distributions.Type>({ distributions: [] }), orElse: (response) => Effect.flatMap(HttpClientResponse.filterStatusOk(response), HttpClientResponse.schemaBodyJson(Distributions)) })),
+                    Effect.flatMap(HttpClientResponse.matchStatus({ 404: () => Effect.succeed<typeof Distributions.Type>({ distributions: [] }), orElse: flow(HttpClientResponse.filterStatusOk, Effect.flatMap(HttpClientResponse.schemaBodyJson(Distributions))) })),
                     Effect.map(({ distributions }) => ({
                         state: `holds ${distributions.map(Struct.get('filename')).join(', ') || 'no file'} of ${version}`,
                         ...(!distributions.some(({ filename }) => filename.toLowerCase() === basename(at).toLowerCase()) && { push: spawn(['yak', 'push', at, '--source', store, ...words], { env: { YAK_TOKEN: token } }) }),
@@ -475,7 +475,7 @@ const HOSTS: readonly Host[] = [
         manifest: UxpManifest.file,
         technology: 'uxp',
         archive: UxpPackage.archive,
-        read: (text) => Effect.succeed(Option.map(Schema.decodeOption(UxpManifest.Package)(text), ({ id, version }) => ({ name: id, version: SemVer.format(version) }))),
+        read: (text) => Effect.succeed(Schema.decodeOption(UxpManifest.Package)(text).pipe(Option.map(({ id, version }) => ({ name: id, version: SemVer.format(version) })))),
         write: setVersion,
         build: { executor: 'package', command: 'a .ccx zip' },
         pack: zip,
@@ -501,7 +501,7 @@ const HOSTS: readonly Host[] = [
         technology: 'chrome',
         archive: '.zip',
         parallelism: false,
-        read: (text, file) => Effect.succeed(Option.map(Schema.decodeOption(Chrome)(text), ({ version }) => ({ name: basename(dirname(file), extname(dirname(file))), version }))),
+        read: (text, file) => Effect.succeed(Schema.decodeOption(Chrome)(text).pipe(Option.map(({ version }) => ({ name: basename(dirname(file), extname(dirname(file))), version })))),
         write: setVersion,
         build: { executor: 'package', command: 'a zip of the extension folder' },
         pack: zip,
@@ -526,15 +526,13 @@ const HOSTS: readonly Host[] = [
             credential: 'CHROME_WEB_STORE_TOKEN',
             open: Effect.fnUntraced(function* ({ at, version, root }, store, token) {
                 const file = join(root, 'store.json');
-                const { item } = yield* Effect.flatMap(
-                    Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(file)),
-                    decodeStore,
-                );
+                const fs = yield* FileSystem.FileSystem;
+                const { item } = yield* Effect.flatMap(fs.readFileString(file), decodeStore);
                 if (item === undefined) {
                     return { state: `${file} states no item, which deploy--chrome creates` };
                 }
                 const [publisher, client] = yield* Effect.all([Config.NonEmptyString('CHROME_WEB_STORE_PUBLISHER'), HttpClient.HttpClient]);
-                const api = HttpClient.filterStatusOk(HttpClient.mapRequest(client, HttpClientRequest.bearerToken(token)));
+                const api = client.pipe(HttpClient.mapRequest(HttpClientRequest.bearerToken(token)), HttpClient.filterStatusOk);
                 const [origin, path] = ['https://chromewebstore.googleapis.com', `publishers/${publisher}/items/${item}`];
                 const status = Effect.flatMap(api.get(`${origin}/v2/${path}:fetchStatus`), HttpClientResponse.schemaBodyJson(Status));
                 const { publishedItemRevisionStatus, submittedItemRevisionStatus, takenDown, warned } = yield* status;

@@ -181,7 +181,7 @@ const { createNodes, createDependencies } = infer(import.meta.url, combineGlobPa
         const project = {
             name: probe?.name ?? name,
             metadata: { technologies: [technology] },
-            tags: build === undefined ? [...Object.keys(UNREAL).map((os) => `os:${os}`), `host:${technology}`] : [],
+            tags: build === undefined ? [...Struct.keys(UNREAL).map((os) => `os:${os}`), `host:${technology}`] : [],
             ...(dependencies.length > 0 && { implicitDependencies: dependencies.map((use) => use.plugin.name) }),
             ...(!probes.has(root) && host.write !== undefined && version !== undefined && { release: { version: { versionActionsOptions: { manifest } } } }),
             targets: build === undefined && loaders.length === 0 ? {} : targets,

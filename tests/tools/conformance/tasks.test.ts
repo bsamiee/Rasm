@@ -42,6 +42,7 @@ describe('tasks', () => {
             ['src/index.ts'],
         );
         const host = project('host', { targets: { install: run({ outputs: ['{projectRoot}/dist'], options: { command: `cp -R dist ${homedir()}/Applications` } }), clean: run() } });
+
         await expect(checked(lib, host, tool())).resolves.toStrictEqual([]);
     });
 
@@ -50,6 +51,7 @@ describe('tasks', () => {
             'build--tsc': run({ cache: true, inputs: ['{projectRoot}/../shared/**'], outputs: ['{workspaceRoot}/.artifacts/tsc/lib'], options: { command: 'node ../../tools/build.js' } }),
             'check--tsc': run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib-types'] }),
         });
+
         await expect(checked(lib)).resolves.toStrictEqual([]);
     });
 
@@ -63,12 +65,14 @@ describe('tasks', () => {
             'lib | lib:check--tsc writes ../escaped outside the workspace',
         ];
         const lib = cleaned('lib', { 'build--tsc': run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib'] }), 'check--tsc': run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib', '{workspaceRoot}/../../escaped'] }) });
+
         expect(reported(await checked(lib, project('root', { root: '.', targets: { clean: { executor: 'nx:noop' }, 'clean--tsc': { executor: '@rasm/nx:clean', options: { targets: ['build--tsc'] } }, 'build--tsc': run({ cache: true, outputs: ['{projectRoot}'] }) } })), rows)).toStrictEqual(rows);
     });
 
     it('reports a cached clean task and a cached task depending on clean', async () => {
         const rows = ['cache | cache:clean--tool is cached and runs or depends on a @rasm/nx:clean task', 'lib | lib:build--tsc is cached and runs or depends on a @rasm/nx:clean task'];
         const cache = project('cache', { targets: { 'clean--tool': { executor: '@rasm/nx:clean', cache: true, options: { targets: [] } } } });
+
         expect(reported(await checked(cleaned('lib', { 'build--tsc': run({ cache: true, dependsOn: ['clean'] }) }), cache), rows)).toStrictEqual(rows);
     });
 
@@ -94,6 +98,7 @@ describe('tasks', () => {
             },
             ['src/index.ts'],
         );
+
         expect(reported(await checked(lib, project('bare', { targets: { 'build--tsc': run({ cache: true, outputs: ['{projectRoot}/dist'] }) } })), rows)).toStrictEqual(rows);
     });
 
@@ -128,6 +133,7 @@ describe('tasks', () => {
             serve: run({ options: { command: `node ${homedir()}/serve.js` } }),
         });
         const used = tool({ namedInputs: { scratch: [`${tmpdir()}/**`], environment: [{ env: 'RASM_CONFORMANCE_MODE' }] }, targets: { serve: run({ options: { command: `node ${homedir()}/serve.js` } }) } });
+
         expect(reported(await checked(lib, used), rows)).toStrictEqual(rows);
     });
 });

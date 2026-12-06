@@ -123,7 +123,6 @@ Environments and tool sources of each task:
 - `check--uv` runs `uv lock --check` in each uv root
 - Locked tasks fail when a workspace manifest and its lock disagree. Nx includes the workspace manifests in those tasks' cache inputs
 - Members take a checker or `test--pytest` target where uv resolves the tool from the member or root. The `test` group supplies the shared pytest plugins
-- `nx clean <member> -c cache` empties the member's folder under `environmentPath`, removes its `__pycache__` folders, and removes the `.venv` of a uv root, which `mise install` syncs again
 - `ruff` and `tombi` come from mise `[tools]`, as hk runs them over the files it names
 - Root `.venv` runs no Nx task and serves `pixi run --locked python`, `rg` over `site-packages`, editors, ty's language server, and hand `uv run`
 - Hand `uv run --exact --package <member>` with no `UV_PROJECT_ENVIRONMENT` uninstalls every package outside `<member>` from its uv root's `.venv`, and `mise install` syncs the `.venv` again

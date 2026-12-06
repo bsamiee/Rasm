@@ -50,7 +50,7 @@ export default createConformanceRule({
             const outside = (path: string) => !isContainedRelativePath(relative(root, resolve(root, path)));
             const ignored = createAncestorAwareIgnoreChecker(createIgnoreChainResolver((path) => tree.read(path, 'utf-8'), ['.gitignore'], true));
             const nxJson = readNxJson(tree) ?? {};
-            const nodes = Object.values(projectGraph.nodes);
+            const nodes = Record.values(projectGraph.nodes);
             const declared = nodes.flatMap((node) => Record.collect(node.data.targets ?? {}, (target, configuration) => ({ node, target, configuration, id: createTaskId(node.name, target, undefined) })));
             const cached = declared.filter(({ configuration }) => configuration.cache === true);
             const configured = cached.flatMap(({ node, target, configuration, id }) => Record.collect({ '': {}, ...configuration.configurations }, (named, options) => ({ node, target, configuration, id, label: createTaskId(node.name, target, named), options })));
@@ -71,15 +71,15 @@ export default createConformanceRule({
                     ),
             );
             const graph = createTaskGraph(projectGraph, {}, Array.dedupe(declared.map(({ node }) => node.name)), Array.dedupe(declared.map(({ target }) => target)), undefined, {});
-            const tasks = Object.values(graph.tasks);
+            const tasks = Record.values(graph.tasks);
             const cacheable = tasks.filter(isCacheableTask);
             const roots = createProjectRootMappings(projectGraph.nodes);
-            const { externalReferences } = yield* Effect.promise(() => getNxWorkspaceFilesFromContext(root, Object.fromEntries(roots), false));
+            const { externalReferences } = yield* Effect.promise(() => getNxWorkspaceFilesFromContext(root, Record.fromEntries(roots), false));
             const { allWorkspaceFiles, projectFiles } = yield* Effect.fromNullishOr(externalReferences);
             const plans = new HashPlanInspector(allWorkspaceFiles, projectFiles, root).inspectInputs(new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph)).getPlansReference(cacheable.map(Struct.get('id')), graph));
             const inspected = yield* Effect.forEach(cacheable, (task) => Effect.map(Effect.fromNullishOr(plans[task.id]), ({ files, environment }) => ({ task, files, environment })));
             const owners = new Map(new Set(inspected.flatMap(({ files }) => files)).values().map((file) => [file, findProjectForPath(file, roots)] as const));
-            const hashed = new Set<string | null>([...cacheable.map(({ target }) => target.project), ...owners.values()]);
+            const hashed = new Set([...cacheable.map(({ target }) => target.project), ...owners.values()]);
             const packages = getWorkspacePackagesFromGraph(projectGraph);
             const texts = nodes
                 .filter(({ name }) => hashed.has(name))
@@ -96,10 +96,9 @@ export default createConformanceRule({
                 nodes: tasks.map((data, index) => ({ index, data })),
                 edges: tasks.flatMap(({ id }, source) => [...(graph.dependencies[id] ?? []), ...(graph.continuousDependencies[id] ?? [])].flatMap((edge) => Array.fromNullishOr(indexes.get(edge.id))).map((target) => ({ source, target, data: undefined }))).map((edge, index) => ({ ...edge, index })),
             });
+            const dependents = Graph.dfs(dependencies, { start: cleaning, direction: 'incoming' });
             const found = [
-                ...Array.filterMap(Graph.values(Graph.dfs(dependencies, { start: cleaning, direction: 'incoming' })), ({ id, cache, target }) =>
-                    cache ? Result.succeed({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${cleaner} task, drop the cache or that dependsOn entry` }) : Result.failVoid,
-                ),
+                ...Array.filterMap(Graph.values(dependents), ({ id, cache, target }) => (cache ? Result.succeed({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${cleaner} task, drop the cache or that dependsOn entry` }) : Result.failVoid)),
                 ...bases
                     .filter(({ base }) => isContainedRelativePath(base) && (base === '.' || !(ignored.isIgnoredDirectory(base) || ignored.isIgnoredFile(base))))
                     .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),
@@ -124,9 +123,9 @@ export default createConformanceRule({
                     .map(({ task, files }) => ({ task, reached: new Set(files.map((file) => owners.get(file))) }))
                     .flatMap(({ task, reached }) =>
                         pipe(
-                            getExecutorNameForTask(task, projectGraph),
-                            parseExecutor,
-                            ([provider]) => Option.fromUndefinedOr(packages.get(provider)),
+                            Option.fromUndefinedOr(getExecutorNameForTask(task, projectGraph)),
+                            Option.map(parseExecutor),
+                            Option.flatMap(([provider]) => Option.fromUndefinedOr(packages.get(provider))),
                             Option.filter(({ name }) => !reached.has(name)),
                             Option.toArray,
                         ).map(({ name }) => ({ sourceProject: task.target.project, message: `${task.id} runs an executor of ${name} and hashes no file of ${name}, state the modules it loads in its inputs` })),

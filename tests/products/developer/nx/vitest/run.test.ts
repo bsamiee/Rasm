@@ -32,6 +32,7 @@ describe('test--vitest runs', () => {
             .files(...caches)
             .difference(before)
             .difference(workspace.cached(graph, 'a', 'test--vitest'));
+
         expect(result).toMatchObject({ success: true });
         expect([...undeclared]).toStrictEqual([]);
     });
@@ -155,6 +156,7 @@ describe('batched test--vitest tasks', () => {
         const results = await workspace.batch(execute, graph, ['a', 'b'], 'test--vitest');
 
         const after = vi.getRealSystemTime();
+
         expect(results).toStrictEqual({ 'a:test--vitest': taskTimes(before, after), 'b:test--vitest': taskTimes(before, after) });
         expect([(results['a:test--vitest']?.endTime ?? 0) - (results['a:test--vitest']?.startTime ?? 0) >= 300, (results['a:test--vitest']?.startTime ?? 0) > (results['b:test--vitest']?.startTime ?? Infinity)]).toStrictEqual([true, true]);
     });

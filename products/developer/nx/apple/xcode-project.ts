@@ -76,7 +76,7 @@ const xcodeContainers = Effect.fnUntraced(function* ({ workspaceRoot, forEach, m
             Effect.map((report) => ({ found: report.containers, sources: [FILES, '**/*.{xcscheme,xcconfig,xctestplan,entitlements,plist}'], installed: [binary], failures: Record.collect(report.failures, (path, reason): [string, Error] => [marker(path), new Cause.UnknownError(path, reason)]) })),
         );
     const analyze = Effect.gen(function* () {
-        const xcodebuild = Effect.flatMap(Effect.fromOption(developer), (path) => fs.access(join(path, 'usr', 'bin', 'xcodebuild')));
+        const xcodebuild = Effect.fromOption(developer).pipe(Effect.flatMap((path) => fs.access(join(path, 'usr', 'bin', 'xcodebuild'))));
         yield* Effect.mapError(xcodebuild, () => new Cause.NoSuchElementError('xcodebuild absent'));
         const binary = yield* analyzer;
         const manifest = yield* Effect.fromNullishOr(findPackageJSON(pathToFileURL(binary)));
@@ -195,6 +195,7 @@ const xcodePart = ({ workspaceRoot, options: { outputPath } }: Workspace, contai
             },
             'upgrade--xcodebuild': {
                 executor: `${nx.name}:upgrade`,
+                parallelism: false,
                 inputs: read,
                 ...(packages.length > 0 && { dependsOn: [{ projects: Array.dedupe(packages.map((local) => local.name)), target: 'upgrade--swift-package', params: 'forward' as const }] }),
                 options: {

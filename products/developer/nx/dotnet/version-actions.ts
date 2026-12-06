@@ -50,7 +50,7 @@ class DotnetVersionActions extends versionActions(import.meta.url, {
     }),
 }) {
     override calculateNewVersion(currentVersion: string | null, newVersionInput: string, newVersionInputReason: string, newVersionInputReasonData: Record<string, unknown>, preid: string) {
-        const prerelease = newVersionInputReason === 'DEPENDENCY_WAS_BUMPED' && Option.exists(Result.getSuccess(SemVer.parse(currentVersion ?? '')), SemVer.isPrerelease);
+        const prerelease = newVersionInputReason === 'DEPENDENCY_WAS_BUMPED' && SemVer.parse(currentVersion ?? '').pipe(Result.getSuccess, Option.exists(SemVer.isPrerelease));
         return super.calculateNewVersion(currentVersion, prerelease ? 'prerelease' : newVersionInput, newVersionInputReason, newVersionInputReasonData, preid);
     }
 }

@@ -67,6 +67,7 @@ describe('declared outputs of build--vite', () => {
         const { success } = await workspace.run(graph, 'web', 'build--vite');
 
         const written = workspace.files('node_modules', 'tmp').difference(before);
+
         expect(success).toBe(true);
         expect([...written]).not.toStrictEqual([]);
         expect([...written.difference(workspace.cached(graph, 'web', 'build--vite'))]).toStrictEqual([]);

@@ -24,7 +24,7 @@ const UNREAL: Partial<Record<NodeJS.Platform, { readonly name: string; readonly 
         settings: ['.config', 'Epic'],
         compiler: Effect.fnUntraced(function* (root: string) {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const bundled = Effect.map(Effect.flatMap(fs.readFileString(path.join(root, 'Engine', 'Config', 'Linux', 'Linux_SDK.json')), Schema.decodeEffect(Sdk)), ({ MainVersion }) => path.join(root, 'Engine', 'Extras', 'ThirdPartyNotUE', 'SDKs', 'HostLinux', 'Linux_x64', MainVersion));
+            const bundled = Effect.flatMap(fs.readFileString(path.join(root, 'Engine', 'Config', 'Linux', 'Linux_SDK.json')), Schema.decodeEffect(Sdk)).pipe(Effect.map(({ MainVersion }) => path.join(root, 'Engine', 'Extras', 'ThirdPartyNotUE', 'SDKs', 'HostLinux', 'Linux_x64', MainVersion)));
             const sdk = yield* Effect.catch(Config.NonEmptyString('LINUX_MULTIARCH_ROOT'), () => bundled);
             return [path.join(sdk, 'x86_64-unknown-linux-gnu', 'bin', 'clang')] as const;
         }),
@@ -52,7 +52,7 @@ const findEngine = Effect.fnUntraced(function* (descriptor: string) {
     const location = /[/\\]/u.test(association) ? path.resolve(path.dirname(descriptor), association) : (installations[association] ?? installations[`UE_${association}`]);
     const folder = association === '' ? yield* Effect.findFirst(ancestors, (at) => fs.exists(versionFile(at))) : Option.fromUndefinedOr(location);
     const refusal = association === '' ? 'names no engine, and no engine tree encloses it' : `names engine "${association}", which Install.ini and LauncherInstalled.dat under ${settings} do not list`;
-    const root = yield* Effect.mapError(Effect.fromOption(folder), (cause) => new Cause.UnknownError(cause, `${descriptor} ${refusal}`));
+    const root = yield* Effect.fromOption(folder, () => new Cause.NoSuchElementError(`${descriptor} ${refusal}`));
     const text = yield* Effect.mapError(fs.readFileString(versionFile(root)), (cause) => new Cause.UnknownError(cause, `${descriptor} associates the engine at ${root}, which holds no Engine/Build/Build.version`));
     const { MajorVersion, MinorVersion } = yield* Schema.decodeEffect(Version)(text);
     const version = `${MajorVersion}.${MinorVersion}`;

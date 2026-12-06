@@ -35,7 +35,7 @@ const check = ({ FabURL, Modules }: typeof Manifest.Type, dependencies: readonly
         ...Array.dedupe(names.filter((segment) => !/^\w+(?:\.\w+)*$/u.test(segment))).map((segment) => `${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`),
         ...archived.filter((file) => /^[^/]+\/(?:Binaries|Build|Intermediate|Saved)\//u.test(file)).map((file) => `${file} is build output (Fab 4.3.7.3.a)`),
         ...Array.dedupe(segments.flatMap((segment) => segment.slice(1, -1).slice(0, 1)))
-            .filter((folder) => !(['Config', 'Content', 'Resources', 'Source'].includes(folder) || Object.hasOwn(FilterPlugin, `/${folder}/...`)))
+            .filter((folder) => !(['Config', 'Content', 'Resources', 'Source'].includes(folder) || Record.has(FilterPlugin, `/${folder}/...`)))
             .map((folder) => `${folder} is no Config, Content, Resources, or Source folder and Config/FilterPlugin.ini lists no /${folder}/... (Fab 4.3.7.3.b)`),
         ...archived.filter(({ length }) => length > 170).map((file) => `${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`),
         ...packages.filter((folder) => !isContainedRelativePath(posix.relative('Source/ThirdParty', folder))).map((folder) => `installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`),
@@ -112,7 +112,7 @@ const execute = executor(
                     const before = yield* crashes;
                     const run = yield* Effect.result(spawn([join(binaries, 'UnrealEditor-Cmd'), project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${reportFolder}`, `-abslog=${log}`, ...words], { cwd: root }));
                     const crashFolders = Array.difference(yield* crashes, before);
-                    const tests = yield* Effect.result(Effect.flatMap(fs.readFileString(join(reportFolder, 'index.json')), Schema.decodeEffect(Report)));
+                    const tests = yield* fs.readFileString(join(reportFolder, 'index.json')).pipe(Effect.flatMap(Schema.decodeEffect(Report)), Effect.result);
                     const unsuccessful = Result.match(tests, { onFailure: () => [], onSuccess: (index) => index.tests.filter(({ state }) => state !== 'Success') });
                     const failures = [
                         ...(unsuccessful.length > 0 ? [new Cause.UnknownError(unsuccessful, `${name} automation tests ended without success: ${unsuccessful.map(({ fullTestPath, state }) => [fullTestPath, state].join(' ')).join(', ')}`)] : []),

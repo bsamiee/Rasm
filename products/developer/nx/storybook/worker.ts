@@ -1,5 +1,5 @@
 import { dirname, relative } from 'node:path';
-import { Array, Effect, Option } from 'effect';
+import { Array, Effect, Function, Option } from 'effect';
 import { Channel } from 'storybook/internal/channels';
 import { getStorybookInfo, loadAllPresets, normalizeStories } from 'storybook/internal/common';
 import { mapStaticDir } from 'storybook/internal/core-server';
@@ -14,7 +14,7 @@ const evaluate = Effect.fnUntraced(function* ({ entry, workspaceRoot: workingDir
     return {
         named: [...Array.fromNullishOr(frameworkPackage), ...addons],
         stories: Array.match(stories, { onEmpty: Array.empty, onNonEmpty: (entries) => normalizeStories(entries, { configDir, workingDir }) }),
-        statics: staticDirs.map((directory) => Option.getOrNull(Option.map(Option.liftThrowable(mapStaticDir)(directory, configDir), ({ staticPath }) => relative(workingDir, staticPath)))),
+        statics: staticDirs.map((directory) => Option.liftThrowable(mapStaticDir)(directory, configDir).pipe(Option.match({ onNone: Function.constNull, onSome: ({ staticPath }) => relative(workingDir, staticPath) }))),
     };
 });
 

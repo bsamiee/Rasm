@@ -24,6 +24,7 @@ describe('clang-tidy targets', () => {
         const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: cacheVariables }) }));
 
         const targets = graph.nodes['fixture_core']?.data.targets ?? {};
+
         expect(['check--clang-tidy' in targets, 'fix--clang-tidy' in targets]).toStrictEqual([inferred, inferred]);
     });
 
@@ -34,6 +35,7 @@ describe('clang-tidy targets', () => {
         const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: { CMAKE_CXX_CLANG_TIDY: launcher } }) }));
 
         const { inputs = [] } = graph.nodes['fixture_core']?.data.targets?.['check--clang-tidy'] ?? {};
+
         expect(
             inputs
                 .filter(Predicate.isString)

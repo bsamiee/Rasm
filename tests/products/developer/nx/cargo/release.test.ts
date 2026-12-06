@@ -53,6 +53,7 @@ describe('pack--cargo', () => {
         const { success } = await workspace.execute(execute, graph, 'app', 'pack--cargo');
 
         const [archive = ''] = outputs(graph, 'app', 'pack--cargo');
+
         expect(success).toBe(true);
         expect(
             execFileSync(...workspace.spawned('tar', ['-tzf', join(workspace.root, archive)], { encoding: 'utf-8' }))
@@ -67,6 +68,7 @@ describe('pack--cargo', () => {
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile'], { cwd: join(workspace.root, 'rust') }));
 
         const accepted = CLOSURES.filter(([, selected]) => spawnSync(...workspace.spawned('cargo', ['package', ...selected, '--no-verify', '--locked'], { cwd: join(workspace.root, 'rust') })).status === 0).map(([project]) => project);
+
         expect(
             Object.keys(graph.nodes)
                 .filter((project) => 'pack--cargo' in (graph.nodes[project]?.data.targets ?? {}))

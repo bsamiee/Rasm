@@ -1,5 +1,5 @@
 import { spawn } from '@rasm/nx/runtime';
-import { Array, Effect, Function, Schema, SemVer, String } from 'effect';
+import { Array, Effect, Function, flow, Schema, SemVer, String, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -15,7 +15,7 @@ const readReleases = Effect.fnUntraced(function* (name: string, { registry, cwd 
     const shard = lower.length < 4 ? [lower.length, ...(lower.length === 3 ? [lower.slice(0, 1)] : [])] : [lower.slice(0, 2), lower.slice(2, 4)];
     const response = yield* HttpClient.get(new URL([...shard, lower].join('/'), index.replace('sparse+', '')));
     const unlisted = Function.constant(Effect.succeed(''));
-    const text = yield* HttpClientResponse.matchStatus(response, { 404: unlisted, 410: unlisted, 451: unlisted, orElse: (other) => Effect.flatMap(HttpClientResponse.filterStatusOk(other), (ok) => ok.text) });
+    const text = yield* HttpClientResponse.matchStatus(response, { 404: unlisted, 410: unlisted, 451: unlisted, orElse: flow(HttpClientResponse.filterStatusOk, Effect.flatMap(Struct.get('text'))) });
     return Array.filterMap(String.split(text, '\n'), (row) => Schema.decodeResult(Release)(row)).toSorted(({ version: left }, { version: right }) => SemVer.Order(right, left));
 }, Effect.provide(FetchHttpClient.layer));
 

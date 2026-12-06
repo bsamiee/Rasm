@@ -82,7 +82,7 @@ const execute = batchExecutor(Options, (tasks, { root }) =>
                     stderr: 'inherit',
                     additionalFds: { fd3: { type: 'output' } },
                 });
-                const outcome = Effect.flatMap(Stream.unwrap(Effect.map(child, (handle) => handle.getOutputFd(3))).pipe(Stream.decodeText, Stream.mkString), Schema.decodeEffect(Outcome));
+                const outcome = Effect.map(child, (handle) => handle.getOutputFd(3)).pipe(Stream.unwrap, Stream.decodeText, Stream.mkString, Effect.flatMap(Schema.decodeEffect(Outcome)));
                 const [startTime, exit, endTime] = yield* Effect.all([Clock.currentTimeMillis, outcome.pipe(Effect.flatten, Effect.exit), Clock.currentTimeMillis]);
                 const results = Exit.isSuccess(exit) ? exit.value : group.map(({ id }) => ({ task: id, result: { success: false, terminalOutput: exit.cause.pipe(Cause.squash, Formatter.format) } }));
                 return results.map(({ task, result }) => ({ task, result: { startTime, endTime, ...result } }));

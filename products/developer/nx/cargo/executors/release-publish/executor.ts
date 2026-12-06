@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { executor, spawn } from '@rasm/nx/runtime';
-import { Config, Console, Option, Record, Schema, SemVer, String, Struct } from 'effect';
+import { Config, Console, Option, Record, Schema, SemVer, String } from 'effect';
 import { readReleases } from '#/registry';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -23,11 +23,11 @@ const execute = executor(
         const credential = registry === undefined ? 'CARGO_REGISTRY_TOKEN' : `CARGO_REGISTRIES_${String.kebabToSnake(registry).toUpperCase()}_TOKEN`;
         const token = yield* Config.option(Config.String(credential));
         const versions = dryRun || Option.isNone(token) ? [] : yield* readReleases(named, { registry, cwd });
-        const published = Option.filter(Option.map(released, Struct.get('extractedVersion')), (version) => versions.some((held) => SemVer.format(held.version) === version));
+        const published = Option.filter(released, ({ extractedVersion }) => versions.some((held) => SemVer.format(held.version) === extractedVersion));
         const selected = Record.collect({ ...(dryRun && packages), [named]: project.data.root }, (name, folder) => `--package=${pathToFileURL(resolve(root, folder)).href}#${name}`);
         yield* dryRun || (Option.isSome(token) && Option.isNone(published))
             ? spawn(['cargo', 'publish', ...selected, ...(dryRun ? ['--dry-run'] : []), '--locked', ...words], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
-            : Console.log(`skipped ${named}: ${Option.match(published, { onNone: () => `${credential} not set`, onSome: (version) => `registry holds ${version}` })}`);
+            : Console.log(`skipped ${named}: ${Option.match(published, { onNone: () => `${credential} not set`, onSome: ({ extractedVersion }) => `registry holds ${extractedVersion}` })}`);
     },
 );
 

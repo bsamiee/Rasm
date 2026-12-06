@@ -42,7 +42,7 @@ const execute = executor(
                 const application = yield* spawn(['plutil', '-extract', 'ApplicationProperties.ApplicationPath', 'raw', '-n', '-o', '-', join(archive, 'Info.plist')], { cwd });
                 const feed = new URL(yield* spawn(['plutil', '-extract', 'SUFeedURL', 'raw', '-n', '-o', '-', join(archive, 'Products', application, 'Contents', 'Info.plist')], { cwd }));
                 const { assets } = yield* Effect.flatMap(spawn(['gh', 'release', 'view', tag, '--json', 'assets'], { cwd }), Schema.decodeEffect(Assets));
-                const asset = yield* Effect.mapError(Effect.fromOption(Array.findFirst(assets, ({ name }) => name === image)), (cause) => new Cause.UnknownError(cause, `${tag} holds no ${image}`));
+                const asset = yield* Array.findFirst(assets, ({ name }) => name === image).pipe(Effect.fromOption(() => new Cause.NoSuchElementError(`${tag} holds no ${image}`)));
                 const staging = yield* fs.makeTempDirectoryScoped();
                 const appcast = join(staging, 'appcast.xml');
                 yield* Effect.forEach(images, (name) => fs.copyFile(join(cwd, folder, name), join(staging, name)), { discard: true });

@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type Tree } from '@nx/devkit';
 import { versionActions } from '@rasm/nx/versioning';
-import { Array, Cause, Effect, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
+import { Array, Cause, Effect, Function, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import type { VersionActions } from 'nx/release';
 import { readReleases } from '#/registry';
@@ -60,19 +60,14 @@ const CargoVersionActions = versionActions(import.meta.url, {
     lock: ['cargo', 'update', '--workspace'],
     validate: ({ actions, tree, file }) =>
         Effect.flatMap(readCrate(actions, tree, file), ({ version }) =>
-            version.inherited && actions.releaseGroup['projectsRelationship'] === 'independent' ? new Cause.UnknownError(file, `${file}: version inherited from ${version.file}, ${actions.projectGraphNode.name} needs a fixed release group, ${actions.releaseGroup.name} is independent`) : Effect.void,
+            version.inherited && actions.releaseGroup.projectsRelationship === 'independent' ? new Cause.UnknownError(file, `${file}: version inherited from ${version.file}, ${actions.projectGraphNode.name} needs a fixed release group, ${actions.releaseGroup.name} is independent`) : Effect.void,
         ),
     read: ({ actions, tree, file }) => Effect.map(readCrate(actions, tree, file), ({ version }) => ({ manifestPath: version.file, currentVersion: version.current })),
     write: ({ actions, tree, file }, value) => Effect.map(readCrate(actions, tree, file), ({ version, catalog }) => patchManifests([version, ...catalog].map((row) => ({ ...row, value })))),
     readRegistry: Effect.fnUntraced(function* (actions, tree) {
         const { name, registry } = yield* readCrate(actions, tree, joinPathFragments(actions.projectGraphNode.data.root, MANIFEST));
         const releases = yield* readReleases(yield* Effect.fromNullishOr(name), { registry, cwd: tree.root });
-        return Option.getOrNull(
-            Option.map(
-                Array.findFirst(releases, ({ yanked }) => !yanked),
-                ({ version }) => ({ currentVersion: SemVer.format(version), logText: `the sparse index of ${registry ?? 'crates.io'}` }),
-            ),
-        );
+        return Array.findFirst(releases, ({ yanked }) => !yanked).pipe(Option.match({ onNone: Function.constNull, onSome: ({ version }) => ({ currentVersion: SemVer.format(version), logText: `the sparse index of ${registry ?? 'crates.io'}` }) }));
     }),
     readRequirement: ({ actions, tree, file }, { data }) =>
         Effect.map(readCrate(actions, tree, file), ({ required }) => {
