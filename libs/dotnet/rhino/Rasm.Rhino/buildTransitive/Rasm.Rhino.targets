@@ -55,6 +55,12 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
+    <Target Name="GetPlugInBody" Condition="'$(PlugInBody)' != ''" Returns="@(_PlugInBodyOutput)">
+        <ItemGroup>
+            <_PlugInBodyOutput Include="$(TargetDir)$(PlugInBody)" />
+        </ItemGroup>
+    </Target>
+
     <Target Name="WriteIconTones" Condition="'$(DesignTimeBuild)' != 'true'">
         <PropertyGroup>
             <_IconParts>@(RhinoIconPart->'.%(Identity) { fill: %(Fill)%3B stroke: %(Stroke) }', ' ')</_IconParts>

@@ -191,7 +191,7 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
                 select unit));
 
     private void ShowChooseRecent() =>
-        Session.Run(
+        Session.Start(
             Chosen(
                 from recent in TDefinition.Definition.Recent
                 from opened in recent.Map(static path => new ChoiceItem<string>(path, path)).AsIterableNE().TraverseM(Reopened).As()

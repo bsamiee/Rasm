@@ -20,6 +20,7 @@ public sealed record EffectFrame(Rectangle Rect, Rectangle Extent, bool Renderin
 public sealed record EffectDefinition<TState>(TState Default, [property: SupportedOSPlatform("macos27.0")] Func<TState, EffectFrame, IO<IMTLCommandBuffer>> Encode) where TState : notnull {
     public Func<TState, Seq<RenderWindow.StandardChannels>> Channels { get; init; } = static _ => [];
     public Func<TState, bool> Runs { get; init; } = static _ => true;
+    public Func<TState, bool> CanSynchronize { get; init; } = static _ => true;
     public Seq<Func<Preference<TState>, View.Section>> Sections { get; init; }
     public Option<HelpTopic> Help { get; init; }
 }
@@ -47,7 +48,9 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
     private readonly Atom<TState> held = Atom(TSelf.Definition.Default);
 
     protected DefinedEffect() =>
-        EffectList.Held(this, text => EffectList.Decoded<TState>(text).Exists(state => EqualityComparer<TState>.Default.Equals(state, held.Value)));
+        EffectList.Held(this,
+            text => EffectList.Decoded<TState>(text).Exists(state => EqualityComparer<TState>.Default.Equals(state, held.Value)),
+            text => TSelf.Definition.CanSynchronize(held.Value) && EffectList.Decoded<TState>(text).Exists(TSelf.Definition.CanSynchronize));
 
     // --- [EXECUTION]
 

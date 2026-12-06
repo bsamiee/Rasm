@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using Rasm.Rhino.Document;
 using Rhino;
 using Rhino.Runtime;
 using Rhino.Runtime.InteropWrappers;
@@ -64,12 +65,14 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
 
     [SupportedOSPlatform("macos27.0")]
     public IO<CageCapture> Edit(RhinoDoc doc, Seq<CageLocalizer> localizers, Seq<Guid> captives) =>
-        (from control in use(ToMorphControl(localizers))
-         from id in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.AddMorphControl(control))))
-         from captured in CageCapture.Capture(doc, id, captives)
-         from owner in IO.lift(Conversions.Required(doc.Objects.FindId(id)))
-         from grips in IO.lift(() => { owner.GripsOn = true; })
-         select captured).Bracket();
+        from edited in Commits.Commit(doc, "Edit cage", new RedrawPolicy.Silent(),
+            (from control in use(ToMorphControl(localizers))
+             from id in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.AddMorphControl(control))))
+             from captured in CageCapture.Capture(doc, id, captives)
+             from owner in IO.lift(Conversions.Required(doc.Objects.FindId(id)))
+             from grips in IO.lift(() => { owner.GripsOn = true; })
+             select captured).Bracket())
+        select edited.Value;
 
     // --- [CONTROLS]
 

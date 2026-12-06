@@ -122,12 +122,14 @@ public static class EffectList {
 
     // --- [EXECUTION]
 
-    private static readonly AtomHashMap<int, (PostEffect Effect, Func<string, bool> Holds)> Running = AtomHashMap<int, (PostEffect Effect, Func<string, bool> Holds)>();
+    private static readonly AtomHashMap<int, (PostEffect Effect, Func<string, bool> Holds, Func<string, bool> Accepts)> Running =
+        AtomHashMap<int, (PostEffect Effect, Func<string, bool> Holds, Func<string, bool> Accepts)>();
 
     internal static IO<Unit> Following =>
         Documents.PropertiesChanged.Attach(static args => Synced(args.Document));
 
-    internal static Unit Held(PostEffect effect, Func<string, bool> holds) => Running.AddOrUpdate(effect.SerialNumber, (effect, holds));
+    internal static Unit Held(PostEffect effect, Func<string, bool> holds, Func<string, bool> accepts) =>
+        Running.AddOrUpdate(effect.SerialNumber, (effect, holds, accepts));
 
     internal static Unit Released(PostEffect effect) => Running.Remove(effect.SerialNumber);
 
@@ -142,7 +144,7 @@ public static class EffectList {
             let current = toHashMap(stored)
             from synced in Products.Each(current.Find(changed.RuntimeSerialNumber).ToSeq().Bind(states => running.Choose(instance =>
                 from text in states.Find(instance.Effect.Id)
-                where !current.Values.Exists(other => other.Find(instance.Effect.Id).Exists(instance.Holds))
+                where instance.Accepts(text) && !current.Values.Exists(other => other.Find(instance.Effect.Id).Exists(instance.Holds))
                 select Products.Accepted(() => instance.Effect.SetParam(StateKey, text)))))
             select unit).As()
         select unit;

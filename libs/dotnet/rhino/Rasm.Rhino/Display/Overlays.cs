@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Buffers;
 using Metal;
 using ObjCRuntime;
 using Rasm.Rhino.Document;
@@ -89,17 +90,42 @@ public sealed record Frame {
         from print in Products.Acquired(IO.lift(() => Optional(Interop.ViewCaptureFromPointer((nint)facts.print_info))))
         select new Frame { Facts = facts, Print = print };
 
-    public static unsafe IO<(Memory2D<float> Depth, float Min, float Max)> ReadDepth(DisplayPipeline pipeline, Rectangle region) =>
-        from valid in IO.lift(Fault.Unless(region is { Width: > 0, Height: > 0 } && (long)region.Width * region.Height <= System.Array.MaxLength, RhinoReason.OutOfRange, region))
-        from read in IO.lift(() => {
-            float[] buffer = GC.AllocateUninitializedArray<float>(region.Width * region.Height);
-            float[] bounds = new float[2];
-            return Native.Invoke<Unit>(pipeline.Viewport.Id, (_, _) => {
-                fixed (float* pixels = buffer, extremes = bounds)
-                    return NativeMethods.rasm_rhino_display_depth_read((void*)Interop.NativeNonConstPointer(pipeline), region, pixels, (nuint)buffer.Length, extremes, extremes + 1);
-            }).Map(_ => (new Memory2D<float>(buffer, region.Height, region.Width), bounds[0], bounds[1]));
-        })
-        select read;
+    public static IO<T> CaptureDepth<T>(RhinoView view, Size size, Func<(Bitmap Color, Memory2D<float> Depth, float Min, float Max), IO<T>> body, Option<Rectangle> region = default) =>
+        (from valid in IO.lift(Fault.Unless(size is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, size))
+         from color in Products.Acquired(Products.Of(() => view.CaptureToBitmap(size, grid: false, worldAxes: false, cplaneAxes: false)))
+         let extent = color.Size
+         let area = region.IfNone(new Rectangle(System.Drawing.Point.Empty, extent))
+         from fits in IO.lift(Fault.Unless(area is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 }
+             && area.Width <= extent.Width - area.X && area.Height <= extent.Height - area.Y
+             && (long)area.Width * area.Height <= System.Array.MaxLength, RhinoReason.OutOfRange, (extent, area)))
+         from pipeline in IO.lift(Conversions.Required(view.DisplayPipeline, subject: view.ActiveViewportID))
+         from address in IO.lift(() => Interop.NativeNonConstPointer(pipeline))
+         from available in IO.lift(Fault.Unless(address != IntPtr.Zero, RhinoReason.Missing, view.ActiveViewportID))
+         from samples in IO.lift(() => ReadDepth(view.ActiveViewportID, address, extent, area))
+         from result in body((color, samples.Depth, samples.Min, samples.Max))
+         select result).Bracket().OnUiThread();
+
+    private static unsafe Fin<(Memory2D<float> Depth, float Min, float Max)> ReadDepth(Guid viewport, nint address, Size extent, Rectangle area) {
+        Rectangle translated = new(area.X, extent.Height - area.Bottom, area.Width, area.Height);
+        float[] buffer = GC.AllocateUninitializedArray<float>(area.Width * area.Height);
+        float[] bounds = new float[2];
+        return Native.Invoke<Unit>(viewport, (_, _) => {
+            fixed (float* pixels = buffer, extremes = bounds)
+                return NativeMethods.rasm_rhino_display_depth_read((void*)address, translated, pixels, (nuint)buffer.Length, extremes, extremes + 1);
+        }).Map(_ => {
+            Memory2D<float> depth = new(buffer, area.Height, area.Width);
+            Span2D<float> rows = depth.Span;
+            using SpanOwner<float> temporary = SpanOwner<float>.Allocate(area.Width);
+            for (int row = 0; row < rows.Height / 2; row++) {
+                Span<float> top = rows.GetRowSpan(row);
+                Span<float> bottom = rows.GetRowSpan(rows.Height - row - 1);
+                top.CopyTo(temporary.Span);
+                bottom.CopyTo(top);
+                temporary.Span.CopyTo(bottom);
+            }
+            return (Depth: depth, Min: bounds[0], Max: bounds[1]);
+        });
+    }
 
     // --- [PASSES]
 

@@ -18,7 +18,8 @@ public abstract partial record MappingPrimitive {
             TextureMappingType.SphereMapping => Read(() => (mapping.TryGetMappingSphere(out Sphere sphere), new Spherical(sphere))),
             TextureMappingType.MeshMappingPrimitive => Read(() => (mapping.TryGetMappingMesh(out Mesh mesh), new CustomMesh(mesh))),
             TextureMappingType.None or TextureMappingType.SurfaceParameters or TextureMappingType.SurfaceMappingPrimitive
-                or TextureMappingType.BrepMappingPrimitive or TextureMappingType.FalseColors => IO.pure(Option<MappingPrimitive>.None),
+                or TextureMappingType.BrepMappingPrimitive or TextureMappingType.FalseColors
+                or TextureMappingType.WcsProjection or TextureMappingType.WcsBoxProjection => IO.pure(Option<MappingPrimitive>.None),
         });
 
     public IO<ChannelMapping> On(int channel) =>
