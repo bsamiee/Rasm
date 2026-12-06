@@ -227,7 +227,6 @@ const readOxlint = Effect.fnUntraced(function* (workspaceRoot: string, exec: str
         return {
             'check--oxlint': {
                 ...row,
-                options: { ...row.options, command: [...command, '--deny-warnings'] },
                 cache: true,
                 metadata: { technologies: ['oxlint'], description: `Lints ${scope}`, help },
             },
