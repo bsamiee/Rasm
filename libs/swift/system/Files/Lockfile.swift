@@ -52,12 +52,11 @@ package struct Lockfile: Sendable {
     }
 
     private func waitForRelease<C: Clock<Duration> & Sendable>(until ends: C.Instant, clock: C) async throws(FileFailure) {
-        let opened: FileHandle? = try FileFailure.ifPresent(url) {
-            try FileHandle(fileDescriptor: FileDescriptor.open(url.filePath, .readOnly, options: [.eventOnly, .closeOnExec]).rawValue, closeOnDealloc: true)
+        let opened: (handle: FileHandle, stat: Stat)? = try FileFailure.ifPresent(url) {
+            let handle = try FileHandle(fileDescriptor: FileDescriptor.open(url.filePath, .readOnly, options: [.eventOnly, .closeOnExec]).rawValue, closeOnDealloc: true)
+            return (handle, try FileDescriptor(rawValue: handle.fileDescriptor).stat())
         }
-        guard let watched = opened else { return }
-        let held: Stat
-        do { held = try FileDescriptor(rawValue: watched.fileDescriptor).stat() } catch { throw FileFailure(file: url, error) }
+        guard case (let watched, let held)? = opened else { return }
         let remaining: Duration = Duration(held.st_mtim) + stale - .seconds(Date.now.timeIntervalSince1970)
         guard remaining > .zero else { return }
         let wake: C.Instant = min(ends, clock.now.advanced(by: remaining))
@@ -112,9 +111,9 @@ private struct Lock: Sendable {
                 throw FileFailure(file: lockfile.url, reason: .lockLost)
             }
             opened = descriptor
-            let stat: Stat
-            do { stat = try descriptor.stat() } catch { throw FileFailure(file: lockfile.url, error) }
-            guard stat.type == .directory else { throw FileFailure(file: lockfile.url, reason: .lockLost) }
+            guard let stat = try FileFailure.ifPresent(lockfile.url, { try descriptor.stat() }), stat.type == .directory else {
+                throw FileFailure(file: lockfile.url, reason: .lockLost)
+            }
             return Self(url: lockfile.url, descriptor: descriptor, inode: stat.inode, modified: Duration(stat.st_mtim))
         } catch {
             var remaining: [FileFailure] = []
@@ -141,7 +140,10 @@ private struct Lock: Sendable {
 
     func update() throws(FileFailure) -> Self {
         guard try held() else { throw FileFailure(file: url, reason: .lockLost) }
-        guard futimens(descriptor.rawValue, nil) == 0 else { throw FileFailure(file: url, Errno(rawValue: errno)) }
+        guard futimens(descriptor.rawValue, nil) == 0 else {
+            let error = Errno(rawValue: errno)
+            throw FileFailure(file: url, reason: error == .noSuchFileOrDirectory ? .lockLost : .filesystem(error as NSError))
+        }
         guard let current = try Self.read(url), current.inode == inode else { throw FileFailure(file: url, reason: .lockLost) }
         return Self(url: url, descriptor: descriptor, inode: inode, modified: Duration(current.st_mtim))
     }
