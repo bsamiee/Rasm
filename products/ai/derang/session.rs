@@ -44,6 +44,7 @@ use tokio_util::task::TaskTracker;
 use crate::adapter::{Adapter, Invocation, Language, Liveness, ProcessObservation, TargetProcess, Transport};
 use crate::dap::{Connection, Framing};
 use crate::tools::{AttachTarget, ExceptionFilter, SessionId, Start, Target};
+use crate::uxp::DeveloperTools;
 use crate::{DerangError, Fault};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -724,11 +725,11 @@ impl Core {
 }
 
 impl Session {
-    pub(crate) async fn open(id: SessionId, start: Start<Target>, caller: &Utf8Path, registry: Registry, tracker: &TaskTracker) -> Result<(Self, Vec<Row>), DerangError> {
+    pub(crate) async fn open(id: SessionId, start: Start<Target>, caller: &Utf8Path, registry: Registry, tracker: &TaskTracker, tools: &DeveloperTools) -> Result<(Self, Vec<Row>), DerangError> {
         let spawned = TaskTracker::new();
         let (prepared, request) = match &start.target {
             Target::Launch(launch) => (Adapter::for_launch(&start, launch, caller, &registry.places()).await, StartDebuggingRequestArgumentsRequest::Launch),
-            Target::Attach(attached) => (Adapter::for_attach(&start, attached, caller, tracker, &spawned).await, StartDebuggingRequestArgumentsRequest::Attach),
+            Target::Attach(attached) => (Adapter::for_attach(&start, attached, caller, tracker, &spawned, tools).await, StartDebuggingRequestArgumentsRequest::Attach),
         };
         let (mut adapter, configuration) = match prepared {
             Ok(prepared) => prepared,

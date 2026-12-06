@@ -740,7 +740,14 @@ impl Adapter {
         environment.adapter(start, places, interpreter.as_deref(), program, None, merge(specific, [launched])).await
     }
 
-    pub(crate) async fn for_attach(start: &Start<Target>, target: &AttachTarget, caller: &Utf8Path, tracker: &TaskTracker, spawned: &TaskTracker) -> Result<(Self, Value), DerangError> {
+    pub(crate) async fn for_attach(
+        start: &Start<Target>,
+        target: &AttachTarget,
+        caller: &Utf8Path,
+        tracker: &TaskTracker,
+        spawned: &TaskTracker,
+        tools: &uxp::DeveloperTools,
+    ) -> Result<(Self, Value), DerangError> {
         let (folder, binary, process) = match target {
             AttachTarget::Pid(pid) => {
                 let process = TargetProcess::read(*pid).await?;
@@ -761,7 +768,7 @@ impl Adapter {
             }
             (AttachTarget::Websocket(opened), _) if language == Language::Javascript => (None, None, json!({ "continueOnAttach": running, "websocketAddress": opened })),
             (AttachTarget::Uxp(target), _) if language == Language::Javascript => {
-                let opened = uxp::attach(target, tracker, spawned).await.map_err(Fault::from)?;
+                let opened = uxp::attach(target, tracker, spawned, tools).await.map_err(Fault::from)?;
                 (None, None, json!({ "continueOnAttach": running, "websocketAddress": format!("ws://{opened}") }))
             }
             (AttachTarget::Address(address), _) if language == Language::Javascript => (None, None, inspected(*address)),

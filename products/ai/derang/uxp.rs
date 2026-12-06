@@ -8,6 +8,7 @@ use core::num::NonZero;
 use core::time::Duration;
 use std::error::Report;
 use std::io;
+use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 use std::sync::{Arc, Weak, nonpoison::Mutex};
 
@@ -39,10 +40,6 @@ use tokio_util::task::TaskTracker;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const RELAY: i32 = i32::MAX;
-#[cfg(target_os = "macos")]
-const DEVELOPER_TOOLS: &str = "com.adobe.uxp.devtools.app";
-#[cfg(target_os = "macos")]
-static OWNED_TOOLS: tokio::sync::Mutex<Weak<Retained<NSRunningApplication>>> = tokio::sync::Mutex::const_new(Weak::new());
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -180,8 +177,11 @@ pub(crate) enum UxpError {
     #[error("{action} refused: {error}")]
     Refused { action: &'static str, error: String },
     #[cfg(target_os = "macos")]
-    #[error("start UXP Developer Tools: {message}")]
-    Start { message: String },
+    #[error("UXP Developer Tools is not installed")]
+    Uninstalled,
+    #[cfg(target_os = "macos")]
+    #[error("UXP Developer Tools did not start")]
+    Unstarted { source: Option<Retained<NSError>> },
     #[error("Debugger.disable refused: {message}")]
     Disable { message: String },
     #[error("hosts {} unconnected, connected {}", wanted.join(", "), connected.join(", "))]
@@ -192,17 +192,67 @@ pub(crate) enum UxpError {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Default)]
-#[cfg(target_os = "macos")]
-struct DeveloperTools {
-    owned: Option<Arc<Retained<NSRunningApplication>>>,
+#[derive(Debug, Clone)]
+pub(crate) struct DeveloperTools {
+    preferences: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    launched: Arc<tokio::sync::Mutex<Weak<Retained<NSRunningApplication>>>>,
 }
 
-#[cfg(target_os = "macos")]
 impl DeveloperTools {
+    pub(crate) fn new(config: Option<PathBuf>) -> Self {
+        Self {
+            preferences: config.map(|folder| folder.join("Adobe").join("Adobe UXP Developer Tool").join("app_prefs.json")),
+            #[cfg(target_os = "macos")]
+            launched: Arc::default(),
+        }
+    }
+
+    async fn connect(&self, #[cfg(target_os = "macos")] owned: &mut Option<Arc<Retained<NSRunningApplication>>>) -> Result<(TcpStream, bool), UxpError> {
+        const PORT: u16 = 14_001;
+        #[cfg(target_os = "macos")]
+        const BUNDLE: &str = "com.adobe.uxp.devtools.app";
+        let written = match OptionFuture::from(self.preferences.as_ref().map(fs_err::tokio::read_to_string)).await.transpose() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            read => read?,
+        };
+        let stated = written.zip(self.preferences.as_ref()).map(|(text, path)| decode::<Preferences>(&path.display().to_string(), &text)).transpose()?;
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, stated.and_then(|held| held.port).unwrap_or(PORT)));
+        cfg_select! {
+            target_os = "macos" => {
+                let mut launched = self.launched.lock().await;
+                *owned = launched.upgrade();
+                match TcpStream::connect(address).await {
+                    Ok(stream) => return Ok((stream, owned.is_some())),
+                    Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {}
+                    Err(error) => return Err(error.into()),
+                }
+                let starting = {
+                    let bundle = NSString::from_str(BUNDLE);
+                    NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle).is_empty().then(|| Self::launch(&bundle)).transpose()?
+                };
+                if let Some(starting) = starting {
+                    let app = Arc::new(starting.await?);
+                    *launched = Arc::downgrade(&app);
+                    *owned = Some(app);
+                }
+                let mut ready = time::interval(Duration::from_millis(100));
+                loop {
+                    ready.tick().await;
+                    match TcpStream::connect(address).await {
+                        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {}
+                        connected => return Ok((connected?, true)),
+                    }
+                }
+            }
+            _ => Ok((TcpStream::connect(address).await?, false)),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
     fn launch(bundle: &NSString) -> Result<impl Future<Output = Result<Retained<NSRunningApplication>, UxpError>> + use<>, UxpError> {
         let workspace = NSWorkspace::sharedWorkspace();
-        let url = workspace.URLForApplicationWithBundleIdentifier(bundle).ok_or_else(|| UxpError::Start { message: format!("{bundle} is not installed") })?;
+        let url = workspace.URLForApplicationWithBundleIdentifier(bundle).ok_or(UxpError::Uninstalled)?;
         let options = NSWorkspaceOpenConfiguration::configuration();
         options.setActivates(false);
         options.setCreatesNewApplicationInstance(true);
@@ -212,9 +262,7 @@ impl DeveloperTools {
             app.terminate();
         };
         let completed = RcBlock::new(move |application: *mut NSRunningApplication, error: *mut NSError| {
-            let result = unsafe { Retained::retain(application) }
-                .map(|app| DropGuard::new(app, terminate))
-                .ok_or_else(|| UxpError::Start { message: unsafe { error.as_ref() }.map_or_else(|| "macOS returned no application".to_owned(), |error| error.localizedDescription().to_string()) });
+            let result = unsafe { Retained::retain(application) }.map(|app| DropGuard::new(app, terminate)).ok_or_else(|| UxpError::Unstarted { source: unsafe { Retained::retain(error) } });
             let notify = notify.lock().take();
             if let Some(notify) = notify {
                 drop(notify.send(result));
@@ -224,36 +272,10 @@ impl DeveloperTools {
         Ok(async move { opened.await.map_err(|oneshot::error::RecvError { .. }| UxpError::Closed)?.map(DropGuard::dismiss) })
     }
 
-    async fn connect(&mut self, address: SocketAddr) -> Result<(TcpStream, bool), UxpError> {
-        let mut owned = OWNED_TOOLS.lock().await;
-        self.owned = owned.upgrade();
-        match TcpStream::connect(address).await {
-            Ok(stream) => return Ok((stream, self.owned.is_some())),
-            Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {}
-            Err(error) => return Err(error.into()),
-        }
-        let launched = {
-            let bundle = NSString::from_str(DEVELOPER_TOOLS);
-            NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle).is_empty().then(|| Self::launch(&bundle)).transpose()?
-        };
-        if let Some(launched) = launched {
-            let app = Arc::new(launched.await?);
-            *owned = Arc::downgrade(&app);
-            self.owned = Some(app);
-        }
-        let mut ready = time::interval(Duration::from_millis(100));
-        loop {
-            ready.tick().await;
-            match TcpStream::connect(address).await {
-                Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {}
-                connected => return Ok((connected?, true)),
-            }
-        }
-    }
-
-    async fn close(self) {
-        let Some(owned) = self.owned else { return };
-        let _exclusive = OWNED_TOOLS.lock().await;
+    #[cfg(target_os = "macos")]
+    async fn close(&self, owned: Option<Arc<Retained<NSRunningApplication>>>) {
+        let Some(owned) = owned else { return };
+        let _exclusive = self.launched.lock().await;
         let Some(app) = Arc::into_inner(owned) else { return };
         let pid = u32::try_from(app.processIdentifier()).ok().and_then(NonZero::new);
         if app.terminate()
@@ -450,8 +472,7 @@ async fn serve(service: &mut Service, session: &mut String, listener: TcpListene
     running
 }
 
-pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &TaskTracker) -> Result<SocketAddr, UxpError> {
-    const PORT: u16 = 14_001;
+pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &TaskTracker, tools: &DeveloperTools) -> Result<SocketAddr, UxpError> {
     let script = script_host(target);
     let loaded = script.is_none();
     let (action, wanted, fields) = if let Some((app, folder, name)) = script {
@@ -461,26 +482,19 @@ pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &T
         let Manifest { host } = decode(path.as_str(), &fs_err::tokio::read_to_string(&path).await?)?;
         ("load", host.into_iter().map(|host| host.app).collect(), json!({ "params": { "provider": { "type": "disk", "path": target } }, "breakOnStart": false }))
     };
-    let preferences = dirs::config_dir().map(|folder| folder.join("Adobe").join("Adobe UXP Developer Tool").join("app_prefs.json"));
-    let written = match OptionFuture::from(preferences.as_ref().map(fs_err::tokio::read_to_string)).await.transpose() {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        read => read?,
-    };
-    let stated = written.zip(preferences).map(|(text, path)| decode::<Preferences>(&path.display().to_string(), &text)).transpose()?;
-    let port = stated.and_then(|held| held.port).unwrap_or(PORT);
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let served = listener.local_addr()?;
     let (notify, pending) = oneshot::channel();
+    let tools = tools.clone();
     drop(tracker.spawn(spawned.track_future(async move {
         let mut opened = Some(notify);
         #[cfg(target_os = "macos")]
-        let mut tools = DeveloperTools::default();
+        let mut owned = None;
         let run = async {
             let (mut service, mut session) = answered(async {
                 let (stream, booting) = cfg_select! {
-                    target_os = "macos" => tools.connect(address).await?,
-                    _ => (TcpStream::connect(address).await?, false),
+                    target_os = "macos" => tools.connect(&mut owned).await?,
+                    _ => tools.connect().await?,
                 };
                 let mut service = Service::connect(stream, wanted, booting).await?;
                 let Loaded { plugin_session_id } = service.request(action, fields).await?;
@@ -495,7 +509,7 @@ pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &T
         }
         .await;
         #[cfg(target_os = "macos")]
-        tools.close().await;
+        tools.close(owned).await;
         if let Err(error) = run {
             match opened {
                 Some(ready) =>

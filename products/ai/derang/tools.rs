@@ -24,6 +24,7 @@ use uuid::Uuid;
 use crate::adapter::Language;
 use crate::session::breakpoints::{self, Registry};
 use crate::session::{Session, inspection, stops};
+use crate::uxp::DeveloperTools;
 use crate::{DerangError, Fault};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -400,6 +401,7 @@ pub(crate) struct Derang {
     folder: Utf8PathBuf,
     sessions: Arc<Handles<SessionId, Session>>,
     tracker: TaskTracker,
+    tools: DeveloperTools,
 }
 
 impl Server for Derang {
@@ -412,7 +414,7 @@ impl Server for Derang {
 impl Derang {
     pub(crate) fn build(routers: &Routers<Self>, folder: Utf8PathBuf) -> Result<Self, RouterError> {
         routers.tools(Self::tool_router())?;
-        Ok(Self { folder, sessions: Handles::new(RETENTION, routers.tracker()), tracker: routers.tracker() })
+        Ok(Self { folder, sessions: Handles::new(RETENTION, routers.tracker()), tracker: routers.tracker(), tools: DeveloperTools::new(dirs::config_dir()) })
     }
 
     #[tool(
@@ -508,7 +510,7 @@ impl Derang {
                 Some(before) => before.renew(start.language).await?,
                 None => Registry::of(start.language, &start.breakpoints, start.exceptions.clone()).await?,
             };
-            Session::open(id, start, &self.folder, registry, &self.tracker).await.map_err(|source| match holder {
+            Session::open(id, start, &self.folder, registry, &self.tracker, &self.tools).await.map_err(|source| match holder {
                 Some(holder) => DerangError::Held { holder, source: Box::new(source) },
                 None => source,
             })
