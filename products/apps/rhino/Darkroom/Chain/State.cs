@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Darkroom.Catalog;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
@@ -59,6 +60,11 @@ internal sealed record EffectKind(
 
 internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
 
+    // --- [FRAME]
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Option<Guid> Frame { get; init; }
+
     // --- [CATALOG]
 
     private static readonly Lazy<(HashMap<Guid, EffectKind> Kinds, ChainState Default)> Declared = new(static () => (
@@ -107,7 +113,8 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
 
     // --- [DOCUMENTS]
 
-    internal static IO<ChainState> Read(RhinoDoc doc) => EffectList.State<DarkroomEffect, ChainState>(new EffectSource.Document(doc));
+    internal static IO<ChainState> Read(RhinoDoc doc) =>
+        EffectList.State<DarkroomEffect, ChainState>(new EffectSource.Document(doc)).Map(static state => state with { Frame = None });
 
     internal IO<ChainState> Restored(RhinoDoc doc) =>
         from prior in Read(doc)

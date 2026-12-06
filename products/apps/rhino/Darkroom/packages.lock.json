@@ -68,6 +68,12 @@
         "resolved": "10.0.15",
         "contentHash": "/78k1To7zLnTjJx7OMMBKYYxQp3I7lm06TMiKL6p8b2AnIewEQo6o8UBIaZYLCCP7MmxXK5hrp9i+dG4L8+Gbg=="
       },
+      "Mono.Unix": {
+        "type": "Direct",
+        "requested": "[7.1.0-final.1.21458.1, )",
+        "resolved": "7.1.0-final.1.21458.1",
+        "contentHash": "Rhxz4A7By8Q0wEgDqR+mioDsYXGrcYMYPiWE9bSaUKMpG8yAGArhetEQV5Ms6KhKCLdQTlPYLBKPZYoKbAvT/g=="
+      },
       "NodaTime": {
         "type": "Direct",
         "requested": "[3.3.7, )",
@@ -91,9 +97,9 @@
       },
       "RhinoCommon": {
         "type": "Direct",
-        "requested": "[9.1.26315.13001, )",
-        "resolved": "9.1.26315.13001",
-        "contentHash": "zm7nJp+qmW8Sid27U/TsNEoaxmNTIlTQdrTyA8ISdS+TjhWORojBFAFPc1fCsdeQMGSwNRdWGP3wWB0j6G/8kw==",
+        "requested": "[9.2.26335.9001-rc, )",
+        "resolved": "9.2.26335.9001-rc",
+        "contentHash": "vR2Uu/IGRGqj+xs/ebeQqMT2g3qrmMmOwdnC0GBeoEeJG/73wdZ4CU0TvE9YuMKXrtc4hXCZBGXodzvLxFEsAw==",
         "dependencies": {
           "System.Drawing.Common": "8.0.0"
         }
@@ -458,12 +464,6 @@
         "requested": "[10.0.15, 11.0.0)",
         "resolved": "10.0.15",
         "contentHash": "kisX7LaeY4exvIgeyRfIp+xUmz2JoL+2n7pZv4W6na115P8659zw6vfB7IxD4sk6g9YZHwJ+vMzgS3Y5GMJqkA=="
-      },
-      "Mono.Unix": {
-        "type": "CentralTransitive",
-        "requested": "[7.1.0-final.1.21458.1, )",
-        "resolved": "7.1.0-final.1.21458.1",
-        "contentHash": "Rhxz4A7By8Q0wEgDqR+mioDsYXGrcYMYPiWE9bSaUKMpG8yAGArhetEQV5Ms6KhKCLdQTlPYLBKPZYoKbAvT/g=="
       },
       "NLog": {
         "type": "CentralTransitive",

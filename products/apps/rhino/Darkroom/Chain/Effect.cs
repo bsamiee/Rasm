@@ -12,6 +12,53 @@ using Rhino.Render.PostEffects;
 
 namespace Darkroom.Chain;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal sealed record ChainFrame(ChainState State, ChainScene Scene, Seq<GuideRole> Guides, Option<Transfer.Gamma> Gamma) {
+
+    // --- [CAPTURE]
+
+    public static IO<ChainFrame> Captured(RhinoDoc doc, ChainState state, PixelExtent extent, Option<Duration> time) =>
+        from scene in ChainScene.Sourced(doc, extent, time)
+        from guides in GuideRoles.Filled(doc, state.Needs)
+        from gamma in Lights.PostProcessGamma(doc).Bind(static exponent => IO.lift(exponent.Traverse(static held => Transfer.Gamma.Of(held)).As()))
+        select new ChainFrame(state, scene, guides, gamma);
+
+    // --- [BINDINGS]
+
+    private static readonly AtomHashMap<Guid, ChainFrame> Frames = AtomHashMap<Guid, ChainFrame>();
+
+    public IO<A> Within<A>(RhinoDoc doc, Func<Guid, IO<A>> body) =>
+        Scoped(key => (EffectList.Tune<DarkroomEffect, ChainState>(new EffectSource.Document(doc), State with { Frame = Some(key) }).OnUiThread() >> body(key))
+            .Finally(EffectList.Tune<DarkroomEffect, ChainState>(new EffectSource.Document(doc), State).OnUiThread().Uninterruptible()));
+
+    internal IO<A> Scoped<A>(Func<Guid, IO<A>> body) =>
+        (from key in use(IO.lift(() => {
+            Guid id = Guid.NewGuid();
+            Frames.Add(id, this);
+            return id;
+        }), static id => IO.lift(() => Frames.Remove(id)))
+         from value in body(key)
+         select value).Bracket();
+
+    public static IO<ChainFrame> Bound(ChainState state, PixelExtent extent) =>
+        state.Frame.Match(
+            Some: id => IO.lift(() => Frames.Find(id).IfNone(() => Standalone(state))),
+            None: () => Unbound(state, extent));
+
+    private static IO<ChainFrame> Unbound(ChainState state, PixelExtent extent) =>
+        from documents in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()).Take(2).Strict())
+        from matched in documents is [var document]
+            ? ChainState.Read(document).Map(current => Conversions.Present(current == state, document))
+            : IO.pure(Option<RhinoDoc>.None)
+        from captured in matched.Match(
+            Some: doc => Captured(doc, state, extent, None),
+            None: () => IO.pure(Standalone(state)))
+        select captured;
+
+    private static ChainFrame Standalone(ChainState state) => new(state, ChainScene.Empty, state.Needs, None);
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [Guid("439c2d1c-2cbb-4136-aba8-5bdb6e431ef1")]
@@ -20,20 +67,17 @@ namespace Darkroom.Chain;
 internal sealed class DarkroomEffect : DefinedEffect<DarkroomEffect, ChainState>, IDefined<EffectDefinition<ChainState>> {
     public static EffectDefinition<ChainState> Definition { get; } = new(ChainState.Default, Encoded) {
         Channels = static state => state.Needs.Map(static role => role.Channel),
+        CanSynchronize = static state => state.Frame.IsNone,
         Runs = static state => state.Entries.Exists(static entry => entry.On),
     };
 
     private static IO<IMTLCommandBuffer> Encoded(ChainState state, EffectFrame frame) =>
         from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
-        from doc in IO.lift(Conversions.Required(RhinoDoc.ActiveDoc))
-        from scene in ChainScene.Sourced(doc, extent, None)
+        from captured in ChainFrame.Bound(state, extent)
         from integration in DarkroomPlugIn.Integration
-        from filled in GuideRoles.Filled(doc, state.Needs)
-        let guides = filled.Filter(role => frame.Guides.ContainsKey(role.Channel))
-        from graph in state.Graph(new PixelPass.Frame(), scene.Context(extent, guides, Some(OutputDepth.UInt8), integration) with { Rendering = frame.Rendering })
-        from gamma in graph.Context.Formed
-            ? Lights.PostProcessGamma(doc).Bind(static exponent => IO.lift(exponent.Traverse(static held => Transfer.Gamma.Of(held)).As()))
-            : IO.pure(Option<Transfer.Gamma>.None)
+        let guides = captured.Guides.Filter(role => frame.Guides.ContainsKey(role.Channel))
+        from graph in captured.State.Graph(new PixelPass.Frame(), captured.Scene.Context(extent, guides, Some(OutputDepth.UInt8), integration) with { Rendering = frame.Rendering })
+        let gamma = captured.Gamma.Filter(_ => graph.Context.Formed)
         from encoder in PassEncoder.For(frame.Write.Device)
         from buffer in encoder.Encode(
             gamma.Map(PixelPass (compensated) => new PixelPass.Point(graph.Root, compensated.Decode)).IfNone(graph.Root),

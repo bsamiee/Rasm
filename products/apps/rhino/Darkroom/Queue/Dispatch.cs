@@ -70,7 +70,7 @@ internal static partial class Dispatch {
         IO.lift(static () => Session.Start((
             from context in QueueContext.Open
             from found in QueueRuns.Resumable(context)
-            from ran in found.Traverse(static relaunch => Launched(IO.yieldFor(relaunch.Delay.ToTimeSpan()) >> Run(relaunch.Job))).As()
+            from ran in found.Traverse(relaunch => Relaunched(context, relaunch)).As()
             select unit).Bracket()));
 
     // --- [EDITS]
@@ -151,21 +151,21 @@ internal static partial class Dispatch {
                       from settings in Products.Acquired(RenderSettingsSources.Snapshot(doc))
                       from saved in IO.lift(() => Conversions.Present(doc.Path))
                       from plan in IO.lift(QueuePlan.Of(capture, saved, settings, toSeq(queue.Entries).Filter(static entry => entry.Renders)))
-                      from resumed in resume ? QueueProgress.Read(context.Record).Map(static prior => prior.Filter(static record => !record.Succeeded)) : IO.pure(Option<QueueProgress>.None)
                       from stamp in IO.lift(() => context.Clock.ToZonedClock().GetCurrentLocalDateTime())
                       from check in Preflight.Check(context, doc, plan, target).OnUiThread()
                       from cautioned in IO.lift(() => check.Cautions.Iter(static caution => Cautioned(Session.Logger, caution.Message)))
                       from estimated in IO.lift(() => check.Memory.Iter(static (index, bytes) => RhinoApp.WriteLine(LocalText.Of("Entry {0} needs about {1:N0} bytes of memory", index + 1, bytes).Local))).OnUiThread()
                       from verdict in IO.lift(check.Refusals.Traverse(static refusal => Fin.Fail<Unit>(refusal)).As().Map(static _ => unit))
                       select target.Switch(
-                          (Context: context, Doc: doc, Plan: plan, Stamp: stamp, Resumed: resumed, Scope: scope),
-                          local: static (state, _) => IO.lift(Unit () => ignore(Session.StartOperationAsync($"{nameof(QueueRuns)}.{nameof(QueueRuns.Run)}", (
-                              from batch in state.Plan.Resolved(state.Doc, state.Resumed).OnUiThread()
-                              from ran in QueueRuns.Run(state.Context, state.Doc, batch, None, state.Resumed)
-                              select ran).Bracket().Scoped(state.Scope.Resources), owned: state.Scope))),
+                          (Context: context, Doc: doc, Plan: plan, Stamp: stamp, Resume: resume, Scope: scope),
+                          local: static (state, _) => IO.lift(Unit () => ignore(Session.StartOperationAsync($"{nameof(QueueRuns)}.{nameof(QueueRuns.Run)}",
+                              QueueRuns.Run(state.Context, IO.pure(new QueueRun(new DocumentSource.Live(state.Doc), None, state.Resume, state.Plan.Resolved)))
+                                  .Scoped(state.Scope.Resources), owned: state.Scope))),
                           packaged: static (state, packaged) => Completed(packaged.Use.Quits
-                              ? Handed(state.Context, state.Doc, state.Plan, state.Stamp, state.Resumed, packaged.Folder, packaged.Stem)
-                              : Packed(state.Doc, state.Plan, state.Resumed, packaged.Folder, packaged.Stem, state.Stamp).OnUiThread().Map(static _ => unit), state.Scope))).Scoped(scope).Flatten()).Uninterruptible());
+                              ? Handed(state.Context, state.Doc, state.Plan, state.Stamp, state.Resume, packaged.Folder, packaged.Stem)
+                              : (from resumed in Resume(state.Context, state.Doc, state.Resume)
+                                 from paths in Packed(state.Doc, state.Plan, resumed, packaged.Folder, packaged.Stem, state.Stamp).OnUiThread()
+                                 select unit), state.Scope))).Scoped(scope).Flatten()).Uninterruptible());
 
         static IO<Unit> Completed(IO<Unit> send, EnvIO scope) => send.Scoped(scope).Finally(IO.lift(scope.Dispose));
     }
@@ -182,16 +182,27 @@ internal static partial class Dispatch {
 
     // --- [HANDOFF]
 
-    private static IO<Unit> Handed(QueueContext context, RhinoDoc doc, QueuePlan plan, LocalDateTime stamp, Option<QueueProgress> resumed, OutputFolder folder, Stem stem) =>
+    private static IO<Unit> Handed(QueueContext context, RhinoDoc doc, QueuePlan plan, LocalDateTime stamp, bool resume, OutputFolder folder, Stem stem) =>
         (from lease in QueueProgress.Acquire(context.Record)
          from saved in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments())).Bind(static open => open.TraverseM(Exchange.Save).As()).OnUiThread()
+         from resumed in Resume(context, doc, resume)
          from paths in Packed(doc, plan, resumed, folder, stem, stamp).OnUiThread()
          from moved in resumed.Traverse(record => QueueProgress.Write(
-             context.Record, record with { Job = Some((string)paths[PackageFile.Job]), Ended = record.Ended | Some(RunEnd.Stopped) })).As()
+             context.Record, record with {
+                 Job = Some((string)paths[PackageFile.Job]),
+                 Document = record.Document.Map(source => source with { Path = Some(Path.GetFullPath(paths[PackageFile.Copy])) }),
+                 Ended = record.Ended | Some(RunEnd.Stopped),
+             })).As()
          from start in IO.lift(() => Launch(paths[PackageFile.Job]))
          from relayed in use(Products.Of(() => Process.Start(start)))
          from quit in Quit.OnUiThread()
          select unit).Bracket();
+
+    private static IO<Option<QueueProgress>> Resume(QueueContext context, RhinoDoc doc, bool resume) =>
+        from document in QueueDocument.Of(doc)
+        from prior in QueueProgress.Read(context.Record)
+        from resumed in QueueProgress.Resumed(prior, None, document, resume)
+        select resumed;
 
     private static ProcessStartInfo Launch(string job) {
         Dictionary<string, string?> variables = new(StringComparer.Ordinal) { [JobVariable] = job, [ParentVariable] = Environment.ProcessId.ToString(CultureInfo.InvariantCulture) };
@@ -215,6 +226,7 @@ internal static partial class Dispatch {
 
     private static IO<Unit> Job =>
         from path in IO.lift(static () => Conversions.Present(Environment.GetEnvironmentVariable(JobVariable)).ToFin(Fault.Of(DarkroomReason.Unset, JobVariable)))
+        from loaded in Loaded(path)
         from parent in IO.lift(Conversions.Present(Environment.GetEnvironmentVariable(ParentVariable))
             .Traverse(static text => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? Fin.Succ(id) : Fault.Of(DarkroomReason.ProcessId, text)).As())
         from started in IO.lift(Unit () => ignore(Session.StartOperationAsync($"{nameof(Dispatch)}.{nameof(Job)}", Launched(
@@ -223,25 +235,28 @@ internal static partial class Dispatch {
                  from waited in IO.liftAsync(environment => process.WaitForExitAsync(environment.Token).ToUnit())
                  select waited).Bracket()
                     | @catch(static error => error.HasException<ArgumentException>(), IO.pure(unit))).As()
-            from finished in Run(path)
+            from context in QueueContext.Open
+            from finished in QueueRuns.Run(context, IO.pure(loaded))
             select finished), kind: ActivityKind.Consumer, parent: ProcessEnvironment.Extract(Some(Session.Activities.Name)))))
         select unit;
 
-    private static IO<Unit> Launched(IO<Unit> run) => (Products.Released(Quit.OnUiThread()) >> run).Bracket();
+    private static IO<Unit> Launched(IO<Unit> run) =>
+        (Products.Released(Quit.OnUiThread()) >> run.Catch(static error =>
+            IO.lift(() => Session.Failed(error, RenderJob.EnglishName)) >> IO.fail<Unit>(error))).Bracket();
 
-    private static IO<Unit> Run(string path) =>
-        (from input in IO.lift(InputPath.Of(path))
-         from job in QueueJob.Read(input)
-         from opened in IO.lift(InputPath.Of(job.Copy))
-         from context in QueueContext.Open
-         from ran in Documents.With(new DocumentSource.Opened(opened), doc => Ran(context, doc, input, job))
-         select ran).Bracket();
-
-    private static IO<Unit> Ran(QueueContext context, RhinoDoc doc, string path, QueueJob job) =>
-        from prior in QueueProgress.Read(context.Record)
-        from batch in job.Batch(doc).OnUiThread()
-        from ran in QueueRuns.Run(context, doc, batch, Some(path), prior.Filter(held => held.Job == Some(path) && !held.Succeeded))
+    internal static IO<Unit> Relaunched(QueueContext context, Relaunch relaunch) =>
+        from delayed in IO.yieldFor(relaunch.Checkpoint.Delay.ToTimeSpan())
+        from claimed in atomIO(value: false)
+        from ran in QueueRuns.Run(context, Loaded(relaunch.Job),
+                Some((relaunch, writeIO(claimed, value: true).Map(unit))))
+            .Finally(claimed.ValueIO.Bind(static active => when(active, Quit.OnUiThread()).As()))
         select ran;
+
+    private static IO<QueueRun> Loaded(string path) =>
+        from input in IO.lift(InputPath.Of(path))
+        from job in QueueJob.Read(input)
+        from copy in IO.lift(InputPath.Of(job.Copy))
+        select new QueueRun(new DocumentSource.WorkingCopy(copy), Some((string)input), Resume: true, (doc, _) => job.Batch(doc));
 
     // --- [LOGS]
 

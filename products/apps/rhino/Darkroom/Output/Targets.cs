@@ -9,6 +9,7 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Metal;
+using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Persistence;
 using Rasm.Rhino.Render.Settings;
@@ -29,6 +30,28 @@ internal sealed partial class LayerReader {
 
     public ChannelNaming Naming { get; }
     public bool View { get; }
+}
+
+[Union]
+internal abstract partial record OutputWrite {
+    private OutputWrite(OutputPath path) => Path = path;
+
+    public OutputPath Path { get; }
+
+    public sealed record Published(OutputPath Path, bool Overwrite) : OutputWrite(Path);
+
+    public sealed record Staged(OutputPath Path) : OutputWrite(Path);
+
+    public IO<Unit> Encoded(Func<FileStream, IO<Unit>> encode) =>
+        Switch(encode,
+            published: static (write, output) => FilePublication.Write(output.Path, output.Overwrite, write),
+            staged: static (write, output) =>
+                (from stream in use(() => new FileStream(output.Path, new FileStreamOptions {
+                    Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None, Options = FileOptions.Asynchronous,
+                }))
+                 from written in write(stream)
+                 from flushed in IO.lift(() => stream.Flush(flushToDisk: true))
+                 select unit).Bracket());
 }
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -62,24 +85,44 @@ internal sealed partial class TargetFile {
     public Seq<OutputDepth> Depths { get; }
 
     [UseDelegateFromConstructor]
-    public partial IO<Unit> Write(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputPath path, bool overwrite);
+    private partial IO<Unit> Write(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputWrite output);
+
+    public IO<Unit> Write(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputPath path, bool overwrite) =>
+        Write(doc, source, target, metadata, new OutputWrite.Published(path, overwrite));
+
+    public IO<Unit> Stage(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputPath path) =>
+        Write(doc, source, target, metadata, new OutputWrite.Staged(path));
 
     // --- [WRITES]
 
-    private static Func<RhinoDoc, SaveSource, OutputTarget, FileMetadata, OutputPath, bool, IO<Unit>> Encoded(Func<RhinoDoc, SaveSource, OutputTarget, FileMetadata, IO<ImageFile>> still) =>
-        (doc, source, target, metadata, path, overwrite) =>
+    private static Func<RhinoDoc, SaveSource, OutputTarget, FileMetadata, OutputWrite, IO<Unit>> Encoded(Func<RhinoDoc, SaveSource, OutputTarget, FileMetadata, IO<ImageFile>> still) =>
+        (doc, source, target, metadata, output) =>
             from file in still(doc, source, target, metadata)
-            from written in FilePublication.Write(path, overwrite, stream => file.Write(metadata, stream))
+            from written in output.Encoded(stream => file.Write(metadata, stream))
             select written;
 
-    private static IO<Unit> Windowed(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputPath path, bool overwrite) =>
-        IO.lift(() => Path.Join(Path.GetTempPath(), $"{Guid.NewGuid():N}{Path.GetExtension(path)}")).Bind(scratch =>
-            (from saved in IO.lift(() => source.Rendering.SaveRenderImageAs(scratch, target.Alpha))
-             from written in FilePublication.Write(path, overwrite, stream =>
-                 (from read in use(() => File.OpenRead(scratch))
-                  from copied in IO.liftAsync(environment => read.CopyToAsync(stream, environment.Token).ToUnit())
-                  select copied).Bracket())
-             select written).Finally(IO.lift(() => File.Delete(scratch))));
+    private static IO<Unit> Windowed(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputWrite output) =>
+        output.Switch((source.Rendering, target.Alpha),
+            published: static (held, path) => PublishedWindow(held.Rendering, held.Alpha, path),
+            staged: static (held, path) =>
+                from free in IO.lift(() => Fault.Unless(!Path.Exists(path.Path), RhinoReason.Taken, (string)path.Path))
+                from saved in IO.lift(() => held.Rendering.SaveRenderImageAs(path.Path, held.Alpha))
+                select unit);
+
+    private static IO<Unit> PublishedWindow(Rhino.Render.RenderWindow window, bool alpha, OutputWrite.Published output) =>
+        from scratch in IO.lift(() => Path.Join(Path.GetTempPath(), $"{Guid.NewGuid():N}{Path.GetExtension(output.Path)}"))
+        from published in (from saved in IO.lift(() => window.SaveRenderImageAs(scratch, alpha))
+                           from written in output.Encoded(stream => CopyWindow(scratch, stream))
+                           select written).Finally(IO.lift(() => File.Delete(scratch)))
+        select published;
+
+    private static IO<Unit> CopyWindow(string scratch, FileStream target) =>
+        IO.liftAsync(async environment => {
+            FileStream source = File.OpenRead(scratch);
+            await using (source.ConfigureAwait(false))
+                await source.CopyToAsync(target, environment.Token).ConfigureAwait(false);
+            return unit;
+        });
 
     // --- [LAYERS]
 
