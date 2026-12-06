@@ -11,19 +11,21 @@ dependencies    = []
 [dependency-groups]
 # --- [TOOLING]
 
-dev  = [
+dev     = [
+    { include-group = "imaging" }, # Third-party types of the standalone imaging probes
+
     # --- [CHECKERS]
 
-    "mypy",                  # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
-    "pydantic",              # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
-    "rasm-refurb",           # Refurb checks over mypy types Ruff lacks, loaded by refurb as a plugin
-    "refurb",                # FURB checks Ruff lacks, over a mypy build
-    "ty",                    # Type checker of every project
-    "vulture",               # Private functions, classes, methods, and attributes nothing reads
+    "mypy",                        # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
+    "pydantic",                    # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
+    "rasm-refurb",                 # Refurb checks over mypy types Ruff lacks, loaded by refurb as a plugin
+    "refurb",                      # FURB checks Ruff lacks, over a mypy build
+    "ty",                          # Type checker of every project
+    "vulture",                     # Private functions, classes, methods, and attributes nothing reads
 
     # --- [DEBUGGING]
 
-    "debugpy",               # Debug server `debugpy.listen` starts in a running program
+    "debugpy",                     # Debug server `debugpy.listen` starts in a running program
 
     # --- [STUBS]
 
@@ -34,13 +36,22 @@ dev  = [
     "types-psutil",
     "types-shapely",
 ]
-test = [
-    "hypothesis",            # Property-based tests
-    "pytest",                # Test collection, assertions, and fixtures
-    "pytest-randomly",       # Random test order and seeds
-    "pytest-socket",         # Block unrequested network connections
-    "pytest-timeout",        # Per-test deadline
-    "rasm-testing[hosting]", # Hosted server fixtures pytest loads as a plugin
+test    = [
+    "hypothesis",                  # Property-based tests
+    "pytest",                      # Test collection, assertions, and fixtures
+    "pytest-randomly",             # Random test order and seeds
+    "pytest-socket",               # Block unrequested network connections
+    "pytest-timeout",              # Per-test deadline
+]
+bench   = [
+    { include-group = "test" },
+    "pytest-benchmark==5.3.1",
+]
+imaging = [
+    "numpy",
+    "openexr",
+    "openimageio",
+    "pillow",
 ]
 
 # --- [RUNTIME]
@@ -380,7 +391,31 @@ visualization  = [
 [tool.uv]
 # --- [BEHAVIOR]
 
-default-groups   = "all"
+default-groups   = [
+    "analytics",
+    "arrays",
+    "core",
+    "data-exchange",
+    "data-storage",
+    "dev",
+    "diagrams",
+    "documents",
+    "energy-simulation",
+    "execution",
+    "geometry",
+    "geospatial",
+    "identification",
+    "life-cycle-assessment",
+    "mathematics",
+    "media",
+    "observability",
+    "parsing",
+    "security",
+    "statistics",
+    "test",
+    "typography",
+    "visualization",
+]
 preview-features = ["lockfile-format-check"]
 
 # --- [RESOLUTION]
@@ -440,8 +475,8 @@ enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool"]      
 
 # --- [MODULES]
 
-overrides             = [{ module = ["fontTools.*", "ots.*", "pathops.*", "pvlib.*", "rubicon.*", "sqlite_vec", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "vendorize.*"], follow_untyped_imports = true }, { module = ["pathops"], implicit_reexport = true }]
-untyped_calls_exclude = ["_skimage2.transform._geometric.ProjectiveTransform", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.exporter.otlp.proto.http.trace_exporter", "opentelemetry.instrumentation.structlog", "opentelemetry.sdk._configuration", "opentelemetry.sdk._logs._internal.export.in_memory_log_exporter", "opentelemetry.test.mock_test_classes", "ots", "pvlib", "rubicon", "ufo2ft", "vendorize"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
+overrides             = [{ module = ["flip_evaluator.*", "fontTools.*", "ots.*", "pathops.*", "pvlib.*", "rubicon.*", "sqlite_vec", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "vendorize.*"], follow_untyped_imports = true }, { module = ["pathops"], implicit_reexport = true }]
+untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.exporter.otlp.proto.http.trace_exporter", "opentelemetry.instrumentation.structlog", "opentelemetry.sdk._configuration", "opentelemetry.sdk._logs._internal.export.in_memory_log_exporter", "opentelemetry.test.mock_test_classes", "ots", "pvlib", "rubicon", "skimage.metrics._structural_similarity.structural_similarity", "skimage.transform._geometric.ProjectiveTransform", "ufo2ft", "vendorize"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
 
 [tool.pydantic-mypy]
 init_forbid_extra             = true
@@ -809,11 +844,11 @@ require-lazy         = [
 # --- [TY] -------------------------------------------------------------------------------
 
 [tool.ty]
-analysis        = { allowed-unresolved-imports = ["uharfbuzz.**"] }                                           # uharfbuzz re-exports its compiled `_harfbuzz` module, which ships no stub
+analysis        = { allowed-unresolved-imports = ["uharfbuzz.**"] }                                                                                                   # uharfbuzz re-exports its compiled `_harfbuzz` module, which ships no stub
 environment     = { python-platform = "all" }
-project-manager = { project = "uv", script = "uv" }                                                           # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
-rules           = { all = "error", unsound-return = "ignore", unused-type-ignore-comment = "ignore" }         # mypy `no-any-return` owns `Any` returned through a typed boundary, `unused-ignore` unused `type: ignore` comments
-src             = { exclude = ["libs/python/blender", "products/apps/blender", "tests/libs/python/blender"] } # 3.13 uv roots `libs/python/blender` and `products/apps/blender/darkroom`, each checked through its own `[tool.ty]`; ty opens one project per root and finds no nested one
+project-manager = { project = "uv", script = "uv" }                                                                                                                   # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
+rules           = { all = "error", unsound-return = "ignore", unused-type-ignore-comment = "ignore" }                                                                 # mypy `no-any-return` owns `Any` returned through a typed boundary, `unused-ignore` unused `type: ignore` comments
+src             = { exclude = ["libs/python/blender", "products/apps/blender", "tests/libs/python/blender", "tests/products/apps/blender", "tests/support/blender"] } # Blender suites and support use their own Python workspace
 
 # --- [VULTURE] --------------------------------------------------------------------------
 
@@ -834,9 +869,7 @@ addopts                   = [
     "-p",
     "randomly",
     "-p",
-    "rasm.testing.hosting",                   # Hosted HTTP servers of `tests/support/python`
-    "-p",
-    "pytest_socket",                          # Named by its module, the entry point name `socket` being the standard library module the hosting plugin imports first
+    "pytest_socket",                          # Named by its module to distinguish it from Python's `socket` module
     "-p",
     "timeout",
     "--tb=short",

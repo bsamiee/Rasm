@@ -4488,6 +4488,20 @@ wheels = [
 ]
 
 [[package]]
+name = "openimageio"
+version = "3.2.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a1/41/726dc269cdcb39ad30f1828ffaf5b1cfb4eb10f422922811f0575c10056b/openimageio-3.2.3.0.tar.gz", hash = "sha256:380dc0e7f35bd4db3b16e80688f9b7eaf9177de56be94866e2abcc249b582331", size = 7127319, upload-time = "2026-11-30T16:13:47.261Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/35/76/da2379f1af91b67f43d2ec91bc496ec2559d81c352b30b6a5b49a6359ecf/openimageio-3.2.3.0-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:25fe70815331ba984d1a24693eec238404e407d3ba32116e011c6866ab3f69e5", size = 7902254, upload-time = "2026-11-30T16:13:29.493Z" },
+    { url = "https://files.pythonhosted.org/packages/69/f4/dd23d842e92c8d57780ad6081089793f50f5e1e96c3bf2330dbc9c68bf8d/openimageio-3.2.3.0-cp315-cp315-manylinux_2_28_x86_64.whl", hash = "sha256:56d5993428393b8b00c6f39e8e051c3ac40320a06b45dd78cef63691f26980b3", size = 8425026, upload-time = "2026-11-30T16:13:32.863Z" },
+    { url = "https://files.pythonhosted.org/packages/04/6e/5c6372ce522bd62e2b5c7d2d732dc624fffcbbbd6cf8433e2128a1a1ae35/openimageio-3.2.3.0-cp315-cp315-win_amd64.whl", hash = "sha256:d769e8b32a6a66a6c2ea094ef7be85e085e2699e3251772488395a81524cb3fa", size = 10248672, upload-time = "2026-11-30T16:13:35.097Z" },
+]
+
+[[package]]
 name = "openlocationcode"
 version = "1.0.1"
 source = { registry = "https://pypi.org/simple" }
@@ -5835,6 +5849,15 @@ wheels = [
 ]
 
 [[package]]
+name = "py-cpuinfo2"
+version = "10.1.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/dc/97/a8b1ddada14c8280a047c0746f95cb05d94a31b1a331cea22bcdc2b2a82d/py_cpuinfo2-10.1.1.tar.gz", hash = "sha256:7861133863663f16e06eca63b12904ef100b5760415e92372dac0162799a4771", size = 100840, upload-time = "2026-03-25T21:49:40.797Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/23/0a/ba69d2dde1ae12ef1d389ea5a216384c5ff6ef7a1e7a48d1e9b6686f6790/py_cpuinfo2-10.1.1-py3-none-any.whl", hash = "sha256:adc53396bfb206e6498d078ec2ab407f85799ecd819584ac36a8f80a2d4d762d", size = 23791, upload-time = "2026-03-25T21:49:39.574Z" },
+]
+
+[[package]]
 name = "py7zr"
 version = "1.1.4"
 source = { registry = "https://pypi.org/simple" }
@@ -6730,6 +6753,19 @@ wheels = [
 ]
 
 [[package]]
+name = "pytest-benchmark"
+version = "5.3.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "py-cpuinfo2" },
+    { name = "pytest" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/13/d1/1bc61155de46f25473a06476ad1b3a94f96d40d49cfa98f82c1184117808/pytest_benchmark-5.3.1.tar.gz", hash = "sha256:c1ee70a58f9bfb1ac955cc634247a340b0df7bcb949071cfca396f16c6fc3516", size = 385467, upload-time = "2026-11-01T03:32:10.048Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/78/75/919ac85ad3f762e45aa369d2f68d40390e316474b6bb8434aeb6e3c8bf8b/pytest_benchmark-5.3.1-py3-none-any.whl", hash = "sha256:d7732a9952b1c4a4a32277adc693739126eab37afc3a711847f53805ccadc020", size = 49142, upload-time = "2026-11-01T03:32:08.359Z" },
+]
+
+[[package]]
 name = "pytest-randomly"
 version = "5.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -7107,7 +7143,7 @@ wheels = [
 name = "rasm"
 version = "0.1.0"
 source = { virtual = "." }
-default-groups = "all"
+default-groups = ["analytics", "arrays", "core", "data-exchange", "data-storage", "dev", "diagrams", "documents", "energy-simulation", "execution", "geometry", "geospatial", "identification", "life-cycle-assessment", "mathematics", "media", "observability", "parsing", "security", "statistics", "test", "typography", "visualization"]
 
 [package.dev-dependencies]
 analytics = [
@@ -7138,6 +7174,14 @@ arrays = [
     { name = "virtualizarr" },
     { name = "xarray" },
     { name = "zarr" },
+]
+bench = [
+    { name = "hypothesis" },
+    { name = "pytest" },
+    { name = "pytest-benchmark" },
+    { name = "pytest-randomly" },
+    { name = "pytest-socket" },
+    { name = "pytest-timeout" },
 ]
 core = [
     { name = "beartype" },
@@ -7197,6 +7241,10 @@ dev = [
     { name = "brotli-stubs" },
     { name = "debugpy" },
     { name = "mypy" },
+    { name = "numpy" },
+    { name = "openexr" },
+    { name = "openimageio" },
+    { name = "pillow" },
     { name = "pydantic" },
     { name = "rasm-refurb" },
     { name = "refurb" },
@@ -7322,6 +7370,12 @@ identification = [
     { name = "segno" },
     { name = "zxing-cpp" },
 ]
+imaging = [
+    { name = "numpy" },
+    { name = "openexr" },
+    { name = "openimageio" },
+    { name = "pillow" },
+]
 life-cycle-assessment = [
     { name = "bw-processing" },
     { name = "bw2analyzer" },
@@ -7428,7 +7482,6 @@ test = [
     { name = "pytest-randomly" },
     { name = "pytest-socket" },
     { name = "pytest-timeout" },
-    { name = "rasm-testing", extra = ["hosting"] },
 ]
 typography = [
     { name = "blackrenderer" },
@@ -7479,6 +7532,14 @@ arrays = [
     { name = "virtualizarr" },
     { name = "xarray" },
     { name = "zarr" },
+]
+bench = [
+    { name = "hypothesis" },
+    { name = "pytest" },
+    { name = "pytest-benchmark", specifier = "==5.3.1" },
+    { name = "pytest-randomly" },
+    { name = "pytest-socket" },
+    { name = "pytest-timeout" },
 ]
 core = [
     { name = "beartype" },
@@ -7538,6 +7599,10 @@ dev = [
     { name = "brotli-stubs" },
     { name = "debugpy" },
     { name = "mypy" },
+    { name = "numpy" },
+    { name = "openexr" },
+    { name = "openimageio" },
+    { name = "pillow" },
     { name = "pydantic" },
     { name = "rasm-refurb", editable = "tools/refurb" },
     { name = "refurb" },
@@ -7663,6 +7728,12 @@ identification = [
     { name = "segno" },
     { name = "zxing-cpp" },
 ]
+imaging = [
+    { name = "numpy" },
+    { name = "openexr" },
+    { name = "openimageio" },
+    { name = "pillow" },
+]
 life-cycle-assessment = [
     { name = "bw-processing" },
     { name = "bw2analyzer" },
@@ -7769,7 +7840,6 @@ test = [
     { name = "pytest-randomly" },
     { name = "pytest-socket" },
     { name = "pytest-timeout" },
-    { name = "rasm-testing", extras = ["hosting"], editable = "tests/support/python" },
 ]
 typography = [
     { name = "blackrenderer" },
@@ -8072,7 +8142,6 @@ source = { editable = "tests/support/python" }
 dependencies = [
     { name = "expression" },
     { name = "pytest" },
-    { name = "pytest-socket" },
     { name = "rasm-records" },
 ]
 
@@ -8081,6 +8150,7 @@ hosting = [
     { name = "anyio" },
     { name = "hypercorn" },
     { name = "msgspec" },
+    { name = "pytest-socket" },
 ]
 
 [package.metadata]
@@ -8090,7 +8160,7 @@ requires-dist = [
     { name = "hypercorn", marker = "extra == 'hosting'" },
     { name = "msgspec", marker = "extra == 'hosting'" },
     { name = "pytest" },
-    { name = "pytest-socket" },
+    { name = "pytest-socket", marker = "extra == 'hosting'" },
     { name = "rasm-records", editable = "libs/python/data/records" },
 ]
 provides-extras = ["hosting"]
