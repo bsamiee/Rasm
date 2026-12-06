@@ -115,20 +115,20 @@ Blender extension loading and bundled packages:
 Environments and tool sources of each task:
 - `python.uv_venv_auto = "source"` of mise exports the `.venv` of the uv root around the shell's folder as `VIRTUAL_ENV`, which ty and mypy rank first
 - Processes keep the `VIRTUAL_ENV` their shell exported, and ty or mypy started outside `uv run` in another uv root checks against that root's `site-packages`
-- `@rasm/nx-uv` runs ty once per uv root with `UV_LOCKED=true`. It runs mypy, refurb, vulture, and pytest once per member with `uv run --frozen`
+- `@rasm/nx-uv` runs ty once per uv root and pytest once per suite with `uv run --locked`. It runs mypy, refurb, and vulture once per member with `uv run --frozen`
 - Option `environmentPath` of `nx.json` places one environment per member and dependency group at `.cache/uv-environments/<member>/<group>`
 - Tools a member itself declares run in `<member>/.venv` there, and each member's `.mypy_cache`, `.refurb_cache`, and `.pytest_cache` sit beside its environments
 - `uv run --isolated` builds a temporary environment per run where `environmentPath` is absent
 - Tasks of a uv root select `--all-packages` and tasks of a member `--package <member>`, so a uv root that is itself a checked member checks in the wider one
 - `check--uv` runs `uv lock --check` in each uv root
-- Locks behind their manifests leave each member a project with no checker, test, or build target, and one warning names the lock and `uv lock`
-- Members take a checker or `test--pytest` target where uv resolves the tool for them, from their dependencies or the first group of theirs or their root holding it
+- Locked tasks fail when a workspace manifest and its lock disagree. Nx includes the workspace manifests in those tasks' cache inputs
+- Members take a checker or `test--pytest` target where uv resolves the tool from the member or root. The `test` group supplies the shared pytest plugins
 - `nx clean <member> -c cache` empties the member's folder under `environmentPath`, removes its `__pycache__` folders, and removes the `.venv` of a uv root, which `mise install` syncs again
 - `ruff` and `tombi` come from mise `[tools]`, as hk runs them over the files it names
 - Root `.venv` runs no Nx task and serves `pixi run --locked python`, `rg` over `site-packages`, editors, ty's language server, and hand `uv run`
 - Hand `uv run --exact --package <member>` with no `UV_PROJECT_ENVIRONMENT` uninstalls every package outside `<member>` from its uv root's `.venv`, and `mise install` syncs the `.venv` again
 - Task environments hold their members, every extra, and the group stating their tool alone, as each `uv run` passes `--no-default-groups`
-- `default-groups = "all"` reaches the shared `.venv` and hand commands targeting the root project alone
+- Root `default-groups` supplies the shared `.venv`. Select `bench` explicitly
 - `UV_PYTHON_PREFERENCE = "only-managed"` in mise `[env]` limits uv to Pythons it installs itself
 - `UV_PYTHON` acts as `--python`, uv refuses a version outside a root's `requires-python`, and no `[env]` row sets it
 - `RUFF_CACHE_DIR` in mise `[env]` moves the ruff cache, and a `cache-dir` row overrides it

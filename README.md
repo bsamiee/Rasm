@@ -76,7 +76,7 @@ Rasm/
 
 - Each fact sits once in the file its tool reads, and every other use derives it
 - Tool behavior comes from its source and docs at the installed version, and configuration sets only what departs from it
-- Tools read configuration from `.config/` where a setting names its path, else from their fixed path, and checkers report every finding as an error
+- Checkers report every finding as an error
 - Each ecosystem pins every version, root tooling included, in its root catalog and lock, and targets build from the committed lock
 - Changes start from reading the file and log line their claim cites, as docs and reviews state facts those files contradict
 - `Doppler` project `rasm` and 1Password `op` hold every secret
@@ -170,7 +170,8 @@ Each target names one operation in every ecosystem:
 - `serve` runs development servers until the run ends, and `preview` builds a project, then serves its build output
 - `install` puts a development build where its host loads it, replacing the last and skipping packaging where allowed, or starts local services
 - `pack` writes release files that differ from build output, in its host or ecosystem's form, a folder product in a `.zip` or `.dmg`
-- `deploy` applies a project's Pulumi stacks after its dependencies', `-c release` a released version's, `deploy--pulumi --stack=<name>` one stack, or sets a store item's listing, creating the item from its packed build
+- `deploy` applies a project's Pulumi stacks after its dependencies' stacks or creates and updates store listings from packed builds
+- `deploy -c release` applies a released version; `deploy--pulumi --stack=<name>` applies one stack
 - `dry-run` previews what `deploy` applies over build output on disk and runs no other task, `dry-run--pulumi --stack=<name>` one stack
 - `upgrade` moves dependency requirements and locks to newer releases, through the ecosystem's own tool where one moves them
 - `clean` removes declared outputs, and configuration `cache` empties the caches its tools keep
@@ -192,10 +193,47 @@ Suites sit in `tests/` except where their tool fixes the place:
 - Preset conditions decide each OS's available presets, and `xcode` configures on macOS alone
 - C++ targets default to their first preset holding the project's tests, else their first, and clang-tidy targets to every preset setting `CMAKE_<LANG>_CLANG_TIDY`
 
-Rhino suites boot Rhino once per test process, one run per machine, as concurrent processes sharing one Cloud Zoo license raise a prompt:
-- Local macOS runs boot via `Rhino.Inside` in batch mode in a per-PID scratch profile, serialize through a lockfile, and fail fast if Rhino is open
-- Default macOS runs order document windows off-screen at zero alpha for view and `DisplayPipeline` tests, and `-c headless` runs without views
-- SDK-only builds of Rhino suites succeed without Rhino installed, and CI runs them headless on Windows via `Rhino.Inside` over the pinned major
+Ordinary `test` includes portable imaging suites. Run these host suites separately. Nx does not cache these targets.
+
+| [INDEX] | [SUITE]                           | [NX_COMMAND]                                   |
+| :-----: | :-------------------------------- | :--------------------------------------------- |
+|  [01]   | Blender extension                 | `nx run rasm-extension-tests:test--blender`    |
+|  [02]   | Blender extension UI              | `nx run rasm-extension-tests:test--blender-ui` |
+|  [03]   | Blender Darkroom queue            | `nx run rasm-darkroom-tests:test--blender`     |
+|  [04]   | RhinoCommon and Grasshopper 2     | `nx run Rasm.Rhino.Tests:test-host--dotnet`    |
+|  [05]   | Arches in Rhino                   | `nx run Arches.Tests:test-host--dotnet`        |
+|  [06]   | Darkroom in desktop Rhino for Mac | `nx run Darkroom.Tests:test-host--dotnet`      |
+|  [07]   | Apple silicon Metal               | `nx run Rasm.Metal.Tests:test-host--dotnet`    |
+
+[Python testing](docs/python/Testing.md) covers the locked pytest environments and isolated Blender profiles. Blender runs the built ZIP with its bundled Python. The [Blender build lock](.config/blender-build.toml) records the daily build and archive digests.
+
+Close interactive Rhino before running licensed suites. RhinoCommon and Arches use `RhinoCore` on the main thread. Add `-c headless` to either command to select cases that run without a document window. The Mac desktop suite installs the Yak packages in a separate profile.
+
+Run `CYCLES_METAL_PROFILING=1 nx run Darkroom.Tests:test-host--dotnet` to require Metal path tracing in Rhino Render. The suite checks saved session IDs and counts completed camera and intersection dispatches in each Rhino process. Cycles does not label its dispatch records with session IDs. Leave profiling off when measuring frame times.
+
+Use a Rhino installation with the same major version as `RhinoSdkVersion` and a build at or above its numeric version. `RhinoSdkVersion` sets the managed SDK package version and the minimum host build. [Directory.Build.props](Directory.Build.props)
+
+The C++ SDK follows its own release schedule. [.config/mise.lock](.config/mise.lock)
+
+### [06.1]-[BENCHMARKS]
+
+Benchmarks run locally and measure each time. Use `nx bench <project>` to run the portable benchmark targets for that project. Select the Blender target directly. To pass runner flags, select an individual target and put the flags after `--`. Run one benchmark at a time and compare measurements from matching builds, jobs, and devices.
+
+| [INDEX] | [SUITE]                | [NX_COMMAND]                                   | [ARTIFACTS]                                            |
+| :-----: | :--------------------- | :--------------------------------------------- | :----------------------------------------------------- |
+|  [01]   | Image comparison       | `nx run rasm-imaging-tests:bench--pytest`      | `.artifacts/pytest-benchmark/rasm-imaging-tests/`      |
+|  [02]   | OpenEXR decoding       | `nx run Rasm.Imaging.Benchmarks:bench--dotnet` | `$ARTIFACTS_DIR/dotnet/bench/Rasm.Imaging.Benchmarks/` |
+|  [03]   | Blender Darkroom queue | `nx run rasm-darkroom-tests:bench--blender`    | `.artifacts/blender/rasm-darkroom-tests/bench/`        |
+
+BenchmarkDotNet builds in Release and writes a full JSON report per benchmark class in a timestamped results directory. The JSON contains host and runtime details, per-iteration measurements, statistics, and managed allocations. Use `--join` for a single summary across selected classes and `--artifacts` for a separate output directory. [BenchmarkDotNet options](https://github.com/dotnet/BenchmarkDotNet/blob/v0.16.0-preview.2/docs/articles/guides/console-args.md)
+
+```sh
+nx run Rasm.Imaging.Benchmarks:bench--dotnet -- --filter '*' --join --artifacts "$ARTIFACTS_DIR/dotnet/bench/exr-baseline"
+```
+
+Compare .NET runs by passing their timestamped directories or `*-report-full.json` paths to ResultsComparer. Keep a revision or build label with each run. [ResultsComparer](https://github.com/dotnet/performance/blob/main/src/tools/ResultsComparer/README.md)
+
+Find the Blender run directory in the target output. `bench_queue/benchmark.json` holds measurements, phase statistics, and host and build details. Set `BLENDER_TEST_ARTIFACTS` to choose its output root. [Python benchmark output and comparison](docs/python/Testing.md#05-benchmarks)
 
 ## [07]-[DELIVERY]
 
