@@ -1,0 +1,83 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Metal device tests of Rasm.Metal</Description>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Host">
+        <_SdkFeatureBand>$([System.Text.RegularExpressions.Regex]::Replace('$(NETCoreSdkVersion)', '[0-9]{2}(-.*)?$', '00'))</_SdkFeatureBand>
+        <_MetalHost Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64' and '$(MSBuildEnableWorkloadResolver)' == 'true' and Exists('$(NetCoreRoot)metadata/workloads/$(_SdkFeatureBand)/InstalledWorkloads/macos')">true</_MetalHost>
+        <TargetFramework>net11.0</TargetFramework>
+        <TargetFramework Condition="'$(_MetalHost)' == 'true'">$(TargetFramework)-macos</TargetFramework>
+        <IsTestApplication Condition="'$(_MetalHost)' != 'true'">false</IsTestApplication>
+        <IsTestingPlatformApplication Condition="'$(_MetalHost)' != 'true'">false</IsTestingPlatformApplication>
+        <OutputType Condition="'$(_MetalHost)' != 'true'">Library</OutputType>
+        <EnableDefaultCompileItems Condition="'$(_MetalHost)' != 'true'">false</EnableDefaultCompileItems>
+        <RestorePackagesWithLockFile Condition="'$(_MetalHost)' != 'true'">false</RestorePackagesWithLockFile>
+        <RestoreLockedMode Condition="'$(_MetalHost)' != 'true'">false</RestoreLockedMode>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Apple Application" Condition="'$(_MetalHost)' == 'true'">
+        <ApplicationId>com.rasm.metal.tests</ApplicationId>
+        <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
+        <SelfContained>true</SelfContained>
+        <RunWithOpen>false</RunWithOpen>
+        <EnableMSTestRunner>true</EnableMSTestRunner>
+        <GenerateTestingPlatformEntryPoint>false</GenerateTestingPlatformEntryPoint>
+        <GenerateTestingPlatformApplicationHelper>true</GenerateTestingPlatformApplicationHelper>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
+        <NuGetLockFilePath>packages.macos.lock.json</NuGetLockFilePath>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Stock Open Image Denoise" Condition="'$(_MetalHost)' == 'true'">
+        <_StockOidnVersion>2.5.1</_StockOidnVersion>
+        <_StockOidnRelease>oidn-$(_StockOidnVersion).arm64.macos</_StockOidnRelease>
+        <_StockOidnSha256>98e0aca8e7ab69e9f4f0191582a500fd8b0d9085d68662f18ab6469e934a6efd</_StockOidnSha256>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Host">
+        <SupportedPlatform Remove="@(SupportedPlatform)" />
+        <SupportedPlatform Include="macOS" />
+        <NxTag Include="host:metal" />
+    </ItemGroup>
+
+    <ItemGroup Label="Functional Programming" Condition="'$(_MetalHost)' == 'true'">
+        <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Testing" Condition="'$(_MetalHost)' == 'true'">
+        <PackageVersion Update="Microsoft.Extensions.Logging.Abstractions" Version="$(DotNetRuntimeLine)" />
+        <PackageVersion Include="MSTest.TestAdapter;MSTest.TestFramework" Version="4.5.3" />
+        <PackageReference Include="MSTest.TestAdapter;MSTest.TestFramework" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects" Condition="'$(_MetalHost)' == 'true'">
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Stock Open Image Denoise" Condition="'$(_MetalHost)' == 'true'">
+        <BindingHeader Include="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise/oidn.h" IncludeDirectory="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise" MethodClassName="StockOidnApi" LibraryPath="libOpenImageDenoise.2.dylib" />
+        <_StockOidnFile Include="include/OpenImageDenoise/config.h;include/OpenImageDenoise/oidn.h" />
+        <_StockOidnLibrary Include="libOpenImageDenoise;libOpenImageDenoise_core;libOpenImageDenoise_device_metal" />
+        <BundleResource Include="@(_StockOidnLibrary->'$(IntermediateOutputPath)stock-oidn/lib/%(Identity).$(_StockOidnVersion).dylib')" LogicalName="stock-oidn/lib/%(Filename)%(Extension)" />
+        <BundleResource Update="$(IntermediateOutputPath)stock-oidn/lib/libOpenImageDenoise.$(_StockOidnVersion).dylib" LogicalName="stock-oidn/lib/libOpenImageDenoise.2.dylib" />
+        <FileWrites Include="@(_StockOidnFile->'$(IntermediateOutputPath)stock-oidn/%(Identity)');@(_StockOidnLibrary->'$(IntermediateOutputPath)stock-oidn/lib/%(Identity).$(_StockOidnVersion).dylib')" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="ExtractStockOidn" BeforeTargets="ListBindingInputs;_CollectBundleResources" Condition="'$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="$(MSBuildProjectFullPath);$(_FetchedStore)$(_StockOidnSha256)" Outputs="@(_StockOidnFile->'$(IntermediateOutputPath)stock-oidn/%(Identity)');@(_StockOidnLibrary->'$(IntermediateOutputPath)stock-oidn/lib/%(Identity).$(_StockOidnVersion).dylib')">
+        <DownloadFile SourceUrl="https://github.com/RenderKit/oidn/releases/download/v$(_StockOidnVersion)/$(_StockOidnRelease).tar.gz" DestinationFolder="$(IntermediateOutputPath)" DestinationFileName="$(_StockOidnSha256)" Retries="3" Condition="!Exists('$(_FetchedStore)$(_StockOidnSha256)')" />
+        <VerifyFileHash File="$(IntermediateOutputPath)$(_StockOidnSha256)" Hash="$(_StockOidnSha256)" Condition="!Exists('$(_FetchedStore)$(_StockOidnSha256)')" />
+        <Move SourceFiles="$(IntermediateOutputPath)$(_StockOidnSha256)" DestinationFiles="$(_FetchedStore)$(_StockOidnSha256)" Condition="!Exists('$(_FetchedStore)$(_StockOidnSha256)')" />
+        <VerifyFileHash File="$(_FetchedStore)$(_StockOidnSha256)" Hash="$(_StockOidnSha256)" />
+        <MakeDir Directories="$(IntermediateOutputPath)stock-oidn" />
+        <Exec Command="tar -xf &quot;$(_FetchedStore)$(_StockOidnSha256)&quot; --strip-components 1 -C &quot;$(IntermediateOutputPath)stock-oidn&quot; @(_StockOidnFile->'$(_StockOidnRelease)/%(Identity)', ' ') @(_StockOidnLibrary->'$(_StockOidnRelease)/lib/%(Identity).$(_StockOidnVersion).dylib', ' ')" />
+        <Touch Files="@(_StockOidnFile->'$(IntermediateOutputPath)stock-oidn/%(Identity)');@(_StockOidnLibrary->'$(IntermediateOutputPath)stock-oidn/lib/%(Identity).$(_StockOidnVersion).dylib')" />
+    </Target>
+</Project>
