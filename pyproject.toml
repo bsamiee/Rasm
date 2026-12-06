@@ -861,15 +861,15 @@ ignore_names      = ["[!_]*", "_*_"] # Public names are API, `_x_` and `__x__` n
 
 [tool.pytest]
 addopts                   = [
-    "--disable-plugin-autoload",                # Loads the plugins named below alone, never every `pytest11` entry point the environment holds
+    "--disable-plugin-autoload",                                                                                      # Loads the plugins named below alone, never every `pytest11` entry point the environment holds
     "-p",
     "hypothesispytest",
     "-p",
-    "pytester",                                 # Inner pytest runs for the suites of pytest plugins
+    "pytester",                                                                                                       # Inner pytest runs for the suites of pytest plugins
     "-p",
     "randomly",
     "-p",
-    "pytest_socket",                            # Named by its module to distinguish it from Python's `socket` module
+    "pytest_socket",                                                                                                  # Named by its module to distinguish it from Python's `socket` module
     "-p",
     "timeout",
     "--tb=short",
@@ -880,10 +880,14 @@ addopts                   = [
 cache_dir                 = "$CACHE_DIR/pytest"
 collect_imported_tests    = false
 empty_parameter_set_mark  = "fail_at_collect"
-filterwarnings            = ["error"]
+filterwarnings            = [
+    "error",
+    # opentelemetry-instrumentation 0.67b1 imports the logs module its SDK 1.46 deprecated
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning:opentelemetry.instrumentation.log_utils",
+]
 strict                    = true
 timeout                   = "30"
-tmp_path_retention_policy = "failed"            # Keeps the folders of failed tests alone
+tmp_path_retention_policy = "failed"                                                                                  # Keeps the folders of failed tests alone
 
 # --- [TOMBI] ----------------------------------------------------------------------------
 

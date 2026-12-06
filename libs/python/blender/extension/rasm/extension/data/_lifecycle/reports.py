@@ -87,7 +87,6 @@ class Reports(AbstractContextManager["Reports"]):
     Spans come from a tracer provider of the extension alone, so each carries the ids its records and the processes it starts continue, and they export only to the collector a preference names, each send reading `bpy.app.online_access`.
     A background process running one command of the extension records as that command's own program through `commanded`, into the file `<command>.log` of `logs` every process of that command appends to.
     Host facts alone sit here: the extension folder, the preferences a `configured` call reads, `bpy.app.online_access`, and the save and render events that flush spans.
-    Log records of a session are not exported: the SDK holds its logger provider and OTLP log exporter in private modules alone (`opentelemetry.sdk._logs`, `opentelemetry.exporter.otlp.proto.http._log_exporter`).
     """
 
     # --- [STATE]

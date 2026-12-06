@@ -18,11 +18,11 @@ import time
 from typing import Final, TextIO
 
 from opentelemetry import context, metrics, propagate, trace
-from opentelemetry._logs import get_logger_provider
 from opentelemetry.distro import OpenTelemetryConfigurator
 from opentelemetry.instrumentation.structlog import StructlogProcessor
+from opentelemetry.logs import get_logger_provider
 from opentelemetry.propagators._envcarrier import EnvironmentGetter
-from opentelemetry.sdk._logs import LoggerProvider, LogRecordProcessor
+from opentelemetry.sdk.logs import LoggerProvider, LogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.util._importlib_metadata import entry_points
@@ -123,9 +123,7 @@ def instrumented(
             logging.getLogger(_SDK.name).addHandler(logging.NullHandler())
 
     with ExitStack() as stack:
-        OpenTelemetryConfigurator().configure(
-            resource_attributes=dict(detected(service, version).attributes), setup_logging_handler=False, span_processors=span_processors, log_record_processors=log_record_processors
-        )
+        OpenTelemetryConfigurator().configure(resource_attributes=dict(detected(service, version).attributes), span_processors=span_processors, log_record_processors=log_record_processors)
         exporter = StructlogProcessor()
 
         def exported(_logger: WrappedLogger, method: str, event_dict: EventDict, /) -> EventDict:
