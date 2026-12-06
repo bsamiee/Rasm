@@ -99,6 +99,21 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True):
         name = config.getDisplayViewColorSpaceName(self.display, self.view)
         return option.of_optional(config.getColorSpace(self.display if name == PyOpenColorIO.OCIO_VIEW_USE_DISPLAY_NAME else name))
 
+    def display_colorspace(self, config: PyOpenColorIO.Config) -> Option[PyOpenColorIO.ColorSpace]:
+        """Returns the view's display colorspace, or another configured view's display colorspace for untagged output."""
+
+        def resolved(view: DisplayView) -> Option[PyOpenColorIO.ColorSpace]:
+            return view.colorspace(config).filter(lambda space: space.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_DISPLAY and not space.isData())
+
+        return resolved(self).or_else_with(
+            lambda: (
+                Block
+                .of_seq(type(self)(display=self.display, view=name) for kind in (PyOpenColorIO.VIEW_DISPLAY_DEFINED, PyOpenColorIO.VIEW_SHARED) for name in config.getViews(kind, self.display))
+                .choose(resolved)
+                .try_head()
+            )
+        )
+
     def processor(self, config: PyOpenColorIO.Config, source: str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[PyOpenColorIO.Processor]:
         """Returns the viewing pipeline processor from `source`, or `FAILED` fault."""
         built = PyOpenColorIO.LegacyViewingPipeline()

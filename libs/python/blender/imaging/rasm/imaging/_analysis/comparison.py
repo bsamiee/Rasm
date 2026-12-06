@@ -2,10 +2,12 @@
 
 from collections.abc import Iterable, Mapping
 from enum import auto, IntEnum
+from functools import partial
 import math
 from types import MappingProxyType
 from typing import ClassVar
 
+from colour.models import RGB_COLOURSPACE_BT709
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy as np
@@ -14,7 +16,8 @@ import OpenImageIO
 import PyOpenColorIO
 from skimage.metrics import normalized_root_mse, structural_similarity
 
-from rasm.imaging._files.buffers import checked, pixels
+from rasm.imaging._color.processors import GRAY, hdr, matrix, processor, xyz
+from rasm.imaging._files.buffers import applied, checked, pixels
 from rasm.records import Fault, Frozen, NonNegative, Outcome, paired, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -76,8 +79,8 @@ class Comparison(Frozen, frozen=True, kw_only=True, eq=False):
     structural: Option[npt.NDArray[np.float64]]
 
     @classmethod
-    def of(cls, reference: npt.NDArray[np.float32], test: npt.NDArray[np.float32], domain: PyOpenColorIO.ReferenceSpaceType, *, data_range: float) -> Outcome["Comparison"]:
-        """Compares equal-shape planes, `data_range` as SSIM input range."""
+    def of(cls, reference: npt.NDArray[np.float32], test: npt.NDArray[np.float32], config: PyOpenColorIO.Config, colorspace: str, *, data_range: float) -> Outcome["Comparison"]:
+        """Compares RGB codes of equal-shape planes with `data_range` for SSIM, and measures FLIP on the Rec.709 reference gamut."""
         if reference.shape != test.shape:
             return Error(Fault.of(Reason.OUTSIDE, cls, test.shape, member=f"test planes of the reference shape {reference.shape}"))
         first, second = OpenImageIO.ImageBuf(reference[..., :3]), OpenImageIO.ImageBuf(test[..., :3])
@@ -101,17 +104,48 @@ class Comparison(Frozen, frozen=True, kw_only=True, eq=False):
             }
             return cls(measures=MappingProxyType(measures), difference=difference, perceptual=flip, structural=structural.map(lambda answer: answer[1]))
 
+        def perceptual(space: PyOpenColorIO.ColorSpace) -> Outcome[npt.NDArray[np.float32]]:
+            high_range = space.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE or hdr(space)
+            transform = PyOpenColorIO.GroupTransform([xyz(config, space.getName()), matrix(np.asarray(RGB_COLOURSPACE_BT709.matrix_XYZ_to_RGB, dtype=np.float64))])
+            return processor(config, transform).bind(partial(_flipped, reference, test, high_range=high_range))
+
         return paired(
             Ok(OpenImageIO.ImageBufAlgo.compare(first, second, math.inf, math.inf)).filter_with(
                 lambda result: not result.error, lambda _: Fault.of(Reason.FAILED, f"comparison of {reference.shape} planes", OpenImageIO.geterror())
             ),
             checked(OpenImageIO.ImageBufAlgo.absdiff(first, second)).bind(pixels),
-            checked(OpenImageIO.ImageBufAlgo.FLIP_diff(first, second, hdr=int(domain == PyOpenColorIO.REFERENCE_SPACE_SCENE))).bind(pixels),
+            option
+            .of_optional(config.getColorSpace(colorspace))
+            .to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=colorspace))
+            .filter_with(lambda space: not space.isData(), lambda space: Fault.of(Reason.INVALID, space.getName(), member="RGB colorspace"))
+            .bind(perceptual),
         ).map(measured)
 
     def severity(self, bars: Iterable[Threshold]) -> Severity:
         """Returns worst grade across thresholds."""
         return max((bar.graded(self.measures) for bar in bars), default=Severity.PASS)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _flipped(reference: npt.NDArray[np.float32], test: npt.NDArray[np.float32], built: PyOpenColorIO.Processor, /, *, high_range: bool) -> Outcome[npt.NDArray[np.float32]]:
+    """Measures both planes in linear Rec.709 with exposure limits from the observed HDR peak."""
+    cpu = built.getDefaultCPUProcessor()
+
+    def prepared(plane: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+        if cpu.isNoOp():
+            return plane[..., :3]
+        if plane.shape[-1] == 4:
+            return applied(cpu, plane)[..., :3]
+        linear = plane.copy(order="C")
+        cpu.applyRGB(linear)
+        return linear
+
+    first, second = prepared(reference), prepared(test)
+    luminance = np.asarray(RGB_COLOURSPACE_BT709.matrix_RGB_to_XYZ[1], dtype=np.float32)
+    peak = max(float(np.nanmax(plane @ luminance, initial=GRAY)) for plane in (first, second)) if high_range else GRAY
+    return checked(OpenImageIO.ImageBufAlgo.FLIP_diff(OpenImageIO.ImageBuf(first), OpenImageIO.ImageBuf(second), hdr=int(high_range), maxluminance=peak, medianluminance=GRAY)).bind(pixels)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

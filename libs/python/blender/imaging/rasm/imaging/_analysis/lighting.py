@@ -137,9 +137,13 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
             coordinates = 2.0 * points - 1.0
             ordered = np.argsort(found, stable=True)
 
-            def band(share: tuple[float, float]) -> npt.NDArray[np.intp]:
+            def ranks(share: tuple[float, float]) -> tuple[int, int]:
                 start = math.floor(found.size * share[0])
-                return ordered[start : max(math.ceil(found.size * share[1]), start + 1)]
+                return start, max(math.ceil(found.size * share[1]), start + 1)
+
+            def band(share: tuple[float, float]) -> npt.NDArray[np.intp]:
+                start, stop = ranks(share)
+                return ordered[start:stop]
 
             asymmetry = tuple(
                 float(((positive_mean := positive.mean()) - (negative_mean := negative.mean())) / (positive_mean + negative_mean)) if positive.size and negative.size else 0.0
@@ -153,7 +157,17 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
             magnitudes = np.linalg.norm(slopes, axis=-1)
             energy = np.square(magnitudes).sum(dtype=np.float64)
             gradient = (slopes * magnitudes[:, None]).sum(axis=0, dtype=np.float64) / energy if energy > 0.0 else np.zeros(2, dtype=np.float64)
-            shadow_to_highlight = self.shadow_gain * (coordinates[band(self.highlight_band)].mean(axis=0) - coordinates[band(self.shadow_band)].mean(axis=0))
+            ranked = found[ordered]
+            cuts = np.r_[0, np.flatnonzero(ranked[1:] != ranked[:-1]) + 1, found.size]
+            starts, stops = cuts[:-1], cuts[1:]
+            group_means = np.add.reduceat(coordinates[ordered], starts, axis=0) / (stops - starts)[:, None]
+
+            def spatial_mean(share: tuple[float, float]) -> npt.NDArray[np.float64]:
+                start, stop = ranks(share)
+                overlap = np.maximum(np.minimum(stops, stop) - np.maximum(starts, start), 0)
+                return np.asarray(np.average(group_means, axis=0, weights=overlap), dtype=np.float64)
+
+            shadow_to_highlight = self.shadow_gain * (spatial_mean(self.highlight_band) - spatial_mean(self.shadow_band))
             stacked = np.stack((asymmetry, shadow_to_highlight, centroid, gradient), dtype=np.float64)
             mixed = stacked / np.maximum(1.0, np.linalg.norm(stacked, axis=-1, keepdims=True))
             direction = np.array(self.cue_weights, dtype=np.float64) @ mixed

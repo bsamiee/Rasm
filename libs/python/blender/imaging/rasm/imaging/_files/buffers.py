@@ -31,29 +31,42 @@ class Coding(Enum):
     DIFFUSED = auto()
 
     def coded(self, plane: npt.NDArray[np.float32], depth: IntegerDepth, /) -> Outcome[npt.NDArray[np.uint8 | np.uint16]]:
-        """Returns clamped integer codes of the same shape, NaN and negative infinity at zero, ties to even, each diffused color error spread over unvisited neighbors along anti-diagonal wavefronts, or `FAILED` fault."""
-        rounded = pixels(OpenImageIO.ImageBuf(np.ascontiguousarray(plane).reshape(1, -1, 1)), depth).map(lambda codes: codes.reshape(plane.shape))
-        match rounded:
-            case Ok(coded) if self is Coding.DIFFUSED:
-                height, width, _ = plane.shape
-                levels = float(np.iinfo(coded.dtype).max)
-                color = levels * np.nan_to_num(plane[..., :3], nan=0.0, posinf=np.inf, neginf=-np.inf)
-                ring = np.zeros((height + 1, 4, color.shape[2]), np.float32)
-                for step in range(width + 2 * height - 2):
-                    low, high = max(0, (step - width + 2) // 2), min(height - 1, step // 2)
-                    rows, ahead = np.arange(low, high + 1), min(high, (step - 1) // 2) + 1
-                    columns = step - 2 * rows
-                    visited = np.clip(color[rows, columns] + ring[low : high + 1, step % 4], 0.0, levels)
-                    rounded_step = np.floor(visited + 0.5)
-                    coded[rows, columns, :3], error = rounded_step, visited - rounded_step
-                    ring[low : high + 1, step % 4] = 0.0
-                    ring[low + 1 : ahead + 1, (step + 1) % 4] += error[: ahead - low] * (3 / 16)
-                    ring[low + 1 : high + 2, (step + 2) % 4] += error * (5 / 16)
-                    ring[low + 1 : high + 2, (step + 3) % 4] += error * (1 / 16)
-                    ring[low : high + 1, (step + 1) % 4] += error * (7 / 16)
-                return Ok(coded)
-            case _:
-                return rounded
+        """Returns contiguous integer codes of the same shape, with NaN treated as zero.
+
+        Quantization scales samples to float32 code units and rounds ties to even.
+        Diffusion adds incoming error before clamping color samples along anti-diagonal wavefronts.
+        Incoming weights sum to at most one, so a half-code margin keeps saturated samples saturated.
+        """
+        integer = np.uint8 if depth is Depth.UINT8 else np.uint16
+        levels = float(np.iinfo(integer).max)
+        values = np.copy(plane, order="C")
+        np.copyto(values, 0.0, where=np.isnan(values))
+        rounded = values if self is Coding.ROUNDED else values[..., 3:]
+        np.clip(rounded, 0.0, 1.0, out=rounded)
+        rounded *= levels
+        np.rint(rounded, out=rounded)
+        if self is Coding.ROUNDED:
+            return Ok(values.astype(integer))
+
+        height, width, _ = plane.shape
+        color = values[..., :3]
+        headroom = 0.5 / levels
+        np.clip(color, -headroom, 1.0 + headroom, out=color)
+        color *= levels
+        ring = np.zeros((height + 1, 4, color.shape[2]), np.float32)
+        for step in range(width + 2 * height - 2):
+            low, high = max(0, (step - width + 2) // 2), min(height - 1, step // 2)
+            rows, ahead = np.arange(low, high + 1), min(high, (step - 1) // 2) + 1
+            columns = step - 2 * rows
+            visited = np.clip(color[rows, columns] + ring[low : high + 1, step % 4], 0.0, levels)
+            rounded_step = np.rint(visited)
+            color[rows, columns], error = rounded_step, visited - rounded_step
+            ring[low : high + 1, step % 4] = 0.0
+            ring[low + 1 : ahead + 1, (step + 1) % 4] += error[: ahead - low] * (3 / 16)
+            ring[low + 1 : high + 2, (step + 2) % 4] += error * (5 / 16)
+            ring[low + 1 : high + 2, (step + 3) % 4] += error * (1 / 16)
+            ring[low : high + 1, (step + 1) % 4] += error * (7 / 16)
+        return Ok(values.astype(integer))
 
 
 class Depth(IntEnum):
@@ -75,7 +88,7 @@ class Depth(IntEnum):
         return OpenImageIO.TypeDesc(self.basetype).size() * 8
 
     def coded(self, plane: npt.NDArray[np.float32], coding: Coding = Coding.ROUNDED) -> Outcome[npt.NDArray[Coded]]:
-        """Returns straight display values stored at the depth, integer depths coded through `coding`, or `FAILED` fault."""
+        """Returns straight display values stored at the depth, with integer depths quantized through `coding`."""
         match self:
             case Depth.UINT8 | Depth.UINT16 as integer:
                 return coding.coded(plane, integer)
