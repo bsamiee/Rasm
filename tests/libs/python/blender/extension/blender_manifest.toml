@@ -1,0 +1,17 @@
+# --- [EXTENSION] ------------------------------------------------------------------------
+
+schema_version      = "1.0.0"
+id                  = "rasm_extension_probe"
+version             = "0.1.0"
+name                = "Rasm Extension Test Consumer"
+tagline             = "Exercises the packaged extension library"
+maintainer          = "Bardia Samiee"
+type                = "add-on"
+blender_version_min = "5.4.0"
+license             = ["SPDX:GPL-3.0-or-later"]
+platforms           = ["macos-arm64", "linux-x64", "windows-x64"]
+
+# --- [BUILD] ----------------------------------------------------------------------------
+
+[build]
+paths_exclude_pattern = ["__pycache__/", ".*", "/*.zip", "/pyproject.toml"]

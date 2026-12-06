@@ -3,28 +3,27 @@
 [project]
 name            = "rasm-extension-tests"
 version         = "0.1.0"
-requires-python = ">=3.13"
+requires-python = "==3.13.*"
 
-dependencies = [
-    "expression",            # Outcome a tool class build returns, read once per case
-    "hypothesis",            # Plugin the shared pytest table loads
-    "pytest",                # Fixtures, parameters, and raised refusals
-    "pytest-randomly",       # Random test order and seeds
-    "pytest-socket",         # Connections refused to every test
-    "pytest-timeout",        # Per-test deadline
-    "rasm-extension[host]",  # Icons and tools the cases build, on Blender as a Python module
-    "rasm-records",          # Fault reasons a refused tool icon carries
-    "rasm-testing[hosting]", # Plugins the shared pytest table loads
-]
+dependencies = ["expression", "rasm-extension", "rasm-records"]
 
 # --- [UV] -------------------------------------------------------------------------------
 
 [tool.uv.sources]
 rasm-extension = { workspace = "../../../../../libs/python/blender" }
 rasm-records   = { workspace = "../../../../.." }
-rasm-testing   = { workspace = "../../../../.." }
+
+# --- [BLENDER] --------------------------------------------------------------------------
+
+[tool.rasm.blender]
+manifest  = "blender_manifest.toml"
+workspace = "../../../../../libs/python/blender"
+modes     = ["case", "ui"]
 
 # --- [RUFF] -----------------------------------------------------------------------------
 
 [tool.ruff]
 extend = "../../../../../pyproject.toml" # Ruff reads this manifest's `requires-python` through its own table
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "parents" # Blender assigns the consumer's import namespace during installation
