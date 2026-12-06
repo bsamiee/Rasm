@@ -498,7 +498,8 @@ def _registered(identity: Identity, stack: ExitStack, acquisition: _Acquisition,
                 if "bl_rna" in vars(cls):
                     bpy.utils.unregister_class(cls)  # ty: ignore[invalid-argument-type]
 
-            stack.callback(released)
+            if "bl_rna" not in vars(cls):
+                stack.callback(released)
             try:
                 cls.__name__ = identity.name(bpy.types.PropertyGroup, named) if issubclass(cls, bpy.types.PropertyGroup) else named
                 with hosting(cls):

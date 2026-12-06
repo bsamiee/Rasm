@@ -118,6 +118,7 @@ class _Run[S](msgspec.Struct, frozen=True, kw_only=True):
     region: Option[bpy.types.Region]
     press: Press
     ticking: Option[tuple[_Tick[S], bpy.types.Timer]]
+    draw_status: Callable[[bpy.types.Header, bpy.types.Context], None]
     text: Option[str] = NOTHING
     elapsed: float = 0.0
     snapped: bool = False
@@ -188,6 +189,10 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                     return accumulated((Error(Fault.of(Reason.FAILED, "WindowManager.modal_handler_add")), self.restore(context, state), *(release(state) for release in self.release.to_list()))).map(
                         lambda _: "CANCELLED"
                     )
+
+                def draw_status(header: bpy.types.Header, context: bpy.types.Context) -> None:
+                    hinted(operator, header, context)
+
                 runs[operator] = _Run(
                     initial=state,
                     state=state,
@@ -198,13 +203,14 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                     region=option.of_optional(context.region),
                     press=press,
                     ticking=self.tick.map(lambda tick: (tick, manager.event_timer_add(tick.interval, window=window))),
+                    draw_status=draw_status,
                 )
                 for cursor in self.gesture.cursor.to_list():
                     window.cursor_modal_set(cursor)
                 for progress in self.tick.bind(lambda tick: tick.progress).to_list():
                     manager.progress_begin(0.0, 1.0)
                     manager.progress_update(progress(state))
-                workspace.status_text_set(partial(hinted, operator))
+                workspace.status_text_set(draw_status)
                 return Ok("RUNNING_MODAL")
 
             match context:
@@ -272,7 +278,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                 runs[operator] = msgspec.structs.replace(run, state=state)
                 return outcome
 
-            run.workspace.status_text_set(partial(hinted, operator))
+            run.workspace.status_text_set(run.draw_status)
             for handle in self.event.to_list():
                 return handle(context, run.state, event).map(following)
             action = root_in(bpy.types.Preferences, context).bind(lambda preferences: active(context, _STANDARD).filter(partial(_matched, preferences.inputs, event, held)).try_head()).map(proposed)

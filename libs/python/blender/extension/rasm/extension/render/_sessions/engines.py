@@ -75,8 +75,10 @@ class Tile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return np.ascontiguousarray(values[window.ybegin : window.yend, window.xbegin : window.xend] if bordered else values)
 
         def plane(owner: str, layer: Layer) -> Outcome[tuple[str, str, _EnginePass, npt.NDArray[np.float32]]]:
-            declared = _EnginePass(name=layer.name[len(owner) + 1 :], chanid="".join(layer.channels))
-            return file.plane(layer, layer.channels).map(lambda values: (owner, file.parts[layer.part].get_string_attribute("view"), declared, cropped(values)))
+            name = layer.name[len(owner) + 1 :]
+            known = {held.name: tuple(held.chanid) for held in (Engine.combined, Engine.vector, Engine.uv)}.get(name, layer.channels)
+            declared = _EnginePass(name=name, chanid="".join(known))
+            return file.plane(layer, known).map(lambda values: (owner, file.parts[layer.part].get_string_attribute("view"), declared, cropped(values)))
 
         def grouped(planes: tuple[tuple[str, str, _EnginePass, npt.NDArray[np.float32]], ...]) -> Mapping[str, tuple[Self, ...]]:
             held: dict[str, dict[str, list[tuple[_EnginePass, npt.NDArray[np.float32]]]]] = {}
@@ -95,6 +97,8 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
     # --- [STATE]
 
     combined: ClassVar[_EnginePass] = _EnginePass(name=COMBINED, chanid="RGBA")
+    vector: ClassVar[_EnginePass] = _EnginePass(name="Vector", chanid="XYZW")
+    uv: ClassVar[_EnginePass] = _EnginePass(name="UV", chanid="UVA")
     key: Key
     render: Callable[[bpy.types.Scene, bpy.types.ViewLayer], Iterable[Outcome[Tile]]]
     flags: Mapping[bpy.types.BoolProperty, bool] = MappingProxyType({})

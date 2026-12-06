@@ -1,198 +1,239 @@
-"""Follow-up render planning, stored pass sequences, and load callbacks."""
+"""Plan temporal delivery and reconstruct it from native render passes."""
 
-from collections.abc import Callable
-import datetime
-from functools import cached_property, partial
-from itertools import starmap
-from pathlib import Path
+from collections.abc import Callable, Mapping
+from functools import cached_property
+from itertools import chain, starmap
+from types import MappingProxyType
 from typing import Annotated
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Result, Some, try_downcast
-from expression.extra.result import catch
+from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
+import numpy as np
+import numpy.typing as npt
 
 from rasm.extension.data._lifecycle.identity import Identity, Key
-from rasm.extension.data._lifecycle.registration import Acquisitions, Handler
-from rasm.extension.data._rna.descriptors import Descriptor, Value
-from rasm.extension.data._rna.paths import RnaPath
-from rasm.extension.data._rna.snapshots import Snapshot, SNAPSHOT_DECODER
-from rasm.extension.render._outputs.paths import OutputPath, ScenePaths
-from rasm.extension.render._outputs.results import COMBINED, Written
-from rasm.extension.render._sessions.plans import JobScope, Plan, scene_of
-from rasm.extension.render._view_layers.passes import PassRequest, required, used
-from rasm.extension.render._view_layers.routing import RoutingRow
+from rasm.extension.data._lifecycle.registration import Acquisitions
+from rasm.extension.data._rna.snapshots import SNAPSHOT_DECODER
+from rasm.extension.nodes._trees import nested
+from rasm.extension.render._outputs.paths import OutputPath, Pathed, ScenePaths
+from rasm.extension.render._sessions.plans import JobScope, Plan, ranged, scene_of
+from rasm.extension.render._view_layers.passes import layer_of, used
 from rasm.extension.settings._attachments import Attachment
 from rasm.extension.settings._presets import Preset
 from rasm.extension.ui._layout.sections import Section
 from rasm.extension.ui._layout.values import Store
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, content_hash, Fault, Outcome, Reason, RecordFile
+from rasm.rendering import FixedCamera, Frames, JobCamera, MarkedCamera, NumberKey, OutputName, supervision, TextKey
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Pixels = npt.NDArray[np.float32]
+type TemporalPlane = tuple[Pixels, Pixels]
+type Temporal = Callable[[Identity, bpy.types.Scene, TemporalPlane, TemporalPlane | None, TemporalPlane | None], Outcome[Pixels]]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
+class _VersionReservations(msgspec.Struct, frozen=True, kw_only=True):
+    """Next unclaimed takes by output name and fixed template fields."""
+
+    next: Mapping[str, int] = MappingProxyType({})
+
+
 class FollowUpSettings(bpy.types.PropertyGroup):
-    """Scene setting queueing a follow-up job after each render, a follow-up's own settings extending it."""
+    """Scene controls for a second delivery using adjacent native frames."""
 
-    enabled: Annotated[bool, bpy.props.BoolProperty(name="Enabled", description="Queue the follow-up job after each render")]
-
-
-class WrittenPass(bpy.types.PropertyGroup):
-    """Sequence file of one written pass, named after the pass, relative to the output root, with the image output holding the pass."""
-
-    path: Annotated[str, bpy.props.StringProperty(name="Path", description="Sequence file of the first frame")]
-    output: Annotated[str, bpy.props.StringProperty(name="Output", description="Image output holding the pass")]
-
-
-class FollowedRender(bpy.types.PropertyGroup):
-    """Frame range of the render a follow-up job reads, each follow-up's record holding one written pass member per pass it follows, empty outside the job's file."""
-
-    first: Annotated[int, bpy.props.IntProperty(name="First", description="First rendered frame", default=1)]
-    last: Annotated[int, bpy.props.IntProperty(name="Last", description="Last rendered frame", default=1)]
-
-    def written(self, name: str, /) -> Outcome[WrittenPass]:
-        """Returns the written pass of a pass name, absent fault for a pass the record follows none of or the render wrote none of."""
-        found: Result[object, ValueError] = catch(self.path_resolve, exception=ValueError)(_member_key(name))
-        return found.map_error(lambda error: Fault.of(Reason.ABSENT, self, error, member=name)).bind(
-            lambda value: option.of_optional(try_downcast(WrittenPass, value)).filter(lambda held: bool(held.path)).to_result_with(partial(Fault.of, Reason.ABSENT, self, member=name))
-        )
+    enabled: Annotated[bool, bpy.props.BoolProperty(name="Enabled", description="Queue temporal denoise after the regular delivery")]
 
 
 class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Job queued after each planned render whose scene enables the `form` setting under `key`, `built` making its work in the job file at load.
-
-    Followed render writes Combined and the `passes` flags turn on, with `held` scene values applied; the follow-up job's file holds the written
-    sequences in its followed render record, renders with every compositor entry off, and writes its frames one output version later.
-    """
-
-    # --- [STATE]
+    """Plans temporal deliveries and binds the reconstruction to the job scene's settings."""
 
     key: Key
     form: type[G]
-    built: Callable[[Identity, bpy.types.Scene, FollowedRender, G, Path], Outcome[None]]
-    passes: tuple[Descriptor, ...] = ()
-    held: Option[Snapshot] = NOTHING
+    blended: Callable[[G, TemporalPlane, TemporalPlane | None, TemporalPlane | None], Pixels]
 
     @cached_property
     def settings(self) -> Attachment[G]:
-        """Scene setting enabling the job, extended by the follow-up's own settings."""
+        """Scene settings for this follow-up."""
         return Attachment(key=self.key, form=self.form, owner=bpy.types.Scene)
-
-    @property
-    def names(self) -> tuple[str, ...]:
-        """Names of the passes the job follows, Combined first."""
-        return (COMBINED, *(flag.prop.name for flag in self.passes))
-
-    @cached_property
-    def record(self) -> Attachment[FollowedRender]:
-        """Followed render record the job file holds, one written pass member per followed pass."""
-        members = {_member_key(name): bpy.props.PointerProperty(type=WrittenPass, name=name) for name in self.names}
-        form: type[FollowedRender] = type(f"FollowedRender_{self.key}", (FollowedRender,), {"__doc__": FollowedRender.__doc__, "__annotations__": members})
-        return Attachment(key=f"{self.key}_render", form=form, owner=bpy.types.Scene)
 
     @cached_property
     def section(self) -> Section[G]:
-        """Scene setting fields with their value presets."""
+        """Scene settings and presets."""
         return Section(key=self.key, store=Some(Store(attachment=self.settings, presets=Some(Preset(key=self.key, decoder=SNAPSHOT_DECODER)))))
 
-    # --- [PLANNING]
+    def blended_frame(self, identity: Identity, scene: bpy.types.Scene, center: TemporalPlane, previous: TemporalPlane | None, following: TemporalPlane | None) -> Outcome[Pixels]:
+        """Reconstructs the current layer and view from the available neighbors."""
+        return self.settings.read(identity, scene).map(lambda settings: self.blended(settings, center, previous, following))
 
     def planned(self, identity: Identity, plan: Plan) -> Outcome[Plan]:
-        """Declares enabled follow-up scopes without changing scene data."""
-        return self._planned(identity, plan, lambda _scene, index, scope, _day: Ok(self._scopes(index, scope)))
-
-    def prepared(self, identity: Identity, plan: Plan) -> Outcome[Plan]:
-        """Materializes pass routes and complete follow-up values before dispatch saves the file."""
-        return self._planned(identity, plan, partial(self.scoped, identity))
-
-    def _planned(self, identity: Identity, plan: Plan, scoped: Callable[[bpy.types.Scene, int, JobScope, datetime.date], Outcome[tuple[JobScope, Option[JobScope]]]]) -> Outcome[Plan]:
-        """Selects enabled follow-ups and assembles their scopes after the base scopes."""
+        """Declares producer and delivery scopes without writing authored scene data."""
         day = plan.moment.astimezone().date()
 
-        def followed(index: int, scope: JobScope) -> Outcome[tuple[JobScope, Option[JobScope]]]:
-            return scene_of(scope.scene).bind(lambda scene: self.settings.read(identity, scene).bind(lambda held: scoped(scene, index, scope, day) if held.enabled else Ok((scope, NOTHING))))
+        def declared(index: int, scope: JobScope, scene: bpy.types.Scene) -> Outcome[tuple[JobScope, ...]]:
+            frames = ranged(scene)
+            required = tuple(sorted({held for frame in frames.numbers for held in (frame, *neighbors(frames, scope.camera, frame)) if held is not None}))
 
-        return accumulated(starmap(followed, enumerate(plan.scopes))).map(
-            lambda pairs: msgspec.structs.replace(plan, scopes=(*(base for base, _ in pairs), *(follow for _, held in pairs for follow in held.to_list())))
-        )
+            def reserved(pathed: Pathed) -> Outcome[tuple[JobScope, ...]]:
+                def versioned(path: OutputPath) -> Outcome[tuple[JobScope, ...]]:
+                    if NumberKey.VERSION not in path.name.keys:
+                        return Error(Fault.of(Reason.ABSENT, scene, member="version field in temporal output template"))
+                    return Ok((msgspec.structs.replace(scope, raw_frames=required), msgspec.structs.replace(scope, raw_source=index, prerequisites=(index,))))
 
-    def _scopes(self, index: int, scope: JobScope, values: Snapshot | None = None) -> tuple[JobScope, Option[JobScope]]:
-        """Combines held base values with the follow-up's metadata and source dependency."""
-        kept = self.held.map(lambda held: option.of_optional(scope.values).map(lambda prior: msgspec.structs.replace(prior, tree=prior.tree.merged(held.tree))).default_value(held))
-        return (
-            kept.map(lambda merged: msgspec.structs.replace(scope, values=merged)).default_value(scope),
-            Some(JobScope(scene=scope.scene, camera=scope.camera, layer=scope.layer, values=values, prerequisites=(index,))),
-        )
+                return pathed.path(scene, day).bind(versioned)
 
-    def scoped(self, identity: Identity, scene: bpy.types.Scene, index: int, scope: JobScope, day: datetime.date) -> Outcome[tuple[JobScope, Option[JobScope]]]:
-        """Routes the scope's passes to its output and returns the scope under the held values with the follow-up scope reading what it writes."""
-        requests = tuple(PassRequest(layer=layer.name, flags=frozenset(self.passes)) for layer in used(scene)) if self.passes else ()
-        names = self.names
+            return _validated(scene, scope).bind(lambda _: ScenePaths().bound(identity).bind(reserved))
 
-        def located(files: tuple[Written, ...]) -> Outcome[tuple[tuple[str, str, str], ...]]:
-            routed = [
-                (COMBINED if name == "Image" else name, (written.path, output))
-                for written in files
-                if scope.layer is None or written.layer == Some(scope.layer)
-                for output, name in written.passes.items()
-            ]
-            sources = dict(reversed(routed))
-            return accumulated(option.of_optional(sources.get(name)).map(lambda held: (name, *held)).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member=name)) for name in names)
+        def scoped(index: int, scope: JobScope) -> Outcome[tuple[JobScope, ...]]:
+            return scene_of(scope.scene).bind(lambda scene: self.settings.read(identity, scene).bind(lambda settings: declared(index, scope, scene) if settings.enabled else Ok((scope,))))
 
-        def planned(record: str, outputs: str, version: int, copied: OutputPath, found: tuple[tuple[str, str, str], ...]) -> tuple[JobScope, Option[JobScope]]:
-            values: dict[RnaPath, Value] = {
-                **{(record, _member_key(name), member): value for name, path, output in found for member, value in (("path", Path(path).relative_to(copied.base).as_posix()), ("output", output))},
-                (record, "first"): scene.frame_start,
-                (record, "last"): scene.frame_end,
-                (outputs, "version"): version + 1,
-                **{("compositor_effects", position, "enable_for_render"): False for position in range(len(scene.compositor_effects))},
-            }
-            return self._scopes(index, scope, Snapshot.of(bpy.types.Scene, values))
+        def ordered(groups: tuple[tuple[JobScope, ...], ...]) -> Plan:
+            return msgspec.structs.replace(plan, scopes=(*(group[0] for group in groups), *chain.from_iterable(group[1:] for group in groups)))
 
-        return paired(ScenePaths().bound(identity), RoutingRow.bound(identity), self.record.bound(identity)).bind(
-            lambda bound: (
-                bound[0]
-                .path(scene, day)
-                .map(lambda path: path.copied)
-                .bind(lambda copied: required(scene, bpy.context, requests).bind(lambda _: bound[1].reconciled(scene, bpy.context, Ok(copied))).map(lambda _: copied))
-                .bind(
-                    lambda copied: (
-                        RoutingRow()
-                        .written(scene, scene.frame_start, identity, Some(True))
-                        .bind(located)
-                        .map(lambda found: planned(bound[2].name, bound[0].attached.name, bound[0].attached.struct(scene).version, copied, found))
-                    )
-                )
-            )
-        )
+        return accumulated(starmap(scoped, enumerate(plan.scopes))).map(ordered)
 
-    # --- [LOADS]
-
-    def loaded(self, identity: Identity) -> Outcome[None]:
-        """Runs `built` for every scene a job file loads holding a followed render, under the scene's stored output root."""
-
-        def ran(scene: bpy.types.Scene) -> Outcome[None]:
-            return paired(self.record.read(identity, scene), self.settings.read(identity, scene), ScenePaths().bound(identity).bind(lambda pathed: pathed.stored.read(scene))).bind(
-                lambda parts: parts[2].filter(lambda _: parts[0].written(COMBINED).is_ok()).map(lambda path: self.built(identity, scene, parts[0], parts[1], path.base)).default_value(Ok(None))
-            )
-
-        return accumulated(map(ran, bpy.data.scenes)).map(lambda _: None)
-
-    # --- [REGISTRATION]
-
-    def acquisitions(self, identity: Identity) -> Acquisitions:
-        """Acquires the scene setting, the followed render record, and the load handler running `built`."""
-        return self.settings, self.record, Handler(handlers=bpy.app.handlers.load_post, body=partial(self.loaded, identity))
+    def acquisitions(self, _identity: Identity) -> Acquisitions:
+        """Acquires the scene settings."""
+        return (self.settings,)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _member_key(name: str, /) -> Key:
-    """Returns the record member a pass name keeps its written pass under."""
-    return bpy.path.clean_name(name).lower()
+def reserved(plan: Plan, pathed: Pathed) -> Outcome[Plan]:
+    """Reserves each queued take and its temporal companion before writing snapshots."""
+    day = plan.moment.astimezone().date()
+    producers = {index for index, scope in enumerate(plan.scopes) if scope.raw_frames}
+    if any(scope.raw_source not in producers for scope in plan.scopes if scope.raw_source is not None):
+        return Error(Fault.of(Reason.INVALID, plan, member="temporal producer position"))
+
+    def claimed(scope: JobScope, scene: bpy.types.Scene, path: OutputPath) -> Outcome[Option[int]]:
+        if NumberKey.VERSION not in path.name.keys:
+            return Error(Fault.of(Reason.ABSENT, scene, member="version field in temporal output template")) if scope.raw_frames else Ok(NOTHING)
+        view_layers = tuple(layer.name for layer in used(scene)) if scope.layer is None else (scope.layer,)
+        cameras = tuple({TextKey.CAMERA: name} for name in _cameras(scope.camera)) if TextKey.CAMERA in path.name.keys else ({},)
+        layers = tuple({TextKey.LAYER: name} for name in view_layers) if TextKey.LAYER in path.name.keys else ({},)
+        destinations = tuple(
+            msgspec.structs.replace(path, fields=msgspec.structs.replace(path.fields, texts={**path.fields.texts, **camera, **layer})) for camera in cameras or ({},) for layer in layers or ({},)
+        )
+        keys = tuple(
+            content_hash(OutputName, held.name, tuple(sorted((key, value) for key, value in held.fields.texts.items() if key in held.name.keys and key is not TextKey.DATE))).hex()
+            for held in destinations
+        )
+        ledger = RecordFile(path=path.base.resolve() / "snapshots" / ".versions.json", decoder=msgspec.json.Decoder(_VersionReservations))
+
+        def written(found: _VersionReservations) -> Outcome[Option[int]]:
+            floor = scope.version if scope.version is not None else path.fields.numbers.get(NumberKey.VERSION, 1)
+            version = max(floor, *(held.next_version(scene) for held in destinations), *(found.next.get(key, 1) for key in keys))
+            following = version + (2 if scope.raw_frames else 1)
+            return ledger.written(_VersionReservations(next={**found.next, **dict.fromkeys(keys, following)})).map(lambda _: Some(version))
+
+        return supervision.leased(ledger.path.with_suffix(".lock"), lambda: ledger.found().bind(lambda existing: written(existing.default_with(_VersionReservations))), wait=True)
+
+    def scoped(index: int, scope: JobScope) -> Outcome[Option[tuple[int, int]]]:
+        return scene_of(scope.scene).bind(lambda scene: pathed.path(scene, day).bind(lambda path: claimed(scope, scene, path))).map(lambda version: version.map(lambda take: (index, take)))
+
+    def assigned(versions: dict[int, int]) -> Plan:
+        return msgspec.structs.replace(
+            plan,
+            scopes=tuple(
+                msgspec.structs.replace(scope, version=versions[scope.raw_source] + 1)
+                if scope.raw_source is not None
+                else msgspec.structs.replace(scope, version=versions[index])
+                if index in versions
+                else scope
+                for index, scope in enumerate(plan.scopes)
+            ),
+        )
+
+    return accumulated(starmap(scoped, ((index, scope) for index, scope in enumerate(plan.scopes) if scope.raw_source is None))).map(
+        lambda versions: assigned(dict(version for held in versions for version in held.to_list()))
+    )
+
+
+def neighbors(frames: Frames, camera: JobCamera, frame: int) -> tuple[int | None, int | None]:
+    """Returns immediate scene-frame neighbors on the same side of every camera cut."""
+    current = camera.at(frame) if isinstance(camera, MarkedCamera) else None
+    return (
+        frame - 1 if frame > frames.start and (not isinstance(camera, MarkedCamera) or camera.at(frame - 1) == current) else None,
+        frame + 1 if frame < frames.end and (not isinstance(camera, MarkedCamera) or camera.at(frame + 1) == current) else None,
+    )
+
+
+def _cameras(bound: JobCamera) -> tuple[str, ...]:
+    """Camera names the planned render can evaluate in any frame."""
+    match bound:
+        case FixedCamera(camera=name):
+            return (name,)
+        case MarkedCamera(camera=camera, markers=markers):
+            return tuple(dict.fromkeys(marker.camera for marker in markers)) if markers else (camera,) if camera is not None else ()
+
+
+def _validated(scene: bpy.types.Scene, scope: JobScope) -> Outcome[None]:
+    """Checks that independent frame evaluation can produce compatible pixel vectors."""
+    names = _cameras(scope.camera)
+    bad_cameras = tuple(
+        name
+        for name in names
+        if name not in scene.objects or not isinstance(optics := scene.objects[name].data, bpy.types.Camera) or optics.type not in {"PERSP", "ORTHO"} or optics.stereo.use_spherical_stereo
+    )
+    if not names or bad_cameras:
+        return Error(Fault.of(Reason.OUTSIDE, scene, bad_cameras, member="temporal perspective or orthographic camera"))
+    if scene.render.engine not in {"CYCLES", "BLENDER_EEVEE"}:
+        return Error(Fault.of(Reason.OUTSIDE, scene, scene.render.engine, member="temporal renderer with a native Vector pass"))
+    if scene.render.use_motion_blur:
+        return Error(Fault.of(Reason.OUTSIDE, scene, member="temporal Vector pass requires Motion Blur off"))
+    layers = Ok(used(scene)) if scope.layer is None else layer_of(scene, scope.layer).map(lambda layer: (layer,))
+    frames = ranged(scene)
+    sequence = scene.sequence_editor
+    if (
+        scene.render.use_sequencer
+        and sequence is not None
+        and any(not strip.mute and not isinstance(strip, bpy.types.SoundStrip) and strip.frame_final_start <= frames.end and strip.frame_final_end > frames.start for strip in sequence.strips)
+    ):
+        return Error(Fault.of(Reason.OUTSIDE, scene, member="temporal render without active video sequencer output"))
+
+    def checked(selected: tuple[bpy.types.ViewLayer, ...]) -> Outcome[None]:
+        if not selected:
+            return Error(Fault.of(Reason.ABSENT, scene, member="temporal view layer"))
+        objects = {obj for layer in selected for obj in layer.objects if not obj.hide_render}
+        caches = (
+            *((scene.name, world.point_cache) for world in (scene.rigidbody_world,) if world is not None and world.enabled),
+            *((obj.name, particle.point_cache) for obj in objects for particle in obj.particle_systems),
+            *((obj.name, modifier.point_cache) for obj in objects for modifier in obj.modifiers if modifier.show_render and isinstance(modifier, bpy.types.ClothModifier | bpy.types.SoftBodyModifier)),
+            *(
+                (obj.name, surface.point_cache)
+                for obj in objects
+                for modifier in obj.modifiers
+                if isinstance(modifier, bpy.types.DynamicPaintModifier) and modifier.show_render and (canvas := modifier.canvas_settings) is not None
+                for surface in canvas.canvas_surfaces
+            ),
+        )
+        return accumulated((
+            *(
+                Error(Fault.of(Reason.OUTSIDE, owner, member="temporal simulation cache baked over the scene range"))
+                for owner, cache in caches
+                if not (cache.is_baked and cache.frame_start <= frames.start <= frames.end <= cache.frame_end)
+            ),
+            *(
+                Error(Fault.of(Reason.OUTSIDE, obj.name, modifier.name, member="temporal simulation with reproducible random access"))
+                for obj in objects
+                for modifier in obj.modifiers
+                if modifier.show_render
+                if (isinstance(modifier, bpy.types.FluidModifier) and modifier.domain_settings is not None)
+                or (
+                    isinstance(modifier, bpy.types.NodesModifier)
+                    and modifier.node_group is not None
+                    and any(isinstance(node, bpy.types.GeometryNodeSimulationOutput) for tree in nested((modifier.node_group,)) for node in tree.nodes)
+                )
+            ),
+        )).map(lambda _: None)
+
+    return layers.bind(checked)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FollowUp", "FollowUpSettings", "FollowedRender", "WrittenPass"]
+__all__ = ["FollowUp", "FollowUpSettings", "Pixels", "Temporal", "TemporalPlane", "neighbors", "reserved"]

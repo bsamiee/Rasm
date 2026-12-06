@@ -175,10 +175,11 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
         fields = self._filled(layer, output, item)
         return self.name.path(self.base, msgspec.structs.replace(fields, numbers={**fields.numbers, NumberKey.FRAME: frame}), suffix=suffix.default_value(""))
 
-    def next_version(self) -> int:
+    def next_version(self, scene: bpy.types.Scene) -> int:
         """Returns next take after matching files, ignoring date."""
         held = self.name.keys - {TextKey.DATE}
-        return self.name.next_version(self.base, Fields(texts={key: value for key, value in self.fields.texts.items() if key in held}))
+        fields = Fields(texts={key: value for key, value in self.fields.texts.items() if key in held})
+        return self.name.next_version(self.base, fields, stem_suffixes=tuple(view.file_suffix for view in render_views(scene.render)))
 
     def removed(self, scene: bpy.types.Scene, frames: range) -> Outcome[None]:
         """Removes scene outputs under job root."""
@@ -250,7 +251,7 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
         """Writes next take from one settings snapshot."""
 
         def wrote(path: OutputPath) -> Outcome[int]:
-            version = path.next_version()
+            version = path.next_version(scene)
             return assigned(self.attached.struct(scene), {("version",): version}).map(lambda _: version)
 
         return self.path(scene, day).bind(wrote)

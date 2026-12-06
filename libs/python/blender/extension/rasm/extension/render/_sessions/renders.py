@@ -1,6 +1,6 @@
 """Native and viewport renders, color origins, temporary overrides, and scene dependencies."""
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 import datetime
 from enum import auto, Enum
@@ -12,6 +12,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 
+from rasm.extension.commands import operators
 from rasm.extension.commands.invocations import Popup
 from rasm.extension.commands.operators import BoundBody, Call, called, Done, Operator, PopupKind, PopupTarget
 from rasm.extension.data._lifecycle.identity import Identity
@@ -26,7 +27,8 @@ from rasm.extension.data._rna.snapshots import assigned, Snapshot, SNAPSHOT_DECO
 from rasm.extension.render._outputs.framing import Framed, FrameSize
 from rasm.extension.render._outputs.paths import OutputPath, today
 from rasm.extension.render._outputs.results import animation_files, RENDER_ORIGINS, still_files
-from rasm.extension.render._view_layers.passes import layer_of, soloed
+from rasm.extension.render._sessions.engines import Tile
+from rasm.extension.render._view_layers.passes import layer_of, soloed, used
 from rasm.extension.render._view_layers.routing import PassRouting, RoutingRow
 from rasm.extension.settings._attachments import Attached, Attachment, Recovery, RetentionSettings
 from rasm.extension.settings._presets import Preset
@@ -74,6 +76,12 @@ class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
     layer: Option[str] = NOTHING
     frame_start: Option[int] = NOTHING
     frame_end: Option[int] = NOTHING
+    review: bool = True
+    raw: Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]] | None = None
+
+    def native_parameters(self) -> dict[str, operators.Setting | Option[operators.Setting]]:
+        """Returns only settings accepted by the native render operators."""
+        return {"animation": self.animation, "write_still": self.write_still, "layer": self.layer, "frame_start": self.frame_start, "frame_end": self.frame_end}
 
 
 class Launch(bpy.types.PropertyGroup):
@@ -121,7 +129,7 @@ class RenderBinding(msgspec.Struct, frozen=True):
 
 
 @contextmanager
-def _rendering(scene: bpy.types.Scene, layer: Option[bpy.types.ViewLayer]) -> Generator[None]:
+def render_scope(scene: bpy.types.Scene, layer: Option[bpy.types.ViewLayer]) -> Generator[None]:
     """Holds the producing scene, native interface lock, and layer policy."""
     settings = scene.render
     locked, single = settings.use_lock_interface, settings.use_single_layer
@@ -132,7 +140,10 @@ def _rendering(scene: bpy.types.Scene, layer: Option[bpy.types.ViewLayer]) -> Ge
         for chosen in layer.to_list():
             soloed(chosen)
         with bpy.context.temp_override(scene=scene):
-            yield
+            active = bpy.context.view_layer
+            chosen = layer.default_with(lambda: active if active is not None and active.use else next(iter(used(scene)), scene.view_layers[0]))
+            with bpy.context.temp_override(view_layer=chosen):
+                yield
     finally:
         for held, use in uses:
             held.use = use
@@ -145,10 +156,16 @@ def native(identity: Identity, scene: bpy.types.Scene, call: RenderCall) -> Outc
     receipts = Some(animation_files) if call.animation else Some(still_files) if call.write_still else NOTHING
 
     def rendered(layer: Option[bpy.types.ViewLayer]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-        with _rendering(scene, layer), RENDER_ORIGINS[identity].requested(scene, call.layer, receipts, animation=call.animation):
-            return called(bpy.ops.render.render, msgspec.structs.asdict(call))
+        with render_scope(scene, layer), RENDER_ORIGINS[identity].requested(scene, call.layer, receipts, animation=call.animation, review=call.review):
+            return called(bpy.ops.render.render, call.native_parameters())
 
     return call.layer.map(lambda name: layer_of(scene, name).map(Some)).default_value(Ok(NOTHING)).bind(rendered)
+
+
+def restore_frame(scene: bpy.types.Scene, frame: int, subframe: float, camera: bpy.types.Object | None) -> None:
+    """Restores the scene's evaluated frame and its previously active camera."""
+    scene.frame_set(frame, subframe=subframe)
+    scene.camera = camera
 
 
 # --- [SLOTS]
@@ -201,8 +218,8 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Renders the 3D view under temporary scene overrides."""
 
         def viewport(_identity: Identity, scene: bpy.types.Scene, options: RenderCall) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-            with _rendering(scene, NOTHING):
-                return called(bpy.ops.render.opengl, msgspec.structs.asdict(options) | {"view_context": True})
+            with render_scope(scene, NOTHING):
+                return called(bpy.ops.render.opengl, options.native_parameters() | {"view_context": True})
 
         return self.launched(bound, call, viewport, NOTHING)
 
@@ -362,4 +379,4 @@ def engined[T](sources: tuple[bpy.types.Scene, ...], engine: str, body: Callable
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RENDER_HISTORY", "Isolation", "Launch", "Render", "RenderBinding", "RenderCall", "RenderOverride", "RenderSlots", "TargetSlot", "engined", "native", "reads_render"]
+__all__ = ["RENDER_HISTORY", "Isolation", "Launch", "Render", "RenderBinding", "RenderCall", "RenderOverride", "RenderSlots", "TargetSlot", "engined", "native", "reads_render", "render_scope"]

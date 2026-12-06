@@ -207,11 +207,16 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return paired(self.browsed(identity, context), self.read(identity, context)).bind(lambda found: self.measured(identity, context, Baseline[found[0].baseline], found[1]))
 
     def measured(self, identity: Identity, context: bpy.types.Context, baseline: Baseline, shown: tuple[bpy.types.Image, ImageFile, CompletedRender]) -> Outcome[Comparison]:
-        """Compares an actual selected buffer with the browser's baseline in full-frame OCIO RGB projection."""
+        """Compares the shown frame with its baseline in the editor's display encoding."""
         config = PyOpenColorIO.GetCurrentConfig()
-        return self.side(identity, context, baseline, shown).bind(
-            lambda side: side[3].form(config, rgba(shown[1].pixels), shown[1].colorspace).bind(lambda after: Comparison.of(side[0], after, PyOpenColorIO.REFERENCE_SPACE_DISPLAY, data_range=1.0))
-        )
+
+        def compared(side: tuple[npt.NDArray[np.float32], str, str, DisplayView]) -> Outcome[Comparison]:
+            before, _, _, view = side
+            output = view.display_colorspace(config).or_else_with(lambda: view.colorspace(config).filter(lambda space: not space.isData()))
+            colorspace = output.to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"{view.display}/{view.view}"))
+            return paired(view.form(config, rgba(shown[1].pixels), shown[1].colorspace), colorspace).bind(lambda formed: Comparison.of(before, formed[0], config, formed[1].getName(), data_range=1.0))
+
+        return self.side(identity, context, baseline, shown).bind(compared)
 
     def difference(self, identity: Identity, metrics: Metrics) -> Outcome[Option[tuple[Texture[Color], ...]]]:
         """Returns the perceptual difference tint in the theme's error text color while difference shows."""

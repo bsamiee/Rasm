@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 import subprocess
 import threading
-from typing import Annotated, Final, Self
+from typing import Annotated, Final, Self, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -61,6 +61,9 @@ from rasm.rendering import (
     TextKey,
 )
 
+if TYPE_CHECKING:
+    from rasm.extension.render._sessions.followups import Temporal
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -95,6 +98,9 @@ class JobScope(msgspec.Struct, frozen=True, kw_only=True):
     layer: str | None = None
     values: Snapshot | None = None
     prerequisites: tuple[int, ...] = ()
+    version: int | None = None
+    raw_frames: tuple[int, ...] = ()
+    raw_source: int | None = None
 
 
 class Plan(msgspec.Struct, frozen=True, kw_only=True):
@@ -208,6 +214,7 @@ class Observed(msgspec.Struct, frozen=True, kw_only=True):
     plan: str
     sent: Option[Sent]
     progress: Option[tuple[Progress, datetime.datetime]]
+    active: bool = False
     refused: tuple[str, ...] = ()
 
     def unrecorded(self, exited: Option[int], /) -> Option[Faults]:
@@ -222,6 +229,7 @@ class LocalRun(msgspec.Struct, frozen=True, kw_only=True):
     queue: RenderQueue
     progress: Progress
     beat: datetime.datetime
+    active: bool
 
 
 # --- [CODECS] ---------------------------------------------------------------------------
@@ -293,6 +301,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
     planning: Option[Callable[[Identity, Plan], Outcome[Plan]]]
     preparing: Option[Callable[[Identity, Plan], Outcome[Plan]]]
     preference: Preference[QueuePreferences]
+    temporal: Option["Temporal"] = NOTHING
 
     # --- [ACCESS]
 
@@ -326,6 +335,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
                     Marker(frame=marker.frame, camera=camera.name)
                     for marker in sorted(scene.timeline_markers, key=lambda marker: marker.frame)
                     for camera in option.of_optional(marker.camera).to_list()
+                    if not camera.hide_render
                 ),
             )
 
@@ -354,6 +364,9 @@ class Dispatcher(msgspec.Struct, frozen=True):
     def observation(self, context: bpy.types.Context) -> Outcome[Option[Observed]]:
         """Reads sent record and local progress, `Nothing` sent before `prepare` writes it."""
 
+        def local(run: Run) -> Outcome[tuple[Option[tuple[Progress, datetime.datetime]], bool]]:
+            return observed(self.host.path(run.stem, RunFile.PROGRESS)).map(lambda progress: (progress.filter(lambda pair: pair[0].queue.hex() == run.stem), self.host.active(run.stem)))
+
         def read(plan: str) -> Outcome[Observed]:
             found: Outcome[Option[Sent]] = RecordFile(path=self.host.path(plan, RunFile.SENT), decoder=SENT_DECODER).found()
             refused: Outcome[Option[Refused]] = RecordFile(path=self.host.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).found()
@@ -361,21 +374,23 @@ class Dispatcher(msgspec.Struct, frozen=True):
                 lambda pair: (
                     pair[0]
                     .bind(lambda record: record.local(self.host))
-                    .map(lambda run: observed(self.host.path(run.stem, RunFile.PROGRESS)).map(lambda progress: progress.filter(lambda pair: pair[0].queue.hex() == run.stem)))
-                    .default_value(Ok(NOTHING))
-                    .map(lambda progress: Observed(plan=plan, sent=pair[0], progress=progress, refused=pair[1].map(lambda held: held.messages).default_value(())))
+                    .map(local)
+                    .default_value(Ok((NOTHING, False)))
+                    .map(lambda held: Observed(plan=plan, sent=pair[0], progress=held[0], active=held[1], refused=pair[1].map(lambda item: item.messages).default_value(())))
                 )
             )
 
         return rooted(bpy.types.WindowManager, context).bind(lambda manager: self.queued.struct(manager).dispatched.map(lambda plan: read(plan).map(Some)).default_value(Ok(NOTHING)))
 
-    def local_run(self) -> Outcome[LocalRun]:
-        """Returns observed local run, absent fault without local progress."""
+    def local_run(self, context: bpy.types.Context) -> Outcome[LocalRun]:
+        """Reads the current local run, absent fault without local progress."""
 
         def local(held: Observed, sent: Sent) -> Option[LocalRun]:
-            return sent.local(self.host).bind(lambda run: held.progress.map(lambda pair: LocalRun(command=run, queue=sent.queue, progress=pair[0], beat=pair[1])))
+            return sent.local(self.host).bind(lambda run: held.progress.map(lambda pair: LocalRun(command=run, queue=sent.queue, progress=pair[0], beat=pair[1], active=held.active)))
 
-        return self.state.observed.bind(lambda held: held.sent.bind(partial(local, held))).to_result_with(lambda: Fault.of(Reason.ABSENT, self.queued, member=RunFile.PROGRESS))
+        return self.observation(context).bind(
+            lambda found: found.bind(lambda held: held.sent.bind(partial(local, held))).to_result_with(lambda: Fault.of(Reason.ABSENT, self.queued, member=RunFile.PROGRESS))
+        )
 
     def ticked(self) -> Outcome[bool]:
         """Refreshes progress, clears successful run files, logs recorded preparation refusals, and reports recordless preparation exits, answering whether a run remains pending."""
@@ -403,11 +418,12 @@ class Dispatcher(msgspec.Struct, frozen=True):
             pending = (
                 current
                 .filter(lambda held: not held.refused)
-                .map(lambda held: held.sent.map(lambda sent: isinstance(sent.target, LocalMachine) and ended.is_none()).default_value(value=True))
+                .map(lambda held: held.sent.map(lambda sent: isinstance(sent.target, LocalMachine) and (held.active or ended.is_none())).default_value(value=True))
                 .default_value(value=False)
             )
             return paired(
                 fresh
+                .filter(lambda now: not now.active)
                 .filter(lambda now: now.progress.filter(lambda pair: pair[0].ending is Ending.SUCCEEDED).is_some())
                 .bind(lambda now: now.sent.bind(lambda sent: sent.local(self.host)))
                 .map(lambda run: cleared(run.stem, self.host))

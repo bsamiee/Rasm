@@ -20,6 +20,7 @@ from rasm.extension.data._rna.snapshots import assigned
 from rasm.extension.files._sessions import Pack, Packing, saved
 from rasm.extension.render._outputs.framing import FrameSize
 from rasm.extension.render._outputs.results import RENDER_ORIGINS
+from rasm.extension.render._sessions.followups import Temporal
 from rasm.extension.render._sessions.plans import (
     Dispatch,
     Dispatcher,
@@ -49,25 +50,7 @@ from rasm.extension.ui._layout import rows
 from rasm.extension.ui._layout.rows import FUNCTIONS, Label
 from rasm.extension.ui._layout.sections import Section
 from rasm.records import accumulated, content_hash, Fault, Outcome, paired, Reason, RecordFile, typed
-from rasm.rendering import (
-    Cancelled,
-    Ending,
-    FixedCamera,
-    Liveness,
-    LocalMachine,
-    MarkedCamera,
-    Program,
-    Progress,
-    PROGRESS_DECODER,
-    RenderFrames,
-    Run,
-    RunCommand,
-    RunFile,
-    shutdown_cancelled,
-    spawned,
-    supervision,
-    Test,
-)
+from rasm.rendering import Ending, FixedCamera, Liveness, LocalMachine, MarkedCamera, Program, Progress, RenderFrames, Run, RunCommand, RunFile, shutdown_cancelled, spawned, supervision, Test
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -84,6 +67,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     render: Render = native
     planning: Option[Callable[[Identity, Plan], Outcome[Plan]]] = NOTHING
     preparing: Option[Callable[[Identity, Plan], Outcome[Plan]]] = NOTHING
+    temporal: Option[Temporal] = NOTHING
     record: ClassVar[TextRecord[Queued]] = TextRecord(key="queue", form=Queued)
     key: ClassVar[Key] = "render_queue"
 
@@ -95,9 +79,15 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
         def summary(dispatcher: Dispatcher, context: bpy.types.Context, properties: Dispatch) -> Outcome[tuple[str, ...]]:
             def counted(plan: Plan, preferences: QueuePreferences) -> Outcome[tuple[str, ...]]:
-                return accumulated(scene_of(scope.scene).map(lambda scene: len(ranged(scene).numbers)) for scope in plan.scopes).map(
-                    lambda frames: (type(preferences.target).__name__, f"{len(plan.scopes)} jobs, {sum(frames)} frames")
-                )
+                def counted_frames(frames: tuple[range, ...]) -> tuple[str, ...]:
+                    extra = sum(len(set(scope.raw_frames).difference(numbers)) for scope, numbers in zip(plan.scopes, frames))
+                    return (
+                        type(preferences.target).__name__,
+                        f"{len(plan.scopes)} jobs, {sum(map(len, frames))} delivery frames",
+                        *((f"{extra} additional temporal source renders",) if extra else ()),
+                    )
+
+                return accumulated(scene_of(scope.scene).map(lambda scene: ranged(scene).numbers) for scope in plan.scopes).map(counted_frames)
 
             return paired(dispatcher.planned(context, properties, datetime.datetime.now(datetime.UTC), revising=dispatcher.planning), dispatcher.preference.read(dispatcher.identity)).bind(
                 lambda pair: counted(*pair)
@@ -134,7 +124,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     def bound(self, identity: Identity) -> Outcome[Dispatcher]:
         """Binds dispatcher to identity stores, render sets, routing, render, planning, and queue preference."""
         return paired(self.sets.bound(identity), FrameSize().bound(identity), RoutingRow.bound(identity), QueueRun.record.attachment.bound(identity)).map(
-            lambda parts: Dispatcher(identity, QUEUES[identity], *parts, self.render, self.planning, self.preparing.or_else(self.planning), self.preference)
+            lambda parts: Dispatcher(identity, QUEUES[identity], *parts, self.render, self.planning, self.preparing.or_else(self.planning), self.preference, self.temporal)
         )
 
     @staticmethod
@@ -152,15 +142,15 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         """Progress bar keywords per run from the extension's cached observation alone, its text and fraction of items done."""
         now = datetime.datetime.now(datetime.UTC)
 
-        def local(sent: Sent, progress: Progress, beat: datetime.datetime, stale: datetime.timedelta) -> tuple[str, float]:
-            remaining, phase = progress.remaining(sent.queue), progress.phase(beat, now, stale)
+        def local(sent: Sent, progress: Progress, beat: datetime.datetime, stale: datetime.timedelta, *, active: bool) -> tuple[str, float]:
+            remaining, phase = progress.remaining(sent.queue), progress.phase(beat, now, stale, owned=active)
             finish = progress.forecast(sent.queue, now).bind(lambda forecast: forecast.finish).map(lambda moment: f"finishing {moment.astimezone():%H:%M}").to_list()
             return " · ".join((*(sent.queue.jobs[part].title for part, _ in remaining[:1]), bpy.path.display_name(phase.name.lower()), *finish)), float(progress.done(sent.queue))
 
         def work(held: Observed, stale: datetime.timedelta) -> tuple[tuple[str, float], ...]:
             return held.sent.map(
                 lambda sent: (
-                    held.progress.map(lambda pair: local(sent, *pair, stale)).default_with(
+                    held.progress.map(lambda pair: local(sent, pair[0], pair[1], stale, active=held.active)).default_with(
                         lambda: (" ".join((type(sent.target).__name__, *sent.issued)), 0.0 if isinstance(sent.target, LocalMachine) else 1.0)
                     ),
                 )
@@ -266,7 +256,7 @@ def resume(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
     """Renders the remaining frames of a stopped, failed, or canceled queue."""
 
     def resent(run: LocalRun, preferences: QueuePreferences) -> Outcome[Done]:
-        phase = run.progress.phase(run.beat, datetime.datetime.now(datetime.UTC), preferences.stale)
+        phase = run.progress.phase(run.beat, datetime.datetime.now(datetime.UTC), preferences.stale, owned=run.active)
         resumable = Liveness.STOPPED, Ending.FAILED, Ending.CANCELLED
         return (
             run.command.started(run.queue, dispatcher.host).map(lambda _: Done(notes=(("INFO", str(dispatcher.host.path(run.command.stem, RunFile.LOG))),)))
@@ -274,20 +264,12 @@ def resume(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
             else Error(Fault.of(Reason.OUTSIDE, dispatcher.host.path(run.command.stem, RunFile.PROGRESS), phase.name, member=", ".join(value.name for value in resumable)))
         )
 
-    return paired(dispatcher.local_run(), dispatcher.preference.read(call.identity)).bind(lambda pair: resent(*pair)).bind(lambda done: dispatcher.watched().map(lambda _: done))
+    return paired(dispatcher.local_run(call.context), dispatcher.preference.read(call.identity)).bind(lambda pair: resent(*pair)).bind(lambda done: dispatcher.watched().map(lambda _: done))
 
 
 def stop(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
     """Stops the queue and its renders."""
-
-    def halted(run: LocalRun, preferences: QueuePreferences) -> Outcome[Done]:
-        def ended(_: None) -> Outcome[Done]:
-            persisted = RecordFile(path=dispatcher.host.path(run.command.stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER).revised(lambda held: msgspec.structs.replace(held, ending=Ending.CANCELLED))
-            return paired(persisted, dispatcher.posted(preferences.listener, Cancelled(frames=len(run.progress.marks)))).map(lambda _: Done(notes=(("INFO", f"Stopped {run.command.stem}"),)))
-
-        return supervision.stop(run.progress).bind(ended)
-
-    return paired(dispatcher.local_run(), dispatcher.preference.read(call.identity)).bind(lambda pair: halted(*pair))
+    return dispatcher.local_run(call.context).bind(lambda run: supervision.stop(run.progress).map(lambda _: Done(notes=(("INFO", f"Stop requested for {run.command.stem}"),))))
 
 
 def open_log(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
@@ -312,11 +294,7 @@ def open_log(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
 
 def cancel_shutdown(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
     """Cancels the shutdown scheduled after the local queue."""
-
-    def cancelling(run: LocalRun, preferences: QueuePreferences) -> Outcome[Done]:
-        return shutdown_cancelled(run.progress).map(lambda _: Done(notes=(("INFO", "Shutdown canceled"),))) if preferences.shutdown else Error(Fault.of(Reason.ABSENT, preferences, member="shutdown"))
-
-    return paired(dispatcher.local_run(), dispatcher.preference.read(call.identity)).bind(lambda pair: cancelling(*pair))
+    return dispatcher.local_run(call.context).bind(lambda run: shutdown_cancelled(run.progress).map(lambda _: Done(notes=(("INFO", "Shutdown canceled"),))))
 
 
 # --- [SETUP]

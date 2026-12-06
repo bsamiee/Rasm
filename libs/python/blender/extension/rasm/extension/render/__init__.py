@@ -152,7 +152,7 @@ from rasm.extension.render._review.calibration import Aim, Calibrated, Calibrati
 from rasm.extension.render._review.charts import ChartImage, Charting, PlacedChart
 from rasm.extension.render._review.editing import ChartEditing, ChartFraming, Flipping, Mirror
 from rasm.extension.render._review.history import RenderHistory, Renders
-from rasm.extension.render._sessions.followups import FollowedRender, FollowUp, FollowUpSettings, WrittenPass
+from rasm.extension.render._sessions.followups import FollowUp, FollowUpSettings, Pixels, TemporalPlane
 from rasm.extension.render._sessions.members import (
     Category,
     Form,
@@ -310,7 +310,6 @@ __all__ = [
     "Flipping",
     "FollowUp",
     "FollowUpSettings",
-    "FollowedRender",
     "Form",
     "FrameSize",
     "FrameSpace",
@@ -381,6 +380,7 @@ __all__ = [
     "Phase",
     "Pinned",
     "PixelGrid",
+    "Pixels",
     "PlacedChart",
     "Plan",
     "Position",
@@ -464,6 +464,7 @@ __all__ = [
     "Studio",
     "Switched",
     "TargetSlot",
+    "TemporalPlane",
     "TermFilter",
     "TermFiltering",
     "ThumbnailExport",
@@ -480,7 +481,6 @@ __all__ = [
     "Whole",
     "Writing",
     "Written",
-    "WrittenPass",
     "add_adjustment_layer",
     "add_effect_to_layer",
     "add_mask",

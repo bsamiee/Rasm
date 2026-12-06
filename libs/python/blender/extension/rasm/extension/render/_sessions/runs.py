@@ -1,10 +1,11 @@
 """Background render preparation, frame output, and local supervision."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import datetime
 from functools import partial, reduce
 from pathlib import Path
 import posixpath
+from string import Formatter
 import time
 
 from blender_asset_tracer.hashing import get_hasher
@@ -18,20 +19,26 @@ from rasm.extension.data._ids.store import IdName
 from rasm.extension.data._rna.paths import rna, rooted, struct_at
 from rasm.extension.data._rna.snapshots import Snapshot
 from rasm.extension.files._sessions import saved
+from rasm.extension.nodes._trees import nested
 from rasm.extension.render._outputs.paths import OutputPath
-from rasm.extension.render._sessions.engines import samples
+from rasm.extension.render._sessions.engines import samples, Tile
+from rasm.extension.render._sessions.followups import reserved
 from rasm.extension.render._sessions.plans import Dispatcher, JobScope, Plan, PLAN_DECODER, PrepareArguments, QueuePreferences, ranged, Refused, REFUSED_DECODER, scene_of, Sent, SENT_DECODER
+from rasm.extension.render._sessions.raw import RawStore
 from rasm.extension.render._sessions.renders import RenderCall
 from rasm.extension.render._view_layers.passes import layer_of, PassFlags, soloed, used
 from rasm.records import accumulated, Fault, Faults, Outcome, paired, Reason, RecordFile
 from rasm.rendering import (
     awake,
+    Cancelled,
     Completed,
+    Ending,
     Estimated,
     Failed,
     FixedCamera,
     FrameTime,
     Job,
+    NumberKey,
     Output,
     Program,
     Progress,
@@ -42,9 +49,9 @@ from rasm.rendering import (
     Run,
     RunCommand,
     RunFile,
-    shutdown,
     Started,
     supervise,
+    supervision,
 )
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -74,7 +81,8 @@ def _job(dispatcher: Dispatcher, scope: JobScope, plan: Plan, source: Path, stem
         layers = used(scene)
         camera = (scope.camera.camera,) if isinstance(scope.camera, FixedCamera) else ()
         name = " ".join(bpy.path.clean_name(held) for held in (scope.scene, *option.of_optional(scope.layer).to_list(), *camera))
-        file = path.base / "snapshots" / stem / f"{part}_{name}.blend"
+        take = f" v{scope.version}" if scope.raw_frames or scope.raw_source is not None else ""
+        file = path.base / "snapshots" / stem / f"{part}_{name}{take}.blend"
         outputs = (
             option
             .of_optional(scope.layer)
@@ -103,6 +111,8 @@ def _job(dispatcher: Dispatcher, scope: JobScope, plan: Plan, source: Path, stem
                 outputs=texts,
                 passes=passes,
                 prerequisites=scope.prerequisites,
+                raw_frames=scope.raw_frames,
+                raw_source=scope.raw_source,
             )
 
         def recorded(saved_file: Path) -> Outcome[Job]:
@@ -123,12 +133,34 @@ def _job(dispatcher: Dispatcher, scope: JobScope, plan: Plan, source: Path, stem
             )
             values = option.of_optional(scope.values).map(lambda snapshot: snapshot.apply(scene).outcome).default_value(Ok(None))
             layer = option.of_optional(scope.layer).map(lambda name: layer_of(scene, name).map(soloed)).default_value(Ok(None))
-            return (
-                paired(camera, values, layer)
-                .bind(lambda _: dispatcher.framed.grown(scene))
-                .bind(lambda framed: dispatcher.routing.pathed.path(scene, day).bind(lambda path: dispatcher.routing.placed(scene, path.copied)).map(lambda path: (path, framed[1])))
-                .bind(lambda parts: written(scene, *parts))
-            )
+
+            def placed(path: OutputPath) -> Outcome[OutputPath]:
+                if scope.version is not None:
+                    path = msgspec.structs.replace(path, fields=msgspec.structs.replace(path.fields, numbers={**path.fields.numbers, NumberKey.VERSION: scope.version}))
+                return dispatcher.routing.placed(scene, path.copied)
+
+            def routed(path: OutputPath) -> OutputPath:
+                if scope.raw_source is not None:
+                    formatter = Formatter()
+                    managed = dispatcher.routing.held(scene).to_optional()
+                    effects = nested(entry.node_group for entry in scene.compositor_effects if entry.enable_for_render and entry.node_group is not None and entry.node_group != managed)
+                    for node in (node for tree in effects for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile)):
+                        templates = catch(lambda: (*formatter.parse(node.directory), *formatter.parse(node.file_name)), exception=ValueError)().default_value(())
+                        if ("blend_name", "", None) not in ((field, spec, conversion) for _, field, spec, conversion in templates):
+                            node.directory = posixpath.join(node.directory, "{blend_name}")
+                return path
+
+            def located(active: bpy.types.ViewLayer) -> Outcome[Job]:
+                with bpy.context.temp_override(view_layer=active):
+                    return (
+                        dispatcher.framed
+                        .grown(scene)
+                        .bind(lambda framed: dispatcher.routing.pathed.path(scene, day).bind(placed).map(routed).map(lambda path: (path, framed[1])))
+                        .bind(lambda parts: written(scene, *parts))
+                    )
+
+            chosen = option.of_optional(scope.layer).map(lambda name: layer_of(scene, name)).default_with(lambda: rooted(bpy.types.ViewLayer, bpy.context))
+            return paired(camera, values, layer).bind(lambda _: chosen.bind(located))
 
     return called(bpy.ops.wm.open_mainfile, {"filepath": str(source)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
 
@@ -148,7 +180,10 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
         return arguments.target.sent(queue, dispatcher.host).bind(recorded)
 
     def planned(plan: Plan) -> Outcome[tuple[Job, ...]]:
-        return accumulated(_job(dispatcher, scope, plan, source, arguments.plan, part) for part, scope in enumerate(plan.scopes))
+        if dispatcher.temporal.is_some() and any(scope.prerequisites and scope.raw_source is None for scope in plan.scopes):
+            return Error(Fault.of(Reason.OUTSIDE, source, member="dispatch a new temporal queue from the source blend file"))
+        pending = reserved(plan, dispatcher.routing.pathed) if dispatcher.temporal.is_some() else Ok(plan)
+        return pending.bind(lambda held: accumulated(_job(dispatcher, scope, held, source, arguments.plan, part) for part, scope in enumerate(held.scopes)))
 
     def refused(faults: Faults) -> Outcome[Sent]:
         record = Refused(messages=tuple(fault.message for fault in faults))
@@ -168,16 +203,22 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
 
 
 def _frames[T](
-    dispatcher: Dispatcher, scene: bpy.types.Scene, numbers: tuple[int, ...], consumed: Callable[[int, datetime.timedelta], Outcome[T]], base: Option[Path] = NOTHING
+    dispatcher: Dispatcher,
+    scene: bpy.types.Scene,
+    numbers: tuple[int, ...],
+    consumed: Callable[[int, datetime.timedelta], Outcome[T]],
+    base: Option[Path] = NOTHING,
+    *,
+    layer: Option[str] = NOTHING,
+    raw: Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]] | None = None,
 ) -> Outcome[tuple[T, ...]]:
     """Renders and consumes each frame through the call's own frame range."""
     values: list[T] = []
 
     def frame(number: int) -> Outcome[T]:
         started = time.monotonic()
-        return dispatcher.render(dispatcher.identity, scene, RenderCall(animation=True, frame_start=Some(number), frame_end=Some(number))).bind(
-            lambda _: consumed(number, datetime.timedelta(seconds=time.monotonic() - started))
-        )
+        call = RenderCall(animation=True, layer=layer, frame_start=Some(number), frame_end=Some(number), review=False, raw=raw)
+        return dispatcher.render(dispatcher.identity, scene, call).bind(lambda _: consumed(number, datetime.timedelta(seconds=time.monotonic() - started)))
 
     return (
         _job_path(dispatcher, scene)
@@ -192,7 +233,8 @@ def _rendered(dispatcher: Dispatcher, run: Run) -> Outcome[tuple[FrameTime, ...]
     identity = dispatcher.identity
 
     def ran(queue: RenderQueue, preferences: QueuePreferences) -> Outcome[tuple[FrameTime, ...]]:
-        records = RecordFile(path=dispatcher.host.path(run.key_for(queue, dispatcher.host).hex(), RunFile.PROGRESS), decoder=PROGRESS_DECODER)
+        key = run.key_for(queue, dispatcher.host)
+        records = RecordFile(path=dispatcher.host.path(key.hex(), RunFile.PROGRESS), decoder=PROGRESS_DECODER)
         holding = frozenset(part for part, job in enumerate(queue.jobs) if job.frames.numbers)
 
         def finished(progress: Progress, mark: FrameTime) -> Outcome[FrameTime]:
@@ -201,11 +243,13 @@ def _rendered(dispatcher: Dispatcher, run: Run) -> Outcome[tuple[FrameTime, ...]
             for forecast in progress.forecast(queue, datetime.datetime.now(datetime.UTC)).filter(lambda _: first).to_list():
                 identity.reports.reported(dispatcher.posted)(preferences.listener, Estimated(forecast=forecast)).to_optional()
             job = queue.jobs[mark.job]
-            return (
-                scene_of(job.scene).bind(lambda scene: _job_path(dispatcher, scene).bind(lambda path: path.removed(scene, job.frames.numbers))).map(lambda _: mark)
-                if all(part != mark.job for part, _ in progress.remaining(queue))
-                else Ok(mark)
-            )
+
+            def cleared(scene: bpy.types.Scene) -> Outcome[None]:
+                if not scene.render.use_compositing and (job.raw_frames or job.raw_source is not None):
+                    return Ok(None)
+                return _job_path(dispatcher, scene).bind(lambda path: path.removed(scene, job.frames.numbers))
+
+            return scene_of(job.scene).bind(cleared).map(lambda _: mark) if all(part != mark.job for part, _ in progress.remaining(queue)) else Ok(mark)
 
         def appended(mark: FrameTime) -> Outcome[FrameTime]:
             return records.revised(lambda held: msgspec.structs.replace(held, marks=(*held.marks, mark))).bind(lambda held: finished(held, mark))
@@ -214,13 +258,28 @@ def _rendered(dispatcher: Dispatcher, run: Run) -> Outcome[tuple[FrameTime, ...]
             remaining = frozenset(progress.remaining(queue))
             match tuple(step for step in progress.pending if step in remaining):
                 case ((part, _), *_) as steps:
-                    return scene_of(queue.jobs[part].scene).bind(
-                        lambda scene: _frames(dispatcher, scene, tuple(frame for _, frame in steps), lambda frame, elapsed: appended(FrameTime(job=part, frame=frame, elapsed=elapsed)))
+                    job = queue.jobs[part]
+                    if (producer := job.raw_source) is not None:
+                        blend = dispatcher.temporal.to_result_with(lambda: Fault.of(Reason.ABSENT, job.file, member="temporal reconstruction"))
+                        raw = blend.map(lambda held: RawStore(job=queue.jobs[producer], identity=identity).following(held))
+                    elif job.prerequisites and dispatcher.temporal.is_some():
+                        return Error(Fault.of(Reason.OUTSIDE, job.file, member="dispatch a new temporal queue from the source blend file"))
+                    else:
+                        raw = Ok(RawStore(job=job, identity=identity).available if job.raw_frames else None)
+                    return paired(scene_of(job.scene), raw).bind(
+                        lambda pair: _frames(
+                            dispatcher,
+                            pair[0],
+                            tuple(frame for _, frame in steps),
+                            lambda frame, elapsed: appended(FrameTime(job=part, frame=frame, elapsed=elapsed)),
+                            layer=option.of_optional(job.layer),
+                            raw=pair[1],
+                        )
                     )
                 case _:
                     return Ok(())
 
-        return records.read().bind(runs)
+        return supervision.worked(run, key, dispatcher.host, lambda: records.read().bind(runs))
 
     return paired(RecordFile(path=Path(run.queue), decoder=RENDER_QUEUE_DECODER).read(), dispatcher.preference.read(identity)).bind(lambda pair: ran(*pair))
 
@@ -248,21 +307,29 @@ def supervised(dispatcher: Dispatcher, run: Run | Program, trailing: tuple[str, 
     def ran(local: Run, queue: RenderQueue, preferences: QueuePreferences) -> Outcome[Progress]:
         key = local.key_for(queue, host)
 
-        def completed(progress: Progress) -> Outcome[Progress]:
-            identity.reports.reported(dispatcher.posted)(preferences.listener, Completed(frames=len(progress.marks), elapsed=progress.elapsed)).to_optional()
-            return (shutdown() if preferences.shutdown else Ok(None)).map(lambda _: progress)
+        def finished(progress: Progress) -> None:
+            notice = Cancelled(frames=len(progress.marks)) if progress.ending is Ending.CANCELLED else Completed(frames=len(progress.marks), elapsed=progress.elapsed)
+            identity.reports.reported(dispatcher.posted)(preferences.listener, notice).to_optional()
 
         def failed(faults: Faults) -> Outcome[Progress]:
             identity.reports.reported(dispatcher.posted)(preferences.listener, Failed(job=key.hex(), reason=" ".join(fault.message for fault in faults))).to_optional()
             return Error(faults)
 
-        def started(progress: Progress) -> Outcome[Progress]:
+        def started(progress: Progress) -> None:
             if not progress.marks:
                 identity.reports.reported(dispatcher.posted)(preferences.listener, Started(jobs=len(queue.jobs), frames=len(queue.steps))).to_optional()
-            operation = partial(supervise, local, queue, host, datetime.timedelta(seconds=preferences.interval))
-            return (awake(operation) if preferences.awake else operation()).map(completed).default_with(failed)
 
-        return host.resumed(key).bind(started)
+        operation = partial(
+            supervise,
+            local,
+            queue,
+            host,
+            datetime.timedelta(seconds=preferences.interval),
+            started=started,
+            finished=finished,
+            power_off=supervision.PowerOff(delay=datetime.timedelta(minutes=1), perform=supervision.shutdown) if preferences.shutdown else None,
+        )
+        return (awake(operation) if preferences.awake else operation()).or_else_with(failed)
 
     match run:
         case Program(key=key, argv=argv):

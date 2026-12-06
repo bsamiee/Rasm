@@ -184,6 +184,7 @@ class _Job(msgspec.Struct, frozen=True, kw_only=True):
     files: Option[_Receipt]
     layer: Option[str]
     animation: bool
+    review: bool
     frame: Outcome[Option[_Frame]] = Ok(NOTHING)
     written: Option[tuple[Outcome[tuple[Written, ...]], Outcome[None]]] = NOTHING
 
@@ -361,11 +362,11 @@ class _RenderOrigins:
         return self
 
     @contextmanager
-    def requested(self, scene: bpy.types.Scene, layer: Option[str], files: Option[_Receipt], *, animation: bool) -> Generator[None]:
-        """Borrows the pre-operator image and slot, which the caller keeps alive until completion."""
+    def requested(self, scene: bpy.types.Scene, layer: Option[str], files: Option[_Receipt], *, animation: bool, review: bool) -> Generator[None]:
+        """Owns the native receipt and borrows a review slot for interactive renders."""
         key, prior = scene.session_uid, self.requests.get(scene.session_uid)
-        target = built("RENDER_RESULT").to_option().bind(lambda image: option.of_optional(image.render_slots.active).map(lambda slot: (image, slot)))
-        self.requests[key] = _Job(target=target, layer=layer, files=files, animation=animation)
+        target = built("RENDER_RESULT").to_option().bind(lambda image: option.of_optional(image.render_slots.active).map(lambda slot: (image, slot))) if review else NOTHING
+        self.requests[key] = _Job(target=target, layer=layer, files=files, animation=animation, review=review)
         try:
             yield
         finally:
@@ -397,7 +398,7 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
         return Ok(None)
 
     def captured(scene: bpy.types.Scene) -> Outcome[None]:
-        if scene.session_uid in intermediates or (job := service.pending.get(scene.session_uid)) is None or not (captures := tuple(service.consumers)):
+        if scene.session_uid in intermediates or (job := service.pending.get(scene.session_uid)) is None or not job.review or not (captures := tuple(service.consumers)):
             return Ok(None)
         if not (current_thread() is main_thread() or root_in(bpy.types.WindowManager, bpy.context).filter(lambda manager: manager.is_interface_locked).is_some()):
             service.pending[scene.session_uid] = msgspec.structs.replace(job, frame=Error(Fault.of(Reason.UNMET, scene, member="native interface lock for automatic render capture")))
