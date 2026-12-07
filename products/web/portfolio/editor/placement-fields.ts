@@ -115,7 +115,7 @@ const PlacementFields = <Msg, R = never>(
                                                               .root(h.div.class('slider'))
                                                               .children(
                                                                   h.span.class('field-label').children(`${direction} focal point`),
-                                                                  slider.value(h.output),
+                                                                  slider.value(h.output).children(`${framing[axis]}`),
                                                                   slider.control(slider.track(h.div.class('slider-track'))).children(slider.thumb({ element: h.div.class('slider-thumb'), input: h.input.attr('aria-label', `${direction} focal point`) })),
                                                               ),
                                                   }),

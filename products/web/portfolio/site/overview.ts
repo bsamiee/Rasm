@@ -115,7 +115,7 @@ const Overview = Html.component({
                                             columns: { count: cols, size: COLUMN_WIDTH, initialCount: cols },
                                         },
                                         view: (grid) =>
-                                            grid.viewport(h.div.class('overview-grid').attrs({ role: 'grid', 'aria-label': `Compositions in ${props.title}` })).children(
+                                            grid.viewport(h.div.class('overview-grid-viewport').attrs({ role: 'grid', 'aria-label': `Compositions in ${props.title}` })).children(
                                                 grid.grid(h.div.attr('role', 'presentation')).children(
                                                     grid.body(h.div.attr('role', 'rowgroup')).children(
                                                         grid.rows.map((rowIndex) =>
