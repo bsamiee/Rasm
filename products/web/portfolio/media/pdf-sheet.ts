@@ -24,6 +24,11 @@ const PreviewEvent = Schema.TaggedUnion({
     LoadFailed: { reason: Schema.Literals(['Protected', 'Missing', 'Unreadable', 'Unsupported', 'Unavailable']) },
 });
 
+const PageRenderedEvent = Schema.Struct({
+    pageNumber: Schema.Int,
+    error: Schema.Unknown,
+});
+
 const PdfSheetProps = Schema.Struct({
     asset: PdfAsset,
     page: Sheet,
@@ -107,7 +112,7 @@ const MountSheetPreview = Mount.makeStream('SheetPreview', { args: previewMountA
             eventBus.on(
                 'pagerendered',
                 (event: unknown) => {
-                    const decoded = Schema.decodeUnknownOption(Schema.Struct({ pageNumber: Schema.Int, error: Schema.Unknown }))(event);
+                    const decoded = Schema.decodeUnknownOption(PageRenderedEvent)(event);
                     if (Option.isSome(decoded) && decoded.value.pageNumber === initialArgs.page && !Predicate.isNullish(decoded.value.error)) {
                         Queue.offerUnsafe(updates, { _tag: 'PageFailed' });
                     }

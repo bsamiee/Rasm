@@ -1,4 +1,4 @@
-import { Array, type Cause, Data, Effect, Equal, Option, Queue, Schema, Stream, Struct } from 'effect';
+import { Array, type Cause, Data, Effect, Equal, Function, Option, Queue, Schema, Stream, Struct } from 'effect';
 import { Mount } from 'effect/ui';
 import { Composition } from '#/model/placement';
 import { Entry } from '#/model/portfolio';
@@ -187,7 +187,7 @@ const MountSiteNavigation = Mount.makeStream('SiteNavigation', { args: navigatio
                 );
             };
             const rebuildCrossing = () => {
-                Option.map(runtime.crossing, disconnectObserver);
+                Option.match(runtime.crossing, { onNone: Function.constVoid, onSome: disconnectObserver });
                 runtime.crossing = Option.none();
                 runtime.held = new Set();
                 const bar = root.querySelector<HTMLElement>('.sticky-bar');
@@ -231,7 +231,7 @@ const MountSiteNavigation = Mount.makeStream('SiteNavigation', { args: navigatio
             const releaseObservers = (sized: ResizeObserver) =>
                 Effect.sync(() => {
                     sized.disconnect();
-                    Option.map(runtime.crossing, disconnectObserver);
+                    Option.match(runtime.crossing, { onNone: Function.constVoid, onSome: disconnectObserver });
                 });
             const applyChange = (next: typeof initialArgs) =>
                 Effect.sync(() => {
