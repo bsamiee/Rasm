@@ -1,78 +1,72 @@
 import { resolve } from 'node:path';
 import { joinPathFragments } from '@nx/devkit';
 import { versionActions } from '@rasm/nx/version-actions';
-import { Cause, Config, Effect, Option, Predicate, Schema, SemVer, String } from 'effect';
+import { Cause, Effect, Option, Predicate, Pull, Record, Schema, SemVer, String } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { applyEdits, modify } from 'jsonc-parser';
-import { Chrome } from '#/manifest';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Options = Schema.Struct({
-    credential: Schema.optionalKey(Schema.NonEmptyString),
-    publisher: Schema.optionalKey(Schema.NonEmptyString),
-});
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-class RegistryUnavailable extends Schema.TaggedError<RegistryUnavailable, { readonly brand: unique symbol }>()('RegistryUnavailable', {
-    logText: Schema.String,
-}) {}
+import { ChromeError } from '#/errors';
+import { Listing } from '#/listing';
+import { Manifest } from '#/manifest';
+import { WebStore } from '#/web-store';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ChromeVersionActions = versionActions({
-    manifests: [Chrome.MANIFEST_FILE],
-    options: Options,
-    readVersion: ({ text, file }) => Chrome.decodeManifest(text, file).pipe(Effect.map(Chrome.readDisplayVersion)),
-    writeVersion: Effect.fnUntraced(function* ({ text, file }, next) {
-        const current = yield* Chrome.decodeManifest(text, file);
-        const parsed = yield* Effect.fromResult(SemVer.parse(next)).pipe(
-            Effect.filterOrFail((semver) => !SemVer.hasBuild(semver)),
-            Effect.filterOrFail(({ major, minor, patch }) => major <= Chrome.MAX_CHROME_PART && minor <= Chrome.MAX_CHROME_PART && patch <= Chrome.MAX_CHROME_PART),
-            Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} takes a SemVer version with parts <= ${Chrome.MAX_CHROME_PART} and no build metadata, not ${next}`)),
-        );
-        const currentParts = yield* Effect.fromOption(Chrome.parseChromeParts(current.version), () => new Cause.UnknownError(current.version, `${file} states invalid Chrome integer version ${current.version}`));
-        const [c0, c1, c2, c3] = currentParts;
-        const targetStable: readonly [number, number, number, number] = [parsed.major, parsed.minor, parsed.patch, 0];
-        const bumpFourth = () => (c3 + 1 <= Chrome.MAX_CHROME_PART ? Effect.succeed(`${c0}.${c1}.${c2}.${c3 + 1}`) : Effect.fail(new Cause.UnknownError(current.version, `${file} cannot increment Chrome version part past ${Chrome.MAX_CHROME_PART}`)));
-        const targetVersion = SemVer.isPrerelease(parsed) || (c3 > 0 && Chrome.ORDER_PARTS(targetStable, currentParts) <= 0) ? yield* bumpFourth() : `${parsed.major}.${parsed.minor}.${parsed.patch}`;
-        const targetVersionName = targetVersion === next ? undefined : next;
-        const formattingOptions = versionActions.detectJsonFormatting(text);
-        const withVersion = applyEdits(text, modify(text, ['version'], targetVersion, { formattingOptions }));
-        const written = targetVersionName !== undefined || current.version_name !== undefined ? applyEdits(withVersion, modify(withVersion, ['version_name'], targetVersionName, { formattingOptions })) : withVersion;
-        const actual = Chrome.readDisplayVersion(yield* Chrome.decodeManifest(written, `${file} after writing ${next}`));
-        return actual === next ? written : yield* new Cause.UnknownError(actual, `${file} states version ${actual} once ${next} is written`);
+    manifests: [Manifest.file],
+    options: Schema.Struct({
+        credential: Schema.optionalKey(Schema.NonEmptyString),
+        publisher: Schema.optionalKey(Schema.NonEmptyString),
     }),
-    readRegistry: Effect.fnUntraced(function* ({ tree, root, options: { credential = Chrome.DEFAULT_CREDENTIAL, publisher = Chrome.DEFAULT_PUBLISHER }, manifestPath }, metadata) {
-        const storePath = joinPathFragments(root, Chrome.STORE_FILE);
-        return yield* Effect.gen(function* () {
-            const storeText = yield* Effect.fromNullishOr(tree.read(storePath, 'utf-8')).pipe(Effect.mapError(() => RegistryUnavailable.make({ logText: `${storePath} does not exist` })));
-            const { item } = yield* Chrome.decodeStore(storeText, storePath);
-            const itemId = yield* Effect.fromNullishOr(item).pipe(Effect.mapError(() => RegistryUnavailable.make({ logText: `${storePath} states no item` })));
-            const [token, publisherId] = yield* Effect.all([Config.option(Config.NonEmptyString(credential)), Config.option(Config.NonEmptyString(publisher))]).pipe(
-                Effect.map(Option.all),
-                Effect.flatMap(Effect.fromOption),
-                Effect.mapError(() => RegistryUnavailable.make({ logText: `${credential} or ${publisher} not set` })),
+    readVersion: ({ text, file }) => Effect.map(Manifest.decode(text, file), (manifest) => manifest.display),
+    writeVersion: Effect.fnUntraced(function* ({ text, file }, next) {
+        const current = yield* Manifest.decode(text, file);
+        const semver = yield* Effect.fromResult(SemVer.parse(next)).pipe(
+            Effect.filterOrFail((parsed) => !SemVer.hasBuild(parsed) && Schema.is(Manifest.fields.version)(`${parsed.major}.${parsed.minor}.${parsed.patch}`)),
+            Effect.mapError(() => new Cause.IllegalArgumentError(`${file} takes a SemVer version with no build metadata and a Chrome version core, not ${next}`)),
+        );
+        const stable = `${semver.major}.${semver.minor}.${semver.patch}`;
+        const [major = 0, minor = 0, patch = 0, build = 0] = current.version.split('.').map(Number);
+        const version = SemVer.isPrerelease(semver) || (build > 0 && Manifest.order(stable, current.version) <= 0) ? `${major}.${minor}.${patch}.${build + 1}` : stable;
+        const formattingOptions = versionActions.detectJsonFormatting(text);
+        const written = Record.toEntries({ version, version_name: version === next ? undefined : next }).reduce((held, [key, value]) => applyEdits(held, modify(held, [key], value, { formattingOptions })), text);
+        return yield* Manifest.decode(written, `${file} writing ${next}`).pipe(
+            Effect.filterOrFail(
+                ({ display }) => display === next,
+                ({ display }) => ChromeError.of({ _tag: 'Refused', answer: display }, `${file} writing ${next}`)(),
+            ),
+            Effect.as(written),
+        );
+    }),
+    readRegistry: Effect.fnUntraced(
+        function* ({ tree, root, options: { credential = WebStore.environment.credential, publisher = WebStore.environment.publisher }, manifestPath }, metadata) {
+            const storePath = joinPathFragments(root, Listing.file);
+            const listing = yield* Effect.fromOption(Option.fromNullishOr(tree.read(storePath, 'utf-8')), () => Cause.Done(`${storePath} does not exist`)).pipe(Effect.flatMap((text) => Listing.decode(text, storePath)));
+            const item = yield* Effect.fromOption(Option.fromNullishOr(listing.item), () => Cause.Done(`${storePath} states no item`));
+            const store = yield* Effect.flatMap(
+                WebStore.connect({ credential, publisher }),
+                Effect.fromOption(() => Cause.Done(`${credential} or ${publisher} not set`)),
             );
-            const archiveOption = metadata['file'];
-            const manifestFile = manifestPath(Chrome.MANIFEST_FILE);
-            const localManifest =
-                Predicate.isString(archiveOption) && String.isNonEmpty(archiveOption)
-                    ? Option.some(yield* Chrome.readArchiveManifest(resolve(tree.root, archiveOption)))
+            const archive = metadata['file'];
+            const manifestFile = manifestPath(Manifest.file);
+            const local =
+                Predicate.isString(archive) && String.isNonEmpty(archive)
+                    ? Option.some(yield* Manifest.read(resolve(tree.root, archive)))
                     : yield* versionActions.readText(tree, manifestFile).pipe(
-                          Effect.flatMap((text) => Chrome.decodeManifest(text, manifestFile)),
+                          Effect.flatMap((text) => Manifest.decode(text, manifestFile)),
                           Effect.option,
                       );
-            const status = yield* Chrome.fetchStoreStatus(publisherId, itemId, token).pipe(Effect.provide(FetchHttpClient.layer));
-            const { liveVersions, latestVersion, state } = Chrome.summarizeStatus(status);
-            const currentVersion = localManifest.pipe(
-                Option.filter(({ version }) => liveVersions.includes(version)),
-                Option.match({ onNone: () => latestVersion, onSome: Chrome.readDisplayVersion }),
-            );
-            return { currentVersion, logText: `${Chrome.DASHBOARD}: ${state}` };
-        }).pipe(Effect.catchTag('RegistryUnavailable', ({ logText }) => Effect.succeed({ currentVersion: null, logText })));
-    }),
+            const status = yield* store.status(item);
+            return {
+                currentVersion: local.pipe(
+                    Option.filter(({ version }) => status.live.includes(version)),
+                    Option.match({ onNone: () => status.latest, onSome: ({ display }) => display }),
+                ),
+                logText: `${WebStore.dashboard}: ${status.summary}`,
+            };
+        },
+        Effect.provide(FetchHttpClient.layer),
+        Pull.catchDone((logText: string) => Effect.succeed({ currentVersion: null, logText })),
+    ),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

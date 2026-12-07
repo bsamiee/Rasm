@@ -1,14 +1,11 @@
 import { run } from '@rasm/process/run';
-import { Array, Cause, Duration, Effect, Option, Schema, Struct } from 'effect';
-import { Chrome } from '#/manifest';
+import { Array, Cause, Data, Duration, Effect, Formatter, Option, Schema, String, Struct } from 'effect';
+import { HttpClient, HttpClientResponse } from 'effect/http';
+import { ChromeError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEVCONSOLE = new URLPattern({ pathname: '/webstore/devconsole/:publisher{/:item([a-p]{32})}?{/edit/:tab}?' });
 const LOAD = ['--timeout', `${Duration.toMillis(Duration.minutes(1))}`] as const;
-const MODAL = '[aria-modal=true]';
-const EXPANDED = '[role=combobox][aria-expanded=true]';
-const SETTLE_SLOT = 'rasm:chrome:devtools:settle';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,128 +32,130 @@ const Answer = Schema.fromJsonString(
     }),
 );
 
-const Header = Schema.TemplateLiteralParser(['Status: ', Schema.String]);
-class Want extends Schema.Opaque<Want>()(Schema.Struct({ kind: Schema.Literals(['said', 'present', 'absent', 'item']), value: Schema.String })) {}
-const Settling = Schema.Tuple([Want, Schema.String]).pipe(Schema.fromJsonString);
+const Want = Schema.TaggedUnion({ Said: { value: Schema.String }, Present: { value: Schema.String }, Absent: { value: Schema.String }, Item: { value: Schema.String } });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
-const alarms = () =>
-    [...document.querySelectorAll('[role=alert], [aria-live=assertive], [role=dialog] h4')]
-        .filter((node) => node.checkVisibility())
-        .map((node) => node.textContent.trim())
-        .filter((text) => text.length > 0);
-
-const settle = (raised: () => readonly string[], want: Want, key: string) => {
-    const { promise, resolve, reject } = Promise.withResolvers<void>();
-    const before = raised();
-    const showing = () => new Set([...document.querySelectorAll('[role=status], [aria-live]')].filter((node) => node.textContent.trim() === want.value));
-    const stale = showing();
-    const shows = {
-        said: () => {
-            const shown = showing();
-            [...stale]
-                .filter((node) => !shown.has(node))
-                .forEach((node) => {
-                    stale.delete(node);
+class DevTools extends Data.Class<{ readonly id: number; readonly url: string }> {
+    static readonly pattern = new URLPattern({ pathname: '/webstore/devconsole/:publisher{/:item([a-p]{32})}?{/edit/:tab}?' });
+    static readonly modal = '[aria-modal=true]';
+    static readonly invoke = (...words: readonly [string, ...string[]]) => Effect.flatMap(run(['chrome-devtools', ...words, '--output-format', 'json']), ({ stdout }) => Schema.decodeEffect(Answer)(stdout).pipe(Effect.mapError(ChromeError.of({ _tag: 'Undecodable' }, `chrome-devtools ${words.join(' ')}`))));
+    static readonly connect = Effect.flatMap(run(['chrome-devtools', 'status']), ({ stdout }) => Effect.when(run(['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/']), Effect.succeed(!stdout.includes('--auto-connect'))));
+    static readonly flatten = (control: Control): Array.NonEmptyReadonlyArray<Control> => [control, ...(control.children ?? []).flatMap(DevTools.flatten)];
+    static readonly #header = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Status: ', Schema.String]));
+    static readonly status = (controls: readonly Control[]) => Array.findFirst(controls, ({ name }) => Option.map(DevTools.#header(name), ([, state]) => state));
+    static readonly image = ({ id, url }: Control) =>
+        Effect.fromOption(Option.fromNullishOr(url), () => new Cause.NoSuchElementError(`image ${id} states no URL`)).pipe(Effect.map(String.replace(/[=][\w-]+$/u, '=s0')), Effect.flatMap(HttpClient.get), Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(Struct.get('arrayBuffer')));
+    static readonly open = (url: string) =>
+        Effect.acquireRelease(
+            Effect.flatMap(DevTools.invoke('new_page', url, '--background', ...LOAD), ({ pages = [] }) =>
+                Effect.fromOption(
+                    Option.map(Array.findFirst(pages, Struct.get('selected')), (page) => new DevTools(Struct.pick(page, ['id', 'url']))),
+                    () => new Cause.NoSuchElementError(`chrome-devtools new_page ${url} selects no page`),
+                ),
+            ),
+            ({ id }) => Effect.ignore(DevTools.invoke('close_page', `${id}`)),
+        );
+    static readonly #settle = (want: typeof Want.Type, key: string, alarm: string) => {
+        const { promise, resolve, reject } = Promise.withResolvers<void>();
+        const raised = () =>
+            [...document.querySelectorAll(alarm)]
+                .filter((node) => node.checkVisibility())
+                .map((node) => node.textContent.trim())
+                .filter((text) => text.length > 0);
+        const before = new Set(raised());
+        const showing = () => new Set([...document.querySelectorAll('[role=status], [aria-live]')].filter((node) => node.textContent.trim() === want.value));
+        const held = { stale: showing() };
+        const shows = {
+            Said: () => {
+                const shown = showing();
+                held.stale = held.stale.intersection(shown);
+                return shown.size > held.stale.size;
+            },
+            Present: () => document.querySelector(want.value) !== null,
+            Absent: () => document.querySelector(want.value) === null,
+            Item: () => new URLPattern({ pathname: want.value }).exec(location.href)?.pathname.groups['item'] !== undefined,
+        };
+        const check = (observer: MutationObserver) => {
+            const alarmed = raised().find((text) => !before.has(text));
+            [
+                { settled: shows[want._tag](), settle: () => resolve() },
+                { settled: alarmed !== undefined, settle: () => reject(new Error(alarmed)) },
+            ]
+                .filter(({ settled }) => settled)
+                .slice(0, 1)
+                .forEach(({ settle }) => {
+                    observer.disconnect();
+                    settle();
                 });
-            return [...shown].some((node) => !stale.has(node));
-        },
-        present: () => document.querySelector(want.value) !== null,
-        absent: () => document.querySelector(want.value) === null,
-        item: () => new URLPattern({ pathname: want.value }).exec(location.href)?.pathname.groups['item'] !== undefined,
-    };
-    const check = (observer: MutationObserver) => {
-        const alarm = raised().find((text) => !before.includes(text));
-        const settled = shows[want.kind]();
-        const actions = [...(settled ? [() => resolve()] : []), ...(!settled && alarm !== undefined ? [() => reject(new Error(alarm))] : [])];
-        actions.forEach((complete) => {
-            observer.disconnect();
-            complete();
+        };
+        const observer = new MutationObserver((_, self) => {
+            check(self);
         });
+        observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
+        check(observer);
+        Reflect.set(globalThis, key, promise);
     };
-    const observer = new MutationObserver((_, self) => {
-        check(self);
-    });
-    observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
-    check(observer);
-    Reflect.set(globalThis, key, promise);
-};
 
-const call = (...words: readonly [string, ...string[]]) =>
-    Effect.flatMap(run(['chrome-devtools', ...words, '--output-format', 'json']), ({ stdout }) => Effect.mapError(Schema.decodeEffect(Answer)(stdout), (cause) => new Cause.UnknownError(cause, `chrome-devtools ${words.join(' ')} prints an answer the Answer schema refuses`)));
+    get read() {
+        return Effect.flatMap(DevTools.invoke('take_snapshot', `${this.id}`), ({ snapshot }) => Effect.fromOption(Option.map(Option.fromNullishOr(snapshot), DevTools.flatten), () => new Cause.NoSuchElementError(`chrome-devtools take_snapshot ${this.id} prints no snapshot`)));
+    }
 
-const connect = Effect.flatMap(run(['chrome-devtools', 'status']), ({ stdout }) => (stdout.includes('--auto-connect') ? Effect.void : Effect.asVoid(run(['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/']))));
+    get item() {
+        return Effect.flatMap(this.read, (controls) =>
+            Effect.fromOption(
+                Option.flatMapNullishOr(Option.fromNullishOr(Array.headNonEmpty(controls).url), (url) => DevTools.pattern.exec(url)?.pathname.groups['item']),
+                () => new Cause.NoSuchElementError(`${this.url} shows no item page`),
+            ),
+        );
+    }
 
-const flatten = (control: Control): Array.NonEmptyReadonlyArray<Control> => [control, ...(control.children ?? []).flatMap(flatten)];
+    navigate(url: string) {
+        return Effect.andThen(DevTools.invoke('navigate_page', `${this.id}`, '--url', url, ...LOAD), this.read);
+    }
 
-const read = (page: string) =>
-    Effect.flatMap(call('take_snapshot', page), ({ snapshot }) =>
-        Effect.fromNullishOr(snapshot).pipe(
-            Effect.mapBoth({
-                onSuccess: flatten,
-                onFailure: () => new Cause.NoSuchElementError(`chrome-devtools take_snapshot ${page} prints no snapshot`),
-            }),
-        ),
-    );
+    named(role: string, name: string) {
+        return Effect.flatMap(this.read, (controls) =>
+            Effect.fromOption(
+                Array.findFirst(controls, (control) => control.role === role && control.name === name),
+                () => new Cause.NoSuchElementError(`${this.url} shows no ${role} "${name}"`),
+            ),
+        );
+    }
 
-const named = (page: string, role: string, name: string) =>
-    Effect.flatMap(read(page), (controls) =>
-        Effect.fromOption(
-            Array.findFirst(controls, (control) => control.role === role && control.name === name),
-            () => new Cause.NoSuchElementError(`${Chrome.DASHBOARD} shows no ${role} "${name}"`),
-        ),
-    );
+    act<A, E, R>(want: typeof Want.Type, trigger: Effect.Effect<A, E, R>) {
+        const settling = Formatter.formatJson([want, 'rasm:chrome:devtools:settle', '[role=alert], [aria-live=assertive], [role=dialog] h4']);
+        return DevTools.invoke('evaluate_script', `() => (${DevTools.#settle.toString()})(...${settling})`, '--pageId', `${this.id}`, '--waitForStableDom', 'false').pipe(
+            Effect.andThen(trigger),
+            Effect.andThen(DevTools.invoke('evaluate_script', `() => ((_, key) => Reflect.get(globalThis, key))(...${settling})`, '--pageId', `${this.id}`, '--waitForStableDom', 'false')),
+        );
+    }
 
-const act = Effect.fnUntraced(function* <A, E, R>(page: string, want: Want, trigger: Effect.Effect<A, E, R>) {
-    const settling = yield* Schema.encodeEffect(Settling)([want, SETTLE_SLOT]);
-    yield* call('evaluate_script', `() => (${settle.toString()})(${alarms.toString()}, ...${settling})`, '--pageId', page, '--waitForStableDom', 'false');
-    yield* trigger;
-    return yield* call('evaluate_script', `() => ((_, key) => Reflect.get(globalThis, key))(...${settling})`, '--pageId', page, '--waitForStableDom', 'false');
-});
+    press(role: string, name: string, want?: typeof Want.Type) {
+        return Effect.flatMap(this.named(role, name), ({ id }) => Option.match(Option.fromUndefinedOr(want), { onNone: () => DevTools.invoke('click', `${this.id}`, id), onSome: (settled) => this.act(settled, DevTools.invoke('click', `${this.id}`, id)) }));
+    }
 
-const press = (page: string, role: string, name: string, want?: Want) => Effect.flatMap(named(page, role, name), ({ id }) => (want === undefined ? call('click', page, id) : act(page, want, call('click', page, id))));
+    fill(name: string, value: string) {
+        return Effect.flatMap(this.named('textbox', name), ({ id }) => DevTools.invoke('fill', `${this.id}`, id, value));
+    }
 
-const fill = (page: string, name: string, value: string) => Effect.flatMap(named(page, 'textbox', name), ({ id }) => call('fill', page, id, value));
+    choose(name: string, value: string) {
+        return Effect.andThen(this.press('combobox', name, { _tag: 'Present', value: '[role=combobox][aria-expanded=true]' }), this.press('option', value, { _tag: 'Absent', value: '[role=combobox][aria-expanded=true]' }));
+    }
 
-const choose = (page: string, name: string, value: string) => Effect.andThen(press(page, 'combobox', name, { kind: 'present', value: EXPANDED }), press(page, 'option', value, { kind: 'absent', value: EXPANDED }));
+    remove(alt: string) {
+        return Effect.andThen(this.press('button', `Remove image ${alt}`, { _tag: 'Present', value: DevTools.modal }), this.press('button', 'Remove', { _tag: 'Absent', value: `img[alt=${Formatter.formatJson(alt)}]` }));
+    }
 
-const shownItem = (page: string) =>
-    Effect.flatMap(read(page), (controls) =>
-        Effect.fromOption(
-            Option.flatMapNullishOr(Option.fromNullishOr(Array.headNonEmpty(controls).url), (url) => DEVCONSOLE.exec(url)?.pathname.groups['item']),
-            () => new Cause.NoSuchElementError(`${Chrome.DASHBOARD} shows no item page`),
-        ),
-    );
-
-const itemStatus = (controls: readonly Control[]) => Array.findFirst(controls, ({ name }) => Option.map(Schema.decodeUnknownOption(Header)(name), ([, state]) => state));
-
-const openDashboard = Effect.acquireRelease(
-    Effect.flatMap(call('new_page', Chrome.DASHBOARD, '--background', ...LOAD), ({ pages = [] }) => Effect.fromOption(Array.findFirst(pages, Struct.get('selected')), () => new Cause.NoSuchElementError(`chrome-devtools new_page ${Chrome.DASHBOARD} selects no page`))),
-    ({ id }) => Effect.ignore(call('close_page', `${id}`)),
-);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-type DevTools = { readonly Control: Control };
-
-const DevTools = {
-    DEVCONSOLE,
-    LOAD,
-    MODAL,
-    call,
-    connect,
-    flatten,
-    read,
-    named,
-    act,
-    press,
-    fill,
-    choose,
-    shownItem,
-    itemStatus,
-    openDashboard,
-} as const;
+    upload(drop: string, file: string, alt: string) {
+        return Effect.flatMap(this.read, (controls) =>
+            Effect.fromOption(
+                Array.findFirst(controls, ({ role, name = '' }) => role === 'button' && name.startsWith(drop) && name.endsWith('Drop image here')),
+                () => new Cause.NoSuchElementError(`${this.url} offers no ${drop} drop target`),
+            ),
+        ).pipe(Effect.flatMap(({ id }) => this.act({ _tag: 'Present', value: `img[alt=${Formatter.formatJson(alt)}]` }, DevTools.invoke('upload_file', `${this.id}`, id, file))));
+    }
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
