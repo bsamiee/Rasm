@@ -114,7 +114,7 @@ const choose = (part: WordPart, braces: Braces): Alternatives =>
         Match.when({ type: 'Lit', value: (value: string) => braces.dialect.options.braceccl && /\{[^{},]+\}/u.test(value) }, () => Option.none()),
         Match.when({ type: 'DblQuoted' }, (quoted) => {
             const split = braces.dialect.exposed([quoted]).filter((exposed) => Option.isSome(braces.split(exposed.quoted)));
-            const opaque = split.some(({ quoted: region, within }) => within === 'CmdSubst' || region.parts.some((inner) => inner.type === 'Lit' && inner.value.includes("'")));
+            const opaque = split.some((exposed) => exposed.within === 'CmdSubst' || exposed.quoted.parts.some((inner) => inner.type === 'Lit' && inner.value.includes("'")));
             return Match.value({ split: Array.isReadonlyArrayNonEmpty(split), opaque }).pipe(
                 Match.when({ opaque: true }, () => Option.none()),
                 Match.when({ split: true }, () =>
@@ -319,21 +319,20 @@ const render = (parameter: Parameter, frame: Frame, scope: Scope, exp?: ParamExp
     });
 };
 const expandParameter = (exp: ParamExp, trailing: readonly string[], scope: Scope, frame: Frame): Step => {
-    const { isSet: tests } = exp;
     const letters = [...exp.modifiers.map(({ value }) => value), ...trailing];
     const written = exp.flags?.value ?? '';
     const plain = Array.isReadonlyArrayEmpty(letters) && written === '' && !exp.length && exp.slice === null && exp.repl === null;
     const modelled = !(exp.width || exp.rcExpand === 1 || exp.subscripts.length > 0 || (exp.names !== ParNamesOperator.None && !exp.excl));
     const [looked, found] = look(exp, scope, frame);
-    const start: Carry = { value: tests ? found.exists() : found, scope: looked, splice: Option.none() };
-    const { value, scope: next, splice } = pipe(start, operate(exp, frame, plain), slice(exp.slice, frame), replace(exp.repl, frame));
-    const modified = letters.reduce((held, letter) => held.modify(letter, next.text('PWD')), value);
+    const start: Carry = { value: exp.isSet ? found.exists() : found, scope: looked, splice: Option.none() };
+    const carry = pipe(start, operate(exp, frame, plain), slice(exp.slice, frame), replace(exp.repl, frame));
+    const modified = letters.reduce((held, letter) => held.modify(letter, carry.scope.text('PWD')), carry.value);
     const flagged = (exp.length ? modified.measure() : modified).flag(written, frame.quoted);
     const body = Option.match(modelled ? flagged : Option.none(), {
-        onNone: () => render(value.obscure(true), frame, next, exp),
-        onSome: (final) => Option.getOrElse(splice, () => render(final, frame, next, exp)),
+        onNone: () => render(carry.value.obscure(true), frame, carry.scope, exp),
+        onSome: (final) => Option.getOrElse(carry.splice, () => render(final, frame, carry.scope, exp)),
     });
-    return [next, [...value.refusals.map(Chunk.Refusal), ...body]];
+    return [carry.scope, [...carry.value.refusals.map(Chunk.Refusal), ...body]];
 };
 
 // --- [WORDS]
@@ -551,8 +550,8 @@ const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Di
             .toArray();
     const read = (chunk: Chunk, at: { readonly literal: boolean; readonly hard: boolean }): readonly ((state: Splitting) => Splitting)[] =>
         Chunk.$match(chunk, {
-            Break: ({ split: joins }) =>
-                Match.value({ hard: at.hard, glue: Option.getOrUndefined(joins && dialect.supports('ifsJoin') ? glue : Option.none()) }).pipe(
+            Break: (broken) =>
+                Match.value({ hard: at.hard, glue: Option.getOrUndefined(broken.split && dialect.supports('ifsJoin') ? glue : Option.none()) }).pipe(
                     Match.when({ hard: true }, () => [delimit]),
                     Match.when({ glue: Match.string }, (found) => read(Chunk.Text({ text: found.glue, quoted: false, split: true, glob: false, secret: false }), at)),
                     Match.orElse(() => [end(true, dialect.supports('leadingNulls'))]),
@@ -681,10 +680,7 @@ const expand = (
             const exact = words.every((made) => made.exact) && !fields.some(Struct.get('isPathGlob'));
             const unmatched = Array.filterMap(fields, Filter.fromPredicateOption(Struct.get('refusedGlob'))).map((origin) => ({ origin, certain: false }));
             const refusals = [...words.flatMap(({ chunks }) => chunks.filter(Chunk.$is('Refusal'))), ...unmatched];
-            const certain = pipe(
-                Array.findFirst(refusals, ({ certain: sure }) => sure),
-                Option.map(Struct.get('origin')),
-            );
+            const certain = pipe(Array.findFirst(refusals, Struct.get('certain')), Option.map(Struct.get('origin')));
             const refused = Option.orElse(certain, () => Option.liftPredicate(Origin.Ambiguous(), () => site.sole && exact && fields.length !== 1));
             const expanded = Expansion.Expanded({
                 ...(kept && words.some(({ chunks }) => chunks.some((chunk) => Chunk.$is('Break')(chunk) || (Chunk.$is('Items')(chunk) && chunk.items.length > 1))) ? opaque : { fields, exact }),

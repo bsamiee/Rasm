@@ -130,7 +130,7 @@ const split = (processor: Processor, node: Word | DblQuoted, word: Word): readon
     Option.liftPredicate(word, ({ parts }) => parts.some((part) => part.type === 'Lit' && part.value.includes('{'))).pipe(
         Option.map((target) => processor.splitBraces(target)),
         Option.filter(({ changed }) => changed),
-        Option.map(({ word: alternated }) => [node, alternated] as const),
+        Option.map((expanded) => [node, expanded.word] as const),
         Option.toArray,
     );
 

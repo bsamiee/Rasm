@@ -81,8 +81,8 @@ const parse = (text: string, { options, variant }: Dialect): Integer => {
         Match.when({ leading: Match.string }, (found) => (options.octalzeroes ? Integer.Refused() : wrap(BigInt(found.leading)))),
         Match.when({ decimal: Match.string }, (found) => wrap(BigInt(found.decimal))),
         Match.when({ radix: Match.undefined }, () => Integer.Unknown()),
-        Match.orElse(({ radix: written }) => {
-            const base = Number.Number(written);
+        Match.orElse((found) => {
+            const base = Number.Number(found.radix);
             const values = [...places].map((digit) => digits.indexOf(base <= 36 ? digit.toLowerCase() : digit));
             return Number.between(base, { minimum: 2, maximum: zsh ? 36 : digits.length }) && values.every((place) => place >= 0 && place < base) ? wrap(values.reduce((sum, place) => sum * BigInt(base) + BigInt(place), 0n)) : exceed(zsh);
         }),

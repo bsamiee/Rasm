@@ -241,11 +241,11 @@ const place = (state: Reading, word: CommandWord): Reading =>
         onSome: (usage) => ({ ...state, usage, subcommands: [...state.subcommands, word] }),
     });
 const uncluster = (state: Reading, spelled: CommandWord, letters: readonly string[], dynamic: boolean): Reading => {
-    const { read, open: unbound } = letters.reduce(
-        ({ read: held, open: more }, letter, at) =>
-            more
-                ? Option.match(held.usage.flag(`-${letter}`), {
-                      onNone: () => ({ read: doubt(held, spelled, `-${letters.slice(at).join('')}`, Option.none()), open: false }),
+    const cluster = letters.reduce(
+        (reached, letter, at) =>
+            reached.open
+                ? Option.match(reached.read.usage.flag(`-${letter}`), {
+                      onNone: () => ({ read: doubt(reached.read, spelled, `-${letters.slice(at).join('')}`, Option.none()), open: false }),
                       onSome: (flag) => {
                           const [lone, value] = [arities[flag.arity].attached === 0, letters.slice(at + 1).join('')];
                           const attached = Match.value({ lone, dynamic, empty: value === '' }).pipe(
@@ -254,13 +254,13 @@ const uncluster = (state: Reading, spelled: CommandWord, letters: readonly strin
                               Match.when({ empty: true }, Option.none<CommandWord>),
                               Match.orElse(() => Option.some(CommandWord.of(value))),
                           );
-                          return { read: open(held, flag, `-${letter}`, spelled, attached), open: lone };
+                          return { read: open(reached.read, flag, `-${letter}`, spelled, attached), open: lone };
                       },
                   })
-                : { read: held, open: more },
+                : reached,
         { read: state, open: true },
     );
-    return dynamic && unbound ? doubt(read, spelled, `-${letters.join('')}`, Option.none()) : read;
+    return dynamic && cluster.open ? doubt(cluster.read, spelled, `-${letters.join('')}`, Option.none()) : cluster.read;
 };
 const spell = (state: Reading, word: CommandWord): Reading => {
     const isLong = (name: string) => name.startsWith('--') || Option.exists(state.usage.flag(name), ({ spellings }) => spellings.includes(`-${name}`));

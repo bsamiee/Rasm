@@ -272,8 +272,8 @@ class Editor {
         const parent = link?.parent;
         return refuse(start)(
             Match.value({ parent, prop: link?.prop }).pipe(
-                Match.when({ parent: { type: 'BinaryCmd' }, prop: 'x' }, ({ parent: binary }) => cut(start, Option.match(Option.fromNullOr(binary.y), { onNone: () => end, onSome: (rhs) => tree.start(rhs) }))),
-                Match.when({ parent: { type: 'BinaryCmd' }, prop: 'y' }, ({ parent: binary }) => cut(Option.match(Option.fromNullOr(binary.x), { onNone: () => start, onSome: (lhs) => tree.visible(lhs) }), end)),
+                Match.when({ parent: { type: 'BinaryCmd' }, prop: 'x' }, ({ parent }) => cut(start, Option.match(Option.fromNullOr(parent.y), { onNone: () => end, onSome: (rhs) => tree.start(rhs) }))),
+                Match.when({ parent: { type: 'BinaryCmd' }, prop: 'y' }, ({ parent }) => cut(Option.match(Option.fromNullOr(parent.x), { onNone: () => start, onSome: (lhs) => tree.visible(lhs) }), end)),
                 Match.orElse(() => {
                     const listed = tree.siblings(stmt);
                     const comments = stmt.comments.map((comment) => [tree.start(comment), tree.located(comment.end)] as const);
@@ -485,29 +485,29 @@ const breaks = (tree: Tree, word: Word, dialect: Dialect, source: string, change
 const quotingAt = (tree: Tree, node: Node, shape: (word: Word) => string, preceding: string, dialect: Dialect): Option.Option<Quoting> => {
     const path = tree.path(node);
     const [leaf, parent] = [path.at(-1)?.node, path.at(-2)?.node];
-    const held = Array.findLast(path, ({ node: word, parent: outer, prop, index: at }) => (word.type === 'Word' && outer !== null ? Option.some({ word, outer, prop, at }) : Option.none()));
-    const shaped = Option.match(held, { onNone: () => '', onSome: ({ word }) => shape(word) });
+    const held = Array.findLast(path, (link) => (link.node.type === 'Word' && link.parent !== null ? Option.some({ ...link, node: link.node, parent: link.parent }) : Option.none()));
+    const shaped = Option.match(held, { onNone: () => '', onSome: (link) => shape(link.node) });
     const context = (whole: boolean, command = false) =>
         Match.value({ leaf: leaf?.type, parent: parent?.type }).pipe(
             Match.when({ leaf: 'SglQuoted' }, () => Quoting.Single()),
             Match.whenOr({ leaf: 'DblQuoted' }, { parent: 'DblQuoted' }, () => Quoting.Double()),
             Match.orElse(() => Quoting.Unquoted({ whole, command: whole && command })),
         );
-    const placed = Option.flatMap(held, ({ word, outer, prop, at }) =>
-        Match.value({ outer, prop }).pipe(
-            Match.when({ outer: { type: 'Redirect' }, prop: 'hdoc' }, () => Option.map(tree.heredoc(word), ({ expands }) => Quoting.Heredoc({ expands }))),
-            Match.when({ outer: { type: 'Redirect', op: Match.is(RedirOperator.Hdoc, RedirOperator.DashHdoc) } }, () => Option.none()),
-            Match.when({ outer: { type: Match.is('CallExpr', 'WordIter', 'ArrayElem') }, prop: Match.is('args', 'items', 'value') }, () => Option.some(context(shaped === hole, outer.type === 'CallExpr' && at === 0))),
-            Match.when({ outer: { type: 'Assign', naked: false }, prop: 'value' }, () => Option.some(context(false))),
-            Match.when({ outer: { type: Match.is('BinaryTest', 'UnaryTest'), op: (op: number) => evaluators.has(op) } }, () => Option.none()),
-            Match.when({ outer: { type: 'BinaryTest', op: BinTestOperator.TsReMatch }, prop: 'y' }, () => Option.liftPredicate(context(false), () => dialect.options.literalRegex)),
-            Match.when({ outer: { type: Match.is('Assign', 'WordIter', 'ArrayElem', 'RepeatClause', 'CoprocClause', 'ArithmExp', 'ArithmCmd', 'LetClause', 'CStyleLoop', 'BinaryArithm', 'UnaryArithm', 'ParenArithm', 'CallArithm', 'FlagsArithm', 'ParamExp') } }, () => Option.none()),
+    const placed = Option.flatMap(held, (link) =>
+        Match.value(link).pipe(
+            Match.when({ parent: { type: 'Redirect' }, prop: 'hdoc' }, () => Option.map(tree.heredoc(link.node), ({ expands }) => Quoting.Heredoc({ expands }))),
+            Match.when({ parent: { type: 'Redirect', op: Match.is(RedirOperator.Hdoc, RedirOperator.DashHdoc) } }, () => Option.none()),
+            Match.when({ parent: { type: Match.is('CallExpr', 'WordIter', 'ArrayElem') }, prop: Match.is('args', 'items', 'value') }, () => Option.some(context(shaped === hole, link.parent.type === 'CallExpr' && link.index === 0))),
+            Match.when({ parent: { type: 'Assign', naked: false }, prop: 'value' }, () => Option.some(context(false))),
+            Match.when({ parent: { type: Match.is('BinaryTest', 'UnaryTest'), op: (op: number) => evaluators.has(op) } }, () => Option.none()),
+            Match.when({ parent: { type: 'BinaryTest', op: BinTestOperator.TsReMatch }, prop: 'y' }, () => Option.liftPredicate(context(false), () => dialect.options.literalRegex)),
+            Match.when({ parent: { type: Match.is('Assign', 'WordIter', 'ArrayElem', 'RepeatClause', 'CoprocClause', 'ArithmExp', 'ArithmCmd', 'LetClause', 'CStyleLoop', 'BinaryArithm', 'UnaryArithm', 'ParenArithm', 'CallArithm', 'FlagsArithm', 'ParamExp') } }, () => Option.none()),
             Match.orElse(() => Option.some(context(false))),
         ),
     );
     const braced = !dialect.options.literalBraces && /\{[^{},]*\0[^{},]*\}/u.test(shaped);
     const escapes = escaping.test(preceding);
-    const refused = (leaf?.type === 'SglQuoted' && leaf.dollar) || (leaf?.type === 'Lit' && parent?.type !== 'Word' && parent?.type !== 'DblQuoted') || path.some(({ node: outer }) => outer.type === 'CmdSubst' && outer.backquotes);
+    const refused = (leaf?.type === 'SglQuoted' && leaf.dollar) || (leaf?.type === 'Lit' && parent?.type !== 'Word' && parent?.type !== 'DblQuoted') || path.some(({ node }) => node.type === 'CmdSubst' && node.backquotes);
     const sound = Quoting.$match({ Unquoted: () => !braced && !escapes, Double: () => !escapes, Single: Function.constTrue, Heredoc: ({ expands }) => !(expands && escapes) });
     return Option.filter(placed, (quoting) => !refused && sound(quoting));
 };
@@ -563,9 +563,9 @@ const argvOf = (command: Node, literal: (word: Word) => Option.Option<string>, h
         Match.orElse(() => []),
     );
 const commandsAt = (path: ReturnType<Tree['path']>, literal: (word: Word) => Option.Option<string>) =>
-    Array.window(path, 2).flatMap(([{ node: outer }, { prop, index: held }], depth) => {
+    Array.window(path, 2).flatMap(([outer, inner], depth) => {
         const target = Array.findFirst(path.slice(depth + 1), ({ node }) => (node.type === 'Word' ? Option.some(node) : Option.none()));
-        const words = prop === 'args' ? argvOf(outer, literal, held, target) : [];
+        const words = inner.prop === 'args' ? argvOf(outer.node, literal, inner.index, target) : [];
         return target.pipe(
             Option.flatMap((found) => Option.liftPredicate({ words, target: found }, () => Array.isReadonlyArrayNonEmpty(words))),
             Option.toArray,
@@ -580,7 +580,7 @@ const carry = (node: Word | WordPart, origin: Option.Option<Script>): Result.Res
             const path = script.tree.path(node);
             const held = yield* Array.get(path, path.length - (node.type === 'Word' ? 1 : 2));
             const word = yield* Option.liftPredicate(held.node, (found): found is Word => found.type === 'Word');
-            const quoted = path.slice(0, -1).some(({ node: outer }) => outer.type === 'CmdSubst' && outer.backquotes);
+            const quoted = path.slice(0, -1).some((link) => link.node.type === 'CmdSubst' && link.node.backquotes);
             yield* Option.liftPredicate(word, (found) => script.tree.role(found) === 'Argument' && !quoted);
             return Content.Source({ fragment: sliceFragment(script, script.tree.start(node), script.tree.located(node.end)), command: false });
         }),

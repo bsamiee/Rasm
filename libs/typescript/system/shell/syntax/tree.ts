@@ -53,7 +53,7 @@ class Tree {
         return pipe(
             Option.fromUndefinedOr(this.links.get(stmt)),
             Option.filter(({ index }) => index !== null),
-            Option.map(({ parent, prop }) => (this.#children.get(parent) ?? []).flatMap(({ node, prop: held, index }) => (node.type === 'Stmt' && held === prop && index !== null ? [node] : []))),
+            Option.map((link) => (this.#children.get(link.parent) ?? []).flatMap(({ node, prop, index }) => (node.type === 'Stmt' && prop === link.prop && index !== null ? [node] : []))),
         );
     }
 

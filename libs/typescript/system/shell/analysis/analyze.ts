@@ -176,8 +176,8 @@ class Context extends Data.Class<{
 
     expand(words: readonly Word[], scope: Scope): readonly [Scope, readonly Expansion[]] {
         return Array.mapAccum(words, scope, (from, word) => {
-            const { expansion, scope: to } = this.script.expand(word, from);
-            return [to, expansion];
+            const expanded = this.script.expand(word, from);
+            return [expanded.scope, expanded.expansion];
         });
     }
 
@@ -214,7 +214,7 @@ class SimpleCommand extends Data.Class<{
     readonly context: Context;
 }> {
     get operands(): Option.Option<readonly string[]> {
-        return Option.all(this.words.slice(1).map(({ text: written }) => written));
+        return Option.all(this.words.slice(1).map(Struct.get('text')));
     }
 
     invoke(program: Invocation['program'], usage: Option.Option<Usage> = Option.none()): Invocation {
@@ -389,35 +389,35 @@ const unalias = (expr: CallExpr, stmt: Stmt, context: Context): Option.Option<{ 
     });
 };
 const embed = (invocation: Invocation, remote: Context['remote'], context: Context): readonly Body[] => {
-    const { arguments: args, stdin } = invocation;
+    const { stdin } = invocation;
     const fed = stdin._tag === 'Text' ? { source: Effect.succeed(stdin.text), stdin: Invocation.Stdin.Text({ text: Option.none() }) } : { source: Effect.succeedNone, stdin };
     return [
-        ...args.scripts.map((script) => ({ ...script, source: Effect.succeed(script.text), frames: [], stdin })),
-        ...args.files.flatMap((file) => (file.shell ? [{ ...file, source: context.fetch(file.path, remote), frames: Option.toArray(file.path.text).map((path) => Invocation.Within.File({ path })), stdin }] : [])),
-        ...Option.toArray(args.input).flatMap(({ roles }) => (roles.includes('script') || roles.includes('shell') ? [{ ...fed, shell: roles.includes('shell'), zero: Option.none(), operands: args.operands.map(({ word }) => word), frames: [] }] : [])),
+        ...invocation.arguments.scripts.map((script) => ({ ...script, source: Effect.succeed(script.text), frames: [], stdin })),
+        ...invocation.arguments.files.flatMap((file) => (file.shell ? [{ ...file, source: context.fetch(file.path, remote), frames: Option.toArray(file.path.text).map((path) => Invocation.Within.File({ path })), stdin }] : [])),
+        ...Option.toArray(invocation.arguments.input).flatMap(({ roles }) => (roles.includes('script') || roles.includes('shell') ? [{ ...fed, shell: roles.includes('shell'), zero: Option.none(), operands: invocation.arguments.operands.map(({ word }) => word), frames: [] }] : [])),
     ];
 };
 const invokeNested = (simple: SimpleCommand, words: readonly CommandWord[], scope: Scope, state: State, context: Context): Effect.Effect<Invocation, ShellError> => {
     const listed = new SimpleCommand({ ...simple, words, assigns: [], scope, state, context });
-    const program = Option.flatMap(Array.head(words), ({ text: written }) => written).pipe(Option.map((written) => written.slice(written.lastIndexOf('/') + 1)));
+    const program = Option.flatMap(Array.head(words), Struct.get('text')).pipe(Option.map((written) => written.slice(written.lastIndexOf('/') + 1)));
     return Option.match(program, {
         onNone: () => Effect.succeed(listed.invoke(Invocation.Program.Unknown({ origin: Origin.Command({ name: Option.none() }) }))),
         onSome: (short) => Effect.flatMap(context.hosts.programs(short), (usage) => nest(listed, listed.invoke(Invocation.Program.External({ name: short }), usage))),
     });
 };
 const nest = Effect.fnUntraced(function* (simple: SimpleCommand, invocation: Invocation): Effect.fn.Return<Invocation, ShellError> {
-    const { arguments: args, stdin } = invocation;
+    const { stdin } = invocation;
     const { context } = simple;
     const name = Option.getOrElse(invocation.name, () => '');
-    const entered = Option.map(Array.last(args.collect('directory').flatMap(({ words }) => words)), ({ field }) => field.resolve(context.cwd(simple.scope)).text);
+    const entered = Option.map(Array.last(invocation.arguments.collect('directory').flatMap(({ words }) => words)), ({ field }) => field.resolve(context.cwd(simple.scope)).text);
     const pwd = Option.map(entered, Binding.from);
     const [scope, state] = Option.match(pwd, { onNone: () => [simple.scope, simple.state] as const, onSome: (binding) => [simple.scope.set('PWD', binding), simple.state.bind('PWD', binding)] as const });
-    const assignedEnv = simple.assigns.reduce((held, { name: assigned, value }) => held.assign(assigned, HashSet.make(value.binding), true), state);
-    const unsetEnv = args
+    const assignedEnv = simple.assigns.reduce((held, assigned) => held.assign(assigned.name, HashSet.make(assigned.value.binding), true), state);
+    const unsetEnv = invocation.arguments
         .collect('unset')
         .flatMap(({ words }) => Array.getSomes(words.map(({ text }) => text)))
         .reduce((held, key) => held.bind(key, Binding.Unset()), assignedEnv);
-    const environment = args
+    const environment = invocation.arguments
         .collect('assignment')
         .flatMap(({ words }) => words)
         .reduce(
@@ -436,18 +436,18 @@ const nest = Effect.fnUntraced(function* (simple: SimpleCommand, invocation: Inv
             unsetEnv,
         );
     const inside = context.enter(Invocation.Within.Wrapper({ name })).set({ stage: Option.none(), background: false });
-    const consumed = Option.exists(args.input, ({ roles }) => roles.includes('command'));
+    const consumed = Option.exists(invocation.arguments.input, ({ roles }) => roles.includes('command'));
     const commandContext = inside.set({ stdin: consumed ? Invocation.Stdin.Closed() : stdin });
-    const commands = yield* Effect.forEach(args.commands, (words) => invokeNested(simple, words, scope, environment, commandContext));
-    const remote = Option.map(args.host, Struct.get('field')).pipe(Option.orElse(() => context.remote));
-    const shell = Option.flatMap(Array.head(invocation.words), ({ text: written }) => written).pipe(Option.getOrElse(() => name));
+    const commands = yield* Effect.forEach(invocation.arguments.commands, (words) => invokeNested(simple, words, scope, environment, commandContext));
+    const remote = Option.map(invocation.arguments.host, Struct.get('field')).pipe(Option.orElse(() => context.remote));
+    const shell = Option.flatMap(Array.head(invocation.words), Struct.get('text')).pipe(Option.getOrElse(() => name));
     const inner = yield* Effect.forEach(
         embed(invocation, remote, context),
         Effect.fnUntraced(function* (body) {
             const probed = Option.isSome(remote) ? Option.some(Dialect.posix('sh', {})) : yield* context.hosts.probe(body.shell ? shell : 'sh', context.script.dialect.environment);
             const source = yield* Option.filter(yield* body.source, (written) => !context.saw(remote, written)).pipe(Effect.fromOption);
             const script = yield* Effect.fromOption(yield* Effect.option(context.hosts.parse(source, yield* Effect.fromOption(probed))));
-            const zero = Option.flatMap(body.zero, ({ text: written }) => written).pipe(Option.getOrElse(() => script.dialect.binary));
+            const zero = Option.flatMap(body.zero, Struct.get('text')).pipe(Option.getOrElse(() => script.dialect.binary));
             const start = Option.isSome(remote) ? new State({ ...environment.havoc(), positional: Option.some([]), name: 'sh' }) : environment.enter(script.scope, script.dialect, pass(body.operands), zero);
             return (yield* run(
                 script.tree.syntax.stmts,
@@ -493,11 +493,11 @@ const execute = (expr: CallExpr, stmt: Stmt, state: State, scope: Scope, context
         Option.match(Option.fromNullOr(assigning.value), {
             onNone: () => [bare && assigning.name !== null ? from.set(assigning.name.value, Binding.Known({ value: '' })) : from, Option.none()],
             onSome: (word) => {
-                const { expansion, scope: to } = context.script.expand(word, from);
+                const expanded = context.script.expand(word, from);
                 const listed = assigning.array !== null || assigning.index !== null || assigning.append;
-                const bound = listed ? Binding.Unknown({ origins: HashSet.empty() }) : Expansion.binding(expansion);
-                const next = bare && assigning.name !== null ? to.set(assigning.name.value, bound) : to;
-                return [next, Option.some(expansion)];
+                const bound = listed ? Binding.Unknown({ origins: HashSet.empty() }) : Expansion.binding(expanded.expansion);
+                const next = bare && assigning.name !== null ? expanded.scope.set(assigning.name.value, bound) : expanded.scope;
+                return [next, Option.some(expanded.expansion)];
             },
         }),
     );
@@ -522,13 +522,13 @@ const execute = (expr: CallExpr, stmt: Stmt, state: State, scope: Scope, context
         const bound = listed ? Binding.Unknown({ origins: HashSet.empty() }) : Option.match(expansion, { onNone: () => Binding.Known({ value: '' }), onSome: Expansion.binding });
         return held.assign(name, HashSet.make(bound), exported);
     }, simple.state);
-    const name = Option.flatMap(Array.head(simple.words), ({ text: written }) => written);
+    const name = Option.flatMap(Array.head(simple.words), Struct.get('text'));
     const refused = [...argExpansions, ...Array.getSomes(assignExpansions)].some(Expansion.$is('Refused'));
     const hasSubst = Array.isReadonlyArrayEmpty(simple.words) && descend(expr.assigns).some(({ node }) => node.type === 'CmdSubst');
     return Match.value({ refused, bare: Array.isReadonlyArrayEmpty(simple.words), name: Option.getOrUndefined(name) }).pipe(
         Match.when({ refused: true }, () => Effect.succeed(Flow.of('exits', simple.state))),
         Match.when({ bare: true }, () => Effect.succeed(Flow.status(Option.some(assigned), hasSubst ? Option.some(assigned) : Option.none()))),
-        Match.when({ name: Match.string }, ({ name: program }) => resolve(simple, program)),
+        Match.when({ name: Match.string }, (found) => resolve(simple, found.name)),
         Match.orElse(() => {
             const invocation = simple.invoke(Invocation.Program.Unknown({ origin: Origin.Command({ name: Option.none() }) }));
             return Effect.as(record(invocation, simple.context, Option.none()), Flow.havoc(simple.state, [invocation]));
@@ -542,11 +542,11 @@ const declare = (clause: Extract<Command, { readonly type: 'DeclClause' }>, simp
         (held, declared) =>
             Option.match(Option.fromNullOr(declared.name), {
                 onNone: () => held,
-                onSome: ({ value: name }) => {
+                onSome: ({ value }) => {
                     const complex = declared.naked || declared.array !== null || declared.append || declared.index !== null;
                     const [, [expansion]] = simple.context.expand(complex ? [] : Array.fromNullishOr(declared.value), simple.scope);
                     const assigned = Option.match(Option.fromUndefinedOr(expansion), { onNone: () => Binding.Unknown({ origins: HashSet.empty() }), onSome: Expansion.binding });
-                    return held.assign(name, HashSet.make(declared.naked ? held.variables.get(name).binding : assigned), exports || held.variables.get(name).exported);
+                    return held.assign(value, HashSet.make(declared.naked ? held.variables.get(value).binding : assigned), exports || held.variables.get(value).exported);
                 },
             }),
         dynamic ? simple.state.havoc() : simple.state,
@@ -696,7 +696,7 @@ const unsetNames: Transfer = (simple, invocation) =>
           )(simple, invocation);
 const delegate: Transfer = (simple, invocation) => {
     const [words = []] = invocation.arguments.commands;
-    const name = Option.flatMap(Array.head(words), ({ text: written }) => written);
+    const name = Option.flatMap(Array.head(words), Struct.get('text'));
     const transfer = Option.filter(name, (held) => simple.context.script.dialect.builtins.has(held)).pipe(Option.flatMap((held) => Record.get(transfers, held)));
     return Option.match(Option.all([name, transfer]), {
         onNone: () => spawn(Option.none)(simple, invocation),
