@@ -1,4 +1,4 @@
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import type { Action } from '@rasm/agent-policy/action';
 import { Policy } from '@rasm/agent-policy/policy';
@@ -77,7 +77,7 @@ const heard = (policy: Policy, agent: Option.Option<string>) => Effect.map(polic
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(Shell.make({ processor }).pipe(Layer.effect(Shell), Layer.provideMerge(NodeServices.layer)), { excludeTestServices: true })('policy', (suite) => {
+it.layer(Shell.make({ processor }).pipe(Layer.effect(Shell), Layer.provideMerge(layer)), { excludeTestServices: true })('policy', (suite) => {
     suite.effect.each(respelled)('$name', ({ row, asked }) =>
         Effect.gen(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
