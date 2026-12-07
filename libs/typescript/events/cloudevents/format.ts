@@ -1,53 +1,28 @@
-import { Array, DateTime, Effect, Function, Match, Number, Option, pipe, Predicate, Record, Result, Schema, Stream } from 'effect';
+import { Data, DateTime, Effect, Function, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct } from 'effect';
 import { Base64, JsonArray } from 'effect/encoding';
-import { ProtobufDescriptor, ProtobufMessage } from 'effect/protobuf';
+import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'effect/protobuf';
 import { CloudEventError } from '#/error';
 import { CloudEvent } from '#/event';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const JSON_MEDIA_TYPE = 'application/cloudevents+json';
-const JSON_BATCH_MEDIA_TYPE = 'application/cloudevents-batch+json';
-const PROTOBUF_MEDIA_TYPE = 'application/cloudevents+protobuf';
-const PROTOBUF_BATCH_MEDIA_TYPE = 'application/cloudevents-batch+protobuf';
-const PROTO_TIMESTAMP_SECONDS = { minimum: -62_135_596_800, maximum: 253_402_300_799 } as const;
-const PROTO_TIMESTAMP_NANOS = { minimum: 0, maximum: 999_999_999 } as const;
-const PROTO_OPTIONAL_STANDARD_ATTRIBUTES: ReadonlySet<string> = new Set(['datacontenttype', 'dataschema', 'subject', 'time']);
-const utf8Encoder = new TextEncoder();
-const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
-
+const PROTOBUF_MEDIA_TYPE = /^application\/protobuf$|\+protobuf$/u;
 const { LABEL_OPTIONAL, LABEL_REPEATED } = ProtobufDescriptor.FieldDescriptorProto_Label;
 const { TYPE_BOOL, TYPE_BYTES, TYPE_INT32, TYPE_INT64, TYPE_MESSAGE, TYPE_STRING } = ProtobufDescriptor.FieldDescriptorProto_Type;
-
-const protoRegistry = Result.getOrThrow(
+const numbered = (...fields: readonly Omit<ProtobufDescriptorProto.FieldDescriptorProto, 'number'>[]): readonly ProtobufDescriptorProto.FieldDescriptorProto[] => fields.map((field, index) => ({ label: LABEL_OPTIONAL, ...field, number: index + 1 }));
+const registry = Result.getOrThrow(
     ProtobufDescriptor.make([
         {
             name: 'google/protobuf/timestamp.proto',
             package: 'google.protobuf',
             syntax: 'proto3',
-            message_type: [
-                {
-                    name: 'Timestamp',
-                    field: [
-                        { name: 'seconds', number: 1, label: LABEL_OPTIONAL, type: TYPE_INT64 },
-                        { name: 'nanos', number: 2, label: LABEL_OPTIONAL, type: TYPE_INT32 },
-                    ],
-                },
-            ],
+            message_type: [{ name: 'Timestamp', field: numbered({ name: 'seconds', type: TYPE_INT64, options: { jstype: ProtobufDescriptorProto.FieldOptions_JSType.JS_NUMBER } }, { name: 'nanos', type: TYPE_INT32 }) }],
         },
         {
             name: 'google/protobuf/any.proto',
             package: 'google.protobuf',
             syntax: 'proto3',
-            message_type: [
-                {
-                    name: 'Any',
-                    field: [
-                        { name: 'type_url', number: 1, label: LABEL_OPTIONAL, type: TYPE_STRING },
-                        { name: 'value', number: 2, label: LABEL_OPTIONAL, type: TYPE_BYTES },
-                    ],
-                },
-            ],
+            message_type: [{ name: 'Any', field: numbered({ name: 'type_url', type: TYPE_STRING }, { name: 'value', type: TYPE_BYTES }) }],
         },
         {
             name: 'cloudevents.proto',
@@ -57,384 +32,222 @@ const protoRegistry = Result.getOrThrow(
             message_type: [
                 {
                     name: 'CloudEvent',
-                    field: [
-                        { name: 'id', number: 1, label: LABEL_OPTIONAL, type: TYPE_STRING },
-                        { name: 'source', number: 2, label: LABEL_OPTIONAL, type: TYPE_STRING },
-                        { name: 'spec_version', number: 3, label: LABEL_OPTIONAL, type: TYPE_STRING },
-                        { name: 'type', number: 4, label: LABEL_OPTIONAL, type: TYPE_STRING },
-                        { name: 'attributes', number: 5, label: LABEL_REPEATED, type: TYPE_MESSAGE, type_name: '.io.cloudevents.v1.CloudEvent.AttributesEntry' },
-                        { name: 'binary_data', number: 6, label: LABEL_OPTIONAL, type: TYPE_BYTES, oneof_index: 0 },
-                        { name: 'text_data', number: 7, label: LABEL_OPTIONAL, type: TYPE_STRING, oneof_index: 0 },
-                        { name: 'proto_data', number: 8, label: LABEL_OPTIONAL, type: TYPE_MESSAGE, type_name: '.google.protobuf.Any', oneof_index: 0 },
-                    ],
+                    field: numbered(
+                        { name: 'id', type: TYPE_STRING },
+                        { name: 'source', type: TYPE_STRING },
+                        { name: 'spec_version', type: TYPE_STRING },
+                        { name: 'type', type: TYPE_STRING },
+                        { name: 'attributes', type: TYPE_MESSAGE, label: LABEL_REPEATED, type_name: '.io.cloudevents.v1.CloudEvent.AttributesEntry' },
+                        { name: 'binary_data', type: TYPE_BYTES, oneof_index: 0 },
+                        { name: 'text_data', type: TYPE_STRING, oneof_index: 0 },
+                        { name: 'proto_data', type: TYPE_MESSAGE, type_name: '.google.protobuf.Any', oneof_index: 0 },
+                    ),
                     oneof_decl: [{ name: 'data' }],
                     nested_type: [
-                        {
-                            name: 'AttributesEntry',
-                            options: { map_entry: true },
-                            field: [
-                                { name: 'key', number: 1, label: LABEL_OPTIONAL, type: TYPE_STRING },
-                                { name: 'value', number: 2, label: LABEL_OPTIONAL, type: TYPE_MESSAGE, type_name: '.io.cloudevents.v1.CloudEvent.CloudEventAttributeValue' },
-                            ],
-                        },
+                        { name: 'AttributesEntry', options: { map_entry: true }, field: numbered({ name: 'key', type: TYPE_STRING }, { name: 'value', type: TYPE_MESSAGE, type_name: '.io.cloudevents.v1.CloudEvent.CloudEventAttributeValue' }) },
                         {
                             name: 'CloudEventAttributeValue',
                             oneof_decl: [{ name: 'attr' }],
-                            field: [
-                                { name: 'ce_boolean', number: 1, label: LABEL_OPTIONAL, type: TYPE_BOOL, oneof_index: 0 },
-                                { name: 'ce_integer', number: 2, label: LABEL_OPTIONAL, type: TYPE_INT32, oneof_index: 0 },
-                                { name: 'ce_string', number: 3, label: LABEL_OPTIONAL, type: TYPE_STRING, oneof_index: 0 },
-                                { name: 'ce_bytes', number: 4, label: LABEL_OPTIONAL, type: TYPE_BYTES, oneof_index: 0 },
-                                { name: 'ce_uri', number: 5, label: LABEL_OPTIONAL, type: TYPE_STRING, oneof_index: 0 },
-                                { name: 'ce_uri_ref', number: 6, label: LABEL_OPTIONAL, type: TYPE_STRING, oneof_index: 0 },
-                                { name: 'ce_timestamp', number: 7, label: LABEL_OPTIONAL, type: TYPE_MESSAGE, type_name: '.google.protobuf.Timestamp', oneof_index: 0 },
-                            ],
+                            field: numbered(
+                                { name: 'ce_boolean', type: TYPE_BOOL, oneof_index: 0 },
+                                { name: 'ce_integer', type: TYPE_INT32, oneof_index: 0 },
+                                { name: 'ce_string', type: TYPE_STRING, oneof_index: 0 },
+                                { name: 'ce_bytes', type: TYPE_BYTES, oneof_index: 0 },
+                                { name: 'ce_uri', type: TYPE_STRING, oneof_index: 0 },
+                                { name: 'ce_uri_ref', type: TYPE_STRING, oneof_index: 0 },
+                                { name: 'ce_timestamp', type: TYPE_MESSAGE, type_name: '.google.protobuf.Timestamp', oneof_index: 0 },
+                            ),
                         },
                     ],
                 },
-                {
-                    name: 'CloudEventBatch',
-                    field: [{ name: 'events', number: 1, label: LABEL_REPEATED, type: TYPE_MESSAGE, type_name: '.io.cloudevents.v1.CloudEvent' }],
-                },
+                { name: 'CloudEventBatch', field: numbered({ name: 'events', type: TYPE_MESSAGE, label: LABEL_REPEATED, type_name: '.io.cloudevents.v1.CloudEvent' }) },
             ],
         },
     ]),
 );
-
-const requireDescriptor = (name: string) =>
-    Option.match(Option.fromUndefinedOr(protoRegistry.getMessage(name)), {
-        onSome: Function.identity,
-        onNone: () => {
-            throw new Error(`Missing embedded protobuf descriptor: ${name}`);
-        },
-    });
-const cloudEventDescriptor = requireDescriptor('io.cloudevents.v1.CloudEvent');
-const cloudEventBatchDescriptor = requireDescriptor('io.cloudevents.v1.CloudEventBatch');
-const encodeProtoEventMessage = ProtobufMessage.encode(cloudEventDescriptor);
-const decodeProtoEventMessage = ProtobufMessage.decode(cloudEventDescriptor);
-const encodeProtoBatchMessage = ProtobufMessage.encode(cloudEventBatchDescriptor);
-const decodeProtoBatchMessage = ProtobufMessage.decode(cloudEventBatchDescriptor);
+const messages = Record.map({ event: 'io.cloudevents.v1.CloudEvent', batch: 'io.cloudevents.v1.CloudEventBatch' }, (name) => Option.getOrThrow(Option.fromUndefinedOr(registry.getMessage(name))));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const JsonText = Schema.fromJsonString(Schema.Unknown);
-
-const ProtoAttr = Schema.TaggedUnion({
+const JsonObject = Schema.Record(Schema.String, Schema.Unknown).check(Schema.makeFilter((record) => !(Record.has(record, 'data') && Record.has(record, 'data_base64')), { expected: 'an object holding data or data_base64, not both' }));
+const ProtoTimestamp = Schema.Struct({ seconds: Schema.Int.check(Schema.isBetween({ minimum: -62_135_596_800, maximum: 253_402_300_799 })), nanos: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 999_999_999 })) }).pipe(
+    Schema.decodeTo(
+        Schema.DateTimeUtc,
+        SchemaTransformation.transform({
+            decode: ({ seconds, nanos }) => DateTime.makeUnsafe(seconds * 1000 + Math.trunc(nanos / 1_000_000)),
+            encode: (instant) => {
+                const seconds = Math.floor(DateTime.toEpochMillis(instant) / 1000);
+                return { seconds, nanos: (DateTime.toEpochMillis(instant) - seconds * 1000) * 1_000_000 };
+            },
+        }),
+    ),
+);
+const ProtoValue = Schema.TaggedUnion({
     ce_boolean: { value: Schema.Boolean },
-    ce_integer: { value: Schema.Finite },
-    ce_string: { value: Schema.String },
+    ce_integer: { value: CloudEvent.Integer },
+    ce_string: { value: CloudEvent.String },
     ce_bytes: { value: Schema.Uint8Array },
-    ce_uri: { value: Schema.String },
-    ce_uri_ref: { value: Schema.String },
-    ce_timestamp: { value: Schema.Struct({ seconds: Schema.Union([Schema.BigInt, Schema.Finite]), nanos: Schema.Finite }) },
+    ce_uri: { value: CloudEvent.Uri },
+    ce_uri_ref: { value: CloudEvent.UriReference },
+    ce_timestamp: { value: ProtoTimestamp },
 });
-
+const ProtoAny = Schema.Struct({ typeUrl: Schema.String, value: Schema.Uint8Array }).pipe(Schema.encodeKeys({ typeUrl: 'type_url' }));
 const ProtoData = Schema.TaggedUnion({
     binary_data: { value: Schema.Uint8Array },
     text_data: { value: Schema.String },
-    proto_data: { value: Schema.Struct({ type_url: Schema.String, value: Schema.Uint8Array }) },
+    proto_data: { value: ProtoAny },
+});
+const ProtoEvent = Schema.Struct({
+    id: Schema.String,
+    source: Schema.String,
+    spec_version: Schema.String,
+    type: Schema.String,
+    attributes: Schema.Record(Schema.String, Schema.Struct({ attr: ProtoValue })),
+    data: Schema.optionalKey(ProtoData),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isPlainRecord = (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isReadonlyObject(value) && !Predicate.isUint8Array(value);
-const isProtoAny = Schema.is(Schema.Struct({ typeUrl: Schema.String, value: Schema.Uint8Array }));
-const isProtoAttr = Schema.is(ProtoAttr);
-const isProtoData = Schema.is(ProtoData);
-const decodeJsonText = Schema.decodeResult(JsonText);
-const encodeJsonText = Schema.encodeResult(JsonText);
-
-const decodeJsonInput = (input: Uint8Array | string, format: string): Result.Result<unknown, CloudEventError> =>
-    pipe(
-        Predicate.isString(input) ? Result.succeed(input) : Result.try({ try: () => utf8Decoder.decode(input), catch: CloudEventError.formatError(format, 'invalid UTF-8 byte sequence') }),
-        Result.flatMap((text) => Result.mapError(decodeJsonText(text), CloudEventError.formatError(format, 'invalid JSON syntax'))),
+const parseJson = (input: string | Uint8Array): Result.Result<unknown, unknown> =>
+    Match.value(input).pipe(
+        Match.when(Predicate.isString, Schema.decodeResult(JsonText)),
+        Match.orElse((bytes) => CloudEvent.decodeData(bytes, 'application/json')),
     );
 
-const encodeJson = (value: unknown, format: string): Result.Result<string, CloudEventError> => Result.mapError(encodeJsonText(value), CloudEventError.formatError(format, 'failed to serialize JSON'));
-
-const toJsonObject = (event: CloudEvent): Result.Result<Record.ReadonlyRecord<string, unknown>, CloudEventError> => {
-    const base: Record.ReadonlyRecord<string, unknown> = {
-        specversion: event.specversion,
-        id: event.id,
-        source: event.source,
-        type: event.type,
-        ...(event.datacontenttype === undefined ? {} : { datacontenttype: event.datacontenttype }),
-        ...(event.dataschema === undefined ? {} : { dataschema: event.dataschema }),
-        ...(event.subject === undefined ? {} : { subject: event.subject }),
-        ...(event.time === undefined ? {} : { time: DateTime.formatIso(event.time) }),
-        ...Record.map(event.extensions, (value) => Match.value(value).pipe(Match.when(Predicate.isUint8Array, Base64.encode), Match.when(DateTime.isDateTime, DateTime.formatIso), Match.orElse(Function.identity))),
-    };
-    return Option.match(event.dataOption, {
-        onNone: () => Result.succeed(base),
-        onSome: (payload) =>
-            Match.value(payload).pipe(
-                Match.when(Predicate.isUint8Array, (bytes) => Result.succeed({ ...base, data_base64: Base64.encode(bytes) })),
-                Match.orElse(() =>
-                    event.datacontenttype === undefined || CloudEvent.isJsonMediaType(event.datacontenttype) || Predicate.isString(payload)
-                        ? Result.succeed({ ...base, data: payload })
-                        : Result.fail(CloudEventError.formatError(JSON_MEDIA_TYPE, `non-JSON datacontenttype ${event.datacontenttype} requires string or Uint8Array data`)()),
-                ),
+const toJsonObject = (event: CloudEvent): Result.Result<Record.ReadonlyRecord<string, unknown>, Schema.SchemaError> =>
+    Result.all([
+        CloudEvent.encodeAttributes(event.attributes),
+        Result.transposeMapOption(event.data, (value) =>
+            Match.value({ data: value, json: CloudEvent.isJsonMediaType(event.datacontenttype) }).pipe(
+                Match.when({ data: Predicate.isUint8Array }, ({ data }) => Result.succeed({ data_base64: Base64.encode(data) })),
+                Match.when({ json: true }, ({ data }) => Result.succeed({ data })),
+                Match.orElse(({ data }) => Result.map(Schema.decodeUnknownResult(Schema.String)(data), (text) => ({ data: text }))),
             ),
-    });
-};
+        ),
+    ]).pipe(Result.map(([attributes, data]) => ({ ...attributes, ...Option.getOrUndefined(data) })));
 
-const decodeJsonExtension = (value: unknown, key: string): Result.Result<CloudEvent['extensions'][string], CloudEventError> =>
-    CloudEvent.isValidAttributeName(key)
-        ? Match.value(value).pipe(
-              Match.when(Predicate.isBoolean, (flag) => Result.succeed(flag)),
-              Match.when(Predicate.isString, (text) => (CloudEvent.isValidAttributeValue(text) ? Result.succeed(text) : Result.fail(CloudEventError.invalidAttribute(key, 'invalid CloudEvents string value')()))),
-              Match.when(Predicate.isNumber, (num) => (CloudEvent.isValidAttributeValue(num) ? Result.succeed(num) : Result.fail(CloudEventError.invalidAttribute(key, 'numeric extension attribute must be a 32-bit signed integer')()))),
-              Match.orElse(() => Result.fail(CloudEventError.invalidAttribute(key, 'JSON extension attributes must be boolean, int32 integer, or string')())),
-          )
-        : Result.fail(CloudEventError.invalidAttribute(key, 'invalid extension attribute name')());
-
-const fromJsonObject = (input: unknown): Result.Result<CloudEvent, CloudEventError> =>
+const fromJsonObject = (value: unknown): Result.Result<CloudEvent, unknown> =>
     Result.gen(function* () {
-        const record = yield* Option.liftPredicate(input, isPlainRecord).pipe(Result.fromOption(CloudEventError.invalidEnvelope('event', 'JSON CloudEvent must be an object')));
-        const attributes = yield* CloudEvent.parseAttributes(record);
-        const extensions = yield* pipe(
-            record,
-            Record.filter((value, key) => !CloudEvent.STANDARD_ATTRIBUTES.has(key) && key !== 'data' && key !== 'data_base64' && value !== null && value !== undefined),
-            Record.map(decodeJsonExtension),
-            Result.all,
+        const record = yield* Schema.decodeUnknownResult(JsonObject)(value);
+        const bytes = yield* Result.transposeMapOption(Option.fromNullishOr(record['data_base64']), Schema.decodeUnknownResult(Schema.Uint8ArrayFromBase64));
+        return yield* CloudEvent.fromAttributes(
+            Struct.omit(record, ['data', 'data_base64']),
+            Option.orElse(bytes, () => Record.get(record, 'data')),
         );
-        const hasDataOwn = Record.has(record, 'data');
-        const hasBase64Own = Record.has(record, 'data_base64');
-        yield* hasDataOwn && hasBase64Own ? Result.fail(CloudEventError.invalidEnvelope('data', 'data and data_base64 are mutually exclusive')()) : Result.void;
-        const baseInput = { ...attributes, extensions };
-        const rawBase64 = hasBase64Own ? record['data_base64'] : undefined;
-        return yield* Option.match(Option.fromNullishOr(rawBase64), {
-            onSome: (encoded) =>
-                Option.liftPredicate(encoded, Predicate.isString).pipe(
-                    Result.fromOption(CloudEventError.invalidEnvelope('data_base64', 'data_base64 must be a base64 string')),
-                    Result.flatMap((text) => Result.mapError(Base64.decode(text), CloudEventError.formatError(JSON_MEDIA_TYPE, 'invalid base64 in data_base64', 'data_base64'))),
-                    Result.flatMap((data) => CloudEvent.make({ ...baseInput, data })),
-                ),
-            onNone: () => CloudEvent.make(hasDataOwn && record['data'] !== undefined ? { ...baseInput, data: record['data'] } : baseInput),
-        });
     });
 
-const toProtoAttributeValue = (value: CloudEvent['extensions'][string]): Record.ReadonlyRecord<string, unknown> =>
-    Match.value(value).pipe(
-        Match.when(Predicate.isBoolean, (ce) => ({ attr: { _tag: 'ce_boolean', value: ce } })),
-        Match.when(Predicate.isNumber, (ce) => ({ attr: { _tag: 'ce_integer', value: ce } })),
-        Match.when(Predicate.isUint8Array, (ce) => ({ attr: { _tag: 'ce_bytes', value: ce } })),
-        Match.when(DateTime.isDateTime, (instant) => {
-            const seconds = Math.floor(instant.epochMilliseconds / 1000);
-            return { attr: { _tag: 'ce_timestamp', value: { seconds: BigInt(seconds), nanos: (instant.epochMilliseconds - seconds * 1000) * 1_000_000 } } };
-        }),
-        Match.orElse((ce) => ({ attr: { _tag: 'ce_string', value: ce } })),
-    );
-
-const decodeProtoAttribute = (entry: unknown, key: string): Result.Result<CloudEvent['extensions'][string], CloudEventError> =>
-    Option.liftPredicate(entry, isPlainRecord).pipe(
-        Option.map((record) => record['attr']),
-        Option.filter(isProtoAttr),
-        Result.fromOption(CloudEventError.invalidAttribute(key, 'unsupported or malformed protobuf attribute value')),
-        Result.flatMap((attr) =>
-            ProtoAttr.matchOrElse(
-                attr,
-                {
-                    ce_uri: ({ value }) => (CloudEvent.isValidUri(value) ? Result.succeed(value) : Result.fail(CloudEventError.invalidAttribute(key, 'must be a valid RFC 3986 absolute URI')())),
-                    ce_uri_ref: ({ value }) => (CloudEvent.isValidUriReference(value) ? Result.succeed(value) : Result.fail(CloudEventError.invalidAttribute(key, 'must be a non-empty RFC 3986 URI-reference')())),
-                    ce_timestamp: ({ value: { seconds: rawSeconds, nanos } }) => {
-                        const seconds = Predicate.isBigInt(rawSeconds) ? globalThis.Number(rawSeconds) : rawSeconds;
-                        const valid = globalThis.Number.isSafeInteger(seconds) && Number.between(PROTO_TIMESTAMP_SECONDS)(seconds) && globalThis.Number.isInteger(nanos) && Number.between(PROTO_TIMESTAMP_NANOS)(nanos);
-                        return valid ? Result.fromOption(DateTime.make(seconds * 1000 + Math.trunc(nanos / 1_000_000)), CloudEventError.invalidAttribute(key, 'protobuf Timestamp out of range')) : Result.fail(CloudEventError.invalidAttribute(key, 'invalid protobuf Timestamp seconds or nanos')());
-                    },
+const toProtoEvent = (event: CloudEvent): Result.Result<object, Schema.SchemaError> =>
+    Result.transposeMapOption(event.data, (value) =>
+        Match.value({ data: value, json: CloudEvent.isJsonMediaType(event.datacontenttype), protobuf: PROTOBUF_MEDIA_TYPE.test(CloudEvent.mediaTypeEssence(event.datacontenttype ?? 'application/protobuf')) }).pipe(
+            Match.when({ data: Predicate.isUint8Array }, ({ data }) => Result.succeed(ProtoData.cases.binary_data.make({ value: data }))),
+            Match.when({ data: Schema.is(ProtoAny), protobuf: true }, ({ data }) => Result.succeed(ProtoData.cases.proto_data.make({ value: data }))),
+            Match.when({ json: true }, ({ data }) => Result.map(Schema.encodeUnknownResult(JsonText)(data), (text) => ProtoData.cases.text_data.make({ value: text }))),
+            Match.orElse(({ data }) => Result.map(Schema.decodeUnknownResult(Schema.String)(data), (text) => ProtoData.cases.text_data.make({ value: text }))),
+        ),
+    ).pipe(
+        Result.flatMap((data) =>
+            Schema.encodeResult(ProtoEvent)({
+                id: event.id,
+                source: event.source,
+                spec_version: event.specversion,
+                type: event.type,
+                attributes: {
+                    ...Record.map(Struct.omit(event.attributes, ['specversion', 'id', 'source', 'type']), (attribute) => ({
+                        attr: Match.value(attribute).pipe(
+                            Match.when(Predicate.isBoolean, (flag) => ProtoValue.cases.ce_boolean.make({ value: flag })),
+                            Match.when(Predicate.isNumber, (integer) => ProtoValue.cases.ce_integer.make({ value: integer })),
+                            Match.when(Predicate.isUint8Array, (bytes) => ProtoValue.cases.ce_bytes.make({ value: bytes })),
+                            Match.when(DateTime.isDateTime, (instant) => ProtoValue.cases.ce_timestamp.make({ value: instant })),
+                            Match.orElse((text) => ProtoValue.cases.ce_string.make({ value: text })),
+                        ),
+                    })),
+                    ...Record.getSomes({ dataschema: Option.map(Option.fromUndefinedOr(event.dataschema), (uri) => ({ attr: ProtoValue.cases.ce_uri.make({ value: uri }) })) }),
                 },
-                ({ value }) => Result.succeed(value),
-            ),
+                ...Record.getSomes({ data }),
+            }),
         ),
     );
 
-const toProtoEventObject = (event: CloudEvent): Result.Result<Record.ReadonlyRecord<string, unknown>, CloudEventError> => {
-    const base: Record.ReadonlyRecord<string, unknown> = {
-        id: event.id,
-        source: event.source,
-        spec_version: event.specversion,
-        type: event.type,
-        attributes: {
-            ...(event.datacontenttype === undefined ? {} : { datacontenttype: toProtoAttributeValue(event.datacontenttype) }),
-            ...(event.dataschema === undefined ? {} : { dataschema: { attr: { _tag: 'ce_uri', value: event.dataschema } } }),
-            ...(event.subject === undefined ? {} : { subject: toProtoAttributeValue(event.subject) }),
-            ...(event.time === undefined ? {} : { time: toProtoAttributeValue(event.time) }),
-            ...Record.map(event.extensions, toProtoAttributeValue),
-        },
-    };
-    const contentEssence = event.datacontenttype === undefined ? undefined : CloudEvent.mediaTypeEssence(event.datacontenttype);
-    const isProtoContentType = contentEssence === undefined || contentEssence === 'application/protobuf' || contentEssence.endsWith('+protobuf');
-    return Option.match(event.dataOption, {
-        onNone: () => Result.succeed(base),
-        onSome: (payload) =>
-            Match.value(payload).pipe(
-                Match.when(Predicate.isUint8Array, (bytes) => Result.succeed({ ...base, data: { _tag: 'binary_data', value: bytes } })),
-                Match.when(
-                    (value: unknown): value is { readonly typeUrl: string; readonly value: Uint8Array } => isProtoContentType && isProtoAny(value),
-                    (anyValue) => Result.succeed({ ...base, data: { _tag: 'proto_data', value: { type_url: anyValue.typeUrl, value: anyValue.value } } }),
-                ),
-                Match.orElse(() => (event.datacontenttype === undefined || CloudEvent.isJsonMediaType(event.datacontenttype) ? Result.map(encodeJson(payload, PROTOBUF_MEDIA_TYPE), (text) => ({ ...base, data: { _tag: 'text_data', value: text } })) : encodeProtoNonJsonText(payload, base, event.datacontenttype))),
-            ),
-    });
-};
-
-const encodeProtoNonJsonText = (payload: unknown, base: Record.ReadonlyRecord<string, unknown>, datacontenttype: string): Result.Result<Record.ReadonlyRecord<string, unknown>, CloudEventError> =>
-    Predicate.isString(payload) ? Result.succeed({ ...base, data: { _tag: 'text_data', value: payload } }) : Result.fail(CloudEventError.formatError(PROTOBUF_MEDIA_TYPE, `non-JSON datacontenttype ${datacontenttype} requires string or Uint8Array data`)());
-
-const fromProtoEventObject = (message: unknown): Result.Result<CloudEvent, CloudEventError> =>
+const fromProtoEvent = (message: unknown): Result.Result<CloudEvent, unknown> =>
     Result.gen(function* () {
-        const record = yield* Option.liftPredicate(message, isPlainRecord).pipe(Result.fromOption(CloudEventError.invalidEnvelope('event', 'protobuf CloudEvent must be a message')));
-        const specversion = Predicate.isString(record['spec_version']) ? record['spec_version'] : '';
-        yield* specversion === CloudEvent.SPEC_VERSION ? Result.void : Result.fail(CloudEventError.unsupportedSpecVersion(specversion, CloudEvent.SPEC_VERSION)());
-        const id = Predicate.isString(record['id']) ? record['id'] : '';
-        const source = Predicate.isString(record['source']) ? record['source'] : '';
-        const type = Predicate.isString(record['type']) ? record['type'] : '';
-        const rawAttributes = record['attributes'];
-        const decodedAttrs = isPlainRecord(rawAttributes) ? yield* Result.all(Record.map(rawAttributes, decodeProtoAttribute)) : Record.empty<string, CloudEvent['extensions'][string]>();
-        const { datacontenttype, dataschema, subject } = yield* Result.all({
-            datacontenttype: CloudEvent.parseStringAttribute(decodedAttrs, 'datacontenttype'),
-            dataschema: CloudEvent.parseStringAttribute(decodedAttrs, 'dataschema'),
-            subject: CloudEvent.parseStringAttribute(decodedAttrs, 'subject'),
-        });
-        const time = yield* Match.value(decodedAttrs['time']).pipe(
-            Match.when(Predicate.isUndefined, (): Result.Result<DateTime.Utc | undefined, CloudEventError> => Result.succeed(undefined)),
-            Match.when(Predicate.compose(DateTime.isDateTime, DateTime.isUtc), (instant): Result.Result<DateTime.Utc | undefined, CloudEventError> => Result.succeed(instant)),
-            Match.when(Predicate.isString, (text): Result.Result<DateTime.Utc | undefined, CloudEventError> => Result.fromOption(CloudEvent.parseTimestamp(text), CloudEventError.invalidAttribute('time', 'must be a strict RFC 3339 timestamp'))),
-            Match.orElse((): Result.Result<DateTime.Utc | undefined, CloudEventError> => Result.fail(CloudEventError.invalidAttribute('time', 'must be a timestamp')())),
+        const { attributes, data, spec_version, ...context } = yield* Schema.decodeUnknownResult(ProtoEvent)(message);
+        const values = Record.map(attributes, ({ attr }) => attr.value);
+        const json = CloudEvent.isJsonMediaType(Record.get(values, 'datacontenttype').pipe(Option.filter(Predicate.isString), Option.getOrUndefined));
+        const payload = yield* Result.transposeMapOption(
+            Option.fromUndefinedOr(data),
+            ProtoData.match({
+                binary_data: ({ value }) => Result.succeed<unknown>(value),
+                text_data: ({ value }) => (json ? Schema.decodeResult(JsonText)(value) : Result.succeed<unknown>(value)),
+                proto_data: ({ value }) => Result.succeed<unknown>(value),
+            }),
         );
-        const baseInput = {
-            specversion,
-            id,
-            source,
-            type,
-            datacontenttype,
-            dataschema,
-            subject,
-            time,
-            extensions: Record.filter(decodedAttrs, (_, key) => !PROTO_OPTIONAL_STANDARD_ATTRIBUTES.has(key)),
-        };
-        return yield* Option.match(Option.fromUndefinedOr(record['data']), {
-            onNone: () => CloudEvent.make(baseInput),
-            onSome: (rawData) =>
-                Option.liftPredicate(rawData, isProtoData).pipe(
-                    Result.fromOption(CloudEventError.formatError(PROTOBUF_MEDIA_TYPE, 'invalid protobuf data oneof')),
-                    Result.flatMap((protoData) =>
-                        ProtoData.match(protoData, {
-                            binary_data: ({ value }) => Result.succeed<unknown>(value),
-                            text_data: ({ value }) => (datacontenttype === undefined || CloudEvent.isJsonMediaType(datacontenttype) ? Result.mapError(decodeJsonText(value), CloudEventError.formatError(PROTOBUF_MEDIA_TYPE, 'invalid JSON syntax')) : Result.succeed<unknown>(value)),
-                            proto_data: ({ value: { type_url, value } }) => Result.succeed<unknown>({ typeUrl: type_url, value }),
-                        }),
-                    ),
-                    Result.flatMap((data) => CloudEvent.make({ ...baseInput, data })),
-                ),
-        });
+        return yield* CloudEvent.fromAttributes({ ...values, ...context, specversion: spec_version }, payload);
     });
-
-const mapJsonArrayError = <E>(error: E | JsonArray.JsonArrayError): E | CloudEventError => (JsonArray.isJsonArrayError(error) ? CloudEventError.formatError(JSON_BATCH_MEDIA_TYPE, error.message)(error) : error);
-
-const mapProtoError =
-    (format: string) =>
-    (error: ProtobufMessage.ProtobufMessageError): CloudEventError =>
-        CloudEventError.formatError(format, error.message)(error);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const jsonFormat = {
-    mediaType: JSON_MEDIA_TYPE,
-    batchMediaType: JSON_BATCH_MEDIA_TYPE,
+class EventFormat<A = CloudEvent, W extends string | Uint8Array = string | Uint8Array> extends Data.Class<{
+    readonly mediaType: string;
+    readonly subprotocol: Option.Option<string>;
+    readonly encode: (value: A) => Result.Result<W, CloudEventError>;
+    readonly decode: (input: string | Uint8Array) => Result.Result<A, CloudEventError>;
+}> {
+    static readonly of = <Value, Wire extends string | Uint8Array>(
+        mediaType: string,
+        codec: { readonly encode: (value: Value) => Result.Result<Wire, unknown>; readonly decode: (input: string | Uint8Array) => Result.Result<Value, unknown> },
+        subprotocol: Option.Option<string> = Option.none(),
+    ): EventFormat<Value, Wire> =>
+        new EventFormat({
+            mediaType,
+            subprotocol,
+            encode: Function.flow(codec.encode, Result.mapError(CloudEventError.of({ _tag: 'Malformed' }, mediaType))),
+            decode: Function.flow(codec.decode, Result.mapError(CloudEventError.of({ _tag: 'Malformed' }, mediaType))),
+        });
 
-    encodeString: (event: CloudEvent): Result.Result<string, CloudEventError> => Result.flatMap(toJsonObject(event), (record) => encodeJson(record, JSON_MEDIA_TYPE)),
+    static readonly json = EventFormat.of<CloudEvent, string>('application/cloudevents+json', { encode: Function.flow(toJsonObject, Result.flatMap(Schema.encodeUnknownResult(JsonText))), decode: Function.flow(parseJson, Result.flatMap(fromJsonObject)) }, Option.some('cloudevents.json'));
 
-    encode: (event: CloudEvent): Result.Result<Uint8Array, CloudEventError> => Result.map(jsonFormat.encodeString(event), (text) => utf8Encoder.encode(text)),
-
-    decode: (input: Uint8Array | string): Result.Result<CloudEvent, CloudEventError> => Result.flatMap(decodeJsonInput(input, JSON_MEDIA_TYPE), fromJsonObject),
-
-    encodeBatchString: (events: readonly CloudEvent[]): Result.Result<string, CloudEventError> =>
-        pipe(
-            Result.all(events.map(toJsonObject)),
-            Result.flatMap((objects) => encodeJson(objects, JSON_BATCH_MEDIA_TYPE)),
+    static readonly jsonBatch = EventFormat.of<readonly CloudEvent[], string>('application/cloudevents-batch+json', {
+        encode: (events) => Result.flatMap(Result.all(events.map(toJsonObject)), Schema.encodeUnknownResult(JsonText)),
+        decode: Function.flow(
+            parseJson,
+            Result.flatMap(Schema.decodeUnknownResult(Schema.Array(Schema.Unknown))),
+            Result.flatMap((items) => Result.all(items.map(fromJsonObject))),
         ),
+    });
 
-    encodeBatch: (events: readonly CloudEvent[]): Result.Result<Uint8Array, CloudEventError> => Result.map(jsonFormat.encodeBatchString(events), (text) => utf8Encoder.encode(text)),
+    static readonly protobuf = EventFormat.of<CloudEvent, Uint8Array>(
+        'application/cloudevents+protobuf',
+        { encode: Function.flow(toProtoEvent, Result.flatMap(ProtobufMessage.encode(messages.event))), decode: Function.flow(Schema.decodeUnknownResult(Schema.Uint8Array), Result.flatMap(ProtobufMessage.decode(messages.event)), Result.flatMap(fromProtoEvent)) },
+        Option.some('cloudevents.proto'),
+    );
 
-    decodeBatch: (input: Uint8Array | string): Result.Result<readonly CloudEvent[], CloudEventError> =>
-        decodeJsonInput(input, JSON_BATCH_MEDIA_TYPE).pipe(
-            Result.flatMap((parsed) =>
-                Option.liftPredicate(parsed, (candidate): candidate is readonly unknown[] => Array.isArray(candidate)).pipe(
-                    Result.fromOption(CloudEventError.invalidEnvelope('batch', 'JSON CloudEvents batch must be an array')),
-                    Result.flatMap((items) => Result.all(items.map(fromJsonObject))),
-                ),
-            ),
+    static readonly protobufBatch = EventFormat.of<readonly CloudEvent[], Uint8Array>('application/cloudevents-batch+protobuf', {
+        encode: (events) => Result.flatMap(Result.all(events.map(toProtoEvent)), (batch) => ProtobufMessage.encode(messages.batch)({ events: batch })),
+        decode: Function.flow(
+            Schema.decodeUnknownResult(Schema.Uint8Array),
+            Result.flatMap(ProtobufMessage.decode(messages.batch)),
+            Result.flatMap(Schema.decodeUnknownResult(Schema.Struct({ events: Schema.Array(Schema.Unknown) }))),
+            Result.flatMap(({ events }) => Result.all(events.map(fromProtoEvent))),
         ),
+    });
 
-    decodeBatchStream: <E, R>(input: Stream.Stream<Uint8Array, E, R>, options?: JsonArray.DecodeOptions): Stream.Stream<CloudEvent, E | CloudEventError, R> =>
-        input.pipe(
+    static readonly protobufRegistry = registry;
+
+    static readonly decodeJsonStream = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>, options?: JsonArray.DecodeOptions): Stream.Stream<CloudEvent, E | CloudEventError, R> =>
+        bytes.pipe(
             Stream.pipeThroughChannel(JsonArray.decode<E>(options)),
-            Stream.mapError(mapJsonArrayError),
-            Stream.mapEffect((item) => Effect.fromResult(fromJsonObject(item))),
-        ),
+            Stream.catchTag('JsonArrayError', (error) => Stream.fail(CloudEventError.of({ _tag: 'Malformed' }, EventFormat.jsonBatch.mediaType)(error))),
+            Stream.mapEffect(Function.flow(fromJsonObject, Result.mapError(CloudEventError.of({ _tag: 'Malformed' }, EventFormat.jsonBatch.mediaType)), Effect.fromResult)),
+        );
 
-    decodeBatchStringStream: <E, R>(input: Stream.Stream<string, E, R>, options?: JsonArray.DecodeOptions): Stream.Stream<CloudEvent, E | CloudEventError, R> =>
-        input.pipe(
-            Stream.pipeThroughChannel(JsonArray.decodeString<E>(options)),
-            Stream.mapError(mapJsonArrayError),
-            Stream.mapEffect((item) => Effect.fromResult(fromJsonObject(item))),
-        ),
-
-    encodeBatchStream: <E, R>(events: Stream.Stream<CloudEvent, E, R>): Stream.Stream<Uint8Array, E | CloudEventError, R> =>
+    static readonly encodeJsonStream = <E, R>(events: Stream.Stream<CloudEvent, E, R>): Stream.Stream<Uint8Array, E | CloudEventError, R> =>
         events.pipe(
-            Stream.mapEffect((event) => Effect.fromResult(toJsonObject(event))),
+            Stream.mapEffect(Function.flow(toJsonObject, Result.mapError(CloudEventError.of({ _tag: 'Malformed' }, EventFormat.jsonBatch.mediaType)), Effect.fromResult)),
             Stream.pipeThroughChannel(JsonArray.encode<E | CloudEventError>()),
-            Stream.mapError(mapJsonArrayError),
-        ),
-
-    encodeBatchStringStream: <E, R>(events: Stream.Stream<CloudEvent, E, R>): Stream.Stream<string, E | CloudEventError, R> =>
-        events.pipe(
-            Stream.mapEffect((event) => Effect.fromResult(toJsonObject(event))),
-            Stream.pipeThroughChannel(JsonArray.encodeString<E | CloudEventError>()),
-            Stream.mapError(mapJsonArrayError),
-        ),
-} as const;
-
-const protobufFormat = {
-    mediaType: PROTOBUF_MEDIA_TYPE,
-    batchMediaType: PROTOBUF_BATCH_MEDIA_TYPE,
-    frameType: 'binary',
-    descriptors: {
-        registry: protoRegistry,
-        cloudEvent: cloudEventDescriptor,
-        cloudEventBatch: cloudEventBatchDescriptor,
-    },
-
-    encode: (event: CloudEvent): Result.Result<Uint8Array, CloudEventError> => Result.flatMap(toProtoEventObject(event), (message) => Result.mapError(encodeProtoEventMessage(message), mapProtoError(PROTOBUF_MEDIA_TYPE))),
-
-    decode: (input: Uint8Array): Result.Result<CloudEvent, CloudEventError> => decodeProtoEventMessage(input).pipe(Result.mapError(mapProtoError(PROTOBUF_MEDIA_TYPE)), Result.flatMap(fromProtoEventObject)),
-
-    encodeBatch: (events: readonly CloudEvent[]): Result.Result<Uint8Array, CloudEventError> =>
-        pipe(
-            Result.all(events.map(toProtoEventObject)),
-            Result.flatMap((messages) => Result.mapError(encodeProtoBatchMessage({ events: messages }), mapProtoError(PROTOBUF_BATCH_MEDIA_TYPE))),
-        ),
-
-    decodeBatch: (input: Uint8Array): Result.Result<readonly CloudEvent[], CloudEventError> =>
-        decodeProtoBatchMessage(input).pipe(
-            Result.mapError(mapProtoError(PROTOBUF_BATCH_MEDIA_TYPE)),
-            Result.flatMap((decoded) => (Array.isArray(decoded['events']) ? Result.all(decoded['events'].map(fromProtoEventObject)) : Result.succeed(Array.empty<CloudEvent>()))),
-        ),
-} as const;
-
-const formatsByMediaType: Record.ReadonlyRecord<string, { readonly format: typeof jsonFormat | typeof protobufFormat; readonly batched: boolean }> = {
-    [jsonFormat.mediaType]: { format: jsonFormat, batched: false },
-    [jsonFormat.batchMediaType]: { format: jsonFormat, batched: true },
-    [protobufFormat.mediaType]: { format: protobufFormat, batched: false },
-    [protobufFormat.batchMediaType]: { format: protobufFormat, batched: true },
-};
-
-const EventFormat = {
-    json: jsonFormat,
-    protobuf: protobufFormat,
-    byMediaType: (contentType: string) => Record.get(formatsByMediaType, CloudEvent.mediaTypeEssence(contentType)),
-} as const;
+            Stream.catchTag('JsonArrayError', (error) => Stream.fail(CloudEventError.of({ _tag: 'Malformed' }, EventFormat.jsonBatch.mediaType)(error))),
+        );
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,217 +1,116 @@
 import avsc from 'avsc';
-import { DateTime, Function, Match, Option, pipe, Predicate, Record, Result, Schema } from 'effect';
-import { CloudEventError } from '#/error';
+import { DateTime, Function, Match, Option, Predicate, Record, Result, Schema } from 'effect';
 import { CloudEvent } from '#/event';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type AvscBytes = unknown extends Parameters<avsc.Type['fromBuffer']>[0] ? Uint8Array : Parameters<avsc.Type['fromBuffer']>[0];
+import { EventFormat } from '#/format';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const AVRO_MEDIA_TYPE = 'application/cloudevents+avro';
-const utf8Encoder = new TextEncoder();
-const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
-
-const AVRO_CLOUD_EVENT_SCHEMA = {
-    namespace: 'io.cloudevents',
-    type: 'record',
-    name: 'AvroCloudEvent',
-    version: '1.0',
-    doc: 'Avro Event Format for CloudEvents',
-    fields: [
-        {
-            name: 'attribute',
-            type: {
-                type: 'map',
-                values: ['null', 'boolean', 'int', 'string', 'bytes'],
-            },
-        },
-        {
-            name: 'data',
-            type: [
-                'bytes',
-                'null',
-                'boolean',
-                {
-                    type: 'map',
-                    values: [
-                        'null',
-                        'boolean',
-                        {
-                            type: 'record',
-                            name: 'AvroCloudEventData',
-                            doc: 'Representation of a JSON Value',
-                            fields: [
-                                {
-                                    name: 'value',
-                                    type: {
-                                        type: 'map',
-                                        values: ['null', 'boolean', { type: 'map', values: 'AvroCloudEventData' }, { type: 'array', items: 'AvroCloudEventData' }, 'double', 'string'],
-                                    },
-                                },
-                            ],
-                        },
-                        'double',
-                        'string',
-                    ],
-                },
-                {
-                    type: 'array',
-                    items: 'AvroCloudEventData',
-                },
-                'double',
-                'string',
-            ],
-        },
-    ],
-} as const satisfies avsc.schema.RecordType & { readonly version: string };
-
 const bytesType = avsc.Type.forSchema('bytes');
-const eventType = avsc.Type.forSchema(AVRO_CLOUD_EVENT_SCHEMA, { omitRecordMethods: true });
+const Decoded = Schema.Struct({ attribute: Schema.Record(Schema.String, Schema.Unknown), data: Schema.Unknown });
+const eventType = Option.getOrThrow(
+    Option.fromUndefinedOr(
+        avsc.Service.forProtocol(
+            avsc.readProtocol(`@namespace("io.cloudevents") protocol CloudEvents {
+        record AvroCloudEventData { map<union { null, boolean, map<AvroCloudEventData>, array<AvroCloudEventData>, double, string }> value; }
+        record AvroCloudEvent { map<union { null, boolean, int, string, bytes }> attribute; union { bytes, null, boolean, map<union { null, boolean, AvroCloudEventData, double, string }>, array<AvroCloudEventData>, double, string } data; }
+    }`),
+            { omitRecordMethods: true },
+        ).type('io.cloudevents.AvroCloudEvent'),
+    ),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const JsonText = Schema.fromJsonString(Schema.Unknown);
-const decodeJsonText = Schema.decodeResult(JsonText);
-const encodeJsonText = Schema.encodeResult(JsonText);
-
-const isAvscBuffer = (value: unknown): value is AvscBytes => bytesType.isValid(value);
+const isPrimitive = (value: unknown): value is boolean | number | string | null => value === null || Predicate.isBoolean(value) || Predicate.isString(value) || Number.isFinite(value);
 
 const isPlainObject = (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 
-const isAvroJsonPrimitive = (value: unknown): value is null | boolean | number | string => value === null || Predicate.isBoolean(value) || Predicate.isString(value) || (Predicate.isNumber(value) && Number.isFinite(value));
+const toBuffer = (bytes: Uint8Array): unknown => bytesType.clone({ type: 'Buffer', data: [...bytes] }, { coerceBuffers: true });
 
-const toAvscBuffer = (bytes: Uint8Array): Result.Result<AvscBytes, CloudEventError> =>
-    isAvscBuffer(bytes) ? Result.succeed(bytes) : Option.liftPredicate(bytesType.clone({ type: 'Buffer', data: [...bytes] }, { coerceBuffers: true }), isAvscBuffer).pipe(Result.fromOption(CloudEventError.formatError(AVRO_MEDIA_TYPE, 'Avro byte buffer coercion failed')));
-
-const tryEncodeDataEntry = (entry: unknown): Option.Option<unknown> =>
-    Match.value(entry).pipe(
-        Match.when(isAvroJsonPrimitive, Option.some),
-        Match.when(Array.isArray, (items) => Option.all(items.map(tryEncodeDataRecord))),
-        Match.when(isPlainObject, (record) => Option.all(Record.map(record, tryEncodeDataRecord))),
-        Match.orElse(Option.none),
-    );
-
-const tryEncodeDataRecord = (value: unknown): Option.Option<{ readonly value: Record.ReadonlyRecord<string, unknown> }> =>
+const toRecord = (value: unknown): Option.Option<{ readonly value: Record.ReadonlyRecord<string, unknown> }> =>
     Option.liftPredicate(value, isPlainObject).pipe(
-        Option.flatMap((record) => Option.all(Record.map(record, tryEncodeDataEntry))),
+        Option.flatMap((object) => Option.all(Record.map(object, toEntry))),
         Option.map((entries) => ({ value: entries })),
     );
 
-const encodedData = (data: unknown, inferredJson = false): { readonly data: unknown; readonly inferredJson: boolean } => ({ data, inferredJson });
-
-const encodeJsonFallback = (value: unknown, datacontenttype: string | undefined): Result.Result<{ readonly data: unknown; readonly inferredJson: boolean }, CloudEventError> =>
-    datacontenttype !== undefined && !CloudEvent.isJsonMediaType(datacontenttype)
-        ? Result.fail(CloudEventError.formatError(AVRO_MEDIA_TYPE, 'unsupported Avro payload shape')())
-        : pipe(
-              encodeJsonText(value),
-              Result.mapError(CloudEventError.formatError(AVRO_MEDIA_TYPE, 'failed to serialize payload as JSON')),
-              Result.flatMap((json) => toAvscBuffer(utf8Encoder.encode(json))),
-              Result.map((data) => encodedData(data, datacontenttype === undefined)),
-          );
-
-const unwrapDataEntry = (entry: unknown): unknown =>
-    Match.value(entry).pipe(
-        Match.when(Array.isArray, (items) => items.map(unwrapDataRecord)),
-        Match.when(Predicate.isObject, (record) => Record.map(record, unwrapDataRecord)),
-        Match.orElse(() => entry),
+const toEntry = (value: unknown): Option.Option<unknown> =>
+    Match.value(value).pipe(
+        Match.when(isPrimitive, Option.some),
+        Match.when(Array.isArray, (items) => Option.all(items.map(toRecord))),
+        Match.when(isPlainObject, (object) => Option.all(Record.map(object, toRecord))),
+        Match.orElse(Option.none),
     );
 
-const unwrapDataRecord = (record: unknown): unknown => (Predicate.isObject(record) && Predicate.isObject(record['value']) ? Record.map(record['value'], unwrapDataEntry) : record);
+const fromRecord = (value: unknown): unknown =>
+    Match.value(value).pipe(
+        Match.when({ value: Predicate.isObject }, (record) => Record.map(record.value, fromEntry)),
+        Match.orElse(Function.identity),
+    );
 
-const encodeEvent = (event: CloudEvent): Result.Result<Uint8Array, CloudEventError> =>
+const fromEntry = (value: unknown): unknown =>
+    Match.value(value).pipe(
+        Match.when(Array.isArray, (items) => items.map(fromRecord)),
+        Match.when(Predicate.isObject, (object) => Record.map(object, fromRecord)),
+        Match.orElse(Function.identity),
+    );
+
+const toData = Match.type<unknown>().pipe(
+    Match.when(isPrimitive, Option.some<unknown>),
+    Match.when(Predicate.isUint8Array, (bytes) => Option.some(toBuffer(bytes))),
+    Match.when(Array.isArray, (items) => Option.all(items.map(toRecord))),
+    Match.when(isPlainObject, (object) => Option.all(Record.map(object, (entry) => Option.orElse(Option.liftPredicate(entry, isPrimitive), () => toRecord(entry))))),
+    Match.orElse(Option.none),
+);
+
+const encode = (event: CloudEvent): Result.Result<Uint8Array, unknown> =>
     Result.gen(function* () {
-        const encodedExtensions = yield* Result.all(Record.map(event.extensions, (value): Result.Result<unknown, CloudEventError> => (Predicate.isUint8Array(value) ? toAvscBuffer(value) : Result.succeed(DateTime.isDateTime(value) ? DateTime.formatIso(value) : value))));
-        const { data, inferredJson } = event.hasData
-            ? yield* Match.value(event.data).pipe(
-                  Match.when(isAvroJsonPrimitive, (value) => Result.succeed(encodedData(value))),
-                  Match.when(Predicate.isNumber, () => Result.fail(CloudEventError.formatError(AVRO_MEDIA_TYPE, 'non-finite number cannot be encoded in Avro')())),
-                  Match.when(Predicate.isUint8Array, (bytes) => Result.map(toAvscBuffer(bytes), (buf) => encodedData(buf))),
-                  Match.when(Array.isArray, (items) =>
-                      pipe(
-                          items.map(tryEncodeDataRecord),
-                          Option.all,
-                          Option.match({
-                              onSome: (records) => Result.succeed(encodedData(records)),
-                              onNone: () => encodeJsonFallback(items, event.datacontenttype),
-                          }),
-                      ),
-                  ),
-                  Match.when(isPlainObject, (record) =>
-                      pipe(
-                          record,
-                          Record.map((entry) => (isAvroJsonPrimitive(entry) ? Option.some(entry) : tryEncodeDataRecord(entry))),
-                          Option.all,
-                          Option.match({
-                              onSome: (entries) => Result.succeed(encodedData(entries)),
-                              onNone: () => encodeJsonFallback(record, event.datacontenttype),
-                          }),
-                      ),
-                  ),
-                  Match.when(Predicate.isObject, (object) => encodeJsonFallback(object, event.datacontenttype)),
-                  Match.orElse(() => Result.fail(CloudEventError.formatError(AVRO_MEDIA_TYPE, 'unsupported Avro payload shape')())),
-              )
-            : encodedData(null);
-        const effectiveDataContentType = event.datacontenttype ?? (inferredJson ? 'application/json' : undefined);
-        const attribute: Record.ReadonlyRecord<string, unknown> = {
-            ...encodedExtensions,
-            specversion: event.specversion,
-            id: event.id,
-            source: event.source,
-            type: event.type,
-            ...(effectiveDataContentType === undefined ? {} : { datacontenttype: effectiveDataContentType }),
-            ...(event.dataschema === undefined ? {} : { dataschema: event.dataschema }),
-            ...(event.subject === undefined ? {} : { subject: event.subject }),
-            ...(event.time === undefined ? {} : { time: DateTime.formatIso(event.time) }),
-        };
-        const encoded = yield* Result.try({
-            try: (): unknown => eventType.toBuffer({ attribute, data }),
-            catch: CloudEventError.formatError(AVRO_MEDIA_TYPE, 'Avro encode failed'),
-        }).pipe(Result.filterOrFail(Predicate.isUint8Array, CloudEventError.formatError(AVRO_MEDIA_TYPE, 'Avro encoder did not return bytes')));
-        return new Uint8Array(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+        const native = Option.flatMap(event.data, toData);
+        const fallback = yield* Option.match(native, { onSome: () => Result.succeedNone, onNone: () => event.body });
+        const attribute = Record.map({ ...event.attributes, ...Record.getSomes({ datacontenttype: Option.flatMapNullishOr(fallback, (body) => body.contentType) }) }, (value) =>
+            Match.value(value).pipe(
+                Match.when(DateTime.isDateTime, (instant) => DateTime.formatIso(instant)),
+                Match.when(Predicate.isUint8Array, toBuffer),
+                Match.orElse(Function.identity),
+            ),
+        );
+        const data = native.pipe(
+            Option.orElse(() => Option.map(fallback, (body) => toBuffer(body.bytes))),
+            Option.getOrNull,
+        );
+        return yield* Result.try((): unknown => eventType.toBuffer({ attribute, data })).pipe(
+            Result.flatMap(Schema.decodeUnknownResult(Schema.Uint8Array)),
+            Result.map((buffer) => new Uint8Array(buffer)),
+        );
     });
 
-const decodeEvent = (input: Uint8Array): Result.Result<CloudEvent, CloudEventError> =>
+const decode = (input: string | Uint8Array): Result.Result<CloudEvent, unknown> =>
     Result.gen(function* () {
-        const buffer = yield* toAvscBuffer(input);
-        const decoded = yield* Result.try({
-            try: (): unknown => eventType.fromBuffer(buffer),
-            catch: CloudEventError.formatError(AVRO_MEDIA_TYPE, 'Avro decode failed'),
-        }).pipe(Result.filterOrFail(Predicate.isObject, CloudEventError.invalidEnvelope('avro', 'decoded Avro record missing attribute map')));
-        const attrs = yield* Option.liftPredicate(decoded['attribute'], Predicate.isObject).pipe(Result.fromOption(CloudEventError.invalidEnvelope('avro', 'decoded Avro record missing attribute map')));
-        const attributes = yield* CloudEvent.parseAttributes(attrs);
-        const extensions = yield* pipe(
-            attrs,
-            Record.filter((value, key) => !CloudEvent.STANDARD_ATTRIBUTES.has(key) && value !== null && value !== undefined),
-            Record.map((raw, key) => {
-                const value = Predicate.isUint8Array(raw) ? new Uint8Array(raw) : raw;
-                return CloudEvent.isValidAttributeValue(value) ? Result.succeed(value) : Result.fail(CloudEventError.invalidAttribute(key, 'invalid CloudEvents attribute value in Avro record')());
-            }),
-            Result.all,
+        const bytes = yield* Schema.decodeUnknownResult(Schema.Uint8Array)(input);
+        const { attribute, data } = yield* Result.flatMap(
+            Result.try((): unknown => eventType.fromBuffer(toBuffer(bytes))),
+            Schema.decodeUnknownResult(Decoded),
         );
-        const data: Option.Option<unknown> = Match.value(decoded['data']).pipe(
-            Match.when(Predicate.isNullish, Option.none),
-            Match.when(Predicate.isUint8Array, (raw) => {
-                const bytes = new Uint8Array(raw);
-                return attributes.datacontenttype !== undefined && CloudEvent.isJsonMediaType(attributes.datacontenttype) ? Result.try(() => utf8Decoder.decode(bytes)).pipe(Result.flatMap(decodeJsonText), Result.getOrElse(Function.constant(bytes)), Option.some) : Option.some(bytes);
-            }),
-            Match.when(Array.isArray, (items) => Option.some(items.map(unwrapDataRecord))),
-            Match.when(Predicate.isObject, (record) => Option.some(Record.map(record, (entry) => (Predicate.isObject(entry) ? unwrapDataRecord(entry) : entry)))),
-            Match.orElse(Option.some),
+        const attributes = Record.map(attribute, (value) => (Predicate.isUint8Array(value) ? new Uint8Array(value) : value));
+        const contentType = Option.filter(Record.get(attributes, 'datacontenttype'), Predicate.isString);
+        return yield* CloudEvent.fromAttributes(
+            attributes,
+            Match.value(data).pipe(
+                Match.when(Predicate.isNullish, Option.none),
+                Match.when(Predicate.isUint8Array, (raw) =>
+                    contentType.pipe(
+                        Option.filter(CloudEvent.isJsonMediaType),
+                        Option.flatMap((json) => Result.getSuccess(CloudEvent.decodeData(raw, json))),
+                        Option.orElseSome(() => new Uint8Array(raw)),
+                    ),
+                ),
+                Match.orElse((value) => Option.some(fromEntry(value))),
+            ),
         );
-        return yield* CloudEvent.make({ ...attributes, extensions, ...Record.getSomes({ data }) });
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const AvroFormat = {
-    mediaType: AVRO_MEDIA_TYPE,
-    frameType: 'binary',
-    schema: AVRO_CLOUD_EVENT_SCHEMA,
-    encode: encodeEvent,
-    decode: decodeEvent,
-} as const;
+const AvroFormat = Object.assign(EventFormat.of('application/cloudevents+avro', { encode, decode }, Option.some('cloudevents.avro')), { type: eventType });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

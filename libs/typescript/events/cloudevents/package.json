@@ -20,7 +20,7 @@
     "exports": {
         "./error": "./error.ts",
         "./event": "./event.ts",
-        "./extensions": "./extensions.ts",
+        "./extension": "./extension.ts",
         "./catalog": "./catalog.ts",
         "./format": "./format.ts",
         "./avro": "./avro.ts",
@@ -37,7 +37,7 @@
         "exports": {
             "./error": "./dist/error.js",
             "./event": "./dist/event.js",
-            "./extensions": "./dist/extensions.js",
+            "./extension": "./dist/extension.js",
             "./catalog": "./dist/catalog.js",
             "./format": "./dist/format.js",
             "./avro": "./dist/avro.js",
