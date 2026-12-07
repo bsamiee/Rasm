@@ -189,10 +189,10 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
             const type = typed(document, undefined);
             const [groups, tokens] = Array.partition(
                 Record.toEntries(document).filter(([key]) => !key.startsWith('$')),
-                ([name, value]) => (Predicate.isReadonlyObject(value) && !Record.has(value, '$value') ? Result.succeed({ name, node: value }) : Result.fail({ name, value })),
+                ([name, value]) => (Predicate.isReadonlyObject(value) && !Record.has(value, '$value') ? Result.succeed({ name, node: value, type: typed(value, type) }) : Result.fail({ name, value })),
             );
             const swatches = yield* Result.all(tokens.map(({ name, value }) => token(name, value, typed(value, type))));
-            const decoded = yield* Result.all(groups.map(({ name, node }) => Result.map(Result.all(leaves('', node, type).map((leaf) => token(leaf.name, leaf.value, leaf.type))), (found) => ({ name, swatches: Array.getSomes(found), type: typed(node, type) }))));
+            const decoded = yield* Result.all(groups.map((group) => Result.map(Result.all(leaves('', group.node, group.type).map((leaf) => token(leaf.name, leaf.value, leaf.type))), (found) => ({ ...group, swatches: Array.getSomes(found) }))));
             return Palette.make({
                 ...(Predicate.isString(document['$description']) ? { name: document['$description'] } : {}),
                 swatches: Array.getSomes(swatches),
@@ -290,12 +290,12 @@ const colorEntry = ({ name, value, kind }: Swatch) => {
 
 const typed = (value: unknown, inherited: string | undefined) => (Predicate.isReadonlyObject(value) && Predicate.isString(value['$type']) ? value['$type'] : inherited);
 
-const leaves = (prefix: string, node: Record.ReadonlyRecord<string, unknown>, inherited: string | undefined): readonly { readonly name: string; readonly value: unknown; readonly type: string | undefined }[] =>
+const leaves = (prefix: string, node: Record.ReadonlyRecord<string, unknown>, type: string | undefined): readonly { readonly name: string; readonly value: unknown; readonly type: string | undefined }[] =>
     Record.toEntries(node)
         .filter(([key]) => key === '$root' || !key.startsWith('$'))
         .flatMap(([key, value]) => {
             const name = key === '$root' && String.isNonEmpty(prefix) ? prefix : [prefix, key].filter(String.isNonEmpty).join('.');
-            return Predicate.isReadonlyObject(value) && !Record.has(value, '$value') ? leaves(name, value, typed(node, inherited)) : [{ name, value, type: typed(value, typed(node, inherited)) }];
+            return Predicate.isReadonlyObject(value) && !Record.has(value, '$value') ? leaves(name, value, typed(value, type)) : [{ name, value, type: typed(value, type) }];
         });
 
 const nest = (state: Option.Option<{ readonly swatches: readonly Swatch[]; readonly groups: readonly Group[]; readonly open: Option.Option<Group> }>, event: Swatch | string | undefined) =>
