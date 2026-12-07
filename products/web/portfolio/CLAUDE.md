@@ -26,7 +26,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Publication-only rules are a `Schema.check` on publish payloads, skipped by draft payloads
 - Schema checks run on encode so invalid editor requests fail before leaving the browser
 
-[CONTRACT]: `HttpApiBuilder` serves and `AtomHttpApi` calls one `Api` over `StoredPortfolio`, and editor mutations encode resolved `Portfolio`:
+[CONTRACT]: `HttpApiBuilder` serves and `HttpApiClient.make(Api)` inside `Command.make` calls one `Api` over `StoredPortfolio`, and editor mutations encode resolved `Portfolio`:
 - Expected failures are `HttpApiError` variants and `Schema.TaggedError` classes with `httpApiStatus`, matched on `_tag`
 - `Session.RequireAllowed` is an `HttpApiMiddleware.Service` accepting allowed sessions on every endpoint except asset `read`
 - `Identity.requireAllowedLayer` refuses cross-origin unsafe requests via `Security.crossOriginProtection`
@@ -67,9 +67,9 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - `site/chapter.ts` mounts vanilla `embla-carousel` via `Mount.makeStream` with `kit.Toolbar`, `kit.Button`, and `InView` (`@rasm/web-ui`)
 - `site/overview.ts` composes `kit.Dialog`, `kit.VirtualGrid`, and `kit.ListNavigation` for contact-sheet keyboard navigation
 
-[STYLE]: `site/theme.css` imports `@rasm/web-ui/styles/{reset,tokens,kit}.css` and declares layer order `reset, tokens, base, vendor, components, editor`; lazy chunks import `editor/editor.css` and `media/pdf-sheet.css`:
+[STYLE]: `site/theme.css` imports `@rasm/web-ui/styles/{reset,tokens,kit}.css` (supplying `reset`) and declares layer order `tokens, base, vendor, components, editor`; lazy chunks import `editor/editor.css` and `media/pdf-sheet.css`:
 - Kebab-case classes and `effect/ui/kit` `data-*` state attributes style controls; third-party CSS enters via `@import ... layer(vendor)`
-- `site/theme.css` sets `color-scheme: light dark` and `oklch()` `light-dark()` tokens so `siteAssets` generates dual favicons and `theme-color`
+- `@rasm/web-ui/styles/tokens.css` sets `color-scheme: light dark` and `oklch()` `light-dark()` tokens for `siteAssets` favicons and `theme-color`
 - Styles use features Chrome, Safari, and Firefox support; partial features sit in `@supports` where pages read cleanly without them
 - Figures pass continuous values (ratio, focus) as registered `style` properties and closed sets (alignment, scale, framing) as `data-*`
 - Editor control rules sit inside `@scope (.editor) to (.media-figure)`, keeping site controls and hosted figures isolated
@@ -86,7 +86,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Load failures render an original file link and retry action when a repeat can succeed
 - `media/media-figure.ts` and `media/pdf-sheet.ts` pair `kit.Dialog` with `$.viewTransition()`, keeping `view-transition-name: active-media` unique
 - Expanded views display the cached thumbnail while `Panzoom` or `PdfViewer` upgrades
-- `@rasm/media/panzoom` (`Panzoom`) owns image pan and zoom over `@panzoom/panzoom`
+- `@rasm/media/panzoom` (`Panzoom`) owns image pan and zoom over `@use-gesture/vanilla` (`Gesture`)
 - `@rasm/media/pdf-document` shares one `pdfjs-dist` document across sheets with range requests (`disableStream`, `disableAutoFetch`)
 - `@rasm/media/pdf-viewer` mounts `PDFViewer`, `ResizeObserver`, and `@use-gesture/vanilla` in `Mount.makeStream` with `kit.Toolbar` controls
 - Sheet previews draw annotations without a text layer; videos carry no text track because owners burn captions in and write transcripts
@@ -94,11 +94,11 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 ## [06]-[EDITOR]
 
 [STATE]: Editor components use `effect/ui/kit` (`Dialog`, `AlertDialog`, `Tabs`, `Toolbar`, `Form`, `Field`, `Input`, `Slider`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Select`, `Menu`, `SortableList`, `FileDrop`, `Progress`) and `@rasm/web-ui` (`icons/lucide`, `validation/schema`, `interaction/confirm-dialog`, `interaction/action-menu`, `interaction/reorderable`):
-- Editor async state uses `AtomHttpApi.Service` (`editor/state.ts`) over `AsyncResult`, keeping draft, mutation, and upload atoms `Atom.keepAlive`
+- Editor async operations in `editor/state.ts` run `HttpApiClient.make(Api)` inside `Command.make`, returning `Schema.TaggedUnion` outcomes
 - Draft edits are `Optic` modifications returning a new portfolio; identity against last saved or loaded snapshot marks unsaved work
-- Save failures keep their submitted snapshot, and `SchemaValidation` (`summaryView`, `focusFirstInvalid`) focuses issues via `HtmlCommand.focus`
+- Save failures keep their submitted snapshot; `SchemaValidation.summary` renders issues, and `FormFocusInvalid` focuses via `HtmlCommand.focus`
 - `workspace` holds the entries panel as one `Workspace` case (list, entry with composition, or placement with file) and `tab` holds the active panel
-- Mutations state `reactivityKeys` of reads they invalidate so `recoveryRequest` reruns automatically
+- Discard and upload mutations return `Schema.TaggedUnion` outcomes so the editor refreshes recovery state directly after completion
 - Precondition failures keep local edits and offer confirmed reload (`ConfirmDialog`) or overwrite of stored revision
 - Pending uploads block publish and reload
 - ALWAYS map typed failures to owner copy stating what stayed kept and the next step
@@ -130,8 +130,8 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - `vite.config.ts` wires `DevToolsVite.plugin` with `dispatch`, `overlay.webMcp.dispatch`, and `workbench` (`cases: '/site/**/*.cases.ts'`)
 - `siteAssets` (`@rasm/web-hosting/vite/site-assets`) reads `icons/mark.svg` and `site/theme.css` to emit ICO, touch icon, SVG, and theme meta
 - `server/documents.ts` serves production CSP merging storage origin into `connect-src` for allowed sessions via `Security.csp.merge`
-- `Renderer.render` applies nonces to `script-src` and `style-src-elem` (keeping `style-src-attr 'unsafe-inline'`) before interpolating HTML
-- Vitest suites verify SSR via `HtmlValidation`, stories via `effect/ui/testing` (`Story`, `HtmlScene`, `HtmlPlay`), and a11y via `Accessibility`
+- `Renderer.render` sets `script-src` nonces; `style-src-elem` nonces apply only when `styleNonce: true` (`documents.ts` uses `'unsafe-inline'`)
+- Suites verify SSR (`HtmlValidation`), UI (`effect/ui/html/testing` `HtmlPlay`, `HtmlLocator`, `BrowserCase`, `TestHost`, `Locator`), and a11y
 
 [IDENTITY]: Handlers read signed-in users via `Identity` (`@rasm/web-hosting/auth/identity`), and views read `Session` (`@rasm/web-hosting/auth/session`):
 - `ACCESS` holds JSON config for `ForwardAuth` headers or `CloudflareAccess` (`CF_Authorization` cookie or header)
