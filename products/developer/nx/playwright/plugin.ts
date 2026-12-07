@@ -208,16 +208,16 @@ const plugin = createPlugin({
     glob: PLAYWRIGHT_CONFIG_GLOB,
     technology: 'playwright',
     options: Options,
-    prepare: (_missed, _options, { configFiles, isProject }): Prepared => {
+    prepare: (_missed, { configFiles, isProject }): Prepared => {
         const [registered, unregisteredConfigs] = Array.partition(configFiles, (at) => (isProject(posix.dirname(at)) ? Result.succeed(at) : Result.fail(at)));
         return {
             firstProjectConfig: Array.isReadonlyArrayNonEmpty(registered) ? Array.min(registered, Order.String) : undefined,
             unregisteredConfigs,
         };
     },
-    nodes: (file, options, context, prepared) => {
+    nodes: (file, context, prepared) => {
         const home = posix.dirname(file);
-        return context.isProject(home) ? evaluateProjectConfig(file, home, options, context, prepared) : context.unregistered(home);
+        return context.isProject(home) ? evaluateProjectConfig(file, home, context.options, context, prepared) : context.unregistered(home);
     },
 });
 

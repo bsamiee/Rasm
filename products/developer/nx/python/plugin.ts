@@ -625,18 +625,18 @@ const buildMemberPlan = (workspace: LoadedWorkspace, member: WorkspaceMember, op
     };
 };
 
-const prepareWorkspaces = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>, options: Options, context: createPlugin<Options>) {
+const prepareWorkspaces = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>, context: createPlugin<Options>) {
     const missedSet = new Set<string>(missed);
     const [uvBinary, pixi] = yield* Effect.all([Effect.tryPromise({ try: () => which('uv', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate uv binary on PATH') }).pipe(Effect.map(Array.fromNullishOr)), detectPixi(context)], { concurrency: 'unbounded' });
     const loaded = yield* Effect.forEach(context.configFiles, (lock) => Effect.result(readWorkspace(lock, pixi, context)).pipe(Effect.map((result) => [lock, result] as const)), { concurrency: 'unbounded' });
     const allSucceeded = Array.getSuccesses(loaded.map(([, result]) => result));
-    const plansByLock = new Map(allSucceeded.filter((workspace) => missedSet.has(workspace.lock)).map((workspace) => [workspace.lock, workspace.projects.map((member) => buildMemberPlan(workspace, member, options, pixi.workspace, context))]));
+    const plansByLock = new Map(allSucceeded.filter((workspace) => missedSet.has(workspace.lock)).map((workspace) => [workspace.lock, workspace.projects.map((member) => buildMemberPlan(workspace, member, context.options, pixi.workspace, context))]));
     const globs = Array.dedupe([...plansByLock.values()].flat().flatMap(Struct.get('patterns')));
     const globbed = globs.length === 0 ? [] : yield* glob(context, globs, 'Failed to glob Python checker targets');
     const matched = new Map(Iterator.zip([globs, globbed]));
     const allProjects = allSucceeded.flatMap((workspace) => workspace.projects.map(({ root, name }) => ({ lock: workspace.lock, root, name })));
     const allMemberRoots = new Set(allProjects.map(Struct.get('root')));
-    const generatedPaths = allProjects.flatMap(({ root, name }) => [options.environmentPath, options.outputPath].flatMap(Array.fromNullishOr).map((template) => context.resolveOutput(template, root, name)));
+    const generatedPaths = allProjects.flatMap(({ root, name }) => [context.options.environmentPath, context.options.outputPath].flatMap(Array.fromNullishOr).map((template) => context.resolveOutput(template, root, name)));
     const [shallowest = ''] = Array.sortWith(context.configFiles, (lock) => selfAndAncestors(posix.dirname(lock), context).length, Order.Number);
     const toNodeResult = (lock: string, workspace: LoadedWorkspace) => {
         const ownRoots = new Set(workspace.projects.map(Struct.get('root')));
@@ -661,7 +661,7 @@ const plugin = createPlugin({
     technology: 'python',
     versionActions: true,
     prepare: prepareWorkspaces,
-    nodes: (lock, _options, _context, prepared) =>
+    nodes: (lock, _context, prepared) =>
         Option.match(Option.fromUndefinedOr(prepared.get(lock)), {
             onNone: () => undefined,
             onSome: Result.match({ onFailure: Effect.fail, onSuccess: identity }),

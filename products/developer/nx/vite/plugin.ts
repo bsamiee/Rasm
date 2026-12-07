@@ -132,9 +132,9 @@ const plugin = createPlugin({
     glob: '**/vite.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vite',
     options: Options,
-    nodes: (file, options, context) => {
+    nodes: (file, context) => {
         const root = posix.dirname(file);
-        return context.isProject(root) ? evaluateProject(file, root, options, context) : context.unregistered(root);
+        return context.isProject(root) ? evaluateProject(file, root, context.options, context) : context.unregistered(root);
     },
 });
 

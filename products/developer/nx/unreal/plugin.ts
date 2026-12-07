@@ -193,8 +193,8 @@ const plugin = createPlugin({
     technology: 'unreal',
     versionActions: true,
     dependencies: true,
-    prepare: (_, __, context) => prepareWorkspace(context),
-    nodes: (file, options, { executor, targetName, input, isContained, resolveOutput }, prepared) =>
+    prepare: (_, context) => prepareWorkspace(context),
+    nodes: (file, { options, executor, targetName, input, isContained, resolveOutput }, prepared) =>
         Option.match(Option.fromUndefinedOr(prepared.byFile.get(file)), {
             onNone: () => ({ projects: {}, sources: [escapeGlob(file)] }),
             onSome: ({ item, index }) => {

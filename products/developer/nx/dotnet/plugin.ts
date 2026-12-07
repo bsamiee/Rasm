@@ -686,8 +686,8 @@ const plugin = createPlugin({
     technology: 'dotnet',
     versionActions: true,
     dependencies: true,
-    prepare: (_missed, _options, context) => analyze(context),
-    nodes: (file, options, context, prepared: Option.Option<AnalyzedWorkspace>) =>
+    prepare: (_missed, context) => analyze(context),
+    nodes: (file, context, prepared: Option.Option<AnalyzedWorkspace>) =>
         Option.match(prepared, {
             onNone: () => undefined,
             onSome: (data) =>
@@ -697,7 +697,7 @@ const plugin = createPlugin({
                         onNone: () => {
                             const environment = Array.dedupe([...HOST_ENV, ...data.variables]);
                             return Option.fromUndefinedOr(data.nodesByFile.get(file)).pipe(
-                                Option.map((entry) => buildProjectNode(file, entry, data, options, context, environment)),
+                                Option.map((entry) => buildProjectNode(file, entry, data, context.options, context, environment)),
                                 Option.orElse(() => Option.map(Record.get(data.solutions, file), (solutionEntry) => buildSolutionNode(file, solutionEntry, data, context, environment))),
                                 Option.getOrUndefined,
                             );

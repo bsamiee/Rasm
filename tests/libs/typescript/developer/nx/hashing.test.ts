@@ -59,7 +59,7 @@ const reading = (sources: readonly string[], module = import.meta.url, environme
         name: 'test-nx',
         module,
         glob: 'tool.lock',
-        nodes: (_file, _options, { workspaceRoot }) => ({
+        nodes: (_file, { workspaceRoot }) => ({
             sources,
             installed: [join(workspaceRoot, 'installed.json')],
             environment,
@@ -89,7 +89,7 @@ const refusing = createPlugin({
     name: 'refuser',
     module: import.meta.url,
     glob: '**/project.json',
-    nodes: (file, _options, context) => (file.startsWith('refused/') ? Effect.fail(new Cause.NoSuchElementError(file)) : { projects: { [dirname(file)]: { metadata: { description: context.input(dirname(file)) } } } }),
+    nodes: (file, context) => (file.startsWith('refused/') ? Effect.fail(new Cause.NoSuchElementError(file)) : { projects: { [dirname(file)]: { metadata: { description: context.input(dirname(file)) } } } }),
 });
 
 const linked = (scope: string) => `${LINKED_ROOT}/${scope}.txt`;
@@ -291,7 +291,7 @@ describe('inferred projects', () => {
             technology: 'rust',
             versionActions: '@fixture/rust/version-actions',
             prepare: (missed) => missed.length,
-            nodes: (_file, _options, _context, count) => ({
+            nodes: (_file, _context, count) => ({
                 projects: {
                     app: {
                         release: {},
@@ -472,7 +472,7 @@ describe('inferred projects', () => {
                 buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
                 checkLintTargetName: Schema.optionalKey(Schema.NonEmptyString),
             }),
-            nodes: (file, _options, context) => {
+            nodes: (file, context) => {
                 const root = dirname(file);
                 if (!context.isProject(root)) {
                     return context.unregistered(root);
@@ -538,7 +538,7 @@ describe('inferred projects', () => {
             name: 'test-unregistered-refresh',
             module: import.meta.url,
             glob: '**/marker.txt',
-            nodes: (file, _options, context) => {
+            nodes: (file, context) => {
                 const root = dirname(file);
                 if (!context.isProject(root)) {
                     return context.unregistered(root);

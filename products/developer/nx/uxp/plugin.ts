@@ -18,7 +18,7 @@ const plugin = createPlugin({
     options: Options,
     technology: 'uxp',
     versionActions: true,
-    nodes: Effect.fnUntraced(function* (file, options, context) {
+    nodes: Effect.fnUntraced(function* (file, context) {
         const fs = yield* FileSystem.FileSystem;
         const text = yield* fs.readFileString(join(context.workspaceRoot, file));
         const parsed = yield* Schema.decodeEffect(RawJson)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)));
@@ -28,7 +28,7 @@ const plugin = createPlugin({
                   const { id } = yield* Schema.decodeUnknownEffect(Uxp.Manifest)(parsed).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)));
                   const root = posix.dirname(file);
                   const sourceInput = context.input(root);
-                  const outputPath = context.resolveOutput(options.outputPath ?? '{projectRoot}', root, context.isProject(root) ? undefined : id);
+                  const outputPath = context.resolveOutput(context.options.outputPath ?? '{projectRoot}', root, context.isProject(root) ? undefined : id);
                   const archiveName = `${id}${Uxp.ARCHIVE_EXT}`;
                   return {
                       projects: {

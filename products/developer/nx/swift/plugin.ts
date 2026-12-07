@@ -1076,8 +1076,8 @@ const prepareDarwinWorkspace = Effect.fnUntraced(function* (missed: Array.NonEmp
     return { byFile, failures };
 });
 
-const prepareWorkspace = (missed: Array.NonEmptyReadonlyArray<string>, options: Options, context: createPlugin<Options>) =>
-    platform === 'darwin' ? prepareDarwinWorkspace(missed, options, context) : Effect.succeed({ byFile: new Map(missed.map((file) => makeFileEntry(file, { sources: [escapeGlob(file)] }))), failures: new Map<string, Error>() });
+const prepareWorkspace = (missed: Array.NonEmptyReadonlyArray<string>, context: createPlugin<Options>) =>
+    platform === 'darwin' ? prepareDarwinWorkspace(missed, context.options, context) : Effect.succeed({ byFile: new Map(missed.map((file) => makeFileEntry(file, { sources: [escapeGlob(file)] }))), failures: new Map<string, Error>() });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -1088,7 +1088,7 @@ const base = createPlugin({
     versionActions: true,
     dependencies: true,
     prepare: prepareWorkspace,
-    nodes: (file, _options, _context, prepared) => {
+    nodes: (file, _context, prepared) => {
         const failure = prepared.failures.get(file);
         return failure === undefined ? prepared.byFile.get(file) : Effect.fail(failure);
     },

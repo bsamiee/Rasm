@@ -544,7 +544,7 @@ const readProjects = (cargo: CargoWorkspace, context: createPlugin<Options>, mem
 
 const foreignEdges = ({ members }: CargoWorkspace): readonly RawProjectGraphDependency[] => members.flatMap(({ root, metadata }) => (metadata?.nx?.implicitDependencies ?? []).filter(isForeignProject).map((target) => ({ source: root, target, type: DependencyType.implicit })));
 
-const prepareWorkspaces = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>, _options: Options, context: createPlugin<Options>) {
+const prepareWorkspaces = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>, context: createPlugin<Options>) {
     const configured = Record.values(CONFIGS).flatMap((names) => names.map((file) => `**/${file}`));
     const foundGroups = yield* Effect.tryPromise({ try: () => context.multiGlob(configured), catch: (cause) => new Cause.UnknownError(cause, 'Failed to glob Cargo configuration files') });
     const files = new Set([...context.configFiles, ...foundGroups.flat()]);
@@ -597,7 +597,7 @@ const plugin = createPlugin({
     versionActions: true,
     dependencies: true,
     prepare: prepareWorkspaces,
-    nodes: (file, _options, context, prepared) =>
+    nodes: (file, context, prepared) =>
         Option.match(Option.fromUndefinedOr(prepared.byRoot.get(file)), {
             onSome: Result.match({
                 onFailure: Effect.fail,

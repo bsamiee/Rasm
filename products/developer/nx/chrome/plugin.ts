@@ -57,7 +57,7 @@ const plugin = createPlugin({
     options: Options,
     technology: 'chrome',
     versionActions: true,
-    prepare: Effect.fnUntraced(function* (missed, _options, { workspaceRoot, isProject, multiGlob, readJson, readProjectName }) {
+    prepare: Effect.fnUntraced(function* (missed, { workspaceRoot, isProject, multiGlob, readJson, readProjectName }) {
         const inspected = yield* Effect.forEach(missed, (file) => Effect.result(inspectManifest(workspaceRoot, file)).pipe(Effect.map((outcome) => [file, outcome] as const)), { concurrency: 'unbounded' });
         const hasChrome = inspected.some(([, outcome]) => Result.isSuccess(outcome) && outcome.success !== undefined);
         const [packageFiles = []] = hasChrome
@@ -78,7 +78,7 @@ const plugin = createPlugin({
             });
         return { entries: new Map(inspected), requirements } satisfies Prepared;
     }),
-    nodes: (file, options, context, prepared: Prepared) =>
+    nodes: (file, context, prepared: Prepared) =>
         Option.match(Option.fromUndefinedOr(prepared.entries.get(file)), {
             onNone: () => undefined,
             onSome: Result.match({
@@ -89,11 +89,11 @@ const plugin = createPlugin({
                         onSome: (root) => {
                             const folderName = root === '.' ? basename(context.workspaceRoot) : posix.basename(root);
                             const archiveName = `${folderName}.zip`;
-                            const outputPath = context.resolveOutput(options.outputPath ?? '{projectRoot}', root, context.isProject(root) ? undefined : folderName);
+                            const outputPath = context.resolveOutput(context.options.outputPath ?? '{projectRoot}', root, context.isProject(root) ? undefined : folderName);
                             const packTargetName = context.targetName('pack');
                             const deployTargetName = context.targetName('deploy');
-                            const credential = options.credential ?? Chrome.DEFAULT_CREDENTIAL;
-                            const publisher = options.publisher ?? Chrome.DEFAULT_PUBLISHER;
+                            const credential = context.options.credential ?? Chrome.DEFAULT_CREDENTIAL;
+                            const publisher = context.options.publisher ?? Chrome.DEFAULT_PUBLISHER;
                             const sourceInput = context.input(root);
                             const packageName = prepared.requirements.find((member) => member.root === root)?.packageName;
                             const dependents =

@@ -126,9 +126,9 @@ const plugin = createPlugin({
     options: Options,
     technology: 'blender',
     versionActions: true,
-    prepare: Effect.fnUntraced(function* (missed, options, context) {
+    prepare: Effect.fnUntraced(function* (missed, context) {
         const fs = yield* FileSystem.FileSystem;
-        const { workspaceRoot, multiGlob } = context;
+        const { workspaceRoot, multiGlob, options } = context;
         const testsRoot = options.testsRoot ?? DEFAULT_TESTS_ROOT;
         const configuredSuites = options.suites ?? {};
         const [uvBin, blenderExtBin, workspaces] = yield* Effect.all(
@@ -173,9 +173,9 @@ const plugin = createPlugin({
         );
         return { installed, workspaces, suitesByManifest, pyprojectFiles, casesByDir, projectNames } satisfies Prepared;
     }),
-    nodes: Effect.fnUntraced(function* (file, options, context, prepared: Prepared) {
+    nodes: Effect.fnUntraced(function* (file, context, prepared: Prepared) {
         const fs = yield* FileSystem.FileSystem;
-        const { workspaceRoot, exec, input, executor, nxExecutor, targetName, resolveOutput } = context;
+        const { workspaceRoot, exec, input, executor, nxExecutor, targetName, resolveOutput, options } = context;
         const root = paths.normalizeRoot(posix.dirname(file));
         const parsed = yield* manifest.parse(yield* fs.readFileString(join(workspaceRoot, file)), file);
         const ownModes = caseModes(prepared.casesByDir.get(root) ?? []);

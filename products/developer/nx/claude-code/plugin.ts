@@ -21,7 +21,7 @@ const plugin = createPlugin({
     options: Options,
     technology: 'claude-code',
     versionActions: true,
-    nodes: Effect.fnUntraced(function* (file, options, { workspaceRoot, input, isProject, nxExecutor, readProjectName, resolveOutput }) {
+    nodes: Effect.fnUntraced(function* (file, { options, workspaceRoot, input, isProject, nxExecutor, readProjectName, resolveOutput }) {
         const fs = yield* FileSystem.FileSystem;
         const root = posix.dirname(posix.dirname(file));
         const { name: pluginName, version } = yield* fs.readFileString(join(workspaceRoot, file)).pipe(

@@ -251,8 +251,8 @@ const plugin = createPlugin({
     glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vitest',
     options: Options,
-    nodes: Effect.fnUntraced(function* (file, options, context) {
-        const { workspaceRoot, configFiles, pluginName } = context;
+    nodes: Effect.fnUntraced(function* (file, context) {
+        const { workspaceRoot, configFiles, pluginName, options } = context;
         const folder = posix.dirname(file);
         const isVitestFile = posix.parse(file).name === 'vitest.config';
         const siblingVitest = posix.join(escapeGlob(folder), 'vitest.config.{js,mjs,ts,cjs,mts,cts}');

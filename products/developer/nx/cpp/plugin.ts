@@ -572,11 +572,11 @@ const plugin = createPlugin({
     technology: 'cpp',
     versionActions: true,
     dependencies: true,
-    nodes: Effect.fnUntraced(function* (file, options, context) {
+    nodes: Effect.fnUntraced(function* (file, context) {
         const tree = posix.dirname(file);
         const listFile = posix.join(tree, cmakeLists.filename);
         const present = yield* FileSystem.FileSystem.use((fs) => fs.exists(join(context.workspaceRoot, listFile)));
-        return present ? yield* evaluatePresent(file, tree, listFile, options, context) : { sources: [file], installed: [join(context.workspaceRoot, listFile)] };
+        return present ? yield* evaluatePresent(file, tree, listFile, context.options, context) : { sources: [file], installed: [join(context.workspaceRoot, listFile)] };
     }),
 });
 

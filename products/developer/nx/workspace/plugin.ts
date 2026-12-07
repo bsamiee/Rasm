@@ -207,8 +207,8 @@ const plugin = createPlugin({
     module: import.meta.url,
     glob: '**/{package,project}.json',
     options: Options,
-    prepare: (missed, _options, { configFiles, multiGlob }) => scanRoot(missed, configFiles, multiGlob),
-    nodes: (file, _options, context, prepared) => {
+    prepare: (missed, { configFiles, multiGlob }) => scanRoot(missed, configFiles, multiGlob),
+    nodes: (file, context, prepared) => {
         const root = posix.dirname(file);
         const readBridged = () => filterBridged(posix.basename(file) === 'project.json' ? Option.getOrUndefined(context.readJson(file, ProjectTargets))?.targets : Option.getOrUndefined(context.readJson(file, PackageTargets))?.nx?.targets);
         return Match.value(file).pipe(

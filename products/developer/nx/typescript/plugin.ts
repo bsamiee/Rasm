@@ -732,8 +732,8 @@ const plugin = createPlugin({
     glob: `**/{${TSCONFIG},${MANIFEST},project.json}`,
     versionActions: '@nx/js/src/release/version-actions',
     options: Options,
-    prepare: Effect.fnUntraced(function* (missed, options, context) {
-        const { workspaceRoot, configFiles, isProject } = context;
+    prepare: Effect.fnUntraced(function* (missed, context) {
+        const { workspaceRoot, configFiles, isProject, options } = context;
         const manager = detectPackageManager(workspaceRoot);
         const compiler = options.compiler ?? 'typescript';
         const base = join(workspaceRoot, MANIFEST);
@@ -766,7 +766,7 @@ const plugin = createPlugin({
             cfAt: (file) => findManifest('cf', join(workspaceRoot, file)) !== undefined,
         } satisfies Prepared;
     }),
-    nodes: (file, _options, context, prepared: Prepared) => {
+    nodes: (file, context, prepared: Prepared) => {
         const root = posix.dirname(file);
         return prepared.roots.has(root) ? buildRegisteredNode(file, root, context, prepared) : Effect.succeed(context.unregistered(root, [escapeGlob(file)]));
     },

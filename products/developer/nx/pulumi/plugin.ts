@@ -352,8 +352,8 @@ const plugin = createPlugin({
     glob: MANIFEST_GLOB,
     technology: 'pulumi',
     options: Options,
-    prepare: (missed, _options, context) => preparePrograms(missed, context),
-    nodes: (file, _options, context, prepared) => {
+    prepare: (missed, context) => preparePrograms(missed, context),
+    nodes: (file, context, prepared) => {
         const root = posix.dirname(file);
         return context.isProject(root)
             ? Option.fromUndefinedOr(prepared.programsByFile.get(file)).pipe(

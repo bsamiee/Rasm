@@ -140,15 +140,15 @@ const plugin = createPlugin({
     module: import.meta.url,
     glob: '{nx.json,**/package.json,**/Dockerfile,**/Dockerfile.*}',
     options: Options,
-    prepare: (_missed, _options, context): Prepared => ({
+    prepare: (_missed, context): Prepared => ({
         lockfile: getLockFileName(detectPackageManager(context.workspaceRoot)),
         configSet: new Set(context.configFiles),
         dockerfilesByRoot: Array.groupBy(context.configFiles.filter(isDockerfile).toSorted(), posix.dirname),
     }),
-    nodes: (file, options, context, prepared) =>
+    nodes: (file, context, prepared) =>
         Match.value(file).pipe(
             Match.when('nx.json', () => {
-                const engine = buildEngineProject(context, options);
+                const engine = buildEngineProject(context, context.options);
                 return { ...(engine !== undefined && { projects: { [engine[0]]: engine[1] } }), sources: ['nx.json'], environment: ENGINE_ENV_VARS };
             }),
             Match.when(
@@ -157,7 +157,7 @@ const plugin = createPlugin({
             ),
             Match.when(
                 (at) => posix.basename(at) === 'package.json',
-                (at) => inspectPackageManifest(at, options, context, prepared),
+                (at) => inspectPackageManifest(at, context.options, context, prepared),
             ),
             Match.orElse((at) => inspectDockerfile(at, posix.dirname(at), context.executor('upgrade'), prepared)),
         ),

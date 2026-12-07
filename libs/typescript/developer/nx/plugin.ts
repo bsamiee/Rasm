@@ -121,9 +121,7 @@ interface PluginContext<Options> extends CreateNodesContext {
     readonly multiGlob: (globs: readonly string[], exclude?: readonly string[]) => Promise<readonly (readonly string[])[]>;
 }
 
-type PluginIdentity = { readonly name: string; readonly module?: string } | { readonly name?: string; readonly module: string };
-
-type PluginBase<Options> = PluginIdentity & {
+type PluginSpec<Options, Prepared = undefined> = ({ readonly name: string; readonly module?: string } | { readonly name?: string; readonly module: string }) & {
     readonly glob: string;
     readonly technology?: string;
     readonly versionActions?: string | true;
@@ -132,17 +130,14 @@ type PluginBase<Options> = PluginIdentity & {
         readonly preTasksExecution?: (options: Options, context: Parameters<PreTasksExecution>[1]) => MaybeAsync<void>;
         readonly postTasksExecution?: (options: Options, context: Parameters<PostTasksExecution>[1]) => MaybeAsync<void>;
     };
-};
-
-type PluginSpec<Options, Prepared = undefined> = PluginBase<Options> &
-    (
+} & (
         | {
-              readonly prepare: (missed: Array.NonEmptyReadonlyArray<string>, options: Options, context: PluginContext<Options>) => MaybeAsync<Prepared>;
-              readonly nodes: (file: string, options: Options, context: PluginContext<Options>, prepared: Prepared) => MaybeAsync<NodeResult | undefined>;
+              readonly prepare: (missed: Array.NonEmptyReadonlyArray<string>, context: PluginContext<Options>) => MaybeAsync<Prepared>;
+              readonly nodes: (file: string, context: PluginContext<Options>, prepared: Prepared) => MaybeAsync<NodeResult | undefined>;
           }
         | {
               readonly prepare?: undefined;
-              readonly nodes: (file: string, options: Options, context: PluginContext<Options>) => MaybeAsync<NodeResult | undefined>;
+              readonly nodes: (file: string, context: PluginContext<Options>) => MaybeAsync<NodeResult | undefined>;
           }
     );
 
@@ -600,8 +595,8 @@ const buildPlugin = <Options, Prepared>(spec: PluginSpec<Options, Prepared>, dec
 
                 const freshPromise =
                     spec.prepare === undefined
-                        ? createNodesFromFiles((file) => evaluateFile(file, spec.nodes(file, options, pluginContext)), missed, options, context)
-                        : resolveMaybeAsync(spec.prepare(missed, options, pluginContext)).then((prepared) => createNodesFromFiles((file) => evaluateFile(file, spec.nodes(file, options, pluginContext, prepared)), missed, options, context));
+                        ? createNodesFromFiles((file) => evaluateFile(file, spec.nodes(file, pluginContext)), missed, options, context)
+                        : resolveMaybeAsync(spec.prepare(missed, pluginContext)).then((prepared) => createNodesFromFiles((file) => evaluateFile(file, spec.nodes(file, pluginContext, prepared)), missed, options, context));
 
                 return freshPromise
                     .then((freshResults) => persistFresh().then(() => [...hitResults, ...freshResults]))
