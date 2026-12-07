@@ -59,7 +59,7 @@ describe(ProcessTree, () => {
                 'malformed line ignored',
                 '',
             ].join('\n');
-            const spawner = ChildProcessSpawner.make((command) => Effect.as(Ref.update(seen, Array.appendAll(Array.filter([command], ChildProcess.isStandardCommand))), makeHandle(psOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) })));
+            const spawner = ChildProcessSpawner.make((command) => Ref.update(seen, Array.appendAll(Array.filter([command], ChildProcess.isStandardCommand))).pipe(Effect.as(makeHandle(psOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }))));
             const tree = yield* ProcessTree.read.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
             const [psCommand] = yield* Ref.get(seen);
             assertDefined(psCommand);
@@ -119,7 +119,7 @@ describe(ProcessTree, () => {
                 '/tmp/shared.log': DateTime.toDate(DateTime.makeUnsafe('2026-01-01T00:00:10.000Z')),
                 '/tmp/newer.log': DateTime.toDate(DateTime.makeUnsafe('2026-01-01T00:00:20.000Z')),
             };
-            const spawner = ChildProcessSpawner.make((command) => Effect.as(Ref.update(seen, Array.appendAll(Array.filter([command], ChildProcess.isStandardCommand))), makeHandle(lsofOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) })));
+            const spawner = ChildProcessSpawner.make((command) => Ref.update(seen, Array.appendAll(Array.filter([command], ChildProcess.isStandardCommand))).pipe(Effect.as(makeHandle(lsofOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }))));
             const fs = FileSystem.makeNoop({
                 stat: (path) =>
                     Ref.update(stated, Array.append(path)).pipe(
@@ -164,7 +164,7 @@ describe(ProcessTree, () => {
                 '/tmp/a.log': DateTime.toDate(DateTime.makeUnsafe('2026-01-01T00:00:05.000Z')),
                 '/tmp/b.log': DateTime.toDate(DateTime.makeUnsafe('2026-01-01T00:00:15.000Z')),
             };
-            const spawner = ChildProcessSpawner.make((command) => Effect.as(Ref.update(seen, Array.appendAll(Array.filter([command], ChildProcess.isStandardCommand))), makeHandle(lsofOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) })));
+            const spawner = ChildProcessSpawner.make((command) => Ref.update(seen, Array.appendAll(Array.filter([command], ChildProcess.isStandardCommand))).pipe(Effect.as(makeHandle(lsofOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }))));
             const fs = FileSystem.make({
                 ...FileSystem.makeNoop({}),
                 access: (path) =>
