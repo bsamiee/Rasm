@@ -1,6 +1,6 @@
 import { isValidSpanId, isValidTraceId, SeverityNumber, TraceFlags } from '@opentelemetry/api';
 import { ATTR_CODE_FUNCTION_NAME, ATTR_CODE_STACKTRACE, ATTR_EXCEPTION_MESSAGE, ATTR_EXCEPTION_STACKTRACE, ATTR_EXCEPTION_TYPE, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
-import { Array, Cause, Context, Effect, ErrorReporter, Formatter, Function, Layer, Logger, LogLevel, Match, Option, Order, Predicate, Record, Redactable, References, Schema, String, Struct, Tracer } from 'effect';
+import { Array, Cause, Context, Effect, ErrorReporter, Filter, Formatter, Function, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, Schema, type Scope, String, Struct, Tracer, Tuple } from 'effect';
 import type { OtlpResource } from 'effect/observability';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -12,8 +12,6 @@ const INVALID_KEY_CHAR = new RegExp(NEEDS_QUOTING.source, 'gu');
 // --- [MODELS] --------------------------------------------------------------------------
 
 const SourceOrigin = Schema.Struct({ fileName: Schema.NonEmptyString, lineNumber: Schema.Int, columnNumber: Schema.Int });
-
-const ConcreteSeverity = Schema.Literals(LogLevel.values.filter((level) => level !== 'All' && level !== 'None'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -97,42 +95,60 @@ const formatText = ({ body, attributes }: { readonly body: string; readonly attr
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const reported = new WeakSet<object>();
+const reporter = ErrorReporter.make(({ error, severity, attributes, fiber }) => {
+    Cause.fail(error).pipe(Effect.logWithLevel(severity), Effect.annotateLogs(attributes), Effect.runSyncExitWith(fiber.context));
+});
 
-const errorReporter: ErrorReporter.ErrorReporter = {
-    [ErrorReporter.TypeId]: ErrorReporter.TypeId,
-    report: ({ cause, fiber }) => {
-        const fresh = !reported.has(cause);
-        reported.add(cause);
-        cause.reasons
-            .values()
-            .filter(() => fresh)
-            .flatMap((reason) =>
-                Match.value(reason).pipe(
-                    Match.tag('Fail', ({ error }) => error),
-                    Match.tag('Die', ({ defect }) => defect),
-                    Match.option,
-                    Option.map((original) => ({ reason, original, entry: Option.liftPredicate(original, Predicate.isObjectOrArray) })),
-                    Option.toArray,
+const layer = <A, E, R>(
+    exporters: Layer.Layer<A, E, R>,
+    { sinks, level, filter = {} }: { readonly sinks: readonly (Logger.Logger<unknown, unknown> | Effect.Effect<Logger.Logger<unknown, unknown>, never, Scope.Scope>)[]; readonly level?: LogLevel.LogLevel | undefined; readonly filter?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined },
+) =>
+    Effect.gen(function* () {
+        const floor = level ?? (yield* References.MinimumLogLevel);
+        const pattern = new RegExp(
+            `^(${Record.keys(filter)
+                .toSorted(Order.flip(Order.mapInput(Order.Number, String.length)))
+                .map(RegExp.escape)
+                .join('|')})(?=\\.|$)`,
+            'u',
+        );
+        const threshold = (fiber: Logger.Options<unknown>['fiber']) =>
+            Array.findFirst(
+                [
+                    ...Record.get(fiber.getRef(References.CurrentLogAnnotations), 'scope').pipe(Option.filter(Predicate.isString), Option.toArray),
+                    ...Array.unfold(Context.getOption(fiber.context, Tracer.ParentSpan), (current) => Option.filterMap(current, Filter.tagged('Span')).pipe(Option.map(({ name, parent }) => Tuple.make(name, parent)))),
+                ],
+                (name) => Option.fromNullishOr(pattern.exec(name)?.[1]),
+            ).pipe(Option.flatMap((key) => Record.get(filter, key)));
+        const allows = (entry: Logger.Options<unknown>) =>
+            LogLevel.isGreaterThanOrEqualTo(
+                entry.logLevel,
+                Option.liftPredicate(entry.fiber, () => !Record.isEmptyRecord(filter)).pipe(
+                    Option.flatMap(threshold),
+                    Option.getOrElse(() => floor),
                 ),
-            )
-            .filter(({ original, entry }) => !Option.exists(entry, (value) => reported.has(value)) && !ErrorReporter.isIgnored(original))
-            .forEach(({ reason, entry }) => {
-                Option.toArray(entry).forEach((value) => {
-                    reported.add(value);
-                });
-                Cause.fromReasons([reason]).pipe(
-                    Effect.logWithLevel(entry.pipe(Option.filter(Predicate.hasProperty(ErrorReporter.severity)), Option.map(Struct.get(ErrorReporter.severity)), Option.filter(Schema.is(ConcreteSeverity)), Option.getOrElse(Function.constant<LogLevel.Severity>('Error')))),
-                    Effect.annotateLogs(entry.pipe(Option.map(ErrorReporter.getAttributes), Option.getOrElse(Record.empty<string, unknown>))),
-                    Effect.runSyncExitWith(fiber.context),
-                );
-            });
-    },
-};
-
-const withoutDefaultLogger = Effect.map(Logger.CurrentLoggers, (loggers) => new Set(loggers).difference(new Set([Logger.defaultLogger]))).pipe(Layer.effect(Logger.CurrentLoggers));
-
-const layer = <const Sinks extends Parameters<typeof Logger.layer>[0]>(sinks: Sinks) => Layer.merge(Logger.layer(sinks, { mergeWithExisting: true }).pipe(Layer.provide(withoutDefaultLogger)), ErrorReporter.layer([errorReporter], { mergeWithExisting: true }));
+            );
+        const loggers = yield* Logger.CurrentLoggers;
+        return Layer.merge(
+            Layer.succeed(References.MinimumLogLevel, Array.min([floor, ...Record.values(filter)], LogLevel.Order)),
+            Layer.succeed(
+                Logger.CurrentLoggers,
+                new Set(
+                    loggers.values().map((logger) =>
+                        Logger.make((entry: Logger.Options<unknown>) => {
+                            Option.match(Option.liftPredicate(entry, allows), { onNone: Function.constVoid, onSome: logger.log });
+                        }),
+                    ),
+                ),
+            ),
+        );
+    }).pipe(
+        Layer.unwrap,
+        Layer.provideMerge(exporters),
+        Layer.provideMerge(
+            Layer.merge(Logger.layer(sinks, { mergeWithExisting: true }).pipe(Layer.provide(Effect.map(Logger.CurrentLoggers, (loggers) => new Set(loggers).difference(new Set([Logger.defaultLogger]))).pipe(Layer.effect(Logger.CurrentLoggers)))), ErrorReporter.layer([reporter], { mergeWithExisting: true })),
+        ),
+    );
 
 const LogRecord = { make, formatText, layer } as const;
 

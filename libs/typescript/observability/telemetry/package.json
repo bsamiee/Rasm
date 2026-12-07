@@ -19,7 +19,6 @@
     },
     "exports": {
         "./browser": "./browser.ts",
-        "./log-filter": "./log-filter.ts",
         "./node": "./node.ts",
         "./operation-metrics": "./operation-metrics.ts",
         "./os-counters": "./os-counters.ts",
@@ -33,7 +32,6 @@
         },
         "exports": {
             "./browser": "./dist/browser.js",
-            "./log-filter": "./dist/log-filter.js",
             "./node": "./dist/node.js",
             "./operation-metrics": "./dist/operation-metrics.js",
             "./os-counters": "./dist/os-counters.js",

@@ -9,10 +9,9 @@ import type { ConfigurationModel, MetricProducerConfigModel } from '@opentelemet
 import type { IMetricReader, PushMetricExporter } from '@opentelemetry/sdk-metrics';
 import type { StartSdkFromConfigOptions, StartSdkFromEnvOptions } from '@opentelemetry/sdk-node';
 import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Equal, Exit, Formatter, Function, Layer, Logger, LogLevel, Match, MutableRef, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, type Scope, String, Struct } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Equal, Exit, Formatter, Function, Layer, Logger, LogLevel, Match, MutableRef, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { UserDirectories } from 'effect/persistence';
-import { LogFilter } from '#/log-filter';
 import { LogRecord } from '#/log-record';
 import { NodeMetrics } from '#/node-metrics';
 import { OtelRuntime } from '#/otel-runtime';
@@ -21,12 +20,9 @@ import { SystemLog } from '#/system-log';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface NodeOptions {
+interface NodeOptions extends Partial<Parameters<typeof LogRecord.layer>[1]> {
     readonly resource: Parameters<typeof Resource.configToAttributes>[0];
-    readonly level?: LogLevel.LogLevel | undefined;
-    readonly filter?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined;
     readonly file?: { readonly path: string; readonly rotation?: Parameters<typeof RotatingFile.toLogger>[2] | undefined } | undefined;
-    readonly sinks?: readonly (Logger.Logger<unknown, unknown> | Effect.Effect<Logger.Logger<unknown, unknown>, never, Scope.Scope>)[] | undefined;
     readonly metrics?: Parameters<typeof NodeMetrics.layer>[0] | undefined;
     readonly sdk?: StartSdkFromEnvOptions | undefined;
     readonly shutdownTimeout?: Duration.Input | undefined;
@@ -49,6 +45,7 @@ const CONFIG_DIAG_LEVELS: Record.ReadonlyRecord<string, DiagLogLevel> = { trace:
 const Token = Schema.Trim.pipe(Schema.decode(SchemaTransformation.toLowerCase()));
 const MetricProtocol = Token.pipe(Schema.decodeTo(Schema.Literals(Struct.keys(METRIC_EXPORTERS))));
 const LogTarget = Token.pipe(Schema.decodeTo(Schema.Literals(['file', 'stderr'])));
+const Level = Token.pipe(Schema.decodeTo(Schema.Literals(['all', 'trace', 'debug', 'info', 'notice', 'warn', 'warning', 'error', 'fatal', 'critical', 'none']).transform(['All', 'Trace', 'Debug', 'Info', 'Info', 'Warn', 'Warn', 'Error', 'Fatal', 'Fatal', 'None'])));
 const PositiveInt = Schema.Trim.pipe(Schema.decodeTo(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))));
 const ConfigAttributeValue = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.String.pipe(Schema.Array, Schema.mutable), Schema.Finite.pipe(Schema.Array, Schema.mutable), Schema.Boolean.pipe(Schema.Array, Schema.mutable)]);
 
@@ -290,34 +287,6 @@ const startFromConfigFile = Effect.fnUntraced(function* (configFile: string, opt
     );
 });
 
-const systemLogLayer = (record: ReturnType<typeof LogRecord.make>, serviceName: string, filter: { readonly level: LogLevel.LogLevel; readonly scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel> }) =>
-    Effect.serviceOption(SystemLog).pipe(
-        Effect.map(Option.map((log) => log.open(serviceName))),
-        Effect.flatMap(Effect.transposeOption),
-        Effect.map(
-            Option.match({
-                onNone: () => LogFilter.layer(filter),
-                onSome: (writeLine) =>
-                    Layer.merge(
-                        Logger.layer(
-                            [
-                                Logger.make((entry: Logger.Options<unknown>) => {
-                                    Array.liftPredicate((level: LogLevel.LogLevel): level is LogLevel.Severity => level !== 'All' && level !== 'None')(entry.logLevel).forEach((severity) => {
-                                        const formatted = record.log(entry);
-                                        writeLine(formatted.scope ?? serviceName, severity, () => LogRecord.formatText(formatted));
-                                    });
-                                }),
-                            ],
-                            { mergeWithExisting: true },
-                        ),
-                        Layer.succeed(References.MinimumLogLevel, 'Trace'),
-                    ).pipe(Layer.provideMerge(LogFilter.layer({ ...filter, enforceFloor: true }))),
-            }),
-        ),
-        Effect.catch((error) => Effect.logWarning('system log unavailable', Cause.fail(error)).pipe(Effect.as(LogFilter.layer(filter)))),
-        Layer.unwrap,
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const envContextLayer = Layer.unwrap(
@@ -386,17 +355,39 @@ const layer = (options: NodeOptions): Layer.Layer<never> => {
         Layer.effectDiscard,
     );
     return hooks.pipe(
-        Layer.provideMerge(systemLogLayer(record, resource.serviceName, { level: options.level ?? References.MinimumLogLevel.defaultValue(), scopes: options.filter ?? {} })),
         Layer.provideMerge(
-            Option.match(Option.fromUndefinedOr(getStringFromEnv('OTEL_CONFIG_FILE')), {
-                onNone: () => startFromEnv(options, options.shutdownTimeout ?? Duration.seconds(3)),
-                onSome: (configFile) => startFromConfigFile(configFile, options, options.shutdownTimeout ?? Duration.seconds(3)),
-            }).pipe(
-                Effect.catch((error) => warnFailure(error).pipe(Effect.as(Layer.empty))),
+            Effect.serviceOption(SystemLog).pipe(
+                Effect.map(Option.map((log) => log.open(resource.serviceName))),
+                Effect.flatMap(Effect.transposeOption),
+                Effect.map(
+                    Option.map((writeLine) =>
+                        Logger.make((entry: Logger.Options<unknown>) => {
+                            const formatted = record.log(entry);
+                            const message = () => LogRecord.formatText(formatted);
+                            Array.liftPredicate((level: LogLevel.LogLevel): level is LogLevel.Severity => level !== 'All' && level !== 'None')(entry.logLevel).forEach((severity) => {
+                                writeLine(formatted.scope ?? resource.serviceName, severity, message);
+                            });
+                        }),
+                    ),
+                ),
+                Effect.map((logger) => Layer.mergeAll(Layer.empty, ...Option.toArray(logger).map((current) => Layer.merge(Logger.layer([current], { mergeWithExisting: true }), Layer.succeed(References.MinimumLogLevel, 'Trace'))))),
+                Effect.catch((error) => Effect.logWarning('system log unavailable', Cause.fail(error)).pipe(Effect.as(Layer.empty))),
                 Layer.unwrap,
             ),
         ),
-        Layer.provideMerge([LogRecord.layer(sinks), Layer.succeed(Logger.LogToStderr, true), envContextLayer]),
+        Layer.provideMerge(
+            LogRecord.layer(
+                Option.match(Option.fromUndefinedOr(getStringFromEnv('OTEL_CONFIG_FILE')), {
+                    onNone: () => startFromEnv(options, options.shutdownTimeout ?? Duration.seconds(3)),
+                    onSome: (configFile) => startFromConfigFile(configFile, options, options.shutdownTimeout ?? Duration.seconds(3)),
+                }).pipe(
+                    Effect.catch((error) => warnFailure(error).pipe(Effect.as(Layer.empty))),
+                    Layer.unwrap,
+                ),
+                { sinks, level: options.level ?? References.MinimumLogLevel.defaultValue(), filter: options.filter },
+            ),
+        ),
+        Layer.provideMerge([Layer.succeed(Logger.LogToStderr, true), envContextLayer]),
     );
 };
 
@@ -404,8 +395,8 @@ const layerFromConfig = Effect.fnUntraced(function* (options: Omit<NodeOptions, 
     const { resource, target, level, filter, file, rotation, ...rest } = options;
     const settings = yield* Effect.all(
         {
-            level: Config.schema(LogFilter.Level, 'level').pipe(Config.option, Config.nested('log')),
-            filter: Config.schema(LogFilter.Scopes, 'filter').pipe(Config.option, Config.nested('log')),
+            level: Config.schema(Level, 'level').pipe(Config.option, Config.nested('log')),
+            filter: Config.Record(Schema.String, Level, 'filter', { trim: true }).pipe(Config.option, Config.nested('log')),
             target: Config.schema(LogTarget, 'target').pipe(Config.option, Config.nested('log')),
             size: Config.schema(RotatingFile.Size, 'size').pipe(Config.option, Config.nested('log')),
             age: Config.schema(RotatingFile.Age, 'age').pipe(Config.option, Config.nested('log')),

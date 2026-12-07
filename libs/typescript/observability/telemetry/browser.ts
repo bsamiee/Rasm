@@ -2,8 +2,7 @@ import { OtelLogger, OtelMetrics, OtelTracer, Resource } from '@effect/opentelem
 import type { Instrumentation, InstrumentationDeps, LogsConfig, RootConfig, TracesConfig } from '@opentelemetry/browser-sdk';
 import type { LocationDocumentProviderConfig } from '@opentelemetry/browser-sdk/document';
 import type { SessionIdGenerator, SessionStore } from '@opentelemetry/browser-sdk/session';
-import { Array, Cause, Context, Duration, Effect, Function, Layer, Logger, type LogLevel, Match, Metric, MutableRef, Option, Predicate, Record, type Scope, Semaphore, String, Struct } from 'effect';
-import { LogFilter } from '#/log-filter';
+import { Array, Cause, Context, Duration, Effect, Function, Layer, Logger, Match, Metric, MutableRef, Option, Predicate, Record, Semaphore, String, Struct } from 'effect';
 import { LogRecord } from '#/log-record';
 import { OtelRuntime } from '#/otel-runtime';
 
@@ -13,7 +12,7 @@ type LifecycleState = 'disabled' | 'starting' | 'enabled' | 'closed';
 
 type InstrumentationConfigs = { readonly [K in keyof typeof INSTRUMENTATIONS]?: Parameters<(typeof INSTRUMENTATIONS)[K]['start']>[0] };
 
-interface BrowserOptions extends Pick<RootConfig, 'setGlobals' | 'logLevel' | 'batchProcessorConfig'> {
+interface BrowserOptions extends Pick<RootConfig, 'setGlobals' | 'logLevel' | 'batchProcessorConfig'>, Partial<Parameters<typeof LogRecord.layer>[1]> {
     readonly resource: Parameters<typeof Resource.configToAttributes>[0];
     readonly baseUrl?: string | undefined;
     readonly headers?: Record.ReadonlyRecord<string, string> | undefined;
@@ -25,9 +24,6 @@ interface BrowserOptions extends Pick<RootConfig, 'setGlobals' | 'logLevel' | 'b
     readonly document?: false | LocationDocumentProviderConfig | undefined;
     readonly instrumentations?: false | InstrumentationConfigs | undefined;
     readonly extraInstrumentations?: readonly Instrumentation[] | undefined;
-    readonly level?: LogLevel.LogLevel | undefined;
-    readonly filter?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined;
-    readonly sinks?: readonly (Logger.Logger<unknown, unknown> | Effect.Effect<Logger.Logger<unknown, unknown>, never, Scope.Scope>)[] | undefined;
     readonly flushTimeout?: Duration.Input | undefined;
     readonly shutdownTimeout?: Duration.Input | undefined;
 }
@@ -209,8 +205,7 @@ class BrowserTelemetry extends Context.Service<
                 }),
             ),
             Layer.unwrap,
-            Layer.provideMerge(LogRecord.layer(options.sinks ?? [Logger.consolePrettyBrowser()])),
-            Layer.provideMerge(LogFilter.layer({ level: options.level, scopes: options.filter })),
+            (exporters) => LogRecord.layer(exporters, { ...options, sinks: options.sinks ?? [Logger.consolePrettyBrowser()] }),
         );
 }
 
