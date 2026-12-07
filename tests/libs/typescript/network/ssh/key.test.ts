@@ -36,9 +36,9 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('keys', (m
             const [, expectedKey] = keyOutput.stdout.trim().split(/\s+/u);
             const [, expectedCert] = certOutput.stdout.trim().split(/\s+/u);
             const clientPub = (yield* fs.readFileString(`${sshd.files.client}.pub`)).trim();
-            assert.strictEqual(Result.getOrThrow(SshKey.fingerprint(clientPub, 'sha256')), expectedKey);
-            assert.strictEqual(Result.getOrThrow(SshKey.fingerprint(rawCert, 'sha256')), expectedCert);
-            assert.isTrue(Result.getOrThrow(SshKey.fingerprint(clientPub, 'sha512')).startsWith('SHA512:'));
+            assert.strictEqual(yield* SshKey.fingerprint(clientPub, 'sha256'), expectedKey);
+            assert.strictEqual(yield* SshKey.fingerprint(rawCert, 'sha256'), expectedCert);
+            assert.isTrue((yield* SshKey.fingerprint(clientPub, 'sha512')).startsWith('SHA512:'));
         }),
     );
 
