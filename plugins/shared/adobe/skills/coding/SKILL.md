@@ -134,7 +134,7 @@ type PanelHandler<S, F> = (root: HTMLElement, fork: <A, X>(work: Effect.Effect<A
 const logFailure = <A, X, R>(effect: Effect.Effect<A, X, R>) => effect.pipe(Effect.tapCauseIf(Predicate.not(Cause.hasInterruptsOnly<X>), Effect.logError));
 
 const serve = <S = never, E = never, F = never>({
-    layer: pluginLayer,
+    layer,
     commands = {},
     panels = {},
 }: {
@@ -151,7 +151,7 @@ const serve = <S = never, E = never, F = never>({
             }).pipe(Effect.flatMap(Schema.decodeEffect(ManifestIdentity))),
             Schema.decodeUnknownEffect(Entrypoints)(entrypoints),
         ]);
-        const runtime = pluginLayer.pipe(
+        const runtime = layer.pipe(
             Layer.tapCause(Effect.logError),
             Layer.provideMerge(Layer.succeed(PluginManifest, manifest)),
             Layer.provideMerge(hostLayer),
@@ -186,7 +186,7 @@ const serve = <S = never, E = never, F = never>({
 
 Entry point rules:
 - `HostRuntime.layer` provides `uxp`, `fs`, host `Clock`, `Logger.LogToStderr` (`true`), `Path.layer`, and `Socket.layerWebSocketConstructorGlobal`
-- `PluginManifest` holds decoded manifest identity; `Layer.tapCause(Effect.logError)` logs `pluginLayer` startup failures during `plugin.create`
+- `PluginManifest` holds decoded manifest identity; `Layer.tapCause(Effect.logError)` logs `layer` startup failures during `plugin.create`
 - `Layer.provideMerge` preserves host `Clock` inside runtime context, and `NoInfer<S>` lets `layer` drive service requirements for commands and panels
 - `FiberMap` interrupts prior runs of one command id on rerun and clears on `cancel`
 - `ScopedRef` replaces panel scopes on `show` and closes them on `hide`, interrupting every forked fiber
@@ -353,29 +353,22 @@ const writeFields = (target: object, values: Record.ReadonlyRecord<string, unkno
 Host state outlasting a call (listener, preference outside undo, temporary file, socket) pairs acquisition and release in one `Scope`:
 
 ```ts
-const listen = (target: EventTarget, type: string, fork: (work: Effect.Effect<void, HostError>) => void, work: Effect.Effect<void, HostError>) => {
-    const handler = (): void => {
-        fork(work);
-    };
-    return Effect.acquireRelease(
+const listen = (target: EventTarget, type: string, handler: () => void) =>
+    Effect.acquireRelease(
         Effect.sync(() => target.addEventListener(type, handler)),
         () => Effect.sync(() => target.removeEventListener(type, handler)),
     );
-};
-
-const restore = (target: object, saved: Record.ReadonlyRecord<string, unknown>) =>
-    Effect.validate(Record.toEntries(saved), ([key, value]) => Effect.try({ try: () => Object.assign(target, { [key]: value }), catch: HostError.refused(`restore of ${key}`) }), { discard: true }).pipe(Effect.orDie);
 
 const preserve = <T extends object>(target: T, replacements: Partial<T>, held: readonly string[] = Struct.keys(replacements)) => {
     const refused = HostError.refused(`preferences ${held.join(', ')}`);
     return Effect.acquireRelease(
         Effect.try({ try: () => Record.fromIterableWith(held, (key): readonly [string, unknown] => [key, Reflect.get(target, key)]), catch: refused }),
-        (saved) => restore(target, saved),
+        (saved) => Effect.validate(Record.toEntries(saved), ([key, value]) => Effect.try({ try: () => Object.assign(target, { [key]: value }), catch: HostError.refused(`restore of ${key}`) }), { discard: true }).pipe(Effect.orDie),
     ).pipe(Effect.tap(Effect.try({ try: () => Object.assign(target, replacements), catch: refused })));
 };
 ```
 
-`preserve` reads every `held` key via `Reflect.get` (reaching prototype accessors `Struct.pick` skips) before writing `replacements`, and `restore` accumulates refusals with `Effect.orDie` for infallible finalizers.
+`preserve` reads every `held` key via `Reflect.get` (reaching prototype accessors `Struct.pick` skips) before writing `replacements`, and its release accumulates refusals with `Effect.orDie` for infallible finalizers.
 
 Each host groups mutations into one undo step through one call:
 

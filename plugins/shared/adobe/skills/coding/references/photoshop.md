@@ -18,7 +18,7 @@ const playCommands = (commands: ActionDescriptor[]) =>
         Effect.tryPromise({ try: () => action.batchPlay(commands, {}), catch: HostError.refused(Array.map(commands, Struct.get('_obj')).join(', ')) }),
         (replies) =>
             Option.match(
-                Array.findFirst(Array.zip(commands, replies), ([{ _obj: command }, reply]) => Option.map(Schema.decodeUnknownOption(ErrorDescriptor)(reply), HostError.refused(command))),
+                Array.findFirst(Array.zip(commands, replies), ([command, reply]) => Option.map(Schema.decodeUnknownOption(ErrorDescriptor)(reply), HostError.refused(command._obj))),
                 { onNone: () => Effect.succeed(replies), onSome: Effect.fail },
             ),
     );
@@ -44,7 +44,7 @@ const runAsModal = Effect.fnUntraced(function* <A, E, R>(commandName: string, bo
         catch: (cause) =>
             Option.match(Schema.decodeUnknownOption(Rejected)(cause), {
                 onNone: () => HostError.refused(commandName)(cause),
-                onSome: ({ number: _tag }) => HostError.of({ _tag }, commandName)(cause),
+                onSome: ({ number }) => HostError.of({ _tag: number }, commandName)(cause),
             }),
     });
     return yield* Deferred.await(outcome);
@@ -58,9 +58,10 @@ const runWithHistory = <A, E, R>(name: string, body: Effect.Effect<A, E | HostEr
                 Effect.acquireRelease(
                     Effect.tryPromise({ try: () => hostControl.suspendHistory({ documentID: id, name }), catch: HostError.refused(`suspendHistory of document ${id}`) }),
                     (suspension, exit) =>
-                        action.validateReference({ _ref: 'document', _id: id })
-                            ? Effect.tryPromise({ try: () => hostControl.resumeHistory(suspension, Exit.isSuccess(exit)), catch: HostError.refused(`resumeHistory of document ${id}`) }).pipe(Effect.orDie)
-                            : Effect.void,
+                        Effect.tryPromise({ try: () => hostControl.resumeHistory(suspension, Exit.isSuccess(exit)), catch: HostError.refused(`resumeHistory of document ${id}`) }).pipe(
+                            Effect.orDie,
+                            Effect.when(Effect.succeed(action.validateReference({ _ref: 'document', _id: id }))),
+                        ),
                 ),
             { discard: true },
         ).pipe(Effect.andThen(body), Effect.scoped),

@@ -60,20 +60,20 @@ Mutations build actions and add them inside one synchronous `lockedAccess` and `
 ```ts
 import type { Project, ProjectItem } from '@adobe/premierepro';
 
-const renameItems = (project: Project, items: readonly ProjectItem[], undo: string, name: (item: ProjectItem) => string) =>
+const renameItems = (project: Project, items: readonly ProjectItem[], { undo, name }: { readonly undo: string; readonly name: (item: ProjectItem) => string }) =>
     Effect.try({
         try: () => {
-            let refused: readonly string[] = [];
+            const refused = MutableRef.make<readonly string[]>([]);
             project.lockedAccess(() => {
                 const planned = Array.map(items, (item) => ({ label: item.name, action: item.createSetNameAction(name(item)) }));
                 project.executeTransaction((compound) => {
-                    refused = Array.filterMap(planned, ({ label, action }) => (compound.addAction(action) ? Result.failVoid : Result.succeed(label)));
+                    MutableRef.set(refused, Array.filterMap(planned, ({ label, action }) => (compound.addAction(action) ? Result.failVoid : Result.succeed(label))));
                 }, undo);
             });
-            return refused;
+            return MutableRef.get(refused);
         },
         catch: HostError.refused(undo),
-    }).pipe(Effect.flatMap(Array.match({ onEmpty: () => Effect.succeed(items.length), onNonEmpty: (refused) => Effect.fail(HostError.refused(undo)({ refused })) })));
+    }).pipe(Effect.filterOrFail(Array.isReadonlyArrayEmpty, (refused) => HostError.refused(undo)({ refused })), Effect.as(items.length));
 ```
 
 `renameItems` accepts items read before locking, builds every action before adding any (a throwing `name` adds none), and stores `refused` outside its callback where `lockedAccess` returns `true` and drops callback return values.

@@ -18,19 +18,14 @@ After Effects UXP exposes `require('aftereffects')` holding `app`, DOM classes, 
 `app.beginUndoGroup(label)` and `app.endUndoGroup()` group edits into one History step with no rollback API, leaving prior mutations inside that group on failure. `app.beginSuppressDialogs()` suppresses alerts and `app.endSuppressDialogs(false)` restores dialogs without showing suppressed alerts:
 
 ```ts
-const bracket = <T extends object>(
-    target: T,
-    subject: string,
-    begin: (host: T) => unknown,
-    end: (host: T) => unknown,
-) =>
+const bracket = (subject: string, { begin, end }: { readonly begin: () => unknown; readonly end: () => unknown }) =>
     Effect.acquireRelease(
-        Effect.try({ try: () => begin(target), catch: HostError.refused(subject) }),
-        () => Effect.ignore(Effect.try({ try: () => end(target), catch: HostError.refused(subject) }), { log: 'Debug' }),
+        Effect.try({ try: begin, catch: HostError.refused(subject) }),
+        () => Effect.ignore(Effect.try({ try: end, catch: HostError.refused(subject) }), { log: 'Debug' }),
     );
 
-const suppressDialogs = (app: AfterEffectsApp) => bracket(app, 'dialog suppression', (host) => host.beginSuppressDialogs(), (host) => host.endSuppressDialogs(false));
-const undoGroup = (app: AfterEffectsApp, label: string) => bracket(app, `undo group ${label}`, (host) => host.beginUndoGroup(label), (host) => host.endUndoGroup());
+const suppressDialogs = (app: AfterEffectsApp) => bracket('dialog suppression', { begin: () => app.beginSuppressDialogs(), end: () => app.endSuppressDialogs(false) });
+const undoGroup = (app: AfterEffectsApp, label: string) => bracket(`undo group ${label}`, { begin: () => app.beginUndoGroup(label), end: () => app.endUndoGroup() });
 ```
 
 `AfterEffectsApp` is the typed `app` object decoded from `require('aftereffects')`. Passing `true` to `endSuppressDialogs` displays accumulated alerts on exit.

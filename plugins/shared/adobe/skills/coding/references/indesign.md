@@ -40,32 +40,28 @@ const owning =
     <A>(member: keyof A & string) =>
     <T>(value: T): value is T & A =>
         Predicate.hasProperty(value, 'toSpecifier') && Predicate.hasProperty(value, member);
-const isDomObject = owning<InDesignDOMObject<unknown>>('toSpecifier');
-
-const idStepKind = (steps: readonly SpecifierStep[], end: Option.Option<readonly SpecifierStep[]>): Option.Option<string> =>
-    Option.isNone(end)
-        ? Array.last(steps).pipe(
-              Option.filter(({ selector }) => Option.exists(selector, (step) => step._tag === 'Key' && step.key === 'id')),
-              Option.map(Struct.get('kind')),
-          )
-        : Option.none();
 
 const resolve = Effect.fn('InDesign.resolve')(function* (specifier: Specifier, parseSpecifier: (path: string) => Option.Option<Specifier>) {
     const { app, ScriptLanguage } = yield* InDesign;
-    const readKind = (path: string) => Option.flatMap(parseSpecifier(path), ({ steps, end }) => idStepKind(steps, end));
+    const readKind = (path: string) =>
+        parseSpecifier(path).pipe(
+            Option.filter(({ end }) => Option.isNone(end)),
+            Option.flatMap(({ steps }) => Array.last(steps)),
+            Option.filter(({ selector }) => Option.exists(selector, (step) => step._tag === 'Key' && step.key === 'id')),
+            Option.map(Struct.get('kind')),
+        );
     const resolvePath = (path: string): Option.Option<InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[]> => {
         const requested = readKind(path);
-        const valid = (each: unknown): each is InDesignDOMObject<unknown> => isDomObject(each) && each.isValid && (Option.isNone(requested) || Equal.equals(readKind(each.toSpecifier()), requested));
+        const valid = (each: unknown): each is InDesignDOMObject<unknown> => owning<InDesignDOMObject<unknown>>('toSpecifier')(each) && each.isValid && (Option.isNone(requested) || Equal.equals(readKind(each.toSpecifier()), requested));
         return Option.filter(
             Option.liftThrowable((): unknown => app.doScript('resolve(arguments[0])', ScriptLanguage.JAVASCRIPT, [path]))(),
             (found): found is InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[] => (Array.isArray(found) ? found.every(valid) : valid(found)),
         );
     };
     const hasSelector = Array.last(specifier.steps).pipe(Option.exists(({ selector }) => Option.isSome(selector)));
-    return yield* Option.match(resolvePath(specifier.path), {
-        onSome: (found) => Effect.succeed(specifier.root || hasSelector ? found : Array.ensure(found)),
-        onNone: () => Effect.fail(HostError.refused(`resolve ${specifier.path}`)()),
-    });
+    return yield* Effect.fromOption(resolvePath(specifier.path), () => HostError.refused(`resolve ${specifier.path}`)()).pipe(
+        Effect.map((found) => (specifier.root || hasSelector ? found : Array.ensure(found))),
+    );
 });
 ```
 
@@ -128,13 +124,13 @@ const runInUndoStep = Effect.fn('InDesign.runInUndoStep')(function* <A, E, R>(la
     const services = yield* Effect.context<R>();
     const opened = app.documents.everyItem().id;
     yield* preserve(app.scriptPreferences, { userInteractionLevel: UserInteractionLevels.NEVER_INTERACT });
-    let outcome: Option.Option<Exit.Exit<A, E>> = Option.none();
+    const outcome = MutableRef.make(Option.none<Exit.Exit<A, E>>());
     const step = Effect.try({
         try: () =>
             app.doScript(
                 () => {
                     const exit = Effect.runSyncExitWith(services)(body);
-                    outcome = Option.some(exit);
+                    MutableRef.set(outcome, Option.some(exit));
                     Exit.match(exit, {
                         onSuccess: Function.constVoid,
                         onFailure: (cause) => {
@@ -150,8 +146,8 @@ const runInUndoStep = Effect.fn('InDesign.runInUndoStep')(function* <A, E, R>(la
         catch: HostError.refused(label),
     });
     const exited = yield* step.pipe(
-        Effect.andThen(Effect.suspend(() => Option.match(outcome, { onSome: Effect.succeed, onNone: () => Effect.fail(HostError.refused(label)()) }))),
-        Effect.catch((error) => Option.match(outcome, { onSome: Effect.succeed, onNone: () => Effect.fail(error) })),
+        Effect.flatMap(() => Effect.fromOption(MutableRef.get(outcome), () => HostError.refused(label)())),
+        Effect.catch((error) => Effect.fromOption(MutableRef.get(outcome), () => error)),
     );
     return yield* Effect.onError(exited, () =>
         Effect.forEach(
@@ -251,7 +247,7 @@ Export reads persistent app-wide preferences, fails silently without throwing un
 ```ts
 import type { Page, PageItem, Spread } from 'adobe:indesign';
 
-const exportPng = Effect.fn('InDesign.exportPng')(function* (found: Page | Spread | PageItem, longestSide: number, nativePath: string, options: Record.ReadonlyRecord<string, unknown>) {
+const exportPng = Effect.fn('InDesign.exportPng')(function* (found: Page | Spread | PageItem, nativePath: string, { longestSide, options }: { readonly longestSide: number; readonly options: Record.ReadonlyRecord<string, unknown> }) {
     const [indesign, { fs }] = yield* Effect.all([InDesign, HostRuntime]);
     const { app, ExportFormat, PNGExportRangeEnum, PNGColorSpaceEnum, PNGQualityEnum } = indesign;
     const isDocumentPage = (each: Page | Spread | PageItem): each is Page => indesign.page(each) && indesign.spread(each.parent);

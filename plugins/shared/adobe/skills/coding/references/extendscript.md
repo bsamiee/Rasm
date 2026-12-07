@@ -42,7 +42,7 @@ Node lowers each caller body with `sourceMaps: true`, maps thrown lines via `nod
 
 ```ts
 import { SourceMap } from 'node:module';
-import { type EnvConfig, transformSync } from '@swc/wasm';
+import { transformSync } from '@swc/wasm';
 
 const Reply = Schema.Union([
     Schema.TaggedStruct('Value', { value: Schema.optionalKey(Schema.Json) }),
@@ -63,7 +63,7 @@ const SourceMapJson = Schema.fromJsonString(
     }),
 );
 
-const lower = Effect.fn('ExtendScript.lower')(function* (code: string, filename: string, rewrite: (js: string) => string, env?: EnvConfig) {
+const lower = Effect.fn('ExtendScript.lower')(function* (code: string, filename: string, rewrite: (js: string) => string) {
     const charset: 'ascii' = 'ascii';
     const jsc = { output: { charset }, assumptions: { iterableIsArray: true } };
     const output = yield* Effect.try({
@@ -71,7 +71,7 @@ const lower = Effect.fn('ExtendScript.lower')(function* (code: string, filename:
             transformSync(code, {
                 filename,
                 isModule: false,
-                env: env ?? { targets: { ie: '6' }, exclude: ['transform-typeof-symbol'] },
+                env: { targets: { ie: '6' }, exclude: ['transform-typeof-symbol'] },
                 jsc,
                 sourceMaps: true,
             }),
@@ -83,16 +83,15 @@ const lower = Effect.fn('ExtendScript.lower')(function* (code: string, filename:
         const entry = sourceMap.findEntry(line - 1, Number.MAX_SAFE_INTEGER);
         return 'generatedLine' in entry && entry.generatedLine === line - 1 && Number.isInteger(entry.originalLine) ? Option.some(entry.originalLine + 1) : Option.none();
     };
-    return { code: env === undefined ? rewrite(output.code) : output.code, origin };
+    return { code: rewrite(output.code), origin };
 });
 
-const wrapEnvelope = (source: string, host: string, es5Shim: string, es5Sham: string) =>
+const wrapEnvelope = (source: string, host: string, polyfills: string) =>
     [
         '(function (self) {',
         source,
         "if (typeof Object.keys !== 'function') {",
-        es5Shim,
-        es5Sham,
+        polyfills,
         '}',
         host,
         'return encodeURIComponent(host.reply(function () { return body.call(self); }));',
