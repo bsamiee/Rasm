@@ -1,23 +1,47 @@
-import { Cache, Cause, Context, Duration, Effect, Equal, Exit, FileSystem, Match, Option, Record } from 'effect';
+import { Array, Cache, Cause, Combiner, Context, Duration, Effect, Equal, Exit, FileSystem, flow, Match, Option, pipe, Record, Schema, Struct, Tuple } from 'effect';
 import { ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { createSourceIndex, type DblQuoted, ErrorCode, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
 import { analyze } from '#/analysis/analyze';
 import { ShellError } from '#/error';
 import { Scope } from '#/evaluation/scope';
-import { catalog } from '#/programs/catalog';
-import type { Usage } from '#/programs/usage';
+import { Carapace } from '#/programs/carapace';
+import { signatures } from '#/programs/signatures';
+import { Usage } from '#/programs/usage';
 import { Dialect } from '#/syntax/dialect';
 import { Editor } from '#/syntax/edit';
 import { Script } from '#/syntax/script';
 import { Tree } from '#/syntax/tree';
+import { chunks } from '#/usage/chunks';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Carried = Carapace.mapFields(Struct.assign({ programs: Schema.Record(Schema.String, Schema.Unknown) })).pipe(Schema.NonEmptyArray);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
     make: Effect.fnUntraced(function* (facts: { readonly processor: Processor; readonly programs?: readonly (typeof Usage.Encoded)[] }) {
         const [fs, spawner] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner]);
-        const programs = yield* catalog(facts.programs);
+        const carried = yield* Effect.orDie(Schema.decodeEffect(Carried)(chunks));
+        const named = pipe(
+            (yield* Effect.forEach([...signatures, ...(facts.programs ?? [])], (row) => Schema.decodeEffect(Usage)(row))).flatMap((row) => Array.cartesian([row.name, ...row.aliases], [row])),
+            Array.groupBy(Tuple.get(0)),
+            Record.map(flow(Array.map(Tuple.get(1)), (group) => group.reduce(merging.combine))),
+        );
+        const { version, groups } = Array.headNonEmpty(carried);
+        const live = yield* Carapace.release.pipe(Effect.map(Option.filter((installed: Pick<Carapace, 'version' | 'groups'>) => installed.version !== version || !Equal.equals(installed.groups, groups))), Effect.cachedWithTTL(cacheOnSuccess));
+        const usages = yield* Cache.makeWith(
+            Effect.fnUntraced(function* (program: string) {
+                const exported = yield* Option.match(yield* live, {
+                    onSome: ({ completers }) => (Record.has(completers, program) ? Carapace.describe(program) : Effect.succeedNone),
+                    onNone: () => Array.findFirst(carried, flow(Struct.get('programs'), Record.get(program))).pipe(Option.map(Schema.decodeUnknownEffect(Usage)), Effect.transposeOption, Effect.orDie),
+                });
+                return Option.makeReducer(merging).combine(exported, Record.get(named, program));
+            }),
+            { capacity: Number.POSITIVE_INFINITY, timeToLive: cacheOnSuccess },
+        );
+        const programs = (program: string) => Cache.get(usages, program);
         const read = (path: string) =>
             fs.readFileString(path).pipe(
                 Effect.map(Option.liftPredicate((body: string) => !body.includes('\0'))),
@@ -101,6 +125,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const cacheOnSuccess = <A, E>(exit: Exit.Exit<A, E>): Duration.Input => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
+const merging = Combiner.make((base: Usage, over: Usage) => base.merge(over));
 
 const split = (processor: Processor, node: Word | DblQuoted, word: Word): readonly (readonly [Word | DblQuoted, Word])[] =>
     Option.liftPredicate(word, ({ parts }) => parts.some((part) => part.type === 'Lit' && part.value.includes('{'))).pipe(
