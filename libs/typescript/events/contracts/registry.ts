@@ -1,7 +1,7 @@
-import { type Client, Compatibility, LifecyclePolicy, RuleMode, SchemaRegistryClient, SubjectNameStrategyType, ValidationRulesExecution } from '@confluentinc/schemaregistry';
+import { type Client, SchemaRegistryClient } from '@confluentinc/schemaregistry';
 import { Config, Context, Duration, Effect, Layer, Schema, SchemaGetter } from 'effect';
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
-import { ContractError } from '#/error';
+import { ContractError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -41,37 +41,40 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/event-cont
     make: Effect.fnUntraced(function* (config: RegistryConfig) {
         const context = yield* Effect.context<never>();
         const http = yield* HttpClient.HttpClient;
-        const fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-            const request = new Request(input, init);
-            return Effect.runPromiseWith(context)(
-                Effect.promise(() => request.bytes()).pipe(
-                    Effect.flatMap((body) => http.execute(HttpClientRequest.setBody(HttpClientRequest.fromWeb(request), body.byteLength === 0 ? HttpBody.empty : HttpBody.uint8Array(body, request.headers.get('content-type') ?? undefined)))),
-                    Effect.flatMap((response) => Effect.map(response.arrayBuffer, (bytes) => new Response(bytes.byteLength === 0 ? null : bytes, { status: response.status, headers: response.headers }))),
-                    Effect.catch((error) => Effect.die(new TypeError('fetch failed', { cause: error }))),
-                ),
-                { signal: request.signal },
-            );
-        };
         const configuration = ContractError.of({ _tag: 'Configuration' }, config.baseURLs[0]);
         const encoded = yield* Effect.mapError(Schema.encodeEffect(RegistryConfig)(config), configuration);
-        const client = yield* Effect.acquireRelease(Effect.try({ try: () => SchemaRegistryClient.newClient({ ...encoded, createAxiosDefaults: { adapter: 'fetch', env: { fetch } } }), catch: configuration }), (opened) => Effect.promise(() => Promise.resolve(opened.close())));
+        const client = yield* Effect.acquireRelease(
+            Effect.try({
+                try: () =>
+                    SchemaRegistryClient.newClient({
+                        ...encoded,
+                        createAxiosDefaults: {
+                            adapter: 'fetch',
+                            env: {
+                                fetch: (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+                                    const request = new Request(input, init);
+                                    return Effect.runPromiseWith(context)(
+                                        Effect.promise(() => request.bytes()).pipe(
+                                            Effect.flatMap((body) => http.execute(HttpClientRequest.setBody(HttpClientRequest.fromWeb(request), body.byteLength === 0 ? HttpBody.empty : HttpBody.uint8Array(body, request.headers.get('content-type') ?? undefined)))),
+                                            Effect.flatMap((response) => Effect.map(response.arrayBuffer, (bytes) => new Response(bytes.byteLength === 0 ? null : bytes, { status: response.status, headers: response.headers }))),
+                                            Effect.catch((error) => Effect.die(new TypeError('fetch failed', { cause: error }))),
+                                        ),
+                                        { signal: request.signal },
+                                    );
+                                },
+                            },
+                        },
+                    }),
+                catch: configuration,
+            }),
+            (opened) => Effect.promise(() => Promise.resolve(opened.close())),
+        );
         return {
             client,
             call: <A>(subject: string, run: (client: Client) => Promise<A>) => Effect.tryPromise({ try: () => run(client), catch: ContractError.fromForeign(subject) }),
         };
     }),
 }) {
-    // --- [SCHEMAS]
-
-    static readonly Config = RegistryConfig;
-    static readonly Compatibility = Schema.Enum(Compatibility);
-    static readonly RuleMode = Schema.Enum(RuleMode);
-    static readonly LifecyclePolicy = Schema.Enum(LifecyclePolicy);
-    static readonly SubjectNameStrategy = Schema.Enum(SubjectNameStrategyType);
-    static readonly ValidationRulesExecution = Schema.Enum(ValidationRulesExecution);
-
-    // --- [LAYERS]
-
     static readonly layer = (config: RegistryConfig) => Layer.effect(SchemaRegistry, SchemaRegistry.make(config));
     static readonly layerConfig = (config: Config.Wrap<RegistryConfig>) => Layer.effect(SchemaRegistry, Config.unwrap(config).pipe(Effect.flatMap(SchemaRegistry.make)));
     static readonly layerMock = Layer.provide(SchemaRegistry.layer({ baseURLs: ['mock://'] }), FetchHttpClient.layer);

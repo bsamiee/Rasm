@@ -1,22 +1,13 @@
-import { JSON_TYPE, JsonDeserializer, type JsonSerdeConfig, JsonSerializer, type SchemaInfo } from '@confluentinc/schemaregistry';
-import { Effect, identity, JsonSchema, Option, Record, Result, Schema, type SchemaAST, Struct } from 'effect';
-import { ContractError } from '#/error';
+import { JSON_TYPE, JsonDeserializer, type JsonSerdeConfig, JsonSerializer } from '@confluentinc/schemaregistry';
+import { Effect, identity, JsonSchema, Option, Record, Result, Schema, Struct } from 'effect';
+import { ContractError } from '#/errors';
 import { ConfluentSerde } from '#/serde';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type JsonOptions = Schema.ToJsonSchemaOptions &
-    ConfluentSerde['registerOptions'] &
-    ConfluentSerde['codecOptions'] &
-    Pick<JsonSerdeConfig, 'validate'> & {
-        readonly dialect?: keyof typeof dialects;
-        readonly title?: string;
-        readonly parseOptions?: SchemaAST.ParseOptions;
-    };
+type JsonOptions = ConfluentSerde & JsonSerdeConfig & Schema.ToJsonSchemaOptions & { readonly dialect?: keyof typeof dialects; readonly title?: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
-
-const confluentAnnotationKeys = new Set(['confluent:tags', 'confluent:rules']);
 
 const decodeTitle = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ title: Schema.NonEmptyString })));
 
@@ -29,39 +20,32 @@ const dialects = {
 
 const toJsonSchema = <S extends Schema.Top>(schema: S, options: JsonOptions = {}): JsonSchema.JsonSchema => {
     const dialect = dialects[options.dialect ?? 'draft-2020-12'];
-    const document = dialect.convert(Schema.toJsonSchemaDocument(schema, { ...options, includeAnnotationKey: (key) => confluentAnnotationKeys.has(key) || (options.includeAnnotationKey?.(key) ?? false) }));
+    const document = dialect.convert(Schema.toJsonSchemaDocument(schema, { ...options, includeAnnotationKey: (key) => ['confluent:tags', 'confluent:rules'].includes(key) || (options.includeAnnotationKey?.(key) ?? false) }));
     return { $schema: dialect.$schema, ...document.schema, ...Struct.pick(options, ['title']), ...(Record.isEmptyRecord(document.definitions) ? {} : { [dialect.definitions]: document.definitions }) };
 };
 
-const toSchemaInfo = <S extends Schema.Top>(schema: S, options?: JsonOptions): Result.Result<SchemaInfo, ContractError> =>
-    Result.try({ try: () => toJsonSchema(schema, options), catch: ContractError.fromForeign(JSON_TYPE) }).pipe(Result.flatMap((jsonSchema) => ConfluentSerde.buildSchemaInfo(jsonSchema, JSON_TYPE, options)));
+const toSchemaInfo = <S extends Schema.Top>(schema: S, options: JsonOptions = {}) => Result.try({ try: () => toJsonSchema(schema, options), catch: ContractError.fromForeign(JSON_TYPE) }).pipe(Result.flatMap((document) => ConfluentSerde.toSchemaInfo(JSON_TYPE)(document, options)));
 
-const register = <S extends Schema.Top>(subject: string, schema: S, options?: JsonOptions) => ConfluentSerde.register(subject, () => toSchemaInfo(schema, options), options);
-
-const codec = Effect.fnUntraced(function* <S extends Schema.Top>(schema: S, options: JsonOptions = {}) {
-    const schemaInfo = yield* Effect.fromResult(toSchemaInfo(schema, options));
-    const json = Schema.toCodecJson(schema);
-    return yield* ConfluentSerde.codec({
-        options,
-        recordName: decodeTitle(schemaInfo.schema).pipe(
-            Option.map(({ title }) => title),
-            Option.getOrUndefined,
+const codec = <S extends Schema.Top>(schema: S, options: JsonOptions = {}) =>
+    toSchemaInfo(schema, options).pipe(
+        Effect.fromResult,
+        Effect.flatMap((schemaInfo) =>
+            ConfluentSerde.codec({
+                message: Schema.toCodecJson(schema),
+                schemaInfo,
+                recordName: decodeTitle(schemaInfo.schema).pipe(Option.map(Struct.get('title')), Option.getOrUndefined),
+                Serializer: JsonSerializer,
+                Deserializer: JsonDeserializer,
+                options: { keywords: ['confluent:rules'], ...options },
+            }),
         ),
-        schemaInfo,
-        Serializer: JsonSerializer,
-        Deserializer: JsonDeserializer,
-        config: { keywords: ['confluent:rules'], ...Struct.pick(options, ['validate']) },
-        toMessage: (value: S['Type'], topic) => Schema.encodeEffect(json)(value, options.parseOptions).pipe(Effect.mapError(ContractError.fromForeign(topic))),
-        fromMessage: (message, topic) => Schema.decodeUnknownEffect(json)(message, options.parseOptions).pipe(Effect.mapError(ContractError.fromForeign(topic))),
-    });
-});
+    );
 
 const JsonContract = {
     toJsonSchema,
     toSchemaInfo,
-    register,
     codec,
-} as const;
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
