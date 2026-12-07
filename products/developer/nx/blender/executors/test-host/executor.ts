@@ -2,51 +2,14 @@ import { tmpdir } from 'node:os';
 import { executor } from '@rasm/nx/executor';
 import { paths } from '@rasm/nx/paths';
 import { run } from '@rasm/process/run';
-import { Cause, Config, Console, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Config, Console, Effect, FileSystem, Option, Path, Predicate, Record, Schema, Stream, String } from 'effect';
 import { Xml } from 'effect/encoding';
-import { manifest } from '#/manifest';
+import { BlenderError } from '#/errors';
+import { Manifest } from '#/manifest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-const parseTestsuites = Effect.fnUntraced(function* (xmlText: string, file: string) {
-    const events = yield* Stream.make(xmlText).pipe(
-        Stream.pipeThroughChannel(Xml.decodeString()),
-        Stream.runCollect,
-        Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} is not valid JUnit XML`)),
-    );
-    const select = (selector: readonly string[]) =>
-        Stream.fromIterable(events).pipe(
-            Stream.pipeThroughChannel(Xml.elements(selector)),
-            Stream.runCollect,
-            Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} is not valid JUnit XML`)),
-        );
-    const nested = yield* select(['testsuites', 'testsuite']);
-    return nested.length > 0 ? nested : yield* select(['testsuite']);
-});
-
-const verifyJunitReport = Effect.fnUntraced(function* (reportFile: string, expectedCases: readonly string[], projectName: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const reportText = yield* fs.readFileString(reportFile).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.fail(new Cause.NoSuchElementError(`${projectName} completed without writing ${reportFile}`))));
-    const suites = yield* parseTestsuites(reportText, reportFile);
-    const [suite] = yield* Effect.fromOption(
-        Option.liftPredicate(suites, (items): items is [Xml.Element] => items.length === 1),
-        () => new Cause.UnknownError(suites.length, `${reportFile} expected 1 testsuite element, found ${suites.length}`),
-    );
-    const count = (attr: string) => Number(suite.attributes[attr] ?? 'NaN');
-    const [tests, skipped, failures, errors] = [count('tests'), count('skipped'), count('failures'), count('errors')];
-    yield* skipped !== 0 || failures !== 0 || errors !== 0 ? Effect.fail(new Cause.UnknownError({ skipped, failures, errors }, `${reportFile} reported skipped=${skipped}, failures=${failures}, errors=${errors}`)) : Effect.void;
-    const actualCases = suite.children
-        .filter((child): child is Xml.Element => Predicate.isObject(child) && child.name === 'testcase')
-        .map((node) => {
-            const rawName = node.attributes['name'] ?? '';
-            return /^[^[]+\[(?<caseName>[^\]]+)\]$/u.exec(rawName)?.groups?.['caseName'] ?? rawName;
-        })
-        .toSorted();
-    const expectedSorted = expectedCases.toSorted();
-    yield* tests !== expectedSorted.length || actualCases.length !== expectedSorted.length || actualCases.some((item, index) => item !== expectedSorted[index])
-        ? Effect.fail(new Cause.UnknownError({ actual: actualCases, expected: expectedSorted }, `${reportFile} cases [${actualCases.join(', ')}] do not match expected [${expectedSorted.join(', ')}]`))
-        : Effect.void;
-});
+const Totals = Schema.Struct({ tests: Schema.NumberFromString, skipped: Schema.NumberFromString, failures: Schema.NumberFromString, errors: Schema.NumberFromString });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -61,45 +24,74 @@ const testBlenderHost = executor(
     }).annotate({
         description: 'Runs Blender host tests or benchmarks against the packed extension archive through blender on PATH and verifies the JUnit XML and case results',
     }),
-    function* ({ manifest: manifestFile, workspace, mode, testSupport, blenderBin, artifactsPath, __unparsed__: words }, { files, project, projectGraph, root, targetName = 'test-host' }) {
-        const [fs, path, envArtifacts] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_TEST_ARTIFACTS'))]);
-        const declaredPath = path.resolve(root, manifestFile);
-        const casesDir = path.resolve(root, project.data.root);
-        const declared = yield* manifest.parse(yield* fs.readFileString(declaredPath), manifestFile);
-        const matching = yield* manifest.matchArchives(root, yield* files, declared, `${project.name}:${targetName}`);
-        yield* matching.length > 1 ? Effect.fail(new Cause.UnknownError(matching.map(Struct.get('at')), `${project.name} found multiple ${declared.id} ${declared.version} archives for this platform`)) : Effect.void;
-        const [{ at }] = matching;
-        const expectedCases = (yield* fs.glob(`${mode}_*.py`, { root: casesDir })).map((file) => path.basename(file, '.py')).toSorted();
-        yield* expectedCases.length === 0 ? Effect.fail(new Cause.NoSuchElementError(`${casesDir} holds no ${mode}_*.py cases`)) : Effect.void;
-        const normalizedSupport = paths.normalizeRoot(testSupport);
-        const runner = yield* Effect.fromNullishOr(Record.values(projectGraph.nodes).find(({ data }) => data.root === normalizedSupport)).pipe(Effect.mapError(() => new Cause.NoSuchElementError(`${testSupport} is not a uv workspace member`)));
-        const artifactsBase = artifactsPath ?? Option.getOrElse(envArtifacts, () => path.join(tmpdir(), 'blender-tests'));
-        const directory = path.resolve(root, artifactsBase, project.name, mode);
+    function* ({ manifest, workspace, mode, testSupport, blenderBin, artifactsPath, __unparsed__ }, { files, project, projectGraph, root, targetName = 'test-host' }) {
+        const [fs, path, environment] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_TEST_ARTIFACTS'))]);
+        const subject = `${project.name}:${targetName}`;
+        const [declaredPath, cases] = [path.resolve(root, manifest), path.resolve(root, project.data.root)];
+        const declared = yield* Manifest.parse(yield* fs.readFileString(declaredPath), manifest);
+        const [archive] = yield* declared.archives(root, yield* files, subject).pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (archives) => BlenderError.of({ _tag: 'Ambiguous', archives }, subject)()));
+        const expected = yield* fs.glob(`${mode}_*.py`, { root: cases }).pipe(
+            Effect.map((found) => found.map((file) => path.basename(file, '.py')).toSorted()),
+            Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => BlenderError.of({ _tag: 'Missing', path: path.join(cases, `${mode}_*.py`) }, subject)()),
+        );
+        const runner = yield* Array.findFirst(Record.values(projectGraph.nodes), ({ data }) => data.root === paths.normalizeRoot(testSupport)).pipe(Effect.fromOption, Effect.mapError(BlenderError.of({ _tag: 'Missing', path: testSupport }, subject)));
+        const directory = path.resolve(root, artifactsPath ?? Option.getOrElse(environment, () => path.join(tmpdir(), 'blender-tests')), project.name, mode);
         yield* fs.makeDirectory(directory, { recursive: true });
         const artifacts = yield* fs.makeTempDirectory({ directory });
         yield* Console.log(`Blender test artifacts: ${artifacts}`);
-        const junitReport = path.join(artifacts, 'pytest.xml');
+        const report = path.join(artifacts, 'pytest.xml');
         const { stdout } = yield* run(
-            ['uv', 'run', '--locked', '--no-active', '--isolated', '--project', path.resolve(root, workspace), '--package', runner.name, '--no-default-groups', '--group', 'test', 'python', '-I', '-m', 'pytest', path.join(path.resolve(root, testSupport), 'installed.py'), '--junitxml', junitReport, ...words],
+            ['uv', 'run', '--locked', '--no-active', '--isolated', '--project', path.resolve(root, workspace), '--package', runner.name, '--no-default-groups', '--group', 'test', 'python', '-I', '-m', 'pytest', path.join(path.resolve(root, testSupport), 'installed.py'), '--junitxml', report, ...__unparsed__],
             {
                 cwd: root,
                 env: {
                     PYTEST_ADDOPTS: '',
                     PYTEST_PLUGINS: '',
                     BLENDER_TEST_ARTIFACTS: artifacts,
-                    BLENDER_TEST_ARCHIVE: at,
-                    BLENDER_TEST_CASES: casesDir,
-                    BLENDER_TEST_CONSUMER: path.dirname(declaredPath) === casesDir ? '1' : '0',
+                    BLENDER_TEST_ARCHIVE: archive,
+                    BLENDER_TEST_CASES: cases,
+                    BLENDER_TEST_CONSUMER: path.dirname(declaredPath) === cases ? '1' : '0',
                     BLENDER_TEST_MODE: mode,
                     ...(blenderBin !== undefined && { BLENDER_BIN: blenderBin }),
                 },
             },
         );
-        const trimmed = stdout.trim();
-        yield* String.isNonEmpty(trimmed) ? Console.log(trimmed) : Effect.void;
-        const resultFiles = yield* fs.glob('*/result.json', { root: artifacts });
-        yield* resultFiles.length === 0 ? Effect.fail(new Cause.NoSuchElementError(`${project.name} completed without a Blender case result in ${artifacts}`)) : Effect.void;
-        yield* verifyJunitReport(junitReport, expectedCases, project.name);
+        const output = String.trim(stdout);
+        yield* Effect.when(Console.log(output), Effect.succeed(String.isNonEmpty(output)));
+        yield* fs.glob('*/result.json', { root: artifacts }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => BlenderError.of({ _tag: 'Missing', path: path.join(artifacts, '*', 'result.json') }, subject)()));
+        const undecodable = BlenderError.of({ _tag: 'Undecodable' }, report);
+        const events = yield* fs.readFileString(report).pipe(
+            Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(BlenderError.of({ _tag: 'Missing', path: report }, subject)(cause))),
+            Effect.flatMap((text) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.runCollect, Effect.mapError(undecodable))),
+        );
+        const [suite] = yield* Effect.forEach([['testsuites', 'testsuite'], ['testsuite']], (selector) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.elements(selector)), Stream.runCollect)).pipe(
+            Effect.mapError(undecodable),
+            Effect.map(Array.flatten),
+            Effect.filterOrFail(Predicate.isTupleOf(1), () => undecodable()),
+        );
+        yield* Schema.decodeUnknownEffect(Totals)(suite.attributes).pipe(
+            Effect.mapError(undecodable),
+            Effect.filterOrFail(
+                ({ skipped, failures, errors }) => skipped === 0 && failures === 0 && errors === 0,
+                ({ skipped, failures, errors }) => BlenderError.of({ _tag: 'Failed', skipped, failures, errors }, report)(),
+            ),
+            Effect.map(({ tests }) => ({
+                tests,
+                actual: suite.children
+                    .filter((child): child is Xml.Element => Predicate.isObject(child) && child.name === 'testcase')
+                    .map(({ attributes: { name = '' } }) =>
+                        Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.String, '[', Schema.String, ']']))(name).pipe(
+                            Option.map(([, , parameter]) => parameter),
+                            Option.getOrElse(() => name),
+                        ),
+                    )
+                    .toSorted(),
+            })),
+            Effect.filterOrFail(
+                ({ tests, actual }) => tests === expected.length && Array.makeEquivalence(String.Equivalence)(actual, expected),
+                ({ actual }) => BlenderError.of({ _tag: 'Mismatch', expected: expected.join(', '), actual: actual.join(', ') }, report)(),
+            ),
+        );
     },
 );
 

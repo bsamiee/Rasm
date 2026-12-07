@@ -3,310 +3,211 @@ import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
-import { Array, Cause, Effect, FileSystem, Record, Schema, Struct } from 'effect';
-import { Toml } from 'effect/encoding';
+import { run } from '@rasm/process/run';
+import { Array, Effect, FileSystem, Predicate, Record, Schema, String, Struct } from 'effect';
 import which from 'which';
-import { manifest } from '#/manifest';
-import { resolveWorkspaces } from '#/workspace';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface CaseModes {
-    readonly hasCase: boolean;
-    readonly hasUi: boolean;
-    readonly hasBench: boolean;
-}
-
-interface SuiteTargetBase {
-    readonly executor: string;
-    readonly manifestFile: string;
-    readonly packTarget: string;
-    readonly testSupport: string;
-    readonly artifactsPath?: string;
-}
-
-interface Prepared {
-    readonly installed: readonly string[];
-    readonly workspaces: resolveWorkspaces;
-    readonly suitesByManifest: ReadonlyMap<string, readonly string[]>;
-    readonly pyprojectFiles: ReadonlySet<string>;
-    readonly casesByDir: ReadonlyMap<string, readonly string[]>;
-    readonly projectNames: ReadonlyMap<string, string | undefined>;
-}
+import { Manifest } from '#/manifest';
+import { Pyproject } from '#/pyproject';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PYPROJECT = 'pyproject.toml';
-const DEFAULT_CREDENTIAL = 'BLENDER_EXTENSIONS_TOKEN';
-const DEFAULT_TESTS_ROOT = 'tests';
 const ARCHIVE_OUTPUTS = '**/[!.]*.zip';
+const MODES = {
+    case: { verb: 'test-host', parallel: true, runs: 'tests' },
+    ui: { verb: 'test-host', parallel: false, runs: 'tests' },
+    bench: { verb: 'bench', parallel: false, runs: 'benchmarks' },
+};
+const CASES = `{${Record.keys(MODES).join(',')}}_*.py`;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
-        ...Struct.Record(['outputPath', 'wheelStore', 'storeUrl', 'credential', 'testSupport', 'artifactsPath', 'testsRoot', 'packTargetName', 'checkTargetName', 'installTargetName', 'testHostTargetName', 'benchTargetName', 'cleanTargetName', 'attachTargetName'], Schema.optionalKey(Schema.NonEmptyString)),
+        ...Struct.Record(['wheelStore', 'testSupport', 'artifactsPath', 'packTargetName', 'checkTargetName', 'installTargetName', 'testHostTargetName', 'benchTargetName', 'cleanTargetName', 'attachTargetName'], Schema.optionalKey(Schema.NonEmptyString)),
+        ...Record.map({ outputPath: '{projectRoot}', storeUrl: Manifest.store, credential: 'BLENDER_EXTENSIONS_TOKEN', testsRoot: 'tests' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
         suites: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString)),
     }),
 ) {}
-
-const PyprojectName = Schema.Struct({
-    project: Schema.Struct({ name: Schema.NonEmptyString }).pipe(Schema.optionalKey),
-});
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const joinDir = (dir: string, segment: string): string => (dir === '.' ? segment : posix.join(dir, segment));
-
-const globDir = (dir: string, pattern: string): string => (dir === '.' ? pattern : posix.join(escapeGlob(dir), pattern));
-
-const caseModes = (files: readonly string[]): CaseModes => {
-    const names = files.map((file) => posix.basename(file));
-    return {
-        hasCase: names.some((name) => name.startsWith('case_')),
-        hasUi: names.some((name) => name.startsWith('ui_')),
-        hasBench: names.some((name) => name.startsWith('bench_')),
-    };
-};
-
-const suiteTargets = ({ executor, manifestFile, packTarget, testSupport, artifactsPath }: SuiteTargetBase, workspaceRoot: string, dependsOn: NonNullable<TargetConfiguration['dependsOn']>, modes: CaseModes) => {
-    const inputs: NonNullable<TargetConfiguration['inputs']> = [
-        'default',
-        { dependentTasksOutputFiles: ARCHIVE_OUTPUTS },
-        posix.join('{workspaceRoot}', globDir(testSupport, '**/*')),
-        posix.join('{workspaceRoot}', escapeGlob(joinDir(workspaceRoot, 'uv.lock'))),
-        posix.join('{workspaceRoot}', escapeGlob(joinDir(workspaceRoot, PYPROJECT))),
-    ];
-    const baseOptions = { manifest: manifestFile, workspace: workspaceRoot, testSupport, ...(artifactsPath !== undefined && { artifactsPath }) };
-    const testHostMode = modes.hasCase ? 'case' : 'ui';
-    return [
-        ...(modes.hasCase || modes.hasUi
-            ? [
-                  {
-                      verb: 'test-host',
-                      standalone: true,
-                      target: {
-                          executor,
-                          cache: false,
-                          ...(modes.hasUi && { parallelism: false }),
-                          dependsOn,
-                          inputs,
-                          options: { ...baseOptions, mode: testHostMode },
-                          ...(modes.hasCase && modes.hasUi && { configurations: { ui: { mode: 'ui' } } }),
-                          metadata: { description: `Runs Blender host tests against ${manifestFile} built by ${packTarget}` },
-                      } satisfies TargetConfiguration,
-                  },
-              ]
-            : []),
-        ...(modes.hasBench
-            ? [
-                  {
-                      verb: 'bench',
-                      standalone: true,
-                      target: {
-                          executor,
-                          cache: false,
-                          parallelism: false,
-                          dependsOn,
-                          inputs,
-                          options: { ...baseOptions, mode: 'bench' },
-                          metadata: { description: `Runs Blender host benchmarks against ${manifestFile} built by ${packTarget}` },
-                      } satisfies TargetConfiguration,
-                  },
-              ]
-            : []),
-    ];
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = createPlugin({
     module: import.meta.url,
-    glob: `**/${manifest.file}`,
+    glob: `**/${Manifest.file}`,
     options: Options,
     technology: 'blender',
     versionActions: true,
-    prepare: Effect.fnUntraced(function* (missed, context) {
-        const fs = yield* FileSystem.FileSystem;
-        const { workspaceRoot, multiGlob, options } = context;
-        const testsRoot = options.testsRoot ?? DEFAULT_TESTS_ROOT;
-        const configuredSuites = options.suites ?? {};
-        const [uvBin, blenderExtBin, workspaces] = yield* Effect.all(
-            [
-                Effect.tryPromise({ try: () => which('uv', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate uv on PATH') }),
-                Effect.tryPromise({ try: () => which('blender_ext.py', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate blender_ext.py on PATH') }),
-                resolveWorkspaces(context),
-            ],
-            { concurrency: 'unbounded' },
-        );
-        const installed = [...Array.fromNullishOr(uvBin), ...Array.fromNullishOr(blenderExtBin)];
-        const extensionRoots = missed.map((file) => paths.normalizeRoot(posix.dirname(file)));
-        const suitesByManifest = new Map(
-            missed.map((file, index) => {
-                const extRoot = extensionRoots[index] ?? '.';
-                const mirrored = extRoot === '.' ? paths.normalizeRoot(testsRoot) : paths.normalizeRoot(posix.join(testsRoot, extRoot));
-                const explicit = Record.toEntries(configuredSuites)
-                    .filter(([, targetManifest]) => paths.normalizeRoot(targetManifest) === paths.normalizeRoot(file))
-                    .map(([dir]) => paths.normalizeRoot(dir));
-                return [file, options.testSupport === undefined ? Array.empty<string>() : Array.dedupe([mirrored, ...explicit]).filter((dir) => dir !== extRoot)] as const;
-            }),
-        );
-        const allDirs = Array.dedupe([...extensionRoots, ...[...suitesByManifest.values()].flat()]);
-        const globbed = yield* Effect.tryPromise({
-            try: () => multiGlob([...allDirs.map((dir) => globDir(dir, PYPROJECT)), ...allDirs.map((dir) => globDir(dir, '{case,ui,bench}_*.py'))]),
-            catch: (cause) => new Cause.UnknownError(cause, 'Failed to glob Blender extension metadata and test cases'),
-        });
-        const pyprojectFiles = new Set(globbed.slice(0, allDirs.length).flat());
-        const casesByDir = new Map(allDirs.map((dir, index) => [dir, globbed[allDirs.length + index] ?? []] as const));
-        const projectNames = new Map(
-            yield* Effect.forEach(
-                [...pyprojectFiles],
-                (file) =>
-                    fs.readFileString(join(workspaceRoot, file)).pipe(
-                        Effect.flatMap((text) => Effect.fromResult(Toml.parse(text))),
-                        Effect.flatMap(Schema.decodeUnknownEffect(PyprojectName)),
-                        Effect.map((decoded) => [paths.normalizeRoot(posix.dirname(file)), decoded.project?.name] as const),
-                        Effect.orElseSucceed(() => [paths.normalizeRoot(posix.dirname(file)), undefined] as const),
+    prepare: (missed, context) =>
+        Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const { workspaceRoot, multiGlob, relativize, ancestors, options } = context;
+            const suites = new Map(
+                missed.map((file) => {
+                    const root = paths.normalizeRoot(posix.dirname(file));
+                    const explicit = Record.keys(Record.filter(options.suites ?? {}, (manifest) => paths.normalizeRoot(manifest) === paths.normalizeRoot(file)));
+                    return [file, Array.dedupe([posix.join(options.testsRoot, root), ...explicit].map(paths.normalizeRoot)).filter((dir) => dir !== root && options.testSupport !== undefined)] as const;
+                }),
+            );
+            const dirs = Array.dedupe([...missed.map((file) => paths.normalizeRoot(posix.dirname(file))), ...[...suites.values()].flat()]);
+            const [locks = [], ...globbed] = yield* Effect.tryPromise(() => multiGlob(['**/uv.lock', ...dirs.map((dir) => posix.join(escapeGlob(dir), Pyproject.file)), ...dirs.map((dir) => posix.join(escapeGlob(dir), CASES))]));
+            const roots = locks.map((lock) => paths.normalizeRoot(posix.dirname(lock))).toSorted((left, right) => ancestors(left).length - ancestors(right).length);
+            const pyprojects = globbed.slice(0, dirs.length).flat();
+            const [installed, listed, names] = yield* Effect.all(
+                [
+                    Effect.forEach(['uv', 'blender_ext.py'], (tool) => Effect.tryPromise(() => which(tool, { nothrow: true }))),
+                    Effect.forEach(
+                        roots,
+                        (root) =>
+                            run(['uv', '--color', 'never', 'workspace', 'list', '--paths'], { cwd: join(workspaceRoot, root) }).pipe(
+                                Effect.map(({ stdout }) =>
+                                    Array.fromIterable(String.linesIterator(stdout))
+                                        .filter(String.isNonEmpty)
+                                        .map((member) => [relativize(member), root] as const),
+                                ),
+                            ),
+                        { concurrency: 'unbounded' },
                     ),
+                    Effect.forEach(
+                        pyprojects,
+                        (file) =>
+                            fs.readFileString(join(workspaceRoot, file)).pipe(
+                                Effect.flatMap((text) => Pyproject.parse(text, file)),
+                                Effect.map(({ project }) => project?.name),
+                                Effect.orElseSucceed(() => undefined),
+                            ),
+                        { concurrency: 'unbounded' },
+                    ),
+                ],
                 { concurrency: 'unbounded' },
-            ),
-        );
-        return { installed, workspaces, suitesByManifest, pyprojectFiles, casesByDir, projectNames } satisfies Prepared;
-    }),
-    nodes: Effect.fnUntraced(function* (file, context, prepared: Prepared) {
-        const fs = yield* FileSystem.FileSystem;
-        const { workspaceRoot, exec, input, executor, nxExecutor, targetName, resolveOutput, options } = context;
-        const root = paths.normalizeRoot(posix.dirname(file));
-        const parsed = yield* manifest.parse(yield* fs.readFileString(join(workspaceRoot, file)), file);
-        const ownModes = caseModes(prepared.casesByDir.get(root) ?? []);
-        const isProbe = ownModes.hasCase || ownModes.hasUi || ownModes.hasBench;
-        const hasPyproject = prepared.pyprojectFiles.has(joinDir(root, PYPROJECT));
-        const projectName = prepared.projectNames.get(root) ?? parsed.id;
-        const ownerWorkspace = prepared.workspaces.ownerOf(root);
-        const source = input(root);
-        const outputPath = resolveOutput(options.outputPath ?? '{projectRoot}', root, projectName);
-        const storeUrl = options.storeUrl ?? manifest.defaultStore;
-        const credential = options.credential ?? DEFAULT_CREDENTIAL;
-        const testSupport = options.testSupport === undefined ? undefined : paths.normalizeRoot(options.testSupport);
-        const packTarget = targetName('pack');
-        const platforms = manifest.nodePlatforms(parsed.supported);
-        const suiteBase = testSupport === undefined ? undefined : { executor: executor('test-host'), manifestFile: file, packTarget, testSupport, ...(options.artifactsPath !== undefined && { artifactsPath: options.artifactsPath }) };
-        const workspaceInputs: NonNullable<TargetConfiguration['inputs']> = ownerWorkspace === undefined ? [] : [`{workspaceRoot}/${escapeGlob(ownerWorkspace.lock)}`, `{workspaceRoot}/${escapeGlob(ownerWorkspace.manifest)}`];
-        const baseInputs: NonNullable<TargetConfiguration['inputs']> = [source, `^${source}`, ...workspaceInputs, { runtime: manifest.runtimeHashCommand }];
-        const uploadUrl = quoteShellArg(`${storeUrl.replace(/\/+$/u, '')}/api/v1/extensions/${encodeURIComponent(parsed.id)}/versions/upload/`);
-        const uploadCommand = `curl --fail-with-body -X POST --variable %${credential} --expand-header 'Authorization: bearer {{${credential}}}' -F version_file=@{args.file} ${uploadUrl}`;
-        const extensionTargets = [
-            {
-                verb: 'pack',
-                release: !isProbe,
-                target: {
-                    executor: executor('pack'),
-                    cache: true,
-                    ...(hasPyproject && { dependsOn: ['^build'] }),
-                    inputs: hasPyproject ? [...baseInputs.slice(0, 2), { dependentTasksOutputFiles: '**/*.whl', transitive: true }, ...baseInputs.slice(2)] : baseInputs,
-                    outputs: [posix.join('{workspaceRoot}', escapeGlob(outputPath), '*.zip')],
-                    options: {
-                        outputPath,
-                        manifest: file,
-                        ...(ownerWorkspace !== undefined && { workspace: ownerWorkspace.root }),
-                        ...(options.wheelStore !== undefined && { wheelStore: options.wheelStore }),
+            );
+            return {
+                installed: installed.filter(Predicate.isNotNull),
+                roots,
+                members: new Map(listed.flat()),
+                suites,
+                cases: new Map(Array.zip(dirs, globbed.slice(dirs.length))),
+                names: new Map(
+                    Array.zip(
+                        pyprojects.map((file) => paths.normalizeRoot(posix.dirname(file))),
+                        names,
+                    ),
+                ),
+            };
+        }),
+    nodes: (file, context, prepared) =>
+        Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const { workspaceRoot, exec, input, executor, nxExecutor, targetName, resolveOutput, ancestors, options } = context;
+            const root = paths.normalizeRoot(posix.dirname(file));
+            const declared = yield* Manifest.parse(yield* fs.readFileString(join(workspaceRoot, file)), file);
+            const isProbe = Array.isReadonlyArrayNonEmpty(prepared.cases.get(root) ?? []);
+            const projectName = prepared.names.get(root) ?? declared.id;
+            const ownerOf = (dir: string) => prepared.members.get(dir) ?? [dir, ...ancestors(dir)].find((each) => prepared.roots.includes(each));
+            const locked = (workspace: string) => ['uv.lock', Pyproject.file].map((name) => `{workspaceRoot}/${escapeGlob(posix.join(workspace, name))}`);
+            const owner = ownerOf(root);
+            const ownerRef = `directory:${escapeGlob(root)}`;
+            const packTarget = targetName('pack');
+            const platforms = declared.nodePlatforms;
+            const source = input(root);
+            const inputs = [source, `^${source}`, ...Array.fromNullishOr(owner).flatMap(locked), { runtime: Manifest.runtime }];
+            const outputPath = resolveOutput(options.outputPath, root, projectName);
+            const suites = (dir: string, workspace: string, dependsOn: NonNullable<TargetConfiguration['dependsOn']>) =>
+                Array.fromNullishOr(options.testSupport).flatMap((testSupport) => {
+                    const present = Record.keys(MODES).filter((mode) => (prepared.cases.get(dir) ?? []).some((each) => posix.basename(each).startsWith(`${mode}_`)));
+                    return Record.toEntries(Array.groupBy(present, (mode) => MODES[mode].verb)).map(([verb, [mode, ...rest]]) => ({
+                        verb,
+                        standalone: true,
+                        target: {
+                            executor: executor('test-host'),
+                            cache: false,
+                            ...([mode, ...rest].some((each) => !MODES[each].parallel) && { parallelism: false }),
+                            dependsOn,
+                            inputs: ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, `{workspaceRoot}/${posix.join(escapeGlob(paths.normalizeRoot(testSupport)), '**/*')}`, ...locked(workspace)],
+                            options: { manifest: file, workspace, testSupport: paths.normalizeRoot(testSupport), ...(options.artifactsPath !== undefined && { artifactsPath: options.artifactsPath }), mode },
+                            ...(Array.isReadonlyArrayNonEmpty(rest) && { configurations: Record.fromIterableWith(rest, (each) => [each, { mode: each }]) }),
+                            metadata: { description: `Runs Blender host ${MODES[mode].runs} against ${file} built by ${packTarget}` },
+                        } satisfies TargetConfiguration,
+                    }));
+                });
+            const help = (verb: string) => ({ command: `uv ${Manifest.builder.map(quoteShellArg).join(' ')} ${verb} --help`, example: {} });
+            return {
+                projects: {
+                    [root]: {
+                        name: projectName,
+                        ...(platforms !== undefined && { metadata: { platforms } }),
+                        ...(!isProbe && { release: { version: { versionActionsOptions: { manifest: Manifest.file, storeUrl: options.storeUrl } } } }),
+                        targets: [
+                            {
+                                verb: 'pack',
+                                release: !isProbe,
+                                target: {
+                                    executor: executor('pack'),
+                                    cache: true,
+                                    ...(prepared.names.has(root) && { dependsOn: ['^build'] }),
+                                    inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, ...inputs],
+                                    outputs: [posix.join('{workspaceRoot}', escapeGlob(outputPath), '*.zip')],
+                                    options: { outputPath, manifest: file, ...(owner !== undefined && { workspace: owner }), ...(options.wheelStore !== undefined && { wheelStore: options.wheelStore }) },
+                                    metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: help('build') },
+                                } satisfies TargetConfiguration,
+                            },
+                            {
+                                verb: 'check',
+                                merge: true,
+                                target: {
+                                    executor: nxExecutor('run'),
+                                    cache: true,
+                                    options: { commands: [{ command: ['uv', ...Manifest.builder, 'validate', root], cwd: '.' }], parallel: true },
+                                    inputs,
+                                    metadata: { description: `Validates ${file} through blender_ext.py validate`, help: help('validate') },
+                                } satisfies TargetConfiguration,
+                            },
+                            ...Array.fromNullishOr(owner).flatMap((workspace) => suites(root, workspace, [packTarget])),
+                            ...(isProbe
+                                ? []
+                                : [
+                                      {
+                                          verb: 'install',
+                                          target: {
+                                              executor: executor('install'),
+                                              dependsOn: [packTarget],
+                                              inputs: [{ dependentTasksOutputFiles: ARCHIVE_OUTPUTS }],
+                                              options: { manifest: file },
+                                              metadata: { description: 'Installs the built archive through blender --command extension install-file', help: { command: 'blender --command extension install-file --help', example: {} } },
+                                          } satisfies TargetConfiguration,
+                                      },
+                                      {
+                                          name: 'nx-release-publish',
+                                          target: {
+                                              executor: nxExecutor('release-publish'),
+                                              dependsOn: [packTarget],
+                                              inputs: [{ dependentTasksOutputFiles: ARCHIVE_OUTPUTS }],
+                                              options: {
+                                                  commands: [
+                                                      `curl --fail-with-body -X POST --variable %${options.credential} --expand-header 'Authorization: bearer {{${options.credential}}}' -F version_file=@{args.file} ${quoteShellArg(`${options.storeUrl.replace(/\/+$/u, '')}/api/v1/extensions/${encodeURIComponent(declared.id)}/versions/upload/`)}`,
+                                                  ],
+                                                  credentials: [options.credential],
+                                              },
+                                              metadata: { description: `Publishes packed ${declared.id} archives to ${options.storeUrl}`, help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } } },
+                                          } satisfies TargetConfiguration,
+                                      },
+                                  ]),
+                        ],
                     },
-                    metadata: {
-                        description: `Packs ${file} archives through blender_ext.py build`,
-                        help: { command: `uv ${manifest.builderArgs.map(quoteShellArg).join(' ')} build --help`, example: {} },
-                    },
-                } satisfies TargetConfiguration,
-            },
-            {
-                verb: 'check',
-                merge: true,
-                target: {
-                    executor: nxExecutor('run'),
-                    cache: true,
-                    options: { commands: [{ command: Array.make('uv', ...manifest.builderArgs, 'validate', root), cwd: '.' }], parallel: true },
-                    inputs: baseInputs,
-                    metadata: {
-                        description: `Validates ${file} through blender_ext.py validate`,
-                        help: { command: `uv ${manifest.builderArgs.map(quoteShellArg).join(' ')} validate --help`, example: {} },
-                    },
-                } satisfies TargetConfiguration,
-            },
-            ...(isProbe && ownerWorkspace !== undefined && suiteBase !== undefined ? suiteTargets(suiteBase, ownerWorkspace.root, [packTarget], ownModes) : []),
-            ...(isProbe
-                ? []
-                : [
-                      {
-                          verb: 'install',
-                          target: {
-                              executor: executor('install'),
-                              dependsOn: [packTarget],
-                              inputs: [{ dependentTasksOutputFiles: ARCHIVE_OUTPUTS }],
-                              options: { manifest: file },
-                              metadata: {
-                                  description: 'Installs the built archive through blender --command extension install-file',
-                                  help: { command: 'blender --command extension install-file --help', example: {} },
-                              },
-                          } satisfies TargetConfiguration,
-                      },
-                      {
-                          name: 'nx-release-publish',
-                          target: {
-                              executor: nxExecutor('release-publish'),
-                              dependsOn: [packTarget],
-                              inputs: [{ dependentTasksOutputFiles: ARCHIVE_OUTPUTS }],
-                              options: { commands: [uploadCommand], credentials: [credential] },
-                              metadata: {
-                                  description: `Publishes packed ${parsed.id} archives to ${storeUrl}`,
-                                  help: { command: `${exec} nx run --help`, example: { options: { dryRun: true } } },
-                              },
-                          } satisfies TargetConfiguration,
-                      },
-                  ]),
-        ];
-        const candidateSuites = prepared.suitesByManifest.get(file) ?? [];
-        const externalSuites =
-            suiteBase === undefined
-                ? {}
-                : Record.fromIterableWith(
-                      candidateSuites.flatMap((suiteDir) => {
-                          const modes = caseModes(prepared.casesByDir.get(suiteDir) ?? []);
-                          const suiteWorkspace = prepared.workspaces.ownerOf(suiteDir) ?? ownerWorkspace;
-                          return (!modes.hasCase && !modes.hasUi && !modes.hasBench) || suiteWorkspace === undefined ? [] : [{ suiteDir, modes, suiteWorkspace }];
-                      }),
-                      ({ suiteDir, modes, suiteWorkspace }) => {
-                          const ownerRef = `directory:${escapeGlob(root)}`;
-                          return [
-                              suiteDir,
-                              {
-                                  name: prepared.projectNames.get(suiteDir) ?? `${parsed.id}-tests`,
-                                  implicitDependencies: [ownerRef],
-                                  ...(platforms !== undefined && { metadata: { platforms } }),
-                                  targets: suiteTargets(suiteBase, suiteWorkspace.root, [{ projects: [ownerRef], target: packTarget }], modes),
-                              },
-                          ];
-                      },
-                  );
-        return {
-            projects: {
-                [root]: {
-                    name: projectName,
-                    ...(platforms !== undefined && { metadata: { platforms } }),
-                    ...(!isProbe && { release: { version: { versionActionsOptions: { manifest: manifest.file, storeUrl } } } }),
-                    targets: extensionTargets,
+                    ...Record.fromIterableWith(
+                        (prepared.suites.get(file) ?? []).flatMap((dir) => Array.fromNullishOr(ownerOf(dir) ?? owner).map((workspace) => ({ dir, targets: suites(dir, workspace, [{ projects: [ownerRef], target: packTarget }]) }))).filter(({ targets }) => Array.isReadonlyArrayNonEmpty(targets)),
+                        ({ dir, targets }) => [dir, { name: prepared.names.get(dir) ?? `${declared.id}-tests`, implicitDependencies: [ownerRef], ...(platforms !== undefined && { metadata: { platforms } }), targets }],
+                    ),
                 },
-                ...externalSuites,
-            },
-            sources: Array.dedupe([
-                escapeGlob(file),
-                '**/uv.lock',
-                escapeGlob(joinDir(root, PYPROJECT)),
-                ...prepared.workspaces.lockRoots.map((lockRoot) => escapeGlob(joinDir(lockRoot, PYPROJECT))),
-                globDir(root, '{case,ui,bench}_*.py'),
-                ...candidateSuites.flatMap((suiteDir) => [globDir(suiteDir, '{case,ui,bench}_*.py'), escapeGlob(joinDir(suiteDir, PYPROJECT))]),
-            ]),
-            installed: prepared.installed,
-        };
-    }),
+                sources: Array.dedupe([
+                    escapeGlob(file),
+                    '**/uv.lock',
+                    ...[root, ...prepared.roots].map((dir) => escapeGlob(posix.join(dir, Pyproject.file))),
+                    posix.join(escapeGlob(root), CASES),
+                    ...(prepared.suites.get(file) ?? []).flatMap((dir) => [posix.join(escapeGlob(dir), CASES), escapeGlob(posix.join(dir, Pyproject.file))]),
+                ]),
+                installed: prepared.installed,
+            };
+        }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,11 +1,13 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import type { RequestListener } from 'node:http';
 import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { packBlender } from '@rasm/nx-blender/executors/pack';
 import { it, listen, prependPath } from '@rasm/testing/nx';
-import { describe, expect } from 'vitest';
+import { Option, type Record } from 'effect';
+import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,7 +18,7 @@ const SETTINGS = { outputPath: '.artifacts/blender/{projectName}' };
 
 describe('@rasm/nx-blender:pack', () => {
     it('stages sources of an extension whose folder name holds glob characters and caches exact zip outputs', async ({ workspace }) => {
-        const uv = `case "$*" in *--only-group*blender*) echo "group 'blender' not found" >&2; exit 2 ;; *export*) printf 'requires-python = "==3.13.*"\\npackages = []\\n' ;; *--target*) for folder; do :; done; mkdir -p "$folder" ;; *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; (cd "$2" && find . -type f | sort) > "$4/marker_tools-1.2.3.zip" ;; esac`;
+        const uv = `case "$*" in *export*) printf 'requires-python = "==3.13.*"\\npackages = []\\n' ;; *--target*) for folder; do :; done; mkdir -p "$folder" ;; *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; (cd "$2" && find . -type f | sort) > "$4/marker_tools-1.2.3.zip" ;; esac`;
         prependPath(join(workspace.root, '.bin'), { uv });
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
@@ -57,7 +59,7 @@ describe('@rasm/nx-blender:pack', () => {
     });
 
     it('refuses a pyproject requires-python that does not pin a single Python minor', async ({ workspace }) => {
-        const uv = `case "$*" in *--only-group*blender*) echo "group 'blender' not found" >&2; exit 2 ;; *export*) printf 'requires-python = ">=3.13"\\npackages = []\\n' ;; esac`;
+        const uv = `case "$*" in *export*) printf 'requires-python = ">=3.13"\\npackages = []\\n' ;; esac`;
         prependPath(join(workspace.root, '.bin'), { uv });
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
@@ -76,19 +78,9 @@ describe('@rasm/nx-blender:pack', () => {
         const macosBytes = Buffer.from('macos-wheel-bytes');
         const linuxSha = createHash('sha256').update(linuxBytes).digest('hex');
         const macosSha = createHash('sha256').update(macosBytes).digest('hex');
-        let fetches = 0;
-        const server = await listen(0, (request, response) => {
-            fetches += 1;
-            if (request.url === '/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl') {
-                response.end(linuxBytes);
-                return;
-            }
-            if (request.url === '/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl') {
-                response.end(macosBytes);
-                return;
-            }
-            response.writeHead(404).end();
-        });
+        const served: Record.ReadonlyRecord<string, Buffer> = { '/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl': linuxBytes, '/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl': macosBytes };
+        const serve = vi.fn<RequestListener>((request, response) => Option.match(Option.fromUndefinedOr(served[request.url ?? '']), { onNone: () => response.writeHead(404).end(), onSome: (bytes) => response.end(bytes) }));
+        const server = await listen(0, serve);
         const base = `http://127.0.0.1:${server.port}`;
         const pylock = ['requires-python = "==3.13.*"', '[[packages]]', 'name = "demo"', `wheels = [{ url = "${base}/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl", hashes = { sha256 = "${linuxSha}" } }, { url = "${base}/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl", hashes = { sha256 = "${macosSha}" } }]`].join(
             '\n',
@@ -131,14 +123,14 @@ describe('@rasm/nx-blender:pack', () => {
             .write({
                 '.gitignore': 'node_modules\n.bin\n.artifacts\n',
                 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["linux-x64", "macos-arm64"]\n',
-                'tools/pyproject.toml': '[project]\nname = "marker-tools"\nversion = "1.2.3"\n',
+                'tools/pyproject.toml': '[project]\nname = "marker-tools"\nversion = "1.2.3"\n[dependency-groups]\nblender = ["bpy"]\n',
             })
             .graph(blender, { ...SETTINGS, wheelStore });
 
         await workspace.execute(packBlender, graph, 'marker-tools', 'pack');
         await workspace.execute(packBlender, graph, 'marker-tools', 'pack');
 
-        expect(fetches).toBe(2);
+        expect(serve).toHaveBeenCalledTimes(2);
         expect(existsSync(join(workspace.root, wheelStore, `${linuxSha}.whl`))).toBe(true);
         expect(existsSync(join(workspace.root, wheelStore, `${macosSha}.whl`))).toBe(true);
         expect(readFileSync(join(workspace.root, '.artifacts/blender/marker-tools/marker_tools-1.2.3-linux_x64.zip'), 'utf-8')).toContain('./wheels/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl');
@@ -150,7 +142,6 @@ describe('@rasm/nx-blender:pack', () => {
         const uv = [
             `printf '%s\\n' "$*" >> "${calls}"`,
             'case "$*" in',
-            "  *--only-group*blender*) echo \"error: Group 'blender' is not defined in the project's dependency-groups table\" >&2; exit 2 ;;",
             String.raw`  *export*) printf 'requires-python = "==3.13.*"\n[[packages]]\nname = "prebuilt-lib"\ndirectory = { path = "libs/prebuilt" }\n[[packages]]\nname = "fresh-lib"\ndirectory = { path = "libs/fresh" }\n' ;;`,
             '  *build*--wheel*)',
             '    out=""',

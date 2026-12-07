@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import blender from '@rasm/nx-blender';
+import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
 import { Effect, Option, Record, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
@@ -49,12 +50,6 @@ const CheckOptions = Schema.Struct({
     ),
     parallel: Schema.Boolean,
 });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const serializeError = (error: unknown): never => {
-    throw new Error(JSON.stringify(error, (_, value: unknown) => (Error.isError(value) ? { ...value, message: value.message } : value)));
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -139,7 +134,7 @@ describe('@rasm/nx-blender project inference', () => {
             'libs/python/blender/uv.lock': 'version = 1\n',
             'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../tests/libs/python/blender/*"]\n',
             'tests/libs/python/blender/extension/blender_manifest.toml': MANIFEST('rasm_extension_tests', '0.1.0'),
-            'tests/libs/python/blender/extension/pyproject.toml': '[project]\nname = "rasm-extension-tests"\n',
+            'tests/libs/python/blender/extension/pyproject.toml': '[project]\nname = "rasm-extension-tests"\nversion = "0.1.0"\n',
             'tests/libs/python/blender/extension/case_registration.py': 'def run(addon, out): pass\n',
             'tests/libs/python/blender/extension/ui_panel.py': 'def run(addon, out): yield 0.0\n',
             'tests/libs/python/blender/extension/bench_load.py': 'def run(addon, out): pass\n',
@@ -185,8 +180,8 @@ describe('@rasm/nx-blender project inference', () => {
                 'libs/python/blender/uv.lock': 'version = 1\n',
                 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*", "../../../tests/products/apps/blender/*", "../../../custom-suite"]\n',
                 'products/apps/blender/darkroom/blender_manifest.toml': MANIFEST('darkroom', '0.1.0'),
-                'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\n',
-                'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\n',
+                'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
+                'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\nversion = "0.1.0"\n',
                 'tests/products/apps/blender/darkroom/case_queue.py': 'def run(addon, out): pass\n',
                 'tests/products/apps/blender/darkroom/bench_queue.py': 'def run(addon, out): pass\n',
                 'custom-suite/ui_overlay.py': 'def run(addon, out): yield 0.0\n',
@@ -219,7 +214,7 @@ describe('@rasm/nx-blender project inference', () => {
         expect(Record.keys(graph.nodes['marker_tools']?.data.targets ?? {}).toSorted()).toStrictEqual(['deploy-local', 'nx-release-publish', 'upload-gh', 'validate', 'wipe', 'bundle'].toSorted());
         expect(graph.nodes['marker_tools']?.data.targets?.['deploy-local']?.dependsOn).toStrictEqual(['bundle']);
         expect(graph.nodes['marker_tools']?.data.targets?.['nx-release-publish']?.dependsOn).toStrictEqual(['bundle']);
-        await expect(workspace.graph(blender, { packTargetName: '' }).catch(serializeError)).rejects.toThrow(/packTargetName/u);
+        await expect(workspace.graph(blender, { packTargetName: '' })).rejects.toSatisfy(refused(/packTargetName/u));
     });
 
     it('infers identical targets across darwin, linux, and win32', async ({ workspace }) => {
@@ -260,7 +255,7 @@ describe('@rasm/nx-blender project inference', () => {
         const graph = await workspace
             .write({
                 'tools/blender_manifest.toml': MANIFEST('marker_tools'),
-                'tools/project.json': JSON.stringify({
+                'tools/project.json': Schema.encodeSync(Schema.UnknownFromJsonString)({
                     name: 'marker_tools',
                     targets: {
                         check: {
@@ -292,11 +287,7 @@ describe('@rasm/nx-blender project inference', () => {
     it('refuses a malformed blender_manifest.toml', async ({ workspace }) => {
         workspace.write({ 'tools/blender_manifest.toml': 'id = "broken\n' });
 
-        await expect(
-            workspace.graph(blender).catch((error: unknown) => {
-                throw new Error(JSON.stringify(error, Object.getOwnPropertyNames(error)));
-            }),
-        ).rejects.toThrow(/tools\/blender_manifest\.toml does not decode/u);
+        await expect(workspace.graph(blender)).rejects.toSatisfy(refused(/^tools\/blender_manifest\.toml: undecodable/u));
     });
 
     it('releases non-probe extensions through tag:release and aligns store credentials with release.yml', async ({ workspace }) => {

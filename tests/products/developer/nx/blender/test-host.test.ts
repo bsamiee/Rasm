@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { testBlenderHost } from '@rasm/nx-blender/executors/test-host';
 import { it, prependPath, type Workspace } from '@rasm/testing/nx';
@@ -21,10 +21,10 @@ const MANIFEST = (id: string, version: string, extra = '') => `schema_version = 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const packArchive = (workspace: Workspace, directory: string, archiveName: string, manifestText: string) => {
-    workspace.write({ [`${directory}/blender_manifest.toml`]: manifestText });
-    execFileSync(...workspace.spawned('zip', ['--quiet', archiveName, 'blender_manifest.toml'], { cwd: join(workspace.root, directory) }));
-    workspace.remove(`${directory}/blender_manifest.toml`);
+const packArchive = (workspace: Workspace, archive: string, manifestText: string) => {
+    workspace.write({ [join(dirname(archive), 'blender_manifest.toml')]: manifestText });
+    execFileSync(...workspace.spawned('zip', ['--quiet', basename(archive), 'blender_manifest.toml'], { cwd: join(workspace.root, dirname(archive)) }));
+    workspace.remove(join(dirname(archive), 'blender_manifest.toml'));
 };
 
 const setupSuite = (workspace: Workspace) => {
@@ -35,12 +35,12 @@ const setupSuite = (workspace: Workspace) => {
         'tests/support/blender/project.json': '{ "name": "rasm-blender-support" }',
         'tests/support/blender/installed.py': '',
         'products/apps/blender/darkroom/blender_manifest.toml': MANIFEST('darkroom', '1.2.3'),
-        'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\n',
-        'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\n',
+        'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
+        'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\nversion = "0.1.0"\n',
         'tests/products/apps/blender/darkroom/case_alpha.py': 'def run(addon, out): pass\n',
         'tests/products/apps/blender/darkroom/case_beta.py': 'def run(addon, out): pass\n',
     });
-    packArchive(workspace, '.artifacts/blender/rasm-darkroom', 'darkroom-1.2.3.zip', MANIFEST('darkroom', '1.2.3'));
+    packArchive(workspace, '.artifacts/blender/rasm-darkroom/darkroom-1.2.3.zip', MANIFEST('darkroom', '1.2.3'));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -64,9 +64,9 @@ describe('@rasm/nx-blender:test-host', () => {
             'XML',
             `printf '%s|%s|%s|%s|%s\\n' "$BLENDER_TEST_MODE" "$BLENDER_TEST_CONSUMER" "$BLENDER_BIN" "$BLENDER_TEST_ARCHIVE" "$args" > "${dump}"`,
         ].join('\n');
-        prependPath(join(workspace.root, '.bin'), { uv });
         setupSuite(workspace);
         const graph = await workspace.graph(blender, SETTINGS);
+        prependPath(join(workspace.root, '.bin'), { uv });
 
         const result = await workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host', undefined, { blenderBin: '/opt/blender/bin/blender' });
         const [mode, consumer, bin, archive, args] = readFileSync(dump, 'utf-8').trim().split('|');
@@ -86,7 +86,6 @@ describe('@rasm/nx-blender:test-host', () => {
             'printf \'<testsuite tests="1" skipped="0" failures="0" errors="0"><testcase name="test_ui[ui_smoke]"/></testsuite>\' > "$xml"',
             `printf '%s|%s\\n' "$BLENDER_TEST_MODE" "$BLENDER_TEST_CONSUMER" > "${dump}"`,
         ].join('\n');
-        prependPath(join(workspace.root, '.bin'), { uv });
         workspace.install(PLUGIN_MANIFEST).write({
             '.gitignore': 'node_modules\n.bin\n.artifacts\n',
             'libs/python/blender/uv.lock': 'version = 1\n',
@@ -94,12 +93,13 @@ describe('@rasm/nx-blender:test-host', () => {
             'tests/support/blender/project.json': '{ "name": "rasm-blender-support" }',
             'tests/support/blender/installed.py': '',
             'tests/libs/python/blender/extension/blender_manifest.toml': MANIFEST('probe_ext', '1.0.0'),
-            'tests/libs/python/blender/extension/pyproject.toml': '[project]\nname = "probe-tests"\n',
+            'tests/libs/python/blender/extension/pyproject.toml': '[project]\nname = "probe-tests"\nversion = "0.1.0"\n',
             'tests/libs/python/blender/extension/case_basic.py': '',
             'tests/libs/python/blender/extension/ui_smoke.py': '',
         });
-        packArchive(workspace, '.artifacts/blender/probe-tests', 'probe_ext-1.0.0.zip', MANIFEST('probe_ext', '1.0.0'));
+        packArchive(workspace, '.artifacts/blender/probe-tests/probe_ext-1.0.0.zip', MANIFEST('probe_ext', '1.0.0'));
         const graph = await workspace.graph(blender, SETTINGS);
+        prependPath(join(workspace.root, '.bin'), { uv });
 
         await workspace.execute(testBlenderHost, graph, 'probe-tests', 'test-host', 'ui');
 
@@ -107,58 +107,56 @@ describe('@rasm/nx-blender:test-host', () => {
     });
 
     it('refuses a build output holding an older version and ignores hidden temporary zip files', async ({ workspace }) => {
-        prependPath(join(workspace.root, '.bin'), { uv: 'exit 0' });
         workspace.install(PLUGIN_MANIFEST).write({
             '.gitignore': 'node_modules\n.bin\n.artifacts\n',
             'libs/python/blender/uv.lock': 'version = 1\n',
             'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*", "../../../tests/products/apps/blender/*", "../../../tests/support/blender"]\n',
             'tests/support/blender/project.json': '{ "name": "rasm-blender-support" }',
             'products/apps/blender/darkroom/blender_manifest.toml': MANIFEST('darkroom', '1.2.3'),
-            'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\n',
-            'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\n',
+            'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
+            'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\nversion = "0.1.0"\n',
             'tests/products/apps/blender/darkroom/case_alpha.py': '',
             '.artifacts/blender/rasm-darkroom/.darkroom-1.2.3.zip': 'unfinished temporary archive',
         });
-        packArchive(workspace, '.artifacts/blender/rasm-darkroom', 'darkroom-1.2.2.zip', MANIFEST('darkroom', '1.2.2'));
+        packArchive(workspace, '.artifacts/blender/rasm-darkroom/darkroom-1.2.2.zip', MANIFEST('darkroom', '1.2.2'));
         const graph = await workspace.graph(blender, SETTINGS);
 
-        await expect(workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow('rasm-darkroom-tests:test-host finds no blender_manifest.toml it takes in what its builds wrote');
+        await expect(workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow('rasm-darkroom-tests:test-host: unbuilt');
     });
 
     it('refuses multiple matching archives for the same host platform', async ({ workspace }) => {
-        prependPath(join(workspace.root, '.bin'), { uv: 'exit 0' });
         setupSuite(workspace);
-        packArchive(workspace, '.artifacts/blender/rasm-darkroom', 'darkroom-1.2.3-macos_arm64.zip', MANIFEST('darkroom', '1.2.3', 'platforms = ["macos-arm64"]\n'));
+        packArchive(workspace, '.artifacts/blender/rasm-darkroom/darkroom-1.2.3-macos_arm64.zip', MANIFEST('darkroom', '1.2.3', 'platforms = ["macos-arm64"]\n'));
         const graph = await workspace.graph(blender, SETTINGS);
 
-        await expect(workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow(/found multiple darkroom 1\.2\.3 archives/u);
+        await expect(workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow(/^rasm-darkroom-tests:test-host: ambiguous archives=.*darkroom-1\.2\.3\.zip/u);
     });
 
     it.for([
         {
             reason: 'missing result.json',
             script: 'xml=""; while [ $# -gt 0 ]; do case "$1" in --junitxml) xml="$2"; shift 2 ;; *) shift ;; esac; done; printf \'<testsuite tests="2" skipped="0" failures="0" errors="0"><testcase name="t[case_alpha]"/><testcase name="t[case_beta]"/></testsuite>\' > "$xml"',
-            pattern: /completed without a Blender case result/u,
+            pattern: /^rasm-darkroom-tests:test-host: missing path=.*result\.json$/u,
         },
         {
             reason: 'missing pytest.xml',
             script: 'mkdir -p "$BLENDER_TEST_ARTIFACTS/case_alpha"; printf \'{}\' > "$BLENDER_TEST_ARTIFACTS/case_alpha/result.json"',
-            pattern: /completed without writing .*pytest\.xml/u,
+            pattern: /^rasm-darkroom-tests:test-host: missing path=.*pytest\.xml$/u,
         },
         {
             reason: 'skipped case in JUnit XML',
             script: 'xml=""; while [ $# -gt 0 ]; do case "$1" in --junitxml) xml="$2"; shift 2 ;; *) shift ;; esac; done; mkdir -p "$BLENDER_TEST_ARTIFACTS/case_alpha"; printf \'{}\' > "$BLENDER_TEST_ARTIFACTS/case_alpha/result.json"; printf \'<testsuite tests="2" skipped="1" failures="0" errors="0"><testcase name="t[case_alpha]"/><testcase name="t[case_beta]"/></testsuite>\' > "$xml"',
-            pattern: /reported skipped=1, failures=0, errors=0/u,
+            pattern: /pytest\.xml: failed skipped=1 failures=0 errors=0$/u,
         },
         {
             reason: 'missing case in JUnit XML',
             script: 'xml=""; while [ $# -gt 0 ]; do case "$1" in --junitxml) xml="$2"; shift 2 ;; *) shift ;; esac; done; mkdir -p "$BLENDER_TEST_ARTIFACTS/case_alpha"; printf \'{}\' > "$BLENDER_TEST_ARTIFACTS/case_alpha/result.json"; printf \'<testsuite tests="1" skipped="0" failures="0" errors="0"><testcase name="t[case_alpha]"/></testsuite>\' > "$xml"',
-            pattern: /cases \[case_alpha\] do not match expected \[case_alpha, case_beta\]/u,
+            pattern: /pytest\.xml: mismatch expected=case_alpha, case_beta actual=case_alpha$/u,
         },
     ])('refuses a run with $reason', async ({ script, pattern }, { workspace }) => {
-        prependPath(join(workspace.root, '.bin'), { uv: script });
         setupSuite(workspace);
         const graph = await workspace.graph(blender, SETTINGS);
+        prependPath(join(workspace.root, '.bin'), { uv: script });
 
         await expect(workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow(pattern);
     });
