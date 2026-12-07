@@ -32,7 +32,6 @@
                 "allowedUnstableApis": ["effect", "@effect"],
                 "allowedExperimentalApis": ["effect", "@effect"],
                 "barrelImportPackages": ["effect"],
-                "namespaceImportPackages": ["@effect/platform-node", "@effect/platform-browser", "@effect/platform-cloudflare", "@effect/opentelemetry"],
                 "effectFn": ["span", "untraced"],
                 "brandedSchemaClasses": ["Class", "TaggedClass", "Error", "TaggedError"],
                 "keyPatterns": [{ "target": "service" }, { "target": "custom" }, { "target": "error", "pattern": "identifier" }, { "target": "taggedClass", "pattern": "identifier" }]

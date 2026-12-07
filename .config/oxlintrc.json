@@ -30,7 +30,6 @@
         "effecttsgo/node-builtin-import": "off", // Enabled as `error` on isomorphic library override below; Node boundary modules import `node:` built-ins directly
         "effecttsgo/prefer-effect-array": "off", // Native `Array` methods stay idiomatic for plain synchronous transforms
         "effecttsgo/prefer-effect-string": "off", // Native `String` methods stay idiomatic for plain string operations
-        "effecttsgo/prefer-namespace-import": "off", // Asks for namespace imports, which the repository bans in favor of named members
         "effecttsgo/strict-effect-provide": "off", // Flags per-call layers (`LayerMap.get`, layers built from call arguments), which Effect provides where the call builds them
         "effecttsgo/yield-in-call-argument": "off", // Inline `yield*` arguments stay idiomatic in expression-oriented Effect generators
 
