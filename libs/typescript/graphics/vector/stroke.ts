@@ -47,9 +47,6 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
     contains(path: Path, point: Point): boolean {
         return Option.exists(this.dash(path).closestPoint(point), ({ distance }) => distance <= this.width / 2);
     }
-    bounds(path: Path): Option.Option<Box> {
-        return this.expand(path).bounds();
-    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

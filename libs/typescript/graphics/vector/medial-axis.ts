@@ -18,30 +18,19 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
     maxRadius: Schema.Finite,
     meanRadius: Schema.Finite,
 }) {
-    // --- [CONSTRUCTORS]
-
-    static readonly empty = MedialAxis.make({ skeleton: Path.empty, branches: [], disks: [], minRadius: 0, maxRadius: 0, meanRadius: 0 });
-
     static readonly of = (path: Path, options?: MatOptions): MedialAxis => {
         const loops = path.toBeziers(true);
         const mats = loops.flat().some((curve) => maxAbsCoordinate(curve) > 0) ? findMats(loops, options) : [];
         const disks = new Set(mats.flatMap((mat) => getAllVertices(mat.cpNode)).map((vertex) => vertex.pointOnShape.circle)).values().map(Disk.of).toArray();
         const branches = mats.flatMap((mat) => getBranches(mat.cpNode)).map((nodes) => ({ path: Path.fromBeziers([nodes.flatMap(getMatCurveToNext)], false), disks: [...nodes, ...Array.fromNullishOr(nodes.at(-1)?.next)].map((node) => Disk.of(node.pointOnShape.circle)) }));
         const radii = disks.map(Struct.get('radius'));
-        return Array.isReadonlyArrayNonEmpty(radii) ? MedialAxis.make({ skeleton: Path.concat(...branches.map(Struct.get('path'))), branches, disks, minRadius: Array.min(radii, Number.Order), maxRadius: Array.max(radii, Number.Order), meanRadius: Math.sumPrecise(radii) / radii.length }) : MedialAxis.empty;
+        return MedialAxis.make({
+            skeleton: Path.concat(...branches.map(Struct.get('path'))),
+            branches,
+            disks,
+            ...Array.match(radii, { onEmpty: () => ({ minRadius: 0, maxRadius: 0, meanRadius: 0 }), onNonEmpty: (values) => ({ minRadius: Array.min(values, Number.Order), maxRadius: Array.max(values, Number.Order), meanRadius: Math.sumPrecise(values) / values.length }) }),
+        });
     };
-
-    // --- [THICKNESS]
-
-    get minThickness(): number {
-        return 2 * this.minRadius;
-    }
-    get maxThickness(): number {
-        return 2 * this.maxRadius;
-    }
-    get meanThickness(): number {
-        return 2 * this.meanRadius;
-    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

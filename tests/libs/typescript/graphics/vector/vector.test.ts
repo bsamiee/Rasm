@@ -165,11 +165,10 @@ describe('@rasm/vector', () => {
             const bar = Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 10 });
             const axis = MedialAxis.of(bar);
             assert.closeTo(axis.maxRadius, 5, 0.05, '40x10 rectangle maximal inscribed disk radius');
-            assert.closeTo(axis.maxThickness, 10, 0.1, '40x10 rectangle max thickness');
             assert.isTrue(axis.branches.length > 0, 'medial axis produces branches');
             const encoded = yield* Schema.encodeEffect(MedialAxisJson)(axis);
             const decoded = yield* Schema.decodeEffect(MedialAxisJson)(encoded);
-            assert.closeTo(decoded.maxThickness, axis.maxThickness, 1e-9, 'medial axis JSON round-trip maxThickness');
+            assert.closeTo(decoded.maxRadius, axis.maxRadius, 1e-9, 'medial axis JSON round-trip maxRadius');
 
             const emptyIndex = SpatialIndex.of([]);
             assert.strictEqual(emptyIndex.size, 0);

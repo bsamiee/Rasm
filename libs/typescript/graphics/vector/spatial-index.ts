@@ -15,8 +15,6 @@ class SpatialIndex {
 
     // --- [CONSTRUCTORS]
 
-    static readonly empty = new SpatialIndex(undefined);
-
     static readonly of = (boxes: readonly Box[], nodeSize?: number): SpatialIndex =>
         new SpatialIndex(
             Option.liftPredicate(boxes, Array.isReadonlyArrayNonEmpty).pipe(
