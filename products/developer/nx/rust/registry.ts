@@ -1,5 +1,5 @@
 import { run } from '@rasm/process/run';
-import { Array, Effect, Function, Match, flow, Schema, SemVer, String, Struct } from 'effect';
+import { Array, Effect, Function, Match, flow, Order, Schema, SemVer, String, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -26,8 +26,7 @@ const readReleases = Effect.fnUntraced(function* (name: string, { registry, cwd 
         Match.when(3, () => [3, lower.slice(0, 1)]),
         Match.orElse(() => [lower.slice(0, 2), lower.slice(2, 4)]),
     );
-    const base = index.replace('sparse+', '');
-    const response = yield* HttpClient.get(new URL([...shard, lower].join('/'), base.endsWith('/') ? base : `${base}/`));
+    const response = yield* HttpClient.get([index.replaceAll(/^sparse\+|\/+$/gu, ''), ...shard, lower].join('/'));
     const unlisted = Function.constant(Effect.succeed(''));
     const text = yield* HttpClientResponse.matchStatus(response, {
         404: unlisted,
@@ -35,7 +34,7 @@ const readReleases = Effect.fnUntraced(function* (name: string, { registry, cwd 
         451: unlisted,
         orElse: flow(HttpClientResponse.filterStatusOk, Effect.flatMap(Struct.get('text'))),
     });
-    return Array.filterMap(String.split(text, '\n'), (row) => Schema.decodeResult(Release)(row)).toSorted(({ version: left }, { version: right }) => SemVer.Order(right, left));
+    return Array.filterMap(String.split(text, '\n'), (row) => Schema.decodeResult(Release)(row)).toSorted(Order.flip(Order.mapInput(SemVer.Order, Struct.get('version'))));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
