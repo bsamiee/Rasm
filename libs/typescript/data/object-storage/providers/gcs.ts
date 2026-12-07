@@ -1,4 +1,4 @@
-import { GaxiosError, Storage, type StorageOptions } from '@google-cloud/storage';
+import { type FileMetadata, GaxiosError, Storage, type StorageOptions } from '@google-cloud/storage';
 import { ByteSize, Config, DateTime, Effect, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { gcsStore } from 'partial-content/gcs';
 import { StorageError } from '#/error';
@@ -13,103 +13,92 @@ interface GcsConfig {
     readonly digestMetadataKey?: string;
 }
 type Backend = Effect.Success<Parameters<typeof ObjectStorage.layer>[0]>;
-type ListEntry = Stream.Success<ReturnType<ObjectStorage['Service']['list']>>;
+type ListEntry = Stream.Success<ReturnType<Backend['list']>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class ObjectMetadata extends Schema.Opaque<ObjectMetadata>()(
-    Schema.Struct({
-        size: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
-        contentType: Schema.optionalKey(Schema.String),
-        etag: Schema.optionalKey(Schema.String),
-        updated: Schema.optionalKey(Schema.String),
-        contentEncoding: Schema.optionalKey(Schema.String),
-        metadata: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.Null]))),
+const CopyResponse = Schema.Struct({
+    data: Schema.Struct({
+        resource: Schema.Struct({
+            size: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
+            contentType: Schema.optionalKey(Schema.String),
+            etag: Schema.optionalKey(Schema.String),
+            updated: Schema.optionalKey(Schema.String),
+            contentEncoding: Schema.optionalKey(Schema.String),
+            metadata: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.Null]))),
+        }),
     }),
-) {}
-const CopyResource = Schema.Union([Schema.Struct({ resource: ObjectMetadata }), Schema.Struct({ data: Schema.Struct({ resource: ObjectMetadata }) })]);
-const ListPrefixes = Schema.Union([Schema.Struct({ prefixes: Schema.Array(Schema.String) }), Schema.Struct({ data: Schema.Struct({ prefixes: Schema.Array(Schema.String) }) })]);
-const NextPageToken = Schema.Struct({ pageToken: Schema.NonEmptyString });
+});
+const ListResponse = Schema.Struct({ data: Schema.Struct({ prefixes: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))), nextPageToken: Schema.optionalKey(Schema.NonEmptyString) }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fail = StorageError.classify({}, (cause) => (cause instanceof GaxiosError ? { status: cause.status ?? cause.response?.status, headers: cause.response?.headers } : { status: Predicate.hasProperty(cause, 'code') && Predicate.isNumber(cause.code) ? cause.code : undefined }));
-const fileInfo = (key: string, metadata: ObjectMetadata, digestMetadataKey?: string) => {
-    const custom = UndefinedOr.map(metadata.metadata, Record.filter(Predicate.isString));
-    return {
-        key,
-        size: ByteSize.bytes(Number(metadata.size ?? 0)),
-        contentType: metadata.contentType,
-        etag: metadata.etag,
-        lastModified: Option.fromUndefinedOr(metadata.updated).pipe(Option.flatMap(DateTime.make), Option.getOrUndefined),
-        contentEncoding: metadata.contentEncoding,
-        digest: UndefinedOr.map(digestMetadataKey, (name) => custom?.[name]),
-        metadata: custom,
-    };
-};
 const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
     const storage = config.storage ?? (yield* Effect.sync(() => new Storage(config.options)));
     const bucket = storage.bucket(config.bucket);
-    const head: Backend['head'] = (key) =>
-        Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: fail('head', key) }).pipe(
-            Effect.map(([metadata]) => Option.some(fileInfo(key, metadata, config.digestMetadataKey))),
-            Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
-        );
+    const fileInfo = (key: string, metadata: FileMetadata) => {
+        const custom = UndefinedOr.map(metadata.metadata, Record.filter(Predicate.isString));
+        return {
+            key,
+            size: ByteSize.bytes(Number(metadata.size ?? 0)),
+            contentType: metadata.contentType,
+            etag: metadata.etag,
+            lastModified: Option.fromUndefinedOr(metadata.updated).pipe(Option.flatMap(DateTime.make), Option.getOrUndefined),
+            contentEncoding: metadata.contentEncoding,
+            digest: UndefinedOr.map(config.digestMetadataKey, (name) => custom?.[name]),
+            metadata: custom,
+        };
+    };
     const backend: Backend = {
         objects: gcsStore({
             storage: {
-                bucket: (name) => {
-                    const target = storage.bucket(name);
-                    return {
-                        file: (key, opts) => {
-                            const file = target.file(key, opts);
-                            return {
-                                getMetadata: () =>
-                                    file.getMetadata().then(([meta]) => {
-                                        const custom = meta.metadata === undefined ? undefined : Record.filter(meta.metadata, Predicate.isString);
-                                        return [
-                                            {
-                                                size: meta.size === undefined ? '' : String(meta.size),
-                                                ...(meta.etag === undefined ? {} : { etag: meta.etag }),
-                                                ...(meta.generation === undefined ? {} : { generation: meta.generation }),
-                                                ...(meta.updated === undefined ? {} : { updated: meta.updated }),
-                                                ...(meta.contentEncoding === undefined ? {} : { contentEncoding: meta.contentEncoding }),
-                                                ...(custom === undefined ? {} : { metadata: custom }),
-                                            },
-                                        ];
-                                    }),
-                                createReadStream: (readOpts) => file.createReadStream(readOpts),
-                                getSignedUrl: (cfg) => file.getSignedUrl(cfg),
-                            };
-                        },
-                    };
-                },
+                bucket: () => ({
+                    file: (key, opts) => {
+                        const file = bucket.file(key, opts);
+                        return {
+                            getMetadata: () => file.getMetadata().then(([{ size = '', metadata = {}, ...fields }]) => [{ ...fields, size: String(size), metadata: Record.filter(metadata, Predicate.isString) }]),
+                            createReadStream: (readOpts) => file.createReadStream(readOpts),
+                            getSignedUrl: (signing) => file.getSignedUrl(signing),
+                        };
+                    },
+                }),
             },
             bucket: config.bucket,
             reservedPrefix: '',
-            ...(config.digestMetadataKey === undefined ? {} : { digestMetadataKey: config.digestMetadataKey }),
+            ...Struct.pick(config, ['digestMetadataKey']),
         }),
-        head,
+        head: (key) =>
+            Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: fail('head', key) }).pipe(
+                Effect.map(([metadata]) => Option.some(fileInfo(key, metadata))),
+                Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
+            ),
         get: Effect.fnUntraced(function* (key, options) {
             const [metadata] = yield* Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: fail('get', key) });
-            const { info, range } = yield* ObjectStorage.resolveRead(key, fileInfo(key, metadata, config.digestMetadataKey), options);
-            const pinned = bucket.file(key, metadata.generation === undefined ? {} : { generation: metadata.generation });
+            const { info, range } = yield* ObjectStorage.resolveRead(key, fileInfo(key, metadata), options);
             return {
                 info,
-                stream: Stream.fromAsyncIterable<Uint8Array, StorageError>(pinned.createReadStream({ decompress: false, ...Option.getOrUndefined(range) }), (cause) => {
+                stream: Stream.fromAsyncIterable<Uint8Array, StorageError>(bucket.file(key, Struct.pick(metadata, ['generation'])).createReadStream({ decompress: false, ...Option.getOrUndefined(range) }), (cause) => {
                     const error = fail('get', key)(cause);
-                    return options.ifMatch !== undefined && metadata.generation !== undefined && error.reason._tag === 'NotFound' ? StorageError.of({ _tag: 'PreconditionFailed' }, 'get', key)(cause) : error;
+                    return options.ifMatch !== undefined && error.reason._tag === 'NotFound' ? StorageError.of({ _tag: 'PreconditionFailed' }, 'get', key)(cause) : error;
                 }),
             };
         }),
         put: Effect.fnUntraced(function* (key, bytes, options) {
             const file = bucket.file(key);
-            const [current] = options.ifMatch === undefined ? [] : yield* Effect.tryPromise({ try: () => file.getMetadata(), catch: fail('put', key) }).pipe(Effect.catchReason('StorageError', 'NotFound', () => StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)()));
-            yield* Effect.when(StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), Effect.succeed(options.ifMatch !== undefined && (current?.generation === undefined || (options.ifMatch !== '*' && current.etag !== options.ifMatch))));
+            const current = yield* Effect.tryPromise({ try: () => file.getMetadata(), catch: fail('put', key) }).pipe(
+                Effect.when(Effect.succeed(options.ifMatch !== undefined)),
+                Effect.map(Option.map(([metadata]) => metadata)),
+                Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
+            );
+            yield* Effect.when(StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), Effect.succeed(ObjectStorage.preconditionFails(current, options)));
             yield* Effect.tryPromise({
                 try: () =>
                     file.save(bytes, {
-                        preconditionOpts: Record.filter({ ifGenerationMatch: current?.generation ?? UndefinedOr.map(options.ifNoneMatch, () => 0), ifMetagenerationMatch: current?.metageneration }, Predicate.isNotUndefined),
+                        preconditionOpts: Option.match(current, {
+                            onNone: () => (options.ifNoneMatch === '*' ? { ifGenerationMatch: 0 } : {}),
+                            onSome: (held) => Struct.renameKeys(Struct.pick(held, ['generation', 'metageneration']), { generation: 'ifGenerationMatch', metageneration: 'ifMetagenerationMatch' }),
+                        }),
                         metadata: {
                             ...(options.contentType === undefined ? {} : { contentType: options.contentType }),
                             ...(options.contentEncoding === undefined ? {} : { contentEncoding: options.contentEncoding }),
@@ -119,11 +108,11 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                     }),
                 catch: fail('put', key),
             });
-            return file.metadata.etag !== undefined || file.metadata.size !== undefined ? fileInfo(key, file.metadata, config.digestMetadataKey) : yield* head(key).pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'Unavailable' }, 'put', key))));
+            return fileInfo(key, file.metadata);
         }),
         delete: (key) => Effect.tryPromise({ try: () => bucket.file(key).delete({ ignoreNotFound: true }), catch: fail('delete', key) }).pipe(Effect.asVoid),
-        copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options) {
-            const [copied, apiResponse] = yield* Effect.tryPromise({
+        copy: (sourceKey, destinationKey, options) =>
+            Effect.tryPromise({
                 try: () =>
                     bucket.file(sourceKey).copy(bucket.file(destinationKey), {
                         ...(options.ifNoneMatch === '*' ? { preconditionOpts: { ifGenerationMatch: 0 } } : {}),
@@ -131,43 +120,18 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                         ...(options.metadata === undefined ? {} : { metadata: { ...options.metadata } }),
                     }),
                 catch: fail('copy', destinationKey),
-            });
-            const metadata = Schema.decodeUnknownOption(CopyResource)(apiResponse).pipe(
-                Option.map((body) => ('data' in body ? body.data.resource : body.resource)),
-                Option.filter((resource) => resource.etag !== undefined || resource.size !== undefined),
-                Option.orElse(() => (copied.metadata.etag !== undefined || copied.metadata.size !== undefined ? Option.some(copied.metadata) : Option.none())),
-            );
-            return yield* Option.match(metadata, {
-                onSome: (found) => Effect.succeed(fileInfo(destinationKey, found, config.digestMetadataKey)),
-                onNone: () =>
-                    Effect.map(
-                        head(destinationKey),
-                        Option.getOrElse(() => fileInfo(destinationKey, copied.metadata, config.digestMetadataKey)),
-                    ),
-            });
-        }),
+            }).pipe(
+                Effect.flatMap(([, response]) => Schema.decodeUnknownEffect(CopyResponse)(response)),
+                Effect.catchTag('SchemaError', fail('copy', destinationKey)),
+                Effect.map(({ data }) => fileInfo(destinationKey, data.resource)),
+            ),
         list: ({ prefix, delimiter, limit }) =>
             Stream.paginate<string | undefined, ListEntry, StorageError>(
                 undefined,
                 Effect.fnUntraced(function* (pageToken) {
-                    const [files, nextQuery, apiResponse] = yield* Effect.tryPromise({
-                        try: () =>
-                            bucket.getFiles({
-                                autoPaginate: false,
-                                ...(prefix === undefined ? {} : { prefix }),
-                                ...(delimiter === undefined ? {} : { delimiter }),
-                                maxResults: Math.min(limit, 1000),
-                                ...(pageToken === undefined ? {} : { pageToken }),
-                            }),
-                        catch: fail('list', prefix),
-                    });
-                    const objects: readonly ListEntry[] = files.map((file) => ({ _tag: 'Object', info: fileInfo(file.name, file.metadata, config.digestMetadataKey) }));
-                    const prefixes: readonly ListEntry[] = Option.match(Schema.decodeUnknownOption(ListPrefixes)(apiResponse), {
-                        onNone: () => [],
-                        onSome: (body) => ('data' in body ? body.data.prefixes : body.prefixes).map((entry) => ({ _tag: 'Prefix', prefix: entry })),
-                    });
-                    const next = Option.map(Schema.decodeUnknownOption(NextPageToken)(nextQuery), ({ pageToken: token }) => token);
-                    return [[...objects, ...prefixes], next] as const;
+                    const [files, , response] = yield* Effect.tryPromise({ try: () => bucket.getFiles({ autoPaginate: false, maxResults: Math.min(limit, 1000), ...Record.filter({ prefix, delimiter, pageToken }, Predicate.isString) }), catch: fail('list', prefix) });
+                    const { data } = yield* Schema.decodeUnknownEffect(ListResponse)(response).pipe(Effect.catchTag('SchemaError', fail('list', prefix)));
+                    return [[...files.map((file): ListEntry => ({ _tag: 'Object', info: fileInfo(file.name, file.metadata) })), ...data.prefixes.map((entry): ListEntry => ({ _tag: 'Prefix', prefix: entry }))], Option.fromUndefinedOr(data.nextPageToken)] as const;
                 }),
             ),
         sign: Effect.fnUntraced(function* (target, options) {

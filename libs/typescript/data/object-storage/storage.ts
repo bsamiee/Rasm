@@ -152,7 +152,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
             ),
             Effect.map(Duration.max(SIGN_EXPIRY.minimum)),
         );
-    static readonly preconditionFails = (current: Option.Option<ObjectInfo>, { ifMatch, ifNoneMatch }: { readonly ifMatch?: string | undefined; readonly ifNoneMatch?: '*' | undefined }) =>
+    static readonly preconditionFails = (current: Option.Option<Pick<ObjectInfo, 'etag'>>, { ifMatch, ifNoneMatch }: { readonly ifMatch?: string | undefined; readonly ifNoneMatch?: '*' | undefined }) =>
         (ifNoneMatch === '*' && Option.isSome(current)) || (ifMatch !== undefined && !Option.exists(current, ({ etag }) => ifMatch === '*' || etag === ifMatch));
     static readonly resolveRead = Effect.fnUntraced(function* (key: string, info: ObjectInfo, { range, ifMatch }: Parameters<Backend['get']>[1]) {
         const size = ByteSize.toNumberUnsafe(info.size);
