@@ -320,6 +320,7 @@
             }
         },
         { "files": ["**/worker.ts"], "rules": { "unicorn/require-post-message-target-origin": "off" } }, // Worker `postMessage` takes no `targetOrigin`
+        { "files": ["**/*.d.ts"], "rules": { "import/unambiguous": "off" } }, // Declaration files never run, and an ambient `declare module` file must stay a script or it augments in place of declaring
         {
             "files": ["**/plugins/claude/*/hooks/*.ts", "**/plugins/claude/*/skills/*/templates/*.ts", "**/plugins/claude/*/skills/*/scripts/*/hooks/*.js", "**/libs/typescript/ai/harness/claude-code/**/*.ts"], // Claude Code engine modules: a plugin's hooks module files, a skill's template and script mods, and the modules of the engine boundary library
             "rules": {
