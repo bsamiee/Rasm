@@ -55,7 +55,8 @@ Hooks run under engine budgets and inside one shared worker:
 ## [06]-[SERVICES]
 
 Every layer and handler reads the library's services and the platform services built on the engine:
-- `Engine` from `@rasm/claude-code/engine`: `deliver`, `invalidate`, `fetch`, `callTool`, `compile`, `cwd`, `root`, `repo`, `id`, `agents`, `limits`, `messages`, `isRunning`, `turns`, `plugin` (`name`, `root`, `tools`, `agents`), and `Engine.Delivery`
+- `Engine` from `@rasm/claude-code/engine`: `deliver`, `invalidate`, `callTool`, `compile`, `isRunning`, `turns`, and `Engine.Delivery`
+- `Engine.cwd`, `root`, and `id` read the session, and `plugin` holds `name`, `root`, `tools`, and `agents`
 - `Engine.agents` keys the session's live agents by id, `limits` reads agent bounds, `messages(agent)` a conversation, `repo` the repository
 - `Ui` from `@rasm/claude-code/ui`: `draft`, `panes`, `placed`, `theme`, `ask`, `focus`, `scroll`, and `Ui.Answer`
 - `Ledger` from `@rasm/claude-code/ledger`: `uses`, `track`, `amend`, and `Ledger.Use`

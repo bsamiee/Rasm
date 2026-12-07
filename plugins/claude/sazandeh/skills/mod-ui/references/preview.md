@@ -14,19 +14,11 @@ Templates and draft modules become mod bundles in a scratch kit `<kit>`, a folde
 
 Bundles emit ES modules with `claude-code` external, modules preserved, and names unmangled, each file under 1 MiB, as `claude plugin validate` reads the bundled source. Mods importing `@rasm/claude-code/bash` copy `sh-syntax/main.wasm` into the bundle as `hooks/main.wasm`, the module `exec` compiles.
 
-States reached only past auto mode take a kit `hooks/register.ts` wrapping the template in `template.ts`, one matched allow per tool, as validate refuses an unmatched `tool.check` beside another hook on it in one bundle:
+States reached only past auto mode take one matched allow per tool before the `mount` call in the kit module's `register`, as validate refuses an unmatched `tool.check` beside another hook on it in one bundle:
 
 ```ts
-import type { On } from 'claude-code';
-import { register as template } from './template';
-
-function register(on: On) {
-    on('tool.check', { tool: 'Bash' }, () => ({ decision: 'allow' }));
-    on('tool.check', { tool: 'Agent' }, () => ({ decision: 'allow' }));
-    template(on);
-}
-
-export { register };
+on('tool.check', { tool: 'Bash' }, () => ({ decision: 'allow' }));
+on('tool.check', { tool: 'Agent' }, () => ({ decision: 'allow' }));
 ```
 
 Built mod plugins take their bundle folder in place of a kit.
