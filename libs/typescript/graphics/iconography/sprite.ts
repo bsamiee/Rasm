@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/box';
-import { type Atrule, clone, type CssNode, type Declaration, find, generate, type Identifier, ident, keyword, lexer, parse, property, type Selector, type SelectorList, type StringNode, walk, type WalkContext } from 'css-tree/dist/csstree.esm';
-import { Array, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String } from 'effect';
+import { type Atrule, clone, type CssNode, find, generate, type Identifier, ident, keyword, lexer, parse, property, type Selector, type SelectorList, type StringNode, walk, type WalkContext } from 'css-tree/dist/csstree.esm';
+import { Array, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { _collections, optimize, type PluginConfig } from 'svgo/browser';
 import { IconographyError } from '#/errors';
@@ -23,7 +23,6 @@ interface RewriteContext {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const XLINK_NS = 'http://www.w3.org/1999/xlink';
 const URL_SPACE_REF = /url\(\s*(?<quote>['"])?\s*#(?<id>[^'"\s)]+)\s*\k<quote>?\s*\)/giu;
 const DEFINITION_ELEMENTS = (_collections.elemsGroups['nonRendering'] ?? new Set<string>()).union(_collections.elemsGroups['paintServer'] ?? new Set<string>()).difference(new Set(['symbol']));
 const ARIA_ID_ATTRS = new Set(['aria-labelledby', 'aria-describedby', 'aria-controls', 'aria-owns', 'aria-details', 'aria-errormessage', 'aria-flowto', 'aria-activedescendant']);
@@ -50,15 +49,109 @@ class Sprite extends Schema.Class<Sprite, { readonly brand: unique symbol }>('Sp
         const prefix = yield* Effect.fromOption(decodePrefix(options?.prefix ?? ''), IconographyError.of({ _tag: 'Unsupported', detail: `invalid sprite prefix '${options?.prefix ?? ''}'` }, 'sprite'));
         const sorted = Array.sortWith(Record.toEntries(masters), ([name]) => name, Order.String);
         const entries = yield* Effect.fromOption(Option.liftPredicate(sorted, Array.isReadonlyArrayNonEmpty), IconographyError.of({ _tag: 'Unsupported', detail: 'sprite requires at least one master' }, 'sprite'));
-        const validated = yield* Effect.forEach(entries, ([name, master]) => validateSymbolEntry(name, master, prefix));
-        const symbolIds = validated.map(({ symbolId }) => symbolId);
-        const extracted = yield* Effect.forEach(validated, (entry, index) => extractSymbol(entry, index, symbolIds, options?.optimize === true));
-        const namespaces = yield* collectNamespaces(extracted.flatMap(({ namespaces: ns }) => ns));
-        const svg = yield* assembleSprite(
-            extracted.flatMap(({ defs }) => defs),
-            extracted.map(({ symbol }) => symbol),
-            namespaces,
+        const validated = yield* Effect.forEach(entries, ([name, master]) =>
+            Option.match(decodeSymbolName(name), {
+                onNone: IconographyError.of({ _tag: 'Unsupported', detail: `invalid symbol name '${name}'` }, name),
+                onSome: () => Option.match(decodeXmlId(`${prefix}${name}`), { onNone: IconographyError.of({ _tag: 'Unsupported', detail: `invalid symbol id '${prefix}${name}'` }, name), onSome: (symbolId) => Effect.succeed({ name, symbolId, master }) }),
+            }),
         );
+        const symbolIds = validated.map(({ symbolId }) => symbolId);
+        const extracted = yield* Effect.forEach(
+            validated,
+            Effect.fnUntraced(function* ({ name, symbolId, master }, index) {
+                const source = options?.optimize === true ? yield* Effect.try({ try: () => optimize(master.source, { multipass: true, plugins: [...OPTIMIZE_PLUGINS] }).data, catch: IconographyError.of({ _tag: 'Render', tool: 'svgo' }, name) }) : master.source;
+                const node = normalizeSvgElement(yield* Master.parseSvgRoot(source, name));
+                return yield* Effect.try({
+                    try: () => {
+                        const [hoistedRaw, retainedRaw] = Array.partition(node.children, (child) =>
+                            isXmlElement(child)
+                                ? Match.value(child).pipe(
+                                      Match.when({ name: 'defs' }, (defsEl) => Result.succeed({ defs: defsEl.children, attributes: defsEl.attributes })),
+                                      Match.when(
+                                          (element) => DEFINITION_ELEMENTS.has(element.name),
+                                          (defEl) => Result.succeed({ defs: [defEl], attributes: Record.empty<string, string>() }),
+                                      ),
+                                      Match.orElse((retained) => Result.fail<Xml.Element | string>(retained)),
+                                  )
+                                : Result.fail<Xml.Element | string>(child),
+                        );
+                        const hoistedChildren = hoistedRaw.flatMap(({ defs }) => defs);
+                        const hoistedElements = hoistedChildren.filter(isXmlElement).flatMap(Master.descendants);
+                        const allDescendants = [...hoistedElements, ...retainedRaw.filter(isXmlElement).flatMap(Master.descendants)];
+                        const rootId = idOf(node);
+                        const descendantIds = Array.getSomes(allDescendants.map(idOf));
+                        const taken = [...symbolIds, ...Option.toArray(rootId), ...descendantIds];
+                        const internalPrefix = uniqueString(
+                            (salt) => (salt === 0 ? `_s${index}_` : `_s${index}_${salt}_`),
+                            (candidate) => taken.some((id) => id.startsWith(candidate)),
+                        );
+                        const idMap = new Map<string, string>([
+                            ...descendantIds.map((id) => [id, `${internalPrefix}${id}`] as const),
+                            ...rootId.pipe(
+                                Option.map((id) => [id, symbolId] as const),
+                                Option.toArray,
+                            ),
+                        ]);
+                        const styleAsts = new Map<Xml.Element, CssNode>(
+                            Array.filterMap(allDescendants, (el) => {
+                                const text = el.name === 'style' ? el.children.filter(Predicate.isString).join('') : '';
+                                return text.length > 0 ? Result.succeed([el, parse(text, { context: 'stylesheet', parseCustomProperty: true })] as const) : Result.failVoid;
+                            }),
+                        );
+                        const keyframes = new Map<string, string>();
+                        [...styleAsts.values()].forEach((sheet) =>
+                            walk(sheet, {
+                                visit: 'Atrule',
+                                enter: (rule) =>
+                                    whenSome(Option.fromNullishOr(keyframeToken(rule)), (token) => {
+                                        keyframes.getOrInsert(readKeyframeName(token), `${internalPrefix}${readKeyframeName(token)}`);
+                                    }),
+                            }),
+                        );
+                        const hoistedIds = new Set(Array.getSomes(hoistedElements.map(idOf)).map((id) => idMap.get(id) ?? id));
+                        const hoistedTags = new Set(hoistedElements.map((el) => el.name.toLowerCase()));
+                        const hoistedClasses = new Set(
+                            hoistedElements.flatMap((el) =>
+                                Option.getOrElse(Xml.attribute(el, '', 'class'), () => '')
+                                    .split(/\s+/u)
+                                    .filter(String.isNonEmpty),
+                            ),
+                        );
+                        const usedIds = new Set([...symbolIds, ...idMap.values()]);
+                        const hoistedGroup = uniqueString(
+                            (salt) => (salt === 0 ? `${internalPrefix}defs` : `${internalPrefix}defs_${salt}`),
+                            (candidate) => usedIds.has(candidate),
+                        );
+                        const hoistedGroupUsed = new Set<string>();
+                        const ctx: RewriteContext = { symbol: ident.encode(symbolId), idMap, hoistedIds, hoistedTags, hoistedClasses, hoistedGroup: ident.encode(hoistedGroup), hoistedGroupUsed, keyframes };
+                        const mapChild = (child: Xml.Element | string) => (isXmlElement(child) ? rewriteElementTree(child, ctx, styleAsts) : child);
+                        const rewrittenDefs = hoistedChildren.map(mapChild);
+                        const rewrittenRetained = retainedRaw.map(mapChild);
+                        const attributes = Record.map(
+                            Record.filter(node.attributes, (_, key) => SYMBOL_ATTRIBUTES.has(key)),
+                            rewriteAttributeValue(node, ctx),
+                        );
+                        const namespaces = [node.attributes, ...hoistedRaw.map(Struct.get('attributes'))].flatMap((declared) => Record.toEntries(Record.filter(declared, (_, key) => key.startsWith('xmlns:'))).map(([attr, uri]) => [name, attr, uri] as const));
+                        const defs: readonly (Xml.Element | string)[] = hoistedGroupUsed.size > 0 && rewrittenDefs.length > 0 ? [{ name: 'g', attributes: { id: hoistedGroup }, children: rewrittenDefs }] : rewrittenDefs;
+                        return { namespaces, defs, symbol: { name: 'symbol', attributes: { id: symbolId, viewBox: master.viewBox.toViewBox(), ...attributes }, children: rewrittenRetained } satisfies Xml.Element };
+                    },
+                    catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid svg style' }, name),
+                });
+            }),
+        );
+        const namespaces = new Map<string, string>();
+        yield* Array.findFirst(extracted.flatMap(Struct.get('namespaces')), ([, attr, uri]) => namespaces.getOrInsert(attr, uri) !== uri).pipe(
+            Option.map(([subject, attr]) => IconographyError.of({ _tag: 'Unsupported', detail: `conflicting namespace '${attr}'` }, subject)()),
+            Effect.transposeOption,
+        );
+        const defs = extracted.flatMap(Struct.get('defs'));
+        const svg = yield* Stream.fromIterable(
+            Xml.toEvents({
+                name: 'svg',
+                attributes: { xmlns: SVG_NS, width: '0', height: '0', 'aria-hidden': 'true', style: 'position:absolute;width:0;height:0;overflow:hidden', ...Record.fromEntries(namespaces) },
+                children: [...(defs.length > 0 ? [{ name: 'defs', attributes: {}, children: [...defs] } satisfies Xml.Element] : []), ...extracted.map(Struct.get('symbol'))],
+            }),
+        ).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.mapError(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid sprite xml' }, 'sprite')));
         return Sprite.make({ svg, prefix, symbols: Record.fromEntries(validated.map(({ name, master }) => [name, master.viewBox] as const)) });
     });
 
@@ -98,18 +191,6 @@ const writeKeyframeName = (node: Identifier | StringNode, renamed: string): void
 };
 const uniqueString = (candidateAt: (salt: number) => string, collides: (candidate: string) => boolean, salt = 0): string => (collides(candidateAt(salt)) ? uniqueString(candidateAt, collides, salt + 1) : candidateAt(salt));
 
-const validateSymbolEntry = (name: string, master: Master, prefix: string) =>
-    Option.match(decodeSymbolName(name), {
-        onNone: IconographyError.of({ _tag: 'Unsupported', detail: `invalid symbol name '${name}'` }, name),
-        onSome: () => Option.match(decodeXmlId(`${prefix}${name}`), { onNone: IconographyError.of({ _tag: 'Unsupported', detail: `invalid symbol id '${prefix}${name}'` }, name), onSome: (symbolId) => Effect.succeed({ name, symbolId, master }) }),
-    });
-
-const collectNamespaces = (entries: readonly (readonly [string, string, string])[]) => {
-    const namespaces = new Map<string, string>();
-    const conflict = entries.find(([, attr, uri]) => namespaces.getOrInsert(attr, uri) !== uri);
-    return conflict === undefined ? Effect.succeed(namespaces) : IconographyError.of({ _tag: 'Unsupported', detail: `conflicting namespace '${conflict[1]}'` }, conflict[0])();
-};
-
 const normalizeSvgElement = (element: Xml.Element): Xml.Element => ({
     name: element.namespace === SVG_NS && element.localName !== undefined ? element.localName : element.name,
     ...(element.namespace === undefined ? {} : { namespace: element.namespace }),
@@ -119,23 +200,7 @@ const normalizeSvgElement = (element: Xml.Element): Xml.Element => ({
     children: element.children.map((child) => (isXmlElement(child) ? normalizeSvgElement(child) : child)),
 });
 
-const rewriteAnimation = (declaration: Declaration, names: ReadonlyMap<string, string>) => {
-    const { basename, custom } = property(declaration.property);
-    runWhen(declaration.value.type === 'Value' && !custom && (basename === 'animation' || basename === 'animation-name'), () => {
-        const match = lexer.matchDeclaration(declaration);
-        const hasVar = find(declaration.value, (node) => node.type === 'Function' && ident.decode(node.name).toLowerCase() === 'var') !== null;
-        const tokens = declaration.value.type === 'Value' && (match.matched !== null || hasVar) ? Iterator.from(declaration.value.children).filter(isKeyframeToken).toArray() : [];
-        Array.filterMap(tokens, (token) => {
-            const renamed = names.get(readKeyframeName(token));
-            return renamed !== undefined && (match.matched === null ? lexer.matchProperty(declaration.property, token) : match).isType(token, 'keyframes-name') ? Result.succeed([token, renamed] as const) : Result.failVoid;
-        }).forEach(([token, renamed]) => writeKeyframeName(token, renamed));
-    });
-};
-
 const hasHoistedId = (nodes: readonly CssNode[], hoistedIds: ReadonlySet<string>): boolean => Array.takeWhile(nodes, (node) => node.type !== 'Combinator').some((node) => node.type === 'IdSelector' && hoistedIds.has(ident.decode(node.name)));
-const mayMatchHoisted = (nodes: readonly CssNode[], ctx: RewriteContext): boolean =>
-    ctx.hoistedTags.size > 0 && !nodes.some((node) => node.type === 'IdSelector') && nodes.some((node) => (node.type === 'TypeSelector' && (node.name === '*' || ctx.hoistedTags.has(node.name.toLowerCase()))) || (node.type === 'ClassSelector' && ctx.hoistedClasses.has(ident.decode(node.name))));
-
 const prependScope = ({ children }: Selector, id: string, addCombinator: boolean): void => {
     runWhen(addCombinator, () => {
         children.prependData({ type: 'Combinator', name: ' ' });
@@ -167,7 +232,9 @@ const scopeSelector = (selector: Selector, ctx: RewriteContext): Option.Option<S
             return Option.none<Selector>();
         }),
         Match.orElse(() => {
-            const extra = (mayMatchHoisted(nodes, ctx) ? Option.liftPredicate(clone(selector), isSelector) : Option.none<Selector>()).pipe(
+            const mayMatchHoisted =
+                ctx.hoistedTags.size > 0 && !nodes.some((node) => node.type === 'IdSelector') && nodes.some((node) => (node.type === 'TypeSelector' && (node.name === '*' || ctx.hoistedTags.has(node.name.toLowerCase()))) || (node.type === 'ClassSelector' && ctx.hoistedClasses.has(ident.decode(node.name))));
+            const extra = (mayMatchHoisted ? Option.liftPredicate(clone(selector), isSelector) : Option.none<Selector>()).pipe(
                 Option.map((copy) => {
                     prependScope(copy, ctx.hoistedGroup, true);
                     ctx.hoistedGroupUsed.add(ctx.hoistedGroup);
@@ -194,7 +261,18 @@ const rewriteCssAst = (sheet: CssNode, ctx: RewriteContext): string => {
                 Match.when({ type: 'Url' }, (urlNode) => {
                     Object.assign(urlNode, { value: rewriteHref(urlNode.value, ctx.idMap) });
                 }),
-                Match.when({ type: 'Declaration' }, (declaration) => runWhen(ctx.keyframes.size > 0, () => rewriteAnimation(declaration, ctx.keyframes))),
+                Match.when({ type: 'Declaration' }, (declaration) => {
+                    const { basename, custom } = property(declaration.property);
+                    runWhen(ctx.keyframes.size > 0 && declaration.value.type === 'Value' && !custom && (basename === 'animation' || basename === 'animation-name'), () => {
+                        const match = lexer.matchDeclaration(declaration);
+                        const hasVar = find(declaration.value, (child) => child.type === 'Function' && ident.decode(child.name).toLowerCase() === 'var') !== null;
+                        const tokens = declaration.value.type === 'Value' && (match.matched !== null || hasVar) ? Iterator.from(declaration.value.children).filter(isKeyframeToken).toArray() : [];
+                        Array.filterMap(tokens, (token) => {
+                            const renamed = ctx.keyframes.get(readKeyframeName(token));
+                            return renamed !== undefined && (match.matched === null ? lexer.matchProperty(declaration.property, token) : match).isType(token, 'keyframes-name') ? Result.succeed([token, renamed] as const) : Result.failVoid;
+                        }).forEach(([token, renamed]) => writeKeyframeName(token, renamed));
+                    });
+                }),
                 Match.when({ type: 'Rule' }, (rule) =>
                     whenSome(
                         Option.liftPredicate(rule.prelude, (prelude): prelude is SelectorList => prelude.type === 'SelectorList' && this.rule === null && (this.atrule === null || !isKeyframes(this.atrule))),
@@ -216,34 +294,32 @@ const rewriteCssAst = (sheet: CssNode, ctx: RewriteContext): string => {
     return generate(sheet);
 };
 
-const isHrefAttribute = (element: Xml.Element, key: string): boolean => key === 'href' || (key.includes(':') && Option.exists(Xml.resolveQName(element, key), ({ namespace, localName }) => namespace === XLINK_NS && localName === 'href'));
-
 const rewriteHref = (value: string, idMap: ReadonlyMap<string, string>): string => {
     const trimmed = value.trim();
     const mapped = trimmed.startsWith('#') ? idMap.get(trimmed.slice(1)) : undefined;
     return mapped === undefined ? value : `#${mapped}`;
 };
 
-const rewriteAttributeValue = (element: Xml.Element, key: string, value: string, ctx: RewriteContext, isRoot: boolean): string =>
-    Match.value(key).pipe(
-        Match.when(
-            (attr) => attr === 'id' && !isRoot,
-            () => ctx.idMap.get(value) ?? value,
-        ),
-        Match.when('style', () => rewriteCssAst(parse(value, { context: 'declarationList', parseCustomProperty: true }), ctx)),
-        Match.when(
-            (attr) => isHrefAttribute(element, attr),
-            () => rewriteHref(value, ctx.idMap),
-        ),
-        Match.when(
-            (attr) => ARIA_ID_ATTRS.has(attr),
-            () => value.replaceAll(/\S+/gu, (token) => ctx.idMap.get(token) ?? token),
-        ),
-        Match.orElse(() => (value.includes('url(') ? value.replaceAll(URL_SPACE_REF, (match, _quote, id: string) => Option.match(Option.fromUndefinedOr(ctx.idMap.get(id)), { onNone: () => match, onSome: (mapped) => `url(#${mapped})` })) : value)),
-    );
+const rewriteAttributeValue =
+    (element: Xml.Element, ctx: RewriteContext) =>
+    (value: string, key: string): string =>
+        Match.value(key).pipe(
+            Match.when('id', () => ctx.idMap.get(value) ?? value),
+            Match.when('style', () => rewriteCssAst(parse(value, { context: 'declarationList', parseCustomProperty: true }), ctx)),
+            Match.when(
+                (attr) => attr === 'href' || (attr.includes(':') && Option.exists(Xml.resolveQName(element, attr), ({ namespace, localName }) => namespace === 'http://www.w3.org/1999/xlink' && localName === 'href')),
+                () => rewriteHref(value, ctx.idMap),
+            ),
+            Match.when(Match.is('begin', 'end'), () => value.replaceAll(/(?<=^|[;\s])[A-Za-z_][\w.-]*(?=\.(?:begin|end)\b)/gu, (id) => ctx.idMap.get(id) ?? id)),
+            Match.when(
+                (attr) => ARIA_ID_ATTRS.has(attr),
+                () => value.replaceAll(/\S+/gu, (token) => ctx.idMap.get(token) ?? token),
+            ),
+            Match.orElse(() => (value.includes('url(') ? value.replaceAll(URL_SPACE_REF, (match, _quote, id: string) => Option.match(Option.fromUndefinedOr(ctx.idMap.get(id)), { onNone: () => match, onSome: (mapped) => `url(#${mapped})` })) : value)),
+        );
 
 const rewriteElementTree = (element: Xml.Element, ctx: RewriteContext, styleAsts: ReadonlyMap<Xml.Element, CssNode>): Xml.Element => {
-    const attributes = Record.map(element.attributes, (value, key) => rewriteAttributeValue(element, key, value, ctx, false));
+    const attributes = Record.map(element.attributes, rewriteAttributeValue(element, ctx));
     return Option.match(Option.fromUndefinedOr(styleAsts.get(element)), {
         onSome: (sheet) => ({ ...element, attributes, children: [rewriteCssAst(sheet, ctx)] }),
         onNone: () => ({ ...element, attributes, children: element.children.map((child) => (isXmlElement(child) ? rewriteElementTree(child, ctx, styleAsts) : child)) }),
@@ -251,94 +327,6 @@ const rewriteElementTree = (element: Xml.Element, ctx: RewriteContext, styleAsts
 };
 
 const idOf = (el: Xml.Element) => Option.filter(Xml.attribute(el, '', 'id'), String.isNonEmpty);
-
-const partitionChild = (child: Xml.Element | string) =>
-    isXmlElement(child)
-        ? Match.value(child).pipe(
-              Match.when({ name: 'defs' }, (defsEl) => Result.succeed({ defs: defsEl.children, namespaces: Record.toEntries(defsEl.attributes).filter(([key]) => key.startsWith('xmlns:')) })),
-              Match.when(
-                  ({ name }) => DEFINITION_ELEMENTS.has(name),
-                  (defEl) => Result.succeed({ defs: [defEl], namespaces: Array.empty<readonly [string, string]>() }),
-              ),
-              Match.orElse((retained) => Result.fail<Xml.Element | string>(retained)),
-          )
-        : Result.fail<Xml.Element | string>(child);
-
-const partitionRoot = (node: Xml.Element, symbolId: string, viewBox: Box, index: number, symbolIds: readonly string[]) => {
-    const [hoistedRaw, retainedRaw] = Array.partition(node.children, partitionChild);
-    const hoistedChildren = hoistedRaw.flatMap(({ defs }) => defs);
-    const hoistedElements = hoistedChildren.filter(isXmlElement).flatMap(Master.descendants);
-    const allDescendants = [...hoistedElements, ...retainedRaw.filter(isXmlElement).flatMap(Master.descendants)];
-    const rootId = idOf(node);
-    const descendantIds = Array.getSomes(allDescendants.map(idOf));
-    const taken = [...symbolIds, ...Option.toArray(rootId), ...descendantIds];
-    const internalPrefix = uniqueString(
-        (salt) => (salt === 0 ? `_s${index}_` : `_s${index}_${salt}_`),
-        (candidate) => taken.some((id) => id.startsWith(candidate)),
-    );
-    const idMap = new Map<string, string>([
-        ...descendantIds.map((id) => [id, `${internalPrefix}${id}`] as const),
-        ...rootId.pipe(
-            Option.map((id) => [id, symbolId] as const),
-            Option.toArray,
-        ),
-    ]);
-    const styleAsts = new Map<Xml.Element, CssNode>(
-        Array.filterMap(allDescendants, (el) => {
-            const text = el.name === 'style' ? el.children.filter(Predicate.isString).join('') : '';
-            return text.length > 0 ? Result.succeed([el, parse(text, { context: 'stylesheet', parseCustomProperty: true })] as const) : Result.failVoid;
-        }),
-    );
-    const keyframes = new Map<string, string>();
-    [...styleAsts.values()].forEach((sheet) =>
-        walk(sheet, {
-            visit: 'Atrule',
-            enter: (rule) =>
-                whenSome(Option.fromNullishOr(keyframeToken(rule)), (token) => {
-                    keyframes.getOrInsert(readKeyframeName(token), `${internalPrefix}${readKeyframeName(token)}`);
-                }),
-        }),
-    );
-    const hoistedIds = new Set(Array.getSomes(hoistedElements.map(idOf)).map((id) => idMap.get(id) ?? id));
-    const hoistedTags = new Set(hoistedElements.map((el) => el.name.toLowerCase()));
-    const hoistedClasses = new Set(
-        hoistedElements.flatMap((el) =>
-            Option.getOrElse(Xml.attribute(el, '', 'class'), () => '')
-                .split(/\s+/u)
-                .filter(String.isNonEmpty),
-        ),
-    );
-    const usedIds = new Set([...symbolIds, ...idMap.values()]);
-    const hoistedGroup = uniqueString(
-        (salt) => (salt === 0 ? `${internalPrefix}defs` : `${internalPrefix}defs_${salt}`),
-        (candidate) => usedIds.has(candidate),
-    );
-    const hoistedGroupUsed = new Set<string>();
-    const ctx: RewriteContext = { symbol: ident.encode(symbolId), idMap, hoistedIds, hoistedTags, hoistedClasses, hoistedGroup: ident.encode(hoistedGroup), hoistedGroupUsed, keyframes };
-    const mapChild = (child: Xml.Element | string) => (isXmlElement(child) ? rewriteElementTree(child, ctx, styleAsts) : child);
-    const rewrittenDefs = hoistedChildren.map(mapChild);
-    const rewrittenRetained = retainedRaw.map(mapChild);
-    const attributes = Record.filterMap(node.attributes, (value, key) => (SYMBOL_ATTRIBUTES.has(key) ? Result.succeed(rewriteAttributeValue(node, key, value, ctx, true)) : Result.failVoid));
-    const namespaces = [...Record.toEntries(node.attributes).filter(([key]) => key.startsWith('xmlns:')), ...hoistedRaw.flatMap(({ namespaces: ns }) => ns)];
-    const defs: readonly (Xml.Element | string)[] = hoistedGroupUsed.size > 0 && rewrittenDefs.length > 0 ? [{ name: 'g', attributes: { id: hoistedGroup }, children: rewrittenDefs }] : rewrittenDefs;
-    return { namespaces, defs, symbol: { name: 'symbol', attributes: { id: symbolId, viewBox: viewBox.toViewBox(), ...attributes }, children: rewrittenRetained } satisfies Xml.Element };
-};
-
-const extractSymbol = Effect.fnUntraced(function* ({ name, symbolId, master }: { readonly name: string; readonly symbolId: string; readonly master: Master }, index: number, symbolIds: readonly string[], optimizeFlag: boolean) {
-    const source = optimizeFlag ? yield* Effect.try({ try: () => optimize(master.source, { multipass: true, plugins: [...OPTIMIZE_PLUGINS] }).data, catch: IconographyError.of({ _tag: 'Render', tool: 'svgo' }, name) }) : master.source;
-    const normalized = normalizeSvgElement(yield* Master.parseSvgRoot(source, name));
-    const partitioned = yield* Effect.try({ try: () => partitionRoot(normalized, symbolId, master.viewBox, index, symbolIds), catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid svg style' }, name) });
-    return { ...partitioned, namespaces: partitioned.namespaces.map(([attr, uri]) => [name, attr, uri] as const) };
-});
-
-const assembleSprite = (defs: readonly (Xml.Element | string)[], symbols: readonly Xml.Element[], namespaces: ReadonlyMap<string, string>) =>
-    Stream.fromIterable(
-        Xml.toEvents({
-            name: 'svg',
-            attributes: { xmlns: SVG_NS, width: '0', height: '0', 'aria-hidden': 'true', style: 'position:absolute;width:0;height:0;overflow:hidden', ...Record.fromEntries(namespaces) },
-            children: [...(defs.length > 0 ? [{ name: 'defs', attributes: {}, children: [...defs] } satisfies Xml.Element] : []), ...symbols],
-        }),
-    ).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.mapError(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid sprite xml' }, 'sprite')));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
