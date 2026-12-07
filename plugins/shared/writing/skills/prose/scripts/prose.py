@@ -637,7 +637,7 @@ _GRAMMARS: frozendict[str, _Grammar] = frozendict({
     ".java": _CODE("java"),
     ".swift": _CODE("swift", gaps=(partial(_beside, re.compile(r"\{$"), divider_below=True),)),
     ".sql": _Grammar("tsql", marker="--"),
-    ".lua": _Grammar("lua", marker="--"),
+    ".lua": _Grammar("lua", marker="--", gaps=(partial(_beside, re.compile(r"\bfunction\b.*\)$|\b(?:then|do|else|repeat)$|[{[(]$"), divider_below=True),)),
     ".rs": _CODE("rust", gaps=(partial(_beside, re.compile(r"^(?!\s*(?:pub(?:\([^)]*\))?\s+)?mod\b).*[{[(]$"), divider_below=True), partial(_bracketed, "([", "{"))),
 })
 
