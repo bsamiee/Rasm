@@ -7,9 +7,6 @@
     "include": ["**/*.ts"],
     "references": [
         {
-            "path": "../ui"
-        },
-        {
             "path": "../../data/object-storage"
         }
     ]

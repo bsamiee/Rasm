@@ -2,14 +2,14 @@ import { readdir, readFile } from 'node:fs/promises';
 import { findPackageJSON } from 'node:module';
 import { dirname, extname, join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Array, Cause, Effect, Function, Option, Order, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Function, Option, Order, Record, String, Struct, UndefinedOr } from 'effect';
 import type { Plugin } from 'vite';
-import { pdfjsAssets } from '#/pdfjs-assets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DIRECTORIES = new Set<string>(Object.values(pdfjsAssets.directories));
-const MIME_TYPES: Readonly<Record<string, string>> = {
+const PDFJS_ASSETS = { path: 'pdfjs', directories: { cMapUrl: 'cmaps', iccUrl: 'iccs', standardFontDataUrl: 'standard_fonts', wasmUrl: 'wasm' } } as const;
+const DIRECTORIES = new Set<string>(Record.values(PDFJS_ASSETS.directories));
+const MIME_TYPES: Record.ReadonlyRecord<string, string> = {
     '.bcmap': 'application/octet-stream',
     '.icc': 'application/vnd.iccprofile',
     '.js': 'text/javascript; charset=utf-8',
@@ -35,7 +35,7 @@ const collectDirectoryAssets = (root: string, directory: string) => {
                 ),
                 ({ name }) => {
                     const originalFileName = join(folder, name);
-                    return Effect.tryPromise({ try: () => readFile(originalFileName), catch: readFailed(originalFileName) }).pipe(Effect.map((source) => ({ type: 'asset' as const, fileName: posix.join(pdfjsAssets.path, directory, name), originalFileName, source })));
+                    return Effect.tryPromise({ try: () => readFile(originalFileName), catch: readFailed(originalFileName) }).pipe(Effect.map((source) => ({ type: 'asset' as const, fileName: posix.join(PDFJS_ASSETS.path, directory, name), originalFileName, source })));
                 },
                 { concurrency: 'unbounded' },
             ),
@@ -51,7 +51,7 @@ const pdfjs = (): Plugin => ({
     applyToEnvironment: ({ config: { consumer } }) => consumer === 'client',
     configureServer({ config: { base, root: configRoot }, middlewares }) {
         const root = resolvePdfjsRoot(configRoot);
-        const prefix = `${base.endsWith('/') ? base : `${base}/`}${pdfjsAssets.path}/`;
+        const prefix = `${base.endsWith('/') ? base : `${base}/`}${PDFJS_ASSETS.path}/`;
         middlewares.use((request, response, next) => {
             if ((request.method !== 'GET' && request.method !== 'HEAD') || request.url === undefined) {
                 next();

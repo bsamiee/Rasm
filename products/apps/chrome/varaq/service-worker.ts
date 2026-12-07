@@ -1,4 +1,4 @@
-import { Rendition } from '@rasm/media/rendition';
+import { MediaAsset } from '@rasm/media/asset';
 import { Array, Clock, type Data, Effect, Function, Match, Option, Record, SynchronizedRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { delMany, entries, keys, set } from 'idb-keyval';
@@ -61,7 +61,7 @@ const capture = Effect.fnUntraced(function* ({ status, windowId }: chrome.tabs.T
     if (url === undefined) {
         return;
     }
-    const image = yield* Rendition(copy, { width: 512, type: 'image/webp', quality: 0.8, subject: url });
+    const image = yield* MediaAsset.rendition(copy, { width: 512, type: 'image/webp', quality: 0.8, subject: url });
     yield* Effect.promise(() => set(url, image));
     const stored = yield* Effect.promise(() => keys<string>());
     yield* Effect.promise(() => delMany([...new Set(stored).difference(new Set(tabs.map((tab) => tab.url)))]));

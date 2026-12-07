@@ -1,7 +1,7 @@
 {
     "name": "@rasm/media",
     "version": "0.1.0",
-    "description": "Browser media for web apps: image renditions, S3 multipart uploads, and pdf.js and gesture panzoom viewers over effect/ui",
+    "description": "Headless browser media SDK: algebraic asset probing and renditions, resumable S3 multipart uploads, gesture viewports, and PDF.js engine",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -18,13 +18,11 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./asset": "./asset.ts",
         "./error": "./error.ts",
-        "./inspection": "./inspection.ts",
-        "./panzoom": "./panzoom.ts",
-        "./pdf-document": "./pdf-document.ts",
-        "./pdf-viewer": "./pdf-viewer.ts",
-        "./rendition": "./rendition.ts",
-        "./uploader": "./uploader.ts",
+        "./pdf": "./pdf.ts",
+        "./upload": "./upload.ts",
+        "./viewport": "./viewport.ts",
         "./vite": "./vite.ts",
         "./package.json": "./package.json"
     },
@@ -33,13 +31,11 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./asset": "./dist/asset.js",
             "./error": "./dist/error.js",
-            "./inspection": "./dist/inspection.js",
-            "./panzoom": "./dist/panzoom.js",
-            "./pdf-document": "./dist/pdf-document.js",
-            "./pdf-viewer": "./dist/pdf-viewer.js",
-            "./rendition": "./dist/rendition.js",
-            "./uploader": "./dist/uploader.js",
+            "./pdf": "./dist/pdf.js",
+            "./upload": "./dist/upload.js",
+            "./viewport": "./dist/viewport.js",
             "./vite": "./dist/vite.js",
             "./package.json": "./package.json"
         },
@@ -47,9 +43,7 @@
     },
     "dependencies": {
         "@rasm/object-storage": "workspace:*",
-        "@rasm/web-ui": "workspace:*",
-        "@use-gesture/vanilla": "catalog:",
-        "lucide": "catalog:"
+        "@use-gesture/vanilla": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",
