@@ -1,5 +1,9 @@
 {
-    "extends": ["./tsconfig.json", "../../../../../.config/tsconfig/node.json"],
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["node"]
+    },
     "include": ["**/*"],
     "exclude": ["*.workers.test.ts"],
     "references": [

@@ -1,7 +1,7 @@
 {
-    "extends": "../../../../.config/tsconfig/base.json",
+    "extends": "../../../../tsconfig.base.json",
     "compilerOptions": {
-        "lib": ["esnext", "dom", "dom.iterable"],
+        "lib": ["esnext", "dom"],
         "types": ["node", "vite/client"]
     },
     "include": ["**/*.ts"],

@@ -1,7 +1,9 @@
 {
-    "extends": ["../../../.config/tsconfig/base.json", "../../../.config/tsconfig/dom.json", "../../../.config/tsconfig/node.json"],
+    "extends": "../../../tsconfig.base.json",
     "compilerOptions": {
-        "emitDeclarationOnly": true
+        "emitDeclarationOnly": true,
+        "lib": ["esnext", "dom"],
+        "types": ["node"]
     },
     "references": [
         {

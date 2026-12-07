@@ -1,7 +1,10 @@
 {
-    "extends": ["./tsconfig.json", "../../../.config/tsconfig/dom.json"],
+    "extends": "../../../tsconfig.base.json",
     "compilerOptions": {
         "composite": false,
+        "noEmit": true,
+        "lib": ["esnext", "dom"],
+        "module": "preserve",
         "types": ["vite/client"]
     },
     "include": ["site", "editor", "media", "model"],

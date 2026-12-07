@@ -1,4 +1,7 @@
 {
-    "extends": ["../../../../../.config/tsconfig/base.json", "../../../../../.config/tsconfig/node.json"],
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "types": ["node"]
+    },
     "include": ["**/*.node.ts"]
 }

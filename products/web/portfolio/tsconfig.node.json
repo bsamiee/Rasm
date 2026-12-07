@@ -1,7 +1,10 @@
 {
-    "extends": ["./tsconfig.json", "../../../.config/tsconfig/node.json"],
+    "extends": "../../../tsconfig.base.json",
     "compilerOptions": {
-        "composite": false
+        "composite": false,
+        "noEmit": true,
+        "module": "preserve",
+        "types": ["node"]
     },
     "include": ["cloudflare.config.ts", "hosting.config.ts", "vite.config.ts"],
     "references": [

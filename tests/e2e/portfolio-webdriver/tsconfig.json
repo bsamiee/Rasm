@@ -1,5 +1,10 @@
 {
-    "extends": ["../../../.config/tsconfig/base.json", "../../../.config/tsconfig/dom.json", "../../../.config/tsconfig/node.json", "../../../.config/tsconfig/check.json"],
+    "extends": "../../../tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "lib": ["esnext", "dom"],
+        "types": ["node"]
+    },
     "references": [
         {
             "path": "../portfolio"

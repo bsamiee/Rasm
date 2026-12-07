@@ -1,7 +1,8 @@
 {
-    "extends": ["../../../../../.config/tsconfig/base.json", "../../../../../.config/tsconfig/bundler.json"],
+    "extends": "../../../../../tsconfig.base.json",
     "compilerOptions": {
         "lib": ["es2023", "es2024.arraybuffer", "es2024.collection", "es2024.object", "es2024.regexp", "es2024.sharedmemory", "es2024.string", "dom"],
+        "module": "preserve",
         "types": ["node", "@adobe-uxp-types/uxp/with-protocol"]
     }
 }

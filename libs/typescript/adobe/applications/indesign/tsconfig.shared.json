@@ -1,8 +1,11 @@
 {
-    "extends": ["../../platform/uxp/tsconfig.base.json", "./tsconfig.base.json"],
+    "extends": "../../platform/uxp/tsconfig.base.json",
     "compilerOptions": {
         "lib": ["es2023"],
-        "types": []
+        "types": [],
+        "paths": {
+            "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"]
+        }
     },
     "include": ["**/*.shared.ts"],
     "references": [
