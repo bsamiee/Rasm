@@ -1,36 +1,40 @@
 import { dirname, relative, resolve } from 'node:path';
+import { Array, Function, Match, Option, Predicate, Record } from 'effect';
 import { normalizePath, type Plugin, searchForWorkspaceRoot } from 'vite';
+import { BuildError } from '#/errors';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const NODE_MODULES = /(?:^|[\\/])node_modules(?:[\\/]|$)/u;
-const HIDDEN_SOURCEMAP = 'build.sourcemap hidden binds no debugger, set it to true';
-const REFUSED = new Set([
-    'CANNOT_CALL_NAMESPACE',
-    'COMMONJS_VARIABLE_IN_ESM',
-    'CONFIGURATION_FIELD_CONFLICT',
-    'COULD_NOT_CLEAN_DIRECTORY',
-    'DEPRECATED_IMPORT_ASSERTION',
-    'DROPPED_IMPORT_ATTRIBUTE',
-    'DUPLICATE_SHEBANG',
-    'EMPTY_IMPORT_META',
-    'FILE_NAME_CONFLICT',
-    'IMPORT_IS_UNDEFINED',
-    'INVALID_ANNOTATION',
-    'INVALID_IMPORT_ATTRIBUTE',
-    'MISSING_GLOBAL_NAME',
-    'MISSING_NAME_OPTION_FOR_IIFE_EXPORT',
-    'MIXED_EXPORTS',
-    'NAMESPACE_CONFLICT',
-    'PREFER_BUILTIN_FEATURE',
-    'SHIMMED_EXPORT',
-    'SOURCEMAP_BROKEN',
-    'TOLERATED_TRANSFORM',
-    'UNRESOLVED_ENTRY',
-    'UNRESOLVED_IMPORT',
-    'UNSUPPORTED_TSCONFIG_OPTION',
-]);
-const LOCAL_REFUSED = new Set(['CIRCULAR_DEPENDENCY', 'EVAL', 'INEFFECTIVE_DYNAMIC_IMPORT', 'MODULE_LEVEL_DIRECTIVE']);
+const local = (ids: readonly string[]) => Array.isReadonlyArrayNonEmpty(ids) && ids.every((id) => !/(?:^|[\\/])node_modules(?:[\\/]|$)/u.test(id));
+const REFUSED: Record.ReadonlyRecord<string, (ids: readonly string[]) => boolean> = {
+    CANNOT_CALL_NAMESPACE: Function.constTrue,
+    CIRCULAR_DEPENDENCY: local,
+    COMMONJS_VARIABLE_IN_ESM: Function.constTrue,
+    CONFIGURATION_FIELD_CONFLICT: Function.constTrue,
+    COULD_NOT_CLEAN_DIRECTORY: Function.constTrue,
+    DEPRECATED_IMPORT_ASSERTION: Function.constTrue,
+    DROPPED_IMPORT_ATTRIBUTE: Function.constTrue,
+    DUPLICATE_SHEBANG: Function.constTrue,
+    EMPTY_IMPORT_META: Function.constTrue,
+    EVAL: local,
+    FILE_NAME_CONFLICT: Function.constTrue,
+    IMPORT_IS_UNDEFINED: Function.constTrue,
+    INEFFECTIVE_DYNAMIC_IMPORT: local,
+    INVALID_ANNOTATION: Function.constTrue,
+    INVALID_IMPORT_ATTRIBUTE: Function.constTrue,
+    MISSING_GLOBAL_NAME: Function.constTrue,
+    MISSING_NAME_OPTION_FOR_IIFE_EXPORT: Function.constTrue,
+    MIXED_EXPORTS: Function.constTrue,
+    MODULE_LEVEL_DIRECTIVE: local,
+    NAMESPACE_CONFLICT: Function.constTrue,
+    PREFER_BUILTIN_FEATURE: Function.constTrue,
+    SHIMMED_EXPORT: Function.constTrue,
+    SOURCEMAP_BROKEN: Function.constTrue,
+    TOLERATED_TRANSFORM: Function.constTrue,
+    UNRESOLVED_ENTRY: Function.constTrue,
+    UNRESOLVED_IMPORT: Function.constTrue,
+    UNSUPPORTED_TSCONFIG_OPTION: Function.constTrue,
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -38,38 +42,23 @@ const checks = (): Plugin => ({
     name: '@rasm/vite/checks',
     sharedDuringBuild: true,
     config: () => ({ build: { rolldownOptions: { checks: { circularDependency: true }, experimental: { lazyBarrel: true, importAttributes: true } } } }),
-    configResolved({ build, environments }) {
-        const hidden = [...Object.entries(environments).flatMap(([name, { build: envBuild }]) => (envBuild.sourcemap === 'hidden' ? [name] : [])), ...(build.sourcemap === 'hidden' ? ['build'] : [])];
-        if (hidden.length > 0) {
-            throw new Error(`${hidden.join(', ')}: ${HIDDEN_SOURCEMAP}`);
-        }
-    },
     outputOptions(options) {
-        if (options.sourcemap === 'hidden') {
-            throw new Error(`${this.environment.name}: ${HIDDEN_SOURCEMAP}`);
-        }
-        if (options.sourcemap === false || options.sourcemap === undefined) {
-            return options;
-        }
-        const root = options.sourcemapPathTransform === undefined ? searchForWorkspaceRoot(this.environment.config.root) : undefined;
-        return {
-            ...options,
-            sourcemapExcludeSources: options.sourcemapExcludeSources ?? true,
-            ...(root !== undefined && { sourcemapPathTransform: (source, map) => normalizePath(relative(root, resolve(dirname(map), source))) }),
-        };
+        return Match.value(options.sourcemap).pipe(
+            Match.when('hidden', () => this.error(BuildError.of({ _tag: 'Unsupported', value: 'sourcemap hidden' }, this.environment.name)())),
+            Match.when(Predicate.isTruthy, () => ({
+                ...options,
+                sourcemapExcludeSources: options.sourcemapExcludeSources ?? true,
+                sourcemapPathTransform: options.sourcemapPathTransform ?? Function.pipe(searchForWorkspaceRoot(this.environment.config.root), (root) => (source: string, map: string) => normalizePath(relative(root, resolve(dirname(map), source)))),
+            })),
+            Match.orElse(() => options),
+        );
     },
     onLog(level, log) {
-        if (level !== 'warn' || log.code === undefined) {
-            return null;
-        }
-        if (REFUSED.has(log.code)) {
-            return this.error(log);
-        }
-        if (LOCAL_REFUSED.has(log.code)) {
-            const ids = [...(log.id === undefined ? [] : [log.id]), ...(log.ids ?? [])];
-            return ids.length > 0 && ids.every((id) => !NODE_MODULES.test(id)) ? this.error(log) : false;
-        }
-        return null;
+        return Option.fromUndefinedOr(log.code).pipe(
+            Option.filter(() => level === 'warn'),
+            Option.flatMap((code) => Record.get(REFUSED, code)),
+            Option.match({ onNone: () => null, onSome: (refuses) => refuses([...Array.fromNullishOr(log.id), ...(log.ids ?? [])]) && this.error(log) }),
+        );
     },
     resolveId: {
         order: 'pre',

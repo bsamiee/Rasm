@@ -1,47 +1,23 @@
-import { buffer } from 'node:stream/consumers';
+import { arrayBuffer } from 'node:stream/consumers';
 import { parentPort, workerData } from 'node:worker_threads';
 import { createZipArchive, ZipEntry } from 'node:zlib';
+import { Effect, Schema } from 'effect';
+import { BuildError } from '#/errors';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-interface ArchiveEntry {
-    readonly fileName: string;
-    readonly source: Uint8Array;
-    readonly method: 'store' | 'zstd';
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null;
-
-const isEntry = (value: unknown): value is ArchiveEntry => isRecord(value) && typeof value['fileName'] === 'string' && value['source'] instanceof Uint8Array && (value['method'] === 'store' || value['method'] === 'zstd');
-
-const decodeRequest = (value: unknown): { readonly name: string; readonly entries: readonly ArchiveEntry[] } => {
-    if (!isRecord(value) || typeof value['name'] !== 'string' || !Array.isArray(value['entries']) || !value['entries'].every(isEntry)) {
-        throw new TypeError('invalid archive worker payload');
-    }
-    return { name: value['name'], entries: value['entries'] };
-};
+class ArchiveRequest extends Schema.Opaque<ArchiveRequest>()(Schema.Struct({ name: Schema.String, entries: Schema.Array(Schema.Struct({ fileName: Schema.String, source: Schema.Uint8Array, method: Schema.Literals(['store', 'zstd']) })) })) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-if (parentPort === null) {
-    throw new Error('archive worker requires a parent port');
-}
-
-const { name, entries } = decodeRequest(workerData);
-const zipped = await Promise.all(
-    entries.map(({ fileName, source, method }) =>
-        ZipEntry.create(fileName, source, { method }).catch((error: unknown) => {
-            throw new Error(`${fileName} failed to compress into ${name}.zip`, { cause: error });
-        }),
-    ),
-);
-const archive = await buffer(createZipArchive(zipped)).catch((error: unknown) => {
-    throw new Error(`${name}.zip failed to serialize its ${zipped.length} entries`, { cause: error });
-});
-parentPort.postMessage(archive, archive.buffer instanceof ArrayBuffer && archive.byteOffset === 0 && archive.byteLength === archive.buffer.byteLength ? [archive.buffer] : []);
+await Effect.gen(function* () {
+    const port = yield* Effect.fromNullishOr(parentPort);
+    const { name, entries } = yield* Schema.decodeUnknownEffect(ArchiveRequest)(workerData);
+    const zipped = yield* Effect.forEach(entries, ({ fileName, source, method }) => Effect.tryPromise({ try: () => ZipEntry.create(fileName, source, { method }), catch: BuildError.of({ _tag: 'Failed' }, fileName) }), { concurrency: 'unbounded' });
+    const archive = new Uint8Array(yield* Effect.tryPromise({ try: () => arrayBuffer(createZipArchive(zipped)), catch: BuildError.of({ _tag: 'Failed' }, `${name}.zip`) }));
+    port.postMessage(archive, [archive.buffer]);
+}).pipe(Effect.runPromise);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export type { ArchiveEntry };
+export type { ArchiveRequest };

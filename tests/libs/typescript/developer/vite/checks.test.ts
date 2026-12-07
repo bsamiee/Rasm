@@ -1,11 +1,13 @@
+import type { Buffer } from 'node:buffer';
 import { once } from 'node:events';
 import { mkdtempDisposableSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { createServer as createSocketServer, type Socket } from 'node:net';
+import { Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checks } from '@rasm/vite/checks';
 import { readySignal } from '@rasm/vite/ready-signal';
+import { Record, Schema } from 'effect';
 import { build, createLogger, createServer, type Plugin, type Rolldown } from 'vite';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -16,22 +18,19 @@ const LOCAL_PEER = join(import.meta.dirname, '__checks-peer__.js');
 const VENDOR_ENTRY = join(import.meta.dirname, 'node_modules', '__vendor__', 'entry.js');
 const VENDOR_PEER = join(import.meta.dirname, 'node_modules', '__vendor__', 'peer.js');
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const resolveMemoryId = (modules: Readonly<Record<string, string>>, id: string) => {
-    if (!Object.hasOwn(modules, id)) {
-        return;
-    }
-    return id.startsWith('/') ? id : `\0${id}`;
-};
-
-const built = (modules: Readonly<Record<string, string>>, options: Rolldown.InputOptions & { readonly output: Rolldown.OutputOptions }, plugins: readonly Plugin[], input = Object.keys(modules)[0] ?? 'entry', extraBuild: { readonly sourcemap?: boolean | 'hidden' } = {}) => {
+const built = ({ modules, options, plugins = [], sourcemap = false }: { readonly modules: Record.ReadonlyRecord<string, string>; readonly options: Rolldown.InputOptions & { readonly output: Rolldown.OutputOptions }; readonly plugins?: readonly Plugin[]; readonly sourcemap?: boolean | 'hidden' }) => {
     const logged: (string | undefined)[] = [];
     const sources: Plugin = {
         name: 'sources',
         enforce: 'pre',
-        resolveId: (id) => resolveMemoryId(modules, id),
-        load: (id) => modules[id.startsWith('\0') ? id.slice(1) : id],
+        resolveId: (id) => (Record.has(modules, id) ? id : undefined),
+        load: (id) => modules[id],
     };
     const seen: Plugin = {
         name: 'seen',
@@ -41,29 +40,16 @@ const built = (modules: Readonly<Record<string, string>>, options: Rolldown.Inpu
             }
         },
     };
-    const result = build({ configFile: false, root: import.meta.dirname, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [sources, ...plugins, seen], build: { write: false, ...extraBuild, rolldownOptions: { input, ...options } } });
+    const result = build({ configFile: false, root: import.meta.dirname, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [sources, ...plugins, seen], build: { write: false, sourcemap, rolldownOptions: { input: Record.keys(modules).slice(0, 1), ...options } } });
     return { result, logged };
 };
 
 const firstChunk = (output: Awaited<ReturnType<typeof build>>) => ('output' in output ? output.output[0] : undefined);
 
-const readSocketChunk = (socket: Socket, resolveChunk: (chunk: string) => void) => {
-    socket.setEncoding('utf-8');
-    socket.once('data', (chunk: string) => {
-        resolveChunk(chunk);
-        socket.destroy();
-    });
-};
-
-const boundPort = (server: Awaited<ReturnType<typeof createServer>>): number => {
-    const address = server.httpServer?.address();
-    return typeof address === 'object' && address !== null ? address.port : 0;
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('rolldown warnings the checks refuse', () => {
-    it.for<{ readonly code: string; readonly options: Parameters<typeof built>[1]; readonly modules: Readonly<Record<string, string>> }>([
+    it.for<{ readonly code: string; readonly options: Parameters<typeof built>[0]['options']; readonly modules: Record.ReadonlyRecord<string, string> }>([
         { code: 'CANNOT_CALL_NAMESPACE', options: { output: { format: 'es' } }, modules: { entry: "import * as ns from 'a';\nconsole.log(ns());\n", a: 'export const b = 1;\n' } },
         { code: 'COMMONJS_VARIABLE_IN_ESM', options: { output: { format: 'es' } }, modules: { entry: 'export const a = 1;\nmodule.exports.b = 2;\n' } },
         { code: 'DEPRECATED_IMPORT_ASSERTION', options: { external: ['outside'], experimental: { importAttributes: true }, output: { format: 'es' } }, modules: { entry: "import data from 'outside' assert { type: 'json' };\nconsole.log(data);\n" } },
@@ -92,16 +78,16 @@ describe('rolldown warnings the checks refuse', () => {
         { code: 'NAMESPACE_CONFLICT', options: { output: { format: 'es' } }, modules: { entry: "export * from 'a';\nexport * from 'b';\n", a: 'export const x = 1;\n', b: 'export const x = 2;\n' } },
         { code: 'SHIMMED_EXPORT', options: { shimMissingExports: true, output: { format: 'es' } }, modules: { entry: "import { missing } from 'a';\nconsole.log(missing);\n", a: 'export const b = 1;\n' } },
     ])('reports $code as a warning a build survives, and fails the build on it under the checks', async ({ code, options, modules }) => {
-        const plain = built(modules, options, []);
+        const plain = built({ modules, options });
 
         await expect(plain.result).resolves.toBeDefined();
         expect(plain.logged).toContain(code);
-        await expect(built(modules, options, [checks()]).result).rejects.toMatchObject({ errors: [{ code }] });
+        await expect(built({ modules, options, plugins: [checks()] }).result).rejects.toMatchObject({ errors: [{ code }] });
     });
 
     it('refuses direct eval in local modules while silencing eval inside node_modules', async () => {
-        const local = built({ [LOCAL_ENTRY]: "console.log(eval('1'));\n" }, { output: { format: 'es' } }, [checks()], LOCAL_ENTRY);
-        const vendor = built({ [VENDOR_ENTRY]: "console.log(eval('1'));\n" }, { output: { format: 'es' } }, [checks()], VENDOR_ENTRY);
+        const local = built({ modules: { [LOCAL_ENTRY]: "console.log(eval('1'));\n" }, options: { output: { format: 'es' } }, plugins: [checks()] });
+        const vendor = built({ modules: { [VENDOR_ENTRY]: "console.log(eval('1'));\n" }, options: { output: { format: 'es' } }, plugins: [checks()] });
 
         await expect(local.result).rejects.toMatchObject({ errors: [{ code: 'EVAL' }] });
         await expect(vendor.result).resolves.toMatchObject({ output: [{ type: 'chunk' }] });
@@ -109,35 +95,38 @@ describe('rolldown warnings the checks refuse', () => {
     });
 
     it('refuses circular dependencies among local modules while silencing cycles inside node_modules', async () => {
-        const localModules = {
-            [LOCAL_ENTRY]: `import { peer } from ${JSON.stringify(LOCAL_PEER)};\nexport const head = 1;\nconsole.log(peer);\n`,
-            [LOCAL_PEER]: `import { head } from ${JSON.stringify(LOCAL_ENTRY)};\nexport const peer = head + 1;\n`,
+        const local = {
+            [LOCAL_ENTRY]: `import { peer } from ${json(LOCAL_PEER)};\nexport const head = 1;\nconsole.log(peer);\n`,
+            [LOCAL_PEER]: `import { head } from ${json(LOCAL_ENTRY)};\nexport const peer = head + 1;\n`,
         };
-        const vendorModules = {
-            [VENDOR_ENTRY]: `import { peer } from ${JSON.stringify(VENDOR_PEER)};\nexport const head = 1;\nconsole.log(peer);\n`,
-            [VENDOR_PEER]: `import { head } from ${JSON.stringify(VENDOR_ENTRY)};\nexport const peer = head + 1;\n`,
-        };
-        const vendor = built(vendorModules, { output: { format: 'es' } }, [checks()], VENDOR_ENTRY);
+        const vendor = built({
+            modules: {
+                [VENDOR_ENTRY]: `import { peer } from ${json(VENDOR_PEER)};\nexport const head = 1;\nconsole.log(peer);\n`,
+                [VENDOR_PEER]: `import { head } from ${json(VENDOR_ENTRY)};\nexport const peer = head + 1;\n`,
+            },
+            options: { output: { format: 'es' } },
+            plugins: [checks()],
+        });
 
-        await expect(built(localModules, { output: { format: 'es' } }, [checks()], LOCAL_ENTRY).result).rejects.toMatchObject({ errors: [{ code: 'CIRCULAR_DEPENDENCY' }] });
+        await expect(built({ modules: local, options: { output: { format: 'es' } }, plugins: [checks()] }).result).rejects.toMatchObject({ errors: [{ code: 'CIRCULAR_DEPENDENCY' }] });
         await expect(vendor.result).resolves.toMatchObject({ output: [{ type: 'chunk' }] });
         expect(vendor.logged).not.toContain('CIRCULAR_DEPENDENCY');
     });
 
     it('refuses hidden sourcemaps and strips embedded sources when sourcemaps are enabled', async () => {
         const plugin = checks();
-        const emitted = await built({ [LOCAL_ENTRY]: 'export const value = 1;\n' }, { output: { format: 'es' } }, [checks()], LOCAL_ENTRY, { sourcemap: true }).result;
+        const emitted = await built({ modules: { [LOCAL_ENTRY]: 'export const value = 1;\n' }, options: { output: { format: 'es' } }, plugins: [checks()], sourcemap: true }).result;
 
         expect(plugin.sharedDuringBuild).toBe(true);
-        await expect(built({ [LOCAL_ENTRY]: 'export const value = 1;\n' }, { output: { format: 'es' } }, [plugin], LOCAL_ENTRY, { sourcemap: 'hidden' }).result).rejects.toThrow(/build\.sourcemap hidden binds no debugger/u);
-        await expect(built({ [LOCAL_ENTRY]: 'export const value = 1;\n' }, { output: { format: 'es', sourcemap: 'hidden' } }, [plugin], LOCAL_ENTRY).result).rejects.toThrow(/build\.sourcemap hidden binds no debugger/u);
+        await expect(built({ modules: { [LOCAL_ENTRY]: 'export const value = 1;\n' }, options: { output: { format: 'es' } }, plugins: [plugin], sourcemap: 'hidden' }).result).rejects.toThrow(/unsupported sourcemap hidden/u);
+        await expect(built({ modules: { [LOCAL_ENTRY]: 'export const value = 1;\n' }, options: { output: { format: 'es', sourcemap: 'hidden' } }, plugins: [plugin] }).result).rejects.toThrow(/unsupported sourcemap hidden/u);
         expect(firstChunk(emitted)?.map?.sourcesContent).toBeUndefined();
     });
 
     it('resolves package subpath imports with query strings ahead of wildcard #/* patterns', async () => {
         using folder = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-checks-'));
         await Promise.all([
-            writeFile(join(folder.path, 'package.json'), JSON.stringify({ type: 'module', imports: { '#/*': './*.ts', '#/*.css': './*.css' } })),
+            writeFile(join(folder.path, 'package.json'), json({ type: 'module', imports: { '#/*': './*.ts', '#/*.css': './*.css' } })),
             writeFile(join(folder.path, 'style.css'), '.mark { color: red; }\n'),
             writeFile(join(folder.path, 'entry.ts'), "import css from '#/style.css?inline';\nconsole.log(css);\n"),
         ]);
@@ -165,14 +154,11 @@ describe(readySignal, () => {
         await using stack = new AsyncDisposableStack();
         const folder = stack.use(mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-ready-'))).path;
         const socketPath = join(folder, 'ready.sock');
-        const ipc = createSocketServer();
-        stack.defer(async () => {
-            const closed = once(ipc, 'close');
-            ipc.close();
-            await closed;
+        const ipc = stack.use(new Server());
+        const message = Promise.withResolvers<Buffer>();
+        ipc.once('connection', (socket) => {
+            stack.use(socket).once('data', message.resolve);
         });
-        const message = Promise.withResolvers<string>();
-        ipc.once('connection', (socket) => readSocketChunk(socket, message.resolve));
         ipc.listen(socketPath);
         await once(ipc, 'listening');
         vi.stubEnv('NX_READY_SIGNAL_SOCKET', socketPath);
@@ -180,10 +166,10 @@ describe(readySignal, () => {
         const server = await createServer({ configFile: false, root: folder, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [readySignal()], server: { host: '127.0.0.1', port: 0 } });
         stack.defer(() => server.close());
         await server.listen();
-        const payload = await message.promise;
+        const payload = String(await message.promise);
 
         expect(payload).toContain('"type":"nx-ready-signal:ready"');
         expect(payload).toContain('"taskId":"demo:serve"');
-        expect(payload).toContain(`"url":"http://127.0.0.1:${boundPort(server)}/"`);
+        expect(payload).toContain(`"url":"${server.resolvedUrls?.local[0]}"`);
     });
 });

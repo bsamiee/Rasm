@@ -1,74 +1,27 @@
 import { Buffer } from 'node:buffer';
-import { readFile } from 'node:fs/promises';
+import { once } from 'node:events';
 import { findPackageJSON } from 'node:module';
-import { dirname, isAbsolute, join, posix, resolve } from 'node:path';
-import process from 'node:process';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { execPath, platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
-import { Array, Cause, Effect, Order, Schema, Struct } from 'effect';
-import { normalizePath, type Plugin, type Rolldown } from 'vite';
-import type { ArchiveEntry } from '#/archive-worker';
+import { layer } from '@effect/platform-node/NodeServices';
+import { run } from '@rasm/process/run';
+import { Array, Effect, FileSystem, Match, Order, Predicate, Record, Schema, Struct } from 'effect';
+import { normalizePath, type Plugin } from 'vite';
+import type { ArchiveRequest } from '#/archive-worker';
+import { BuildError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ASSET_REFERENCE = /\bnew\s+URL\s*\(\s*(?:"(?<path>[^"]+)"|'(?<path>[^']+)'|`(?<path>[^`$]+)`)\s*,\s*import\.meta\.url\s*\)|\bjoin\s*\(\s*import\.meta\.dirname\s*,\s*(?:"(?<path>[^"]+)"|'(?<path>[^']+)'|`(?<path>[^`$]+)`)\s*\)/gu;
 const DISABLE_EXPERIMENTAL = '--disable-warning=ExperimentalWarning';
-const EXTERNAL_ASSET = /^(?:[a-z][a-z\d+.-]*:|[?#])/iu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const PackageManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString }));
 const Json = Schema.fromJsonString(Schema.Unknown);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const seaBootstrapSource = (ownerName: string, entryName: string) => `import { enableCompileCache, flushCompileCache } from 'node:module';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { env, report } from 'node:process';
-Object.assign(report, { compact: true, excludeEnv: true, filename: 'stderr', reportOnFatalError: true, reportOnUncaughtException: true });
-enableCompileCache(join(env.NODE_COMPILE_CACHE || join(tmpdir(), 'node-compile-cache'), ${JSON.stringify(ownerName)}));
-await import(${JSON.stringify(`./${entryName}.mjs`)});
-flushCompileCache();
-`;
-
-const discoverReferencedAssets = (files: readonly (Rolldown.OutputChunk | Rolldown.OutputAsset)[], emittedNames: ReadonlySet<string>): ReadonlyMap<string, string> =>
-    new Map(
-        files
-            .values()
-            .flatMap((file) => (file.type === 'chunk' ? Object.entries(file.modules) : []))
-            .map(([id, module]) => [id.includes('?') ? id.slice(0, id.indexOf('?')) : id, module] as const)
-            .filter(([id]) => isAbsolute(id))
-            .flatMap(([id, { code }]) =>
-                (code ?? '')
-                    .matchAll(ASSET_REFERENCE)
-                    .map(({ groups: { path: assetPath = '' } = {} }) => assetPath)
-                    .filter((assetPath) => assetPath !== '' && !EXTERNAL_ASSET.test(assetPath))
-                    .map((assetPath) => [posix.normalize(normalizePath(assetPath)), resolve(dirname(id), assetPath)] as const)
-                    .filter(([vfsPath]) => vfsPath !== '' && vfsPath !== '.' && !vfsPath.startsWith('/') && !vfsPath.startsWith('..') && !emittedNames.has(vfsPath)),
-            ),
-    );
-
-const buildVfsArchive = Effect.fnUntraced(function* (name: string, bundleEntries: readonly ArchiveEntry[], referencedAssets: ReadonlyMap<string, string>) {
-    const assetEntries = yield* Effect.forEach(referencedAssets, ([fileName, file]) => Effect.tryPromise({ try: () => readFile(file), catch: (cause) => new Cause.UnknownError(cause, `failed to read ${file}`) }).pipe(Effect.map((source): ArchiveEntry => ({ fileName, source, method: 'zstd' }))), {
-        concurrency: 'unbounded',
-    });
-    const entries = Array.sortWith([...bundleEntries, ...assetEntries], Struct.get('fileName'), Order.String);
-    const worker = yield* Effect.acquireDisposable(Effect.sync(() => new Worker(new URL(import.meta.resolve('#/archive-worker')), { execArgv: [DISABLE_EXPERIMENTAL], workerData: { name, entries } })));
-    const reply = yield* Effect.callback<unknown, Cause.UnknownError>((resume) => {
-        const settle = (outcome: Effect.Effect<unknown, Cause.UnknownError>) => {
-            worker.removeAllListeners();
-            resume(outcome);
-        };
-        worker.once('message', (message: unknown) => settle(Effect.succeed(message)));
-        worker.once('error', (cause: Error) => new Cause.UnknownError(cause, `${name}.zip failed to build`).pipe(Effect.fail, settle));
-        worker.once('exit', (code: number) => new Cause.UnknownError(code, `${name}.zip worker exited with code ${code}`).pipe(Effect.fail, settle));
-        return Effect.sync(() => {
-            worker.removeAllListeners();
-        });
-    });
-    return yield* Schema.decodeUnknownEffect(Schema.Uint8Array)(reply);
-}, Effect.scoped);
+const ArchiveReply = Schema.Tuple([Schema.Uint8Array]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -89,47 +42,77 @@ const singleExecutable = (entry: string, name: string): Plugin => ({
         },
         environments: { ssr: { resolve: { noExternal: true } } },
     }),
-    generateBundle({ dir }, output) {
-        const files = Object.values(output);
-        const referencedAssets = discoverReferencedAssets(files, new Set(files.map(Struct.get('fileName'))));
-        const bundleEntries: readonly ArchiveEntry[] = files.map((file) => (file.type === 'chunk' ? { fileName: file.fileName, source: Buffer.from(file.code), method: 'store' } : { fileName: file.fileName, source: typeof file.source === 'string' ? Buffer.from(file.source) : file.source, method: 'zstd' }));
+    generateBundle(_, output) {
+        const files = Record.values(output);
+        const emitted = new Set(files.map(Struct.get('fileName')));
+        const referenced = new Map(
+            files
+                .values()
+                .filter((file) => file.type === 'chunk')
+                .flatMap(({ modules }) => Record.toEntries(modules))
+                .filter(([id]) => isAbsolute(id))
+                .flatMap(([id, { code }]) =>
+                    Array.fromNullishOr(code)
+                        .values()
+                        .flatMap((source) => source.matchAll(ASSET_REFERENCE))
+                        .flatMap(({ groups }) => Array.fromNullishOr(groups?.['path']))
+                        .filter((path) => !/^(?:[a-z][a-z\d+.-]*:|[?#])/iu.test(path))
+                        .map((path) => [normalizePath(path), resolve(dirname(id.replace(/\?.*$/su, '')), path)] as const)
+                        .filter(([file]) => file !== '.' && !file.startsWith('/') && !file.startsWith('..') && !emitted.has(file)),
+                ),
+        );
         return Effect.gen({ self: this }, function* () {
-            const outDir = dir ?? (yield* new Cause.IllegalArgumentError(`${name}: singleExecutable requires an output directory`));
-            const entryPath = resolve(this.environment.config.root, entry);
-            const manifestPath = findPackageJSON(pathToFileURL(entryPath)) ?? (yield* new Cause.NoSuchElementError(`${entryPath} has no enclosing package.json`));
-            this.addWatchFile(manifestPath);
-            referencedAssets.forEach((file) => {
+            const fs = yield* FileSystem.FileSystem;
+            const manifest = yield* Effect.fromNullishOr(findPackageJSON(pathToFileURL(resolve(this.environment.config.root, entry))));
+            [manifest, ...referenced.values()].forEach((file) => {
                 this.addWatchFile(file);
             });
-            const [owner, archive] = yield* Effect.all(
-                [Effect.tryPromise({ try: () => readFile(manifestPath, 'utf-8'), catch: (cause) => new Cause.UnknownError(cause, `failed to read ${manifestPath}`) }).pipe(Effect.flatMap(Schema.decodeEffect(PackageManifest))), buildVfsArchive(name, bundleEntries, referencedAssets)],
-                { concurrency: 'unbounded' },
-            );
-            const seaConfig = yield* Schema.encodeEffect(Json)({
-                main: join(outDir, 'main.mjs'),
-                mainFormat: 'module',
-                output: join(outDir, name),
-                useVfs: true,
-                vfsArchive: join(outDir, `${name}.zip`),
-                execArgv: [DISABLE_EXPERIMENTAL],
-                execArgvExtension: 'none',
+            const [owner, assets] = yield* Effect.all([fs.readFileString(manifest).pipe(Effect.flatMap(Schema.decodeEffect(PackageManifest))), Effect.forEach(referenced, ([fileName, file]) => Effect.map(fs.readFile(file), (source) => ({ fileName, source, method: 'zstd' as const })), { concurrency: 'unbounded' })], {
+                concurrency: 'unbounded',
             });
-            this.emitFile({ type: 'asset', fileName: `${name}.zip`, source: archive });
-            this.emitFile({ type: 'asset', fileName: 'main.mjs', source: seaBootstrapSource(owner.name, name) });
-            this.emitFile({ type: 'asset', fileName: 'sea.json', source: seaConfig });
-        }).pipe(Effect.runPromise);
+            const entries = files.map((file) =>
+                Match.value(file).pipe(
+                    Match.discriminatorsExhaustive('type')({
+                        chunk: ({ fileName, code }) => ({ fileName, source: Buffer.from(code), method: 'store' as const }),
+                        asset: ({ fileName, source }) => ({ fileName, source: Predicate.isString(source) ? Buffer.from(source) : source, method: 'zstd' as const }),
+                    }),
+                ),
+            );
+            const worker = yield* Effect.acquireDisposable(Effect.sync(() => new Worker(new URL(import.meta.resolve('#/archive-worker')), { execArgv: [DISABLE_EXPERIMENTAL], workerData: { name, entries: Array.sortWith([...entries, ...assets], Struct.get('fileName'), Order.String) } satisfies ArchiveRequest })));
+            const [archive] = yield* Effect.tryPromise({ try: (signal) => once(worker, 'message', { signal }), catch: BuildError.of({ _tag: 'Failed' }, `${name}.zip`) }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(ArchiveReply)));
+            const sources = {
+                [`${name}.zip`]: archive,
+                'main.mjs': [
+                    "import { enableCompileCache, flushCompileCache } from 'node:module';",
+                    "import { tmpdir } from 'node:os';",
+                    "import { join } from 'node:path';",
+                    "import { env } from 'node:process';",
+                    `enableCompileCache(join(env.NODE_COMPILE_CACHE || join(tmpdir(), 'node-compile-cache'), ${yield* Schema.encodeEffect(Json)(owner.name)}));`,
+                    `await import(${yield* Schema.encodeEffect(Json)(`./${name}.mjs`)});`,
+                    'flushCompileCache();',
+                    '',
+                ].join('\n'),
+                'sea.json': yield* Schema.encodeEffect(Json)({
+                    main: 'main.mjs',
+                    mainFormat: 'module',
+                    output: name,
+                    useVfs: true,
+                    vfsArchive: `${name}.zip`,
+                    execArgv: [DISABLE_EXPERIMENTAL, '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
+                    execArgvExtension: 'none',
+                }),
+            };
+            Record.toEntries(sources).forEach(([fileName, source]) => {
+                this.emitFile({ type: 'asset', fileName, source });
+            });
+        }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise);
     },
     writeBundle({ dir }) {
         return Effect.gen(function* () {
-            const outDir = dir ?? (yield* new Cause.IllegalArgumentError(`${name}: singleExecutable requires an output directory`));
-            const [{ layer }, { run }] = yield* Effect.tryPromise({
-                try: () => Promise.all([import('@effect/platform-node/NodeServices'), import('@rasm/process/run')]),
-                catch: (cause) => new Cause.UnknownError(cause, 'failed to load SEA build runtime'),
-            });
-            const executable = join(outDir, name);
-            const buildSea = run([process.execPath, DISABLE_EXPERIMENTAL, '--build-sea', join(outDir, 'sea.json')]);
-            yield* (process.platform === 'darwin' ? buildSea.pipe(Effect.andThen(run(['strip', '-x', executable])), Effect.andThen(run(['codesign', '--force', '--sign', '-', executable]))) : buildSea).pipe(Effect.provide(layer));
-        }).pipe(Effect.runPromise);
+            const cwd = yield* Effect.fromNullishOr(dir);
+            yield* run([execPath, DISABLE_EXPERIMENTAL, '--build-sea', 'sea.json'], { cwd });
+            yield* Effect.when(run(['strip', '-x', name], { cwd }).pipe(Effect.andThen(run(['codesign', '--force', '--sign', '-', name], { cwd }))), Effect.succeed(platform === 'darwin'));
+        }).pipe(Effect.provide(layer), Effect.runPromise);
     },
 });
 
