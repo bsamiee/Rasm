@@ -32,7 +32,7 @@ import type {
     UiSelectArgument,
 } from 'claude-code';
 import { Array, Data, Effect, Formatter, Function, Layer, Match, MutableRef, Option, PlatformError, Predicate, PubSub, Record, Ref, Result, Schema, Semaphore, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
-import { Element } from '#/element';
+import type { Element } from '#/element';
 import { call } from '#/host/call';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -100,6 +100,7 @@ const Quoted = Schema.fromJsonString(Schema.String);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isElement = <T>(value: T): value is Extract<T, Element<unknown>> => Predicate.isReadonlyObject(value) && Predicate.hasProperty(value, '_tag') && Predicate.isString(value._tag) && !Predicate.hasProperty(value, 'type');
 const runHandler = <R, E>(run: Runner<R>, e: UiPressArgument | UiInputArgument | UiSelectArgument, handled: Effect.Effect<unknown, E, R>) =>
     run(Effect.catchCause(handled, (cause) => Effect.logWarning('element handler failed', cause).pipe(Effect.annotateLogs(Struct.pick(e, ['element', 'component', 'requestId', 'surface'])))));
 const toRenderNode = (child: Exclude<RenderChildren, readonly RenderChildren[]>): readonly RenderNode[] =>
@@ -109,7 +110,7 @@ const toRenderNode = (child: Exclude<RenderChildren, readonly RenderChildren[]>)
         Match.orElse(Array.empty<RenderNode>),
     );
 const lowerElement = <R>(table: ElementMap, run: Runner<R>, node: Element<R>): RenderElement => {
-    const children = node.children === undefined ? undefined : Array.ensure(node.children).map((child) => (Element.is(child) ? lowerElement(table, run, child) : child));
+    const children = node.children === undefined ? undefined : Array.ensure(node.children).map((child) => (isElement(child) ? lowerElement(table, run, child) : child));
     const build = table[node._tag];
     const fire = (e: UiInputArgument | UiSelectArgument, handled: Effect.Effect<unknown, Failure, R>) => {
         runHandler(run, e, handled).catch(Function.constVoid);
@@ -265,7 +266,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
         return row === undefined
             ? redraw()
             : row(e, state, redraw).pipe(
-                  Effect.map((tree) => (Element.is(tree) ? lowerElement(table, run, tree) : tree)),
+                  Effect.map((tree) => (isElement(tree) ? lowerElement(table, run, tree) : tree)),
                   Effect.catchCause((cause) => Effect.andThen(Effect.logWarning('component render failed', cause).pipe(Effect.annotateLogs({ component: e.component, request: e.requestId })), redraw())),
               );
     };

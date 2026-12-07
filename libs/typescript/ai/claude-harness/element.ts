@@ -1,5 +1,5 @@
-import type { ElementChildren, ElementName, Elements, RasterProps, RenderChildren, RenderSurface } from 'claude-code';
-import { Array, type Effect, Predicate } from 'effect';
+import type { ElementChildren, ElementName, Elements, RenderChildren, RenderSurface } from 'claude-code';
+import type { Effect } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,31 +12,6 @@ type Element<R = never> = {
     };
 }[ElementName];
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const BLANK = 0x20;
-const UNSET = 0x01_00_00_00;
-const CELL_BYTES = 12;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Element = {
-    is: <T extends Child<unknown>>(value: T): value is Extract<T, Element<unknown>> => Predicate.isReadonlyObject(value) && Predicate.hasProperty(value, '_tag') && Predicate.isString(value._tag) && !Predicate.hasProperty(value, 'type'),
-    paint: (props: Omit<RasterProps, 'cells'>, cell: (column: number, row: number) => { readonly glyph: string; readonly foreground?: number | undefined; readonly background?: number | undefined }): RasterProps => {
-        const [columns, rows] = [Math.max(0, Math.trunc(props.columns)), Math.max(0, Math.trunc(props.rows))];
-        const bytes = new Uint8Array(columns * rows * CELL_BYTES);
-        const view = new DataView(bytes.buffer);
-        Array.makeBy(columns * rows, (index) => {
-            const { glyph, foreground = UNSET, background = UNSET } = cell(index % columns, Math.trunc(index / columns));
-            const offset = index * CELL_BYTES;
-            view.setUint32(offset, glyph.codePointAt(0) ?? BLANK, true);
-            view.setUint32(offset + 4, foreground, true);
-            view.setUint32(offset + 8, background, true);
-        });
-        return { ...props, columns, rows, cells: bytes.toBase64() };
-    },
-} as const;
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Element };
+export type { Element };
