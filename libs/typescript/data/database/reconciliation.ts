@@ -168,7 +168,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                                 const checkName = { name: identifier([declared.name, ...checkParts]), parts: checkParts };
                                 const check = buildCheck(entry, name);
                                 const parts = [type, ...entry.pipe(formatGenerated, Option.toArray).map((expression) => engine.generatedClause(sql, expression)), ...(entry.nullable ? [] : ['NOT NULL']), ...Option.toArray(defaultSql).map((value) => `DEFAULT ${value}`)];
-                                const identity: Identity = { origin: Option.getOrElse(entry.renamedFrom, () => entry.name), generation: entry.generation };
+                                const identity = { origin: Option.getOrElse(entry.renamedFrom, () => entry.name), generation: entry.generation };
                                 const [digestInput] = sql`${sql.join(' ', false)([...parts, ...Option.toArray(buildCheck(entry, sql.literal('subject'))).map(Struct.get('text'))])}`.compile(true);
                                 const constrained = check.pipe(
                                     Option.zipWith(Option.fromUndefinedOr(engine.constraint), ({ text }, format) => format(sql, checkName.name, text)),
@@ -191,7 +191,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                             }),
                         { concurrency: 'unbounded' },
                     );
-                    const identity: Identity = { origin: Option.getOrElse(declared.renamedFrom, () => declared.name), generation: Array.countBy(catalog.retired, Equal.equals(declared.name)) };
+                    const identity = { origin: Option.getOrElse(declared.renamedFrom, () => declared.name), generation: Array.countBy(catalog.retired, Equal.equals(declared.name)) };
                     return {
                         declared,
                         table,
