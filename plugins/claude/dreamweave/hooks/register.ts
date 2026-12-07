@@ -1,5 +1,5 @@
 import type { Action } from '@rasm/agent-policy/action';
-import { Policy, type Verdict } from '@rasm/agent-policy/policy';
+import { Policy } from '@rasm/agent-policy/policy';
 import { Report } from '@rasm/agent-report';
 import { enforce } from '@rasm/claude-code/enforcement';
 import { Engine } from '@rasm/claude-code/engine';
@@ -93,17 +93,19 @@ const told = (memories: Ref.Ref<readonly Memory[]>, read: Ref.Ref<Opened>) =>
     Effect.fnUntraced(function* (agent: Agent, reach: Reach) {
         const [held, opened] = yield* Effect.all([Ref.get(memories), Ref.get(read)]);
         yield* Ref.update(read, HashSet.union(HashSet.fromIterable(held.filter(({ file }) => reach.paths.includes(file)).map(({ memory }) => ({ agent, memory })))));
-        return held.flatMap((each): readonly Verdict<'Read'>[] => {
-            const said = { subject: `memory ${each.memory}`, next: Report.toolCall('Read', { file_path: each.file }) };
-            return Match.value({
-                refused: !HashSet.has(opened, { agent, memory: each.memory }) && (ran(each.refuse.programs, reach) || calls(each.refuse.tools, reach)),
-                pointed: touches(each.paths, reach) || ran(each.programs, reach) || calls(each.tools, reach) || Option.exists(reach.output, (text) => holds(each.output, text)),
-            }).pipe(
-                Match.when({ refused: true }, () => [Policy.Verdict.Deny({ ...said, reason: 'guards this call, unread by this agent', values: { description: each.description } })]),
-                Match.when({ pointed: true }, () => [Policy.Verdict.Note({ ...said, reason: each.description, once: 'agent' })]),
-                Match.orElse(() => []),
-            );
-        });
+        return Array.getSomes(
+            held.map((each) => {
+                const said = { subject: `memory ${each.memory}`, next: Report.toolCall('Read', { file_path: each.file }) };
+                return Match.value({
+                    refused: !HashSet.has(opened, { agent, memory: each.memory }) && (ran(each.refuse.programs, reach) || calls(each.refuse.tools, reach)),
+                    pointed: touches(each.paths, reach) || ran(each.programs, reach) || calls(each.tools, reach) || Option.exists(reach.output, (text) => holds(each.output, text)),
+                }).pipe(
+                    Match.when({ refused: true }, () => Option.some(Policy.Verdict.Deny({ ...said, reason: 'guards this call, unread by this agent', values: { description: each.description } }))),
+                    Match.when({ pointed: true }, () => Option.some(Policy.Verdict.Note({ ...said, reason: each.description, once: 'agent' }))),
+                    Match.orElse(() => Option.none()),
+                );
+            }),
+        );
     });
 const triggers = (heard: ReturnType<typeof told>) => {
     const none: Reach = { paths: [], invocations: [], tool: Option.none(), output: Option.none() };

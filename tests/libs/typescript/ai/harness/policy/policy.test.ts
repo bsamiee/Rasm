@@ -1,10 +1,9 @@
-import { join } from 'node:path';
-import { layer } from '@effect/platform-node/NodeServices';
+import * as NodeServices from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import type { Action } from '@rasm/agent-policy/action';
 import { Policy } from '@rasm/agent-policy/policy';
 import { Shell } from '@rasm/shell/shell';
-import { Array, Cause, Deferred, Effect, Exit, Fiber, FileSystem, Layer, MutableRef, Option, Stream } from 'effect';
+import { Array, Cause, Deferred, Effect, Exit, Fiber, FileSystem, Layer, MutableRef, Option, Path, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
 
@@ -78,12 +77,12 @@ const heard = (policy: Policy, agent: Option.Option<string>) => Effect.map(polic
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(Shell.make({ processor }).pipe(Layer.effect(Shell), Layer.provideMerge(layer)), { excludeTestServices: true })('policy', (suite) => {
+it.layer(Shell.make({ processor }).pipe(Layer.effect(Shell), Layer.provideMerge(NodeServices.layer)), { excludeTestServices: true })('policy', (suite) => {
     suite.effect.each(respelled)('$name', ({ row, asked }) =>
         Effect.gen(function* () {
-            const fs = yield* FileSystem.FileSystem;
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const cwd = yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath);
-            yield* Effect.all([fs.writeFileString(join(cwd, 'lines'), 'pattern\nPATTERN\nother\n'), fs.writeFileString(join(cwd, 'needle'), 'PATTERN\n')]);
+            yield* Effect.all([fs.writeFileString(path.join(cwd, 'lines'), 'pattern\nPATTERN\nother\n'), fs.writeFileString(path.join(cwd, 'needle'), 'PATTERN\n')]);
             const [command = asked] = yield* ran(new Policy({ respell: row }), asked, cwd);
             assert.notStrictEqual(command, asked);
             assert.deepStrictEqual(yield* printed(command, cwd), yield* printed(asked, cwd));
