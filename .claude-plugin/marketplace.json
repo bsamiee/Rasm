@@ -53,10 +53,6 @@
             }
         },
         {
-            "name": "function-hooks",
-            "source": "./plugins/claude/function-hooks"
-        },
-        {
             "name": "github",
             "source": "./plugins/shared/github"
         },

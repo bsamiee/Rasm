@@ -5,6 +5,10 @@
                 "hooks": [
                     {
                         "type": "command",
+                        "command": "command -v claude-env-init >/dev/null 2>&1 && claude-env-init || true"
+                    },
+                    {
+                        "type": "command",
                         "command": "zellij-agent-resume claude",
                         "async": true
                     }

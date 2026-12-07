@@ -1,7 +1,0 @@
-{
-    "name": "function-hooks",
-    "description": "Loads mise's bash activation into every Claude Code Bash call",
-    "author": {
-        "name": "Bardia Samiee"
-    }
-}
