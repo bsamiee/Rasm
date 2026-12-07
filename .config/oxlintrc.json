@@ -3,7 +3,7 @@
 
     "$schema": "../node_modules/@effect/tsgo/oxlint-schema.json",
     "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node", "react", "jsx-a11y", "effecttsgo"],
-    "jsPlugins": ["@adobe/eslint-plugin-premierepro"],
+    "jsPlugins": ["@adobe/eslint-plugin-premierepro", "../tools/oxlint/plugin.ts"],
     "categories": { "correctness": "error", "suspicious": "error", "pedantic": "error", "perf": "error", "style": "error", "restriction": "error", "nursery": "error" },
     "options": { "typeAware": true, "denyWarnings": true, "reportUnusedDisableDirectives": "error", "respectEslintDisableDirectives": false },
 
@@ -43,10 +43,11 @@
         "func-names": ["error", "as-needed", { "generators": "never" }],
         "id-length": "off", // `_` that `no-unused-vars` requires, Effect type parameters
         "max-classes-per-file": "off", // Schema classes of one concept share a file, CLAUDE.md file organization
+        "max-depth": ["error", { "max": 3 }],
         "max-lines": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
         "max-lines-per-function": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
         "max-nested-callbacks": ["error", { "max": 3 }],
-        "max-params": ["error", { "max": 10 }],
+        "max-params": ["error", { "max": 6 }],
         "max-statements": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
         "new-cap": ["error", { "capIsNew": false }],
         "no-bitwise": "off", // Flags the operators that binary formats and shell arithmetic are defined in
@@ -59,42 +60,85 @@
             "error",
             { "name": "Buffer", "message": "Import `Buffer` from `node:buffer`, so the load graph sees the host module" },
             { "name": "chrome", "message": "Call extension APIs through `browser`, which Chrome 148 and later define beside `chrome`" },
-            { "name": "clearImmediate", "message": "Import `clearImmediate` from `node:timers`, so the load graph sees the host module" },
+            { "name": "clearImmediate", "message": "Schedule cooperative yields through `Effect.yieldNow`" },
+            { "name": "clearInterval", "message": "Schedule repeating effects through `Effect.repeat` with a `Schedule`, with interruption in place of clearing handles" },
+            { "name": "clearTimeout", "message": "Schedule delays through `Effect.sleep` or `Effect.timeout`, with interruption in place of clearing handles" },
             { "name": "queueMicrotask", "message": "Schedule cooperative yields through `Effect.yieldNow`" },
-            { "name": "setImmediate", "message": "Import `setImmediate` from `node:timers`, so the load graph sees the host module" }
+            { "name": "setImmediate", "message": "Schedule cooperative yields through `Effect.yieldNow`" }
         ],
         "no-restricted-imports": [
             "error",
             {
                 "paths": [
+                    { "name": "@effect/platform-browser", "message": "Import the module subpath (`@effect/platform-browser/BrowserRuntime`), the package entry evaluates every browser service module" },
+                    { "name": "@effect/platform-bun", "message": "Import the module subpath (`@effect/platform-bun/BunRuntime`), the package entry evaluates every Bun service module" },
+                    { "name": "@effect/platform-cloudflare", "message": "Import the module subpath (`@effect/platform-cloudflare/CloudflareWorker`), the package entry evaluates every Cloudflare service module" },
+                    { "name": "@effect/platform-deno", "message": "Import the module subpath (`@effect/platform-deno/DenoRuntime`), the package entry evaluates every Deno service module" },
                     { "name": "@effect/platform-node", "message": "Import the module subpath (`@effect/platform-node/NodeRuntime`), the package entry evaluates every Node service module" },
+                    { "name": "@slack/bolt", "message": "Build Slack bots through `@effect/chat-slack` and `effect/chat`" },
+                    { "name": "@slack/web-api", "message": "Build Slack bots through `@effect/chat-slack` and `effect/chat`" },
                     { "name": "adm-zip", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
                     { "name": "archiver", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                    { "name": "big.js", "message": "Represent exact decimal numbers through `BigDecimal` from `effect`" },
+                    { "name": "bignumber.js", "message": "Represent exact decimal numbers through `BigDecimal` from `effect`" },
+                    { "name": "botbuilder", "message": "Build Teams bots through `@effect/chat-teams` and `effect/chat`" },
+                    { "name": "bytes", "message": "Parse and format byte sizes through `ByteSize` from `effect`" },
+                    { "name": "cron-parser", "message": "Parse and evaluate cron expressions through `Cron` from `effect`" },
+                    { "name": "croner", "message": "Schedule cron jobs through `Cron` and `Schedule` from `effect`" },
+                    { "name": "date-fns", "message": "Represent and format dates through `DateTime` from `effect`" },
+                    { "name": "dayjs", "message": "Represent and format dates through `DateTime` from `effect`" },
+                    { "name": "decimal.js", "message": "Represent exact decimal numbers through `BigDecimal` from `effect`" },
                     { "name": "diff", "message": "Diff text through `TextDiff` from `effect`" },
+                    { "name": "discord.js", "message": "Build Discord bots through `@effect/chat-discord` and `effect/chat`" },
+                    { "name": "effect/ui/html/HtmlServerVite", "message": "Render with `HtmlServer.renderToHtml` and `HtmlServer.document` through `@rasm/web-hosting`, as `HtmlServerVite` deletes `index.html` and collides with Cloudflare/Node builders" },
                     { "name": "env-paths", "message": "Resolve per-user directories through `UserDirectories` from `effect/persistence`" },
+                    { "name": "eventsource-parser", "message": "Parse Server-Sent Events through `Sse` from `effect/encoding`" },
+                    { "name": "fast-glob", "message": "Match globs through `Glob` from `effect` or `fs.glob` from `node:fs`" },
                     { "name": "fast-xml-builder", "message": "Encode XML through `Xml` from `effect/encoding`" },
                     { "name": "fast-xml-parser", "message": "Parse XML through `Xml` from `effect/encoding`" },
                     { "name": "fflate", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
                     { "name": "fraction.js", "message": "Represent exact rational numbers through `Rational` from `effect`" },
+                    { "name": "globby", "message": "Match globs through `Glob` from `effect` or `fs.glob` from `node:fs`" },
+                    { "name": "grammy", "message": "Build Telegram bots through `@effect/chat-telegram` and `effect/chat`" },
+                    { "name": "ignore", "message": "Match ignore patterns through `Glob` from `effect`" },
                     { "name": "ini", "message": "Parse INI through `Ini.parse` from `effect/encoding`" },
+                    { "name": "ipaddr.js", "message": "Parse and inspect IP addresses through `NetAddress` from `effect/net`" },
+                    { "name": "json-pointer", "message": "Evaluate JSON Pointers through `JsonPointer` from `effect`" },
                     { "name": "json5", "message": "Parse JSON5 through `Json5.parse` from `effect/encoding`" },
                     { "name": "jsonc-parser", "importNames": ["parse", "parseTree"], "message": "Parse JSONC through `Jsonc.parse` from `effect/encoding`" },
+                    { "name": "jsonpointer", "message": "Evaluate JSON Pointers through `JsonPointer` from `effect`" },
                     { "name": "jszip", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                    { "name": "luxon", "message": "Represent and format dates through `DateTime` from `effect`" },
+                    { "name": "micromatch", "message": "Match globs through `Glob` from `effect`" },
+                    { "name": "minimatch", "message": "Match globs through `Glob` from `effect`" },
+                    { "name": "moment", "message": "Represent and format dates through `DateTime` from `effect`" },
+                    { "name": "ms", "message": "Represent and format durations through `Duration` from `effect`" },
+                    { "name": "nanoid", "message": "Generate identifiers through `SecureRandom` from `effect/crypto`" },
+                    { "name": "netmask", "message": "Parse and inspect IP CIDR blocks through `NetAddress` from `effect/net`" },
                     { "name": "node:perf_hooks", "message": "Read monotonic time through `Clock` from `effect`" },
                     { "name": "node:timers", "message": "Schedule delays and intervals through `Effect.sleep`, `Effect.repeat` with a `Schedule`, or `Effect.yieldNow`" },
                     { "name": "node:timers/promises", "message": "Schedule delays and intervals through `Effect.sleep`, `Effect.repeat` with a `Schedule`, or `Effect.yieldNow`" },
                     { "name": "papaparse", "message": "Parse CSV through `Csv` from `effect/encoding`" },
+                    { "name": "picomatch", "message": "Match globs through `Glob` from `effect`" },
+                    { "name": "pretty-bytes", "message": "Format byte sizes through `ByteSize` from `effect`" },
                     { "name": "rfc6902", "message": "Compute and apply JSON patches through `JsonPatch` from `effect`" },
                     { "name": "semver", "message": "Parse and compare semantic versions through `SemVer` and `SemVerRange` from `effect`" },
                     { "name": "shell-quote", "message": "Quote and format shell commands through `CommandLine` from `effect/process`" },
                     { "name": "smol-toml", "message": "Parse TOML through `Toml.parse` from `effect/encoding`" },
+                    { "name": "tar", "message": "Read and write TAR archives through `Tar` from `effect/encoding`" },
+                    { "name": "tar-stream", "message": "Read and write TAR archives through `Tar` from `effect/encoding`" },
+                    { "name": "telegraf", "message": "Build Telegram bots through `@effect/chat-telegram` and `effect/chat`" },
+                    { "name": "ulid", "message": "Generate identifiers through `SecureRandom` from `effect/crypto`" },
+                    { "name": "uuid", "message": "Generate identifiers through `SecureRandom` from `effect/crypto`" },
                     { "name": "verkit", "message": "Parse and compare semantic versions through `SemVer` and `SemVerRange` from `effect`" },
+                    { "name": "whatsapp-web.js", "message": "Build WhatsApp bots through `@effect/chat-whatsapp` and `effect/chat`" },
                     { "name": "yaml", "importNames": ["parse"], "message": "Parse YAML through `Yaml.parse` from `effect/encoding`" }
                 ],
                 "patterns": [
                     { "group": ["./**", "../**", ".", ".."], "message": "Import the package's own modules through `#/` and other packages by name" },
                     { "regex": "^@noble/hashes(?:/|$)", "message": "Hash bytes through `hash` from `node:crypto` on Node or `effect/crypto`" },
                     { "regex": "^csv-(?:parse|stringify)(?:/|$)", "message": "Parse and format CSV through `Csv` from `effect/encoding`" },
+                    { "regex": "^effect/chat/internal(?:/|$)", "message": "Use `Chat.withoutRetries` from `effect/chat` instead of importing internal retry state" },
                     { "regex": "^jose(?:/|$)", "message": "Sign, verify, and manage JOSE tokens through `effect/jose`" }
                 ]
             }
@@ -158,6 +202,11 @@
         "promise/prefer-await-to-then": "off", // Pushes toward `async`, which Effect `asyncFunction` refuses
         "promise/valid-params": "off", // Reads `Effect.catch(effect, handler)` as `Promise#catch`
 
+        // --- [RASM]
+
+        "rasm/no-readonly-type-literal-wrapper": "error",
+        "rasm/prefer-schema-opaque": "error",
+
         // --- [REACT]
 
         "react/capitalized-calls": "off", // Flags non-component constructors (`PdfDocument`)
@@ -175,6 +224,8 @@
         // --- [TYPESCRIPT]
 
         "typescript/consistent-return": "off", // `noImplicitReturns` owns the defect; flags `return yield*` in void Effect generators that `missingReturnYieldStar` requires
+        "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }],
+        "typescript/consistent-type-definitions": "off", // Stops forcing flat object-bag interfaces and `Readonly<{ ... }>` wrappers
         "typescript/consistent-type-exports": ["error", { "fixMixedExportsWithInlineTypeSpecifier": true }],
         "typescript/consistent-type-imports": ["error", { "fixStyle": "inline-type-imports" }],
         "typescript/explicit-function-return-type": "off", // Forces declarations inference states, CLAUDE.md checker rule
@@ -205,7 +256,13 @@
         "unicorn/no-array-method-this-argument": "off", // Reads the function of `Effect.forEach` and `Record.map` as `thisArg`
         "unicorn/no-array-reduce": "off", // Fix writes a `for` loop, CLAUDE.md keeps imperative code at boundaries
         "unicorn/no-array-sort": "off", // Reads Effect's pure data-last `Array.sort(order)` as the mutating `Array#sort`
-        "unicorn/no-instanceof-builtins": ["error", { "useErrorIsError": true }],
+        "unicorn/no-instanceof-builtins": [
+            "error",
+            {
+                "include": ["Node", "Element", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "SVGElement", "Document", "ShadowRoot", "Text", "Event", "MouseEvent", "PointerEvent", "KeyboardEvent", "FocusEvent"],
+                "useErrorIsError": true
+            }
+        ],
         "unicorn/no-null": "off", // Host APIs take `null` (`combineOptionsForExecutor`)
         "unicorn/no-useless-undefined": ["error", { "checkArguments": false, "checkArrowFunctionBody": false }],
         "unicorn/number-literal-case": "off", // `oxfmt` writes hex literal case the other way
@@ -221,47 +278,11 @@
         {
             "files": ["**/*.config.ts"],
             "rules": {
-                "no-restricted-imports": [
-                    "error",
-                    {
-                        "paths": [
-                            { "name": "@effect/platform-node", "message": "Import the module subpath (`@effect/platform-node/NodeRuntime`), the package entry evaluates every Node service module" },
-                            { "name": "adm-zip", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
-                            { "name": "archiver", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
-                            { "name": "diff", "message": "Diff text through `TextDiff` from `effect`" },
-                            { "name": "env-paths", "message": "Resolve per-user directories through `UserDirectories` from `effect/persistence`" },
-                            { "name": "fast-xml-builder", "message": "Encode XML through `Xml` from `effect/encoding`" },
-                            { "name": "fast-xml-parser", "message": "Parse XML through `Xml` from `effect/encoding`" },
-                            { "name": "fflate", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
-                            { "name": "fraction.js", "message": "Represent exact rational numbers through `Rational` from `effect`" },
-                            { "name": "ini", "message": "Parse INI through `Ini.parse` from `effect/encoding`" },
-                            { "name": "json5", "message": "Parse JSON5 through `Json5.parse` from `effect/encoding`" },
-                            { "name": "jsonc-parser", "importNames": ["parse", "parseTree"], "message": "Parse JSONC through `Jsonc.parse` from `effect/encoding`" },
-                            { "name": "jszip", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
-                            { "name": "node:perf_hooks", "message": "Read monotonic time through `Clock` from `effect`" },
-                            { "name": "node:timers", "message": "Schedule delays and intervals through `Effect.sleep`, `Effect.repeat` with a `Schedule`, or `Effect.yieldNow`" },
-                            { "name": "node:timers/promises", "message": "Schedule delays and intervals through `Effect.sleep`, `Effect.repeat` with a `Schedule`, or `Effect.yieldNow`" },
-                            { "name": "papaparse", "message": "Parse CSV through `Csv` from `effect/encoding`" },
-                            { "name": "rfc6902", "message": "Compute and apply JSON patches through `JsonPatch` from `effect`" },
-                            { "name": "semver", "message": "Parse and compare semantic versions through `SemVer` and `SemVerRange` from `effect`" },
-                            { "name": "shell-quote", "message": "Quote and format shell commands through `CommandLine` from `effect/process`" },
-                            { "name": "smol-toml", "message": "Parse TOML through `Toml.parse` from `effect/encoding`" },
-                            { "name": "verkit", "message": "Parse and compare semantic versions through `SemVer` and `SemVerRange` from `effect`" },
-                            { "name": "yaml", "importNames": ["parse"], "message": "Parse YAML through `Yaml.parse` from `effect/encoding`" }
-                        ],
-                        "patterns": [
-                            { "group": ["**/package.json", "#/package.json"], "message": "Build helpers read the project manifest from the directory they take" },
-                            { "group": ["./**", "../**", ".", ".."], "message": "Import the package's own modules through `#/` and other packages by name" },
-                            { "regex": "^@noble/hashes(?:/|$)", "message": "Hash bytes through `hash` from `node:crypto` on Node or `effect/crypto`" },
-                            { "regex": "^csv-(?:parse|stringify)(?:/|$)", "message": "Parse and format CSV through `Csv` from `effect/encoding`" },
-                            { "regex": "^jose(?:/|$)", "message": "Sign, verify, and manage JOSE tokens through `effect/jose`" }
-                        ]
-                    }
-                ]
+                "rasm/no-package-json-import": "error"
             }
         },
         {
-            "files": ["**/*.config.ts", "**/server/main.ts", "**/nx/*/plugin.ts", "**/version-actions.ts", "**/conformance/*/rule.ts", "**/.storybook/*.{ts,tsx}", "**/tools/ast-grep/grammars/*.js"],
+            "files": ["**/*.config.ts", "**/server/main.ts", "**/nx/*/plugin.ts", "**/version-actions.ts", "**/conformance/*/rule.ts", "**/.storybook/*.{ts,tsx}", "**/tools/ast-grep/grammars/*.js", "**/tools/oxlint/plugin.ts"],
             "rules": {
                 "import/no-default-export": "off" // Loaders read default exports
             }
@@ -276,6 +297,7 @@
                 "prefer-named-capture-group": "off",
                 "prefer-object-has-own": "off",
                 "require-unicode-regexp": "off",
+                "typescript/consistent-type-assertions": "off", // ES3 has no `Reflect.set`, and host interfaces hold no index signature an assignment writes through
                 "typescript/no-base-to-string": "off",
                 "typescript/no-unsafe-type-assertion": "off", // ES3 has no `Reflect.set`, and host interfaces hold no index signature an assignment writes through
                 "typescript/only-throw-error": "off",
@@ -318,7 +340,7 @@
             "rules": {
                 "vitest/consistent-test-it": ["error", { "fn": "it" }],
                 "vitest/no-importing-vitest-globals": "off", // Contradicts `prefer-importing-vitest-globals`
-                "vitest/no-standalone-expect": ["error", { "additionalTestBlockFunctions": ["it", "it.each", "it.for", "it.effect", "it.effect.each", "it.live", "it.live.each"] }],
+                "vitest/no-standalone-expect": ["error", { "additionalTestBlockFunctions": ["it", "it.each", "it.for", "it.effect", "it.effect.each", "it.live", "it.live.each", "it.scoped", "it.scopedLive", "it.prop"] }],
                 "vitest/prefer-called-times": "off", // Contradicts `vitest/prefer-called-once`
                 "vitest/prefer-expect-assertions": ["error", { "onlyFunctionsWithExpectInLoop": true, "onlyFunctionsWithExpectInCallback": true }], // Tests asserting in a loop or callback alone, where a skipped callback leaves the test vacuous
                 "vitest/prefer-lowercase-title": ["error", { "ignore": ["describe"] }],
@@ -350,8 +372,8 @@
             }
         },
         {
-            "files": ["**/products/apps/chrome/**/*.ts"], // Browser extension modules ship to Chrome, where `node:` built-ins never resolve
-            "excludeFiles": ["**/*.config.ts", "**/tests/**"],
+            "files": ["**/products/apps/chrome/**/*.ts", "**/libs/typescript/web/media/**/*.{ts,tsx}", "**/libs/typescript/web/overlay/**/*.ts", "**/libs/typescript/web/ui/**/*.ts", "**/products/web/*/site/**/*.{ts,tsx}", "**/products/web/*/editor/**/*.{ts,tsx}", "**/products/web/*/model/**/*.ts"], // Browser modules ship to Chrome or web bundles, where `node:` built-ins never resolve
+            "excludeFiles": ["**/*.config.ts", "**/vite*.ts", "**/pdfjs-assets.ts", "**/testing/**", "**/tests/**"],
             "rules": {
                 "import/no-nodejs-modules": "error"
             }

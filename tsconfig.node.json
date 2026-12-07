@@ -4,6 +4,6 @@
         "noEmit": true,
         "types": ["node"]
     },
-    "include": ["vitest.config.ts", ".config/stylelint.config.ts", "plugins/shared/*/skills/*/scripts/*.ts", "tests/products/ai/derang/fixtures/javascript/*.ts"],
+    "include": ["vitest.config.ts", ".config/stylelint.config.ts", "tools/oxlint/plugin.ts", "plugins/shared/*/skills/*/scripts/*.ts", "tests/products/ai/derang/fixtures/javascript/*.ts"],
     "references": [{ "path": "./tests/support/typescript" }]
 }
