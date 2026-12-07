@@ -4,7 +4,7 @@ import { joinPathFragments, normalizePath, parseJson, type ProjectGraphProjectNo
 import { readNxMigrateConfig } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
 import { Ajv } from 'ajv';
-import { Array, Cause, Effect, Formatter, Match, Option, Predicate, pipe, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Formatter, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import nxManifest from 'nx/package.json' with { type: 'json' };
 import nxSchema from 'nx/schemas/nx-schema.json' with { type: 'json' };
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
@@ -21,9 +21,7 @@ const SOURCE_TS_EXPORT = /(?<!\.d)\.[cm]?tsx?$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const DependencyMap = Schema.optionalKey(Schema.Record(Schema.String, Schema.String));
 const UnknownMap = Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown));
-const CollectionEntries = Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ schema: Schema.optionalKey(Schema.String) })])));
 
 class PackageManifest extends Schema.Opaque<PackageManifest>()(
     Schema.Struct({
@@ -36,14 +34,16 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
         imports: UnknownMap,
         exports: Schema.optionalKey(Schema.Unknown),
         publishConfig: Schema.optionalKey(Schema.Struct({ access: Schema.optionalKey(Schema.NonEmptyString), exports: Schema.optionalKey(Schema.Unknown), imports: UnknownMap })),
-        dependencies: DependencyMap,
-        devDependencies: DependencyMap,
-        peerDependencies: DependencyMap,
-        optionalDependencies: DependencyMap,
-        executors: Schema.optionalKey(Schema.String),
-        generators: Schema.optionalKey(Schema.String),
+        ...Struct.Record(DEPENDENCY_FIELDS, Schema.optionalKey(Schema.Record(Schema.String, Schema.String))),
+        ...Struct.Record(COLLECTION_FIELDS, Schema.optionalKey(Schema.String)),
     }),
 ) {}
+
+const Metadata = Schema.Struct({
+    platforms: Schema.optionalKey(Schema.NonEmptyArray(Schema.Literals(['darwin', 'linux', 'win32'])).check(Schema.isUnique())),
+    technologies: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isUnique())),
+    host: Schema.optionalKey(Schema.NonEmptyString),
+});
 
 const RemovedTsOptions = Schema.Struct(Struct.Record(REMOVED_TS_OPTIONS, Schema.optionalKey(Schema.Unknown)));
 
@@ -59,7 +59,7 @@ const TsConfig = Schema.Struct({
     ),
 });
 
-const CollectionManifest = Schema.Struct({ executors: CollectionEntries, generators: CollectionEntries });
+const CollectionManifest = Schema.Struct(Struct.Record(COLLECTION_FIELDS, Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ schema: Schema.optionalKey(Schema.String) })])))));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -68,12 +68,6 @@ const VALIDATE_NX = NX_VALIDATOR.compile(nxSchema);
 const ALIGNED_PACKAGES = new Set([nxManifest.name, ...(readNxMigrateConfig(Struct.pick(nxManifest, ['name', 'version', 'nx-migrations'])).packageGroup ?? []).filter(({ version }) => version === '*').map(({ package: name }) => name)]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const METADATA_CHECKS = [
-    { field: 'platforms', valid: Schema.is(Schema.NonEmptyArray(Schema.Literals(['darwin', 'linux', 'win32'])).check(Schema.isUnique())), hint: 'use non-empty subset of darwin, linux, win32' },
-    { field: 'technologies', valid: Schema.is(Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isUnique())), hint: 'use non-empty unique strings' },
-    { field: 'host', valid: Schema.is(Schema.NonEmptyString), hint: 'use a non-empty string' },
-] as const;
 
 const readJson = <A>(tree: Tree, file: string, schema: Schema.Decoder<A, never>): Option.Option<A> => Option.fromNullishOr(tree.read(file, 'utf-8')).pipe(Option.flatMap(Option.liftThrowable((text: string): unknown => parseJson(text))), Option.flatMap(Schema.decodeUnknownOption(schema)));
 
@@ -235,12 +229,7 @@ const rule = createConformanceRule({
                 ...(VALIDATE_NX(nxJson) ? [] : [{ file: 'nx.json', message: `nx.json ${NX_VALIDATOR.errorsText(VALIDATE_NX.errors)}` }]),
                 ...(installed.length > 1 ? [{ workspaceViolation: true, message: `Installs nx and its migration group at ${installed.join('; ')}, move each to one version` }] : []),
                 ...nodes.flatMap(({ name, data: { tags = [] } }) => tags.filter((tag) => FABRICATED_TAG.test(tag)).map((tag) => ({ sourceProject: name, message: `${name} carries fabricated tag ${tag}, move it to project metadata instead` }))),
-                ...nodes.flatMap(({ name, data: { metadata } }) =>
-                    METADATA_CHECKS.flatMap(({ field, valid, hint }) => {
-                        const value: unknown = metadata?.[field];
-                        return value === undefined || valid(value) ? [] : [{ sourceProject: name, message: `${name} states invalid metadata.${field} ${Formatter.formatJson(value)}, ${hint}` }];
-                    }),
-                ),
+                ...Array.filterMap(nodes, ({ name, data: { metadata = {} } }) => Result.flip(Schema.decodeUnknownResult(Metadata, { errors: 'all' })(metadata)).pipe(Result.map(({ message }) => ({ sourceProject: name, message: `${name} states invalid metadata, ${message}` })))),
                 ...packageViolations(tree, nodes),
                 ...(error === null
                     ? nodes

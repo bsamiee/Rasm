@@ -31,8 +31,8 @@ describe('workspace', () => {
             'app | app carries fabricated tag technology:dotnet, move it to project metadata instead',
             'app | app carries fabricated tag os:darwin, move it to project metadata instead',
             'app | app carries fabricated tag host:rhino, move it to project metadata instead',
-            'app | app states invalid metadata.platforms ["macos"], use non-empty subset of darwin, linux, win32',
-            'dup | dup states invalid metadata.platforms ["darwin","darwin"], use non-empty subset of darwin, linux, win32',
+            'app | app states invalid metadata, Expected "darwin" | "linux" | "win32"\n  at ["platforms"][0]',
+            'dup | dup states invalid metadata, Expected an array with unique items\n  at ["platforms"]',
         ];
 
         expect(
@@ -59,7 +59,7 @@ describe('workspace', () => {
     });
 
     it('reports invalid metadata.technologies and metadata.host', async () => {
-        const rows = ['empty | empty states invalid metadata.technologies [], use non-empty unique strings', 'dup | dup states invalid metadata.technologies ["swift","swift"], use non-empty unique strings', 'blank | blank states invalid metadata.host "", use a non-empty string'];
+        const rows = ['empty | empty states invalid metadata, Missing key\n  at ["technologies"][0]', 'dup | dup states invalid metadata, Expected an array with unique items\n  at ["technologies"]', 'blank | blank states invalid metadata, Expected a value with a length of at least 1\n  at ["host"]'];
 
         expect(
             reported(
