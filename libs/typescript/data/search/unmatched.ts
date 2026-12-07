@@ -15,27 +15,39 @@ class Unmatched extends Schema.TaggedError<Unmatched, { readonly brand: unique s
     candidates: Schema.Array(Schema.String),
     message: Schema.String,
 }) {
+    // --- [CONSTRUCTORS]
+
     static readonly of = ({ subject, query = Option.none(), candidates = [] }: { readonly subject: string; readonly query?: Option.Option<string>; readonly candidates?: readonly string[] }) =>
         Unmatched.make({
             subject,
             query,
             candidates,
             message: Option.match(query.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty)), {
-                onNone: () => (Array.isReadonlyArrayEmpty(candidates) ? `No ${subject}` : `No ${subject}, candidates: ${Unmatched.#listing(candidates, LIMITS.listed)}`),
+                onNone: () =>
+                    Array.match(candidates, {
+                        onEmpty: () => `No ${subject}`,
+                        onNonEmpty: (nonEmpty) => `No ${subject}, candidates: ${Unmatched.#listing(nonEmpty, LIMITS.listed)}`,
+                    }),
                 onSome: (wanted) => {
                     const refused = `No ${subject} matching ${wanted}`;
-                    if (Array.isReadonlyArrayEmpty(candidates)) {
-                        return refused;
-                    }
-                    const ranked = Query.rank(wanted, candidates, Array.of);
-                    if (Array.isReadonlyArrayNonEmpty(ranked)) {
-                        return `${refused}, nearest: ${Unmatched.#listing(ranked, LIMITS.nearest)}`;
-                    }
-                    return candidates.length > LIMITS.nearest ? `${refused}, none of ${FORMAT.count(candidates.length, { other: 'candidates' })} is near` : `${refused}, candidates: ${FORMAT.list(candidates)}`;
+                    return Array.match(candidates, {
+                        onEmpty: () => refused,
+                        onNonEmpty: (nonEmpty) =>
+                            Array.match(Query.rank(wanted, nonEmpty, Array.of), {
+                                onNonEmpty: (ranked) => `${refused}, nearest: ${Unmatched.#listing(ranked, LIMITS.nearest)}`,
+                                onEmpty: () => (nonEmpty.length > LIMITS.nearest ? `${refused}, none of ${FORMAT.count(nonEmpty.length, { other: 'candidates' })} is near` : `${refused}, candidates: ${FORMAT.list(nonEmpty)}`),
+                            }),
+                    });
                 },
             }),
         });
+
+    // --- [SCHEMAS]
+
     static readonly Stated = Schema.Struct(Struct.omit(Unmatched.fields, ['message'])).pipe(Schema.decodeTo(Schema.toType(Unmatched), { decode: SchemaGetter.transform(Unmatched.of), encode: SchemaGetter.passthroughSubtype() }));
+
+    // --- [OPERATIONS]
+
     static readonly matching: {
         <A>(subject: string, query: Option.Option<string>, names: (candidate: A) => Array.NonEmptyReadonlyArray<string>): (candidates: Iterable<A>) => Effect.Effect<readonly A[], Unmatched>;
         <A>(candidates: Iterable<A>, subject: string, query: Option.Option<string>, names: (candidate: A) => Array.NonEmptyReadonlyArray<string>): Effect.Effect<readonly A[], Unmatched>;
@@ -59,6 +71,8 @@ class Unmatched extends Schema.TaggedError<Unmatched, { readonly brand: unique s
         ),
     );
     static readonly #listing = (items: readonly string[], limit: number) => FORMAT.list(items.length > limit ? [...Array.take(items, limit), FORMAT.count(items.length - limit, { other: 'more' })] : items);
+
+    // --- [REPORTING]
 
     override readonly [ErrorReporter.severity]: LogLevel.Severity = 'Info';
     override get [ErrorReporter.attributes]() {
