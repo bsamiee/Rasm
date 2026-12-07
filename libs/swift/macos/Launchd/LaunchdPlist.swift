@@ -74,13 +74,6 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
             }
         }
 
-        package var isActive: Bool {
-            switch self {
-                case .always(let flag): flag
-                case .conditions: true
-            }
-        }
-
         package init(from decoder: any Decoder) throws {
             let container = try decoder.singleValueContainer()
             if let flag = try container.decodeIfMatching(Bool.self) {
@@ -315,8 +308,6 @@ package struct LaunchdPlist: Codable, Equatable, Sendable {
     package var enableTransactions: Bool?
     package var enablePressuredExit: Bool?
     package var associatedBundleIdentifiers: [String]?
-
-    package var socketNames: Set<String> { Set(sockets?.keys ?? [:].keys) }
 
     package init(
         label: String,

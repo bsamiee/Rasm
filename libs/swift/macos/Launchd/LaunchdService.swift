@@ -28,13 +28,6 @@ package struct LaunchdService: Sendable {
                 case .daemon: SMAppService.daemon(plistName: plistName)
             }
         }
-
-        var domain: LaunchdDomain? {
-            switch self {
-                case .agent: .currentGUI
-                case .daemon: nil
-            }
-        }
     }
 
     private static let logger = Logger(label: String(reflecting: Self.self))
@@ -107,21 +100,16 @@ extension LaunchdService {
         let rewritten: Bool = identity.settings.bytes(forKey: keys.plist).map(Data.init) != plistData
         let replaced: Bool = identity.settings.bytes(forKey: keys.program).map(Data.init) != cdHash
         let service: SMAppService = kind.appService(plistName: plistURL.lastPathComponent)
-        let keepRunning: Bool = (plist.keepAlive?.isActive ?? false) || !plist.socketNames.isEmpty || !plist.machServices.isEmpty || !plist.launchEvents.isEmpty
-        let restartDomain: LaunchdDomain? = keepRunning ? kind.domain : nil
         let metadata: Logger.Metadata = ["label": .string(label)]
         let changed = await Result { () async throws in
-            switch (service.status, rewritten, replaced, restartDomain) {
-                case (.notRegistered, _, _, _), (.notFound, _, _, _):
+            switch (service.status, rewritten || replaced) {
+                case (.notRegistered, _), (.notFound, _):
                     try service.register()
-                case (.enabled, true, _, _), (.enabled, false, true, nil):
+                case (.enabled, true):
                     Self.logger.info("Re-registering launchd service", metadata: metadata)
                     try await service.unregister()
                     try service.register()
-                case (.enabled, false, true, let domain?):
-                    Self.logger.info("Restarting launchd service", metadata: metadata)
-                    _ = try domain.kickstart(label: label, kill: true)
-                case (.enabled, false, false, _), (.requiresApproval, _, _, _):
+                case (.enabled, false), (.requiresApproval, _):
                     break
                 @unknown default:
                     break

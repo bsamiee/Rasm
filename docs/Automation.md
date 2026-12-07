@@ -67,7 +67,7 @@ Swift also pushes a stream the Node server keeps current: installed applications
 |  [10]   | `Applications`             | Installations, running instances, launches, pasteboard, and update checks                   |
 |  [11]   | `CodeSigning`              | Static and running code signature inspection and requirement checks                         |
 |  [12]   | `Keychain`                 | Keychain item queries and storage                                                           |
-|  [13]   | `Launchd`                  | In-process XPC launchd domain management, service registration, and program identity        |
+|  [13]   | `Launchd`                  | Launchd property lists and `SMAppService` registration of bundled agents and daemons        |
 |  [14]   | `Privacy`                  | Privacy grants (Accessibility, Screen Recording, Post Event)                                |
 |  [15]   | `SPI`                      | Private declarations, one submodule per exporting image, SkyLight and TCC linked            |
 
@@ -207,4 +207,4 @@ Each kind of change has one place:
 - Delivery into Claude Code -> `plugins/claude/risman`
 
 Builds and installs:
-- `nx install Rasad` and `nx install Atelier` rebuild an app and restart its server, while connected agents keep their connection
+- `nx install Rasad` and `nx install Atelier` rebuild an app and re-register its server, Claude Code reconnects, and handles persist in `handles.sqlite`

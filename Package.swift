@@ -127,7 +127,7 @@ let modules: [Target] = [
     .target(
         name: "Launchd",
         dependencies: [
-            "Applications", "CodeSigning", "Encoding", "Files", "Processes", "SPI", .product(name: "CasePaths", package: "swift-case-paths"),
+            "Applications", "CodeSigning", "Encoding", "Files", .product(name: "CasePaths", package: "swift-case-paths"),
             .product(name: "Configuration", package: "swift-configuration"), .product(name: "Logging", package: "swift-log"),
         ],
         path: "libs/swift/macos/Launchd",
