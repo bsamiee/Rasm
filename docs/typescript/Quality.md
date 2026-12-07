@@ -41,7 +41,7 @@ Type checking and linting split responsibilities with zero duplicate runs:
 
 | [INDEX] | [RULE]                                  | [BEHAVIOR]                                                                    |
 | :-----: | :-------------------------------------- | :---------------------------------------------------------------------------- |
-|  [01]   | `rasm/no-aliased-binding`               | Blocks renamed specifiers and namespace imports named apart from their module |
+|  [01]   | `rasm/no-aliased-binding`               | Blocks renamed import and export specifiers                                   |
 |  [02]   | `rasm/no-else-if`                       | Blocks `else if` chains                                                       |
 |  [03]   | `rasm/no-eval-worker`                   | Blocks `new Worker(source, { eval: true })`                                   |
 |  [04]   | `rasm/no-package-json-import`           | Blocks direct `package.json` imports in `**/*.config.{ts,mts,cts,mjs}`        |
