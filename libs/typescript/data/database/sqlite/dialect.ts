@@ -439,6 +439,11 @@ const domainChecks: Partial<Record.ReadonlyRecord<Column['kind'], (sql: SqlClien
 };
 const baseDialect: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'fulltext' | 'refusals' | 'rows'> = {
     type: ({ kind }) => columnTypes[kind],
+    constant: ({ kind }, value) =>
+        Match.value(columnTypes[kind]).pipe(
+            Match.whenOr('INTEGER', 'REAL', () => `${value}`),
+            Match.orElse(() => Reconciliation.literal(`${value}`)),
+        ),
     codePoints: (sql, subject) => sql`length(${subject})`,
     cased: (sql, subject, casing) => sql`${sql.literal(casing)}(${subject}) = ${subject}`,
     domain: (sql, subject, kind) => domainChecks[kind]?.(sql, subject) ?? [],

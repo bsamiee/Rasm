@@ -3,7 +3,6 @@ import { Digest } from 'effect/crypto';
 import { SqlClient, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import { Column } from '#/column';
-import type { Engine } from '#/engine';
 import { ReconciliationError } from '#/errors';
 import type { Table } from '#/table';
 
@@ -17,8 +16,51 @@ interface ObservedTable extends ObservedColumn {
     readonly columns: readonly ObservedColumn[];
     readonly references: readonly { readonly columns: Array.NonEmptyReadonlyArray<string>; readonly target: string }[];
 }
-type DdlEngine = Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'rows'>;
-type TableIndex = ReturnType<NonNullable<DdlEngine['fulltext']>>['indexes'][number] & { readonly declared: Option.Option<Table['indexes'][number]> };
+type Dialect = {
+    readonly type: (entry: Column) => string;
+    readonly constant: (entry: Column, value: string | number) => string;
+    readonly codePoints: (sql: SqlClient.SqlClient, subject: Statement.Fragment) => Statement.Fragment;
+    readonly cased: (sql: SqlClient.SqlClient, subject: Statement.Fragment, casing: 'lower' | 'upper') => Statement.Fragment;
+    readonly domain: (sql: SqlClient.SqlClient, subject: Statement.Fragment, kind: Column['kind']) => readonly Statement.Fragment[];
+    readonly generatedExpression: (sql: SqlClient.SqlClient, entry: Column, generated: ReturnType<typeof Column.Generated.Path>) => Statement.Fragment;
+    readonly generatedClause: (sql: SqlClient.SqlClient, expression: Statement.Fragment) => Statement.Fragment;
+    readonly constraint?: (sql: SqlClient.SqlClient, name: string, text: Statement.Fragment) => Statement.Fragment;
+    readonly identifier?: (parts: readonly string[]) => string;
+    readonly casefold: (sql: SqlClient.SqlClient, name: string) => Statement.Fragment;
+    readonly opclass?: (method: Table['indexes'][number]['method'], kind: Column['kind']) => Option.Option<{ readonly name: string; readonly extensions: readonly string[] }>;
+    readonly indexExpression?: (sql: SqlClient.SqlClient, expression: Statement.Fragment) => Statement.Fragment;
+    readonly methods: readonly Table['indexes'][number]['method'][];
+    readonly covering?: (sql: SqlClient.SqlClient, unique: boolean, include: readonly string[]) => { readonly keys: readonly Statement.Fragment[]; readonly clause: readonly Statement.Fragment[] };
+    readonly suffix?: (sql: SqlClient.SqlClient, table: Table) => Statement.Fragment;
+    readonly rename: (sql: SqlClient.SqlClient, from: string, to: Statement.Fragment) => Statement.Statement<object>;
+    readonly fulltext?: (
+        sql: SqlClient.SqlClient,
+        tableName: string,
+        search: Option.Option.Value<Table['search']>,
+    ) => {
+        readonly indexes: readonly {
+            readonly name: string;
+            readonly parts: readonly string[];
+            readonly extensions: readonly string[];
+            readonly configuration: Option.Option<{ readonly name: string; readonly configuration: string; readonly filters: readonly string[] }>;
+            readonly text: (modifiers: readonly string[], target?: (name: string) => Statement.Fragment) => Statement.Statement<object>;
+        }[];
+        readonly virtual: Option.Option<{ readonly name: string; readonly create: Statement.Statement<object>; readonly triggers: readonly { readonly name: string; readonly create: Statement.Statement<object> }[]; readonly rebuild: Statement.Statement<object> }>;
+    };
+    readonly policy?: (
+        sql: SqlClient.SqlClient,
+        tableName: string,
+        tenant: Option.Option.Value<Table['tenant']>,
+    ) => { readonly name: string; readonly parts: readonly string[]; readonly rule: Statement.Fragment; readonly text: (role: Statement.Fragment, target?: (name: string) => Statement.Fragment) => Statement.Statement<object> };
+    readonly mergeTree?: true;
+    readonly comment: (
+        sql: SqlClient.SqlClient,
+        name: string,
+        identity: Identity,
+    ) => { readonly inline?: Statement.Fragment; readonly trailing?: readonly Statement.Fragment[]; readonly statements?: (table: Statement.Fragment, column: Option.Option<string>) => readonly Statement.Statement<object>[] };
+    readonly refusals: (table: Table) => readonly ReconciliationError['findings'][number][];
+};
+type TableIndex = ReturnType<NonNullable<Dialect['fulltext']>>['indexes'][number] & { readonly declared: Option.Option<Table['indexes'][number]> };
 type CompiledTable = Effect.Success<ReturnType<typeof Reconciliation.ddl>>['tables'][number];
 type MatchedTable<L extends ObservedTable> = ReturnType<typeof diffTable<L>>;
 type Identity = typeof Reconciliation.Identity.Type;
@@ -38,7 +80,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
     };
     static readonly literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
     static readonly digest = (text: string): Effect.Effect<string> => Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, new TextEncoder().encode(text))).pipe(Effect.provide(Digest.layerWebCrypto));
-    static readonly validate = (engine: Pick<Engine['Service'], 'policy' | 'fulltext' | 'mergeTree' | 'refusals'>, catalog: Catalog) =>
+    static readonly validate = (engine: Pick<Dialect, 'policy' | 'fulltext' | 'mergeTree' | 'refusals'>, catalog: Catalog) =>
         ReconciliationError.raise([
             ...Record.collect(Record.filter(Array.groupBy(catalog.tables, Struct.get('name')), Predicate.isTupleOfAtLeast(2)), (name, group) => ReconciliationError.unsupported(name, 'duplicateTable', group.flatMap(Struct.get('key')))).flat(),
             ...catalog.tables.flatMap((table) => {
@@ -88,7 +130,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                 ];
             }),
         ]);
-    static readonly ddl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog) {
+    static readonly ddl = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, engine: Dialect, catalog: Catalog) {
         const identifier = engine.identifier ?? Array.join('_');
         const tables = yield* Effect.forEach(
             catalog.tables,
@@ -98,7 +140,6 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                     const quoted = (name: string): Statement.Fragment => sql`${sql(name)}`;
                     const table = quoted(declared.name);
                     const columnsByName = new Map(entries.map((entry) => [entry.name, entry]));
-                    const constant: NonNullable<DdlEngine['constant']> = engine.constant ?? (({ kind }, value) => (kind === 'integer' || kind === 'real' || kind === 'boolean' ? `${value}` : Reconciliation.literal(`${value}`)));
                     const formatGenerated = (entry: Column): Option.Option<Statement.Fragment> => Option.map(entry.generated, Column.Generated.$match({ Path: (spec) => engine.generatedExpression(sql, entry, spec), Where: ({ where }) => sql.join(' AND ', false)(where.map(formatPredicate)) }));
                     const resolveOperand = (name: string): Statement.Fragment =>
                         Option.all([Option.fromUndefinedOr(engine.indexExpression), Option.fromUndefinedOr(columnsByName.get(name))]).pipe(
@@ -115,7 +156,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                         return Option.match(values, {
                             onNone: () => sql.join(' ', false)([operand, negated ? 'IS NOT NULL' : 'IS NULL']),
                             onSome: (allowed) => {
-                                const membership = sql`${operand} IN (${sql.literal(allowed.map((value) => UndefinedOr.match(columnsByName.get(column), { onUndefined: () => (Predicate.isNumber(value) ? `${value}` : Reconciliation.literal(value)), onDefined: (entry) => constant(entry, value) })).join(', '))})`;
+                                const membership = sql`${operand} IN (${sql.literal(allowed.map((value) => UndefinedOr.match(columnsByName.get(column), { onUndefined: () => (Predicate.isNumber(value) ? `${value}` : Reconciliation.literal(value)), onDefined: (entry) => engine.constant(entry, value) })).join(', '))})`;
                                 return negated ? sql`(${membership}) IS NOT TRUE` : membership;
                             },
                         });
@@ -123,13 +164,13 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                     const buildCheck = (entry: Column, subject: Statement.Fragment) =>
                         Option.liftPredicate(
                             [
-                                ...(Array.isReadonlyArrayNonEmpty(entry.literals) ? [sql`${subject} IN (${sql.literal(entry.literals.map((value) => constant(entry, value)).join(', '))})`] : []),
+                                ...(Array.isReadonlyArrayNonEmpty(entry.literals) ? [sql`${subject} IN (${sql.literal(entry.literals.map((value) => engine.constant(entry, value)).join(', '))})`] : []),
                                 ...(entry.kind === 'integer' && !entry.stringEncoded ? [sql`${subject} BETWEEN ${sql.literal(`${-Number.MAX_SAFE_INTEGER} AND ${Number.MAX_SAFE_INTEGER}`)}`] : []),
                                 ...entry.bounds.map(
                                     Column.Bound.$match({
                                         Compare: (bound) => {
                                             const target = bound.subject === 'codePoints' ? engine.codePoints(sql, subject) : subject;
-                                            return Predicate.isNumber(bound.value) ? sql.join(' ', false)([target, bound.op, `${bound.value}`]) : sql.join(' ', false)([target, bound.op, constant(entry, bound.value instanceof Date ? bound.value.toISOString() : bound.value.toString())]);
+                                            return Predicate.isNumber(bound.value) ? sql.join(' ', false)([target, bound.op, `${bound.value}`]) : sql.join(' ', false)([target, bound.op, engine.constant(entry, bound.value instanceof Date ? bound.value.toISOString() : bound.value.toString())]);
                                         },
                                         MultipleOf: ({ divisor }) => sql.join(' ', false)([subject, '%', `${divisor}`, '= 0']),
                                         Cased: ({ case: casing }) => engine.cased(sql, subject, casing),
@@ -162,7 +203,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                         (entry) =>
                             Effect.gen(function* () {
                                 const type = engine.type(entry);
-                                const defaultSql = Option.map(entry.default, (value) => constant(entry, value));
+                                const defaultSql = Option.map(entry.default, (value) => engine.constant(entry, value));
                                 const name = quoted(entry.name);
                                 const checkParts = [entry.name, 'check'];
                                 const checkName = { name: identifier([declared.name, ...checkParts]), parts: checkParts };
@@ -174,7 +215,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                                     Option.zipWith(Option.fromUndefinedOr(engine.constraint), ({ text }, format) => format(sql, checkName.name, text)),
                                     Option.toArray,
                                 );
-                                const render = (marked: ReturnType<DdlEngine['comment']>) => sql.join(' ', false)([sql`${name}${marked.inline ?? sql.literal('')}`, ...parts, ...constrained, ...(marked.trailing ?? [])]);
+                                const render = (marked: ReturnType<Dialect['comment']>) => sql.join(' ', false)([sql`${name}${marked.inline ?? sql.literal('')}`, ...parts, ...constrained, ...(marked.trailing ?? [])]);
                                 const digest = yield* Reconciliation.digest(digestInput);
                                 const comment = engine.comment(sql, entry.name, { ...identity, digest });
                                 return {
@@ -269,11 +310,11 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
     readonly removed: readonly string[];
     readonly populated: Effect.Effect<readonly string[], SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError>;
     readonly #sql: SqlClient.SqlClient;
-    readonly #engine: DdlEngine;
+    readonly #engine: Dialect;
     readonly #undeclaredTables: readonly L[];
     readonly #byLiveName: ReadonlyMap<string, MatchedTable<L>>;
 
-    private constructor({ sql, engine, catalog, tables, identifier }: { readonly sql: SqlClient.SqlClient; readonly engine: DdlEngine; readonly catalog: Catalog; readonly tables: readonly CompiledTable[]; readonly identifier: (parts: readonly string[]) => string }, observed: readonly L[]) {
+    private constructor({ sql, engine, catalog, tables, identifier }: { readonly sql: SqlClient.SqlClient; readonly engine: Dialect; readonly catalog: Catalog; readonly tables: readonly CompiledTable[]; readonly identifier: (parts: readonly string[]) => string }, observed: readonly L[]) {
         this.#sql = sql;
         this.#engine = engine;
         const located = matchLive(

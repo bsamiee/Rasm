@@ -35,64 +35,6 @@ interface Writes {
     readonly upsert: (context: BatchContext, body: string, set: readonly Column[]) => Array.NonEmptyReadonlyArray<Statement.Statement<SqlConnection.Row>>;
     readonly ensure: (context: BatchContext, body: string) => Array.NonEmptyReadonlyArray<Statement.Statement<SqlConnection.Row>>;
 }
-interface Dialect {
-    readonly transformQueryNames: (name: string) => string;
-    readonly type: (entry: Column) => string;
-    readonly constant?: (entry: Column, value: string | number) => string;
-    readonly codePoints: (sql: SqlClient.SqlClient, subject: Statement.Fragment) => Statement.Fragment;
-    readonly cased: (sql: SqlClient.SqlClient, subject: Statement.Fragment, casing: 'lower' | 'upper') => Statement.Fragment;
-    readonly domain: (sql: SqlClient.SqlClient, subject: Statement.Fragment, kind: Column['kind']) => readonly Statement.Fragment[];
-    readonly generatedExpression: (sql: SqlClient.SqlClient, entry: Column, generated: ReturnType<typeof Column.Generated.Path>) => Statement.Fragment;
-    readonly generatedClause: (sql: SqlClient.SqlClient, expression: Statement.Fragment) => Statement.Fragment;
-    readonly constraint?: (sql: SqlClient.SqlClient, name: string, text: Statement.Fragment) => Statement.Fragment;
-    readonly identifier?: (parts: readonly string[]) => string;
-    readonly casefold: (sql: SqlClient.SqlClient, name: string) => Statement.Fragment;
-    readonly opclass?: (method: Table['indexes'][number]['method'], kind: Column['kind']) => Option.Option<{ readonly name: string; readonly extensions: readonly string[] }>;
-    readonly indexExpression?: (sql: SqlClient.SqlClient, expression: Statement.Fragment) => Statement.Fragment;
-    readonly methods: readonly Table['indexes'][number]['method'][];
-    readonly covering?: (sql: SqlClient.SqlClient, unique: boolean, include: readonly string[]) => { readonly keys: readonly Statement.Fragment[]; readonly clause: readonly Statement.Fragment[] };
-    readonly suffix?: (sql: SqlClient.SqlClient, table: Table) => Statement.Fragment;
-    readonly rename: (sql: SqlClient.SqlClient, from: string, to: Statement.Fragment) => Statement.Statement<object>;
-    readonly fulltext?: (
-        sql: SqlClient.SqlClient,
-        tableName: string,
-        search: Option.Option.Value<Table['search']>,
-    ) => {
-        readonly indexes: readonly {
-            readonly name: string;
-            readonly parts: readonly string[];
-            readonly extensions: readonly string[];
-            readonly configuration: Option.Option<{ readonly name: string; readonly configuration: string; readonly filters: readonly string[] }>;
-            readonly text: (modifiers: readonly string[], target?: (name: string) => Statement.Fragment) => Statement.Statement<object>;
-        }[];
-        readonly virtual: Option.Option<{ readonly name: string; readonly create: Statement.Statement<object>; readonly triggers: readonly { readonly name: string; readonly create: Statement.Statement<object> }[]; readonly rebuild: Statement.Statement<object> }>;
-    };
-    readonly policy?: (
-        sql: SqlClient.SqlClient,
-        tableName: string,
-        tenant: Option.Option.Value<Table['tenant']>,
-    ) => { readonly name: string; readonly parts: readonly string[]; readonly rule: Statement.Fragment; readonly text: (role: Statement.Fragment, target?: (name: string) => Statement.Fragment) => Statement.Statement<object> };
-    readonly mergeTree?: true;
-    readonly comment: (
-        sql: SqlClient.SqlClient,
-        name: string,
-        identity: typeof Reconciliation.Identity.Type,
-    ) => { readonly inline?: Statement.Fragment; readonly trailing?: readonly Statement.Fragment[]; readonly statements?: (table: Statement.Fragment, column: Option.Option<string>) => readonly Statement.Statement<object>[] };
-    readonly refusals: (table: Table) => readonly ReconciliationError['findings'][number][];
-    readonly role?: (sql: SqlClient.SqlClient) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError>;
-    readonly open?: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError.SqlError>;
-    readonly plan: (sql: SqlClient.SqlClient, catalog: Catalog, runtime: Option.Option<string>) => Effect.Effect<Effect.Success<ReturnType<Reconciliation['plan']>>, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError | ReconciliationError>;
-    readonly execute?: (statements: readonly Statement.Statement<object>[]) => Effect.Effect<unknown, SqlError.SqlError>;
-    readonly transactional: boolean;
-    readonly exclusive?: <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | SqlError.SqlError, R>;
-    readonly rows: {
-        readonly element: (sql: SqlClient.SqlClient, entry: Column, text: Statement.Fragment) => Statement.Fragment;
-        readonly valueSource: (sql: SqlClient.SqlClient, body: string) => Statement.Fragment;
-        readonly read: (sql: SqlClient.SqlClient, entry: Column, scope: Statement.Fragment) => Statement.Fragment;
-        readonly streaming: boolean;
-        readonly insert: (context: RowContext, body: string, rows: readonly Record.ReadonlyRecord<string, unknown>[]) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError>;
-    };
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -100,7 +42,25 @@ const aliases = { inserted: Statement.identifier('#inserted'), rank: Statement.i
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine') {
+class Engine extends Context.Service<
+    Engine,
+    Parameters<typeof Reconciliation.ddl>[1] & {
+        readonly transformQueryNames: (name: string) => string;
+        readonly role?: (sql: SqlClient.SqlClient) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError>;
+        readonly open?: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError.SqlError>;
+        readonly plan: (sql: SqlClient.SqlClient, catalog: Catalog, runtime: Option.Option<string>) => Effect.Effect<Effect.Success<ReturnType<Reconciliation['plan']>>, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError | ReconciliationError>;
+        readonly execute?: (statements: readonly Statement.Statement<object>[]) => Effect.Effect<unknown, SqlError.SqlError>;
+        readonly transactional: boolean;
+        readonly exclusive?: <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | SqlError.SqlError, R>;
+        readonly rows: {
+            readonly element: (sql: SqlClient.SqlClient, entry: Column, text: Statement.Fragment) => Statement.Fragment;
+            readonly valueSource: (sql: SqlClient.SqlClient, body: string) => Statement.Fragment;
+            readonly read: (sql: SqlClient.SqlClient, entry: Column, scope: Statement.Fragment) => Statement.Fragment;
+            readonly streaming: boolean;
+            readonly insert: (context: RowContext, body: string, rows: readonly Record.ReadonlyRecord<string, unknown>[]) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError>;
+        };
+    }
+>()('@rasm/database/engine') {
     // --- [CAPABILITIES]
 
     static readonly #capability =
