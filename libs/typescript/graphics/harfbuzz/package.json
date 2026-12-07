@@ -9,16 +9,28 @@
         "directory": "libs/typescript/graphics/harfbuzz"
     },
     "files": [
-        "dist"
+        "dist",
+        "init.mjs",
+        "init.d.mts"
     ],
     "type": "module",
     "sideEffects": [
-        "index.mjs"
+        "./dist/index.mjs"
     ],
+    "imports": {
+        "#/runtime": {
+            "types": "./dist/index.d.mts",
+            "default": "./dist/index.mjs"
+        }
+    },
     "exports": {
         ".": {
             "types": "./dist/index.d.mts",
             "default": "./dist/index.mjs"
+        },
+        "./init": {
+            "types": "./init.d.mts",
+            "default": "./init.mjs"
         },
         "./dist/*.wasm": "./dist/*.wasm",
         "./package.json": "./package.json"
