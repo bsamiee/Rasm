@@ -3,8 +3,8 @@ import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { Ssh } from '@rasm/ssh/client';
+import { Destination } from '@rasm/ssh/destination';
 import { Forward } from '@rasm/ssh/forward';
-import { Host } from '@rasm/ssh/host';
 import { Array, Cause, Effect, FileSystem, Option, Path, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
@@ -34,7 +34,7 @@ const resolveConfig = Effect.fnUntraced(function* (words: readonly string[]) {
 const setupHost = Effect.fnUntraced(function* (fields: Readonly<Record<string, unknown>>) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const folder = yield* fs.makeTempDirectoryScoped();
-    const [ssh, host] = yield* Effect.all([Ssh.make(folder), Schema.decodeEffect(Host)({ ...baseHost, ...fields })]);
+    const [ssh, host] = yield* Effect.all([Ssh.make(folder), Schema.decodeEffect(Destination)({ ...baseHost, ...fields })]);
     yield* ssh.configure(host);
     return { folder, host, config: host.configPath(path, folder) };
 });
@@ -116,9 +116,9 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
         Effect.fnUntraced(function* ({ before, expanded, after }) {
             const text = `${before}${expanded}${after}`;
             const refused = yield* Effect.all({
-                user: Effect.isFailure(Schema.decodeEffect(Host)({ ...baseHost, user: text })),
-                file: Effect.isFailure(Schema.decodeEffect(Host)({ ...baseHost, identity: { _tag: 'Key', file: text } })),
-                socket: Effect.isFailure(Schema.decodeEffect(Host)({ ...baseHost, identity: { _tag: 'Agent', socket: text } })),
+                user: Effect.isFailure(Schema.decodeEffect(Destination)({ ...baseHost, user: text })),
+                file: Effect.isFailure(Schema.decodeEffect(Destination)({ ...baseHost, identity: { _tag: 'Key', file: text } })),
+                socket: Effect.isFailure(Schema.decodeEffect(Destination)({ ...baseHost, identity: { _tag: 'Agent', socket: text } })),
                 folder: Effect.isFailure(Ssh.make(text)),
             });
             assert.deepStrictEqual(refused, { user: true, file: true, socket: true, folder: true });
@@ -127,7 +127,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
     );
 
     methods.for(['#remuser', '=remuser', '~remuser', 'rem\uD800user'])('refuses %j, which the OpenSSH client reads as a comment, a separator, or a home folder, or no UTF-8 file can hold', (text) => {
-        assert.deepStrictEqual([Schema.decodeResult(Host)({ ...baseHost, user: text }), Schema.decodeResult(Host)({ ...baseHost, identity: { _tag: 'Agent', socket: text } })].map(Result.isFailure), [true, true]);
+        assert.deepStrictEqual([Schema.decodeResult(Destination)({ ...baseHost, user: text }), Schema.decodeResult(Destination)({ ...baseHost, identity: { _tag: 'Agent', socket: text } })].map(Result.isFailure), [true, true]);
     });
 
     methods.effect.each(['two words', ' padded ', '\tindented', 'rem#user', 'rem=user', 'rem~user', 'rem user #1', 'ユーザー'])(
@@ -140,11 +140,11 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
 
     methods.effect.prop(
         'writes every user name, identity file, certificate file, and folder it accepts so the OpenSSH client reads it back unchanged, and refuses a folder whose control socket an OpenSSH master cannot bind',
-        { user: Host.fields.user, file: Host.fields.user, certificate: Host.fields.user, inside: Host.fields.user },
+        { user: Destination.fields.user, file: Destination.fields.user, certificate: Destination.fields.user, inside: Destination.fields.user },
         Effect.fnUntraced(function* ({ user, file, certificate, inside }) {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const folder = path.join(yield* fs.makeTempDirectoryScoped(), 'in', inside);
-            const [ssh, host] = yield* Effect.all([Ssh.make(folder), Schema.decodeEffect(Host)({ ...baseHost, user, identity: { _tag: 'Key', file, certificate } })]);
+            const [ssh, host] = yield* Effect.all([Ssh.make(folder), Schema.decodeEffect(Destination)({ ...baseHost, user, identity: { _tag: 'Key', file, certificate } })]);
             const control = host.controlPath(path, folder);
             const configResult = yield* Effect.option(ssh.configure(host));
             const read = yield* configResult.pipe(Option.as(resolveConfig(['-F', host.configPath(path, folder), 'somehost'])), Effect.transposeOption);
@@ -165,7 +165,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
             const fields = { persist: { persist: millis }, timeout: { timeout: millis }, interval: { keepalive: { interval: millis, count: 1 } }, timeoutPreferred: { route: { _tag: 'Direct', preferred: [{ host: '192.0.2.8', timeout: millis }] } } } as const;
             const accepted = millis > 0 && millis % 1000 === 0;
             assert.deepStrictEqual(
-                Record.map(fields, (field) => Result.isSuccess(Schema.decodeResult(Host)({ ...baseHost, ...field }))),
+                Record.map(fields, (field) => Result.isSuccess(Schema.decodeResult(Destination)({ ...baseHost, ...field }))),
                 Record.map(fields, () => accepted),
                 `${millis} ms`,
             );

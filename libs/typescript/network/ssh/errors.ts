@@ -44,7 +44,6 @@ const sftpTags = new Map<number, PlatformError.SystemErrorTag>(Array.filterMap(R
 
 class SshError extends Schema.TaggedError<SshError, { readonly brand: unique symbol }>()('SshError', {
     reason: Schema.TaggedUnion({
-        Signal: { signal: Schema.String },
         Unreachable: { output: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isTrimmed())) },
         Refused: { detail: Schema.String },
         Protocol: { detail: Schema.String },
@@ -72,7 +71,6 @@ class SshError extends Schema.TaggedError<SshError, { readonly brand: unique sym
             Function.identity,
         );
         const parts = SshError.fields.reason.match(normalized, {
-            Signal: ({ signal }) => [signal],
             Unreachable: ({ output }) => Array.fromNullishOr(output),
             Refused: ({ detail }) => [detail],
             Protocol: ({ detail }) => [detail],
@@ -103,7 +101,6 @@ class SshError extends Schema.TaggedError<SshError, { readonly brand: unique sym
                 cause: this,
             });
         return SshError.fields.reason.match(this.reason, {
-            Signal: () => system('Unknown'),
             Unreachable: () => system(unreachableSystemTag(this.cause)),
             Refused: () => system('PermissionDenied'),
             Protocol: () => system('InvalidData'),

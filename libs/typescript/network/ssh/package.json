@@ -19,9 +19,9 @@
     },
     "exports": {
         "./client": "./client.ts",
-        "./error": "./error.ts",
+        "./destination": "./destination.ts",
+        "./errors": "./errors.ts",
         "./forward": "./forward.ts",
-        "./host": "./host.ts",
         "./key": "./key.ts",
         "./package.json": "./package.json"
     },
@@ -31,9 +31,9 @@
         },
         "exports": {
             "./client": "./dist/client.js",
-            "./error": "./dist/error.js",
+            "./destination": "./dist/destination.js",
+            "./errors": "./dist/errors.js",
             "./forward": "./dist/forward.js",
-            "./host": "./dist/host.js",
             "./key": "./dist/key.js",
             "./package.json": "./package.json"
         },

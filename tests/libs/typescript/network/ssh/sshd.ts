@@ -4,8 +4,8 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { fromReadable } from '@effect/platform-node/NodeStream';
 import { ExitError } from '@rasm/process/errors';
 import { Ssh } from '@rasm/ssh/client';
-import { SshError } from '@rasm/ssh/error';
-import { Host } from '@rasm/ssh/host';
+import { Destination } from '@rasm/ssh/destination';
+import { SshError } from '@rasm/ssh/errors';
 import { containers } from '@rasm/testing/containers';
 import { Array, Cause, Context, Deferred, Effect, Fiber, FileSystem, Formatter, Layer, Match, Option, Path, pipe, Queue, Record, Schema, Stream, String } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -75,7 +75,7 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         const startSshd = (inside: number) => Effect.acquireRelease(execContainer('/usr/sbin/sshd', '-p', `${inside}`, ...policy), () => execIgnore('pkill', '-KILL', '-f', `^sshd: /usr/sbin/sshd -p ${inside} `));
         const scratch = Effect.acquireRelease(execContainer('mktemp', '-d').pipe(Effect.map(String.trim)), (made) => execIgnore('rm', '-rf', made));
         const hostFor = (name: string, fields: Readonly<Record<string, unknown>> = {}) =>
-            Schema.decodeEffect(Host)({ name, user: 'root', ...mappedPort(served).dial, identity: { _tag: 'Key', file: files.client }, trust: { _tag: 'HostKeys', keys: [trusted] }, route: { _tag: 'Direct', preferred: [] }, persist: 30_000, ...fields });
+            Schema.decodeEffect(Destination)({ name, user: 'root', ...mappedPort(served).dial, identity: { _tag: 'Key', file: files.client }, trust: { _tag: 'HostKeys', keys: [trusted] }, route: { _tag: 'Direct', preferred: [] }, persist: 30_000, ...fields });
         const client = Effect.gen(function* () {
             const folder = yield* fs.makeTempDirectoryScoped();
             const ssh = yield* Ssh.make(folder);

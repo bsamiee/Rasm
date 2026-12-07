@@ -1,6 +1,6 @@
 import { Array, ByteSize, Effect, FileSystem, Function, Option, Order, PlatformError, Result, type Scope, Semaphore, Stream, Struct, SynchronizedRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { SshError } from '#/error';
+import { SshError } from '#/errors';
 import type { Sftp } from '#/sftp';
 import { SftpWire } from '#/sftp-wire';
 import { TreeTransfer } from '#/tree-transfer';

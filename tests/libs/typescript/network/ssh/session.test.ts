@@ -1,15 +1,15 @@
 import { layerNet } from '@effect/platform-node/NodeSocket';
-import { make as makeSocketServer } from '@effect/platform-node/NodeSocketServer';
+import { make } from '@effect/platform-node/NodeSocketServer';
 import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { Duplex } from '@rasm/rpc/duplex';
 import { Endpoint } from '@rasm/rpc/endpoint';
 import { RpcError } from '@rasm/rpc/error';
 import { Ssh } from '@rasm/ssh/client';
+import { Destination } from '@rasm/ssh/destination';
 import { Forward } from '@rasm/ssh/forward';
-import { Host } from '@rasm/ssh/host';
 import { Bytes, Deferred, Duration, Effect, FileSystem, Layer, Option, Path, PlatformError, Schema, Sink, Stream } from 'effect';
-import { Host as Address, NetAddress } from 'effect/net';
+import { Host, NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
@@ -92,9 +92,9 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
                 '  User admin',
                 '  ProxyCommand nc %h %p',
             ].join('\n');
-            const parsed = yield* Host.fromConfigText('app', { text: configText, home: '/home/tester', defaultUser: 'tester' });
+            const parsed = yield* Destination.fromConfigText('app', { text: configText, home: '/home/tester', defaultUser: 'tester' });
             assert.strictEqual(parsed.name, 'app');
-            assert.strictEqual(Address.formatHost(parsed.host), 'app.internal');
+            assert.strictEqual(Host.formatHost(parsed.host), 'app.internal');
             assert.strictEqual(parsed.user, 'deploy');
             assert.strictEqual(Duration.toSeconds(parsed.persist), 150);
             assert.strictEqual(Option.map(parsed.timeout, Duration.toSeconds).pipe(Option.getOrUndefined), 15);
@@ -104,10 +104,10 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             assert.strictEqual(parsed.route.hops[0].name, 'bastion');
             const configFile = path.join(dir, 'ssh_config');
             yield* fs.writeFileString(configFile, configText);
-            const fromFile = yield* Host.fromConfig('proxied', { path: configFile, home: '/home/tester', defaultUser: 'tester' });
+            const fromFile = yield* Destination.fromConfig('proxied', { path: configFile, home: '/home/tester', defaultUser: 'tester' });
             assertTrue(fromFile.route._tag === 'ProxyCommand', 'the proxied host must route through ProxyCommand');
             assert.deepStrictEqual(fromFile.route.command, ['nc', '10.0.0.5', '22']);
-            const cycleError = yield* Effect.flip(Host.fromConfigText('looped-a', { text: configText, home: '/home/tester', defaultUser: 'tester' }));
+            const cycleError = yield* Effect.flip(Destination.fromConfigText('looped-a', { text: configText, home: '/home/tester', defaultUser: 'tester' }));
             assert.strictEqual(cycleError._tag, 'SshError');
         }),
     );
@@ -149,17 +149,17 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             const [out, err, code] = yield* Effect.all([execSession.stdout.pipe(Stream.decodeText, Stream.mkString), execSession.stderr.pipe(Stream.decodeText, Stream.mkString), execSession.exit], { concurrency: 'unbounded' });
             assert.strictEqual(out, 'hello-mux\n');
             assert.strictEqual(err, 'err-line\n');
-            assert.strictEqual(code, 0);
+            assert.deepStrictEqual(code, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) });
             const ptySession = yield* ssh.exec(host, ['sh', '-c', 'stty size'], { pty: { term: 'xterm-256color', cols: 100, rows: 35 } });
             yield* ptySession.resize(120, 40);
             const [ptyOut, ptyCode] = yield* Effect.all([ptySession.stdout.pipe(Stream.decodeText, Stream.mkString), ptySession.exit], { concurrency: 'unbounded' });
-            assert.strictEqual(ptyCode, 0);
+            assert.deepStrictEqual(ptyCode, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) });
             assert.isTrue(ptyOut.includes('35 100') || ptyOut.includes('40 120'));
             const shellSession = yield* ssh.shell(host);
             yield* shellSession.write(new TextEncoder().encode('echo shell-alive\nexit 0\n'));
             yield* shellSession.eof;
             const [shellOut, shellCode] = yield* Effect.all([shellSession.stdout.pipe(Stream.decodeText, Stream.mkString), shellSession.exit], { concurrency: 'unbounded' });
-            assert.strictEqual(shellCode, 0);
+            assert.deepStrictEqual(shellCode, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) });
             assert.isTrue(shellOut.includes('shell-alive'));
             const pid = yield* ssh.status(host);
             assert.isTrue(Option.isSome(pid));
@@ -224,14 +224,14 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('rpc-over-ssh'), sshd.scratch]);
-            const rpcServer = yield* makeSocketServer({ host: '127.0.0.1', port: 0 });
+            const rpcServer = yield* make({ host: '127.0.0.1', port: 0 });
             assertTrue(NetAddress.isInetAddress(rpcServer.address), 'the RPC socket must bind to an IP address');
             const localPort = rpcServer.address.port;
             yield* Layer.launch(serverEndpoint.serveSocket().pipe(Layer.provide(serverHandlers), Layer.provide(Layer.succeed(SocketServer.SocketServer, rpcServer)))).pipe(Effect.forkScoped);
             const remoteTcp = yield* ssh.forward(host, yield* Forward.remote('127.0.0.1:0', `127.0.0.1:${localPort}`));
             assert.strictEqual(remoteTcp._tag, 'Remote');
             const { bind: remoteAddr } = remoteTcp;
-            assertTrue(Address.isHostPort(remoteAddr), 'the remote TCP forward must bind to a host and port');
+            assertTrue(Host.isHostPort(remoteAddr), 'the remote TCP forward must bind to a host and port');
             assert.isAbove(remoteAddr.port, 0);
             const dialTcpSocket = yield* ssh.dial(host, remoteAddr);
             const dialTcpClient = yield* serverEndpoint.clientSocket().pipe(Effect.provideService(Socket.Socket, dialTcpSocket));
@@ -247,13 +247,13 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             assert.strictEqual(yield* dialUnixClient.echo({ message: 'via-dial-unix' }), 'echo:via-dial-unix');
             const tunnelAddr = yield* ssh.tunnel(host, remoteAddr);
             assert.isAbove(tunnelAddr.port, 0);
-            const tunnelClient = yield* serverEndpoint.clientSocket().pipe(Effect.provide(layerNet({ host: Address.formatHost(tunnelAddr.host), port: tunnelAddr.port })));
+            const tunnelClient = yield* serverEndpoint.clientSocket().pipe(Effect.provide(layerNet({ host: Host.formatHost(tunnelAddr.host), port: tunnelAddr.port })));
             assert.strictEqual(yield* tunnelClient.echo({ message: 'via-tunnel' }), 'echo:via-tunnel');
             const spawnerClient = yield* serverEndpoint.clientSubprocess(ChildProcess.make('nc', ['127.0.0.1', `${remoteAddr.port}`]).pipe(Effect.provide(ssh.spawnerLayer(host))));
             assert.strictEqual(yield* spawnerClient.echo({ message: 'via-spawner' }), 'echo:via-spawner');
             const spawnerCounts = yield* spawnerClient.count({ upTo: 3 }).pipe(Stream.runCollect);
             assert.deepStrictEqual(spawnerCounts, [1, 2, 3]);
-            const duplexServer = yield* makeSocketServer({ host: '127.0.0.1', port: 0 });
+            const duplexServer = yield* make({ host: '127.0.0.1', port: 0 });
             assertTrue(NetAddress.isInetAddress(duplexServer.address), 'the duplex socket must bind to an IP address');
             const serverCalledClient = yield* Deferred.make<string>();
             yield* Duplex.listen({

@@ -6,7 +6,7 @@ import { Host, type NetAddress } from 'effect/net';
 import { CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
 import { Channel } from '#/channel';
-import { SshError } from '#/error';
+import { SshError } from '#/errors';
 import { Forward } from '#/forward';
 
 // --- [TYPES] ---------------------------------------------------------------------------

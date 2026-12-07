@@ -1,6 +1,6 @@
-import { make as socketServer } from '@effect/platform-node/NodeSocketServer';
+import { make } from '@effect/platform-node/NodeSocketServer';
 import { assert, it } from '@effect/vitest';
-import { SshError } from '@rasm/ssh/error';
+import { SshError } from '@rasm/ssh/errors';
 import { Array, Effect, Exit, FileSystem, Path, Schema, Scope, Struct } from 'effect';
 import { NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -12,7 +12,7 @@ const listener = Array.make('sh', '-c', 'set -- $SSH_CONNECTION; echo "$4"');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const silent = socketServer({ host: '127.0.0.1', port: 0 }).pipe(
+const silent = make({ host: '127.0.0.1', port: 0 }).pipe(
     Effect.map(Struct.get('address')),
     Effect.filterOrFail(NetAddress.isInetAddress),
     Effect.map(({ port }) => ({ host: '127.0.0.1', port })),

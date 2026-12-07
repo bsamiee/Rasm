@@ -1,6 +1,6 @@
 import { hash } from 'node:crypto';
 import { assert, it } from '@effect/vitest';
-import { SshError } from '@rasm/ssh/error';
+import { SshError } from '@rasm/ssh/errors';
 import { Bytes, ByteSize, DateTime, Effect, FileSystem, Option, Path, PlatformError, Schema, Sink, Stream } from 'effect';
 import { Sshd } from '#/sshd';
 

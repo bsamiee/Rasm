@@ -2,7 +2,7 @@ import { layerPosix } from '@effect/platform-node/NodePath';
 import { ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import { SshReader } from '@peculiar/ssh';
 import { Array, ByteSize, Bytes, Context, Deferred, Duration, Effect, FileSystem, Function, HashMap, Layer, Match, Option, Order, Path, type PlatformError, type Record, Result, type Scope, Semaphore, Sink, Stream, Struct, TxRef } from 'effect';
-import { SshError } from '#/error';
+import { SshError } from '#/errors';
 import { Mux } from '#/mux';
 import { SftpFileSystem } from '#/sftp-filesystem';
 import { SftpWire } from '#/sftp-wire';

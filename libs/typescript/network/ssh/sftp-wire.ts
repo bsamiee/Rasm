@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { type SshReader, SshWriter } from '@peculiar/ssh';
 import { Array, ByteSize, DateTime, Effect, type FileSystem, Function, Option, Order, Predicate, Record, Result } from 'effect';
-import { SshError } from '#/error';
+import { SshError } from '#/errors';
 import { Mux } from '#/mux';
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@ import { run } from '@rasm/process/run';
 import { Array, DateTime, Duration, Effect, flow, Match, Option, Order, pipe, Record, Redacted, Result, Schema, String } from 'effect';
 import { Digest, Mac, SecureRandom } from 'effect/crypto';
 import { Host } from 'effect/net';
-import { SshError } from '#/error';
+import { SshError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

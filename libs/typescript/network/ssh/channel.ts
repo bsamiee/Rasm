@@ -1,8 +1,9 @@
 import { SshReader, SshWriter } from '@peculiar/ssh';
-import { Array, Boolean, Bytes, Cause, Data, Deferred, Duration, Effect, Exit, Function, Match, Number, Option, Predicate, Queue, Record, Redacted, Ref, Result, Scope, Semaphore, Sink, Stream, String, TxRef } from 'effect';
-import type { ChildProcess } from 'effect/process';
+import { Signal } from '@rasm/process/signal';
+import { Array, Boolean, Bytes, Cause, Data, Deferred, Duration, Effect, Exit, Function, Match, Number, Option, pipe, Predicate, Queue, Record, Redacted, Ref, Result, Scope, Semaphore, Sink, Stream, String, TxRef } from 'effect';
+import { type ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { Socket } from 'effect/socket';
-import { SshError } from '#/error';
+import { SshError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,8 +27,7 @@ type ChannelMessage = Data.TaggedEnum<{
     readonly ExtendedData: { readonly dataType: number; readonly bytes: Uint8Array };
     readonly Eof: object;
     readonly Close: object;
-    readonly ExitStatus: { readonly code: number };
-    readonly ExitSignal: { readonly signal: string };
+    readonly Exit: { readonly status: ChildProcessSpawner.ExitStatus };
     readonly Request: { readonly reply: boolean };
     readonly Reply: { readonly ok: boolean };
 }>;
@@ -139,13 +139,19 @@ const channelMessages = new Map<number, (reader: SshReader) => ChannelMessage>([
             const name = reader.readString();
             const wantReply = reader.readUint8() !== 0;
             return Match.value(name).pipe(
-                Match.when('exit-status', () => ChannelMessage.ExitStatus({ code: reader.readUint32() })),
+                Match.when('exit-status', () => ChannelMessage.Exit({ status: { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(reader.readUint32()) } })),
                 Match.when('exit-signal', () => {
-                    const signal = reader.readString();
+                    const signal = pipe(
+                        reader.readString(),
+                        String.split('@'),
+                        Array.headNonEmpty,
+                        Signal.parse,
+                        Option.getOrElse((): ChildProcess.Signal => 'SIGTERM'),
+                    );
                     reader.readUint8();
                     reader.readString();
                     reader.readString();
-                    return ChannelMessage.ExitSignal({ signal });
+                    return ChannelMessage.Exit({ status: { _tag: 'Signaled', signal } });
                 }),
                 Match.orElse(() => ChannelMessage.Request({ reply: wantReply })),
             );
@@ -185,7 +191,7 @@ const open = Effect.fnUntraced(function* (proxy: { readonly rest: Uint8Array; re
     const unreachable = SshError.of({ _tag: 'Unreachable' }, subject);
     const { rest, pull, writer } = proxy;
     const confirmOpen = Deferred.makeUnsafe<{ readonly remote: number; readonly packet: number }, SshError>();
-    const status = Deferred.makeUnsafe<number, SshError>();
+    const status = Deferred.makeUnsafe<ChildProcessSpawner.ExitStatus, SshError>();
     const state = TxRef.makeUnsafe<ChannelState>({ windowBytes: Result.succeed(0), windowDelta: 0, eofSent: false, closeSent: false, remoteClosed: false, failure: Option.none(), pendingReplies: [] });
     const [requestLock, writeLock, frameLock] = [Semaphore.makeUnsafe(1), Semaphore.makeUnsafe(1), Semaphore.makeUnsafe(1)];
     const [data, extended] = yield* Effect.all([Queue.unbounded<Uint8Array, SshError | Cause.Done>(), Queue.unbounded<Uint8Array, SshError | Cause.Done>()]);
@@ -240,8 +246,7 @@ const open = Effect.fnUntraced(function* (proxy: { readonly rest: Uint8Array; re
             yield* opened.pipe(Option.map(Effect.flatMap(closeRemote)), Option.map(Effect.ignore), Effect.transposeOption);
             yield* failChannel(SshError.of({ _tag: 'Protocol', detail: 'close' }, subject)());
         }),
-        ExitStatus: ({ code }) => Effect.andThen(requireOpen, Deferred.succeed(status, code)).pipe(Effect.asVoid),
-        ExitSignal: ({ signal }) => Effect.andThen(requireOpen, Deferred.fail(status, SshError.of({ _tag: 'Signal', signal }, subject)())).pipe(Effect.asVoid),
+        Exit: (message) => Effect.andThen(requireOpen, Deferred.succeed(status, message.status)).pipe(Effect.asVoid),
         Request: ({ reply: wantReply }) => Effect.flatMap(requireOpen, ({ remote }) => (wantReply ? Effect.ignore(sendChannel(ssh.message.failure, remote)) : Effect.void)),
         Reply: ({ ok }) =>
             Effect.andThen(
@@ -352,7 +357,7 @@ const buildSessionHandle = Effect.fnUntraced(function* <E, R>(channel: Effect.Su
         resize: channel.resize,
         signal: channel.signal,
     };
-    const status: Effect.Effect<number, SshError | E> = Deferred.await(channel.status);
+    const status: Effect.Effect<ChildProcessSpawner.ExitStatus, SshError | E> = Deferred.await(channel.status);
     const pipeStdin = Effect.fnUntraced(function* (input: Stream.Stream<Uint8Array, E, R>) {
         const stdinFailure = Deferred.makeUnsafe<never, E>();
         yield* input.pipe(

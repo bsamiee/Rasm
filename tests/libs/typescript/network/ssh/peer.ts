@@ -1,13 +1,13 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Ssh } from '@rasm/ssh/client';
+import { Destination } from '@rasm/ssh/destination';
 import { Forward } from '@rasm/ssh/forward';
-import { Host } from '@rasm/ssh/host';
 import { Array, Console, Effect, Layer, Option, Schema, Stdio } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PeerRequest = Schema.fromJsonString(Schema.Struct({ folder: Schema.String, host: Host, forward: Schema.OptionFromOptionalKey(Forward), calls: Schema.Int, remote: Schema.NonEmptyArray(Schema.String) }));
+const PeerRequest = Schema.fromJsonString(Schema.Struct({ folder: Schema.String, host: Destination, forward: Schema.OptionFromOptionalKey(Forward), calls: Schema.Int, remote: Schema.NonEmptyArray(Schema.String) }));
 const PeerResponse = Schema.String.pipe(Schema.Array, Schema.fromJsonString);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
