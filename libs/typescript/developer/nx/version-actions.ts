@@ -5,7 +5,6 @@ import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { run } from '@rasm/process/run';
 import { Array, Cause, Effect, FileSystem, Match, Option, Predicate, type Record, Result, Schema, type Scope, SemVer, Struct } from 'effect';
 import { type AfterAllProjectsVersioned, type ResolveVersionForDependency, VersionActions } from 'nx/release';
-import { NxError } from '#/errors';
 import { runtime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -89,7 +88,7 @@ const updateLocks =
             : runtime(
                   Effect.gen(function* () {
                       const fs = yield* FileSystem.FileSystem;
-                      const found = yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(cwd, [lockfile, `**/${lockfile}`]), catch: NxError.of({ _tag: 'Failed' }, `${lockfile} files under ${cwd}`) });
+                      const found = yield* Effect.promise(() => globWithWorkspaceContext(cwd, [lockfile, `**/${lockfile}`]));
                       const changed = yield* Effect.filter(Array.dedupe(found), (lock) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(run(argv, { cwd: dirname(join(cwd, lock)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
                       return { changedFiles: [...changed], deletedFiles: Array.empty<string>() };
                   }),

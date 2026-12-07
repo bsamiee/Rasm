@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { FsTree, quoteShellArg, runCommandsExecutor } from '@nx/devkit/internal';
 import { Array, Cause, Config, Console, Effect, FileSystem, Option, Record, Schema, SemVer, Struct } from 'effect';
-import { NxError } from '#/errors';
+import { createReleaseGraph } from 'nx/src/command-line/release/utils/release-graph';
 import { executor } from '#/executor';
 import { releaseTag } from '#/release-tag';
 
@@ -40,14 +40,7 @@ const releasePublish = executor(
         );
         const tree = new FsTree(root, false);
         const graph = yield* Effect.when(
-            Effect.all([releaseTag.config(context), Effect.tryPromise({ try: () => import('nx/src/command-line/release/utils/release-graph'), catch: NxError.of({ _tag: 'Failed' }, 'nx release graph module') })], { concurrency: 'unbounded' }).pipe(
-                Effect.flatMap(([nxReleaseConfig, { createReleaseGraph }]) =>
-                    Effect.tryPromise({
-                        try: () => createReleaseGraph({ tree, projectGraph, nxReleaseConfig, filters: { projects: [project.name] }, firstRelease: false, verbose: context.isVerbose, skipVersionResolution: true }),
-                        catch: NxError.of({ _tag: 'Failed' }, `nx release graph of ${project.name}`),
-                    }),
-                ),
-            ),
+            releaseTag.config(context).pipe(Effect.flatMap((nxReleaseConfig) => Effect.promise(() => createReleaseGraph({ tree, projectGraph, nxReleaseConfig, filters: { projects: [project.name] }, firstRelease: false, verbose: context.isVerbose, skipVersionResolution: true })))),
             Effect.succeed(Option.isSome(released) && (project.data.release?.version?.versionActions !== undefined || tree.exists(join(project.data.root, 'package.json')))),
         );
         const configured = graph.pipe(
@@ -60,11 +53,7 @@ const releasePublish = executor(
                 Option.toArray,
                 Array.flatMap((actions) => Array.match(packed, { onEmpty: () => [{ actions, file: undefined }], onNonEmpty: Array.map((file) => ({ actions, file })) })),
             ),
-            ({ actions, file }) =>
-                Effect.tryPromise({
-                    try: () => actions.readCurrentVersionFromRegistry(tree, { ...configured, ...(file !== undefined && { file }), tag: distTag }),
-                    catch: NxError.of({ _tag: 'Failed' }, `registry version of ${file ?? project.name}`),
-                }).pipe(Effect.map((found) => ({ file, found }))),
+            ({ actions, file }) => Effect.promise(() => actions.readCurrentVersionFromRegistry(tree, { ...configured, ...(file !== undefined && { file }), tag: distTag })).pipe(Effect.map((found) => ({ file, found }))),
             { concurrency: 'unbounded' },
         );
         const published = readings.filter(({ found }) => found?.currentVersion === head.extractedVersion);
@@ -79,11 +68,7 @@ const releasePublish = executor(
         );
         return yield* Array.match(expand(dryRun ? (preview ?? []) : commands), {
             onEmpty: () => Effect.succeed(true),
-            onNonEmpty: (list) =>
-                Effect.tryPromise({
-                    try: () => runCommandsExecutor({ commands: list, cwd, ...(env !== undefined && { env: { ...env } }), parallel: false, __unparsed__: [...__unparsed__] }, context),
-                    catch: NxError.of({ _tag: 'Failed' }, `release commands of ${project.name}`),
-                }).pipe(Effect.map(Struct.get('success'))),
+            onNonEmpty: (list) => Effect.promise(() => runCommandsExecutor({ commands: list, cwd, ...(env !== undefined && { env: { ...env } }), parallel: false, __unparsed__: [...__unparsed__] }, context)).pipe(Effect.map(Struct.get('success'))),
         });
     },
 );

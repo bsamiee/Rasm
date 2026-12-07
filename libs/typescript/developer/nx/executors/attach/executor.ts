@@ -1,9 +1,8 @@
 import { hash } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Console, Effect, FileSystem, Function, Option, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Console, Effect, FileSystem, Function, Option, Record, Result, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
-import { NxError } from '#/errors';
 import { executor } from '#/executor';
 import { releaseTag } from '#/release-tag';
 
@@ -40,18 +39,11 @@ const attach = executor(
         );
         const { data } = yield* Schema.decodeEffect(Release)(stdout);
         const release = Option.fromNullishOr(data.repository?.release);
-        const assets = new Map(Option.toArray(release).flatMap(({ releaseAssets }) => releaseAssets.nodes.map(({ name, digest }) => [name, digest] as const)));
-        const [present, missing] = Array.partition(packed, (file) => Result.liftPredicate(file, (held) => assets.has(basename(held)), Function.identity));
-        const digests = yield* Effect.forEach(present, (file) => Effect.map(fs.readFile(join(root, file)), (bytes) => ({ name: basename(file), local: `sha256:${hash('sha256', bytes)}` })), { concurrency: 'unbounded' });
-        const [matched, conflicts] = Array.partition(digests, (digest) =>
-            Result.liftPredicate(
-                digest,
-                ({ name, local }) => assets.get(name) === local,
-                ({ name, local }) => NxError.of({ _tag: 'Refused', received: local, accepted: assets.get(name) ?? 'no digest' }, `${name} digest on ${tag}`)(),
-            ),
-        );
-        yield* Effect.when(Effect.fail(conflicts), Effect.succeed(Array.isReadonlyArrayNonEmpty(conflicts)));
-        yield* Effect.forEach(matched, ({ name }) => Console.log(`skipped ${name} on ${tag}: digest matches`), { discard: true });
+        const assets = Record.fromEntries(Option.toArray(release).flatMap(({ releaseAssets }) => releaseAssets.nodes.map(({ name, digest }) => [name, digest] as const)));
+        const [present, missing] = Array.partition(packed, (file) => Result.liftPredicate(file, (held) => Record.has(assets, basename(held)), Function.identity));
+        const digests = Record.fromEntries(yield* Effect.forEach(present, (file) => Effect.map(fs.readFile(join(root, file)), (bytes) => [basename(file), `sha256:${hash('sha256', bytes)}`] as const), { concurrency: 'unbounded' }));
+        yield* Schema.decodeUnknownEffect(Schema.Struct(Record.map(digests, (local) => Schema.Literal(local))), { errors: 'all' })(assets);
+        yield* Effect.forEach(Record.keys(digests), (name) => Console.log(`skipped ${name} on ${tag}: digest matches`), { discard: true });
         return yield* Option.match(release, {
             onNone: () => run(create, { cwd: root }),
             onSome: () => Effect.when(run(upload(missing), { cwd: root }), Effect.succeed(Array.isReadonlyArrayNonEmpty(missing))),

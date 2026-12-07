@@ -3,7 +3,6 @@ import { basename, dirname, join } from 'node:path';
 import process from 'node:process';
 import { parentPort, workerData } from 'node:worker_threads';
 import { Array, Cause, Effect, Exit, FileSystem, Function, Option, Record, Schema, Struct } from 'effect';
-import { NxError } from '#/errors';
 import { evaluate } from '#/worker';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -27,7 +26,7 @@ const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         Effect.fnUntraced(function* ([from, to]) {
             yield* fs.makeDirectory(dirname(to), { recursive: true });
             const at = join(yield* fs.makeTempDirectoryScoped({ directory: dirname(to), prefix: `.${basename(to)}-` }), basename(to));
-            yield* Effect.tryPromise({ try: () => cp(from, at, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }), catch: NxError.of({ _tag: 'Failed' }, `staging ${from} at ${at}`) });
+            yield* Effect.promise(() => cp(from, at, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }));
             yield* prepare(at);
             return { from: at, to, replaced: yield* fs.exists(to) };
         }),
@@ -60,9 +59,9 @@ Option.match(Option.fromNullishOr(parentPort), {
             Effect.gen(function* () {
                 const pairs = yield* Schema.decodeUnknownEffect(SwapPairs)(workerData);
                 const platformSwap = yield* Effect.fromOption(Record.get(PLATFORM_SWAPS, process.platform));
-                const { DynamicLibrary } = yield* Effect.tryPromise({ try: () => import('node:ffi'), catch: NxError.of({ _tag: 'Failed' }, 'node:ffi') });
-                const library = yield* Effect.acquireDisposable(Effect.try({ try: () => new DynamicLibrary(platformSwap.library), catch: NxError.of({ _tag: 'Failed' }, platformSwap.library) }));
-                const swap = yield* Effect.try({ try: () => library.getFunction(platformSwap.symbol, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' }), catch: NxError.of({ _tag: 'Missing' }, `${platformSwap.symbol} in ${platformSwap.library}`) });
+                const { DynamicLibrary } = yield* Effect.promise(() => import('node:ffi'));
+                const library = yield* Effect.acquireDisposable(Effect.sync(() => new DynamicLibrary(platformSwap.library)));
+                const swap = library.getFunction(platformSwap.symbol, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' });
                 return pairs.map(([from, to]) => swap(platformSwap.atCwd, from, platformSwap.atCwd, to, platformSwap.flag) === 0);
             }).pipe(Effect.scoped),
             {

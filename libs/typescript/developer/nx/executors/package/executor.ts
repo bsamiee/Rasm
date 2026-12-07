@@ -2,7 +2,6 @@ import { constants } from 'node:fs';
 import { basename, dirname, extname, join, matchesGlob, posix, resolve } from 'node:path';
 import { createProjectFileMapUsingProjectGraph, normalizePath } from '@nx/devkit';
 import { Array, Cause, Effect, FileSystem, Option, Order, PathFilter, Schema, Struct } from 'effect';
-import { NxError } from '#/errors';
 import { executor } from '#/executor';
 import { paths } from '#/paths';
 import { evaluate } from '#/worker';
@@ -37,7 +36,7 @@ const packageArchive = executor(
             }),
             onNone: Effect.fnUntraced(function* () {
                 const built = yield* files;
-                const chosen = Array.isReadonlyArrayNonEmpty(built) ? built : ((yield* Effect.tryPromise({ try: () => createProjectFileMapUsingProjectGraph(projectGraph), catch: NxError.of({ _tag: 'Failed' }, 'project file map') }))[project.name] ?? []).map(Struct.get('file'));
+                const chosen = Array.isReadonlyArrayNonEmpty(built) ? built : ((yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? []).map(Struct.get('file'));
                 const ancestry = chosen.map(paths.ancestors);
                 const shared = ancestry.map((held) => new Set(held)).reduce((held, next) => held.intersection(next), new Set(ancestry[0]));
                 const common = Option.getOrElse(

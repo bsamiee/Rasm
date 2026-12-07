@@ -100,7 +100,7 @@ describe('attach executor', () => {
     ])('fails without uploading when an existing release asset holds $case', async ({ digest }, { workspace, released }) => {
         const { graph, recorded } = released(rhino, ['marker@1.2.4'], undefined, `printf '%s\\n' '${releaseJson('marker@1.2.4', [{ name: 'marker-1.2.4-rh8-any.yak', digest }])}'`);
 
-        await expect(attach({}, workspace.context(graph, 'marker', 'attach'))).rejects.toThrow(/digest on marker@1\.2\.4 refused/iu);
+        await expect(attach({}, workspace.context(graph, 'marker', 'attach'))).rejects.toThrow(/^Expected "sha256:\w+"\n {2}at \["marker-1\.2\.4-rh8-any\.yak"\]$/u);
         expect(recorded('gh.txt')).toStrictEqual([]);
     });
 
