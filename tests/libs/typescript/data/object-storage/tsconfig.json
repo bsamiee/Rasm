@@ -1,9 +1,5 @@
 {
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "module": "preserve"
-    },
+    "extends": ["../../../../../.config/tsconfig/base.json", "../../../../../.config/tsconfig/bundler.json", "../../../../../.config/tsconfig/check.json"],
     "files": [],
     "references": [
         {

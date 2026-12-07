@@ -1,7 +1,4 @@
 {
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "lib": ["es5"]
-    },
+    "extends": ["../../../../../.config/tsconfig/base.json", "../../../../../.config/tsconfig/extendscript.json"],
     "include": ["**/*.es5.ts"]
 }

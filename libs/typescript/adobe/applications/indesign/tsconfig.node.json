@@ -1,11 +1,5 @@
 {
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "paths": {
-            "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"]
-        },
-        "types": ["node"]
-    },
+    "extends": ["../../../../../.config/tsconfig/base.json", "./tsconfig.base.json", "../../../../../.config/tsconfig/node.json"],
     "include": ["**/*.node.ts"],
     "references": [
         {

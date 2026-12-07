@@ -1,11 +1,5 @@
 {
-    "extends": "../../../../../libs/typescript/adobe/platform/uxp/tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "paths": {
-            "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"]
-        }
-    },
+    "extends": ["../../../../../libs/typescript/adobe/platform/uxp/tsconfig.base.json", "../../../../../libs/typescript/adobe/applications/indesign/tsconfig.base.json", "../../../../../.config/tsconfig/check.json"],
     "references": [
         {
             "path": "../../../../../libs/typescript/adobe/platform/uxp"

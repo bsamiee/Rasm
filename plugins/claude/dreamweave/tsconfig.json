@@ -1,9 +1,5 @@
 {
-    "extends": "../../../libs/typescript/ai/harness/claude-code/tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "types": ["node"]
-    },
+    "extends": ["../../../libs/typescript/ai/harness/claude-code/tsconfig.base.json", "../../../.config/tsconfig/node.json", "../../../.config/tsconfig/check.json"],
     "references": [
         {
             "path": "../../../libs/typescript/system/shell"

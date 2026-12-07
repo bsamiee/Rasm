@@ -1,6 +1,5 @@
 {
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": { "module": "preserve" },
+    "extends": ["../../../../../.config/tsconfig/base.json", "../../../../../.config/tsconfig/bundler.json"],
     "files": ["../../../../../.artifacts/claude-code/index.d.ts"],
     "include": ["${configDir}/**/*"]
 }

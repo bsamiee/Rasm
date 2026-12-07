@@ -1,8 +1,5 @@
 {
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "types": ["node"]
-    },
+    "extends": ["../../../../../.config/tsconfig/base.json", "../../../../../.config/tsconfig/node.json"],
     "include": ["**/*.ts"],
     "references": [
         {
@@ -15,13 +12,13 @@
             "path": "../../../macos/automation"
         },
         {
-            "path": "../../../macos/darwin"
-        },
-        {
             "path": "../../../data/format"
         },
         {
             "path": "../../../data/database"
+        },
+        {
+            "path": "../../../macos/darwin"
         },
         {
             "path": "../../protocol/report"

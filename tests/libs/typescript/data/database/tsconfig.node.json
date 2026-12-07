@@ -1,8 +1,5 @@
 {
-    "extends": "./tsconfig.json",
-    "compilerOptions": {
-        "types": ["node"]
-    },
+    "extends": ["./tsconfig.json", "../../../../../.config/tsconfig/node.json"],
     "include": ["**/*"],
     "exclude": ["*.workers.test.ts", "*.worker.ts"],
     "references": [

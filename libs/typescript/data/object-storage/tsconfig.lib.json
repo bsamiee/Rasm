@@ -1,8 +1,5 @@
 {
-    "extends": "./tsconfig.json",
-    "compilerOptions": {
-        "types": ["node"]
-    },
+    "extends": ["./tsconfig.json", "../../../../.config/tsconfig/node.json"],
     "include": ["**/*.ts"],
     "exclude": ["dist", "providers/r2.ts"]
 }

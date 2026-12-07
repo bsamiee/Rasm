@@ -1,9 +1,15 @@
 {
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "types": ["node"]
-    },
+    "extends": ["../../../../../.config/tsconfig/base.json", "../../../../../.config/tsconfig/node.json", "../../../../../.config/tsconfig/check.json"],
     "include": ["**/*.ts"],
-    "references": [{ "path": "../../../../../libs/typescript/developer/nx" }, { "path": "../../../../../products/developer/nx/chrome" }, { "path": "../../../../support/typescript" }]
+    "references": [
+        {
+            "path": "../../../../../libs/typescript/developer/nx"
+        },
+        {
+            "path": "../../../../../products/developer/nx/chrome"
+        },
+        {
+            "path": "../../../../support/typescript"
+        }
+    ]
 }

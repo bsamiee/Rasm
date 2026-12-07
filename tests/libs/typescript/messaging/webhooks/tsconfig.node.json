@@ -1,9 +1,10 @@
 {
-    "extends": "./tsconfig.json",
-    "compilerOptions": {
-        "types": ["node"]
-    },
+    "extends": ["./tsconfig.json", "../../../../../.config/tsconfig/node.json"],
     "include": ["**/*"],
     "exclude": ["*.workers.test.ts"],
-    "references": [{ "path": "../../../../../libs/typescript/messaging/webhooks" }]
+    "references": [
+        {
+            "path": "../../../../../libs/typescript/messaging/webhooks"
+        }
+    ]
 }

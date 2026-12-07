@@ -1,8 +1,5 @@
 {
-    "extends": "../../../../../../libs/typescript/adobe/platform/uxp/tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true
-    },
+    "extends": ["../../../../../../libs/typescript/adobe/platform/uxp/tsconfig.base.json", "../../../../../../.config/tsconfig/check.json"],
     "references": [
         {
             "path": "../../../../../../libs/typescript/adobe/platform/uxp"

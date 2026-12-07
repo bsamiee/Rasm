@@ -1,9 +1,5 @@
 {
-    "extends": "../../../tsconfig.base.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "types": ["node"]
-    },
+    "extends": ["../../../.config/tsconfig/base.json", "../../../.config/tsconfig/node.json", "../../../.config/tsconfig/check.json"],
     "references": [
         {
             "path": "../../../libs/typescript/messaging/webhooks"

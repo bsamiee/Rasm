@@ -1,8 +1,7 @@
 {
-    "extends": "./tsconfig.json",
+    "extends": ["./tsconfig.json", "../../../.config/tsconfig/dom.json"],
     "compilerOptions": {
         "composite": false,
-        "lib": ["esnext", "dom"],
         "customConditions": ["workerd"],
         "types": ["@cloudflare/workers-types", "vite/client"]
     },

@@ -1,9 +1,5 @@
 {
-    "extends": "./tsconfig.json",
-    "compilerOptions": {
-        "lib": ["esnext", "dom"],
-        "types": ["node"]
-    },
+    "extends": ["./tsconfig.json", "../../../../.config/tsconfig/dom.json", "../../../../.config/tsconfig/node.json"],
     "include": ["**/*.ts"],
     "exclude": ["dist", "cloudflare/serve.ts", "cloudflare/worker.ts"],
     "references": [
