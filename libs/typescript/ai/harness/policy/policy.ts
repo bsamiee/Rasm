@@ -1,4 +1,4 @@
-import type { Report } from '@rasm/agent-report';
+import { Report } from '@rasm/agent-report';
 import type { Editor } from '@rasm/shell/edit';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { Script } from '@rasm/shell/script';
@@ -334,10 +334,13 @@ const runShellRound = ({ action, evaluators, cwd, shell, path, initialRun, words
                 const rewritten = Option.filter(edited.script, ({ source }) => source !== script.source);
                 const sources = [...trail.map(({ script: seen }) => seen.source), ...Option.toArray(rewritten).map(Struct.get('source'))];
                 const revert = (how: string) =>
-                    [[{ run: withdraw(editors, kept.run, initialRun), notes: kept.notes.filter(Predicate.not(isFromRules(editors))), script: Array.headNonEmpty(trail).script, reasons: [], rules: [], faults: [...held.faults, `${editors.join(', ')}: rewrites ${how}, call ran as written`] }], Option.none()] as const;
+                    [
+                        [{ run: withdraw(editors, kept.run, initialRun), notes: kept.notes.filter(Predicate.not(isFromRules(editors))), script: Array.headNonEmpty(trail).script, reasons: [], rules: [], faults: [...held.faults, `${Report.format.list(editors)}: rewrites ${how}, call ran as written`] }],
+                        Option.none(),
+                    ] as const;
                 return Match.value({ rewritten: Option.getOrUndefined(rewritten), cycled: new Set(sources).size < sources.length, endless: trail.length >= editors.length * Math.max(1, words) + 2, moved: held.run.mode !== reached.mode }).pipe(
                     Match.when({ rewritten: Match.defined, cycled: true }, () => revert(`undo each other (${sources.join(' then ')})`)),
-                    Match.when({ rewritten: Match.defined, endless: true }, () => revert(`never converge (${trail.length} rounds, last ${sources.at(-1)})`)),
+                    Match.when({ rewritten: Match.defined, endless: true }, () => revert(`never converge (${Report.format.count(trail.length, { one: 'round', other: 'rounds' })}, last ${sources.at(-1)})`)),
                     Match.when({ rewritten: Match.defined }, ({ rewritten: next }) => [[], Option.some({ ...held, initial: Option.some(kept), trail: Array.append(trail, { script: next, by }) })] as const),
                     Match.when({ moved: true }, () => [[], Option.some({ ...held, initial: Option.some(kept), trail })] as const),
                     Match.orElse(() => [[{ ...held, script, rules: before, reasons: [] }], Option.none()] as const),

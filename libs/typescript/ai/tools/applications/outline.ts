@@ -72,10 +72,10 @@ const scroll = ({ vertical = 0, horizontal = 0, rows, showing }: NonNullable<Res
     const listed = Array.match(showing, {
         onEmpty: Array.empty<string>,
         onNonEmpty: (held) => {
-            const span = [`rows ${Array.headNonEmpty(held).index + 1} to ${Array.lastNonEmpty(held).index + 1}`, ...Array.fromNullishOr(rows).map((total) => `of ${total}`)].join(' ');
+            const span = [`rows ${Report.format.number(Array.headNonEmpty(held).index + 1)} to ${Report.format.number(Array.lastNonEmpty(held).index + 1)}`, ...Array.fromNullishOr(rows).map((total) => `of ${Report.format.number(total)}`)].join(' ');
             const [named, rest] = Array.splitAt(held, KEPT.showing);
-            const labels = [...named.map(({ index, label: text }) => UndefinedOr.match(text, { onUndefined: () => `row ${index + 1}`, onDefined: Report.quoted })), ...(Array.isReadonlyArrayEmpty(rest) ? [] : [Report.format.count(rest.length, { other: 'more' })])];
-            return [`${span}: ${labels.join(', ')}`];
+            const labels = [...named.map((row) => UndefinedOr.match(row.label, { onUndefined: () => `row ${Report.format.number(row.index + 1)}`, onDefined: Report.quoted })), ...(Array.isReadonlyArrayEmpty(rest) ? [] : [Report.format.count(rest.length, { other: 'more' })])];
+            return [`${span}: ${Report.format.list(labels)}`];
         },
     });
     return wheel ? [...moved, ...listed] : moved.map((fact) => `${fact} first`);
@@ -109,7 +109,7 @@ const container = (marks: Marks, held: Container): ReportRow => {
         ...(held.runs === undefined ? held.text.filter((text) => !said.has(text) && !said.has(InterfaceIndex.formatValue('text')(text))).map((text) => ({ head: [], value: InterfaceIndex.formatValue('text')(text), cut: CUTS.indexOf('text') })) : runRows('text', held.runs)),
         ...Array.fromNullishOr(gone.get(held.ref))
             .filter(Array.isReadonlyArrayNonEmpty)
-            .map((tokens) => ({ head: ['gone'], value: tokens.join(', ') })),
+            .map((tokens) => ({ head: ['gone'], value: Report.format.list(tokens) })),
     ];
     return {
         head: caption(held.kind, held.ref, held.title),
@@ -160,7 +160,7 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
     const kept = held.kind === 'collection' ? { cut: CUTS.indexOf('rows'), through: Tools.rows - 1 } : { cut: CUTS.indexOf('options'), through: listed.findIndex((child) => child._tag === 'option' && child.label === text) + KEPT.options };
     const rows = [...runRows(held.kind, held.runs), ...below.rows.map((each, at) => (at > kept.through ? { ...each, cut: kept.cut } : each))];
     return {
-        head: [token, ...classify(held), ...[[...naming, ...inline].join(', ')].filter(String.isNonEmpty)],
+        head: [token, ...classify(held), ...[Report.format.list([...naming, ...inline])].filter(String.isNonEmpty)],
         ...(Array.isReadonlyArrayEmpty(inline) && source !== 'value' && held.kind !== 'label' ? UndefinedOr.map(held.value, (stated) => ({ value: print(stated) })) : {}),
         facts: [
             ...label({
@@ -179,19 +179,16 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
                 expanded: held.expanded,
                 collapsed: held.expanded === false,
                 rows: held.total,
-                columns: Array.dedupe(
-                    Array.fromNullishOr(listed.find((child) => child._tag === 'control' && child.kind === 'row'))
-                        .flatMap((row) => [row, ...row.children])
-                        .flatMap((each) => (each._tag === 'control' ? Array.fromNullishOr(each.column) : [])),
-                )
-                    .map(Report.quoted)
-                    .join(', '),
+                columns: Report.format.list(
+                    Array.dedupe(
+                        Array.fromNullishOr(listed.find((child) => child._tag === 'control' && child.kind === 'row'))
+                            .flatMap((row) => [row, ...row.children])
+                            .flatMap((each) => (each._tag === 'control' ? Array.fromNullishOr(each.column) : [])),
+                    ).map(Report.quoted),
+                ),
                 sort: held.sort,
                 column: UndefinedOr.map(held.column, Report.quoted),
-                selectedTextRanges: (held.selectedTextRanges ?? [])
-                    .filter(({ length }) => whole || length > 0)
-                    .map((range) => print({ _tag: 'range', ...range }))
-                    .join(', '),
+                selectedTextRanges: Report.format.list((held.selectedTextRanges ?? []).filter(({ length }) => whole || length > 0).map((range) => print({ _tag: 'range', ...range }))),
                 numberOfCharacters: held.numberOfCharacters === text?.length ? undefined : held.numberOfCharacters,
                 invalid: held.invalid,
                 required: held.required,
@@ -319,7 +316,7 @@ const hits = (read: InterfaceIndex, found: readonly Node[], given: Tool.Paramete
     const rows = found.map((node) => {
         const line = mention(read)(node);
         const openers = Result.match(InterfaceIndex.open(read, node), { onFailure: Array.empty<string>, onSuccess: (chain) => chain.flatMap(({ token }) => Option.toArray(token)) });
-        return { ...line, facts: [...(line.facts ?? []), ...label({ 'opened by': openers.join(', ') })] };
+        return { ...line, facts: [...(line.facts ?? []), ...label({ 'opened by': Report.format.list(openers) })] };
     });
     return page({ head: [], rows, more: inspect(given) }, after);
 };

@@ -119,10 +119,10 @@ const launch = Effect.fnUntraced(function* (run: Run, e: Frozen<ToolCallInput>) 
     const [{ command, refused }, prompt] = yield* Effect.all([read(run.command, Option.fromUndefinedOr(e.agentId)), Schema.encodeEffect(Prompt)(run)]);
     const started = Effect.all([engine.callTool({ tool: 'Agent', input: { subagent_type: runner, prompt, description: run.description }, ...Struct.pick(e, ['agentId']) }), engine.limits, engine.agents]);
     return yield* Option.match(command, {
-        onNone: () => Effect.succeed(refuse(refused.join(', '), [])),
+        onNone: () => Effect.succeed(refuse(Report.format.list(refused), [])),
         onSome: ({ label }) =>
             Effect.map(started, ([answer, limits, agents]) => {
-                const count = { head: ['agents'], value: `${Record.size(Record.filter(agents, ({ status }) => status === 'running'))} running`, facts: [`limit ${limits.concurrent}`] };
+                const count = { head: ['agents'], value: Report.format.count(Record.size(Record.filter(agents, ({ status }) => status === 'running')), { other: 'running' }), facts: [`limit ${Report.format.number(limits.concurrent)}`] };
                 return Option.match(Schema.decodeUnknownOption(Launched)(answer), {
                     onNone: () => refuse(answer.deny ?? answer.text ?? 'Agent tool started no agent', [count]),
                     onSome: ({ result }) => ({ result: report({ head: ['started'], value: label, facts: [`agent ${result.agentId}`], rows: [count] }) }),
@@ -160,7 +160,7 @@ const summarize = (text: string): readonly Report['rows'][number][] =>
         Match.orElse(() =>
             Array.match(
                 text.split('\n').filter((line) => line.trim() !== ''),
-                { onEmpty: Array.empty, onNonEmpty: (lines) => [{ head: ['lines'], value: Report.format.count(lines.length) }] },
+                { onEmpty: Array.empty, onNonEmpty: (lines) => [{ head: ['lines'], value: Report.format.number(lines.length) }] },
             ),
         ),
     );
@@ -176,7 +176,7 @@ const readAnswers = Effect.fnUntraced(function* (files: readonly string[], start
     return yield* Effect.forEach(fresh, ({ file, size }) => {
         const relative = path.relative(cwd, file);
         const shown = Option.match(path.resolveWithin(cwd, relative), { onNone: () => file, onSome: () => relative });
-        return Effect.map(ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes) ? Effect.asSome(fs.readFileString(file)) : Effect.succeedNone, (text) => ({ head: ['answer'], value: shown, facts: [ByteSize.format(size)], rows: Option.match(text, { onNone: Array.empty, onSome: summarize }) }));
+        return Effect.map(ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes) ? Effect.asSome(fs.readFileString(file)) : Effect.succeedNone, (text) => ({ head: ['answer'], value: shown, facts: [Report.format.bytes(size)], rows: Option.match(text, { onNone: Array.empty, onSome: summarize }) }));
     });
 });
 const execute = Effect.fnUntraced(function* (run: Run, agent: string) {
