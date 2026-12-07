@@ -121,7 +121,7 @@ const resolveMode = Effect.fnUntraced(function* ({ vite, entry, outDir, command,
             serve: serverEndpoint(config.server.port, config.server.host),
             preview: serverEndpoint(config.preview.port, config.preview.host),
         },
-        written: built.map(({ build }) => resolve(config.root, build.outDir)),
+        written: built.filter(({ build }) => build.write).map(({ build }) => resolve(config.root, build.outDir)),
         env: { directory, files: envFiles, prefixes: vite.resolveEnvPrefix(Struct.pick(config, ['envPrefix'])) },
         loaded: config.configFileDependencies,
     };
