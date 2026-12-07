@@ -23,22 +23,6 @@ const TERMINAL: Record.ReadonlyRecord<string, (argv: readonly [program: string, 
 
 const Trusted = Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Schema.String, Schema.Struct({ hasTrustDialogAccepted: Schema.Literal(true) })) }));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const hangUp = Effect.fnUntraced(function* (session: ChildProcessSpawner.ChildProcessHandle) {
-    const { processes } = yield* ProcessTree.read;
-    yield* Effect.forEach(
-        processes.filter(({ parent }) => parent === session.pid),
-        ({ pid, command }) =>
-            Effect.try({
-                try: () => process.kill(pid, 'SIGHUP'),
-                catch: (cause) => systemError({ module: 'process', method: 'kill', pathOrDescriptor: command, cause }),
-            }).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void)),
-        { discard: true },
-    );
-    return yield* session.exitStatus;
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
@@ -74,7 +58,22 @@ const main = Effect.gen(function* () {
         );
     yield* watching.await;
     const argv = yield* Effect.fromResult(terminal(['claude', '--plugin-dir', mod, '--strict-mcp-config', '--setting-sources', '']));
-    const session = yield* Effect.acquireRelease(spawn(argv, { cwd: folder, env: { CLAUDE_CONFIG_DIR: folder }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: false }), (started) => Effect.orDie(hangUp(started)));
+    const session = yield* Effect.acquireRelease(
+        spawn(argv, { cwd: folder, env: { CLAUDE_CONFIG_DIR: folder }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: false }),
+        Effect.fnUntraced(function* (started: ChildProcessSpawner.ChildProcessHandle) {
+            const { processes } = yield* ProcessTree.read;
+            yield* Effect.forEach(
+                processes.filter(({ parent }) => parent === started.pid),
+                ({ pid, command }) =>
+                    Effect.try({
+                        try: () => process.kill(pid, 'SIGHUP'),
+                        catch: (cause) => systemError({ module: 'process', method: 'kill', pathOrDescriptor: command, cause }),
+                    }).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void)),
+                { discard: true },
+            );
+            return yield* started.exitStatus;
+        }, Effect.orDie),
+    );
     const written = yield* watcher.pipe(Fiber.join, Effect.raceFirst(Effect.as(session.exitStatus, Option.none())));
     yield* Effect.fromOption(written, () => new Cause.NoSuchElementError(`session ended before writing: ${Record.keys(declarations).join(', ')}`));
     const into = path.join(root, '.artifacts', 'claude-code');
