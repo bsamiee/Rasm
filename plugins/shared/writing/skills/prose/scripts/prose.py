@@ -146,7 +146,6 @@ class _Grammar(msgspec.Struct, frozen=True):
     prose: bool = False
     mask: Callable[[str], str] = str
     gaps: tuple[Callable[[_Source, int, int], bool], ...] = ()
-    tight: tuple[Callable[[_Source, int, int], bool], ...] = ()
     statement: re.Pattern[str] | None = None
     nested: bool = False
 
@@ -581,7 +580,7 @@ def _divider_spacing(document: _Source) -> Iterator[_Edit]:
     first = min(dividers, default=len(document.texts))
     preamble = all(document.lines[n].comment is not None for n in nonblank if n < first)
     return (
-        _Edit(above + 1, below, ("",) * ((below != first or not preamble) and not any(tight(document, above, below) for tight in document.grammar.tight)))
+        _Edit(above + 1, below, ("",) * (below != first or not preamble))
         for above, below in pairwise(nonblank)
         if (above in dividers or below in dividers) and not any(gap(document, above, below) for gap in document.grammar.gaps)
     )
@@ -620,7 +619,7 @@ _GRAMMARS: frozendict[str, _Grammar] = frozendict({
         gaps=(_block_opening, partial(_bracketed, "([{", ""), _top_level, partial(_beside, re.compile(r"^\s"), divider_below=True, kind=token.String.Doc)),
     ),
     ".sh": _Grammar("bash"),
-    ".nix": _Grammar("nix", tight=(partial(_beside, re.compile(r"[{[(]$|^\s*let$"), divider_below=True),), nested=True),
+    ".nix": _Grammar("nix", nested=True),
     ".toml": _Grammar("toml", prose=True, gaps=(partial(_beside, re.compile(r"^\[.*\]$|\[$"), divider_below=True),)),
     **dict.fromkeys((".yml", ".yaml"), _Grammar("yaml", prose=True, gaps=(_chomped, partial(_beside, re.compile(r":$"), divider_below=True, kind=token.Punctuation)))),
     ".cs": _CODE(
