@@ -633,6 +633,8 @@ catalogs:
         '@effect/sql-sqlite-do': ^4.2.1
         '@effect/sql-sqlite-node': ^4.2.1
         '@effect/sql-sqlite-wasm': ^4.2.1
+        '@effect/ui-devtools': ^4.2.1
+        '@effect/ui-opentui': ^4.2.1
         '@electric-sql/pglite': ^0.6.1
         '@google-cloud/storage': ^9.0.0
         '@nx/devkit': '~24.2.0-0'
@@ -655,6 +657,7 @@ catalogs:
         '@opentelemetry/sdk-metrics': ^3.0.0
         '@opentelemetry/sdk-node': ^0.302.0
         '@opentelemetry/sdk-trace': ^3.0.0
+        '@opentui/core': ^0.9.15
         '@playwright/test': ^1.66.0-0
         '@pulumi/cloudflare': ^6.0.0-0
         '@pulumi/command': ^1.0.0-0
