@@ -36,9 +36,8 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
     }
 
     #fields(input: Omit<Input<Definition, { readonly id?: string | undefined }>, 'extensions'> & { readonly extensions?: unknown }) {
-        const definition = this.#definition(input.type);
-        return Result.gen(function* () {
-            const { data, extensions, ...defaults } = yield* definition;
+        return Result.gen(this, function* () {
+            const { data, extensions, ...defaults } = yield* this.#definition(input.type);
             const source = yield* Result.fromOption(Option.fromUndefinedOr(input.source ?? defaults.source), CloudEventError.of({ _tag: 'Malformed' }, 'source'));
             return {
                 ...defaults,
@@ -69,9 +68,8 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
 
     decode(event: CloudEvent, options?: SchemaAST.ParseOptions): Result.Result<Decoded<Definitions[keyof Definitions]>, CloudEventError>;
     decode(event: CloudEvent, options?: SchemaAST.ParseOptions): Result.Result<{ readonly event: CloudEvent; readonly data: unknown; readonly extensions: unknown }, CloudEventError> {
-        const definition = this.#definition(event.type);
-        return Result.gen(function* () {
-            const { data, extensions } = yield* definition;
+        return Result.gen(this, function* () {
+            const { data, extensions } = yield* this.#definition(event.type);
             const value = yield* Result.mapError(Schema.decodeUnknownResult(data)(Option.getOrUndefined(event.data), options), CloudEventError.of({ _tag: 'Malformed' }, 'data'));
             return {
                 event: yield* event.with({ data: Option.fromUndefinedOr(value) }),
@@ -82,9 +80,8 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
     }
 
     encode(event: CloudEvent, options?: SchemaAST.ParseOptions): Result.Result<CloudEvent, CloudEventError> {
-        const definition = this.#definition(event.type);
-        return Result.gen(function* () {
-            const { data, extensions } = yield* definition;
+        return Result.gen(this, function* () {
+            const { data, extensions } = yield* this.#definition(event.type);
             const encoded = yield* event.with({ data: yield* Result.transposeMapOption(event.data, (value) => Result.mapError(Schema.encodeUnknownResult(data)(value, options), CloudEventError.of({ _tag: 'Malformed' }, 'data'))) });
             return yield* Option.match(extensions, { onNone: () => Result.succeed(encoded), onSome: (extension) => Result.flatMap(extension.read(encoded), (values) => extension.write(values)(encoded)) });
         });
