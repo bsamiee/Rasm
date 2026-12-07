@@ -14,6 +14,7 @@
     },
     "devDependencies": {
         "@adobe/eslint-plugin-premierepro": "catalog:",
+        "@babel/helper-validator-identifier": "catalog:",
         "@cloudflare/vitest-plugin": "catalog:",
         "@csstools/css-syntax-patches-for-csstree": "catalog:",
         "@effect/platform-node": "catalog:",

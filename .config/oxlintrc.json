@@ -38,18 +38,24 @@
         "class-methods-use-this": ["error", { "ignoreOverrideMethods": true }],
         "complexity": ["error", { "max": 30 }],
         "func-names": ["error", "as-needed", { "generators": "never" }],
+        "guard-for-in": "off", // `rasm/no-loop` owns `for...in`
         "id-length": "off", // `_` that `no-unused-vars` requires, Effect type parameters
+        "init-declarations": "off", // `rasm/no-let` owns the uninitialized `let`
         "max-classes-per-file": "off", // Schema classes of one concept share a file, CLAUDE.md file organization
         "max-depth": ["error", { "max": 3 }],
         "max-lines": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
         "max-lines-per-function": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
         "max-nested-callbacks": ["error", { "max": 3 }],
-        "max-params": ["error", { "max": 6 }],
+        "max-params": ["error", { "max": 3 }],
         "max-statements": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
         "new-cap": ["error", { "capIsNew": false }],
+        "no-await-in-loop": "off", // `rasm/no-loop` owns the loop
         "no-bitwise": "off", // Flags the operators that binary formats and shell arithmetic are defined in
         "no-magic-numbers": "off", // Constants stay only where they remove logic, CLAUDE.md
+        "no-else-return": "off", // `rasm/no-else` owns every `else`
         "no-empty-pattern": ["error", { "allowObjectPatternsAsParameters": true }], // Vitest and Playwright read a fixture's dependencies from its first parameter, an empty object pattern where it takes none
+        "no-lonely-if": "off", // `rasm/no-else` owns the `else` holding the `if`
+        "no-loop-func": "off", // `rasm/no-loop` owns the loop
         "no-param-reassign": ["error", { "props": true }],
         "no-redeclare": "off", // Flags value and type pairs of one name, `tsc` reports redeclarations
         "no-template-curly-in-string": "off", // Flags shell parameter expansions written as the string they are
@@ -157,9 +163,11 @@
         "no-undef": "off", // `tsc` owns undefined names, oxlint documents the overlap
         "no-undefined": "off", // `no-shadow-restricted-names` owns the shadowing defect
         "no-underscore-dangle": ["error", { "allow": ["__error", "__unparsed__", "_meta", "_path", "_tag"] }],
+        "no-unreachable-loop": "off", // `rasm/no-loop` owns the loop
         "no-unused-vars": ["error", { "args": "all", "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
         "no-use-before-define": ["error", { "functions": false, "classes": false, "variables": false }],
         "one-var": ["error", "never"],
+        "prefer-const": "off", // `rasm/no-let` owns every `let`
         "sort-imports": "off", // `oxfmt` `sortImports` owns import order
         "sort-keys": "off", // Members follow domain order, CLAUDE.md file organization
 
@@ -183,6 +191,7 @@
         ],
         "import/max-dependencies": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
         "import/no-commonjs": "off", // Restates `unicorn/prefer-module` without its scope check, flagging an imported `exports` binding
+        "import/no-mutable-exports": "off", // `rasm/no-let` and `no-var` own every mutable binding
         "import/no-named-export": "off", // With `import/no-default-export` no export remains
         "import/no-nodejs-modules": "off", // Scoped to browser code, `no-restricted-globals` requires `node:` imports
         "import/no-unassigned-import": ["error", { "allow": ["**/*.css", "pdfjs-dist", "core-js/modules/*", "sh-syntax/vendors/wasm_exec"] }],
@@ -211,9 +220,13 @@
         // --- [RASM]
 
         "rasm/no-aliased-binding": "error",
-        "rasm/no-else-if": "error",
+        "rasm/no-else": "error",
         "rasm/no-eval-worker": "error",
+        "rasm/no-forwarded-member": "error",
+        "rasm/no-let": "error",
+        "rasm/no-loop": "error",
         "rasm/no-readonly-type-literal-wrapper": "error",
+        "rasm/no-single-use-declaration": "error",
         "rasm/no-trivial-const-alias": "error",
         "rasm/prefer-schema-opaque": "error",
         "rasm/single-export": "error",
@@ -238,6 +251,7 @@
         "typescript/no-unnecessary-type-arguments": "off", // Flags `Effect.context<never>()`, and omitting it widens `R` to `any` in `Effect.all`
         "typescript/no-unnecessary-type-parameters": "off", // Counts a class parameter whose one use is its base type argument (`Data.Class<{ env: E }>`) as unused, the shape of every generic data class
         "typescript/no-unsafe-class-instance-assignment": "off", // Flags every `Schema.Opaque` value, a plain object its class types and never constructs (`new(_: never)`), and host objects a runtime supplies (`D1Database` bindings, `process` as an `EventEmitter`), 142 of its 145 sites; its real finding, a literal standing for the `Schema.Class` `McpSchema.ClientCapabilities`, became `ClientCapabilities.make()`
+        "typescript/prefer-for-of": "off", // Rewrites an index loop into another loop, `rasm/no-loop` owns both
         "typescript/prefer-readonly-parameter-types": "off", // Forces declarations inference states, CLAUDE.md checker rule
         "typescript/promise-function-async": "off", // Pushes toward `async`, which Effect `asyncFunction` refuses
         "typescript/strict-boolean-expressions": "off", // Effect `strictBooleanExpressions` owns the defect
@@ -264,6 +278,7 @@
         "unicorn/number-literal-case": "off", // `oxfmt` writes hex literal case the other way
         "unicorn/prefer-number-coercion": "off", // Fix reads CSS lengths (`80px`) through `Number`, which returns `NaN`
         "unicorn/prefer-query-selector": "off", // `getElementById` reads an id without `CSS.escape`
+        "unicorn/prefer-ternary": "off", // Rewrites the `if`-`else` `rasm/no-else` reports
         "unicorn/text-encoding-identifier-case": ["error", { "withDash": true }],
         "unicorn/throw-new-error": "off" // Flags `Schema.TaggedError<X>()(...)` class heritage calls
     },
@@ -289,7 +304,6 @@
                 "effecttsgo/global-json": "off",
                 "effecttsgo/prefer-effect-number": "off",
                 "effecttsgo/prefer-effect-record": "off",
-                "guard-for-in": "off",
                 "no-nested-ternary": "off",
                 "no-param-reassign": ["error", { "props": false }], // ES3 has no `Reflect.set`, a host object takes each key by assignment
                 "no-throw-literal": "off", // A refusal crosses the reply as the thrown record's fields, which an `Error` instance never stringifies

@@ -33,23 +33,32 @@ Type checking and linting split responsibilities with zero duplicate runs:
 - `no-restricted-imports` bans raw chat SDKs (`discord.js`, `@slack/*`, `botbuilder`, `grammy`, `telegraf`, `whatsapp-web.js`) and superseded libs
 - `no-restricted-globals` bans `Buffer`, `chrome`, `queueMicrotask`, `setImmediate`, `clearImmediate`, `clearTimeout`, and `clearInterval`
 - `typescript/consistent-type-assertions` enforces `assertionStyle: "never"` (off in `**/*.es5.ts`); `consistent-type-definitions` stays `"off"`
-- `max-depth` caps blocks at 3, `max-nested-callbacks` at 3, `max-params` at 6; `no-instanceof-builtins` includes DOM/Event with `useErrorIsError`
+- `max-depth` caps blocks at 3, `max-nested-callbacks` at 3, `max-params` at 3; `no-instanceof-builtins` includes DOM/Event with `useErrorIsError`
 - `import/no-nodejs-modules` blocks `node:*` imports across browser apps, Chrome extensions, `@rasm/web-ui`, `@rasm/media`, and `@rasm/overlay`
 - `vitest/no-standalone-expect` registers `it.effect`, `it.effect.each`, `it.live`, `it.live.each`, `it.scoped`, `it.scopedLive`, and `it.prop`
 - `rasm/single-export` allows one exported name per module, off in `version-actions.ts`, where Nx reads `afterAllProjectsVersioned`
+- `prefer-const`, `init-declarations`, and `import/no-mutable-exports` stay off, as `rasm/no-let` reports every `let`
+- `guard-for-in`, `no-await-in-loop`, `no-loop-func`, `no-unreachable-loop`, and `typescript/prefer-for-of` stay off under `rasm/no-loop`
+- `no-else-return`, `no-lonely-if`, and `unicorn/prefer-ternary` stay off, as `rasm/no-else` reports every `else`
+- `rasm/no-forwarded-member` passes keys an import or global binds, keys sibling holders share, field maps read whole, and nested chains
+- `rasm/no-single-use-declaration` counts a read inside an exported holder as its export, and passes generic functions and `this`-typed interfaces
 
-`tools/oxlint/plugin.ts` holds the `rasm` plugin and imports `@oxlint/plugins` and `effect` alone:
+`tools/oxlint/plugin.ts` holds the `rasm` plugin and imports `@oxlint/plugins`, `effect`, and `@babel/helper-validator-identifier` alone:
 
-| [INDEX] | [RULE]                                  | [BEHAVIOR]                                                                    |
-| :-----: | :-------------------------------------- | :---------------------------------------------------------------------------- |
-|  [01]   | `rasm/no-aliased-binding`               | Blocks renamed import and export specifiers                                   |
-|  [02]   | `rasm/no-else-if`                       | Blocks `else if` chains                                                       |
-|  [03]   | `rasm/no-eval-worker`                   | Blocks `new Worker(source, { eval: true })`                                   |
-|  [04]   | `rasm/no-package-json-import`           | Blocks direct `package.json` imports in `**/*.config.{ts,mts,cts,mjs}`        |
-|  [05]   | `rasm/no-readonly-type-literal-wrapper` | Auto-fixes `Readonly<{ ... }>` wrappers to `readonly` property modifiers      |
-|  [06]   | `rasm/no-trivial-const-alias`           | Blocks `const a = b` over a binding no statement reassigns                    |
-|  [07]   | `rasm/prefer-schema-opaque`             | Enforces `Schema.Opaque` over struct schemas read as `typeof X.Type` or iface |
-|  [08]   | `rasm/single-export`                    | Limits each module to one exported name across values and types               |
+| [INDEX] | [RULE]                                  | [BEHAVIOR]                                                                                 |
+| :-----: | :-------------------------------------- | :----------------------------------------------------------------------------------------- |
+|  [01]   | `rasm/no-aliased-binding`               | Blocks renamed import and export specifiers and renamed destructured fields                |
+|  [02]   | `rasm/no-else`                          | Blocks every `else` branch                                                                 |
+|  [03]   | `rasm/no-eval-worker`                   | Blocks `new Worker(source, { eval: true })`                                                |
+|  [04]   | `rasm/no-forwarded-member`              | Blocks exported members renaming a binding, re-exporting an import, or forwarding a member |
+|  [05]   | `rasm/no-let`                           | Blocks `let`                                                                               |
+|  [06]   | `rasm/no-loop`                          | Blocks `for`, `for...in`, `for...of`, `while`, and `do...while`                            |
+|  [07]   | `rasm/no-package-json-import`           | Blocks direct `package.json` imports in `**/*.config.{ts,mts,cts,mjs}`                     |
+|  [08]   | `rasm/no-readonly-type-literal-wrapper` | Auto-fixes `Readonly<{ ... }>` wrappers to `readonly` property modifiers                   |
+|  [09]   | `rasm/no-single-use-declaration`        | Blocks module-private functions, types, and literal constants read once                    |
+|  [10]   | `rasm/no-trivial-const-alias`           | Blocks `const a = b` over a binding no statement reassigns                                 |
+|  [11]   | `rasm/prefer-schema-opaque`             | Enforces `Schema.Opaque` over struct schemas read as `typeof X.Type` or iface              |
+|  [12]   | `rasm/single-export`                    | Limits each module to one exported name across values and types                            |
 
 ## [03]-[AST_GREP_AND_FORMATTING]
 
