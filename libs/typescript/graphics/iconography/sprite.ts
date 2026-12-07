@@ -116,7 +116,12 @@ const normalizeUrlRefsPlugin = (internalPrefix: string): CustomPlugin => ({
                 enter: (node) => {
                     Option.fromUndefinedOr(node.attributes['id']).pipe(
                         Option.filter(String.isNonEmpty),
-                        Option.map((id) => knownIds.add(id)),
+                        Option.match({
+                            onNone: Function.constVoid,
+                            onSome: (id) => {
+                                knownIds.add(id);
+                            },
+                        }),
                     );
                     Record.toEntries(node.attributes)
                         .filter(([key, value]) => key !== 'style' && value.includes('url('))
@@ -124,7 +129,14 @@ const normalizeUrlRefsPlugin = (internalPrefix: string): CustomPlugin => ({
                             const compacted = value.replaceAll(URL_SPACE_REF, (_match, _quote, target: string) => `url(#${target})`);
                             Object.assign(node.attributes, { [key]: compacted });
                         });
-                    Option.liftPredicate(node.attributes, (attrs) => ARIA_ID_ATTRS.some((attr) => attrs[attr] !== undefined)).pipe(Option.map((attrs) => ariaNodes.push(attrs)));
+                    Option.liftPredicate(node.attributes, (attrs) => ARIA_ID_ATTRS.some((attr) => attrs[attr] !== undefined)).pipe(
+                        Option.match({
+                            onNone: Function.constVoid,
+                            onSome: (attrs) => {
+                                ariaNodes.push(attrs);
+                            },
+                        }),
+                    );
                 },
             },
             root: {
@@ -188,9 +200,21 @@ const rewriteAnimation = (declaration: Declaration, names: ReadonlyMap<string, s
 const scopeSelector = ({ children }: Selector, symbol: string) => {
     Option.fromNullishOr(children.first).pipe(
         Option.filter((first) => !(first.type === 'IdSelector' && first.name === symbol)),
-        Option.map((first) => {
-            const replacesRoot = (first.type === 'TypeSelector' && first.name.toLowerCase() === 'svg') || (first.type === 'PseudoClassSelector' && first.name.toLowerCase() === 'root');
-            return [replacesRoot ? children.shift() : children.prependData({ type: 'Combinator', name: ' ' }), children.prependData({ type: 'IdSelector', name: symbol })] as const;
+        Option.match({
+            onNone: Function.constVoid,
+            onSome: (first) => {
+                Option.liftPredicate(first, (node) => (node.type === 'TypeSelector' && node.name.toLowerCase() === 'svg') || (node.type === 'PseudoClassSelector' && node.name.toLowerCase() === 'root')).pipe(
+                    Option.match({
+                        onSome: () => {
+                            children.shift();
+                        },
+                        onNone: () => {
+                            children.prependData({ type: 'Combinator', name: ' ' });
+                        },
+                    }),
+                );
+                children.prependData({ type: 'IdSelector', name: symbol });
+            },
         }),
     );
 };
@@ -286,9 +310,12 @@ const partitionRoot = (node: Xml.Element, symbolId: string, viewBox: Box, intern
             visit: 'Atrule',
             enter(rule) {
                 Option.fromNullishOr(keyframeToken(rule)).pipe(
-                    Option.map((token) => {
-                        const name = readKeyframeName(token);
-                        return keyframeNames.getOrInsert(name, `${internalPrefix}${name}`);
+                    Option.match({
+                        onNone: Function.constVoid,
+                        onSome: (token) => {
+                            const name = readKeyframeName(token);
+                            keyframeNames.getOrInsert(name, `${internalPrefix}${name}`);
+                        },
                     }),
                 );
             },

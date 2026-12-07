@@ -130,7 +130,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
                 element: {
                     enter: (node, parentNode) => {
                         Object.assign(node.attributes, parentNode.type === 'root' && node.attributes['viewBox'] === undefined ? { viewBox } : {});
-                        Option.liftPredicate(node.attributes, (attrs) => !String.hasNonWhitespace(attrs['class'] ?? '')).pipe(Option.map(normalizeElementPaints));
+                        Option.liftPredicate(node.attributes, (attrs) => !String.hasNonWhitespace(attrs['class'] ?? '')).pipe(Option.match({ onNone: Function.constVoid, onSome: normalizeElementPaints }));
                     },
                 },
             }),

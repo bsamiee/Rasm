@@ -1,7 +1,7 @@
 import type { Color } from '@rasm/color/color';
 import { Box } from '@rasm/vector/box';
 import { Transform } from '@rasm/vector/transform';
-import { Array, Cache, Context, Duration, Effect, Exit, Layer, Number, Option, Record, Schema, Stream } from 'effect';
+import { Array, Cache, Context, Duration, Effect, Exit, Function, Layer, Number, Option, Record, Schema, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
 import { resvg, tiny_skia, usvg } from 'resvg-napi';
 import { optimize, type PluginConfig } from 'svgo';
@@ -93,11 +93,13 @@ const fillBackground = (pixmap: tiny_skia.Pixmap, background: Option.Option<Colo
             return { srgb, alpha: Math.round((srgb.alpha ?? 1) * 255) };
         }),
         Option.filter(({ alpha }) => alpha > 0),
-        Option.map(({ srgb, alpha }) => {
-            const [r, g, b] = srgb.coords.map((channel) => clampByte(Math.round((channel ?? 0) * 255)));
-            using color = tiny_skia.Color.fromRgba8(r ?? 0, g ?? 0, b ?? 0, alpha);
-            pixmap.fill(color);
-            return true;
+        Option.match({
+            onNone: Function.constVoid,
+            onSome: ({ srgb, alpha }) => {
+                const [r, g, b] = srgb.coords.map((channel) => clampByte(Math.round((channel ?? 0) * 255)));
+                using color = tiny_skia.Color.fromRgba8(r ?? 0, g ?? 0, b ?? 0, alpha);
+                pixmap.fill(color);
+            },
         }),
     );
 };
