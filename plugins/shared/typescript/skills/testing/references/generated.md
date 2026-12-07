@@ -104,7 +104,7 @@ Replay: [<0 or 1>,"<seed>",<attempt>,<size>,[<shrink path>],"<ReturnedFalse | Pr
 ```
 
 Convert counterexamples into permanent regression cases:
-1. Run the failing test with `{ arbitrary: { replay: '<token>' } }` via `vitest run <file> -t '<title>'` to inspect the shrunk input
+1. Run `vitest run <file> -t '<title>'` with `{ arbitrary: { replay: '<token>' } }` to inspect the shrunk input
 2. Add a named `it.effect` or `it.effect.each` case containing the literal counterexample and verify it fails before fixing
 3. Remove `replay` (tokens fail `PropertyPassed` once fixed) and raise coverage of that input class via bounds, patterns, or literal unions
 4. Fix defect until both named regression test and property check pass

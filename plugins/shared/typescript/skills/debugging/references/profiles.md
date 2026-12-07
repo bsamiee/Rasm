@@ -39,7 +39,7 @@ Diagnose allocation spikes and retained memory leaks:
 2. Write live snapshots at debugger stops via `process.getBuiltinModule('node:v8').writeHeapSnapshot('<dir>/<name>.heapsnapshot')`
 3. Run `chrome-devtools compare_heapsnapshots <before> <after>` to rank retained classes by growth between repeated iterations
 4. List new object ids via `compare_heapsnapshots --classIndex <index>` and trace retainers with `get_heapsnapshot_retaining_paths` (`--maxDepth 6`)
-5. Stop the scratch daemon via `chrome-devtools stop` using the same `--sessionId`
+5. Stop the scratch daemon via `chrome-devtools stop` with matching `--sessionId`
 
 ## [04]-[HANDLES]
 

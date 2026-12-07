@@ -51,7 +51,7 @@ const KeySet = (url: string) =>
     );
 ```
 
-`Claims` is the claims schema and `url` the issuer JWKS endpoint:
+`Claims` validates decoded claims and `url` points to the issuer JWKS endpoint:
 - `algorithms` requires at least one accepted algorithm; `Jwks.layerRemote` accepts HTTP 200 alone while `redirect: 'manual'` blocks redirects
 - Remote key sets refresh after `timeToLive` (10 minutes) and on unknown `kid` at most once per `cooldown` (30 seconds)
 - Verification policies check `issuer`, `audience`, `subject`, `typ`, `clockTolerance`, `maxTokenAge`, and `requiredClaims` (`ClaimValidationFailed`)

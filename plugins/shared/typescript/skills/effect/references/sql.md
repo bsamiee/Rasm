@@ -66,7 +66,7 @@ const readDocument = Effect.fn('readDocument')(
 );
 ```
 
-`DocumentKey` is the request schema, `Draft` the row schema, `initial` the encoded empty document, and `unavailable` maps failures to `ServiceUnavailable`. Query and model rules:
+`DocumentKey` declares request input, `Draft` declares output rows, `initial` holds encoded empty content, and `unavailable` maps failures to `ServiceUnavailable`. Query and model rules:
 - Queries guaranteed to emit a row (`LEFT JOIN` over a literal row, `INSERT ... RETURNING`) promote `NoSuchElementError` via `Effect.die`
 - Name only needed columns in `RETURNING`; run discarded writes through `SqlSchema.void` to skip row decoding
 - `Schema.fromJsonString(Schema.Array(Row))` in request schemas supplies JSON text for single-bind list queries
@@ -87,7 +87,7 @@ const readDocument = Effect.fn('readDocument')(
 - `sqlite-node` starts writable transactions with `BEGIN IMMEDIATE` (taking the write lock for reads); read-only stores open with `readonly: true`
 - `SqlClient.BeginTransaction` overrides `BEGIN` for top-level transactions (`BEGIN ISOLATION LEVEL SERIALIZABLE`)
 - `SqlError` reasons include `UniqueViolation`, `ConstraintError`, `DeadlockError`, `SerializationError`, and `LockTimeoutError` (`isRetryable`)
-- Wrap retries around the outermost `withTransaction` to rerun the full body and `COMMIT`; never retry `ConnectionError` on `COMMIT`
+- Wrap retries around outermost `withTransaction` to rerun the full body and `COMMIT`; never retry `ConnectionError` on `COMMIT`
 - `sql.afterCommit(effect)` runs uninterruptibly once the outermost commit succeeds, discards callbacks on rollback, and loses them on crash
 - `Reactivity.invalidate` defers to commit when reading the transaction's `Reactivity` service
 - Fibers outliving their transaction fail statements; fork outside work with `Context.omit(sql.transactionService)`

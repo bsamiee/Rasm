@@ -57,7 +57,7 @@ const resolved = Effect.fn('resolved')(function* (path: string) {
 }, Effect.scoped);
 ```
 
-`WORKER` is the worker URL, `Resolved` the reply schema, and `once` comes from `node:events`:
+`WORKER` holds the worker URL, `Resolved` validates replies, and `once` comes from `node:events`:
 - Worker threads read `workerData` and reply via `parentPort.postMessage`; structured clone converts class instances into plain objects
 - `fork(entry, { serialization: 'advanced' })` transfers `Uint8Array`, `Map`, and `BigInt`; await `once(child, 'exit')` in scope for exit order
 

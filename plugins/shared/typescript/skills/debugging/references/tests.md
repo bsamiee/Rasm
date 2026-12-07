@@ -33,7 +33,7 @@ Attach Vitest browser mode pages over Chrome DevTools Protocol:
 {"type": "pwa-chrome", "webRoot": "<project>", "urlFilter": "*__vitest_test__*"}
 ```
 
-4. Continue past the initial `Paused on debugger statement` stop and `detach` when finished to let the suite exit
+4. Continue past `Paused on debugger statement` and `detach` when finished to let the suite exit
 
 ## [03]-[PLAYWRIGHT_ATTACH]
 
