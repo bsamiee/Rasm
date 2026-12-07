@@ -1,5 +1,5 @@
 import { ClickhouseClient } from '@effect/sql-clickhouse';
-import { Array, Duration, Effect, Equal, Formatter, HashSet, Option, Order, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
+import { Array, Duration, Effect, Equal, Formatter, HashSet, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { SqlClient, type SqlConnection, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import { Column } from '#/column';
@@ -69,10 +69,10 @@ const collectionType: (collection: Option.Option.Value<Column['collection']>) =>
     Map: ({ value }) => `Map(String, ${collectionType(value)})`,
     Structs: ({ members }) => `Array(Tuple(${Record.collect(members, (name, member) => [escapeIdentifier(name), collectionType(member)].join(' ')).join(', ')}))`,
 });
-const toIntegerBound = (bound: Column['bounds'][number]) => {
-    const edge = bound._tag === 'Compare' && bound.subject === 'value' && !Predicate.isDate(bound.value) ? { ...boundEdges[bound.op], raw: bound.value } : undefined;
-    return edge === undefined ? Result.failVoid : Result.succeed({ lower: edge.lower, value: (Predicate.isBigInt(edge.raw) ? edge.raw : BigInt(edge.round(edge.raw))) + edge.step });
-};
+const toIntegerBound = Match.type<Column['bounds'][number]>().pipe(
+    Match.when({ _tag: 'Compare', subject: 'value', value: Predicate.or(Predicate.isBigInt, Predicate.isNumber) }, ({ op, value }) => ({ lower: boundEdges[op].lower, value: (Predicate.isBigInt(value) ? value : BigInt(boundEdges[op].round(value))) + boundEdges[op].step })),
+    Match.result,
+);
 const integerType = (bounds: Column['bounds']) => {
     const [lower, upper] = pipe(
         bounds,
