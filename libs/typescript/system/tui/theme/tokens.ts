@@ -20,7 +20,7 @@ const CHROME_MONO = { style: 'single', focusedStyle: 'double', focusIndicator: '
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Appearance = Schema.Literals(['dark', 'light', 'monochrome']);
-const BorderStyleSchema = Schema.Literals(Struct.keys(BorderChars));
+const BorderStyle = Schema.Literals(Struct.keys(BorderChars));
 const OptionalColor = Schema.optionalKey(Schema.String);
 
 class TuiTokens extends Schema.Class<TuiTokens, { readonly brand: unique symbol }>('TuiTokens')({
@@ -28,7 +28,7 @@ class TuiTokens extends Schema.Class<TuiTokens, { readonly brand: unique symbol 
     surface: Schema.Struct({ canvas: OptionalColor, panel: OptionalColor, elevated: OptionalColor, overlay: OptionalColor, selected: OptionalColor }),
     text: Schema.Struct({ primary: OptionalColor, secondary: OptionalColor, muted: OptionalColor, inverse: OptionalColor, accent: OptionalColor, success: OptionalColor, warning: OptionalColor, danger: OptionalColor }),
     border: Schema.Struct({ subtle: OptionalColor, default: OptionalColor, focused: OptionalColor, accent: OptionalColor, danger: OptionalColor }),
-    chrome: Schema.Struct({ style: BorderStyleSchema, focusedStyle: BorderStyleSchema, focusIndicator: Schema.String, selectionIndicator: Schema.String, activeIndicator: Schema.String }),
+    chrome: Schema.Struct({ style: BorderStyle, focusedStyle: BorderStyle, focusIndicator: Schema.String, selectionIndicator: Schema.String, activeIndicator: Schema.String }),
 }) {
     // --- [SCHEMAS]
 
