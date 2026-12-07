@@ -36,7 +36,7 @@ class ChatRuntimeError extends Schema.TaggedError<ChatRuntimeError, { readonly b
         return ChatRuntimeError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: String.isNonEmpty(details) ? `${summary} (${details})` : summary });
     };
 
-    // --- [SPEC]
+    // --- [REPORTING]
 
     static readonly #severityByReason: Record<ChatRuntimeError['reason']['_tag'], LogLevel.Severity> = {
         StoreFailure: 'Error',
@@ -46,8 +46,6 @@ class ChatRuntimeError extends Schema.TaggedError<ChatRuntimeError, { readonly b
         RedirectPolicyViolation: 'Error',
         MissingCapability: 'Warn',
     };
-
-    // --- [REPORTING]
 
     override get [ErrorReporter.ignore]() {
         return this[ErrorReporter.severity] === 'Info';
