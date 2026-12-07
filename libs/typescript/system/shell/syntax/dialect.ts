@@ -18,28 +18,6 @@ type Listing = (call: CallExpr, literal: (word: Word | null | undefined) => Opti
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const sentinel = { format: globalThis.String.raw`\0shell-probe\n\0`, text: '\0shell-probe\n\0' } as const;
-const report = `[ -z "$1" ] || . "$1"
-printf "$2"
-shift 2
-printf 'shell\\0%s\\0\\0' "\${ZSH_VERSION:+zsh}\${BASH_VERSION:+bash}"
-while [ -n "$1" ]; do printf 'feature\\0%s\\0%s\\0' "$1" "$( (eval "$1") 2>/dev/null )"; shift; done
-shift
-case \${ZSH_VERSION:+z} in
-z) eval '
-printf "builtin\\0%s\\0\\0" "\${(@k)builtins[@]}"
-printf "option\\0%s\\0%s\\0" "\${(@kv)options[@]}"
-printf "alias\\0%s\\0%s\\0" "\${(@kv)aliases[@]}"
-printf "global\\0%s\\0%s\\0" "\${(@kv)galiases[@]}"
-printf "suffix\\0%s\\0%s\\0" "\${(@kv)saliases[@]}"
-printf "variable\\0%s\\0%s\\0" "\${(@kv)parameters[@]}"
-while [ "$#" -gt 0 ]; do printf "value\\0%s\\0%s\\0" "$1" "\${(P)+1}\${\${(P)1-}//\${(#):-0}}"; shift; done
-' ;;
-*) if [ -n "\${BASH_VERSION:-}" ] && b=$(builtin enable 2>/dev/null); then printf 'builtin\\0\\0%s\\0' "$b"
-else for b in : . [ alias bg break builtin cd chdir command continue echo eval exec exit export false fc fg getopts hash jobs kill local popd printf pushd pwd read readonly return set shift source test times trap true type typeset ulimit umask unalias unset wait; do case $(unalias "$b" 2>/dev/null; unset -f "$b" 2>/dev/null; command -v -- "$b" 2>/dev/null) in */*|'') ;; *) printf 'builtin\\0%s\\0\\0' "$b" ;; esac; done
-fi
-printf 'option\\0\\0'; { set -o; shopt; } 2>/dev/null; printf '\\0variable\\0\\0'; set; printf '\\0alias\\0\\0'; alias; printf '\\0'
-while [ "$#" -gt 0 ]; do eval "printf 'value\\\\0%s\\\\0%s\\\\0' \\"\\$1\\" \\"\\\${$1+1}\\\${$1-}\\""; shift; done ;;
-esac`;
 const features: Record.ReadonlyRecord<Feature, readonly [string, string]> = {
     casing: ['x=aB; printf %s "${x^}"', 'AB'],
     steps: ['printf %s {1..5..2}', '135'],
@@ -119,62 +97,99 @@ class Dialect extends Data.Class<{
         return new Dialect({ binary, variant: shells.sh.variant, environment, features: new Set(), options: optionsOf('sh', []), builtins: new Set(), aliases: new Map(), suffixes: new Map(), variables: new Map(), parameters: new Map() });
     }
 
-    static readonly probe = Effect.fnUntraced(function* (
-        at: { readonly shell: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly source?: string; readonly timeout?: Duration.Input },
-        parse: (source: string, dialect: Dialect) => Effect.Effect<File, ShellError>,
-    ): Effect.fn.Return<Dialect, ShellError, ChildProcessSpawner.ChildProcessSpawner> {
-        const printed = yield* run([at.shell, '-c', report, at.shell, at.source ?? '', sentinel.format, ...Record.values(features).map(([snippet]) => snippet), '', ...Array.dedupe(['IFS', 'OLDPWD', ...Record.keys(at.environment).filter((name) => Scope.identifier.test(name))])], {
-            env: at.environment,
-            extendEnv: false,
-            within: at.timeout,
-        }).pipe(
-            Effect.flatMap(({ stdout }) => Effect.fromOption(Option.map(String.lastIndexOf(stdout, sentinel.text), (offset) => stdout.slice(offset + sentinel.text.length)))),
-            Effect.mapError(ShellError.of({ _tag: 'Host' }, at.shell)),
-        );
-        const records = Array.chunksOf(printed.split('\0'), 3).filter(Predicate.isTupleOf(3));
-        const stated = Array.groupBy(records, ([kind]) => kind);
-        const shell = Option.getOrElse(
-            Array.findFirst(Struct.keys(shells), (name) => (stated['shell'] ?? []).some(([, held]) => held === name)),
-            (): ShellName => 'sh',
-        );
-        const outputs = new Map((stated['feature'] ?? []).map(([, snippet, output]) => [snippet, output]));
-        const measured = Struct.keys(features).filter((feature) => outputs.get(features[feature][0]) === features[feature][1]);
-        const plain = new Dialect({ ...Dialect.posix(at.shell, at.environment), variant: shells[shell].variant, features: new Set(measured) });
-        const literal = (word: Word | null | undefined) => Option.flatMap(Option.fromNullishOr(word), (held) => Expansion.text(Expansion.expand(held, plain).expansion));
-        const list = (listing: Listing, file: File) => file.stmts.flatMap(({ cmd }) => (cmd?.type === 'CallExpr' ? listing(cmd, literal) : []));
-        const listed = yield* Effect.forEach(records, ([kind, name, value]) => {
-            const fallback: readonly Pair[] = name === '' ? [] : [[name, value]];
-            return Option.match(name === '' && value !== '' ? Record.get(listings, kind) : Option.none(), {
-                onNone: () => Effect.succeed(fallback),
-                onSome: (listing) => Effect.map(parse(value, plain), (file) => list(listing, file)),
+    static readonly probe = (parse: (source: string, dialect: Dialect) => Effect.Effect<File, ShellError>) =>
+        Effect.fnUntraced(function* (at: { readonly shell: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly source?: string; readonly timeout?: Duration.Input }): Effect.fn.Return<Dialect, ShellError, ChildProcessSpawner.ChildProcessSpawner> {
+            const printed = yield* run(
+                [
+                    at.shell,
+                    '-c',
+                    `[ -z "$1" ] || . "$1"
+printf "$2"
+shift 2
+printf 'shell\\0%s\\0\\0' "\${ZSH_VERSION:+zsh}\${BASH_VERSION:+bash}"
+while [ -n "$1" ]; do printf 'feature\\0%s\\0%s\\0' "$1" "$( (eval "$1") 2>/dev/null )"; shift; done
+shift
+case \${ZSH_VERSION:+z} in
+z) eval '
+printf "builtin\\0%s\\0\\0" "\${(@k)builtins[@]}"
+printf "option\\0%s\\0%s\\0" "\${(@kv)options[@]}"
+printf "alias\\0%s\\0%s\\0" "\${(@kv)aliases[@]}"
+printf "global\\0%s\\0%s\\0" "\${(@kv)galiases[@]}"
+printf "suffix\\0%s\\0%s\\0" "\${(@kv)saliases[@]}"
+printf "variable\\0%s\\0%s\\0" "\${(@kv)parameters[@]}"
+while [ "$#" -gt 0 ]; do printf "value\\0%s\\0%s\\0" "$1" "\${(P)+1}\${\${(P)1-}//\${(#):-0}}"; shift; done
+' ;;
+*) if [ -n "\${BASH_VERSION:-}" ] && b=$(builtin enable 2>/dev/null); then printf 'builtin\\0\\0%s\\0' "$b"
+else for b in : . [ alias bg break builtin cd chdir command continue echo eval exec exit export false fc fg getopts hash jobs kill local popd printf pushd pwd read readonly return set shift source test times trap true type typeset ulimit umask unalias unset wait; do case $(unalias "$b" 2>/dev/null; unset -f "$b" 2>/dev/null; command -v -- "$b" 2>/dev/null) in */*|'') ;; *) printf 'builtin\\0%s\\0\\0' "$b" ;; esac; done
+fi
+printf 'option\\0\\0'; { set -o; shopt; } 2>/dev/null; printf '\\0variable\\0\\0'; set; printf '\\0alias\\0\\0'; alias; printf '\\0'
+while [ "$#" -gt 0 ]; do eval "printf 'value\\\\0%s\\\\0%s\\\\0' \\"\\$1\\" \\"\\\${$1+1}\\\${$1-}\\""; shift; done ;;
+esac`,
+                    at.shell,
+                    at.source ?? '',
+                    sentinel.format,
+                    ...Record.values(features).map(([snippet]) => snippet),
+                    '',
+                    ...Array.dedupe(['IFS', 'OLDPWD', ...Record.keys(at.environment).filter((name) => Scope.identifier.test(name))]),
+                ],
+                {
+                    env: at.environment,
+                    extendEnv: false,
+                    within: at.timeout,
+                },
+            ).pipe(
+                Effect.flatMap(({ stdout }) =>
+                    String.lastIndexOf(stdout, sentinel.text).pipe(
+                        Option.map((offset) => stdout.slice(offset + sentinel.text.length)),
+                        Effect.fromOption,
+                    ),
+                ),
+                Effect.mapError(ShellError.of({ _tag: 'Host' }, at.shell)),
+            );
+            const records = Array.chunksOf(printed.split('\0'), 3).filter(Predicate.isTupleOf(3));
+            const stated = Array.groupBy(records, ([kind]) => kind);
+            const shell = Option.getOrElse(
+                Array.findFirst(Struct.keys(shells), (name) => (stated['shell'] ?? []).some(([, held]) => held === name)),
+                (): ShellName => 'sh',
+            );
+            const outputs = new Map((stated['feature'] ?? []).map(([, snippet, output]) => [snippet, output]));
+            const measured = Struct.keys(features).filter((feature) => outputs.get(features[feature][0]) === features[feature][1]);
+            const plain = new Dialect({ ...Dialect.posix(at.shell, at.environment), variant: shells[shell].variant, features: new Set(measured) });
+            const literal = (word: Word | null | undefined) => Option.flatMap(Option.fromNullishOr(word), (held) => Expansion.text(Expansion.expand(held, plain).expansion));
+            const list = (listing: Listing, file: File) => file.stmts.flatMap(({ cmd }) => (cmd?.type === 'CallExpr' ? listing(cmd, literal) : []));
+            const listed = yield* Effect.forEach(records, ([kind, name, value]) => {
+                const fallback: readonly Pair[] = name === '' ? [] : [[name, value]];
+                return Option.match(name === '' && value !== '' ? Record.get(listings, kind) : Option.none(), {
+                    onNone: () => Effect.succeed(fallback),
+                    onSome: (listing) => Effect.map(parse(value, plain), (file) => list(listing, file)),
+                });
+            });
+            const {
+                option = [],
+                builtin = [],
+                alias = [],
+                global = [],
+                suffix = [],
+                variable = [],
+                value = [],
+            } = Record.map(
+                Array.groupBy(Array.zip(records, listed), ([[kind]]) => kind),
+                Array.flatMap(([, pairs]) => pairs),
+            );
+            const values = new Map(value.flatMap(([name, held]) => (held.startsWith('1') ? [[name, held.slice(1)] as const] : [])));
+            return new Dialect({
+                ...plain,
+                options: optionsOf(
+                    shell,
+                    option.flatMap(([name, state]) => (state === 'on' ? [name] : [])),
+                ),
+                builtins: new Set(builtin.map(([name]) => name)),
+                aliases: new Map([...alias.map(substitution(false)), ...global.map(substitution(true))]),
+                suffixes: new Map(suffix),
+                variables: new Map([...variable.map(([name]) => name), ...values.keys()].map((name) => [name, Option.fromUndefinedOr(values.get(name))])),
+                parameters: new Map(variable.flatMap(([name, kind]) => (kind === '' ? [] : [[name, new Set(kind.split('-'))] as const]))),
             });
         });
-        const {
-            option = [],
-            builtin = [],
-            alias = [],
-            global = [],
-            suffix = [],
-            variable = [],
-            value = [],
-        } = Record.map(
-            Array.groupBy(Array.zip(records, listed), ([[kind]]) => kind),
-            Array.flatMap(([, pairs]) => pairs),
-        );
-        const values = new Map(value.flatMap(([name, held]) => (held.startsWith('1') ? [[name, held.slice(1)] as const] : [])));
-        return new Dialect({
-            ...plain,
-            options: optionsOf(
-                shell,
-                option.flatMap(([name, state]) => (state === 'on' ? [name] : [])),
-            ),
-            builtins: new Set(builtin.map(([name]) => name)),
-            aliases: new Map([...alias.map(substitution(false)), ...global.map(substitution(true))]),
-            suffixes: new Map(suffix),
-            variables: new Map([...variable.map(([name]) => name), ...values.keys()].map((name) => [name, Option.fromUndefinedOr(values.get(name))])),
-            parameters: new Map(variable.flatMap(([name, kind]) => (kind === '' ? [] : [[name, new Set(kind.split('-'))] as const]))),
-        });
-    });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -220,24 +235,19 @@ const optionsOf = (shell: ShellName, enabled: Iterable<string>): Dialect['option
 
 // --- [EXPOSURE]
 
-const quotes = (command: CmdSubst): readonly DblQuoted[] => {
-    const found: DblQuoted[] = [];
-    walk(command, (node) =>
-        Match.value(node).pipe(
-            Match.when({ type: 'DblQuoted' }, (quoted) => {
-                found.push(quoted);
-                return false;
-            }),
-            Match.orElse(() => true),
-        ),
-    );
-    return found;
-};
 const expose = (parts: readonly WordPart[], dialect: Dialect): ReturnType<Dialect['exposed']> =>
     parts.flatMap(
         Match.type<WordPart>().pipe(
             Match.when({ type: 'ParamExp' }, (exp) => (dialect.supports('parameterQuotes') ? [] : [exp.exp?.word, exp.repl?.orig, exp.repl?.with].flatMap((word) => word?.parts ?? []).flatMap((inner) => (inner.type === 'DblQuoted' ? [{ quoted: inner, within: exp.type }] : expose([inner], dialect))))),
-            Match.when({ type: 'CmdSubst' }, (command) => (dialect.supports('commandQuotes') ? [] : quotes(command).map((quoted) => ({ quoted, within: command.type })))),
+            Match.when({ type: 'CmdSubst' }, (command) => {
+                const found: { readonly quoted: DblQuoted; readonly within: CmdSubst['type'] }[] = [];
+                walk(command, (node) => {
+                    const quoted = node.type === 'DblQuoted';
+                    found.push(...(quoted ? [{ quoted: node, within: command.type }] : []));
+                    return !quoted && !dialect.supports('commandQuotes');
+                });
+                return found;
+            }),
             Match.orElse(() => []),
         ),
     );

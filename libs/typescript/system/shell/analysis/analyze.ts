@@ -448,7 +448,7 @@ const nest = Effect.fnUntraced(function* (simple: SimpleCommand, invocation: Inv
             const source = yield* Option.filter(yield* body.source, (written) => !context.saw(remote, written)).pipe(Effect.fromOption);
             const script = yield* Effect.fromOption(yield* Effect.option(context.hosts.parse(source, yield* Effect.fromOption(probed))));
             const zero = Option.flatMap(body.zero, Struct.get('text')).pipe(Option.getOrElse(() => script.dialect.binary));
-            const start = Option.isSome(remote) ? new State({ ...environment.havoc(), positional: Option.some([]), name: 'sh' }) : environment.enter(script.scope, script.dialect, pass(body.operands), zero);
+            const start = Option.isSome(remote) ? new State({ ...environment.havoc(), positional: Option.some([]), name: 'sh' }) : environment.enter(script, pass(body.operands), zero);
             return (yield* run(
                 script.tree.syntax.stmts,
                 start,

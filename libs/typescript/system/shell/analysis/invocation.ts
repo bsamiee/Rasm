@@ -7,7 +7,6 @@ import type { Origin } from '#/evaluation/origin';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type CommandWord = Arguments['subcommands'][number];
-type RedirectionMode = 'read' | 'write' | 'append' | 'print' | 'feed' | 'duplicate';
 type Place = Data.TaggedEnum<{ Local: { readonly cwd: Field }; Remote: { readonly host: Field } }>;
 type Program = Data.TaggedEnum<{ Builtin: { readonly name: string }; Function: { readonly name: string }; External: { readonly name: string }; Unknown: { readonly origin: Origin } }>;
 type Within = Data.TaggedEnum<{ Function: { readonly name: string }; Substitution: object; Subshell: object; Eval: object; Wrapper: { readonly name: string }; File: { readonly path: string } }>;
@@ -25,7 +24,7 @@ class Invocation extends Data.Class<{
     readonly assigns: readonly { readonly name: string; readonly value: CommandWord }[];
     readonly arguments: Arguments;
     readonly redirections: readonly {
-        readonly modes: readonly RedirectionMode[];
+        readonly modes: readonly ('read' | 'write' | 'append' | 'print' | 'feed' | 'duplicate')[];
         readonly descriptor: Option.Option<string>;
         readonly target: Option.Option<Field>;
         readonly text: Option.Option<string>;

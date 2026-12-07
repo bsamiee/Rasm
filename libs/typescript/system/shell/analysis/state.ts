@@ -9,8 +9,6 @@ import type { Script } from '#/syntax/script';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const status = '?';
-const maxSplit = 64;
-const maxListed = 16;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -77,7 +75,7 @@ class State extends Data.Class<{
 
     split(names: Iterable<string>, substitutions?: Scope['substitutions']): readonly Scope[] {
         const several = Array.dedupe(Array.fromIterable(names)).flatMap((name) => HashMap.get(this.variables.listed, name).pipe(Option.match({ onNone: () => [], onSome: ({ values }) => (HashSet.size(values) > 1 ? [{ name, values: Array.fromIterable(values) }] : []) })));
-        return several.reduce<readonly Scope[]>((scopes, { name, values }) => (scopes.length * values.length <= maxSplit ? Array.cartesianWith(scopes, values, (scope, binding) => scope.set(name, binding)) : scopes), [this.project(substitutions)]);
+        return several.reduce<readonly Scope[]>((scopes, { name, values }) => (scopes.length * values.length <= 64 ? Array.cartesianWith(scopes, values, (scope, binding) => scope.set(name, binding)) : scopes), [this.project(substitutions)]);
     }
 
     // --- [CHANGING]
@@ -107,8 +105,8 @@ class State extends Data.Class<{
         return new State({ ...this, positional: to.positional, variables: Array.fromIterable(locals).reduce((variables, local) => variables.set(local, to.variables.get(local)), this.variables) });
     }
 
-    enter(scope: Scope, dialect: Dialect, positional: State['positional'], name: string): State {
-        const started = State.start(scope, dialect);
+    enter(script: Pick<Script, 'scope' | 'dialect'>, positional: State['positional'], name: string): State {
+        const started = State.start(script.scope, script.dialect);
         const passed = HashMap.filter(this.variables.listed, (held, key) => key !== status && (held.exported || key === 'PWD'));
         const base = this.variables.unlisted.exported ? Total.of(this.variables.unlisted) : started.variables;
         return new State({ ...started, variables: new Total({ listed: HashMap.union(base.listed, passed), unlisted: base.unlisted }), positional, name });
@@ -139,7 +137,7 @@ class State extends Data.Class<{
             Unset: () => true,
             Unknown: () => false,
             Known: ({ value }) => thresholds.has(value),
-            Listed: ({ items }) => items.length <= maxListed && items.every((item) => thresholds.has(item)),
+            Listed: ({ items }) => items.length <= 16 && items.every((item) => thresholds.has(item)),
         });
         const settled = (held: Variable, name: string) => {
             const prior = this.variables.get(name);
@@ -147,7 +145,16 @@ class State extends Data.Class<{
         };
         const functions = new Total({
             ...next.functions,
-            listed: HashMap.map(next.functions.listed, (callees, name) => widenFunctions(this.functions.get(name), callees)),
+            listed: HashMap.map(next.functions.listed, (callees, name) => {
+                const prior = this.functions.get(name);
+                const seen = new Set(prior.pipe(Array.fromIterable, Array.getSomes).map(functionKey));
+                return HashSet.reduce(callees, prior, (kept, callee) =>
+                    Option.match(callee, {
+                        onNone: () => HashSet.add(kept, callee),
+                        onSome: (defined) => (seen.has(functionKey(defined)) ? kept : HashSet.add(kept, callee)),
+                    }),
+                );
+            }),
         });
         return new State({
             ...next,
@@ -162,16 +169,6 @@ class State extends Data.Class<{
 
 const flatten = (origins: HashSet.HashSet<Origin>): HashSet.HashSet<Origin> => HashSet.reduce(origins, HashSet.empty<Origin>(), (flat, origin) => (origin._tag === 'Variable' ? HashSet.union(flat, flatten(origin.origins)) : HashSet.add(flat, origin)));
 const functionKey = ({ body, script }: { readonly body: Stmt; readonly script: Script }) => `${script.source}\0${body.start}:${body.end}`;
-const widenFunctions = (prior: HashSet.HashSet<Option.Option<{ readonly body: Stmt; readonly script: Script }>>, next: HashSet.HashSet<Option.Option<{ readonly body: Stmt; readonly script: Script }>>) => {
-    const seen = new Set(prior.pipe(Array.fromIterable, Array.getSomes).map(functionKey));
-    return HashSet.reduce(next, prior, (kept, callee) =>
-        Option.match(callee, {
-            onNone: () => HashSet.add(kept, callee),
-            onSome: (defined) => (seen.has(functionKey(defined)) ? kept : HashSet.add(kept, callee)),
-        }),
-    );
-};
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 export { State };

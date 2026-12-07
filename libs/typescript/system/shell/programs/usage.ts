@@ -2,10 +2,8 @@ import { Array, Effect, Equal, Filter, Function, HashMap, Option, Predicate, pip
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Arity = 'none' | 'one' | 'optional' | 'rest';
-type Role = 'read' | 'write' | 'create' | 'delete' | 'execute' | 'copy' | 'directory' | 'host' | 'user' | 'container' | 'assignment' | 'variable' | 'unset' | 'command' | 'shell' | 'script' | 'code' | 'placeholder';
-type EncodedFlag = readonly [Arity, string, ...string[]];
-type EncodedSlot = { readonly roles?: readonly Role[]; readonly count?: Exclude<Arity, 'none'>; readonly tree?: boolean; readonly appends?: boolean; readonly ends?: readonly string[]; readonly when?: readonly string[]; readonly unless?: readonly string[]; readonly holes?: RegExp };
+type EncodedFlag = typeof FlagFromTuple.Encoded;
+type EncodedSlot = typeof Slot.Encoded;
 type Encoded = {
     readonly name: string;
     readonly aliases?: readonly string[];
