@@ -1,10 +1,7 @@
 import { homedir } from 'node:os';
 import { dirname, join, parse } from 'node:path';
 import process, { type ProcessEventMap } from 'node:process';
-import * as OtelLogger from '@effect/opentelemetry/OtelLogger';
-import * as OtelMetrics from '@effect/opentelemetry/OtelMetrics';
-import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
-import * as Resource from '@effect/opentelemetry/Resource';
+import { OtelLogger, OtelMetrics, OtelTracer, Resource } from '@effect/opentelemetry';
 import { type DiagLogger, DiagLogLevel, diag, ROOT_CONTEXT, trace } from '@opentelemetry/api';
 import { diagLogLevelFromString, getStringFromEnv, W3CTraceContextPropagator } from '@opentelemetry/core';
 import { EnvironmentGetter } from '@opentelemetry/propagator-env-carrier';

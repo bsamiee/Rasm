@@ -1,7 +1,4 @@
-import * as OtelLogger from '@effect/opentelemetry/OtelLogger';
-import * as OtelMetrics from '@effect/opentelemetry/OtelMetrics';
-import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
-import * as Resource from '@effect/opentelemetry/Resource';
+import { OtelLogger, OtelMetrics, OtelTracer, Resource } from '@effect/opentelemetry';
 import type { Instrumentation, InstrumentationDeps, LogsConfig, RootConfig, TracesConfig } from '@opentelemetry/browser-sdk';
 import type { LocationDocumentProviderConfig } from '@opentelemetry/browser-sdk/document';
 import type { SessionIdGenerator, SessionStore } from '@opentelemetry/browser-sdk/session';
