@@ -14,6 +14,7 @@ import { Span } from '@rasm/typography/shaping/span';
 import { TextStyle } from '@rasm/typography/style/text';
 import { Array, Cause, Context, Effect, FileSystem, Layer, MutableHashMap, Number, Option, Record, Schema, SchemaGetter, type Scope, Stream, Struct } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
+import { Digest } from 'effect/crypto';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -110,11 +111,14 @@ const TypographyTools = {
             Server.toolkit(Tools, { annotations: Context.make(Server.Visibility, available) }),
             Tools.toLayer(
                 Effect.gen(function* () {
-                    const files = yield* FileSystem.FileSystem;
-                    const openFace = Effect.fnUntraced(function* (host: Typesetter, name: string, characters: string, instance?: typeof Face.Instance.Type) {
-                        const source = yield* host.source(name, characters);
-                        return yield* Face.open(yield* Effect.fromOption(source, () => Unmatched.of({ subject: 'installed font', query: Option.some(name) })), instance);
-                    });
+                    const [files, digest] = yield* Effect.all([FileSystem.FileSystem, Digest.Digest]);
+                    const openFace = Effect.fnUntraced(
+                        function* (host: Typesetter, name: string, characters: string, instance?: typeof Face.Instance.Type) {
+                            const source = yield* host.source(name, characters);
+                            return yield* Face.open(yield* Effect.fromOption(source, () => Unmatched.of({ subject: 'installed font', query: Option.some(name) })), instance);
+                        },
+                        Effect.provideService(Digest.Digest, digest),
+                    );
                     const openFaces = (host: Typesetter, runs: Effect.Success<ReturnType<Typesetter['runs']>>['runs'], range: Span, extra: string) => {
                         const styled = range.sliceRuns(runs);
                         const groups = styled.reduce(
@@ -124,17 +128,21 @@ const TypographyTools = {
                         return Effect.forEach(groups, ([{ font, axes }, group]) => Effect.map(openFace(host, font, [...group.map(Struct.get('text')), extra].join(''), Face.Instance.make({ coordinates: axes })), (face) => ({ font, face, group })));
                     };
                     return {
-                        font: Effect.fnUntraced(function* (given) {
-                            const host = yield* typesetter;
-                            const [facts, source] = yield* Effect.all([
-                                host.font(given.name),
-                                host.source(
-                                    given.name,
-                                    Option.getOrElse(given.text, () => ''),
-                                ),
-                            ]);
-                            return { facts, specimen: yield* Option.match(source, { onNone: () => Effect.succeedNone, onSome: (data) => Effect.asSome(specimen(data, given)) }) };
-                        }, Effect.scoped),
+                        font: Effect.fnUntraced(
+                            function* (given) {
+                                const host = yield* typesetter;
+                                const [facts, source] = yield* Effect.all([
+                                    host.font(given.name),
+                                    host.source(
+                                        given.name,
+                                        Option.getOrElse(given.text, () => ''),
+                                    ),
+                                ]);
+                                return { facts, specimen: yield* Option.match(source, { onNone: () => Effect.succeedNone, onSome: (data) => Effect.asSome(specimen(data, given)) }) };
+                            },
+                            Effect.scoped,
+                            Effect.provideService(Digest.Digest, digest),
+                        ),
                         kerning: Effect.fnUntraced(function* ({ target, rules, mode }) {
                             const host = yield* typesetter;
                             const selection = yield* host.runs(target);
