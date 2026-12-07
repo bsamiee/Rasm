@@ -5,7 +5,7 @@ import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, type PackageJson } from '@nx/devkit/internal';
 import { playwright } from '@vitest/browser-playwright';
-import { Duration, Match, Predicate } from 'effect';
+import { Boolean, Duration, Function, Match, Predicate } from 'effect';
 import { defaultExclude, defineConfig, type TestProjectInlineConfiguration } from 'vitest/config';
 import type { BrowserConfigOptions, Vite } from 'vitest/node';
 
@@ -36,9 +36,12 @@ const bounded: Vite.Plugin = {
         },
         project,
     }) => {
-        if (inspector.enabled !== true && !inspector.openInMainProcess) {
-            project.config.execArgv.push(`--process-timeout=${2 * LIMIT}ms`, '--process-timeout-worker-stacks');
-        }
+        Boolean.match(inspector.enabled !== true && !inspector.openInMainProcess, {
+            onFalse: Function.constVoid,
+            onTrue: () => {
+                Object.assign(project.config, { execArgv: [...project.config.execArgv, `--process-timeout=${2 * LIMIT}ms`, '--process-timeout-worker-stacks'] });
+            },
+        });
     },
 };
 

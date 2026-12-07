@@ -1,5 +1,5 @@
 import { definePlugin, defineRule, type ESTree } from '@oxlint/plugins';
-import { Array, Function, Match, Option, Predicate, Record } from 'effect';
+import { Array, Function, Match, Option, Predicate, Record, Result } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,15 +10,14 @@ interface ExportedEntry {
 
 interface SchemaBindings {
     readonly namespaces: ReadonlySet<string>;
-    readonly structFns: ReadonlySet<string>;
-    readonly pipeFns: ReadonlySet<string>;
+    readonly structFunctions: ReadonlySet<string>;
+    readonly pipeFunctions: ReadonlySet<string>;
 }
 
-interface OpaqueState {
-    readonly structSchemas: ReadonlySet<string>;
-    readonly staticStructSchemas: ReadonlySet<string>;
-    readonly fieldsRequired: ReadonlySet<string>;
-    readonly pending: readonly { readonly node: ESTree.Node; readonly name: string; readonly messageId: 'preferOpaque' | 'preferStaticOpaque' | 'preferTaggedCase' }[];
+interface OpaquePendingEntry {
+    readonly node: ESTree.Node;
+    readonly name: string;
+    readonly messageId: 'preferOpaque' | 'preferStaticOpaque' | 'preferTaggedCase';
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -28,13 +27,6 @@ const BASELINE_STRUCT_CONSTRUCTORS = new Set(['Struct']);
 const ALLOWED_STRUCT_CHAINS = new Set(['annotate', 'check', 'mapFields']);
 const STRUCT_PRESERVING_PIPE_STEPS = new Set(['annotate', 'brand', 'check', 'encodeKeys', 'mapFields']);
 const NON_ALIAS_IDENTIFIERS = new Set(['Infinity', 'NaN', 'undefined']);
-
-const EMPTY_OPAQUE_STATE: OpaqueState = {
-    structSchemas: new Set(),
-    staticStructSchemas: new Set(),
-    fieldsRequired: new Set(),
-    pending: [],
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -59,30 +51,30 @@ const collectSchemaBindings = (statements: readonly ESTree.Statement[], construc
         ),
     );
     const schemaSpecifiers = valueImports.filter((declaration) => declaration.source.value === 'effect/Schema').flatMap((declaration) => declaration.specifiers);
-    const structFns = new Set(schemaSpecifiers.flatMap((specifier) => (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && specifier.imported.type === 'Identifier' && constructors.has(specifier.imported.name) ? [specifier.local.name] : [])));
-    const pipeFns = new Set(schemaSpecifiers.flatMap((specifier) => (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && specifier.imported.type === 'Identifier' && STRUCT_PRESERVING_PIPE_STEPS.has(specifier.imported.name) ? [specifier.local.name] : [])));
-    return { namespaces, structFns, pipeFns };
+    const structFunctions = new Set(schemaSpecifiers.flatMap((specifier) => (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && specifier.imported.type === 'Identifier' && constructors.has(specifier.imported.name) ? [specifier.local.name] : [])));
+    const pipeFunctions = new Set(schemaSpecifiers.flatMap((specifier) => (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && specifier.imported.type === 'Identifier' && STRUCT_PRESERVING_PIPE_STEPS.has(specifier.imported.name) ? [specifier.local.name] : [])));
+    return { namespaces, structFunctions, pipeFunctions };
 };
 
-const isStructPreservingPipeStep = (arg: ESTree.Argument, namespaces: ReadonlySet<string>, pipeFns: ReadonlySet<string>): boolean =>
-    arg.type === 'CallExpression' &&
-    Match.value(arg.callee).pipe(
-        Match.when({ type: 'Identifier' }, (callee) => pipeFns.has(callee.name)),
+const isStructPreservingPipeStep = (argument: ESTree.Argument, namespaces: ReadonlySet<string>, pipeFunctions: ReadonlySet<string>): boolean =>
+    argument.type === 'CallExpression' &&
+    Match.value(argument.callee).pipe(
+        Match.when({ type: 'Identifier' }, (callee) => pipeFunctions.has(callee.name)),
         Match.when({ type: 'MemberExpression', computed: false }, (callee) => callee.object.type === 'Identifier' && namespaces.has(callee.object.name) && callee.property.type === 'Identifier' && STRUCT_PRESERVING_PIPE_STEPS.has(callee.property.name)),
         Match.orElse(() => false),
     );
 
-const isPlainStructSchema = (expr: ESTree.Expression, bindings: SchemaBindings, constructors: ReadonlySet<string>): boolean =>
-    expr.type === 'CallExpression' &&
-    Match.value(expr.callee).pipe(
-        Match.when({ type: 'Identifier' }, (callee) => bindings.structFns.has(callee.name)),
+const isPlainStructSchema = (expression: ESTree.Expression, bindings: SchemaBindings, constructors: ReadonlySet<string>): boolean =>
+    expression.type === 'CallExpression' &&
+    Match.value(expression.callee).pipe(
+        Match.when({ type: 'Identifier' }, (callee) => bindings.structFunctions.has(callee.name)),
         Match.when({ type: 'MemberExpression', computed: false, property: { type: 'Identifier' } }, (callee) =>
             Match.value(callee.property.name).pipe(
                 Match.when(
                     (method) => constructors.has(method),
                     () => callee.object.type === 'Identifier' && bindings.namespaces.has(callee.object.name),
                 ),
-                Match.when('pipe', () => expr.arguments.every((arg) => isStructPreservingPipeStep(arg, bindings.namespaces, bindings.pipeFns)) && isPlainStructSchema(callee.object, bindings, constructors)),
+                Match.when('pipe', () => expression.arguments.every((argument) => isStructPreservingPipeStep(argument, bindings.namespaces, bindings.pipeFunctions)) && isPlainStructSchema(callee.object, bindings, constructors)),
                 Match.when(
                     (method) => ALLOWED_STRUCT_CHAINS.has(method),
                     () => isPlainStructSchema(callee.object, bindings, constructors),
@@ -106,7 +98,7 @@ const containsSuspendCall = (node: unknown): boolean =>
 const moduleVariableDeclarations = (statements: readonly ESTree.Statement[]): readonly ESTree.VariableDeclaration[] =>
     statements.flatMap((statement) =>
         Match.value(statement).pipe(
-            Match.when({ type: 'VariableDeclaration' }, (decl) => [decl]),
+            Match.when({ type: 'VariableDeclaration' }, (declaration) => [declaration]),
             Match.when({ type: 'ExportNamedDeclaration' }, ({ declaration }) => (declaration?.type === 'VariableDeclaration' ? [declaration] : [])),
             Match.orElse(Array.empty<ESTree.VariableDeclaration>),
         ),
@@ -115,17 +107,17 @@ const moduleVariableDeclarations = (statements: readonly ESTree.Statement[]): re
 const moduleClassDeclarations = (statements: readonly ESTree.Statement[]): readonly ESTree.Class[] =>
     statements.flatMap((statement) =>
         Match.value(statement).pipe(
-            Match.when({ type: 'ClassDeclaration' }, (decl) => [decl]),
+            Match.when({ type: 'ClassDeclaration' }, (declaration) => [declaration]),
             Match.when({ type: 'ExportNamedDeclaration' }, ({ declaration }) => (declaration?.type === 'ClassDeclaration' ? [declaration] : [])),
             Match.orElse(Array.empty<ESTree.Class>),
         ),
     );
 
-const collectClassStaticStructs = (cls: ESTree.Class, bindings: SchemaBindings, constructors: ReadonlySet<string>): readonly string[] => {
-    const className = cls.id?.name;
+const collectClassStaticStructs = (classDeclaration: ESTree.Class, bindings: SchemaBindings, constructors: ReadonlySet<string>): readonly string[] => {
+    const className = classDeclaration.id?.name;
     return className === undefined
         ? []
-        : cls.body.body.flatMap((member) =>
+        : classDeclaration.body.body.flatMap((member) =>
               member.type === 'PropertyDefinition' && member.static && !member.computed && member.key.type === 'Identifier' && member.value !== null && isPlainStructSchema(member.value, bindings, constructors) && !containsSuspendCall(member.value) ? [`${className}.${member.key.name}`] : [],
           );
 };
@@ -133,7 +125,7 @@ const collectClassStaticStructs = (cls: ESTree.Class, bindings: SchemaBindings, 
 const collectModuleStructSchemas = (program: ESTree.Program, strict: boolean): { readonly structSchemas: ReadonlySet<string>; readonly staticStructSchemas: ReadonlySet<string> } => {
     const constructors = strict ? STRUCT_CONSTRUCTORS : BASELINE_STRUCT_CONSTRUCTORS;
     const bindings = collectSchemaBindings(program.body, constructors);
-    const hasSchema = bindings.namespaces.size > 0 || bindings.structFns.size > 0;
+    const hasSchema = bindings.namespaces.size > 0 || bindings.structFunctions.size > 0;
     const structSchemas = new Set(
         hasSchema
             ? moduleVariableDeclarations(program.body)
@@ -142,7 +134,7 @@ const collectModuleStructSchemas = (program: ESTree.Program, strict: boolean): {
                   .flatMap((declarator) => (declarator.id.type === 'Identifier' && declarator.init !== null && isPlainStructSchema(declarator.init, bindings, constructors) && !containsSuspendCall(declarator.init) ? [declarator.id.name] : []))
             : [],
     );
-    const staticStructSchemas = new Set(hasSchema && strict ? moduleClassDeclarations(program.body).flatMap((cls) => collectClassStaticStructs(cls, bindings, constructors)) : []);
+    const staticStructSchemas = new Set(hasSchema && strict ? moduleClassDeclarations(program.body).flatMap((classDeclaration) => collectClassStaticStructs(classDeclaration, bindings, constructors)) : []);
     return { structSchemas, staticStructSchemas };
 };
 
@@ -177,8 +169,8 @@ const collectExportedEntries = (statements: readonly ESTree.Statement[]): readon
                         ? []
                         : Match.value(declaration).pipe(
                               Match.when({ type: 'VariableDeclaration' }, variableDeclarationEntries),
-                              Match.when({ type: 'TSModuleDeclaration' }, (decl) => (decl.id.type === 'Identifier' ? [{ name: decl.id.name, node: decl.id }] : [])),
-                              Match.orElse((decl) => (decl.id === null ? [] : [{ name: decl.id.name, node: decl.id }])),
+                              Match.when({ type: 'TSModuleDeclaration' }, (moduleDeclaration) => (moduleDeclaration.id.type === 'Identifier' ? [{ name: moduleDeclaration.id.name, node: moduleDeclaration.id }] : [])),
+                              Match.orElse((namedDeclaration) => (namedDeclaration.id === null ? [] : [{ name: namedDeclaration.id.name, node: namedDeclaration.id }])),
                           );
                 return [...fromSpecifiers, ...fromDeclaration];
             }),
@@ -258,36 +250,41 @@ const preferSchemaOpaque = defineRule({
         },
     },
     createOnce: (context) => {
-        let state: OpaqueState = EMPTY_OPAQUE_STATE;
+        const fieldsRequired = new Set<string>();
+        const pending: OpaquePendingEntry[] = [];
+        let structSchemas: ReadonlySet<string> = new Set();
+        let staticStructSchemas: ReadonlySet<string> = new Set();
         const isStrict = (): boolean => {
             const first: unknown = context.options[0];
             return !(Predicate.isReadonlyObject(first) && first['strict'] === false);
         };
         const requireFields = (name: string) => {
-            state = { ...state, fieldsRequired: new Set([...state.fieldsRequired, name]) };
+            fieldsRequired.add(name);
         };
-        const queue = (entry: OpaqueState['pending'][number]) => {
-            state = { ...state, pending: [...state.pending, entry] };
+        const queue = (entry: OpaquePendingEntry) => {
+            pending.push(entry);
         };
         return {
             before: () => {
-                state = EMPTY_OPAQUE_STATE;
+                structSchemas = new Set();
+                staticStructSchemas = new Set();
+                fieldsRequired.clear();
+                pending.length = 0;
             },
             Program: (program) => {
-                const { structSchemas, staticStructSchemas } = collectModuleStructSchemas(program, isStrict());
-                state = { ...state, structSchemas, staticStructSchemas };
+                ({ structSchemas, staticStructSchemas } = collectModuleStructSchemas(program, isStrict()));
             },
             MemberExpression: (node) => {
-                const target = !node.computed && node.property.type === 'Identifier' && node.property.name === 'fields' && node.object.type === 'Identifier' && state.structSchemas.has(node.object.name) ? node.object.name : undefined;
+                const target = !node.computed && node.property.type === 'Identifier' && node.property.name === 'fields' && node.object.type === 'Identifier' && structSchemas.has(node.object.name) ? node.object.name : undefined;
                 whenSome(Option.fromUndefinedOr(target), requireFields);
             },
             TSQualifiedName: (node) => {
-                const target = node.left.type === 'Identifier' && node.right.name === 'fields' && state.structSchemas.has(node.left.name) ? node.left.name : undefined;
+                const target = node.left.type === 'Identifier' && node.right.name === 'fields' && structSchemas.has(node.left.name) ? node.left.name : undefined;
                 whenSome(Option.fromUndefinedOr(target), requireFields);
             },
             CallExpression: (node) => {
                 const [first] = node.arguments;
-                const target = first?.type === 'Identifier' && state.structSchemas.has(first.name) && isExecutorCall(node.callee) ? first.name : undefined;
+                const target = first?.type === 'Identifier' && structSchemas.has(first.name) && isExecutorCall(node.callee) ? first.name : undefined;
                 whenSome(Option.fromUndefinedOr(target), requireFields);
             },
             TSTypeQuery: (node) => {
@@ -295,26 +292,26 @@ const preferSchemaOpaque = defineRule({
                 const isUnionMemberAlias = node.parent.type === 'TSUnionType' && node.parent.parent.type === 'TSTypeAliasDeclaration';
                 const entry = Option.flatMap(node.exprName.type === 'TSQualifiedName' && node.exprName.right.name === 'Type' ? qualifiedNamePath(node.exprName.left) : Option.none(), (target) =>
                     Match.value({
-                        directStruct: !isUnionMemberAlias && state.structSchemas.has(target),
-                        staticStruct: strict && !isUnionMemberAlias && state.staticStructSchemas.has(target),
+                        directStruct: !isUnionMemberAlias && structSchemas.has(target),
+                        staticStruct: strict && !isUnionMemberAlias && staticStructSchemas.has(target),
                         casesCascade: strict && /(?:^|\.)cases\.[^.]+$/u.test(target),
                     }).pipe(
-                        Match.when({ directStruct: true }, () => Option.some<OpaqueState['pending'][number]>({ node, name: target, messageId: 'preferOpaque' })),
-                        Match.when({ staticStruct: true }, () => Option.some<OpaqueState['pending'][number]>({ node, name: target, messageId: 'preferStaticOpaque' })),
-                        Match.when({ casesCascade: true }, () => Option.some<OpaqueState['pending'][number]>({ node, name: target, messageId: 'preferTaggedCase' })),
-                        Match.orElse(Option.none<OpaqueState['pending'][number]>),
+                        Match.when({ directStruct: true }, () => Option.some<OpaquePendingEntry>({ node, name: target, messageId: 'preferOpaque' })),
+                        Match.when({ staticStruct: true }, () => Option.some<OpaquePendingEntry>({ node, name: target, messageId: 'preferStaticOpaque' })),
+                        Match.when({ casesCascade: true }, () => Option.some<OpaquePendingEntry>({ node, name: target, messageId: 'preferTaggedCase' })),
+                        Match.orElse(Option.none<OpaquePendingEntry>),
                     ),
                 );
                 whenSome(entry, queue);
             },
             TSInterfaceDeclaration: (node) => {
                 const isModuleLevel = node.parent.type === 'Program' || node.parent.type === 'ExportNamedDeclaration';
-                const target = isModuleLevel && state.structSchemas.has(node.id.name) ? node.id.name : undefined;
+                const target = isModuleLevel && structSchemas.has(node.id.name) ? node.id.name : undefined;
                 whenSome(Option.fromUndefinedOr(target), (name) => queue({ node: node.id, name, messageId: 'preferOpaque' }));
             },
             'Program:exit': () => {
-                state.pending
-                    .filter(({ name, messageId }) => messageId === 'preferTaggedCase' || !state.fieldsRequired.has(name))
+                pending
+                    .filter(({ name, messageId }) => messageId === 'preferTaggedCase' || !fieldsRequired.has(name))
                     .forEach(({ node, name, messageId }) => {
                         context.report({ node, messageId, data: { name } });
                     });
@@ -427,8 +424,8 @@ const noEvalWorker = defineRule({
     createOnce: (context) => ({
         NewExpression: (node) => {
             const options = isWorkerCallee(node.callee) ? node.arguments[1] : undefined;
-            const evalProp = options?.type === 'ObjectExpression' ? options.properties.find(isEvalProperty) : undefined;
-            whenSome(Option.fromUndefinedOr(evalProp), (prop) => context.report({ node: prop, messageId: 'noEvalWorker' }));
+            const evalProperty = options?.type === 'ObjectExpression' ? options.properties.find(isEvalProperty) : undefined;
+            whenSome(Option.fromUndefinedOr(evalProperty), (property) => context.report({ node: property, messageId: 'noEvalWorker' }));
         },
     }),
 });
@@ -446,13 +443,13 @@ const noTrivialConstAlias = defineRule({
     createOnce: (context) => ({
         VariableDeclaration: (node) => {
             const declarators = node.kind === 'const' ? node.declarations : [];
-            declarators
-                .filter((declarator) => declarator.id.type === 'Identifier' && (declarator.id.typeAnnotation === null || declarator.id.typeAnnotation === undefined) && declarator.init?.type === 'Identifier' && !NON_ALIAS_IDENTIFIERS.has(declarator.init.name))
-                .forEach((declarator) => {
-                    const alias = declarator.id.type === 'Identifier' ? declarator.id.name : '';
-                    const target = declarator.init?.type === 'Identifier' ? declarator.init.name : '';
-                    context.report({ node: declarator, messageId: 'trivialAlias', data: { alias, target } });
-                });
+            Array.filterMap(declarators, (declarator) =>
+                declarator.id.type === 'Identifier' && (declarator.id.typeAnnotation === null || declarator.id.typeAnnotation === undefined) && declarator.init?.type === 'Identifier' && !NON_ALIAS_IDENTIFIERS.has(declarator.init.name)
+                    ? Result.succeed({ declarator, alias: declarator.id.name, target: declarator.init.name })
+                    : Result.failVoid,
+            ).forEach(({ declarator, alias, target }) => {
+                context.report({ node: declarator, messageId: 'trivialAlias', data: { alias, target } });
+            });
         },
     }),
 });
