@@ -183,6 +183,7 @@
             }
         ],
         "import/max-dependencies": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
+        "import/no-commonjs": "off", // Restates `unicorn/prefer-module` without its scope check, flagging an imported `exports` binding
         "import/no-named-export": "off", // With `import/no-default-export` no export remains
         "import/no-namespace": "off", // Non-barrel subpaths (`@effect/platform-node/*`) import as namespaces without aliasing
         "import/no-nodejs-modules": "off", // Scoped to browser code, `no-restricted-globals` requires `node:` imports
