@@ -92,7 +92,7 @@ const streamTurnStep = <R, E>(
         Effect.flatten,
         Effect.map((value): IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>> => ({ done: false, value })),
         Pull.catchDone((value) => Effect.succeed<IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>>>({ done: true, value })),
-        Effect.onExit((exit) => (Exit.isSuccess(exit) && exit.value.done !== true ? Effect.void : close)),
+        Effect.onExit((exit) => Effect.when(close, Effect.succeed(Exit.isFailure(exit) || exit.value.done === true))),
     );
     const generator: AsyncGenerator<Chunk<'turn.step'>, EventResult<'turn.step'>> = {
         next: () => settle(runtime, read, next.signal),
@@ -131,7 +131,7 @@ const compileTool = <R>({ input, run, ...spec }: ToolEntry<R>): CompiledTool<R> 
     const decode = Schema.decodeUnknownEffect(input);
     return {
         spec: { ...spec, inputSchema: Tool.getJsonSchemaFromSchema(input) },
-        run: (e, next) => Effect.flatMap(decode(Struct.omit(e, ['tool', 'tool_use_id', 'agentId', 'consent', 'requestMeta'])), (decoded) => run(decoded, e, next)),
+        run: (e, next) => Effect.flatMap(decode(Struct.omit(e, ['tool', 'tool_use_id', 'agentId', 'requestMeta'])), (decoded) => run(decoded, e, next)),
     };
 };
 const findDeclared = <A>(named: Record.ReadonlyRecord<string, string>, declarations: Record.ReadonlyRecord<string, A>, full: string) =>
@@ -377,16 +377,39 @@ function mount<L extends Hooks['LayerInput'] = Layer.Layer<never>, L2 extends Ho
 ): void {
     const blocked = Ref.makeUnsafe(HashSet.empty<readonly [string | undefined, string]>());
     const combined = Mod.combine(guardStopHooks(mod, blocked), ...mods.map((extra) => guardStopHooks(extra, blocked)));
-    const disposeLive = blocked.pipe(Ref.set(HashSet.empty()), Effect.andThen(Effect.suspend(() => state.live.pipe(MutableRef.getAndSet(Option.none()), Option.match({ onNone: () => Effect.void, onSome: ({ runtime }) => runtime.disposeEffect })))));
+    const disposeLive = blocked.pipe(
+        Ref.set(HashSet.empty()),
+        Effect.andThen(
+            Effect.suspend(() =>
+                state.live.pipe(
+                    MutableRef.getAndSet(Option.none()),
+                    Option.map(({ runtime }) => runtime.disposeEffect),
+                    Effect.transposeOption,
+                ),
+            ),
+        ),
+    );
     const updateTurns = (change: (agent: Option.Option<string>) => (held: HashSet.HashSet<Option.Option<string>>) => HashSet.HashSet<Option.Option<string>>, agentId: string | undefined) =>
-        state.live.pipe(MutableRef.get, Option.match({ onNone: () => Effect.void, onSome: ({ turns }) => SubscriptionRef.update(turns, change(Option.fromUndefinedOr(agentId))) }));
+        state.live.pipe(
+            MutableRef.get,
+            Option.map(({ turns }) => SubscriptionRef.update(turns, change(Option.fromUndefinedOr(agentId)))),
+            Effect.transposeOption,
+        );
     const state: MountState<Layer.Success<L | L2>, S> = {
         layer: combined.layer,
         tables: [
             {
                 'session.start': (e, next) => next(e),
                 'session.end': (e, next) => Effect.ensuring(next(e), disposeLive),
-                'session.compact': (e, next) => Effect.tap(next(e), (result) => state.live.pipe(MutableRef.get, Option.match({ onNone: () => Effect.void, onSome: ({ ui }) => (e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined ? ui.compact : Effect.void) }))),
+                'session.compact': (e, next) =>
+                    Effect.tap(next(e), (result) =>
+                        state.live.pipe(
+                            MutableRef.get,
+                            Option.filter(() => e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined),
+                            Option.map(({ ui }) => ui.compact),
+                            Effect.transposeOption,
+                        ),
+                    ),
                 'turn.start': (e, next) => Effect.andThen(updateTurns(HashSet.add, e.agentId), next(e)),
                 'turn.complete': (e, next) => Effect.andThen(updateTurns(HashSet.remove, e.agentId), next(e)),
             },

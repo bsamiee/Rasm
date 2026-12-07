@@ -101,7 +101,7 @@ mount(on, {
         state,  // one Stream of the state value every row reads
         // one row per RenderComponent, Pane rows keyed by id, Backdrop rows keyed by scene
     },
-}, ...mods); // more mods of the same shape less render and band (enforce(policy)), chained after the first
+}, ...mods); // more mods of the same shape less render and band, chained after the first
 ```
 
 [STATE]:

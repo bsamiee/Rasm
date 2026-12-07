@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { systemError } from '@rasm/process/errno';
 import { spawn } from '@rasm/process/spawn';
 import { ProcessTree } from '@rasm/process/tree';
-import { Cause, Config, Effect, Fiber, FileSystem, Function, Latch, Option, Path, Record, Result, Schema, Stream } from 'effect';
+import { Cause, Config, Effect, Fiber, FileSystem, Function, HashSet, Latch, Option, Path, Record, Result, Schema, Stream } from 'effect';
 import { type ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -13,6 +13,7 @@ const MOD = {
     'mod/hooks/hooks.json': '{ "modules": ["./register.js"] }',
     'mod/hooks/register.js': 'export function register() {}\n',
 } as const;
+const DECLARATIONS = { 'claude-code': 'index.d.ts', 'claude-code-tools': 'tools.d.ts' } as const;
 const TERMINAL: Record.ReadonlyRecord<string, (argv: readonly [program: string, ...args: readonly string[]]) => Result.Result<readonly [program: string, ...args: readonly string[]], CommandLine.CommandLineError>> = {
     darwin: (argv) => Result.succeed(['script', '-e', '-q', '/dev/null', ...argv]),
     linux: (argv) => Result.map(CommandLine.join(argv), (line) => ['script', '-e', '-q', '-c', line, '/dev/null']),
@@ -55,7 +56,7 @@ const main = Effect.gen(function* () {
     );
     const mod = path.join(folder, 'mod');
     const manifest = path.join(mod, '.claude-plugin');
-    const declarations = path.join('types', 'claude-code', 'index.d.ts');
+    const declarations = Record.mapKeys(DECLARATIONS, (laid) => path.join('types', laid, 'index.d.ts'));
     const watching = yield* Latch.make();
     const watcher = yield* fs
         .watch(manifest, {
@@ -65,7 +66,9 @@ const main = Effect.gen(function* () {
             },
         })
         .pipe(
-            Stream.filter((event) => event._tag !== 'Remove' && event.path === declarations),
+            Stream.filter((event) => event._tag !== 'Remove' && Record.has(declarations, event.path)),
+            Stream.scan(HashSet.empty<string>, (laid, event) => HashSet.add(laid, event.path)),
+            Stream.filter((laid) => HashSet.size(laid) === Record.size(declarations)),
             Stream.runHead,
             Effect.forkScoped,
         );
@@ -73,10 +76,10 @@ const main = Effect.gen(function* () {
     const argv = yield* Effect.fromResult(terminal(['claude', '--plugin-dir', mod, '--strict-mcp-config', '--setting-sources', '']));
     const session = yield* Effect.acquireRelease(spawn(argv, { cwd: folder, env: { CLAUDE_CONFIG_DIR: folder }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: false }), (started) => Effect.orDie(hangUp(started)));
     const written = yield* watcher.pipe(Fiber.join, Effect.raceFirst(Effect.as(session.exitStatus, Option.none())));
-    yield* Effect.fromOption(written, () => new Cause.NoSuchElementError(`session ended before writing: ${declarations}`));
-    const into = path.join(root, '.artifacts', 'claude-code', path.basename(declarations));
-    yield* fs.makeDirectory(path.dirname(into), { recursive: true });
-    yield* fs.copyFile(path.join(manifest, declarations), into);
+    yield* Effect.fromOption(written, () => new Cause.NoSuchElementError(`session ended before writing: ${Record.keys(declarations).join(', ')}`));
+    const into = path.join(root, '.artifacts', 'claude-code');
+    yield* fs.makeDirectory(into, { recursive: true });
+    yield* Effect.forEach(Record.toEntries(declarations), ([laid, file]) => fs.copyFile(path.join(manifest, laid), path.join(into, file)), { discard: true });
     yield* Effect.logInfo(`declarations: ${into}`);
 }).pipe(Effect.scoped);
 

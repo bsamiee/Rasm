@@ -2,7 +2,7 @@ import { Engine } from '@rasm/claude-harness/engine';
 import { mount } from '@rasm/claude-harness/mount';
 import { HandlesApi } from '@rasm/mcp/handles';
 import type { On, ToolMcpServer } from 'claude-code';
-import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Function, HashMap, HashSet, Layer, Option, Predicate, Record, Ref, Result, Stream, Struct, SynchronizedRef } from 'effect';
+import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Function, HashMap, HashSet, Layer, Match, Option, Predicate, Record, Ref, Result, Schema, Stream, Struct, SynchronizedRef } from 'effect';
 import { HttpClient, HttpClientError, HttpClientRequest, HttpStatus } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 import { Host, NetAddress } from 'effect/net';
@@ -24,6 +24,7 @@ const HTTP_FETCH_LIMIT = Duration.seconds(30);
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Binding extends Data.Class<{ readonly origin: string; readonly agent: Option.Option<string> }> {}
+const McpCall = Schema.Struct({ tool: Schema.TemplateLiteral(['mcp__', Schema.String, '__', Schema.String]) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -39,10 +40,8 @@ class Bindings extends Context.Service<Bindings>()('@rasm/risman/hooks/register/
             const idle = !(yield* engine.isRunning(follower.binding.agent));
             yield* Array.last(polled.notices).pipe(
                 Option.filter(() => !idle || polled.notices.some(Struct.get('wake'))),
-                Option.match({
-                    onNone: () => Effect.void,
-                    onSome: ({ sequence }) => engine.deliver(Engine.Delivery.Message({ agent: follower.binding.agent, text: Array.map(polled.notices, Struct.get('text')).join('\n') })).pipe(Effect.andThen(Ref.set(follower.after, sequence))),
-                }),
+                Option.map(({ sequence }) => engine.deliver(Engine.Delivery.Message({ agent: follower.binding.agent, text: Array.map(polled.notices, Struct.get('text')).join('\n') })).pipe(Effect.andThen(Ref.set(follower.after, sequence)))),
+                Effect.transposeOption,
             );
             return polled.rows.revision;
         });
@@ -159,9 +158,14 @@ function register(on: On) {
                         ),
                 ),
             'tool.call': (e, next) =>
-                Effect.flatMap(
-                    Bindings.use((bindings) => bindings.bind(e.tool, Option.fromUndefinedOr(e.agentId))),
-                    Option.match({ onNone: () => next(e), onSome: (handle) => next({ ...e, handle }) }),
+                Match.value(e).pipe(
+                    Match.when(Schema.is(McpCall), (called) =>
+                        Effect.flatMap(
+                            Bindings.use((bindings) => bindings.bind(called.tool, Option.fromUndefinedOr(called.agentId))),
+                            Option.match({ onNone: () => next(called), onSome: (handle) => next({ ...called, handle }) }),
+                        ),
+                    ),
+                    Match.orElse(next),
                 ),
         },
         band: { press: (url) => HttpClient.HttpClient.use((client) => client.execute(HttpClientRequest.make(HandlesApi.groups.handles.endpoints.press.method)(url))) },

@@ -4338,10 +4338,10 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
         <dl>
             <dt>Purpose</dt><dd>Keeps hook faults readable in the debug log, out of the transcript</dd>
             <dt>Content</dt><dd>Subject, reason, values, first line of cause; debug log keeps 10,000 characters</dd>
-            <dt>When</dt><dd>Policy could not judge a call and let it run</dd>
+            <dt>When</dt><dd>A hook failed and passed its event on</dd>
             <dt>Not when</dt><dd>Person must see it now: pair with a toast</dd>
         </dl>
-        <div class="term"><span class="row dim">[debug] policy did not judge Shell call c42</span><span class="row dim">  and let it run: its hook ran out of time</span></div>
+        <div class="term"><span class="row dim">[debug] tool.call:Bash hook failed: timeout</span></div>
     </article>
 
     <article class="idea">

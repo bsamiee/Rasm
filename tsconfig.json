@@ -276,12 +276,6 @@
             "path": "./libs/typescript/system/shell"
         },
         {
-            "path": "./tests/libs/typescript/ai/harness/policy"
-        },
-        {
-            "path": "./libs/typescript/ai/harness/policy"
-        },
-        {
             "path": "./products/macos/rasad/server"
         },
         {

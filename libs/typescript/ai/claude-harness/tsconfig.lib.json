@@ -12,12 +12,6 @@
         },
         {
             "path": "../../system/shell"
-        },
-        {
-            "path": "../protocol/report"
-        },
-        {
-            "path": "../harness/policy"
         }
     ]
 }

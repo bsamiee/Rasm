@@ -3,6 +3,6 @@
     "compilerOptions": {
         "module": "preserve"
     },
-    "files": ["../../../../.artifacts/claude-code/index.d.ts"],
+    "files": ["../../../../.artifacts/claude-code/index.d.ts", "../../../../.artifacts/claude-code/tools.d.ts"],
     "include": ["${configDir}/**/*"]
 }

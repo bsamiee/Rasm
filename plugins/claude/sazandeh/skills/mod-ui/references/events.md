@@ -20,7 +20,6 @@ Hooks, declared tools, and agent types share one `mount` call and one runtime. T
 - Tables chain in argument order, the first outermost, so each mod's `next(e)` reaches the next mod's hook before the engine
 - Layers merge into one runtime, and hooks, `turn.step` streams, tools, and agent types merge across mods
 - `render` and `band` belong to the first mod alone, and a later mod declaring either fails to type-check
-- `enforce(policy)` from `@rasm/claude-harness/enforcement` is a mod: it judges tool calls and their output by a policy, its refusals and notes in report lines
 
 ## [03]-[BUDGETS]
 
@@ -59,7 +58,7 @@ Every layer and handler reads the library's services and the platform services b
 - `Engine.cwd`, `root`, and `id` read the session, and `plugin` holds `name`, `root`, `tools`, and `agents`
 - `Engine.agents` keys the session's live agents by id, `limits` reads agent bounds, `messages(agent)` a conversation, `repo` the repository
 - `Ui` from `@rasm/claude-harness/ui`: `draft`, `panes`, `placed`, `theme`, `ask`, `focus`, `scroll`, and `Ui.Answer`
-- `Ledger` from `@rasm/claude-harness/ledger`: `uses`, `track`, `amend`, and `Ledger.Use`
+- `Ledger` from `@rasm/claude-harness/ledger`: `track(e, next(e))` records a call's tool, agent, Bash command, times, commit, and file changes in `uses`, and the programs a Bash command ran when the mod's layer holds `Bash`
 - `FileSystem`, `Path`, `ChildProcessSpawner`, `KeyValueStore`, `ConfigProvider`: Effect's platform services over the engine, with child `pid` and `stdin`
 - `Bash` from `@rasm/claude-harness/bash`: `shell(agent)` answers the agent's shell dialect, folder, an anchored `Path`, and `exec(script)`
 - `exec` of `Bash.shell` runs one parsed command as the Bash tool's shell would, its handle holding the program's pid, and needs the plugin's `hooks/main.wasm`

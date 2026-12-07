@@ -1,7 +1,7 @@
 {
     "name": "@rasm/claude-harness",
     "private": true,
-    "description": "Claude Code mods as Effect programs over the engine's own calls, with policy enforcement",
+    "description": "Claude Code mods as Effect programs over the engine's own calls",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -16,12 +16,9 @@
         "./ledger": "./session/ledger.ts",
         "./skills": "./session/skills.ts",
         "./bash": "./session/bash.ts",
-        "./enforcement": "./session/enforcement.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/agent-policy": "workspace:*",
-        "@rasm/agent-report": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/shell": "workspace:*",
         "sh-syntax": "catalog:"

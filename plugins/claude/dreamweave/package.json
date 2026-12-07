@@ -10,8 +10,6 @@
         "#/*": "./*.ts"
     },
     "devDependencies": {
-        "@rasm/agent-policy": "workspace:*",
-        "@rasm/agent-report": "workspace:*",
         "@rasm/claude-harness": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/shell": "workspace:*",

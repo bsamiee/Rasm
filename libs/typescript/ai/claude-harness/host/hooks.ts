@@ -56,7 +56,7 @@ interface Hooks<N extends NonStreamingEvent = NonStreamingEvent, R = never, Extr
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const attachNextMeta = <F extends object>(fn: F, next: Pick<Next, Meta>) => Object.defineProperty(Object.assign(fn, { budget: next.budget, signal: next.signal, origin: next.origin }), 'budget', { get: () => next.budget });
+const attachNextMeta = <F extends object>(fn: F, next: Pick<Next<never>, Meta>) => Object.defineProperty(Object.assign(fn, { budget: next.budget, signal: next.signal, origin: next.origin }), 'budget', { get: () => next.budget });
 const toPlatformError = (method: NonStreamingEvent) => (failure: Failure) => (PlatformError.isPlatformError(failure) ? failure : PlatformError.systemError({ _tag: 'Unknown', module: 'hook', method, description: Formatter.format(failure), cause: failure }));
 
 const Hooks = { attachNextMeta, toPlatformError } as const;

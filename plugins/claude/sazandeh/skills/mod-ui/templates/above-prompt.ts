@@ -5,10 +5,6 @@ import { Ui } from '@rasm/claude-harness/ui';
 import type { On } from 'claude-code';
 import { Array, DateTime, Effect, HashMap, Option, Order, Stream, SubscriptionRef } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Use = InstanceType<typeof Ledger.Use>;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PANE = 'running';
@@ -17,24 +13,13 @@ const BAND = 3;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const openPane = (to?: { readonly key: string }) => Ui.use(({ panes }) => panes.open({ id: PANE }, to === undefined ? undefined : { to }));
-const button = (use: Use): Element<Ui> => ({ _tag: 'Button', key: use.call, onPress: () => openPane({ key: use.call }), children: { _tag: 'Text', wrap: 'truncate-end', children: use.tool } });
-const line = (use: Use): Element => ({
-    _tag: 'Box',
-    key: use.call,
-    flexDirection: 'row',
-    gap: 2,
-    children: [
-        { _tag: 'Text', children: use.tool },
-        { _tag: 'Text', dimColor: true, children: Option.getOrElse(use.agent, () => 'main') },
-    ],
-});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register(on: On) {
     mount(on, {
         hooks: {
-            'tool.call': (e, next) => Ledger.use((ledger) => ledger.track(e, Option.none(), next(e))),
+            'tool.call': (e, next) => Ledger.use((ledger) => ledger.track(e, next(e))),
         },
         render: {
             state: Stream.unwrap(Ledger.useSync(({ uses }) => SubscriptionRef.changes(uses))).pipe(
@@ -53,11 +38,38 @@ function register(on: On) {
                           _tag: 'Box',
                           flexDirection: 'row',
                           gap: 1,
-                          children: [{ _tag: 'Text', dimColor: true, children: 'running' }, ...running.slice(0, BAND).map(button), ...(running.length > BAND ? [{ _tag: 'Button', key: PANE, label: `+${running.length - BAND}`, onPress: () => openPane() } as const] : [])],
+                          children: [
+                              { _tag: 'Text', dimColor: true, children: 'running' },
+                              ...running.slice(0, BAND).map((use): Element<Ui> => ({ _tag: 'Button', key: use.call, onPress: () => openPane({ key: use.call }), children: { _tag: 'Text', wrap: 'truncate-end', children: use.tool } })),
+                              ...(running.length > BAND ? [{ _tag: 'Button', key: PANE, label: `+${running.length - BAND}`, onPress: () => openPane() } as const] : []),
+                          ],
                       }),
             PromptHint: (_e, running, next) => (Array.isReadonlyArrayNonEmpty(running) ? next({ tail: 'ctrl+x tab reaches the running calls' }) : next()),
             Pane: {
-                [PANE]: { title: 'Running', rows: 8, closeOnEscape: true, draw: (_e, running) => Effect.succeed({ _tag: 'Box', flexDirection: 'column', children: Array.match(running, { onEmpty: () => [{ _tag: 'Text', dimColor: true, children: 'no call runs now' }], onNonEmpty: (held) => held.map(line) }) }) },
+                [PANE]: {
+                    title: 'Running',
+                    rows: 8,
+                    closeOnEscape: true,
+                    draw: (_e, running) =>
+                        Effect.succeed({
+                            _tag: 'Box',
+                            flexDirection: 'column',
+                            children: Array.match(running, {
+                                onEmpty: () => [{ _tag: 'Text', dimColor: true, children: 'no call runs now' }],
+                                onNonEmpty: (held) =>
+                                    held.map((use): Element => ({
+                                        _tag: 'Box',
+                                        key: use.call,
+                                        flexDirection: 'row',
+                                        gap: 2,
+                                        children: [
+                                            { _tag: 'Text', children: use.tool },
+                                            { _tag: 'Text', dimColor: true, children: Option.getOrElse(use.agent, () => 'main') },
+                                        ],
+                                    })),
+                            }),
+                        }),
+                },
             },
         },
     });
