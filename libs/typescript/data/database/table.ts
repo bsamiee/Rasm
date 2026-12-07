@@ -207,7 +207,7 @@ const define = <F extends Fields>(fields: F, options: TableOptions<F>, rename: (
                 searched,
                 Filter.fromPredicateOption((field) => Record.get(byField, field)),
             );
-            return Array.isReadonlyArrayNonEmpty(matched) ? Option.some({ columns: matched, tokenizer: tokenizer === 'trigram' ? Table.Tokenizer.Trigram() : Table.Tokenizer.Words(tokenizer) }) : Option.none();
+            return Array.isReadonlyArrayNonEmpty(matched) ? Option.some({ columns: matched, tokenizer: tokenizer === 'trigram' ? Table.Tokenizer.Trigram() : Table.Tokenizer.Words({ configuration: tokenizer.configuration, filters: tokenizer.filters, tokenize: tokenizer.tokenize }) }) : Option.none();
         }),
         withoutRowid: options.withoutRowid === true,
         tenant: Option.flatMap(Option.fromUndefinedOr(options.tenant), ({ column, setting }) => Option.map(Record.get(byField, column), (found) => ({ column: found, setting }))),
