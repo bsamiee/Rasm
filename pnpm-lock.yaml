@@ -228,9 +228,6 @@ catalogs:
     '@oxlint/plugins':
       specifier: 1.96.0
       version: 1.96.0
-    '@panzoom/panzoom':
-      specifier: 4.6.2
-      version: 4.6.2
     '@peculiar/ssh':
       specifier: 3.0.0
       version: 3.0.0
@@ -1946,6 +1943,9 @@ importers:
 
   libs/typescript/system/tui:
     dependencies:
+      '@rasm/color':
+        specifier: workspace:*
+        version: link:../../graphics/color
       '@rasm/search':
         specifier: workspace:*
         version: link:../../data/search
@@ -2041,9 +2041,6 @@ importers:
 
   libs/typescript/web/media:
     dependencies:
-      '@panzoom/panzoom':
-        specifier: 'catalog:'
-        version: 4.6.2
       '@rasm/object-storage':
         specifier: workspace:*
         version: link:../../data/object-storage
@@ -2084,6 +2081,9 @@ importers:
 
   libs/typescript/web/ui:
     dependencies:
+      '@rasm/color':
+        specifier: workspace:*
+        version: link:../../graphics/color
       lucide:
         specifier: 'catalog:'
         version: 1.88.0
@@ -7649,9 +7649,6 @@ packages:
   '@oxlint/plugins@1.96.0':
     resolution: {integrity: sha512-BeFxs0TMVwJgHRbGGRsnTqgCgs3nst0VcCirPJAlxxezvJekrL321ZIpyQ5TwP3QomZtYzeL494gys/kmeM1ZQ==}
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
-
-  '@panzoom/panzoom@4.6.2':
-    resolution: {integrity: sha512-Zn3B5/hwa6eYIPRSKX0xf2clv8nviTX8AnAU5kU/EugiTDhG41ya2wlBqYrZJYCWQROr/5XkWObZhIkepi89qw==}
 
   '@peculiar/ssh@3.0.0':
     resolution: {integrity: sha512-CaaxFtHwE6Is8Os7EzVxuc0YlgVLayLbKbqbawumy8A4umZ4CAzh/PT8mzTwO2f3ubl04UlrUhd7pXL6TxaA4w==}
@@ -14954,8 +14951,6 @@ snapshots:
     optional: true
 
   '@oxlint/plugins@1.96.0': {}
-
-  '@panzoom/panzoom@4.6.2': {}
 
   '@peculiar/ssh@3.0.0':
     dependencies:
