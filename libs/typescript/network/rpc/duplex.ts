@@ -32,11 +32,8 @@ interface ListenOptions<Local extends Rpc.Any, Remote extends Rpc.Any, E = never
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEFAULT_RETRY_POLICY = Schedule.min([Schedule.exponential('500 millis', 1.5), Schedule.spaced('5 seconds')]);
 const CLIENT_TAGS: ReadonlySet<string> = new Set(Struct.keys({ Request: true, Ack: true, Interrupt: true, Ping: true, Eof: true } satisfies Record<RpcMessage.FromClientEncoded['_tag'], true>));
 const SERVER_TAGS: ReadonlySet<string> = new Set(Struct.keys({ Chunk: true, Exit: true, Defect: true, Pong: true } satisfies Record<Exclude<RpcMessage.FromServerEncoded, RpcMessage.ClientProtocolError | RpcMessage.RequestEncoded>['_tag'], true>));
-const SINGLE_CLIENT_IDS: ReadonlySet<number> = new Set([0]);
-const EMPTY_BYTES: Uint8Array = new Uint8Array();
 const NOOP_DELIVER = () => Effect.void;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -67,7 +64,7 @@ const decodeChunk = (parser: RpcSerialization.Parser, frame: Uint8Array | string
             stashed:
                 decoded.length > 0 && includesFraming
                     ? Result.match(
-                          Result.try(() => parser.decode(EMPTY_BYTES)),
+                          Result.try(() => parser.decode(new Uint8Array())),
                           { onSuccess: Option.none, onFailure: Option.some },
                       )
                     : Option.none(),
@@ -170,7 +167,7 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
             disconnects,
             send: (_clientId, response) => writeServerMessage(response),
             end: () => Effect.void,
-            clientIds: Effect.succeed(SINGLE_CLIENT_IDS),
+            clientIds: Effect.succeed(new Set([0])),
             initialMessage: Effect.succeedNone,
             supportsAck: supportsControlMessages,
             supportsTransferables: false,
@@ -284,17 +281,12 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
         Effect.andThen(runHook('onPingTimeout', options.onPingTimeout)),
         Effect.andThen(Effect.suspend(() => Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: new Error('ping timeout') }) }))),
         Effect.tapCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : failConnection(socketErrorFromCause(cause), MutableRef.get(connected)))),
-        Effect.ensuring(
-            Effect.suspend(() => {
-                const wasConnected = MutableRef.getAndSet(connected, false);
-                return wasConnected ? runHook('onDisconnect', options.onDisconnect) : Effect.void;
-            }),
-        ),
+        Effect.ensuring(runHook('onDisconnect', options.onDisconnect).pipe(Effect.when(Effect.sync(() => MutableRef.getAndSet(connected, false))))),
     );
 
     const finalize = Deferred.fail(terminal, Socket.SocketError.make({ reason: Socket.SocketCloseError.make({ code: 1006, closeReason: 'duplex closed' }) })).pipe(Effect.andThen(closed.open), Effect.asVoid);
 
-    const loop = reconnect ? Effect.retryOrElse(runOnce, options.retryPolicy ?? DEFAULT_RETRY_POLICY, Function.constant(Effect.void)) : Effect.ignore(runOnce);
+    const loop = reconnect ? Effect.retryOrElse(runOnce, options.retryPolicy ?? Schedule.min([Schedule.exponential('500 millis', 1.5), Schedule.spaced('5 seconds')]), Function.constant(Effect.void)) : Effect.ignore(runOnce);
     const start = loop.pipe(Effect.ensuring(finalize), Effect.forkScoped({ startImmediately: true }), Effect.asVoid);
 
     return { serverProtocol, clientProtocol, start, closed: closed.await };

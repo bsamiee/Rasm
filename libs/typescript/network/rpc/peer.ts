@@ -138,7 +138,7 @@ const dial = <Rpcs extends Rpc.Any, E = never, R = never>(group: RpcGroup.RpcGro
                 Effect.flatMap(target, (href) => connect(href, socketOptions, handler)),
                 schedule,
             ).pipe(
-                Stream.tap((exit) => (isSuperseded(exit) ? Ref.set(superseded, true) : Effect.void)),
+                Stream.tap((exit) => Ref.set(superseded, isSuperseded(exit))),
                 Stream.takeUntil(isSuperseded),
                 Stream.map(flow(Exit.getCause, Option.filter(Predicate.not(Cause.hasInterruptsOnly)), Option.map(Cause.pretty))),
                 Stream.changes,
@@ -182,7 +182,13 @@ const releaseConnection = <Rpcs extends Rpc.Any, Identity, Flatten extends boole
             const removeIfOwned =
                 previous._tag === 'Connected'
                     ? TxSubscriptionRef.get(links).pipe(
-                          Effect.flatMap((held) => (Option.contains(Record.get(held, name), previous.peer) ? TxSubscriptionRef.set(links, Record.remove(held, name)) : Effect.void)),
+                          Effect.map(Option.liftPredicate((held) => Option.contains(Record.get(held, name), previous.peer))),
+                          Effect.flatMap(
+                              flow(
+                                  Option.map((held) => TxSubscriptionRef.set(links, Record.remove(held, name))),
+                                  Effect.transposeOption,
+                              ),
+                          ),
                           Effect.as(Option.some(previous.peer)),
                       )
                     : Effect.succeedNone;
@@ -284,14 +290,13 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
     function waitFor(match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>): Effect.Effect<Peer<Rpcs, Identity, Flatten>>;
     function waitFor(match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>, timeout: Duration.Input): Effect.Effect<Peer<Rpcs, Identity, Flatten>, RpcError>;
     function waitFor(match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>, timeout?: Duration.Input): Effect.Effect<Peer<Rpcs, Identity, Flatten>, RpcError> {
-        const duration = timeout === undefined ? Duration.infinity : Duration.fromInputUnsafe(timeout);
-        const bounded = Duration.isFinite(duration) ? Effect.timeoutOrElse(awaitMatch(match), { duration, orElse: () => RpcError.of({ _tag: 'DeadlineExceeded', duration }, options.path) }) : awaitMatch(match);
+        const duration = Duration.fromInputUnsafe(timeout ?? Duration.infinity);
         return Duration.isLessThanOrEqualTo(duration, Duration.zero)
             ? Effect.flatMap(
                   findMatch(match),
                   Effect.fromOption(() => RpcError.of({ _tag: 'DeadlineExceeded', duration: Duration.zero }, options.path)),
               )
-            : bounded;
+            : Effect.timeoutOrElse(awaitMatch(match), { duration, orElse: () => RpcError.of({ _tag: 'DeadlineExceeded', duration }, options.path) });
     }
     return {
         peers: links.pipe(TxSubscriptionRef.get, Effect.map(Record.values)),

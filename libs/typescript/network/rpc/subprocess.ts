@@ -131,9 +131,8 @@ const openProcess = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Hand
 });
 
 const socket = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Handle, E, R | Scope.Scope>, options?: SocketOptions) {
-    const rawLimit = options?.stderrTailBytes ?? 4096;
-    const tailLimit = rawLimit > 0 ? Math.floor(rawLimit) : 0;
-    const drainTimeout = options?.stderrDrainTimeout === undefined ? Duration.millis(50) : Duration.fromInputUnsafe(options.stderrDrainTimeout);
+    const tailLimit = Math.max(0, Math.floor(options?.stderrTailBytes ?? 4096));
+    const drainTimeout = Duration.fromInputUnsafe(options?.stderrDrainTimeout ?? Duration.millis(50));
     const [services, active] = yield* Effect.all([Effect.context<R>(), TxRef.make<ActiveProcess | undefined>(undefined)]);
     const captured = Context.makeUnsafe<R>(services.pipe(Context.omit(Scope.Scope)).mapUnsafe);
     const reader = openProcess(spawn, tailLimit, drainTimeout, options?.onStderr, active).pipe(Effect.updateContext((context: Context.Context<Scope.Scope>) => Context.merge(captured, context)));
@@ -189,13 +188,13 @@ const makeProtocol = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Han
         write: (chunk: Uint8Array | string | Socket.CloseEvent) => terminal.pipe(Deferred.await, Effect.raceFirst(write(chunk))),
         writeAll: (chunks: Array.NonEmptyReadonlyArray<Uint8Array | string>) => terminal.pipe(Deferred.await, Effect.raceFirst(writeAll(chunks))),
     }));
-    const basePolicy =
+    const retryPolicy = (
         socketOptions.retryPolicy ??
         Schedule.min([Schedule.exponential('100 millis', 1.5), Schedule.spaced('5 seconds')]).pipe(
             Schedule.setInputType<Socket.SocketError>(),
             Schedule.while(({ input }) => !Schema.is(Socket.SocketOpenError)(input.reason)),
-        );
-    const retryPolicy = basePolicy.pipe(
+        )
+    ).pipe(
         Schedule.toStep,
         Effect.map((step) => (now: number, input: Socket.SocketError) => step(now, input).pipe(Effect.tapCauseIf(Predicate.not(Cause.hasInterruptsOnly), Function.constant(Deferred.fail(terminal, input))))),
         Schedule.fromStep,
