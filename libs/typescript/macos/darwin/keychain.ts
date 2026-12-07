@@ -1,4 +1,4 @@
-import { Array, Context, Effect, Layer, Option, type PlatformError, Predicate, Record, Result } from 'effect';
+import { Array, Context, Effect, Layer, Option, type PlatformError, Predicate, Record, Result, Struct } from 'effect';
 import { CoreFoundation } from '#/core-foundation';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
@@ -18,7 +18,6 @@ const ITEM_KEYS = Record.map(sdk.strings.SecItem, ({ key, values }: { readonly k
     const entries = Record.toEntries(values);
     return { value: key, encoded: new Map(entries), decoded: new Map(Array.map(entries, ([name, text]) => [text, name] as const)) };
 });
-const ENCODED_KEYS: ReadonlyMap<string, { readonly value: string; readonly encoded: ReadonlyMap<string, string> }> = new Map(Record.toEntries(ITEM_KEYS));
 const ATTR_TYPE_ENTRY = { key: 'kSecAttrType', decoded: ITEM_KEYS.kSecAttrType.decoded } as const;
 const KEY_TYPE_ENTRY = { key: 'kSecAttrKeyType', decoded: ITEM_KEYS.kSecAttrKeyType.decoded } as const;
 const NAMED_KEYS: ReadonlyMap<string, { readonly key: keyof typeof ITEM_KEYS; readonly decoded: ReadonlyMap<string, string> }> = new Map(Array.filterMap(Record.toEntries(ITEM_KEYS), ([key, { value, decoded }]) => (value === TYPE_RAW_KEY ? Result.failVoid : Result.succeed([value, { key, decoded }] as const))));
@@ -106,12 +105,13 @@ const isKeyItem = (value: Record.ReadonlyRecord<string, Value>, keyClass: boolea
 };
 const encodeAttributes = (attributes: Attributes): Record.ReadonlyRecord<string, PropertyList> =>
     Record.fromEntries(
-        Array.filterMap(Record.toEntries(attributes as Record.ReadonlyRecord<string, PropertyList | undefined>), ([key, held]) => {
-            const spec = ENCODED_KEYS.get(key);
-            if (held === undefined || spec === undefined) {
+        Array.filterMap(Struct.keys(ITEM_KEYS), (key) => {
+            const held: PropertyList | undefined = attributes[key];
+            if (held === undefined) {
                 return Result.failVoid;
             }
-            return Result.succeed([spec.value, Predicate.isString(held) ? (spec.encoded.get(held) ?? held) : held] as const);
+            const { value, encoded } = ITEM_KEYS[key];
+            return Result.succeed([value, Predicate.isString(held) ? (encoded.get(held) ?? held) : held] as const);
         }),
     );
 const decodeItem = (value: Value, keyClass: boolean | undefined): Value => {

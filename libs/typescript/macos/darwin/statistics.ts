@@ -88,7 +88,39 @@ const readMemory = Effect.fnUntraced(function* ({ native, failMach }: FfiService
         },
     };
 });
-const readProcess = Effect.fnUntraced(function* ({ native, readErrno, clearErrno, failPosix }: FfiService, readUsage: ResourceUsageEffect) {
+const readFdBytes = Effect.fnUntraced(function* ({ native, readErrno, clearErrno, failPosix }: FfiService, call: Parameters<FfiService['failPosix']>[0]) {
+    clearErrno();
+    const needed = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, null, 0);
+    if (needed < 0 || (needed === 0 && readErrno() !== 0)) {
+        return yield* failPosix(call);
+    }
+    if (needed === 0) {
+        return 0;
+    }
+    let capacity = Math.max(needed + fdinfoStruct.size * 16, fdinfoStruct.size * 16);
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+        const buffer = Buffer.alloc(capacity);
+        clearErrno();
+        const held = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, buffer, buffer.length);
+        if (held < 0) {
+            return yield* failPosix(call);
+        }
+        if (held === 0) {
+            const error = readErrno();
+            return error === 0 ? 0 : yield* failPosix(call, error);
+        }
+        if (held < buffer.length) {
+            return held;
+        }
+        if (attempt === 3) {
+            return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `proc_pidinfo filled ${held} byte fd buffer` });
+        }
+        capacity *= 2;
+    }
+    return 0;
+});
+const readProcess = Effect.fnUntraced(function* (ffi: FfiService, readUsage: ResourceUsageEffect) {
+    const { native, readErrno, clearErrno, failPosix } = ffi;
     const call = { module: OsCounters.key, method: 'process', syscall: 'proc_pidinfo', pathOrDescriptor: process.pid };
     const info = Buffer.alloc(taskinfoStruct.size);
     clearErrno();
@@ -99,37 +131,7 @@ const readProcess = Effect.fnUntraced(function* ({ native, readErrno, clearErrno
     if (written !== info.length) {
         return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `proc_pidinfo wrote ${written} of ${info.length} bytes` });
     }
-    clearErrno();
-    const needed = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, null, 0);
-    if (needed < 0 || (needed === 0 && readErrno() !== 0)) {
-        return yield* failPosix(call);
-    }
-    let held = 0;
-    if (needed > 0) {
-        let capacity = Math.max(needed + fdinfoStruct.size * 16, fdinfoStruct.size * 16);
-        for (let attempt = 0; attempt < 4; attempt += 1) {
-            const buffer = Buffer.alloc(capacity);
-            clearErrno();
-            held = native.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, buffer, buffer.length);
-            if (held < 0) {
-                return yield* failPosix(call);
-            }
-            if (held === 0) {
-                const error = readErrno();
-                if (error !== 0) {
-                    return yield* failPosix(call, error);
-                }
-                break;
-            }
-            if (held < buffer.length) {
-                break;
-            }
-            if (attempt === 3) {
-                return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `proc_pidinfo filled ${held} byte fd buffer` });
-            }
-            capacity *= 2;
-        }
-    }
+    const held = yield* readFdBytes(ffi, call);
     if (held % fdinfoStruct.size !== 0) {
         return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `proc_pidinfo wrote ${held} bytes, not a multiple of ${fdinfoStruct.size}` });
     }
