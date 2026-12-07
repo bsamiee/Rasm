@@ -1,0 +1,121 @@
+# [EFFECT_UI]
+
+Declarative MVU runtime, HTML host, SSR, hydration, DevTools, OpenTUI terminal host, and native target over `effect/ui` 4.2.1.
+
+## [01]-[CORE_MODULES]
+
+`effect/ui` exports 21 host-independent modules:
+
+| [INDEX] | [MODULE]           | [ROLE]                                                                                   |
+| :-----: | :----------------- | :--------------------------------------------------------------------------------------- |
+|  [01]   | `Component`        | MVU component constructors (`make`, `init`, `update`, `view`, `onPropsChange`, `shares`) |
+|  [02]   | `View`             | Element tree AST, keyed children, `View.Elements` host constraint                        |
+|  [03]   | `Command`          | Side-effect commands returned from `init` and `update`                                   |
+|  [04]   | `Subscription`     | Scoped event streams bound to component lifecycle                                        |
+|  [05]   | `Mount`            | Scoped host-element lifecycle (`Mount.make`, `Mount.makeStream`)                         |
+|  [06]   | `Feature`          | Composable logic slices merged into `Component.make`                                     |
+|  [07]   | `Head`             | Host-neutral document head metadata (title, meta, links)                                 |
+|  [08]   | `Renderer`         | Core diffing kernel and `Renderer.State` snapshot serialization                          |
+|  [09]   | `MessageLog`       | Wire-encoded update log (`WireHost`, `structural`) read by DevTools and tests            |
+|  [10]   | `Query`            | Effect-backed async queries with caching, invalidation, and stale tracking               |
+|  [11]   | `QueryPersistence` | Backing storage adapter for persisting `Query` caches                                    |
+|  [12]   | `Route`            | Typed route patterns, codecs, and URL builders                                           |
+|  [13]   | `Router`           | Route table, `Router.Routes`, navigation commands, and active route state                |
+|  [14]   | `RouterStack`      | Stack-based navigation (`Entry`, `Stack`, `Navigation`, `layer`, `props`, `Screens`)     |
+|  [15]   | `UiAtom`           | Bridge sharing `effect/reactivity` `Atom` values (`share`, `family`, `set`, `refresh`)   |
+|  [16]   | `UiHttpApi`        | Typed `Query` and `Command` bindings over `effect/http-api` clients                      |
+|  [17]   | `UiRpc`            | Typed `Query` and `Command` bindings over `effect/rpc` clients                           |
+|  [18]   | `UiSchema`         | Schema helpers for UI models and props codecs                                            |
+|  [19]   | `UiStruct`         | Structural equality and lens helpers for component models                                |
+|  [20]   | `Validation`       | Field and form validation rules, issues, and touched/dirty tracking                      |
+|  [21]   | `Virtualizer`      | Host-neutral virtualized window math for lists and grids                                 |
+
+`Component.make` lifecycle rules:
+- `onPropsChange(props, previous)` returns `Msg | undefined` whenever parent props change, skipping equal props
+- Commands returned from `onPropsChange` defer until instance sync completes, and exceeding 100 chained prop updates throws
+- `shares` and `reads` propagate typed values down component trees; `UiAtom.share` reads `AtomRegistry` from services without an ancestor provider
+- `UiAtom` values do not SSR-dehydrate; pass server bootstrap state as root `props` (`includeProps: true`) into `Model` and `shares`
+
+## [02]-[HTML_HOST]
+
+`effect/ui/html` exports 16 barrel modules and 3 dedicated subpaths (`HtmlServerHttp`, `HtmlServerVite`, `MarkdownVite`):
+
+| [INDEX] | [MODULE]           | [ROLE]                                                                         |
+| :-----: | :----------------- | :----------------------------------------------------------------------------- |
+|  [01]   | `Html`             | HTML and SVG element builders (`h.div`, `h.svg`), attributes, events, classes  |
+|  [02]   | `BrowserHost`      | Client mount runtime and `HtmlRoot` root-component constraint                  |
+|  [03]   | `BrowserRouter`    | History API router layer matching `Router.Routes`                              |
+|  [04]   | `HtmlServer`       | `renderToHtml`, `document`, `serializeState`, `Static`, and `Nonce` references |
+|  [05]   | `HtmlServerHttp`   | `layerHttp` adapter serving `HtmlServer` pages on `effect/http` routers        |
+|  [06]   | `HtmlHydrate`      | `hydrate` and `decodeProps` attaching browser runtime to SSR markup            |
+|  [07]   | `HtmlHead`         | Document `<head>` emitters (title, meta, links, `lang`)                        |
+|  [08]   | `HtmlCommand`      | Ref-targeted DOM commands (`focus`, scroll, selection, clipboard)              |
+|  [09]   | `HtmlSubscription` | Page subscriptions (`window`, `document`, media queries, animation frames)     |
+|  [10]   | `HtmlMount`        | Element mounts (`onScreen` intersection observer, resize observer)             |
+|  [11]   | `HtmlKeyboard`     | Keybindings, shortcut tables, and modifier normalization                       |
+|  [12]   | `HtmlFiles`        | File input, drag-and-drop, and `File` reader commands                          |
+|  [13]   | `HtmlImages`       | Image decoding, dimension probing, and preload commands                        |
+|  [14]   | `HtmlScheduler`    | Browser animation-frame and microtask frame scheduler                          |
+|  [15]   | `Canvas`           | 2D canvas element mount and draw loop                                          |
+|  [16]   | `Markdown`         | AST-to-`Html` renderer for parsed Markdown documents                           |
+|  [17]   | `MarkdownParser`   | CommonMark and GFM parser producing `Markdown` nodes                           |
+|  [18]   | `MarkdownVite`     | `markdown(options)` Vite plugin compiling `.md` imports with frontmatter rules |
+|  [19]   | `HtmlServerVite`   | Vite SSR plugin (`effect/ui/html/HtmlServerVite`) — banned in Rasm             |
+
+SSR, hydration, and CSP3 rules in Rasm:
+- Render with `HtmlServer` through `@rasm/web-hosting/html/renderer`, and hydrate via `@rasm/web-hosting/html/hydrate`
+- Oxlint blocks `effect/ui/html/HtmlServerVite`; plugin build hooks delete `index.html` and collide with Cloudflare and Node builders
+- Replace Vite `noncePlaceholder` on template shells before interpolating `rendered.html` or `rendered.state` to block nonce exfiltration
+- `@rasm/web-hosting/http/security` scopes style nonces to `style-src-elem`, keeping `style-src-attr 'unsafe-inline'` for positioning
+- Keep `<html lang="...">` as single `lang` owner in shell templates; omit duplicate `HtmlHead.lang` calls
+
+## [03]-[TESTING]
+
+`effect/ui/testing` exports 8 host-independent test modules, and `effect/ui/html/testing` exports 11 DOM and SSR test modules:
+
+| [INDEX] | [PACKAGE]                | [MODULES]                                                                                |
+| :-----: | :----------------------- | :--------------------------------------------------------------------------------------- |
+|  [01]   | `effect/ui/testing`      | `Case`, `Locator`, `Play`, `Scene`, `Steps`, `Story`, `TestHost`, `TestQuery`            |
+|  [02]   | `effect/ui/html/testing` | `BrowserCase`, `HtmlLocator`, `HtmlPlay`, `HtmlScene`, `Ssr`, `TestHtmlHost`             |
+|  [03]   | `effect/ui/html/testing` | `TestAnimationFrames`, `TestFiles`, `TestGlobalEvents`, `TestImages`, `TestMediaQueries` |
+
+Test authoring contract:
+- `Case.make` defines interactive fixtures shared by `/__workbench/` and headless Vitest runs
+- `Story` drives `Component` state transitions in memory with `.shared(Key, value)` overrides and zero DOM overhead
+- `HtmlScene` and `HtmlPlay` run user interactions against `TestHtmlHost` or real Playwright browsers via `BrowserCase`
+- `Ssr.ssr` renders server HTML, hydrates browser state, and asserts markup parity
+
+## [04]-[DEVTOOLS]
+
+`@effect/ui-devtools` exports browser modules (`DevTools`, `DevToolsHeadless`, `Inspector`) and Node modules under `@effect/ui-devtools/node` (`DevToolsServer`, `DevToolsVite`):
+
+| [INDEX] | [ENTRY]                           | [TARGET]           | [CAPABILITIES]                                                      |
+| :-----: | :-------------------------------- | :----------------- | :------------------------------------------------------------------ |
+|  [01]   | `DevToolsVite.plugin(options)`    | Vite dev server    | HMR model preservation (`hot`), overlay, `webMcp`, `/__workbench/`  |
+|  [02]   | `DevTools.layer(options)`         | Browser app        | In-page inspector overlay, `Position`, `Exclusion`, `WebMcpOptions` |
+|  [03]   | `DevToolsHeadless.layerWebSocket` | Terminal, headless | Streams `MessageLog` over `Socket.WebSocketConstructor` (port 4774) |
+|  [04]   | `DevToolsServer.layer(options)`   | Node host          | WebSocket collector, viewer UI, and MCP server (`defaultPort` 4774) |
+
+DevTools configuration:
+- `DevToolsVite.plugin({ dispatch: true, overlay: { webMcp: { dispatch: true } }, workbench })` enables overlay, WebMCP, and `/__workbench/`
+- `DevToolsVite.plugin` runs only during Vite `serve`, never during production `vite build`
+- `DevToolsHeadless.layer` uses global `WebSocket`; `DevToolsHeadless.layerWebSocket` accepts a custom `Socket.WebSocketConstructor`
+
+## [05]-[OPENTUI_AND_NATIVE]
+
+`@effect/ui-opentui` targets terminal apps over `@opentui/core`, and `@effect/ui-native` targets React Native Fabric without React:
+
+| [INDEX] | [PACKAGE]                    | [MODULES]                                                                               |
+| :-----: | :--------------------------- | :-------------------------------------------------------------------------------------- |
+|  [01]   | `@effect/ui-opentui`         | `OpenTui`, `OpenTuiHost`, `OpenTuiCommand`, `OpenTuiKeyboard`, `OpenTuiSubscription`    |
+|  [02]   | `@effect/ui-opentui/testing` | `OpenTuiPlay`, `OpenTuiTest`, `TestOpenTuiEvents`                                       |
+|  [03]   | `@effect/ui-native`          | Root elements, `./kit`, `./node`, `./testing`, `./networking`, `./assets` (Fabric host) |
+
+`@rasm/tui` builds Rasm terminal apps over `@effect/ui-opentui` and `@effect/ui-devtools` (one export per module):
+- `./error` (`TuiError`): `Capability`, `Launch`, `Clipboard`, `DevTools` reasons with `ErrorReporter.severity`
+- `./theme/tokens` (`TuiTokens`): `NO_COLOR`-aware `dark`, `light`, `monochrome` presets, style builders, and color depth schemas
+- `./runtime/host` (`TuiHost`): capabilities, theme, `OpenTuiHost.run`, `RouterStack`, `NodeTelemetry`, signal teardown, `DevToolsHeadless`
+- `./patterns/shell` (`AppShell`): header, `RouterStack.Screens`, sidebar/inspector panels, status bar, `Tab`/`Shift+Tab` focus cycling
+- `./patterns/list` (`SelectableList`): scrollable list with vim/arrow keys, `AsyncResult` states, and `OpenTuiCommand.scrollTo`
+- `./patterns/command-palette` (`CommandPalette`): `Cmd+K`/`Ctrl+K`/`:` triggers, `@rasm/search/query` fuzzy ranking, `Esc`/`Enter`
+- `./testing/harness` (`TuiHarness`): zero-FFI harness composing `OpenTuiPlay`, `TestOpenTuiEvents`, and `TestHost`
