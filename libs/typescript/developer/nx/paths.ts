@@ -24,13 +24,11 @@ const isWorkspacePath = (relativePath: string): boolean => isContained(relativeP
 
 const normalizeRoot = (root: string): string => posix.normalize(normalizePath(root)).replace(/\/+$/u, '') || '.';
 
-const ancestors = (at: string): readonly string[] => [
-    ...Array.unfold(posix.dirname(normalizePath(at).replace(/\/+$/u, '')), (dir) => {
-        const parent = posix.dirname(dir);
-        return parent === dir ? Option.none() : Option.some([dir, parent] as const);
-    }),
-    '.',
-];
+const ancestors = (at: string): readonly string[] =>
+    Array.unfold(normalizeRoot(at), (path) => {
+        const parent = posix.dirname(path);
+        return parent === path ? Option.none() : Option.some([parent, parent] as const);
+    });
 
 const relativize = (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.';
 

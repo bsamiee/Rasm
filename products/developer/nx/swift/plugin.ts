@@ -191,7 +191,7 @@ const workspacePath = (at: string) => join('{workspaceRoot}', escapeGlob(at));
 
 const isPackagePath = (at: string) => extname(at) !== '.xcodeproj';
 
-const selfAndAncestors = (at: string, ancestors: (path: string) => readonly string[]): readonly string[] => Array.dedupe([at, ...ancestors(at)]);
+const selfAndAncestors = (at: string, ancestors: (path: string) => readonly string[]): readonly string[] => [at, ...ancestors(at)];
 
 const dirChain = (at: string): readonly string[] =>
     Array.unfold(Option.some(at), (current) =>

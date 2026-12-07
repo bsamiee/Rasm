@@ -110,11 +110,11 @@ const Metadata = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const selfAndAncestors = (at: string, context: PluginContext): readonly string[] => (at === '.' ? ['.'] : [at, ...context.ancestors(at)]);
+const selfAndAncestors = (at: string, context: PluginContext): readonly string[] => [at, ...context.ancestors(at)];
 
 const outermostRoots = (roots: readonly string[], context: PluginContext): readonly string[] => {
     const distinct = new Set(roots);
-    return [...distinct].filter((at) => at === '.' || context.ancestors(at).every((ancestor) => !distinct.has(ancestor)));
+    return [...distinct].filter((at) => context.ancestors(at).every((ancestor) => !distinct.has(ancestor)));
 };
 
 const relativeProject = (from: string, to: string): string => posix.relative(from, to) || '.';
