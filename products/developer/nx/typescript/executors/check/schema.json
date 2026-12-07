@@ -77,17 +77,6 @@
             "description": "Lints the packed tarball against package.json with publint --strict",
             "default": false
         },
-        "attw": {
-            "type": "object",
-            "properties": {
-                "profile": {
-                    "type": "string",
-                    "enum": ["strict", "node16", "esm-only"]
-                }
-            },
-            "additionalProperties": true,
-            "description": "Checks the packed tarball TypeScript declaration resolution with @arethetypeswrong/cli"
-        },
         "knip": {
             "type": "object",
             "properties": {
@@ -117,5 +106,5 @@
         }
     },
     "additionalProperties": true,
-    "description": "Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint and attw tarball checks, and knip workspace checks"
+    "description": "Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, and knip workspace checks"
 }

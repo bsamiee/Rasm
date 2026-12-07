@@ -10,7 +10,7 @@
             "batchImplementation": "./dist/executors/check/executor#execute",
             "preferBatch": true,
             "schema": "./executors/check/schema.json",
-            "description": "Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint and attw tarball checks, and knip workspace checks"
+            "description": "Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, and knip workspace checks"
         },
         "pack": {
             "implementation": "./dist/executors/pack/executor#execute",

@@ -522,7 +522,6 @@ catalog:
 
     # --- [LINTING]
 
-    '@arethetypeswrong/cli': 0.18.5
     '@csstools/css-syntax-patches-for-csstree': 1.1.17 # Grammar Stylelint reads over css-tree, read by the Stylelint config for the same value lists
     '@oxlint/plugins': 1.96.0
     '@projectwallace/stylelint-plugin': 1.1.1

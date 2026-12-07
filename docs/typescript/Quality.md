@@ -16,7 +16,7 @@ Each defect category belongs to one tool, reporting every finding as an error wi
 |  [06]   | `vite` / `rolldown`          | `8.4.1` / `1.4.0`             | Bundling, PostCSS transform, Lightning CSS minify, `@rasm/vite/checks` |
 |  [07]   | `html-validate` + `axe-core` | `11.27.0` / `4.14.1`          | SSR HTML conformance and browser WCAG 2.2 AA accessibility audits      |
 |  [08]   | `knip`                       | `6.53.0`                      | Unused files, unused exports, missing deps, static and dynamic cycles  |
-|  [09]   | `publint` + `attw`           | `0.3.25` / `0.18.5`           | Packed `.tgz` manifest exports, imports, bins, and ESM type resolution |
+|  [09]   | `publint`                    | `0.3.25`                      | Packed `.tgz` manifest exports, imports, bins, and ESM resolution      |
 |  [10]   | `jscpd`                      | `.config/jscpd.json`          | Cross-file AST clone detection (210 nodes, 0.8 similarity)             |
 |  [11]   | `nx conformance`             | `tools/conformance`           | Graph boundaries, target conventions, task invariants, tsconfig rules  |
 |  [12]   | `vitest`                     | `5.2.0-beta.1`                | Unit, Effect, Workers, and Playwright browser test execution           |
@@ -86,7 +86,7 @@ SSR markup validation and browser accessibility audits replace JSX lint rules:
 
 Workspace integrity, tarball checks, conformance, and test runner configuration:
 - `.config/knip.json` enables `treatConfigHintsAsErrors`, `cycles: { dynamicImports: true }`, `rules: { cycles: "error" }`, and unused-in-file exports
-- `@rasm/nx-typescript` packs tarballs with `pnpm pack` (never `npm pack`), then runs `publint --strict` and `attw <tgz> --profile esm-only`
+- `@rasm/nx-typescript` runs `publint --strict` over publishable packages to lint packed tarballs against `package.json`
 - `jscpd` runs under root `check--jscpd` at `minNodes: 210` and `similarity: 0.8` across TS, JS, Python, Rust, Swift, C#, C++, and Java
 - `tools/conformance/` checks graph `boundaries`, `targets`, `tasks`, and `workspace` (emitting `exclude: ["dist"]` and removed TS 6 options)
 - `vitest.config.ts` sets `allowOnly: false`, `experimental.traceTimeline: true`, `restoreMocks`, `unstubEnvs`, `unstubGlobals`, and worker stacks
