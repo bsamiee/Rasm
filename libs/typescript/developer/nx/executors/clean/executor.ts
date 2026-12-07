@@ -32,7 +32,7 @@ const parentDirs = (at: string) => paths.ancestors(at).filter((dir) => dir !== '
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const clean = executor(
     Schema.Struct({
         commands: Schema.Array(CommandEntry)
             .annotate({ description: 'Commands run in order up to the first failure before any removal, each accepting an argv list or an object with per-command cwd and env', default: [] })
@@ -108,13 +108,13 @@ const execute = executor(
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.void),
             ),
         );
-        const failed = [...unread, ...unremoved, ...unpruned];
-        if (failed.length > 0) {
-            return yield* Effect.fail(failed);
-        }
+        return yield* Array.match([...unread, ...unremoved, ...unpruned], {
+            onEmpty: () => Effect.void,
+            onNonEmpty: (failed) => Effect.fail(failed),
+        });
     },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { clean };

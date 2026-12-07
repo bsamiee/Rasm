@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { run } from '@rasm/process/run';
-import { Array, Console, Effect, Predicate, Schema } from 'effect';
+import { Array, Console, Effect, FileSystem, Predicate, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
 import { executor } from '#/executor';
 
@@ -18,10 +18,13 @@ const CommandEntry = Schema.Union([
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const runCommands = executor(
     Schema.Struct({
         commands: Schema.Array(CommandEntry)
             .annotate({ description: 'Commands run in order (or concurrently when parallel is true), supporting Nx array spread merging across plugins', default: [] })
+            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        directories: Schema.Array(Schema.String)
+            .annotate({ description: 'Directories created recursively before running commands, relative to the workspace root', default: [] })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
         cwd: Schema.String.annotate({ description: 'Default working directory relative to the workspace root', default: '.' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed('.'))),
         env: Schema.Record(Schema.String, Schema.String).annotate({ description: 'Default environment variables applied to every command' }).pipe(Schema.optionalKey),
@@ -30,7 +33,9 @@ const execute = executor(
     }).annotate({
         description: 'Runs mergeable command lists with per-command cwd and env',
     }),
-    function* ({ commands, cwd, env, parallel, dryRun, __unparsed__: words }, { root }) {
+    function* ({ commands, directories, cwd, env, parallel, dryRun, __unparsed__: words }, { root }) {
+        const fs = yield* FileSystem.FileSystem;
+        yield* Effect.forEach(Array.dedupe(directories), (dir) => (dryRun ? Console.log(`would create: ${dir}`) : fs.makeDirectory(resolve(root, dir), { recursive: true })), { concurrency: 'unbounded', discard: true });
         yield* Effect.forEach(
             commands,
             (entry) => {
@@ -46,4 +51,4 @@ const execute = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { runCommands };

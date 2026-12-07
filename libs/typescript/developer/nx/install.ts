@@ -2,13 +2,24 @@ import { constants, cp } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import process from 'node:process';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { Array, Cause, Effect, Exit, FileSystem, Match, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Exit, FileSystem, Function, Option, Record, Schema, Struct } from 'effect';
 import { evaluate } from '#/worker';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface PlatformSwap {
+    readonly library: string;
+    readonly symbol: string;
+    readonly atCwd: number;
+    readonly flag: number;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DARWIN_SWAP = { library: 'libSystem.B.dylib', symbol: 'renameatx_np', atCwd: -2, flag: 2 } as const;
-const LINUX_SWAP = { library: 'libc.so.6', symbol: 'renameat2', atCwd: -100, flag: 2 } as const;
+const PLATFORM_SWAPS: Record.ReadonlyRecord<string, PlatformSwap> = {
+    darwin: { library: 'libSystem.B.dylib', symbol: 'renameatx_np', atCwd: -2, flag: 2 },
+    linux: { library: 'libc.so.6', symbol: 'renameat2', atCwd: -100, flag: 2 },
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,45 +57,45 @@ const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
 
 const executeSwaps = Effect.fnUntraced(function* (raw: unknown) {
     const pairs = yield* Schema.decodeUnknownEffect(SwapPairs)(raw);
-    const native = Match.value(process.platform).pipe(
-        Match.when('darwin', () => DARWIN_SWAP),
-        Match.when('linux', () => LINUX_SWAP),
-        Match.orElse(() => undefined),
-    );
-    if (native === undefined) {
-        return pairs.map(() => false);
-    }
-    const { DynamicLibrary } = yield* Effect.tryPromise({
-        try: () => import('node:ffi'),
-        catch: (cause) => new Cause.UnknownError(cause, 'Failed to load node:ffi'),
-    });
-    const library = yield* Effect.acquireDisposable(
-        Effect.try({
-            try: () => new DynamicLibrary(native.library),
-            catch: (cause) => new Cause.UnknownError(cause, `Failed to open ${native.library}`),
+    return yield* Option.match(Record.get(PLATFORM_SWAPS, process.platform), {
+        onNone: () => Effect.succeed(pairs.map(Function.constFalse)),
+        onSome: Effect.fnUntraced(function* (platformSwap) {
+            const { DynamicLibrary } = yield* Effect.tryPromise({
+                try: () => import('node:ffi'),
+                catch: (cause) => new Cause.UnknownError(cause, 'Failed to load node:ffi'),
+            });
+            const library = yield* Effect.acquireDisposable(
+                Effect.try({
+                    try: () => new DynamicLibrary(platformSwap.library),
+                    catch: (cause) => new Cause.UnknownError(cause, `Failed to open ${platformSwap.library}`),
+                }),
+            );
+            const swap = yield* Effect.try({
+                try: () => library.getFunction(platformSwap.symbol, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' }),
+                catch: (cause) => new Cause.UnknownError(cause, `Failed to resolve ${platformSwap.symbol} in ${platformSwap.library}`),
+            });
+            return pairs.map(([from, to]) => swap(platformSwap.atCwd, from, platformSwap.atCwd, to, platformSwap.flag) === 0);
         }),
-    );
-    const swap = yield* Effect.try({
-        try: () => library.getFunction(native.symbol, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' }),
-        catch: (cause) => new Cause.UnknownError(cause, `Failed to resolve ${native.symbol} in ${native.library}`),
     });
-    return pairs.map(([from, to]) => swap(native.atCwd, from, native.atCwd, to, native.flag) === 0);
 }, Effect.scoped);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-if (!isMainThread && parentPort !== null) {
-    const port = parentPort;
-    Effect.runCallback(executeSwaps(workerData), {
-        onExit: (exit) => {
-            if (Exit.isSuccess(exit)) {
-                port.postMessage(exit.value);
-                return;
-            }
-            throw Cause.prettyErrors(exit.cause)[0] ?? new Error(Cause.pretty(exit.cause));
-        },
-    });
-}
+Option.match(isMainThread ? Option.none() : Option.fromNullishOr(parentPort), {
+    onNone: Function.constVoid,
+    onSome: (port) => {
+        Effect.runCallback(executeSwaps(workerData), {
+            onExit: Exit.match({
+                onSuccess: (results) => {
+                    port.postMessage(results);
+                },
+                onFailure: (cause) => {
+                    throw Cause.prettyErrors(cause)[0] ?? new Error(Cause.pretty(cause));
+                },
+            }),
+        });
+    },
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

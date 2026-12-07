@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { env, execPath } from 'node:process';
-import { execute } from '@rasm/nx/executors/upgrade';
+import { upgrade } from '@rasm/nx/executors/upgrade';
 import { it } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 
@@ -16,7 +16,7 @@ describe('upgrade commands', () => {
         const graph = await workspace.write({ ...repository, 'tools/record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], process.env.UPGRADE_DUMPS ?? 'unset');\n" }).graph({});
         const recorded = (file: string) => [execPath, join(workspace.root, 'tools/record.mjs'), file] as const;
 
-        await execute({ cwd: '.', commands: [{ apply: recorded('moved.txt'), env: { UPGRADE_DUMPS: '{root}/dumps/{projectName}-%p.dmp' } }, { apply: recorded('locked.txt') }] }, workspace.context(graph, 'repo', 'upgrade'));
+        await upgrade({ cwd: '.', commands: [{ apply: recorded('moved.txt'), env: { UPGRADE_DUMPS: '{root}/dumps/{projectName}-%p.dmp' } }, { apply: recorded('locked.txt') }] }, workspace.context(graph, 'repo', 'upgrade'));
 
         expect([readFileSync(join(workspace.root, 'moved.txt'), 'utf-8'), readFileSync(join(workspace.root, 'locked.txt'), 'utf-8'), env['UPGRADE_DUMPS']]).toStrictEqual(['{root}/dumps/{projectName}-%p.dmp', 'unset', undefined]);
     });
@@ -24,7 +24,7 @@ describe('upgrade commands', () => {
     it('runs nothing under a dry run of a command stating no preview, and runs preview where given', async ({ workspace }) => {
         const graph = await workspace.write({ ...repository, 'tools/record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], process.argv[3] ?? 'ran');\n" }).graph({});
 
-        await execute(
+        await upgrade(
             {
                 cwd: '.',
                 dryRun: true,
@@ -39,7 +39,7 @@ describe('upgrade commands', () => {
     it('runs a command entry inside its own cwd when stated', async ({ workspace }) => {
         const graph = await workspace.write({ ...repository, 'nested/keep.txt': '', 'tools/record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync('wrote.txt', 'ok');\n" }).graph({});
 
-        await execute({ cwd: '.', commands: [{ apply: [execPath, join(workspace.root, 'tools/record.mjs')], cwd: 'nested' }] }, workspace.context(graph, 'repo', 'upgrade'));
+        await upgrade({ cwd: '.', commands: [{ apply: [execPath, join(workspace.root, 'tools/record.mjs')], cwd: 'nested' }] }, workspace.context(graph, 'repo', 'upgrade'));
 
         expect([existsSync(join(workspace.root, 'wrote.txt')), readFileSync(join(workspace.root, 'nested/wrote.txt'), 'utf-8')]).toStrictEqual([false, 'ok']);
     });

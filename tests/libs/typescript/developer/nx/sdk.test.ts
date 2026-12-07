@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { execPath, env } from 'node:process';
 import { FsTree } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
-import { execute as pack } from '@rasm/nx/executors/package';
-import { execute as runTarget } from '@rasm/nx/executors/run';
+import { packageArchive } from '@rasm/nx/executors/package';
+import { runCommands } from '@rasm/nx/executors/run';
 import { install } from '@rasm/nx/install';
 import { newest } from '@rasm/nx/newest';
 import { runtime } from '@rasm/nx/runtime';
@@ -67,7 +67,7 @@ describe('run executor', () => {
             })
             .graph({});
 
-        await runTarget(
+        await runCommands(
             {
                 commands: [[execPath, join(workspace.root, 'tools/record.mjs'), 'first.txt', 'one'], { command: [execPath, join(workspace.root, 'tools/record.mjs'), 'second.txt', 'two'], cwd: 'sub', env: { TAG: 'scoped' }, forwardAllArgs: false }],
                 env: { TAG: 'base' },
@@ -94,7 +94,7 @@ describe('package executor', () => {
             .graph({});
         chmodSync(join(workspace.root, 'app/dist/bin.sh'), 0o755);
 
-        await pack({ source: 'app/dist', outputPath: 'out/app.zip' }, workspace.context(graph, 'app', 'package'));
+        await packageArchive({ source: 'app/dist', outputPath: 'out/app.zip' }, workspace.context(graph, 'app', 'package'));
 
         const listing = execFileSync('unzip', ['-Z', '-1', join(workspace.root, 'out/app.zip')], { encoding: 'utf-8' })
             .trim()

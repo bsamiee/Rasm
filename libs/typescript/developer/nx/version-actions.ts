@@ -1,6 +1,6 @@
-import type { NodeServices } from '@effect/platform-node/NodeServices';
+import type * as NodeServices from '@effect/platform-node/NodeServices';
 import { joinPathFragments, type ProjectGraph, type ProjectGraphDependency, type Tree } from '@nx/devkit';
-import { Cause, Effect, Option, Predicate, Result, Schema, type Scope, SemVer, Struct } from 'effect';
+import { Cause, Effect, Match, Option, Predicate, type Record, Result, Schema, type Scope, SemVer, Struct } from 'effect';
 import { type ResolveVersionForDependency, VersionActions } from 'nx/release';
 import { runtime } from '#/runtime';
 
@@ -16,7 +16,7 @@ interface JsonFormatting {
     readonly eol: '\r\n' | '\n';
 }
 
-type ActionEffect<A> = Effect.Effect<A, Error | readonly Error[], NodeServices | Scope.Scope>;
+type ActionEffect<A> = Effect.Effect<A, Error | readonly Error[], NodeServices.NodeServices | Scope.Scope>;
 
 interface ActionsContext<Options> {
     readonly actions: VersionActions;
@@ -33,12 +33,12 @@ interface VersionActionsSpec<Options> {
     readonly validate?: (context: ActionsContext<Options>) => ActionEffect<void>;
     readonly readSource?: (context: ActionsContext<Options>) => ActionEffect<{ readonly currentVersion: string; readonly manifestPath: string } | null>;
     readonly readVersion?: (text: string, file: string, context: ActionsContext<Options>) => ActionEffect<string>;
-    readonly readRegistry?: (context: ActionsContext<Options>, metadata: Readonly<Record<string, unknown>>) => ActionEffect<{ readonly currentVersion: string | null; readonly logText: string } | null>;
+    readonly readRegistry?: (context: ActionsContext<Options>, metadata: Record.ReadonlyRecord<string, unknown>) => ActionEffect<{ readonly currentVersion: string | null; readonly logText: string } | null>;
     readonly updateVersion?: (context: ActionsContext<Options>, newVersion: string) => ActionEffect<readonly string[]>;
     readonly writeVersion?: (text: string, version: string, file: string, context: ActionsContext<Options>) => ActionEffect<string>;
     readonly readDependencies?: (context: ActionsContext<Options>, projectGraph: ProjectGraph) => ActionEffect<readonly ProjectGraphDependency[]>;
     readonly readDependency?: (context: ActionsContext<Options>, projectGraph: ProjectGraph, dependencyProjectName: string) => ActionEffect<{ readonly currentVersion: string | null; readonly dependencyCollection: string | null }>;
-    readonly updateDependencies?: (context: ActionsContext<Options>, projectGraph: ProjectGraph, dependenciesToUpdate: Readonly<Record<string, string>>, resolveVersion?: ResolveVersionForDependency) => ActionEffect<readonly string[]>;
+    readonly updateDependencies?: (context: ActionsContext<Options>, projectGraph: ProjectGraph, dependenciesToUpdate: Record.ReadonlyRecord<string, string>, resolveVersion?: ResolveVersionForDependency) => ActionEffect<readonly string[]>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -51,19 +51,22 @@ const readText = (tree: Tree, file: string) => Effect.fromOption(Option.fromNull
 
 const detectJsonFormatting = (text: string): JsonFormatting => {
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
-    const indent = /^(?<indent>[ \t]+)"/mu.exec(text)?.groups?.['indent'] ?? /^[ \t]+(?=\S)/mu.exec(text)?.[0];
-    if (indent === undefined) {
-        return { insertSpaces: true, tabSize: 4, eol };
-    }
-    return indent.startsWith('\t') ? { insertSpaces: false, tabSize: 1, eol } : { insertSpaces: true, tabSize: indent.length, eol };
+    return Option.fromUndefinedOr(/^(?<indent>[ \t]+)"/mu.exec(text)?.groups?.['indent'] ?? /^[ \t]+(?=\S)/mu.exec(text)?.[0]).pipe(
+        Option.match({
+            onNone: () => ({ insertSpaces: true, tabSize: 4, eol }),
+            onSome: (indent) => (indent.startsWith('\t') ? { insertSpaces: false, tabSize: 1, eol } : { insertSpaces: true, tabSize: indent.length, eol }),
+        }),
+    );
 };
 
-const preservedDependencyCollections = (setting: boolean | readonly DependencyCollection[] | undefined): ReadonlySet<DependencyCollection> => {
-    if (setting === false) {
-        return new Set();
-    }
-    return new Set(setting === true || setting === undefined ? ALL_DEPENDENCY_COLLECTIONS : setting);
-};
+const preservedDependencyCollections = (setting: boolean | readonly DependencyCollection[] | undefined): ReadonlySet<DependencyCollection> =>
+    new Set(
+        Match.value(setting).pipe(
+            Match.when(false, () => []),
+            Match.whenOr(true, undefined, () => ALL_DEPENDENCY_COLLECTIONS),
+            Match.orElse((collections) => collections),
+        ),
+    );
 
 const requireStableSemver = (version: string, file: string) =>
     Effect.fromResult(SemVer.parse(version)).pipe(
@@ -114,22 +117,24 @@ const buildVersionActions = <Options>(spec: VersionActionsSpec<Options>, decode:
         }
 
         override readCurrentVersionFromSourceManifest(tree: Tree) {
-            if (readSource !== undefined) {
-                return this.#run(tree, readSource);
-            }
-            if (readVersion !== undefined) {
-                return this.#run(
-                    tree,
-                    Effect.fnUntraced(function* (ctx) {
-                        const file = ctx.manifestPath();
-                        if (file === '') {
-                            return yield* new Cause.NoSuchElementError(`No manifest configured for ${ctx.actions.projectGraphNode.name}`);
-                        }
-                        return { currentVersion: yield* readVersion(yield* readText(tree, file), file, ctx), manifestPath: file };
-                    }),
-                );
-            }
-            return Promise.resolve(null);
+            return readSource === undefined
+                ? Option.match(Option.fromUndefinedOr(readVersion), {
+                      onNone: () => Promise.resolve(null),
+                      onSome: (versionReader) =>
+                          this.#run(
+                              tree,
+                              Effect.fnUntraced(function* (ctx) {
+                                  const file = ctx.manifestPath();
+                                  return file === ''
+                                      ? yield* new Cause.NoSuchElementError(`No manifest configured for ${ctx.actions.projectGraphNode.name}`)
+                                      : yield* readText(tree, file).pipe(
+                                            Effect.flatMap((text) => versionReader(text, file, ctx)),
+                                            Effect.map((currentVersion) => ({ currentVersion, manifestPath: file })),
+                                        );
+                              }),
+                          ),
+                  })
+                : this.#run(tree, readSource);
         }
 
         override readCurrentVersionFromRegistry(tree: Tree, metadata: Record<string, unknown> = {}) {
@@ -145,31 +150,30 @@ const buildVersionActions = <Options>(spec: VersionActionsSpec<Options>, decode:
         }
 
         override updateProjectVersion(tree: Tree, newVersion: string) {
-            if (updateVersion !== undefined) {
-                return this.#run(tree, (ctx) => Effect.map(updateVersion(ctx, newVersion), (logs) => [...logs]));
-            }
-            if (writeVersion !== undefined) {
-                return this.#run(
-                    tree,
-                    Effect.fnUntraced(function* (ctx) {
-                        const edits = yield* Effect.forEach(
-                            ctx.manifestsToUpdate,
-                            Effect.fnUntraced(function* (file) {
-                                const text = yield* readText(tree, file);
-                                return { file, text, updated: yield* writeVersion(text, newVersion, file, ctx) };
-                            }),
-                        );
-                        return edits.flatMap(({ file, text, updated }) => {
-                            if (updated === text) {
-                                return [];
-                            }
-                            tree.write(file, updated);
-                            return [`Updated ${file}`];
-                        });
-                    }),
-                );
-            }
-            return Promise.resolve([]);
+            return updateVersion === undefined
+                ? Option.match(Option.fromUndefinedOr(writeVersion), {
+                      onNone: () => Promise.resolve([]),
+                      onSome: (writer) =>
+                          this.#run(
+                              tree,
+                              Effect.fnUntraced(function* (ctx) {
+                                  const edits = yield* Effect.forEach(
+                                      ctx.manifestsToUpdate,
+                                      Effect.fnUntraced(function* (file) {
+                                          const text = yield* readText(tree, file);
+                                          return { file, text, updated: yield* writer(text, newVersion, file, ctx) };
+                                      }),
+                                  );
+                                  return edits
+                                      .filter(({ text, updated }) => updated !== text)
+                                      .map(({ file, updated }) => {
+                                          tree.write(file, updated);
+                                          return `Updated ${file}`;
+                                      });
+                              }),
+                          ),
+                  })
+                : this.#run(tree, (ctx) => Effect.map(updateVersion(ctx, newVersion), (logs) => [...logs]));
         }
 
         override updateProjectDependencies(tree: Tree, projectGraph: ProjectGraph, dependenciesToUpdate: Record<string, string>, resolveVersion?: ResolveVersionForDependency) {
@@ -183,12 +187,18 @@ const buildVersionActions = <Options>(spec: VersionActionsSpec<Options>, decode:
 function createVersionActions<Options>(spec: VersionActionsSpec<Options> & { readonly options: Schema.Decoder<Options> }): VersionActionsConstructor;
 function createVersionActions(spec: VersionActionsSpec<Record<string, unknown>> & { readonly options?: undefined }): VersionActionsConstructor;
 function createVersionActions<Options>(spec: (VersionActionsSpec<Options> & { readonly options: Schema.Decoder<Options> }) | (VersionActionsSpec<Record<string, unknown>> & { readonly options?: undefined })): VersionActionsConstructor {
-    if (spec.options !== undefined) {
-        const schema = spec.options;
-        return buildVersionActions(spec, { sync: (raw) => Result.getOrThrow(Schema.decodeResult(schema)(raw ?? {})), effect: (raw) => Schema.decodeEffect(schema)(raw ?? {}) });
-    }
-    return buildVersionActions(spec, { sync: asRecord, effect: (raw) => Effect.succeed(asRecord(raw)) });
+    return spec.options === undefined
+        ? buildVersionActions(spec, { sync: asRecord, effect: (raw) => Effect.succeed(asRecord(raw)) })
+        : buildVersionActions(spec, {
+              sync: (raw) => Result.getOrThrow(Schema.decodeResult(spec.options)(raw ?? {})),
+              effect: (raw) => Schema.decodeEffect(spec.options)(raw ?? {}),
+          });
 }
+
+type versionActions = {
+    readonly Class: VersionActionsConstructor;
+    readonly DependencyCollection: DependencyCollection;
+};
 
 const versionActions = Object.assign(createVersionActions, {
     readText,

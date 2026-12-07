@@ -1,14 +1,14 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { availableParallelism } from 'node:os';
-import { isAbsolute, join, posix, sep } from 'node:path';
+import { isAbsolute, join, posix, relative, sep } from 'node:path';
 import process, { env } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isMainThread, parentPort, Worker } from 'node:worker_threads';
 import { readJsonFile } from '@nx/devkit';
 import type { PackageJson } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
-import { Array, Cause, Effect, Exit, Formatter, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Exit, Formatter, Function, Match, Number, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { findImports } from 'nx/src/native';
 import type { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { paths } from '#/paths';
@@ -20,7 +20,7 @@ type ModuleEdge = readonly [url: string, specifier: string];
 type WorkerEvaluator<Task = unknown, Reply extends object = object> = (task: Task, edges: () => readonly ModuleEdge[]) => Reply | Promise<Reply> | Effect.Effect<Reply, Error>;
 
 interface LoadedWorkerModule {
-    readonly evaluate?: WorkerEvaluator<Readonly<Record<string, unknown>>, Record<string, unknown> & { readonly loaded?: readonly string[] }>;
+    readonly evaluate?: WorkerEvaluator<Record.ReadonlyRecord<string, unknown>, Record<string, unknown> & { readonly loaded?: readonly string[] }>;
 }
 
 type WorkerResponse = { readonly id: number; readonly ok: true; readonly value: Envelope } | { readonly id: number; readonly ok: false; readonly error: Error };
@@ -56,8 +56,8 @@ interface ConfigInputTools {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MAX_WORKERS = Math.max(2, Math.min(8, Math.ceil(availableParallelism() / 2)));
-const MAX_REUSABLE_PER_MODULE = Math.max(1, Math.min(3, Math.floor(MAX_WORKERS / 2)));
+const MAX_WORKERS = Number.clamp(Math.ceil(availableParallelism() / 2), { minimum: 2, maximum: 8 });
+const MAX_REUSABLE_PER_MODULE = Number.clamp(Math.floor(MAX_WORKERS / 2), { minimum: 1, maximum: 3 });
 const DEFAULT_CODEGEN = 'codegen{,--*}';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -94,78 +94,129 @@ const pool: {
     queue: [],
 };
 
-let configInputTools: Promise<ConfigInputTools> | null = null;
+const loadConfigInputTools = Function.memoize((_key: object): Promise<ConfigInputTools> =>
+    Promise.all([import('@nx/js/internal'), import('nx/src/plugins/js/utils/typescript')]).then(([{ walkTsconfigExtendsChain }, { getRootTsConfigFileName }]) => ({
+        walkTsconfigExtendsChain,
+        getRootTsConfigFileName,
+    })),
+);
+
+const toolsKey = {};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const formatErrorMessage = (error: unknown): string => {
-    if (!Error.isError(error)) {
-        return Formatter.format(error);
-    }
-    if (error.cause === undefined) {
-        return error.message;
-    }
-    const nested = formatErrorMessage(error.cause);
-    return error.message.includes(nested) ? error.message : `${error.message}: ${nested}`;
-};
+const formatErrorMessage = (error: unknown): string =>
+    Match.value(error).pipe(
+        Match.when(Error.isError, (caught) =>
+            Option.fromUndefinedOr(caught.cause).pipe(
+                Option.match({
+                    onNone: () => caught.message,
+                    onSome: (cause) => {
+                        const nested = formatErrorMessage(cause);
+                        return caught.message.includes(nested) ? caught.message : `${caught.message}: ${nested}`;
+                    },
+                }),
+            ),
+        ),
+        Match.orElse((other) => Formatter.format(other)),
+    );
 
 const toPlainError = (error: unknown): Error => {
     const plain = new Error(formatErrorMessage(error));
-    if (Error.isError(error)) {
-        plain.name = error.name;
-        if (error.stack !== undefined) {
-            plain.stack = error.stack;
-        }
-    }
-    return plain;
+    return Match.value(error).pipe(
+        Match.when(Error.isError, (caught) => Object.assign(plain, { name: caught.name, ...(caught.stack !== undefined && { stack: caught.stack }) })),
+        Match.orElse(() => plain),
+    );
 };
 
-const applyEnv = (target: Readonly<Record<string, string | undefined>>) => {
-    Object.keys(env).forEach((key) => {
-        if (!(key in target) || target[key] === undefined) {
+const applyEnv = (target: Record.ReadonlyRecord<string, string | undefined>) => {
+    Record.keys({ ...env })
+        .filter((key) => !(key in target) || target[key] === undefined)
+        .forEach((key) => {
             Reflect.deleteProperty(env, key);
-        }
-    });
-    Record.toEntries(target).forEach(([key, value]) => {
-        if (value !== undefined) {
+        });
+    Record.toEntries(target)
+        .filter((entry): entry is [string, string] => entry[1] !== undefined)
+        .forEach(([key, value]) => {
             Reflect.set(env, key, value);
-        }
+        });
+};
+
+const defaultInclude = (real: string) => !real.split(sep).includes('node_modules');
+
+const createCacheBuster = (param: string) => {
+    const safeRealpath = UndefinedOr.liftThrowable((at: string) => realpathSync(at));
+    const toFilePath = UndefinedOr.liftThrowable(fileURLToPath);
+    let nextRunId = 0;
+    let activeRun: { readonly id: number; readonly root: string; readonly include: (real: string) => boolean } | null = null;
+    const shouldBust = (run: { readonly id: number; readonly root: string; readonly include: (real: string) => boolean }, filePath: string): boolean => {
+        const real = safeRealpath(filePath) ?? filePath;
+        return paths.isContained(relative(run.root, real)) && run.include(real);
+    };
+    const bustUrl = (resolvedUrl: string, run: { readonly id: number; readonly root: string }): string => {
+        const url = new URL(resolvedUrl);
+        url.searchParams.set(param, `${run.id}`);
+        return url.href;
+    };
+    registerHooks({
+        resolve: (specifier, context, nextResolve) => {
+            const resolved = nextResolve(specifier, context);
+            const run = activeRun;
+            const filePath = run !== null && resolved.format !== 'builtin' && resolved.url.startsWith('file:') ? toFilePath(resolved.url) : undefined;
+            return run !== null && filePath !== undefined && shouldBust(run, filePath) ? { ...resolved, url: bustUrl(resolved.url, run) } : resolved;
+        },
     });
+    return (workspaceRoot: string, requireCache?: NodeJS.Dict<NodeJS.Module>, include: (real: string) => boolean = defaultInclude) =>
+        Effect.acquireRelease(
+            Effect.sync(() => {
+                nextRunId += 1;
+                const current = { id: nextRunId, root: safeRealpath(workspaceRoot) ?? workspaceRoot, include };
+                activeRun = current;
+                Option.match(Option.fromUndefinedOr(requireCache), {
+                    onNone: Function.constVoid,
+                    onSome: (cache) => {
+                        Record.keys({ ...cache })
+                            .filter((key) => shouldBust(current, key))
+                            .forEach((key) => {
+                                Reflect.deleteProperty(cache, key);
+                            });
+                    },
+                });
+            }),
+            () =>
+                Effect.sync(() => {
+                    activeRun = null;
+                }),
+        );
 };
 
 const canStart = (job: PendingJob): boolean => job.fresh || (pool.reusableByModule.get(job.request.module) ?? 0) < MAX_REUSABLE_PER_MODULE;
 
-const markBusy = (job: PendingJob) => {
-    if (!job.fresh) {
-        pool.reusableByModule.set(job.request.module, (pool.reusableByModule.get(job.request.module) ?? 0) + 1);
-    }
-};
+const markBusy = (job: PendingJob) => (job.fresh ? undefined : pool.reusableByModule.set(job.request.module, (pool.reusableByModule.get(job.request.module) ?? 0) + 1));
 
 const unmarkBusy = (job: PendingJob) => {
-    if (!job.fresh) {
+    const decrement = () => {
         const remaining = (pool.reusableByModule.get(job.request.module) ?? 0) - 1;
-        if (remaining > 0) {
-            pool.reusableByModule.set(job.request.module, remaining);
-        } else {
-            pool.reusableByModule.delete(job.request.module);
-        }
-    }
+        return remaining > 0 ? pool.reusableByModule.set(job.request.module, remaining) : pool.reusableByModule.delete(job.request.module);
+    };
+    return job.fresh ? undefined : decrement();
 };
 
-const takeIdle = (module: string): IdleWorker | undefined => {
+const takeIdle = (module: string): Option.Option<IdleWorker> => {
     const preferred = pool.idle.findLastIndex((entry) => entry.lastModule === module);
-    return preferred === -1 ? pool.idle.pop() : pool.idle.splice(preferred, 1)[0];
+    return Option.fromUndefinedOr(preferred === -1 ? pool.idle.pop() : pool.idle.splice(preferred, 1)[0]);
 };
 
 const parkWorker = (worker: Worker, lastModule: string) => {
     const onIdleEnd = () => {
         entry.detach();
         const index = pool.idle.indexOf(entry);
-        if (index !== -1) {
+        const remove = () => {
             pool.idle.splice(index, 1);
             pool.active = Math.max(0, pool.active - 1);
             drainQueue();
-        }
+        };
+        (index === -1 ? Function.constVoid : remove)();
     };
     const entry: IdleWorker = {
         worker,
@@ -186,39 +237,61 @@ const evictIdle = (entry: IdleWorker) => {
     entry.worker.terminate().catch(() => null);
 };
 
-const drainQueue = () => {
-    let progress = true;
-    while (progress) {
-        progress = false;
-        const index = pool.queue.findIndex(canStart);
-        if (index === -1) {
-            return;
-        }
-        const job = pool.queue[index];
-        if (job === undefined) {
-            return;
-        }
-        const reused = job.fresh ? undefined : takeIdle(job.request.module);
-        if (reused !== undefined) {
-            pool.queue.splice(index, 1);
-            reused.detach();
-            dispatchJob(reused.worker, job);
-            progress = true;
-        } else if (pool.active < MAX_WORKERS) {
-            pool.queue.splice(index, 1);
-            pool.active += 1;
-            dispatchJob(new Worker(new URL(import.meta.url)), job);
-            progress = true;
-        } else if (job.fresh) {
-            const evicted = pool.idle.pop();
-            if (evicted !== undefined) {
-                pool.queue.splice(index, 1);
+const spawnForJob = (index: number, job: PendingJob) => {
+    const startNext = (worker: Worker) => {
+        pool.queue.splice(index, 1);
+        dispatchJob(worker, job);
+        drainQueue();
+    };
+    const spawnFresh = () => {
+        pool.active += 1;
+        startNext(new Worker(new URL(import.meta.url)));
+    };
+    const evictAndSpawn = () =>
+        Option.match(job.fresh ? Option.fromUndefinedOr(pool.idle.pop()) : Option.none(), {
+            onNone: Function.constVoid,
+            onSome: (evicted) => {
                 evictIdle(evicted);
-                dispatchJob(new Worker(new URL(import.meta.url)), job);
-                progress = true;
-            }
-        }
-    }
+                startNext(new Worker(new URL(import.meta.url)));
+            },
+        });
+    Option.match(job.fresh ? Option.none() : takeIdle(job.request.module), {
+        onSome: (reused) => {
+            reused.detach();
+            startNext(reused.worker);
+        },
+        onNone: () => (pool.active < MAX_WORKERS ? spawnFresh() : evictAndSpawn()),
+    });
+};
+
+const drainQueue = (): void => {
+    const index = pool.queue.findIndex(canStart);
+    Option.match(index === -1 ? Option.none() : Option.fromUndefinedOr(pool.queue[index]), {
+        onNone: Function.constVoid,
+        onSome: (job) => spawnForJob(index, job),
+    });
+};
+
+const releaseWorker = (worker: Worker, job: PendingJob) => {
+    const terminateFresh = () => {
+        pool.active = Math.max(0, pool.active - 1);
+        worker.terminate().catch(() => null);
+        drainQueue();
+    };
+    const handoffReusable = () => {
+        const sameModule = pool.queue.findIndex((entry) => !entry.fresh && entry.request.module === job.request.module && canStart(entry));
+        const anyReusable = sameModule === -1 ? pool.queue.findIndex((entry) => !entry.fresh && canStart(entry)) : sameModule;
+        Option.match(anyReusable === -1 ? Option.none() : Option.fromUndefinedOr(pool.queue.splice(anyReusable, 1)[0]), {
+            onNone: () => {
+                parkWorker(worker, job.request.module);
+                drainQueue();
+            },
+            onSome: (next) => {
+                dispatchJob(worker, next);
+            },
+        });
+    };
+    (job.fresh ? terminateFresh : handoffReusable)();
 };
 
 const dispatchJob = (worker: Worker, job: PendingJob) => {
@@ -229,33 +302,13 @@ const dispatchJob = (worker: Worker, job: PendingJob) => {
         worker.off('error', onCrash);
         worker.off('exit', onCrash);
     };
-    const onMessage = (message: WorkerResponse) => {
-        if (message.id !== job.request.id) {
-            return;
-        }
+    const handleMatch = (message: WorkerResponse) => {
         cleanup();
         unmarkBusy(job);
-        if (job.fresh) {
-            pool.active = Math.max(0, pool.active - 1);
-            worker.terminate().catch(() => null);
-            drainQueue();
-        } else {
-            const sameModule = pool.queue.findIndex((entry) => !entry.fresh && entry.request.module === job.request.module && canStart(entry));
-            const anyReusable = sameModule === -1 ? pool.queue.findIndex((entry) => !entry.fresh && canStart(entry)) : sameModule;
-            const next = anyReusable === -1 ? undefined : pool.queue.splice(anyReusable, 1)[0];
-            if (next === undefined) {
-                parkWorker(worker, job.request.module);
-                drainQueue();
-            } else {
-                dispatchJob(worker, next);
-            }
-        }
-        if (message.ok) {
-            job.resolve(message.value);
-        } else {
-            job.reject(message.error);
-        }
+        releaseWorker(worker, job);
+        (message.ok ? () => job.resolve(message.value) : () => job.reject(message.error))();
     };
+    const onMessage = (message: WorkerResponse) => (message.id === job.request.id ? handleMatch(message) : undefined);
     const onCrash = (cause: unknown) => {
         cleanup();
         unmarkBusy(job);
@@ -270,7 +323,7 @@ const dispatchJob = (worker: Worker, job: PendingJob) => {
     worker.postMessage(job.request);
 };
 
-const enqueue = (module: string, task: Readonly<Record<string, unknown>>, fresh = false) =>
+const enqueue = (module: string, task: Record.ReadonlyRecord<string, unknown>, fresh = false) =>
     Effect.callback<unknown, Error>((resume) => {
         const id = pool.nextId;
         pool.nextId += 1;
@@ -288,9 +341,7 @@ const enqueue = (module: string, task: Readonly<Record<string, unknown>>, fresh 
         drainQueue();
         return Effect.sync(() => {
             const index = pool.queue.indexOf(job);
-            if (index !== -1) {
-                pool.queue.splice(index, 1);
-            }
+            return index === -1 ? undefined : pool.queue.splice(index, 1);
         });
     });
 
@@ -330,17 +381,9 @@ const findPackages = (workspaceRoot: string, file: string, specifiers: readonly 
     return { installed, packages: Array.dedupe(packages), projects: Array.dedupe(projects) };
 };
 
-const loadConfigInputTools = (): Promise<ConfigInputTools> => {
-    configInputTools ??= Promise.all([import('@nx/js/internal'), import('nx/src/plugins/js/utils/typescript')]).then(([{ walkTsconfigExtendsChain }, { getRootTsConfigFileName }]) => ({
-        walkTsconfigExtendsChain,
-        getRootTsConfigFileName,
-    }));
-    return configInputTools;
-};
-
 const configInputs = Effect.fnUntraced(function* ({ workspaceRoot, root, input, loaded, packages, folders = [root], codegen = DEFAULT_CODEGEN, jsonCache = new Map() }: ConfigInputsOptions) {
     const { walkTsconfigExtendsChain, getRootTsConfigFileName } = yield* Effect.tryPromise({
-        try: loadConfigInputTools,
+        try: () => loadConfigInputTools(toolsKey),
         catch: (cause) => new Cause.UnknownError(cause, 'Failed to load @nx/js/internal and Nx typescript utilities'),
     });
     const probes = folders.filter(paths.isWorkspacePath).map((folder) =>
@@ -376,119 +419,133 @@ const configInputs = Effect.fnUntraced(function* ({ workspaceRoot, root, input, 
     };
 });
 
-const evaluateTask = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(workerModule: string, workspaceRoot: string, file: string, replySchema: S, task: Readonly<Record<string, unknown>> = {}, options?: { readonly fresh?: boolean }) {
+const evaluateTask = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(workerModule: string, workspaceRoot: string, file: string, reply: S, task: Record.ReadonlyRecord<string, unknown> = {}, options?: { readonly fresh?: boolean }) {
     const raw = yield* enqueue(workerModule, { entry: join(workspaceRoot, file), workspaceRoot, ...task }, options?.fresh === true);
     const envelope = yield* Schema.decodeUnknownEffect(Envelope)(raw);
-    const decoded = yield* Schema.decodeUnknownEffect(replySchema)(envelope.value);
+    const decoded = yield* Schema.decodeUnknownEffect(reply)(envelope.value);
     return {
         ...decoded,
         loaded: Array.dedupe([file, ...envelope.loaded.map((at) => paths.relativize(workspaceRoot, at))]).filter(paths.isWorkspacePath),
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const evaluate = Object.assign(evaluateTask, { configInputs, findPackages, isContained: paths.isContained, once: runOnce });
-
-if (!isMainThread && parentPort !== null) {
-    const port = parentPort;
-    const staticGraph = new Map<string, Map<string, string>>();
-    let activeEdges: ModuleEdge[] = [];
-
-    registerHooks({
-        resolve: (specifier, context, nextResolve) => {
-            const resolved = nextResolve(specifier, context);
-            activeEdges.push([resolved.url, specifier]);
-            if (context.parentURL !== undefined && !specifier.startsWith('file://') && !isAbsolute(specifier)) {
-                staticGraph.getOrInsertComputed(context.parentURL, () => new Map()).set(resolved.url, specifier);
-            }
-            return resolved;
+const walkStaticGraph = (staticGraph: ReadonlyMap<string, ReadonlyMap<string, string>>, frontier: readonly string[], seen: ReadonlySet<string>): readonly ModuleEdge[] =>
+    Array.match(frontier, {
+        onEmpty: Array.empty<ModuleEdge>,
+        onNonEmpty: (urls) => {
+            const edges = urls.flatMap((current) => [...(staticGraph.get(current)?.entries() ?? [])]).filter(([url]) => !seen.has(url));
+            const unique = Array.dedupeWith(edges, ([left], [right]) => left === right);
+            const nextUrls = unique.map(([url]) => url);
+            return [...unique, ...walkStaticGraph(staticGraph, nextUrls, seen.union(new Set(nextUrls)))];
         },
     });
 
-    const collectEdges = (entryPath: unknown): readonly ModuleEdge[] => {
-        const seen = new Set<string>();
-        const collected: ModuleEdge[] = [];
-        const queue: string[] = [];
-        const addEdge = (url: string, specifier: string) => {
-            if (!seen.has(url)) {
-                seen.add(url);
-                collected.push([url, specifier]);
-                queue.push(url);
-            }
-        };
-        if (Predicate.isString(entryPath)) {
-            const entryUrl = pathToFileURL(entryPath).href;
-            seen.add(entryUrl);
-            queue.push(entryUrl);
-        }
-        activeEdges.forEach(([url, specifier]) => addEdge(url, specifier));
-        for (const current of queue) {
-            staticGraph.get(current)?.forEach((specifier, targetUrl) => addEdge(targetUrl, specifier));
-        }
-        return collected;
-    };
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-    const runRequest = Effect.fnUntraced(function* (raw: unknown) {
-        const { id, module, task, env: requestEnv } = yield* Schema.decodeUnknownEffect(WorkerRequest)(raw);
-        const loaded = yield* Effect.tryPromise({
-            try: (): Promise<LoadedWorkerModule> => import(pathToFileURL(module).href),
-            catch: (cause) => new Cause.UnknownError(cause, `Failed to import worker module ${module}`),
-        });
-        const evaluator = loaded.evaluate;
-        if (!Predicate.isFunction(evaluator)) {
-            return yield* new Cause.IllegalArgumentError(`${module} exports no evaluator function`);
-        }
-        const priorEnv = { ...env };
-        applyEnv(requestEnv);
-        activeEdges = [];
-        const edges = () => collectEdges(task['entry']);
-        const label = Predicate.isString(task['entry']) ? task['entry'] : module;
-        const failed = (cause: unknown) => new Cause.UnknownError(cause, `Worker evaluation failed for ${label}`);
-        const reply = yield* Effect.suspend(() => {
-            try {
-                const outcome = evaluator(task, edges);
-                return Effect.isEffect(outcome) ? Effect.mapError(outcome, failed) : Effect.tryPromise({ try: () => Promise.resolve(outcome), catch: failed });
-            } catch (error) {
-                return Effect.fail(failed(error));
-            }
-        }).pipe(
-            Effect.ensuring(
-                Effect.sync(() => {
-                    applyEnv(priorEnv);
-                }),
-            ),
-        );
-        const resolvedFiles = Array.getSomes(edges().map(([url]) => Option.liftThrowable(fileURLToPath)(url)));
-        return { id, value: { value: Struct.omit(reply, ['loaded']), loaded: Array.dedupe([...(reply.loaded ?? []), ...resolvedFiles]) } };
-    });
+const evaluate = Object.assign(evaluateTask, { applyEnv, configInputs, createCacheBuster, findPackages, isContained: paths.isContained, once: runOnce });
 
-    const postFailure = (id: number, error: unknown) => {
-        try {
-            port.postMessage({ id, ok: false, error: toPlainError(error) } satisfies WorkerResponse);
-        } catch {
-            process.exitCode = 1;
-        }
-    };
+Option.match(isMainThread ? Option.none() : Option.fromNullishOr(parentPort), {
+    onNone: Function.constVoid,
+    onSome: (channel) => {
+        const staticGraph = new Map<string, Map<string, string>>();
+        const active: { edges: ModuleEdge[] } = { edges: [] };
 
-    port.on('message', (message: unknown) => {
-        const fallbackId = Predicate.hasProperty(message, 'id') && Predicate.isNumber(message.id) ? message.id : 0;
-        Effect.runCallback(runRequest(message), {
-            onExit: (exit) => {
-                if (Exit.isSuccess(exit)) {
-                    try {
-                        port.postMessage({ id: exit.value.id, ok: true, value: exit.value.value } satisfies WorkerResponse);
-                    } catch (error) {
-                        postFailure(exit.value.id, error);
-                    }
-                    return;
-                }
-                const [first] = Cause.prettyErrors(exit.cause);
-                postFailure(fallbackId, first ?? new Error(Cause.pretty(exit.cause)));
+        registerHooks({
+            resolve: (specifier, context, nextResolve) => {
+                const resolved = nextResolve(specifier, context);
+                active.edges.push([resolved.url, specifier]);
+                Option.match(Option.fromUndefinedOr(context.parentURL).pipe(Option.filter(() => !specifier.startsWith('file://') && !isAbsolute(specifier))), {
+                    onNone: Function.constVoid,
+                    onSome: (parentUrl) => {
+                        staticGraph.getOrInsertComputed(parentUrl, () => new Map()).set(resolved.url, specifier);
+                    },
+                });
+                return resolved;
             },
         });
-    });
-}
+
+        const collectEdges = (entryPath: unknown): readonly ModuleEdge[] => {
+            const entryUrls = Predicate.isString(entryPath) ? [pathToFileURL(entryPath).href] : [];
+            const direct = Array.dedupeWith(
+                active.edges.filter(([url]) => !entryUrls.includes(url)),
+                ([left], [right]) => left === right,
+            );
+            const initialUrls = [...entryUrls, ...direct.map(([url]) => url)];
+            return [...direct, ...walkStaticGraph(staticGraph, initialUrls, new Set(initialUrls))];
+        };
+
+        const runRequest = Effect.fnUntraced(function* (raw: unknown) {
+            const { id, module, task, env: requestEnv } = yield* Schema.decodeUnknownEffect(WorkerRequest)(raw);
+            const loaded = yield* Effect.tryPromise({
+                try: (): Promise<LoadedWorkerModule> => import(pathToFileURL(module).href),
+                catch: (cause) => new Cause.UnknownError(cause, `Failed to import worker module ${module}`),
+            });
+            const evaluator = yield* Option.fromUndefinedOr(loaded.evaluate).pipe(
+                Option.filter((fn) => Predicate.isFunction(fn)),
+                Effect.fromOption(() => new Cause.IllegalArgumentError(`${module} exports no evaluator function`)),
+            );
+            const priorEnv = { ...env };
+            applyEnv(requestEnv);
+            active.edges = [];
+            const edges = () => collectEdges(task['entry']);
+            const label = Predicate.isString(task['entry']) ? task['entry'] : module;
+            const failed = (cause: unknown) => new Cause.UnknownError(cause, `Worker evaluation failed for ${label}`);
+            const reply = yield* Effect.suspend(() =>
+                Result.match(
+                    Result.try({
+                        try: () => evaluator(task, edges),
+                        catch: failed,
+                    }),
+                    {
+                        onFailure: Effect.fail,
+                        onSuccess: (outcome) => (Effect.isEffect(outcome) ? Effect.mapError(outcome, failed) : Effect.tryPromise({ try: () => Promise.resolve(outcome), catch: failed })),
+                    },
+                ),
+            ).pipe(
+                Effect.ensuring(
+                    Effect.sync(() => {
+                        applyEnv(priorEnv);
+                    }),
+                ),
+            );
+            const resolvedFiles = Array.getSomes(edges().map(([url]) => Option.liftThrowable(fileURLToPath)(url)));
+            return { id, value: { value: Struct.omit(reply, ['loaded']), loaded: Array.dedupe([...(reply.loaded ?? []), ...resolvedFiles]) } };
+        });
+
+        const postFailure = (id: number, error: unknown) => {
+            Result.match(
+                Result.try(() => channel.postMessage({ id, ok: false, error: toPlainError(error) } satisfies WorkerResponse)),
+                {
+                    onSuccess: Function.constVoid,
+                    onFailure: () => {
+                        process.exitCode = 1;
+                    },
+                },
+            );
+        };
+
+        channel.on('message', (message: unknown) => {
+            const fallbackId = Predicate.hasProperty(message, 'id') && Predicate.isNumber(message.id) ? message.id : 0;
+            Effect.runCallback(runRequest(message), {
+                onExit: Exit.match({
+                    onSuccess: ({ id, value }) => {
+                        Result.match(
+                            Result.try(() => channel.postMessage({ id, ok: true, value } satisfies WorkerResponse)),
+                            {
+                                onSuccess: Function.constVoid,
+                                onFailure: (error) => postFailure(id, error),
+                            },
+                        );
+                    },
+                    onFailure: (cause) => {
+                        const [first] = Cause.prettyErrors(cause);
+                        postFailure(fallbackId, first ?? new Error(Cause.pretty(cause)));
+                    },
+                }),
+            });
+        });
+    },
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

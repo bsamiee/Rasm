@@ -6,7 +6,7 @@ import { executor } from '#/executor';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const upgrade = executor(
     Schema.Struct({
         dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
         commands: Schema.NonEmptyArray(
@@ -33,4 +33,4 @@ const execute = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { upgrade };

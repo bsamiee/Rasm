@@ -2,40 +2,33 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 import { createZipArchive, ZipEntry } from 'node:zlib';
+import { Option, Result, Schema } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-interface ZipInput {
-    readonly name: string;
-    readonly source: string;
-    readonly mode: number;
-}
+class ZipInput extends Schema.Opaque<ZipInput>()(
+    Schema.Struct({
+        name: Schema.String,
+        source: Schema.String,
+        mode: Schema.Finite,
+    }),
+) {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isZipInput = (value: unknown): value is ZipInput => typeof value === 'object' && value !== null && 'name' in value && 'source' in value && 'mode' in value && typeof value.name === 'string' && typeof value.source === 'string' && typeof value.mode === 'number';
-
-const decodeRequest = (raw: unknown): { readonly destination: string; readonly entries: readonly ZipInput[] } => {
-    if (typeof raw !== 'object' || raw === null || !('destination' in raw) || !('entries' in raw) || typeof raw.destination !== 'string' || !Array.isArray(raw.entries) || !raw.entries.every(isZipInput)) {
-        throw new TypeError('Invalid zip worker request payload');
-    }
-    return { destination: raw.destination, entries: raw.entries };
-};
-
-const openEntries = function* (items: readonly ZipInput[]) {
-    for (const { name, source, mode } of items) {
-        yield ZipEntry.createStream(name, createReadStream(source), { mode });
-    }
-};
+class ZipRequest extends Schema.Opaque<ZipRequest>()(
+    Schema.Struct({
+        destination: Schema.String,
+        entries: Schema.Array(ZipInput),
+    }),
+) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const port = parentPort;
-if (port === null) {
-    throw new Error('Zip worker started without a parent message port');
-}
-const { destination, entries } = decodeRequest(workerData);
-await pipeline(createZipArchive(openEntries(entries)), createWriteStream(destination));
+const port = Option.fromNullishOr(parentPort).pipe(
+    Result.fromOption(() => new Error('Zip worker started without a parent message port')),
+    Result.getOrThrow,
+);
+const { destination, entries } = Result.getOrThrow(Schema.decodeUnknownResult(ZipRequest)(workerData));
+await pipeline(createZipArchive(entries.map(({ name, source, mode }) => ZipEntry.createStream(name, createReadStream(source), { mode }))), createWriteStream(destination));
 port.postMessage(true);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

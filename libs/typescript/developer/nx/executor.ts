@@ -1,8 +1,12 @@
-import type { NodeServices } from '@effect/platform-node/NodeServices';
+import type * as NodeServices from '@effect/platform-node/NodeServices';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId } from '@nx/devkit/internal';
 import { Cause, Config, ConfigProvider, Console, Effect, Pull, Record, Schema, type Scope, Stream, String } from 'effect';
 import { runtime } from '#/runtime';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type ExecutorOptions = Schema.Decoder<object> & { readonly fields: object };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -15,13 +19,13 @@ class Run extends Schema.Opaque<Run>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeOptions = <S extends Schema.Decoder<object> & { readonly fields: object }>(options: S) =>
+const decodeOptions = <S extends ExecutorOptions>(options: S) =>
     Effect.fnUntraced(function* (raw: unknown) {
         const [stated, { dryRun, __unparsed__: words }] = yield* Effect.all([Schema.decodeUnknownEffect(options)(raw), Schema.decodeUnknownEffect(Run)(raw)]);
         return { ...stated, dryRun, __unparsed__: words.filter((word) => !('dryRun' in options.fields && /^--(?:no-)?dry-?run(?:=|$)/iu.test(word))) };
     });
 
-const singleExecutor = <S extends Parameters<typeof decodeOptions>[0]>(
+const singleExecutor = <S extends ExecutorOptions>(
     options: S,
     body: (
         stated: S['Type'] & Run,
@@ -30,7 +34,7 @@ const singleExecutor = <S extends Parameters<typeof decodeOptions>[0]>(
             readonly files: Effect.Effect<readonly string[], Error>;
             readonly outputs: (target: string) => Effect.Effect<readonly string[], Error>;
         },
-    ) => Effect.fn.Return<unknown, Error | readonly Error[] | Cause.Done<string>, NodeServices | Scope.Scope>,
+    ) => Effect.fn.Return<unknown, Error | readonly Error[] | Cause.Done<string>, NodeServices.NodeServices | Scope.Scope>,
 ) => {
     const [decode, operate] = [decodeOptions(options), Effect.fnUntraced(body)];
     const execute = (raw: unknown, context: ExecutorContext) =>
@@ -65,12 +69,9 @@ const singleExecutor = <S extends Parameters<typeof decodeOptions>[0]>(
     return Object.assign(execute, { options });
 };
 
-const batchExecutor = <S extends Parameters<typeof decodeOptions>[0]>(
-    options: S,
-    body: (tasks: readonly { readonly id: string; readonly options: S['Type'] & Run; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], NodeServices>,
-) => {
+const batchExecutor = <S extends ExecutorOptions>(options: S, body: (tasks: readonly { readonly id: string; readonly options: S['Type'] & Run; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], NodeServices.NodeServices>) => {
     const decode = decodeOptions(options);
-    const execute = (...call: readonly [raw: unknown, context: ExecutorContext] | readonly [graph: TaskGraph, raw: Readonly<Record<string, unknown>>, overrides: unknown, context: ExecutorContext]) => {
+    const execute = (...call: readonly [raw: unknown, context: ExecutorContext] | readonly [graph: TaskGraph, raw: Record.ReadonlyRecord<string, unknown>, overrides: unknown, context: ExecutorContext]) => {
         const alone = call.length === 2;
         const context = alone ? call[1] : call[3];
         const { projectName = '', targetName = '', configurationName, projectGraph } = context;

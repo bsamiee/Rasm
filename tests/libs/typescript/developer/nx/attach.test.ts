@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { hash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execute as attach } from '@rasm/nx/executors/attach';
+import { attach } from '@rasm/nx/executors/attach';
 import { prependPath, it as workspaced } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 

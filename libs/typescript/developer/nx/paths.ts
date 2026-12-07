@@ -1,5 +1,5 @@
 import { createRequire, findPackageJSON } from 'node:module';
-import { isAbsolute, posix, relative } from 'node:path';
+import { dirname, isAbsolute, posix, relative } from 'node:path';
 import { normalizePath } from '@nx/devkit';
 import { Array, Option, Result, Schema, UndefinedOr } from 'effect';
 
@@ -9,10 +9,12 @@ const WORKSPACE_MANIFESTS = ['package.json', 'pnpm-workspace.yaml', 'lerna.json'
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PackageManifest = Schema.Struct({
-    name: Schema.NonEmptyString,
-    version: Schema.optionalKey(Schema.String),
-});
+class PackageManifest extends Schema.Opaque<PackageManifest>()(
+    Schema.Struct({
+        name: Schema.NonEmptyString,
+        version: Schema.optionalKey(Schema.String),
+    }),
+) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,15 +32,29 @@ const ancestors = (at: string): readonly string[] =>
         return parent === path ? Option.none() : Option.some([parent, parent] as const);
     });
 
+const dirChain = (at: string, includeSelf = true): readonly string[] => {
+    const start = includeSelf ? at : dirname(at);
+    return includeSelf
+        ? Array.unfold(Option.some(start), (current) =>
+              Option.map(current, (dir) => {
+                  const parent = dirname(dir);
+                  return [dir, parent === dir ? Option.none() : Option.some(parent)] as const;
+              }),
+          )
+        : Array.unfold(start, (dir) => {
+              const parent = dirname(dir);
+              return parent === dir ? Option.none() : Option.some([dir, parent] as const);
+          });
+};
+
 const relativize = (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.';
 
-const readPackageManifest = (moduleUrl: string) => {
-    const manifest = findManifest(moduleUrl);
-    if (manifest === undefined) {
-        throw new Error(`No package.json found for module ${moduleUrl}`);
-    }
-    return Result.getOrThrow(Schema.decodeUnknownResult(PackageManifest)(createRequire(moduleUrl)(manifest)));
-};
+const readPackageManifest = (moduleUrl: string): PackageManifest =>
+    Option.fromUndefinedOr(findManifest(moduleUrl)).pipe(
+        Result.fromOption(() => new Error(`No package.json found for module ${moduleUrl}`)),
+        Result.flatMap((manifest) => Schema.decodeUnknownResult(PackageManifest)(createRequire(moduleUrl)(manifest))),
+        Result.getOrThrow,
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -52,6 +68,7 @@ const paths = {
     isWorkspacePath,
     normalizeRoot,
     ancestors,
+    dirChain,
     relativize,
     readPackageManifest,
 } as const;

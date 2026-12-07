@@ -17,15 +17,14 @@ const generate = (tree: Tree) =>
             const projects = Record.fromEntries(getProjects(tree));
             const rows = Record.values(projects).flatMap(({ root }) => {
                 const manifestPath = path.join(root, 'package.json');
-                if (!tree.exists(manifestPath)) {
-                    return [];
-                }
-                const { name, executors } = readJson<PackageJson>(tree, manifestPath);
-                if (executors === undefined) {
-                    return [];
-                }
-                const collection = path.join(root, executors);
-                return Object.entries(readJson<ExecutorsJson>(tree, collection).executors ?? {}).flatMap(([executor, row]) => (Predicate.isString(row) ? [] : [{ name, collection, folder: path.dirname(collection), executor, row }]));
+                const manifest = tree.exists(manifestPath) ? readJson<PackageJson>(tree, manifestPath) : undefined;
+                return Option.match(Option.fromUndefinedOr(manifest?.executors), {
+                    onNone: () => [],
+                    onSome: (collectionFile) => {
+                        const collection = path.join(root, collectionFile);
+                        return Record.toEntries(readJson<ExecutorsJson>(tree, collection).executors ?? {}).flatMap(([executor, row]) => (Predicate.isString(row) ? [] : [{ name: manifest?.name ?? '', collection, folder: path.dirname(collection), executor, row }]));
+                    },
+                });
             });
             const derived = yield* Effect.forEach(
                 rows,
@@ -39,7 +38,7 @@ const generate = (tree: Tree) =>
                         }),
                     );
                     const document: object = { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_07, version: 2, ...schema, ...(Record.isEmptyRecord(definitions) ? {} : { definitions }) };
-                    const baseRow = Record.fromEntries(Object.entries(row).filter(([key]) => key !== 'hidden'));
+                    const { hidden: _hidden, ...baseRow } = { hidden: undefined, ...row };
                     return { collection, executor, row, stated: { ...baseRow, description: schema['description'], ...(schema['hidden'] === true && { hidden: true }) }, at: path.join(folder, row.schema), document };
                 }),
             );

@@ -55,6 +55,14 @@
                 ]
             }
         },
+        "directories": {
+            "type": "array",
+            "description": "Directories created recursively before running commands, relative to the workspace root",
+            "default": [],
+            "items": {
+                "type": "string"
+            }
+        },
         "cwd": {
             "type": "string",
             "description": "Default working directory relative to the workspace root",
