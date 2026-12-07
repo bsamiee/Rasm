@@ -389,15 +389,6 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         const start = Color.clampUnit(lightness ?? 0.5);
         const at = (level: number) => bounded(Color.of('oklch', [level, chroma ?? 0, hue]));
         const extremes: Array.NonEmptyReadonlyArray<number> = prefer === undefined ? [0, 1] : [{ darker: 0, lighter: 1 }[prefer]];
-        const reach = (extreme: number) =>
-            Array.range(1, 28).reduce(
-                (bound) => {
-                    const middle = (bound.pass + bound.fail) / 2;
-                    const probe = at(middle);
-                    return satisfies(probe) ? { ...bound, pass: middle, color: probe } : { ...bound, fail: middle };
-                },
-                { pass: extreme, fail: start, color: at(extreme) },
-            );
         return Option.getOrElse(Option.liftPredicate(opaque, satisfies), () =>
             Array.match(
                 Array.filter(extremes, (extreme) => satisfies(at(extreme))),
@@ -409,7 +400,16 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
                         ),
                     onNonEmpty: (reachable) =>
                         Array.min(
-                            Array.map(reachable, reach),
+                            Array.map(reachable, (extreme) =>
+                                Array.range(1, 28).reduce(
+                                    (bound) => {
+                                        const middle = (bound.pass + bound.fail) / 2;
+                                        const probe = at(middle);
+                                        return satisfies(probe) ? { ...bound, pass: middle, color: probe } : { ...bound, fail: middle };
+                                    },
+                                    { pass: extreme, fail: start, color: at(extreme) },
+                                ),
+                            ),
                             Order.mapInput(Number.Order, ({ pass }) => Math.abs(pass - start)),
                         ).color,
                 },
