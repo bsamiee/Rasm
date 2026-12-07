@@ -323,6 +323,7 @@ const nixCached = (machine: Machine, { name, kept, repositories }: Data.TaggedEn
     });
     const database = machine.contained(dbName, ['CMD-SHELL', `pg_isready -U ${dbUser} -d ${dbUser}`], {
         image: machine.pulled(images.postgres),
+        command: ['postgres', '-c', 'shared_buffers=256MB', '-c', 'effective_cache_size=4GB', '-c', 'work_mem=16MB', '-c', 'maintenance_work_mem=128MB', '-c', 'checkpoint_completion_target=0.9', '-c', 'wal_buffers=16MB', '-c', 'max_connections=100', '-c', 'random_page_cost=1.1', '-c', 'effective_io_concurrency=200'],
         envs: [`POSTGRES_USER=${dbUser}`, `POSTGRES_DB=${dbUser}`, interpolate`POSTGRES_PASSWORD=${secrets.NIX_CACHE_DB_PASSWORD}`],
         mounts: [{ type: 'volume', source: machine.kept(dbName, { protect: true }), target: '/var/lib/postgresql/data' }],
     });
@@ -367,7 +368,7 @@ const nixCached = (machine: Machine, { name, kept, repositories }: Data.TaggedEn
                 'NIKS3_ABORT_INCOMPLETE_UPLOADS_DAYS=0',
             ],
             uploads: [
-                { file: '/run/db-url', content: interpolate`postgres://${dbUser}:${secrets.NIX_CACHE_DB_PASSWORD}@${dbName}:5432/${dbUser}?sslmode=disable\n`, permissions: '0600' },
+                { file: '/run/db-url', content: interpolate`postgres://${dbUser}:${secrets.NIX_CACHE_DB_PASSWORD}@${dbName}:5432/${dbUser}?sslmode=disable&pool_max_conns=20\n`, permissions: '0600' },
                 { file: '/run/s3-access-key', content: interpolate`${r2Token.id}\n`, permissions: '0600' },
                 { file: '/run/s3-secret-key', content: secret(r2Token.value.apply((raw) => `${hash('sha256', raw)}\n`)), permissions: '0600' },
                 { file: '/run/api-token', content: interpolate`${secrets.NIX_CACHE_API_TOKEN}\n`, permissions: '0600' },

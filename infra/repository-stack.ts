@@ -73,10 +73,12 @@ const identified = Effect.gen(function* () {
 
 const managed = <E extends string>(name: string, { description, project, secrets = description, environments, branches = {} }: { readonly description: string; readonly project: string; readonly secrets?: string; readonly environments: readonly E[]; readonly branches?: Readonly<Record<string, E>> }) => {
     const { name: repository, fullName, repoId } = new Repository(name, { name, description, ...settings }, { protect: true });
+    const alerts = new RepositoryVulnerabilityAlerts(`${name}-vulnerability-alerts`, { repository, enabled: false }).enabled;
+    const workflowPermissions = new WorkflowRepositoryPermissions(`${name}-workflow-permissions`, { repository, defaultWorkflowPermissions: 'read', canApprovePullRequestReviews: true }).defaultWorkflowPermissions;
     const doppler = new Project(project, { name: project, description: secrets }, { protect: true }).name;
     const held = Record.map(Struct.Record(environments, undefined), (_, slug) => new Environment(`${project}-${slug}`, { project: doppler, slug, name: slug }, { protect: true }).slug);
     const branched = Record.map(branches, (environment, branch) => new BranchConfig(`${project}-${branch}`, { project: doppler, environment: held[environment], name: branch }, { protect: true }).name);
-    return { repository, fullName, repoId, doppler, held, branched };
+    return { repository, fullName, repoId, alerts, workflowPermissions, doppler, held, branched };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -89,7 +91,7 @@ const repositoryStack = Effect.fnUntraced(function* (
     const listed = yield* fs.glob(['.github/ISSUE_TEMPLATE/*.yml', '!**/config.yml'], { root: workspaceRoot });
     const forms = yield* Effect.forEach(listed, (form) => Effect.flatMap(fs.readFileString(path.join(workspaceRoot, form)), Schema.decodeEffect(Form)));
     const [cloud, organization] = [[project, 'release' satisfies (typeof configs)[number]].join('-'), getZeroTrustOrganizationOutput({ accountId })];
-    const { repository, fullName, repoId, doppler, held } = managed(name, { description, project, environments: configs });
+    const { repository, fullName, repoId, alerts, workflowPermissions, doppler, held } = managed(name, { description, project, environments: configs });
     const environments = Record.map(identities, (_, environment) => {
         const created = new RepositoryEnvironment(`${name}-${environment}`, { repository, environment, deploymentBranchPolicy: { protectedBranches: false, customBranchPolicies: true } });
         const branch = new RepositoryEnvironmentDeploymentPolicy(`${name}-${environment}-main`, { repository, environment: created.environment, branchPattern: 'main' }).branchPattern;
@@ -151,8 +153,8 @@ const repositoryStack = Effect.fnUntraced(function* (
         environments: Record.map(environments, Struct.get('branch')),
         feed: new R2CustomDomain(updates.domain, { accountId, bucketName: bucket.name, domain: updates.domain, enabled: true, zoneId: getZoneOutput({ filter: { name: updates.zone } }).zoneId }).domain,
         feedSecrets,
-        alerts: new RepositoryVulnerabilityAlerts(`${name}-vulnerability-alerts`, { repository, enabled: false }).enabled,
-        workflowPermissions: new WorkflowRepositoryPermissions(`${name}-workflow-permissions`, { repository, defaultWorkflowPermissions: 'read', canApprovePullRequestReviews: true }).defaultWorkflowPermissions,
+        alerts,
+        workflowPermissions,
         labels: new IssueLabels(`${name}-labels`, { repository, labels: forms.flatMap(({ description: stated, labels }) => labels.map((label) => ({ name: label, color: palette[label], description: stated }))) }).labels,
         tailnet: tailnet.id,
         updates: new TailnetSettings('tailnet', { devicesAutoUpdatesOn: true, httpsEnabled: true, usersApprovalOn: false, aclsExternallyManagedOn: true, aclsExternalLink: interpolate`https://github.com/${fullName}/blob/HEAD/${path.relative(workspaceRoot, import.meta.filename)}` }).devicesAutoUpdatesOn,
