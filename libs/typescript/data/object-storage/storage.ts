@@ -1,5 +1,5 @@
 import { AwsClient } from 'aws4fetch';
-import { Array, Bytes, ByteSize, Cause, Config, Context, type DateTime, Duration, Effect, Layer, Match, Option, Order, pipe, Predicate, type Record, Redacted, Result, Schema, type Scope, Stream } from 'effect';
+import { Array, ByteSize, Cause, Config, Context, type DateTime, Duration, Effect, Layer, Match, Option, Order, pipe, Predicate, type Record, Redacted, Result, Schema, type Scope, Stream } from 'effect';
 import { Headers, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';
 import type { ObjectStore } from 'partial-content';
 import { type ServeContext, type ServeObjectOptions, serveObjectRaw } from 'partial-content/web';
@@ -10,37 +10,32 @@ import { StorageError } from '#/error';
 interface ObjectInfo {
     readonly key: string;
     readonly size: ByteSize.ByteSize;
-    readonly contentType?: string;
-    readonly etag?: string;
-    readonly lastModified?: DateTime.Utc;
-    readonly contentEncoding?: string;
-    readonly digest?: string;
-    readonly metadata?: Record.ReadonlyRecord<string, string>;
+    readonly contentType?: string | undefined;
+    readonly etag?: string | undefined;
+    readonly lastModified?: DateTime.Utc | undefined;
+    readonly contentEncoding?: string | undefined;
+    readonly digest?: string | undefined;
+    readonly metadata?: Record.ReadonlyRecord<string, string> | undefined;
 }
-type ObjectBody = Uint8Array | string | Stream.Stream<Uint8Array, StorageError>;
-interface ObjectRead {
-    readonly info: ObjectInfo;
-    readonly stream: Stream.Stream<Uint8Array, StorageError>;
-    readonly bytes: Effect.Effect<Uint8Array<ArrayBuffer>, StorageError>;
-}
-interface SignOptions {
-    readonly expiresIn?: Duration.Input;
-    readonly size?: ByteSize.ByteSize;
-    readonly contentType?: string;
-}
-type StorageRequest = (typeof Request)['Type'];
 interface Backend {
     readonly objects: ObjectStore;
     readonly endpoint?: Effect.Effect<URL, StorageError>;
     readonly head: (key: string) => Effect.Effect<Option.Option<ObjectInfo>, StorageError>;
-    readonly get: (key: string, options?: { readonly range?: { readonly start: number; readonly end?: number }; readonly ifMatch?: string }) => Effect.Effect<ObjectRead, StorageError>;
-    readonly put: (key: string, body: ObjectBody, options?: { readonly contentType?: string; readonly contentEncoding?: string; readonly cacheControl?: string; readonly ifNoneMatch?: '*'; readonly ifMatch?: string; readonly metadata?: Record.ReadonlyRecord<string, string> }) => Effect.Effect<ObjectInfo, StorageError>;
+    readonly get: (key: string, options: { readonly range?: { readonly start: number; readonly end?: number | undefined } | undefined; readonly ifMatch?: string | undefined }) => Effect.Effect<{ readonly info: ObjectInfo; readonly stream: Stream.Stream<Uint8Array, StorageError> }, StorageError>;
+    readonly put: (
+        key: string,
+        bytes: Uint8Array<ArrayBuffer>,
+        options: { readonly contentType?: string | undefined; readonly contentEncoding?: string | undefined; readonly cacheControl?: string | undefined; readonly metadata?: Record.ReadonlyRecord<string, string> | undefined } & (
+            | { readonly ifNoneMatch?: '*' | undefined; readonly ifMatch?: never }
+            | { readonly ifMatch?: string | undefined; readonly ifNoneMatch?: never }
+        ),
+    ) => Effect.Effect<ObjectInfo, StorageError>;
     readonly delete: (key: string) => Effect.Effect<void, StorageError>;
-    readonly deleteMany: (keys: readonly string[]) => Effect.Effect<void, StorageError>;
-    readonly copy: (sourceKey: string, destinationKey: string, options?: { readonly contentType?: string; readonly ifNoneMatch?: '*'; readonly metadata?: Record.ReadonlyRecord<string, string> }) => Effect.Effect<ObjectInfo, StorageError>;
-    readonly list: (options?: { readonly prefix?: string; readonly delimiter?: string; readonly limit?: number }) => Stream.Stream<{ readonly _tag: 'Object'; readonly info: ObjectInfo } | { readonly _tag: 'Prefix'; readonly prefix: string }, StorageError>;
+    readonly deleteMany?: (keys: readonly string[]) => Effect.Effect<void, StorageError>;
+    readonly copy?: (sourceKey: string, destinationKey: string, options: { readonly contentType?: string | undefined; readonly ifNoneMatch?: '*' | undefined; readonly metadata?: Record.ReadonlyRecord<string, string> | undefined }) => Effect.Effect<ObjectInfo, StorageError>;
+    readonly list: (options: { readonly prefix?: string | undefined; readonly delimiter?: string | undefined; readonly limit: number }) => Stream.Stream<{ readonly _tag: 'Object'; readonly info: ObjectInfo } | { readonly _tag: 'Prefix'; readonly prefix: string }, StorageError>;
     readonly abortUpload?: (key: string, uploadId: string) => Effect.Effect<void, StorageError>;
-    readonly sign?: (request: StorageRequest, options?: SignOptions) => Effect.Effect<Signed, StorageError>;
+    readonly sign?: (request: (typeof Request)['Type'], options: { readonly expiresIn?: Duration.Input | undefined; readonly size?: ByteSize.ByteSize | undefined; readonly contentType?: string | undefined }) => Effect.Effect<Signed, StorageError>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -72,33 +67,32 @@ class Signed extends Schema.Opaque<Signed>()(Schema.Struct({ url: Schema.String,
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-storage/storage/ObjectStorage', {
-    make: ({ objects, endpoint, abortUpload, sign, get, put, list, ...operations }: Backend) =>
+    make: ({ objects, endpoint, get, put, list, deleteMany, copy, abortUpload, sign, ...operations }: Backend) =>
         Effect.succeed({
             ...operations,
-            get: (key: string, options?: Parameters<Backend['get']>[1]) =>
-                Option.fromUndefinedOr(options?.range).pipe(
-                    Option.filter((range) => !isValidRange(range)),
-                    Option.match({
-                        onSome: () => StorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', key)(),
-                        onNone: () => get(key, options),
-                    }),
+            get: (key: string, options: Parameters<Backend['get']>[1] = {}) =>
+                Effect.when(StorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', key)(), Effect.succeed(Option.fromUndefinedOr(options.range).pipe(Option.exists(({ start, end = start }) => !(Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && end >= start))))).pipe(
+                    Effect.andThen(get(key, options)),
+                    Effect.map(({ info, stream }) => ({ info, stream, bytes: Stream.mkUint8Array(stream) })),
                 ),
-            put: (key: string, body: ObjectBody, options?: Parameters<Backend['put']>[2]) => (options?.ifMatch !== undefined && options.ifNoneMatch === '*' ? StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)() : put(key, body, options)),
-            list: (options: Parameters<Backend['list']>[0] = {}) => {
-                const limit = options.limit === undefined || options.limit === Number.POSITIVE_INFINITY ? undefined : Math.floor(options.limit);
-                const runList = () => {
-                    const entries = list({
-                        ...(options.prefix !== undefined && options.prefix.length > 0 ? { prefix: options.prefix } : {}),
-                        ...(options.delimiter !== undefined && options.delimiter.length > 0 ? { delimiter: options.delimiter } : {}),
-                        ...(limit === undefined ? {} : { limit }),
-                    });
-                    return limit === undefined ? entries : Stream.take(entries, limit);
-                };
-                return limit !== undefined && !(limit > 0) ? Stream.empty : runList();
-            },
+            put: (key: string, body: Uint8Array | string | Stream.Stream<Uint8Array, StorageError>, options: Parameters<Backend['put']>[2] = {}) =>
+                Match.value(body).pipe(
+                    Match.when(Predicate.isString, (text) => Effect.succeed(ENCODER.encode(text))),
+                    Match.when(Stream.isStream, (stream) => Stream.mkUint8Array(stream)),
+                    Match.orElse((bytes) => Effect.succeed(new Uint8Array(bytes))),
+                    Effect.flatMap((bytes) => put(key, bytes, options)),
+                ),
+            list: ({ prefix, delimiter, limit = Number.POSITIVE_INFINITY }: Partial<Parameters<Backend['list']>[0]> = {}) => Stream.take(list({ prefix: prefix === '' ? undefined : prefix, delimiter: delimiter === '' ? undefined : delimiter, limit: Math.floor(limit) }), limit),
+            deleteMany: (keys: readonly string[]) => deleteMany?.(keys) ?? Effect.forEach(keys, operations.delete, { concurrency: 16, discard: true }),
+            copy: (sourceKey: string, destinationKey: string, options: Parameters<NonNullable<Backend['copy']>>[2] = {}) =>
+                copy?.(sourceKey, destinationKey, options) ??
+                Effect.gen(function* () {
+                    const { info, stream } = yield* get(sourceKey, {});
+                    return yield* put(destinationKey, yield* Stream.mkUint8Array(stream), { contentType: options.contentType ?? info.contentType, contentEncoding: info.contentEncoding, ifNoneMatch: options.ifNoneMatch, metadata: options.metadata ?? info.metadata });
+                }).pipe(Effect.mapError(({ reason, key, cause }) => StorageError.of(reason, 'copy', Option.getOrUndefined(key))(cause))),
             endpoint: endpoint ?? StorageError.of({ _tag: 'Unsupported' }, 'endpoint')(),
-            abortUpload: abortUpload ?? ((key: string) => StorageError.of({ _tag: 'Unsupported' }, 'abort', key)()),
-            sign: sign ?? ((target: StorageRequest) => StorageError.of({ _tag: 'Unsupported' }, 'sign', target.key)()),
+            abortUpload: (key: string, uploadId: string) => abortUpload?.(key, uploadId) ?? StorageError.of({ _tag: 'Unsupported' }, 'abort', key)(),
+            sign: (target: (typeof Request)['Type'], options: Parameters<NonNullable<Backend['sign']>>[1] = {}) => sign?.(target, options) ?? StorageError.of({ _tag: 'Unsupported' }, 'sign', target.key)(),
             serve: Effect.fn('ObjectStorage.serve')(function* (object: ServeContext, options: Omit<ServeObjectOptions, 'onError'> = {}) {
                 const [request, context] = yield* Effect.all([HttpServerRequest.HttpServerRequest, Effect.context<never>()]);
                 const requestSignal = Predicate.hasProperty(request.source, 'signal') && request.source.signal instanceof AbortSignal ? request.source.signal : undefined;
@@ -144,42 +138,40 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
 
     // --- [OPERATIONS]
 
-    static readonly read = (info: ObjectInfo, stream: Stream.Stream<Uint8Array, StorageError>): ObjectRead => ({ info, stream, bytes: collectBytes(stream) });
-    static readonly toBytes = (body: ObjectBody): Effect.Effect<Uint8Array<ArrayBuffer>, StorageError> =>
-        Match.value(body).pipe(
-            Match.when(Predicate.isString, (text) => Effect.succeed(ENCODER.encode(text))),
-            Match.when(Predicate.isUint8Array, (bytes) => Effect.succeed(toArrayBufferBytes(bytes))),
-            Match.orElse(collectBytes),
-        );
     static readonly encodePath = (segments: readonly string[]): string =>
         segments
             .map(encodeURIComponent)
             .join('/')
             .replaceAll(/[!'()*]/gu, (char) => `%${(char.codePointAt(0) ?? 0).toString(16).toUpperCase()}`);
-    static readonly signExpiry = (key: string, expiresIn?: Duration.Input, maximum: Duration.Duration = SIGN_EXPIRY.maximum): Effect.Effect<Duration.Duration, StorageError> => {
-        const duration = expiresIn === undefined ? SIGN_EXPIRY.default : Duration.fromInputUnsafe(expiresIn);
-        return Duration.isFinite(duration) && !Duration.isGreaterThan(duration, maximum) ? duration.pipe(Duration.max(SIGN_EXPIRY.minimum), Effect.succeed) : StorageError.of({ _tag: 'ExpiryOutOfRange' }, 'sign', key)();
-    };
-    static readonly clampRange = Effect.fnUntraced(function* (key: string, range: { readonly start: number; readonly end?: number }, totalSize: ByteSize.ByteSize): Effect.fn.Return<{ readonly start: number; readonly end: number; readonly length: number }, StorageError> {
-        const size = ByteSize.toNumberUnsafe(totalSize);
-        yield* range.start >= size ? StorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', key)() : Effect.void;
-        const end = Math.min(range.end ?? size - 1, size - 1);
-        return { start: range.start, end, length: end - range.start + 1 };
+    static readonly signExpiry = (key: string, expiresIn: Duration.Input = SIGN_EXPIRY.default, maximum: Duration.Duration = SIGN_EXPIRY.maximum) =>
+        Effect.succeed(Duration.fromInputUnsafe(expiresIn)).pipe(
+            Effect.filterOrFail(
+                (duration) => Duration.isFinite(duration) && !Duration.isGreaterThan(duration, maximum),
+                () => StorageError.of({ _tag: 'ExpiryOutOfRange' }, 'sign', key)(),
+            ),
+            Effect.map(Duration.max(SIGN_EXPIRY.minimum)),
+        );
+    static readonly preconditionFails = (current: Option.Option<ObjectInfo>, { ifMatch, ifNoneMatch }: { readonly ifMatch?: string | undefined; readonly ifNoneMatch?: '*' | undefined }) =>
+        (ifNoneMatch === '*' && Option.isSome(current)) || (ifMatch !== undefined && !Option.exists(current, ({ etag }) => ifMatch === '*' || etag === ifMatch));
+    static readonly resolveRead = Effect.fnUntraced(function* (key: string, info: ObjectInfo, { range, ifMatch }: Parameters<Backend['get']>[1]) {
+        const size = ByteSize.toNumberUnsafe(info.size);
+        const served = Option.map(Option.fromUndefinedOr(range), ({ start, end = size - 1 }) => ({ start, end: Math.min(end, size - 1) }));
+        yield* Effect.when(StorageError.of({ _tag: 'PreconditionFailed' }, 'get', key)(), Effect.succeed(ObjectStorage.preconditionFails(Option.some(info), { ifMatch })));
+        yield* Effect.when(StorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', key)(), Effect.succeed(served.pipe(Option.exists(({ start }) => start >= size))));
+        return { info: Option.match(served, { onNone: () => info, onSome: ({ start, end }) => ({ ...info, size: ByteSize.bytes(end - start + 1) }) }), range: served };
     });
-    static readonly groupEntries = <A>(items: Iterable<A>, keyOf: (item: A) => string, options: { readonly prefix?: string | undefined; readonly delimiter?: string | undefined } = {}): readonly ({ readonly _tag: 'Object'; readonly item: A } | { readonly _tag: 'Prefix'; readonly prefix: string })[] => {
-        const prefix = options.prefix ?? '';
-        const delimiter = options.delimiter !== undefined && options.delimiter.length > 0 ? options.delimiter : undefined;
-        const mapped = Iterator.from(items)
-            .filter((item) => keyOf(item).startsWith(prefix))
-            .toArray()
-            .toSorted((left, right) => Order.String(keyOf(left), keyOf(right)))
-            .map((item) => {
-                const key = keyOf(item);
-                const cut = delimiter === undefined ? -1 : key.indexOf(delimiter, prefix.length);
-                return delimiter === undefined || cut === -1 ? { _tag: 'Object' as const, item } : { _tag: 'Prefix' as const, prefix: key.slice(0, cut + delimiter.length) };
-            });
-        return Array.dedupeAdjacentWith(mapped, (left, right) => left._tag === 'Prefix' && right._tag === 'Prefix' && left.prefix === right.prefix);
-    };
+    static readonly groupEntries = <A extends Pick<ObjectInfo, 'key'>>(items: Iterable<A>, { prefix = '', delimiter }: Parameters<Backend['list']>[0]) =>
+        Array.dedupeAdjacentWith(
+            Iterator.from(items)
+                .filter(({ key }) => key.startsWith(prefix))
+                .toArray()
+                .toSorted(Order.mapInput(Order.String, ({ key }: A) => key))
+                .map((info) => {
+                    const cut = delimiter === undefined ? -1 : info.key.indexOf(delimiter, prefix.length);
+                    return delimiter === undefined || cut === -1 ? { _tag: 'Object' as const, info } : { _tag: 'Prefix' as const, prefix: info.key.slice(0, cut + delimiter.length) };
+                }),
+            (left, right) => left._tag === 'Prefix' && right._tag === 'Prefix' && left.prefix === right.prefix,
+        );
     static readonly sigV4 = (bucket: string, config: Effect.Success<typeof awsEnvConfig>) => {
         const signer = new AwsClient({
             accessKeyId: Redacted.value(config.accessKeyId),
@@ -198,7 +190,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                     Effect.flatMap(Effect.fromOption(() => StorageError.of({ _tag: 'Unavailable' }, 'endpoint')(cause))),
                 ),
         });
-        const sign = Effect.fnUntraced(function* (target: StorageRequest, options: SignOptions = {}) {
+        const sign: NonNullable<Backend['sign']> = Effect.fnUntraced(function* (target, options) {
             const expires = Math.floor(Duration.toSeconds(yield* ObjectStorage.signExpiry(target.key, options.expiresIn)));
             const created = { 'If-None-Match': '*' };
             const contentType = options.contentType === undefined ? {} : { 'Content-Type': options.contentType };
@@ -234,13 +226,6 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
 
     static readonly layer = <E = never, R = never>(build: Effect.Effect<Backend, E, R | Scope.Scope>) => build.pipe(Effect.flatMap(ObjectStorage.make), Layer.effect(ObjectStorage));
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isValidRange = ({ start, end }: { readonly start: number; readonly end?: number }) => Number.isSafeInteger(start) && start >= 0 && (end === undefined || (Number.isSafeInteger(end) && end >= start));
-const isArrayBufferBytes = (bytes: Uint8Array): bytes is Uint8Array<ArrayBuffer> => bytes.buffer[Symbol.toStringTag] === 'ArrayBuffer';
-const toArrayBufferBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => (isArrayBufferBytes(bytes) ? bytes : new Uint8Array(bytes));
-const collectBytes = (stream: Stream.Stream<Uint8Array, StorageError>): Effect.Effect<Uint8Array<ArrayBuffer>, StorageError> => Stream.runCollect(stream).pipe(Effect.map(Bytes.concat));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

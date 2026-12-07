@@ -1,4 +1,4 @@
-import { ByteSize, Context, DateTime, Effect, Layer, Option, Record, Stream } from 'effect';
+import { ByteSize, Context, DateTime, Effect, Layer, Option, Record, Stream, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { type MemoryObject, memoryStore } from 'partial-content/memory';
@@ -9,104 +9,48 @@ import { ObjectStorage } from '#/storage';
 
 type Backend = Effect.Success<Parameters<typeof ObjectStorage.layer>[0]>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const digestService = Layer.build(Digest.layerWebCrypto).pipe(Effect.scoped, Effect.map(Context.get(Digest.Digest)));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const readRange = (key: string, info: Option.Option.Value<Effect.Success<ReturnType<Backend['head']>>>, bytes: Uint8Array<ArrayBuffer>, range: { readonly start: number; readonly end?: number }) =>
-    ObjectStorage.clampRange(key, range, info.size).pipe(
-        Effect.map(({ start, end, length }) =>
-            ObjectStorage.read(
-                { ...info, size: ByteSize.bytes(length) },
-                Stream.suspend(() => Stream.make(bytes.slice(start, end + 1))),
-            ),
-        ),
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Memory = {
     layer: (initial: Record.ReadonlyRecord<string, Uint8Array | string> = {}) =>
         ObjectStorage.layer(
             Effect.gen(function* () {
-                const digester = yield* digestService;
-                const objects: Record<string, MemoryObject> = {};
-                const entries = new Map<string, { readonly info: Option.Option.Value<Effect.Success<ReturnType<Backend['head']>>> & { readonly digest: string; readonly etag: string }; readonly bytes: Uint8Array<ArrayBuffer> }>();
-                const store = (
-                    key: string,
-                    bytes: Uint8Array<ArrayBuffer>,
-                    digest: string,
-                    lastModified: DateTime.Utc,
-                    metadata: {
-                        readonly contentType?: string | undefined;
-                        readonly contentEncoding?: string | undefined;
-                        readonly metadata?: Record.ReadonlyRecord<string, string> | undefined;
-                    },
-                ) => {
-                    const etag = `"${digest}"`;
-                    const headers = {
-                        ...(metadata.contentType === undefined ? {} : { contentType: metadata.contentType }),
-                        ...(metadata.contentEncoding === undefined ? {} : { contentEncoding: metadata.contentEncoding }),
-                    };
-                    const info = {
-                        key,
-                        size: ByteSize.bytes(bytes.byteLength),
-                        etag,
-                        lastModified,
-                        digest,
-                        ...headers,
-                        ...(metadata.metadata === undefined ? {} : { metadata: { ...metadata.metadata } }),
-                    };
-                    const object: MemoryObject = { body: bytes, etag, lastModified: DateTime.formatIso(lastModified), digest, ...headers };
-                    Reflect.defineProperty(objects, key, { value: object, writable: true, enumerable: true, configurable: true });
-                    entries.set(key, { info, bytes });
-                    return info;
-                };
-                const remove = (key: string) => {
-                    Reflect.deleteProperty(objects, key);
-                    entries.delete(key);
-                };
-                const put: Backend['put'] = Effect.fnUntraced(function* (key, body, options = {}) {
-                    const bytes = yield* ObjectStorage.toBytes(body);
-                    const [hash, now] = yield* Effect.all([digester.digest(Digest.sha256, bytes), DateTime.now]);
-                    const existing = entries.get(key);
-                    const preconditionFailed = (options.ifNoneMatch === '*' && existing !== undefined) || (options.ifMatch !== undefined && (existing === undefined || (options.ifMatch !== '*' && existing.info.etag !== options.ifMatch)));
-                    yield* preconditionFailed ? StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)() : Effect.void;
-                    return store(key, bytes, Base64.encode(hash), now, options);
-                });
-                yield* Effect.forEach(Record.toEntries(initial), ([key, value]) => put(key, value), { concurrency: 'unbounded', discard: true });
+                const digester = yield* Digest.Digest;
+                const objects: Record<string, Omit<MemoryObject, 'body'> & { readonly body: Uint8Array<ArrayBuffer>; readonly info: Effect.Success<ReturnType<Backend['put']>> }> = {};
                 return {
                     objects: memoryStore({ objects }),
-                    head: (key) => Effect.sync(() => Option.fromUndefinedOr(entries.get(key)?.info)),
-                    get: Effect.fnUntraced(function* (key, options = {}) {
-                        const entry = yield* Option.fromUndefinedOr(entries.get(key)).pipe(Effect.fromOption(() => StorageError.of({ _tag: 'NotFound' }, 'get', key)()));
-                        yield* options.ifMatch !== undefined && options.ifMatch !== '*' && entry.info.etag !== options.ifMatch ? StorageError.of({ _tag: 'PreconditionFailed' }, 'get', key)() : Effect.void;
-                        return yield* Option.fromUndefinedOr(options.range).pipe(
-                            Option.match({
-                                onNone: () => Effect.succeed(ObjectStorage.read(entry.info, entry.bytes.byteLength === 0 ? Stream.empty : Stream.suspend(() => Stream.make(new Uint8Array(entry.bytes))))),
-                                onSome: (range) => readRange(key, entry.info, entry.bytes, range),
-                            }),
-                        );
+                    head: (key) => Effect.sync(() => Option.map(Record.get(objects, key), Struct.get('info'))),
+                    get: Effect.fnUntraced(function* (key, options) {
+                        const entry = yield* Effect.fromOption(Record.get(objects, key), StorageError.of({ _tag: 'NotFound' }, 'get', key));
+                        const { info, range } = yield* ObjectStorage.resolveRead(key, entry.info, options);
+                        return { info, stream: Stream.sync(() => Option.match(range, { onNone: () => new Uint8Array(entry.body), onSome: ({ start, end }) => entry.body.slice(start, end + 1) })) };
                     }),
-                    put,
-                    delete: (key) => Effect.sync(() => remove(key)),
-                    deleteMany: (keys) => Effect.sync(() => keys.forEach(remove)),
-                    copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options = {}) {
-                        const source = yield* Option.fromUndefinedOr(entries.get(sourceKey)).pipe(Effect.fromOption(() => StorageError.of({ _tag: 'NotFound' }, 'copy', sourceKey)()));
-                        const now = yield* DateTime.now;
-                        yield* options.ifNoneMatch === '*' && entries.has(destinationKey) ? StorageError.of({ _tag: 'PreconditionFailed' }, 'copy', destinationKey)() : Effect.void;
-                        return store(destinationKey, source.bytes, source.info.digest, now, {
-                            contentType: options.contentType ?? source.info.contentType,
-                            contentEncoding: source.info.contentEncoding,
-                            metadata: options.metadata ?? source.info.metadata,
-                        });
+                    put: Effect.fnUntraced(function* (key, bytes, options) {
+                        const [hash, lastModified] = yield* Effect.all([digester.digest(Digest.sha256, bytes), DateTime.now]);
+                        yield* Effect.when(StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), Effect.succeed(ObjectStorage.preconditionFails(Option.map(Record.get(objects, key), Struct.get('info')), options)));
+                        const digest = Base64.encode(hash);
+                        const etag = `"${digest}"`;
+                        const info = { key, size: ByteSize.bytes(bytes.byteLength), contentType: options.contentType, etag, lastModified, contentEncoding: options.contentEncoding, digest, metadata: options.metadata };
+                        const object = {
+                            body: bytes,
+                            etag,
+                            lastModified: DateTime.formatIso(lastModified),
+                            digest,
+                            ...(options.contentType === undefined ? {} : { contentType: options.contentType }),
+                            ...(options.contentEncoding === undefined ? {} : { contentEncoding: options.contentEncoding }),
+                            info,
+                        };
+                        Reflect.defineProperty(objects, key, { value: object, writable: true, enumerable: true, configurable: true });
+                        return info;
                     }),
-                    list: (options = {}) => Stream.suspend(() => Stream.fromIterable(ObjectStorage.groupEntries(entries.values(), ({ info }) => info.key, options).map((entry) => (entry._tag === 'Prefix' ? entry : { _tag: 'Object' as const, info: entry.item.info })))),
+                    delete: (key) =>
+                        Effect.sync(() => {
+                            Reflect.deleteProperty(objects, key);
+                        }),
+                    list: (options) => Stream.suspend(() => Stream.fromIterable(ObjectStorage.groupEntries(Record.values(objects).map(Struct.get('info')), options))),
                 } satisfies Backend;
             }),
-        ),
+        ).pipe(Layer.tap((context) => Effect.forEach(Record.toEntries(initial), ([key, body]) => Context.get(context, ObjectStorage).put(key, body), { discard: true }))),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

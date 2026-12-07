@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import { constants, copyFile, mkdir, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, format, isAbsolute, join, normalize, parse, posix, relative, resolve, sep, toNamespacedPath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Array, ByteSize, Config, DateTime, Effect, Function, Option, Path, PlatformError, Predicate, Result, Stream } from 'effect';
+import { Array, ByteSize, Config, DateTime, Effect, Option, Path, PlatformError, Predicate, Result, Stream } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Mime } from 'effect/http';
 import { fsStore } from 'partial-content/fs';
@@ -52,11 +52,11 @@ const verifySymlinkContainment = Effect.fnUntraced(function* (root: string, targ
             Effect.catchReason('StorageError', 'NotFound', () => Effect.succeed(Result.failVoid)),
         ),
     );
-    return yield* Effect.succeed(target).pipe(Effect.filterOrFail(() => !Option.exists(found, ({ candidate, real }) => !isWithin(base, real, candidate !== target)), StorageError.of({ _tag: 'InvalidKey' }, operation, key)));
+    yield* Effect.when(StorageError.of({ _tag: 'InvalidKey' }, operation, key)(), Effect.succeed(found.pipe(Option.exists(({ candidate, real }) => !isWithin(base, real, candidate !== target)))));
+    return target;
 });
 const resolveKey = Effect.fnUntraced(function* (root: string, key: string, operation: StorageError['operation']) {
-    const validKey = !key.includes('\0') && !key.includes('\\') && key.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
-    yield* validKey ? Effect.void : StorageError.of({ _tag: 'InvalidKey' }, operation, key)();
+    yield* Effect.when(StorageError.of({ _tag: 'InvalidKey' }, operation, key)(), Effect.succeed(key.includes('\0') || key.includes('\\') || !key.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..')));
     const target = yield* hostPath.resolveWithin(root, key).pipe(
         Option.filter((candidate) => candidate !== root),
         Effect.fromOption(StorageError.of({ _tag: 'InvalidKey' }, operation, key)),
@@ -103,88 +103,60 @@ const writeAtomic = (target: string, key: string, operation: StorageError['opera
         Effect.onError(() => Effect.ignore(Effect.tryPromise({ try: () => rm(temporary, { force: true }), catch: () => undefined }))),
     );
 };
-const readFileRange = (target: string, key: string, info: ObjectInfo, range: { readonly start: number; readonly end?: number }) =>
-    ObjectStorage.clampRange(key, range, info.size).pipe(
-        Effect.map(({ start, end, length }) =>
-            ObjectStorage.read(
-                { ...info, size: ByteSize.bytes(length) },
-                Stream.suspend(() => Stream.fromAsyncIterable<Uint8Array, StorageError>(createReadStream(target, { start, end }), fail('get', key))),
-            ),
-        ),
-    );
-const assertIfMatch = (target: string, key: string, expectedEtag: string) =>
-    statFile(target, key, 'put').pipe(
-        Effect.filterOrFail((current) => Option.exists(current, ({ etag }) => expectedEtag === '*' || etag === expectedEtag), StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)),
-        Effect.asVoid,
-    );
 const makeBackend = ({ root }: DirectoryConfig): Effect.Effect<Backend> =>
     Effect.sync(() => {
         const resolvedRoot = hostPath.resolve(root);
-        const deleteOne: Backend['delete'] = (key) =>
-            resolveKey(resolvedRoot, key, 'delete').pipe(
-                Effect.flatMap((target) =>
-                    Effect.tryPromise({ try: () => rm(target, { force: true }), catch: fail('delete', key) }).pipe(
-                        Effect.catchIf(
-                            (error) => error.reason._tag === 'NotFound' || errnoCode(error.cause) === 'EISDIR' || errnoCode(error.cause) === 'ERR_FS_EISDIR',
-                            () => Effect.void,
-                        ),
-                    ),
-                ),
-            );
         const backend: Backend = {
             objects: fsStore({ root: resolvedRoot, reservedPrefix: '' }),
             head: (key) => resolveKey(resolvedRoot, key, 'head').pipe(Effect.flatMap((target) => statFile(target, key, 'head'))),
-            get: Effect.fnUntraced(function* (key, options = {}) {
+            get: Effect.fnUntraced(function* (key, options) {
                 const target = yield* resolveKey(resolvedRoot, key, 'get');
-                const info = yield* statFile(target, key, 'get').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'NotFound' }, 'get', key))));
-                yield* options.ifMatch !== undefined && options.ifMatch !== '*' && info.etag !== options.ifMatch ? StorageError.of({ _tag: 'PreconditionFailed' }, 'get', key)() : Effect.void;
-                return yield* Option.fromUndefinedOr(options.range).pipe(
-                    Option.match({
-                        onNone: () =>
-                            Effect.succeed(
-                                ObjectStorage.read(
-                                    info,
-                                    Stream.suspend(() => Stream.fromAsyncIterable<Uint8Array, StorageError>(createReadStream(target), fail('get', key))),
-                                ),
-                            ),
-                        onSome: (range) => readFileRange(target, key, info, range),
-                    }),
-                );
+                const found = yield* statFile(target, key, 'get').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'NotFound' }, 'get', key))));
+                const { info, range } = yield* ObjectStorage.resolveRead(key, found, options);
+                return { info, stream: Stream.suspend(() => Stream.fromAsyncIterable<Uint8Array, StorageError>(createReadStream(target, Option.getOrUndefined(range)), fail('get', key))) };
             }),
-            put: Effect.fnUntraced(function* (key, body, options = {}) {
+            put: Effect.fnUntraced(function* (key, bytes, options) {
                 const target = yield* resolveKey(resolvedRoot, key, 'put');
-                yield* options.ifMatch === undefined ? Effect.void : assertIfMatch(target, key, options.ifMatch);
-                const bytes = yield* ObjectStorage.toBytes(body);
+                yield* Effect.when(StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), statFile(target, key, 'put').pipe(Effect.map((current) => ObjectStorage.preconditionFails(current, options))));
                 yield* ensureParent(target, key, 'put');
                 yield* options.ifNoneMatch === '*' ? Effect.tryPromise({ try: (signal) => writeFile(target, bytes, { flag: 'wx', signal }), catch: fail('put', key) }) : writeAtomic(target, key, 'put', (temporary, signal) => writeFile(temporary, bytes, { signal }));
                 return yield* statFile(target, key, 'put').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'Unavailable' }, 'put', key))));
             }),
-            delete: deleteOne,
-            deleteMany: (keys) => Effect.forEach(keys, deleteOne, { concurrency: 8, discard: true }),
-            copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options = {}) {
+            delete: (key) =>
+                resolveKey(resolvedRoot, key, 'delete').pipe(
+                    Effect.flatMap((target) =>
+                        Effect.tryPromise({ try: () => rm(target, { force: true }), catch: fail('delete', key) }).pipe(
+                            Effect.catchIf(
+                                (error) => error.reason._tag === 'NotFound' || errnoCode(error.cause) === 'EISDIR' || errnoCode(error.cause) === 'ERR_FS_EISDIR',
+                                () => Effect.void,
+                            ),
+                        ),
+                    ),
+                ),
+            copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options) {
                 const [source, destination] = yield* Effect.all([resolveKey(resolvedRoot, sourceKey, 'copy'), resolveKey(resolvedRoot, destinationKey, 'copy')]);
                 yield* statFile(source, sourceKey, 'copy').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'NotFound' }, 'copy', sourceKey))));
                 yield* ensureParent(destination, destinationKey, 'copy');
                 yield* options.ifNoneMatch === '*' ? Effect.tryPromise({ try: () => copyFile(source, destination, constants.COPYFILE_EXCL), catch: fail('copy', destinationKey) }) : writeAtomic(destination, destinationKey, 'copy', (temporary) => copyFile(source, temporary));
                 return yield* statFile(destination, destinationKey, 'copy').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'Unavailable' }, 'copy', destinationKey))));
             }),
-            list: (options = {}) =>
+            list: (options) =>
                 Stream.unwrap(
                     Effect.tryPromise({ try: () => readdir(resolvedRoot, { recursive: true, withFileTypes: true }), catch: fail('list', options.prefix) }).pipe(
                         Effect.catchReason('StorageError', 'NotFound', () => Effect.succeed([])),
                         Effect.map((dirents) => {
                             const symlinks = new Set(dirents.filter((entry) => entry.isSymbolicLink()).map((entry) => hostPath.join(entry.parentPath, entry.name)));
                             const keys = dirents.flatMap((entry) =>
-                                !entry.isFile() || TEMP_FILE.test(entry.name) || (symlinks.size > 0 && !symlinks.isDisjointFrom(new Set(ancestorsOf(resolvedRoot, entry.parentPath)))) ? [] : [hostPath.relative(resolvedRoot, hostPath.join(entry.parentPath, entry.name)).split(hostPath.sep).join(posix.sep)],
+                                !entry.isFile() || TEMP_FILE.test(entry.name) || (symlinks.size > 0 && !symlinks.isDisjointFrom(new Set(ancestorsOf(resolvedRoot, entry.parentPath)))) ? [] : [{ key: hostPath.relative(resolvedRoot, hostPath.join(entry.parentPath, entry.name)).split(hostPath.sep).join(posix.sep) }],
                             );
-                            return Stream.fromIterable(ObjectStorage.groupEntries(keys, Function.identity, options));
+                            return Stream.fromIterable(ObjectStorage.groupEntries(keys, options));
                         }),
                     ),
                 ).pipe(
                     Stream.filterMapEffect((entry) =>
                         entry._tag === 'Prefix'
                             ? Effect.succeed(Result.succeed<ListEntry>(entry))
-                            : statFile(hostPath.resolve(resolvedRoot, entry.item), entry.item, 'list').pipe(Effect.map(Option.match({ onNone: () => Result.failVoid, onSome: (info: ObjectInfo): Result.Result<ListEntry, void> => Result.succeed({ _tag: 'Object', info }) }))),
+                            : statFile(hostPath.resolve(resolvedRoot, entry.info.key), entry.info.key, 'list').pipe(Effect.map(Option.match({ onNone: () => Result.failVoid, onSome: (info: ObjectInfo): Result.Result<ListEntry, void> => Result.succeed({ _tag: 'Object', info }) }))),
                     ),
                 ),
         };

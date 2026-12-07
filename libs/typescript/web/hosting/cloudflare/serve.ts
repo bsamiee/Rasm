@@ -57,8 +57,7 @@ const buildRuntime = <const E extends Record.ReadonlyRecord<string, WebApp['env'
                 ],
                 { concurrency: 'unbounded' },
             );
-            const signing = Option.isSome(s3Endpoint) ? yield* ObjectStorage.awsEnvConfig : undefined;
-            return R2.layer({ bucket, name: app.resourceName(environment, variable), ...(signing === undefined ? {} : { signing }) });
+            return R2.layer({ bucket, name: app.resourceName(environment, variable), signing: Option.isSome(s3Endpoint) ? yield* ObjectStorage.awsEnvConfig : undefined });
         }),
         postgres: (variable) => Effect.map(readBinding('postgres', variable), ({ connectionString }) => Redacted.make(connectionString)),
         kv: (variable) => Effect.map(readBinding('kv', variable), Worker.kv),

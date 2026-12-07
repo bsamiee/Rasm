@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { Readable } from 'node:stream';
 import { BlobSASPermissions, BlobServiceClient, type ContainerClient, isRestError, StorageOAuthScopes, type StoragePipelineOptions, StorageSharedKeyCredential } from '@azure/storage-blob';
-import { ByteSize, Config, DateTime, Duration, Effect, Option, Predicate, type Record, Redacted, Stream } from 'effect';
+import { ByteSize, Config, DateTime, Duration, Effect, Option, Predicate, type Record, Redacted, Stream, UndefinedOr } from 'effect';
 import { type AzureBlobDownloadResponse, azureStore } from 'partial-content/azure';
 import { StorageError } from '#/error';
 import { ObjectStorage } from '#/storage';
@@ -43,18 +43,15 @@ const blobInfo = (
         readonly contentEncoding?: string | undefined;
         readonly metadata?: Record.ReadonlyRecord<string, string> | undefined;
     },
-): Option.Option.Value<Effect.Success<ReturnType<Backend['head']>>> => {
-    const lastModified = data.lastModified === undefined ? undefined : Option.getOrUndefined(DateTime.make(data.lastModified));
-    return {
-        key,
-        size: ByteSize.bytes(data.contentLength ?? 0),
-        ...(data.contentType === undefined ? {} : { contentType: data.contentType }),
-        ...(data.etag === undefined ? {} : { etag: data.etag }),
-        ...(lastModified === undefined ? {} : { lastModified }),
-        ...(data.contentEncoding === undefined ? {} : { contentEncoding: data.contentEncoding }),
-        ...(data.metadata === undefined ? {} : { metadata: data.metadata }),
-    };
-};
+) => ({
+    key,
+    size: ByteSize.bytes(data.contentLength ?? 0),
+    contentType: data.contentType,
+    etag: data.etag,
+    lastModified: Option.fromUndefinedOr(data.lastModified).pipe(Option.flatMap(DateTime.make), Option.getOrUndefined),
+    contentEncoding: data.contentEncoding,
+    metadata: data.metadata,
+});
 const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError> = Effect.fnUntraced(function* ({ connectionString, container, containerClient: existing, options: pipelineOptions }: AzureConfig) {
     const containerClient =
         existing ??
@@ -72,11 +69,6 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
             Effect.map((properties) => Option.some(blobInfo(key, properties))),
             Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
         );
-    const remove: Backend['delete'] = (key) =>
-        Effect.tryPromise({
-            try: (abortSignal) => containerClient.getBlobClient(key).deleteIfExists({ abortSignal }),
-            catch: fail('delete', key),
-        }).pipe(Effect.asVoid);
     return {
         objects: azureStore({
             containerClient: {
@@ -110,34 +102,31 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
             reservedPrefix: '',
         }),
         head,
-        get: Effect.fnUntraced(function* (key, options = {}) {
-            const { range } = options;
-            const count = range?.end === undefined ? undefined : range.end - range.start + 1;
+        get: Effect.fnUntraced(function* (key, { range, ifMatch }) {
             const response = yield* Effect.tryPromise({
                 try: (abortSignal) =>
-                    containerClient.getBlobClient(key).download(range?.start, count, {
-                        ...(options.ifMatch === undefined ? {} : { conditions: { ifMatch: options.ifMatch } }),
-                        abortSignal,
-                    }),
+                    containerClient.getBlobClient(key).download(
+                        range?.start,
+                        UndefinedOr.map(range?.end, (end) => end - (range?.start ?? 0) + 1),
+                        { conditions: ifMatch === undefined ? {} : { ifMatch }, abortSignal },
+                    ),
                 catch: fail('get', key),
             });
             const { readableStreamBody } = response;
-            const stream =
-                readableStreamBody === undefined
-                    ? Stream.empty
-                    : Stream.fromAsyncIterable(readableStreamBody, fail('get', key)).pipe(
-                          Stream.map((chunk) => (Predicate.isString(chunk) ? Buffer.from(chunk) : chunk)),
-                          Stream.ensuring(
-                              Effect.sync(() => {
-                                  readableStreamBody.destroy();
-                              }),
-                          ),
-                      );
-            return ObjectStorage.read(blobInfo(key, response), stream);
+            return {
+                info: blobInfo(key, response),
+                stream: Option.match(Option.fromUndefinedOr(readableStreamBody), {
+                    onNone: () => Stream.empty,
+                    onSome: (body) =>
+                        Stream.fromAsyncIterable(body, fail('get', key)).pipe(
+                            Stream.map((chunk) => (Predicate.isString(chunk) ? Buffer.from(chunk) : chunk)),
+                            Stream.ensuring(Effect.sync(() => body.destroy())),
+                        ),
+                }),
+            };
         }),
-        put: Effect.fnUntraced(function* (key, body, options = {}) {
-            const bytes = yield* ObjectStorage.toBytes(body);
-            const uploaded = yield* Effect.tryPromise({
+        put: (key, bytes, options) =>
+            Effect.tryPromise({
                 try: (abortSignal) =>
                     containerClient.getBlockBlobClient(key).uploadData(bytes, {
                         blobHTTPHeaders: {
@@ -145,17 +134,18 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
                             ...(options.contentEncoding === undefined ? {} : { blobContentEncoding: options.contentEncoding }),
                             ...(options.cacheControl === undefined ? {} : { blobCacheControl: options.cacheControl }),
                         },
-                        ...(options.metadata === undefined ? {} : { metadata: { ...options.metadata } }),
-                        ...(options.ifNoneMatch === undefined && options.ifMatch === undefined ? {} : { conditions: { ...(options.ifNoneMatch === undefined ? {} : { ifNoneMatch: options.ifNoneMatch }), ...(options.ifMatch === undefined ? {} : { ifMatch: options.ifMatch }) } }),
+                        metadata: { ...options.metadata },
+                        conditions: { ...(options.ifNoneMatch === undefined ? {} : { ifNoneMatch: options.ifNoneMatch }), ...(options.ifMatch === undefined ? {} : { ifMatch: options.ifMatch }) },
                         abortSignal,
                     }),
                 catch: fail('put', key),
-            });
-            return blobInfo(key, { contentLength: bytes.byteLength, contentType: options.contentType, etag: uploaded.etag, lastModified: uploaded.lastModified, contentEncoding: options.contentEncoding, metadata: options.metadata });
-        }),
-        delete: remove,
-        deleteMany: (keys) => Effect.forEach(keys, remove, { concurrency: 16, discard: true }),
-        copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options = {}) {
+            }).pipe(Effect.map((uploaded) => blobInfo(key, { contentLength: bytes.byteLength, contentType: options.contentType, etag: uploaded.etag, lastModified: uploaded.lastModified, contentEncoding: options.contentEncoding, metadata: options.metadata }))),
+        delete: (key) =>
+            Effect.tryPromise({
+                try: (abortSignal) => containerClient.getBlobClient(key).deleteIfExists({ abortSignal }),
+                catch: fail('delete', key),
+            }).pipe(Effect.asVoid),
+        copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options) {
             const sourceClient = containerClient.getBlobClient(sourceKey);
             const { credential } = sourceClient;
             const now = yield* DateTime.now;
@@ -188,8 +178,8 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
             });
             return Option.getOrElse(yield* head(destinationKey), () => blobInfo(destinationKey, { etag: copied.etag, lastModified: copied.lastModified, contentType: options.contentType, metadata: options.metadata }));
         }),
-        list: ({ delimiter, limit, prefix } = {}) => {
-            const pageOptions = limit === undefined ? {} : { maxPageSize: Math.min(limit, 5000) };
+        list: ({ delimiter, limit, prefix }) => {
+            const pageOptions = { maxPageSize: Math.min(limit, 5000) };
             return Effect.abortSignal.pipe(
                 Effect.map((abortSignal) => {
                     const listOptions = { abortSignal, includeMetadata: true, ...(prefix === undefined ? {} : { prefix }) };
@@ -202,7 +192,7 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
                 Stream.flattenIterable,
             );
         },
-        sign: Effect.fnUntraced(function* (target, options = {}) {
+        sign: Effect.fnUntraced(function* (target, options) {
             const request = yield* ObjectStorage.Request.matchOrElse(
                 target,
                 {
@@ -219,7 +209,7 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
                             sasOptions: {},
                         }),
                 },
-                StorageError.of({ _tag: 'Unsupported' }, 'sign', target.key),
+                () => StorageError.of({ _tag: 'Unsupported' }, 'sign', target.key)(),
             );
             const [now, duration] = yield* Effect.all([DateTime.now, ObjectStorage.signExpiry(target.key, options.expiresIn, Duration.infinity)]);
             const expiresOn = DateTime.addDuration(now, duration).pipe(DateTime.toDateUtc);
