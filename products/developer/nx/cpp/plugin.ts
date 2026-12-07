@@ -549,10 +549,9 @@ const inferProjects = (entry: EvaluatedTree, options: Options, context: PluginCo
                   ]
                 : []),
         ];
-        const fallbackPresets = configuring ? configures : [];
         const activeRows = [...building, ...linted, ...fixing, ...tested];
         const sourceRows = activeRows.length > 0 ? activeRows : rows;
-        const activePlatformSets = (sourceRows.length > 0 ? sourceRows.map(({ configuration }) => configuration.configure) : fallbackPresets).map((preset) => presetPlatforms[preset]);
+        const activePlatformSets = (configuring ? configures : sourceRows.map(({ configuration }) => configuration.configure)).map((preset) => presetPlatforms[preset]);
         const uniquePlatforms = activePlatformSets.length > 0 && activePlatformSets.every(Predicate.isNotUndefined) ? Array.dedupe(activePlatformSets.flat()).toSorted() : [];
         const platforms = uniquePlatforms.length > 0 && uniquePlatforms.length < ALL_PLATFORMS.length ? uniquePlatforms : undefined;
         const treeCleanPatterns = Array.dedupe([...(configuring ? readings.map(Struct.get('folder')).filter(context.isContained) : []), ...manifests.map(Struct.get('installed')).filter(context.isContained)]);

@@ -80,6 +80,22 @@ describe('inferred projects', () => {
         expect([graph.nodes['fixture_core']?.data.metadata?.['platforms'], graph.nodes['fixture_examples']?.data.metadata?.['platforms']]).toStrictEqual([undefined, [process.platform]]);
     });
 
+    it('leaves the tree project unconstrained while its host-conditioned tree alone holds a reply, as its configure target runs every preset', async ({ workspace }) => {
+        const host = system().replace(/^Windows_NT$/u, 'Windows');
+        const conditioned = JSON.stringify({
+            version: 10,
+            configurePresets: [
+                { name: 'portable', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}' },
+                { name: 'host-only', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}', condition: { type: 'equals', lhs: '${hostSystemName}', rhs: host }, cacheVariables: { FIXTURE_EXAMPLES: true } },
+            ],
+        });
+        const unconfigured = await workspace.write({ ...tree, 'CMakePresets.json': conditioned }).graph(cpp);
+        await workspace.execute(execute, unconfigured, 'Fixture', 'configure', 'host-only');
+        const graph = await workspace.graph(cpp);
+
+        expect([graph.nodes['Fixture']?.data.metadata?.['platforms'], graph.nodes['fixture_examples']?.data.metadata?.['platforms']]).toStrictEqual([undefined, [process.platform]]);
+    });
+
     it('keeps host inputs on C++ targets only without mutating namedInputs.default or declaring lists', ({ graphed: graph }) => {
         expect([graph.nodes['fixture_core']?.data.namedInputs, graph.nodes['Fixture']?.data.namedInputs, graph.nodes['fixture_core']?.data.targets?.['build']?.inputs, graph.nodes['Fixture']?.data.targets?.['check--cpp']?.inputs]).toStrictEqual([
             undefined,
