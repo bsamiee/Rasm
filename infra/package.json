@@ -79,7 +79,7 @@
                     "atuin": "ghcr.io/atuinsh/atuin:18.26.0",
                     "authelia": "authelia/authelia:4.39.28",
                     "niks3": "ghcr.io/mic92/niks3:v1.19.0",
-                    "postgres": "postgres:17.12-alpine3.24"
+                    "postgres": "postgres:19.0-alpine3.24"
                 }
             }
         },

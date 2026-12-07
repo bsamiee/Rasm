@@ -185,10 +185,16 @@ const proxied = Function.memoize((machine: Machine) => {
             'TRAEFIK_PROVIDERS_DOCKER_EXPOSEDBYDEFAULT=false',
             ...Option.match(machine.remote, {
                 onNone: () => [],
-                onSome: () => ['TRAEFIK_CERTIFICATESRESOLVERS_ACME_ACME_STORAGE=/var/lib/traefik/acme.json', 'TRAEFIK_CERTIFICATESRESOLVERS_ACME_ACME_TLSCHALLENGE=true', `TRAEFIK_ENTRYPOINTS_${secure}_HTTP_TLS_CERTRESOLVER=acme`],
+                onSome: () => ['TRAEFIK_CERTIFICATESRESOLVERS_ACME_ACME_STORAGE=/var/lib/traefik/acme.json', 'TRAEFIK_CERTIFICATESRESOLVERS_ACME_ACME_TLSCHALLENGE=true', `TRAEFIK_ENTRYPOINTS_${secure}_HTTP_TLS_CERTRESOLVER=acme`, `TRAEFIK_ENTRYPOINTS_${secure}_HTTP3=true`],
             }),
         ],
-        ports: Record.values(entrypoints).map((port) => ({ internal: port, external: port })),
+        ports: [
+            ...Record.values(entrypoints).map((port) => ({ internal: port, external: port })),
+            ...Option.match(machine.remote, {
+                onNone: () => [],
+                onSome: () => [{ internal: entrypoints[Machine.entrypoint], external: entrypoints[Machine.entrypoint], protocol: 'udp' }],
+            }),
+        ],
         mounts: [
             { type: 'bind', source: '/var/run', target: '/var/run', readOnly: true },
             { type: 'volume', source: machine.kept('traefik'), target: '/var/lib/traefik' },
@@ -323,9 +329,28 @@ const nixCached = (machine: Machine, { name, kept, repositories }: Data.TaggedEn
     });
     const database = machine.contained(dbName, ['CMD-SHELL', `pg_isready -U ${dbUser} -d ${dbUser}`], {
         image: machine.pulled(images.postgres),
-        command: ['postgres', '-c', 'shared_buffers=256MB', '-c', 'effective_cache_size=4GB', '-c', 'work_mem=16MB', '-c', 'maintenance_work_mem=128MB', '-c', 'checkpoint_completion_target=0.9', '-c', 'wal_buffers=16MB', '-c', 'max_connections=100', '-c', 'random_page_cost=1.1', '-c', 'effective_io_concurrency=200'],
+        command: [
+            'postgres',
+            ...Record.collect(
+                {
+                    shared_buffers: '256MB',
+                    work_mem: '16MB',
+                    maintenance_work_mem: '128MB',
+                    wal_buffers: '16MB',
+                    wal_compression: 'on',
+                    random_page_cost: '1.1',
+                    effective_io_concurrency: '200',
+                    io_max_workers: '4',
+                    autovacuum_vacuum_scale_factor: '0.05',
+                    autovacuum_analyze_scale_factor: '0.02',
+                    shared_preload_libraries: 'pg_stat_statements',
+                    log_min_duration_statement: '500',
+                },
+                (key, value) => ['-c', `${key}=${value}`],
+            ).flat(),
+        ],
         envs: [`POSTGRES_USER=${dbUser}`, `POSTGRES_DB=${dbUser}`, interpolate`POSTGRES_PASSWORD=${secrets.NIX_CACHE_DB_PASSWORD}`],
-        mounts: [{ type: 'volume', source: machine.kept(dbName, { protect: true }), target: '/var/lib/postgresql/data' }],
+        mounts: [{ type: 'volume', source: machine.kept(dbName, { protect: true }), target: '/var/lib/postgresql' }],
     });
     const { address, named, labels } = machine.routed(name, port, {
         [`traefik.http.routers.${name}.service`]: name,
@@ -340,7 +365,10 @@ const nixCached = (machine: Machine, { name, kept, repositories }: Data.TaggedEn
             github: {
                 issuer: 'https://token.actions.githubusercontent.com',
                 audience: `https://${address}`,
-                rules: [{ bound_claims: { repository: [...repositories], ref: ['refs/heads/main', 'refs/heads/update/*'] }, scopes: ['read', 'write'] }],
+                rules: [
+                    { bound_claims: { repository: [...repositories], ref: ['refs/heads/main', 'refs/heads/update/*'] }, scopes: ['read', 'write'] },
+                    { bound_claims: { repository: [...repositories], event_name: ['pull_request'] }, scopes: ['read'] },
+                ],
             },
         },
     };
@@ -368,7 +396,7 @@ const nixCached = (machine: Machine, { name, kept, repositories }: Data.TaggedEn
                 'NIKS3_ABORT_INCOMPLETE_UPLOADS_DAYS=0',
             ],
             uploads: [
-                { file: '/run/db-url', content: interpolate`postgres://${dbUser}:${secrets.NIX_CACHE_DB_PASSWORD}@${dbName}:5432/${dbUser}?sslmode=disable&pool_max_conns=20\n`, permissions: '0600' },
+                { file: '/run/db-url', content: interpolate`postgres://${dbUser}:${secrets.NIX_CACHE_DB_PASSWORD}@${dbName}:5432/${dbUser}?sslmode=disable&pool_max_conns=20&pool_min_conns=2&pool_max_conn_idle_time=5m\n`, permissions: '0600' },
                 { file: '/run/s3-access-key', content: interpolate`${r2Token.id}\n`, permissions: '0600' },
                 { file: '/run/s3-secret-key', content: secret(r2Token.value.apply((raw) => `${hash('sha256', raw)}\n`)), permissions: '0600' },
                 { file: '/run/api-token', content: interpolate`${secrets.NIX_CACHE_API_TOKEN}\n`, permissions: '0600' },
