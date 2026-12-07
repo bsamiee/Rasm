@@ -64,59 +64,11 @@ const ReporterOptions = Schema.Struct({
 
 const toFilePath = UndefinedOr.liftThrowable(fileURLToPath);
 
-const isUserCaller = () => {
+const recordUserEnv = (environment: Set<string | symbol>, keys: readonly (string | symbol)[]) => {
     const script = getCallSites().find(({ scriptName }) => scriptName !== '' && scriptName !== import.meta.url && !scriptName.startsWith('node:'))?.scriptName ?? '';
     const caller = toFilePath(script) ?? script;
-    return isAbsolute(caller) && !caller.split(/[/\\]/u).includes('node_modules');
-};
-
-const summarizeReports = (reporters: Full['config']['reporter'], configDir: string, outputPath: string | undefined, resolveReporterOutputPath: Loader['resolveReporterOutputPath']) =>
-    reporters.map(([name, options]) => {
-        const { outputFile, outputFolder, outputDir = outputFolder } = Option.getOrElse(Schema.decodeUnknownOption(ReporterOptions)(options), () => ReporterOptions.make({}));
-        const preset = Record.get(REPORTS, name);
-        const routes = outputPath !== undefined && Option.isSome(preset);
-        const folder = Option.map(Option.firstSomeOf([preset, Option.fromUndefinedOr(outputDir)]), (fallback) => resolveReporterOutputPath(fallback, configDir, outputDir));
-        return {
-            name,
-            routes,
-            written: Option.toArray(Option.firstSomeOf([Option.map(Option.fromUndefinedOr(outputFile), (at) => resolve(configDir, at)), routes ? Option.none() : folder])),
-        };
-    });
-
-const summarizeSuites = (projects: readonly Project[], found: readonly (readonly string[])[], buildProjectsClosure: Loader['projectUtils']['buildProjectsClosure']) =>
-    Iterator.zip([projects, found])
-        .map(([project, files]) => ({
-            ...Struct.pick(project.project, ['name', 'outputDir', 'testDir']),
-            default: project.default,
-            closure: buildProjectsClosure([project])
-                .keys()
-                .map(({ project: { name } }) => name)
-                .toArray(),
-            files: [...files],
-        }))
-        .toArray();
-
-const recordUserEnv = (environment: Set<string | symbol>, keys: readonly (string | symbol)[]) => {
-    (isUserCaller() ? keys : []).forEach((key) => {
+    (isAbsolute(caller) && !caller.split(/[/\\]/u).includes('node_modules') ? keys : []).forEach((key) => {
         environment.add(key);
-    });
-};
-
-const createEnvProxy = (originalEnv: NodeJS.ProcessEnv, environment: Set<string | symbol>): NodeJS.ProcessEnv => {
-    const trackRead = (key: string | symbol) => {
-        recordUserEnv(environment, [key]);
-        return key;
-    };
-    return new Proxy(originalEnv, {
-        get: (held, key): unknown => Reflect.get(held, trackRead(key)),
-        has: (held, key) => Reflect.has(held, trackRead(key)),
-        getOwnPropertyDescriptor: (held, key) => Reflect.getOwnPropertyDescriptor(held, trackRead(key)),
-        ownKeys: (held) => {
-            const keys = Reflect.ownKeys(held);
-            recordUserEnv(environment, keys);
-            return keys;
-        },
-        set: (held, key, value) => Reflect.set(held, key, value),
     });
 };
 
@@ -134,11 +86,27 @@ const handle = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly en
     });
     const { configLoader, resolveReporterOutputPath, projectUtils } = yield* Schema.decodeUnknownEffect(Loader)(Object.assign({}, ...modules));
     const environment = new Set<string | symbol>();
+    const trackRead = (key: string | symbol) => {
+        recordUserEnv(environment, [key]);
+        return key;
+    };
     yield* Effect.acquireRelease(
         Effect.sync(() => {
             const originalEnv = process.env;
             Reflect.deleteProperty(process, '__pw_initiator__');
-            Object.assign(process, { env: createEnvProxy(originalEnv, environment) });
+            Object.assign(process, {
+                env: new Proxy(originalEnv, {
+                    get: (held, key): unknown => Reflect.get(held, trackRead(key)),
+                    has: (held, key) => Reflect.has(held, trackRead(key)),
+                    getOwnPropertyDescriptor: (held, key) => Reflect.getOwnPropertyDescriptor(held, trackRead(key)),
+                    ownKeys: (held) => {
+                        const keys = Reflect.ownKeys(held);
+                        recordUserEnv(environment, keys);
+                        return keys;
+                    },
+                    set: (held, key, value) => Reflect.set(held, key, value),
+                }),
+            });
             return originalEnv;
         }),
         (originalEnv) =>
@@ -159,7 +127,17 @@ const handle = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly en
             catch: (cause) => new Cause.UnknownError(cause, `${entry}: failed to collect test files for project ${project.project.name}`),
         }),
     );
-    const reports = summarizeReports(config.reporter, configDir, outputPath, resolveReporterOutputPath);
+    const reports = config.reporter.map(([name, options]) => {
+        const { outputFile, outputFolder, outputDir = outputFolder } = Option.getOrElse(Schema.decodeUnknownOption(ReporterOptions)(options), () => ReporterOptions.make({}));
+        const preset = Record.get(REPORTS, name);
+        const routes = outputPath !== undefined && Option.isSome(preset);
+        const folder = Option.map(Option.firstSomeOf([preset, Option.fromUndefinedOr(outputDir)]), (fallback) => resolveReporterOutputPath(fallback, configDir, outputDir));
+        return {
+            name,
+            routes,
+            written: Option.toArray(Option.firstSomeOf([Option.map(Option.fromUndefinedOr(outputFile), (at) => resolve(configDir, at)), routes ? Option.none() : folder])),
+        };
+    });
     const allWebServers = [...webServers, ...projects.flatMap(({ project }) => project.webServer)];
     return {
         environment: Array.dedupe([...environment].filter(Predicate.isString)),
@@ -168,7 +146,18 @@ const handle = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly en
         reported: Array.dedupe(reports.flatMap(({ written }) => written)),
         hasWebServer: allWebServers.length > 0,
         commands: allWebServers.flatMap(({ command, reuseExistingServer, env, wait }) => (reuseExistingServer === true && wait?.stdout === undefined && wait?.stderr === undefined && Record.isEmptyRecord(env ?? {}) ? Array.fromNullishOr(command) : [])),
-        suites: summarizeSuites(projects, found, projectUtils.buildProjectsClosure),
+        suites: Iterator.zip([projects, found])
+            .map(([project, files]) => ({
+                ...Struct.pick(project.project, ['name', 'outputDir', 'testDir']),
+                default: project.default,
+                closure: projectUtils
+                    .buildProjectsClosure([project])
+                    .keys()
+                    .map(({ project: { name } }) => name)
+                    .toArray(),
+                files: [...files],
+            }))
+            .toArray(),
     };
 }, Effect.scoped);
 
