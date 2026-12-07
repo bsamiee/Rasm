@@ -4,6 +4,7 @@ import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-unreal';
 import { unreal } from '@rasm/nx-unreal/executors/unreal';
 import { it, prependPath, type Workspace } from '@rasm/testing/nx';
+import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => {
@@ -20,6 +21,10 @@ const MARKER = {
     FabURL: 'https://www.fab.com/listings/00000000-0000-0000-0000-000000000000',
     Modules: [{ Name: 'Marker', Type: 'Runtime', PlatformAllowList: ['Mac', 'Linux'] }],
 };
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,16 +54,10 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
         const log = join(workspace.root, 'commands.log');
         vi.stubEnv('FIXTURE_LOG', log);
         prependPath(join(workspace.root, '.bin'), {
-            cmake: [
-                String.raw`printf "cmake %s\n" "$*" >> "$FIXTURE_LOG"`,
-                'case "$1" in',
-                String.raw`  --preset) mkdir -p "$PWD/build/unreal/libs/native" && printf -- "-- Build files have been written to: %s/build/unreal\n" "$PWD" ;;`,
-                '  --install) shift; shift; shift; mkdir -p "$1/lib" && printf "lib" > "$1/lib/native.a" ;;',
-                'esac',
-            ].join('\n'),
+            cmake: [String.raw`printf "cmake %s\n" "$*" >> "$FIXTURE_LOG"`, 'case "$1" in', '  --install) shift; shift; shift; mkdir -p "$1/lib" && printf "lib" > "$1/lib/native.a" ;;', 'esac'].join('\n'),
         });
         workspace.write({
-            '.gitignore': '.artifacts\n.bin\n*.log\nbuild\n',
+            '.gitignore': '.artifacts\n.bin\n*.log\n',
             'CMakePresets.json': '{ "version": 8 }',
             'libs/native/project.json': '{ "name": "native_lib" }',
             'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
@@ -71,7 +70,7 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
                 String.raw`printf "*\n" > "$pkg/Source/ThirdParty/Native/Mac/.gitignore"`,
             ].join('\n'),
             'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
-            'Plugins/Marker/Marker.uplugin': JSON.stringify({ ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib', target: 'install', configuration: 'unreal' } } } }, null, 4),
+            'Plugins/Marker/Marker.uplugin': Schema.encodeSync(Json)({ ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib', target: 'install', configuration: 'unreal' } } } }),
             'Plugins/Marker/Source/Marker/Marker.cpp': '// Copyright 2026 Rasm. All Rights Reserved.\nint marker() { return 0; }\n',
         });
         chmodSync(join(workspace.root, 'Engine/Engine/Build/BatchFiles/RunUAT.sh'), 0o755);
@@ -100,7 +99,7 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
         });
         const graph = await workspace.graph(plugin, { outputPath: '.artifacts/unreal/{projectName}' });
 
-        await expect(workspace.execute(unreal, graph, 'Bad', 'check')).rejects.toThrow(/fails Fab store checks/u);
+        await expect(workspace.execute(unreal, graph, 'Bad', 'check')).rejects.toThrow(/^Game\/Plugins\/Bad\/Bad\.uplugin: refused/u);
     });
 
     it('installs into available enabling hosts when another enabling host engine is absent and excludes generated ThirdParty .gitignore from Fab archives', async ({ workspace }) => {
@@ -110,7 +109,7 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
             'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
             'GamePresent/GamePresent.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
             'GameMissing/GameMissing.uproject': '{ "FileVersion": 3, "EngineAssociation": "../NoEngine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
-            'Plugins/Marker/Marker.uplugin': JSON.stringify({ ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } } }, null, 4),
+            'Plugins/Marker/Marker.uplugin': Schema.encodeSync(Json)({ ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } } }),
             'Plugins/Marker/Source/Marker/Marker.cpp': '// Copyright 2026 Rasm. All Rights Reserved.\nint marker() { return 0; }\n',
             'Plugins/Marker/Source/ThirdParty/Native/Mac/.gitignore': '*\n',
             '.artifacts/unreal/Marker/package/5.6/Marker/Source/ThirdParty/Native/Mac/lib/native.a': 'lib',

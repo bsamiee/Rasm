@@ -1,7 +1,7 @@
 import plugin from '@rasm/nx-unreal';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
-import { Record } from 'effect';
+import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => {
@@ -9,11 +9,9 @@ vi.mock(import('node:process'), async (actual) => {
     return { ...(await actual()), platform };
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-const serializeError = (error: unknown): never => {
-    throw new Error(JSON.stringify(error, (_, value: unknown) => (Error.isError(value) ? { ...value, message: value.message } : value)));
-};
+const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -24,7 +22,7 @@ describe('@rasm/nx-unreal projects and metadata', () => {
                 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
                 'Engine/Plugins/Bundled/Bundled.uplugin': '{ "FileVersion": 3, "VersionName": "1.0.0", "Installed": true }',
                 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "MacOnly", "Enabled": true }, { "Name": "Draft", "Enabled": true }] }',
-                'Game/Plugins/MacOnly/MacOnly.uplugin': JSON.stringify({
+                'Game/Plugins/MacOnly/MacOnly.uplugin': Schema.encodeSync(Json)({
                     FileVersion: 3,
                     Version: 1,
                     VersionName: '1.2.3',
@@ -100,14 +98,14 @@ describe('@rasm/nx-unreal projects and metadata', () => {
         expect(first.nodes['Marker']?.data.targets?.['build']?.outputs).toStrictEqual(['{workspaceRoot}/games[1]/Plugins/Marker/Saved/package']);
         expect(first.nodes['Marker']?.data.targets?.['build']?.inputs).toContain(String.raw`{workspaceRoot}/games\[1\]/Plugins/Marker/**/*`);
         expect(second.nodes['Marker']?.data.targets?.['install']?.options).toMatchObject({ users: ['games[1]/Game/Game.uproject', 'games[2]/Other/Other.uproject'] });
-        await expect(workspace.graph(plugin, { outputPath: '' }).catch(serializeError)).rejects.toThrow(/outputPath/u);
-        await expect(workspace.graph(plugin, { buildTargetName: '' }).catch(serializeError)).rejects.toThrow(/buildTargetName/u);
+        await expect(workspace.graph(plugin, { outputPath: '' })).rejects.toSatisfy(refused(/outputPath/u));
+        await expect(workspace.graph(plugin, { buildTargetName: '' })).rejects.toSatisfy(refused(/buildTargetName/u));
     });
 
     it('refuses a malformed descriptor, naming the file', async ({ workspace }) => {
         const pending = workspace.write({ 'Broken/Broken.uplugin': '{ bad' }).graph(plugin);
 
-        await expect(pending).rejects.toSatisfy(refused(/^Broken\/Broken\.uplugin does not decode/u));
+        await expect(pending).rejects.toSatisfy(refused(/^Broken\/Broken\.uplugin: undecodable/u));
     });
 
     it('handles {workspaceRoot} outputPath without double-prefixing, empty platforms for Windows-only plugins, and non-releasable empty VersionName', async ({ workspace }) => {
@@ -115,7 +113,7 @@ describe('@rasm/nx-unreal projects and metadata', () => {
             .write({
                 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
                 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "WinOnly", "Enabled": true }] }',
-                'Game/Plugins/WinOnly/WinOnly.uplugin': JSON.stringify({
+                'Game/Plugins/WinOnly/WinOnly.uplugin': Schema.encodeSync(Json)({
                     FileVersion: 3,
                     Version: 1,
                     VersionName: '',

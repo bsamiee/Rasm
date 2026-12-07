@@ -3,53 +3,18 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { paths } from '@rasm/nx/paths';
-import { Array, Cause, Config, Effect, FileSystem, Match, Option, type PlatformError, Record, Result, Schema } from 'effect';
+import { Array, Config, Data, Effect, FileSystem, Match, Option, Record, Schema, Struct } from 'effect';
 import { Ini } from 'effect/encoding';
 import { UserDirectories } from 'effect/persistence';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type UnrealPlatform = 'darwin' | 'linux';
-
-interface CompilerIdentity {
-    readonly text: string;
-    readonly stampFiles: readonly string[];
-}
-
-interface HostRegistry {
-    readonly hostPlatform: UnrealPlatform;
-    readonly hostName: 'Mac' | 'Linux';
-    readonly settings: string;
-    readonly installations: Record.ReadonlyRecord<string, string>;
-    readonly stampFiles: readonly string[];
-}
-
-interface engine {
-    readonly found: true;
-    readonly project: string;
-    readonly association: string;
-    readonly root: string;
-    readonly version: string;
-    readonly identity: string;
-    readonly digest: string;
-    readonly platform: 'Mac' | 'Linux';
-    readonly saved: string;
-    readonly binaries: string;
-    readonly scripts: string;
-    readonly stampFiles: readonly string[];
-}
+import { UnrealError } from '#/errors';
+import { Manifest } from '#/manifest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PLATFORMS: readonly UnrealPlatform[] = ['darwin', 'linux'];
-const HOST_NAMES: Record.ReadonlyRecord<UnrealPlatform, 'Mac' | 'Linux'> = { darwin: 'Mac', linux: 'Linux' };
 const XCODE_SELECT_LINK = '/var/db/xcode_select_link';
-const DEFAULT_XCODE_PLIST = '/Applications/Xcode.app/Contents/version.plist';
-const ENVIRONMENT_VARIABLES = ['DEVELOPER_DIR', 'LINUX_MULTIARCH_ROOT', 'XDG_CONFIG_HOME'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Project = Schema.fromJsonString(Schema.Struct({ EngineAssociation: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(''))) }));
 const Launcher = Schema.fromJsonString(Schema.Struct({ InstallationList: Schema.Array(Schema.Struct({ AppName: Schema.String, InstallLocation: Schema.String })) }));
 const Registry = Schema.Struct({ Installations: Schema.Record(Schema.String, Schema.String) });
 const BuildVersion = Schema.fromJsonString(Schema.Struct({ MajorVersion: Schema.Int, MinorVersion: Schema.Int }));
@@ -58,167 +23,139 @@ const BuildVersion = Schema.fromJsonString(Schema.Struct({ MajorVersion: Schema.
 
 const versionFile = (at: string) => join(at, 'Engine', 'Build', 'Build.version');
 
-const readOptionalString = (file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(file).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(''))));
+const readOptional = (file: string) =>
+    FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
+        Effect.asSome,
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+    );
 
-const readDarwinCompilerIdentity = Effect.fnUntraced(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const developerDir = yield* Config.option(Config.NonEmptyString('DEVELOPER_DIR'));
-    const stampFiles = yield* Option.match(developerDir, {
-        onSome: (dir) => Effect.succeed([resolve(dir, '..', 'version.plist')]),
-        onNone: () =>
-            fs.readLink(XCODE_SELECT_LINK).pipe(
-                Effect.map((target) => [XCODE_SELECT_LINK, resolve(dirname(XCODE_SELECT_LINK), target, '..', 'version.plist')]),
-                Effect.orElseSucceed(() => [XCODE_SELECT_LINK, DEFAULT_XCODE_PLIST]),
-            ),
-    });
-    return { text: yield* readOptionalString(stampFiles.at(-1) ?? DEFAULT_XCODE_PLIST), stampFiles } satisfies CompilerIdentity;
-});
+// --- [SERVICES] ------------------------------------------------------------------------
 
-const readLinuxCompilerIdentity = Effect.fnUntraced(function* (engineRoot: string) {
-    const multiarch = yield* Config.option(Config.NonEmptyString('LINUX_MULTIARCH_ROOT'));
-    const file = Option.match(multiarch, { onSome: (dir) => join(dir, 'ToolchainVersion.txt'), onNone: () => join(engineRoot, 'Engine', 'Config', 'Linux', 'Linux_SDK.json') });
-    const text = yield* readOptionalString(file);
-    return {
-        text:
-            text ||
-            multiarch.pipe(
-                Option.map(basename),
-                Option.getOrElse(() => ''),
-            ),
-        stampFiles: [file],
-    } satisfies CompilerIdentity;
-});
+class Engine extends Data.Class<{
+    readonly project: string;
+    readonly association: string;
+    readonly root: string;
+    readonly version: string;
+    readonly identity: string;
+    readonly host: string;
+    readonly saved: string;
+    readonly stampFiles: readonly string[];
+}> {
+    // --- [DERIVED]
 
-const loadHostRegistry = (): Effect.Effect<Option.Option<HostRegistry>, never, FileSystem.FileSystem> => {
-    const hostPlatform: UnrealPlatform | undefined = platform === 'darwin' || platform === 'linux' ? platform : undefined;
-    return hostPlatform === undefined
-        ? Effect.succeedNone
-        : Effect.gen(function* () {
-              const fs = yield* FileSystem.FileSystem;
-              const settings =
-                  hostPlatform === 'darwin'
-                      ? join(homedir(), 'Library', 'Application Support', 'Epic')
-                      : yield* UserDirectories.make({ platform: hostPlatform })
-                            .config('Epic')
-                            .pipe(Effect.orElseSucceed(() => join(homedir(), '.config', 'Epic')));
-              const installIni = join(settings, 'UnrealEngine', 'Install.ini');
-              const launcherDat = join(settings, 'UnrealEngineLauncher', 'LauncherInstalled.dat');
-              const [{ Installations }, { InstallationList }] = yield* Effect.all(
-                  [
-                      fs.readFileString(installIni).pipe(
-                          Effect.flatMap((text) => Effect.try({ try: () => Ini.parse(text), catch: (cause) => new Cause.UnknownError(cause, 'failed to parse INI') })),
-                          Effect.flatMap(Schema.decodeUnknownEffect(Registry)),
-                          Effect.orElseSucceed(() => ({ Installations: {} })),
-                      ),
-                      fs.readFileString(launcherDat).pipe(
-                          Effect.flatMap(Schema.decodeEffect(Launcher)),
-                          Effect.orElseSucceed(() => ({ InstallationList: [] })),
-                      ),
-                  ],
-                  { concurrency: 'unbounded' },
-              );
-              return Option.some({
-                  hostPlatform,
-                  hostName: HOST_NAMES[hostPlatform],
-                  settings,
-                  installations: { ...Record.fromIterableWith(InstallationList, ({ AppName, InstallLocation }) => [AppName, InstallLocation] as const), ...Installations },
-                  stampFiles: [installIni, launcherDat],
-              });
-          });
-};
+    get digest() {
+        return hash('sha256', this.identity);
+    }
+    get binaries() {
+        return join(this.root, 'Engine', 'Binaries', this.host);
+    }
+    get scripts() {
+        return join(this.root, 'Engine', 'Build', 'BatchFiles');
+    }
 
-const resolveLocation = (descriptor: string, association: string, registry: HostRegistry): Effect.Effect<{ readonly folder: Option.Option<string>; readonly candidateStamps: readonly string[] }, PlatformError.PlatformError, FileSystem.FileSystem> =>
-    Match.value(association).pipe(
-        Match.when('', () =>
-            Effect.gen(function* () {
+    // --- [HOSTS]
+
+    static readonly environment = ['DEVELOPER_DIR', 'LINUX_MULTIARCH_ROOT', 'XDG_CONFIG_HOME'];
+    static readonly hosts = {
+        darwin: {
+            name: 'Mac',
+            platforms: ['Mac'],
+            settings: Effect.sync(() => join(homedir(), 'Library', 'Application Support', 'Epic')),
+            compiler: Effect.fnUntraced(function* () {
                 const fs = yield* FileSystem.FileSystem;
-                const ancestors = paths.dirChain(dirname(descriptor));
-                return { folder: yield* Effect.findFirst(ancestors, (at) => fs.exists(versionFile(at))), candidateStamps: ancestors.map(versionFile) };
+                const developer = yield* Config.NonEmptyString('DEVELOPER_DIR').pipe(
+                    Effect.catch(() => Effect.map(fs.readLink(XCODE_SELECT_LINK), (target) => resolve(dirname(XCODE_SELECT_LINK), target))),
+                    Effect.orElseSucceed(() => '/Applications/Xcode.app/Contents/Developer'),
+                );
+                const plist = resolve(developer, '..', 'version.plist');
+                return { text: yield* readOptional(plist), stampFiles: [XCODE_SELECT_LINK, plist] };
             }),
-        ),
-        Match.when(
-            (value) => /[/\\]/u.test(value),
-            (value) => {
-                const location = resolve(dirname(descriptor), value);
-                return Effect.succeed({ folder: Option.some(location), candidateStamps: [versionFile(location)] });
-            },
-        ),
-        Match.orElse((value) => {
-            const location = registry.installations[value] ?? registry.installations[`UE_${value}`] ?? (value.startsWith('UE_') ? registry.installations[value.slice(3)] : undefined);
-            return Effect.succeed({ folder: Option.fromUndefinedOr(location), candidateStamps: location === undefined ? registry.stampFiles : [...registry.stampFiles, versionFile(location)] });
-        }),
-    );
+        },
+        linux: {
+            name: 'Linux',
+            platforms: ['Linux', 'LinuxArm64'],
+            settings: UserDirectories.make({ platform: 'linux' })
+                .config('Epic')
+                .pipe(Effect.orElseSucceed(() => join(homedir(), '.config', 'Epic'))),
+            compiler: Effect.fnUntraced(function* (root: string) {
+                const multiarch = yield* Config.option(Config.NonEmptyString('LINUX_MULTIARCH_ROOT'));
+                const file = Option.match(multiarch, { onSome: (folder) => join(folder, 'ToolchainVersion.txt'), onNone: () => join(root, 'Engine', 'Config', 'Linux', 'Linux_SDK.json') });
+                return { text: Option.orElse(yield* readOptional(file), () => Option.map(multiarch, basename)), stampFiles: [file] };
+            }),
+        },
+    };
 
-const inspectEngineRoot = Effect.fnUntraced(function* (descriptor: string, association: string, registry: HostRegistry, root: string, candidateStamps: readonly string[]) {
-    const fs = yield* FileSystem.FileSystem;
-    const buildVersionFile = versionFile(root);
-    const parsedVersion = yield* fs.readFileString(buildVersionFile).pipe(
-        Effect.mapError((cause) => new Cause.UnknownError(cause, `${descriptor} associates the engine at ${root}, which holds no Engine/Build/Build.version`)),
-        Effect.flatMap((raw) => Schema.decodeEffect(BuildVersion)(raw).pipe(Effect.map((decoded) => ({ raw, decoded })))),
-        Effect.result,
-    );
-    return yield* Result.match(parsedVersion, {
-        onFailure: (error) => Effect.succeed({ found: false as const, stampFiles: Array.dedupe([...candidateStamps, buildVersionFile]), error }),
-        onSuccess: Effect.fnUntraced(function* ({ raw, decoded }) {
-            const version = `${decoded.MajorVersion}.${decoded.MinorVersion}`;
-            const [installedBuild, compiler] = yield* Effect.all([fs.exists(join(root, 'Engine', 'Build', 'InstalledBuild.txt')), registry.hostPlatform === 'darwin' ? readDarwinCompilerIdentity() : readLinuxCompilerIdentity(root)], { concurrency: 'unbounded' });
-            const identity = [association, raw, compiler.text].join('\n');
-            return {
-                found: true as const,
-                project: descriptor,
-                association,
-                root,
-                version,
-                identity,
-                digest: hash('sha256', identity),
-                platform: registry.hostName,
-                saved: join(installedBuild ? join(registry.settings, 'UnrealEngine', version) : join(root, 'Engine'), 'Saved'),
-                binaries: join(root, 'Engine', 'Binaries', registry.hostName),
-                scripts: join(root, 'Engine', 'Build', 'BatchFiles'),
-                stampFiles: Array.dedupe([...candidateStamps, buildVersionFile, ...compiler.stampFiles]),
-            } satisfies engine;
-        }),
+    static readonly platforms = (names: readonly string[]) => Struct.keys(Engine.hosts).filter((host) => Engine.hosts[host].platforms.some((name) => names.includes(name)));
+
+    // --- [RESOLUTION]
+
+    static readonly #locate = Effect.fnUntraced(function* (project: string, association: string) {
+        const fs = yield* FileSystem.FileSystem;
+        const [, { name, settings, compiler }] = yield* Effect.fromOption(
+            Record.findFirst(Engine.hosts, (_, key) => key === platform),
+            () => UnrealError.of({ _tag: 'UnsupportedHost', platform }, project)(),
+        );
+        const epic = yield* settings;
+        const [ini, launcher, chain] = [join(epic, 'UnrealEngine', 'Install.ini'), join(epic, 'UnrealEngineLauncher', 'LauncherInstalled.dat'), paths.dirChain(dirname(project))];
+        const registry = Effect.all(
+            [
+                fs.readFileString(launcher).pipe(
+                    Effect.flatMap(Schema.decodeEffect(Launcher)),
+                    Effect.map(({ InstallationList }) => Record.fromIterableWith(InstallationList, ({ AppName, InstallLocation }) => [AppName, InstallLocation])),
+                    Effect.orElseSucceed(Record.empty<string, string>),
+                ),
+                fs.readFileString(ini).pipe(Effect.map(Ini.parse), Effect.flatMap(Schema.decodeUnknownEffect(Registry)), Effect.map(Struct.get('Installations')), Effect.orElseSucceed(Record.empty<string, string>)),
+            ],
+            { concurrency: 'unbounded' },
+        ).pipe(Effect.map(([launched, installed]) => ({ ...launched, ...installed })));
+        const { located, searched } = yield* Match.value(association).pipe(
+            Match.when('', () =>
+                Effect.map(
+                    Effect.findFirst(chain, (at) => fs.exists(versionFile(at))),
+                    (found) => ({ located: found, searched: chain.map(versionFile) }),
+                ),
+            ),
+            Match.when(
+                (value) => /[/\\]/u.test(value),
+                (value) => Effect.succeed({ located: Option.some(resolve(dirname(project), value)), searched: [] }),
+            ),
+            Match.orElse((value) => Effect.map(registry, (installations) => ({ located: Array.findFirst([value, `UE_${value}`, value.replace(/^UE_/u, '')], (key) => Record.get(installations, key)), searched: [ini, launcher] }))),
+        );
+        const root = yield* Effect.fromOption(located, () => UnrealError.of({ _tag: 'Missing', searched }, project)());
+        const missing = UnrealError.of({ _tag: 'Missing', searched: Array.dedupe([...searched, versionFile(root)]) }, project);
+        const [text, installed, identity] = yield* Effect.all([fs.readFileString(versionFile(root)).pipe(Effect.mapError(missing)), fs.exists(join(root, 'Engine', 'Build', 'InstalledBuild.txt')), compiler(root)], { concurrency: 'unbounded' });
+        const { MajorVersion, MinorVersion } = yield* Schema.decodeEffect(BuildVersion)(text).pipe(Effect.mapError(missing));
+        const version = `${MajorVersion}.${MinorVersion}`;
+        return new Engine({
+            project,
+            association,
+            root,
+            version,
+            identity: [association, text, Option.getOrElse(identity.text, () => '')].join('\n'),
+            host: name,
+            saved: join(installed ? join(epic, 'UnrealEngine', version) : join(root, 'Engine'), 'Saved'),
+            stampFiles: Array.dedupe([...searched, versionFile(root), ...identity.stampFiles]),
+        });
     });
-});
 
-const inspectEngine = Effect.fnUntraced(function* (descriptor: string, association: string, preloaded?: Option.Option<HostRegistry>) {
-    const registryOption = preloaded ?? (yield* loadHostRegistry());
-    return yield* Option.match(registryOption, {
-        onNone: () => Effect.succeed({ found: false as const, stampFiles: Array.empty<string>(), error: new Cause.UnknownError(platform, `${platform} is no supported Unreal Engine host; supported: ${PLATFORMS.join(', ')}`) }),
-        onSome: Effect.fnUntraced(function* (registry) {
-            const { folder, candidateStamps } = yield* resolveLocation(descriptor, association, registry);
-            return yield* Option.match(folder, {
-                onNone: () => {
-                    const refusal = association === '' ? 'names no engine, and no engine tree encloses it' : `names engine "${association}", which Install.ini and LauncherInstalled.dat under ${registry.settings} do not list`;
-                    return Effect.succeed({ found: false as const, stampFiles: Array.dedupe(candidateStamps), error: new Cause.NoSuchElementError(`${descriptor} ${refusal}`) });
-                },
-                onSome: (root) => inspectEngineRoot(descriptor, association, registry, root, candidateStamps),
-            });
-        }),
+    static readonly probe = (project: string, association: string) =>
+        Engine.#locate(project, association).pipe(
+            Effect.map((engine) => ({ engine: Option.some(engine), stampFiles: engine.stampFiles })),
+            Effect.catchReason(
+                'UnrealError',
+                'Missing',
+                ({ searched }) => Effect.succeed({ engine: Option.none<Engine>(), stampFiles: searched }),
+                () => Effect.succeed({ engine: Option.none<Engine>(), stampFiles: Array.empty<string>() }),
+            ),
+        );
+
+    static readonly find = Effect.fnUntraced(function* (project: string) {
+        const fs = yield* FileSystem.FileSystem;
+        const { EngineAssociation } = yield* Effect.flatMap(fs.readFileString(project), (text) => Manifest.read(text, project));
+        return yield* Engine.#locate(project, EngineAssociation);
     });
-});
-
-const findEngine = Effect.fnUntraced(function* (descriptor: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const { EngineAssociation } = yield* Effect.flatMap(fs.readFileString(descriptor), Schema.decodeEffect(Project));
-    const inspected = yield* inspectEngine(descriptor, EngineAssociation);
-    return inspected.found ? inspected : yield* inspected.error;
-});
-
-const probeEngine = Effect.fnUntraced(function* (descriptor: string, association: string, registry?: Option.Option<HostRegistry>) {
-    const inspected = yield* inspectEngine(descriptor, association, registry);
-    return inspected.found ? { found: true as const, version: inspected.version, digest: inspected.digest, stampFiles: inspected.stampFiles } : { found: false as const, stampFiles: inspected.stampFiles };
-});
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const engine = Object.assign(findEngine, {
-    environment: ENVIRONMENT_VARIABLES,
-    platforms: PLATFORMS,
-    registry: loadHostRegistry,
-    probe: probeEngine,
-});
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { engine };
+export { Engine };
