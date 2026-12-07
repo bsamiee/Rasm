@@ -1,10 +1,10 @@
 import { Schema } from 'effect';
-import type * as Net from 'effect/net';
+import type { Host, NetAddress } from 'effect/net';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Forward = typeof ForwardUnion.Type;
-type EndpointInput = string | Net.Host.HostPort | Net.NetAddress.UnixPathAddress;
+type EndpointInput = string | Host.HostPort | NetAddress.UnixPathAddress;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ const decodeDynamic = Schema.decodeEffect(ForwardUnion.cases.Dynamic.mapFields((
 const Forward = Object.assign(ForwardUnion, {
     local: (bind: EndpointInput, connect: EndpointInput) => decodeLocal({ _tag: 'Local', bind, connect }),
     remote: (bind: EndpointInput, connect: EndpointInput) => decodeRemote({ _tag: 'Remote', bind, connect }),
-    dynamic: (bind: string | Net.Host.HostPort) => decodeDynamic({ _tag: 'Dynamic', bind }),
+    dynamic: (bind: string | Host.HostPort) => decodeDynamic({ _tag: 'Dynamic', bind }),
 } as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

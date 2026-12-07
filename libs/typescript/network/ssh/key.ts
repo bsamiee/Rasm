@@ -2,7 +2,7 @@ import { AlgorithmRegistry, getCrypto, parsePublicKey, SSH, SshCertificate, type
 import { run } from '@rasm/process/run';
 import { Array, DateTime, Duration, Effect, flow, Match, Option, Order, pipe, Record, Redacted, Result, Schema, String } from 'effect';
 import { Digest, Mac, SecureRandom } from 'effect/crypto';
-import * as Net from 'effect/net';
+import { Host } from 'effect/net';
 import { SshError } from '#/error';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -202,12 +202,12 @@ const SshKey = {
             readonly timeout?: Duration.Input | undefined;
         },
     ) {
-        const target = yield* Net.Host.hostFromString(host).pipe(Effect.fromResult, Effect.mapError(SshError.of({ _tag: 'Protocol', detail: 'invalid host' }, host)));
+        const target = yield* Host.hostFromString(host).pipe(Effect.fromResult, Effect.mapError(SshError.of({ _tag: 'Protocol', detail: 'invalid host' }, host)));
         const port = yield* Result.transposeMapOption(Option.fromUndefinedOr(options?.port), (value) => (Schema.is(Schema.Port)(value) && value > 0 ? Result.succeed(value) : Result.fail(SshError.of({ _tag: 'Protocol', detail: 'invalid port' }, host)()))).pipe(Effect.fromResult);
         const timeout = yield* Result.transposeMapOption(Option.fromUndefinedOr(options?.timeout), (input) => Duration.fromInput(input).pipe(Option.filter(Duration.isPositive), Result.fromOption(SshError.of({ _tag: 'Protocol', detail: 'invalid timeout' }, host)))).pipe(Effect.fromResult);
         const seconds = pipe(timeout, Option.filter(Duration.isFinite), Option.map(flow(Duration.toSeconds, Math.ceil, Order.clamp(Order.Number)({ minimum: 1, maximum: 2_147_483_647 }))));
         const types = options?.types === undefined ? [] : Array.dedupe(options.types);
-        const args = Array.make('ssh-keyscan', '-q', ...Option.match(port, { onNone: () => [], onSome: (value) => ['-p', `${value}`] }), ...(types.length > 0 ? ['-t', types.join(',')] : []), ...Option.match(seconds, { onNone: () => [], onSome: (value) => ['-T', `${value}`] }), '--', Net.Host.formatHost(target));
+        const args = Array.make('ssh-keyscan', '-q', ...Option.match(port, { onNone: () => [], onSome: (value) => ['-p', `${value}`] }), ...(types.length > 0 ? ['-t', types.join(',')] : []), ...Option.match(seconds, { onNone: () => [], onSome: (value) => ['-T', `${value}`] }), '--', Host.formatHost(target));
         const { stdout, stderr } = yield* run(args, { within: Option.getOrUndefined(timeout) }).pipe(
             Effect.catchTags({
                 ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr }, host)(exit),

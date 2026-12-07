@@ -1,4 +1,4 @@
-import * as NodePath from '@effect/platform-node/NodePath';
+import { layerPosix } from '@effect/platform-node/NodePath';
 import { ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import { SshReader } from '@peculiar/ssh';
 import { Array, ByteSize, Bytes, Context, Deferred, Duration, Effect, FileSystem, Function, HashMap, Layer, Match, Option, Order, Path, type PlatformError, type Record, Result, type Scope, Semaphore, Sink, Stream, Struct, TxRef } from 'effect';
@@ -56,7 +56,7 @@ class Sftp {
 
     static readonly open = Effect.fn('Sftp.open')(function* (control: string, subject: string, options?: { readonly timeout?: Duration.Input | undefined }) {
         const timeout = options?.timeout ?? Duration.infinity;
-        const [channel, posixContext] = yield* Effect.all([Mux.subsystem(control, subject, 'sftp', { maxFrame: maxFrameHardCap, timeout }), Layer.build(NodePath.layerPosix)]);
+        const [channel, posixContext] = yield* Effect.all([Mux.subsystem(control, subject, 'sftp', { maxFrame: maxFrameHardCap, timeout }), Layer.build(layerPosix)]);
         const path = Context.get(posixContext, Path.Path);
         const handshake = Effect.gen(function* () {
             yield* channel.send(packet.init, SftpWire.protocol.version);

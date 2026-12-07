@@ -1,4 +1,4 @@
-import * as NodeChildProcessSpawner from '@effect/platform-node/NodeChildProcessSpawner';
+import { flattenCommand } from '@effect/platform-node/NodeChildProcessSpawner';
 import { Signal } from '@rasm/process/signal';
 import { Array, type Cause, Deferred, type Duration, Effect, Fiber, Function, Match, Option, pipe, PlatformError, Predicate, Record, Redacted, Result, type Scope, Sink, Stream, String } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
@@ -168,7 +168,7 @@ const validatePipeOption = (pipeOption: ChildProcess.PipeOptions): Effect.Effect
 const hasOutputSink = (output: ChildProcess.CommandOptions['stdout']) => Sink.isSink(isOutputConfig(output) ? output.stream : output);
 
 const spawnPipeline = Effect.fnUntraced(function* (command: ChildProcess.PipedCommand, spawnStandard: (cmd: ChildProcess.StandardCommand) => Effect.Effect<ChildProcessSpawner.ChildProcessHandle, PlatformError.PlatformError, Scope.Scope>) {
-    const { commands, pipeOptions } = NodeChildProcessSpawner.flattenCommand(command);
+    const { commands, pipeOptions } = flattenCommand(command);
     const sources = yield* Effect.forEach(pipeOptions, validatePipeOption);
     const failure = Deferred.makeUnsafe<never, PlatformError.PlatformError>();
     const failPipeline = (cause: Cause.Cause<PlatformError.PlatformError>) => Deferred.failCause(failure, cause);

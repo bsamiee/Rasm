@@ -1,4 +1,4 @@
-import * as NodeSocketServer from '@effect/platform-node/NodeSocketServer';
+import { make } from '@effect/platform-node/NodeSocketServer';
 import { ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import { ExitError } from '@rasm/process/errors';
 import { run } from '@rasm/process/run';
@@ -203,7 +203,7 @@ const startMaster = (local: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.
 };
 
 const serveBridge = Effect.fnUntraced(function* <E, R>(listenOptions: { readonly host: string; readonly port: number } | { readonly path: string }, label: string, subject: string, connect: Effect.Effect<Socket.Socket, E, R>) {
-    const server = yield* NodeSocketServer.make({ ...listenOptions, allowHalfOpen: true }).pipe(Effect.mapError(SshError.of({ _tag: 'Refused', detail: `bind ${label}` }, subject)));
+    const server = yield* make({ ...listenOptions, allowHalfOpen: true }).pipe(Effect.mapError(SshError.of({ _tag: 'Refused', detail: `bind ${label}` }, subject)));
     yield* Effect.forkScoped(server.run((inbound) => bridge(inbound, connect)));
     return server.address;
 });

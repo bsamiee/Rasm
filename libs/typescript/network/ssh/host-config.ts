@@ -1,6 +1,6 @@
 import { userInfo } from 'node:os';
 import { Array, Duration, Effect, flow, HashSet, Option, pipe, Predicate, Record, Result, Schema, String, UndefinedOr } from 'effect';
-import * as Net from 'effect/net';
+import { Host } from 'effect/net';
 import { CommandLine } from 'effect/process';
 import { LineType, SSHConfig } from 'ssh-config';
 import { SshError } from '#/error';
@@ -132,7 +132,7 @@ const buildEndpoint = (alias: string, computed: Record.ReadonlyRecord<string, re
         .toLowerCase()
         .replaceAll(/[^a-z0-9-]+/gu, '-')
         .replaceAll(/^-+|-+$/gu, '');
-    const name = Result.isSuccess(Net.Host.domainNameFromString(alias)) ? alias : `host-${String.isNonEmpty(slug) ? slug : 'target'}`;
+    const name = Result.isSuccess(Host.domainNameFromString(alias)) ? alias : `host-${String.isNonEmpty(slug) ? slug : 'target'}`;
     const knownFiles = (computed['userknownhostsfile'] ?? []).filter((entry) => String.isNonEmpty(entry) && entry.toLowerCase() !== 'none').map((entry) => expandTokens(entry, tokens));
     const trust: EncodedTrust =
         trustOverride ??

@@ -1,8 +1,8 @@
-import * as NodeSocket from '@effect/platform-node/NodeSocket';
+import { makeNet } from '@effect/platform-node/NodeSocket';
 import { ATTR_NETWORK_TRANSPORT, ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import { SshReader } from '@peculiar/ssh';
 import { Array, Cause, Data, Duration, Effect, Function, Match, Option, Predicate, Result, Stream, Struct } from 'effect';
-import * as Net from 'effect/net';
+import { Host, type NetAddress } from 'effect/net';
 import { CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
 import { Channel } from '#/channel';
@@ -43,9 +43,9 @@ const MuxReply = Data.taggedEnum<MuxReply>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeEndpoint = (endpoint: Net.Host.HostPort | Net.NetAddress.UnixPathAddress) =>
+const encodeEndpoint = (endpoint: Host.HostPort | NetAddress.UnixPathAddress) =>
     Match.valueTags(endpoint, {
-        HostPort: ({ host, port }) => [Net.Host.formatHost(host), port] as const,
+        HostPort: ({ host, port }) => [Host.formatHost(host), port] as const,
         UnixPathAddress: ({ path }) => [path, mux.streamlocal] as const,
     });
 
@@ -90,7 +90,7 @@ const connect = Effect.fnUntraced(
     function* (control: string, subject: string, _timeout: Duration.Input, type: number, ...body: readonly (number | string)[]) {
         const protocol = (detail: string) => SshError.of({ _tag: 'Protocol', detail }, subject)();
         yield* Effect.annotateCurrentSpan({ [ATTR_SERVER_ADDRESS]: subject, [ATTR_NETWORK_TRANSPORT]: 'unix' });
-        const raw = yield* NodeSocket.makeNet({ path: control });
+        const raw = yield* makeNet({ path: control });
         const pull = yield* Socket.readerBytes(raw);
         const writer = yield* raw.writer;
         const nextFrame = Channel.readFrame(pull, subject);
@@ -151,9 +151,9 @@ const Mux = {
     stop: Effect.fn('Mux.stop')((control: string, subject: string, timeout: Duration.Input = Duration.infinity) => Effect.asVoid(expectReply(control, subject, timeout, mux.request.stop, MuxReply.$is('Ok')))),
     forward: Effect.fn('Mux.forward')(function* (control: string, subject: string, forward: Forward, timeout: Duration.Input = Duration.infinity) {
         const reply = yield* controlReply(control, subject, timeout, mux.request.open, encodeForward(forward));
-        const allocateRemotePort = Effect.fnUntraced(function* (remote: Extract<Forward, { readonly _tag: 'Remote' }>, hostPort: Net.Host.HostPort) {
+        const allocateRemotePort = Effect.fnUntraced(function* (remote: Extract<Forward, { readonly _tag: 'Remote' }>, hostPort: Host.HostPort) {
             const allocated = yield* Effect.filterOrFail(Effect.succeed(reply), MuxReply.$is('RemotePort'), (other) => reject(subject, other));
-            const bind = yield* Net.Host.hostPort(hostPort.host, allocated.port).pipe(
+            const bind = yield* Host.hostPort(hostPort.host, allocated.port).pipe(
                 Result.filterOrFail(({ port }) => port > 0, Function.constUndefined),
                 Result.mapError(SshError.of({ _tag: 'Protocol', detail: `remote port ${allocated.port}` }, subject)),
                 Effect.fromResult,
@@ -161,7 +161,7 @@ const Mux = {
             return Forward.cases.Remote.make({ bind, connect: remote.connect });
         });
         const defaultReply = MuxReply.$is('Ok')(reply) ? Effect.succeed(forward) : reject(subject, reply);
-        return yield* Forward.guards.Remote(forward) && Net.Host.isHostPort(forward.bind) && forward.bind.port === 0 ? allocateRemotePort(forward, forward.bind) : defaultReply;
+        return yield* Forward.guards.Remote(forward) && Host.isHostPort(forward.bind) && forward.bind.port === 0 ? allocateRemotePort(forward, forward.bind) : defaultReply;
     }),
     cancel: Effect.fn('Mux.cancel')((control: string, subject: string, forward: Forward, timeout: Duration.Input = Duration.infinity) => Effect.asVoid(expectReply(control, subject, timeout, mux.request.close, MuxReply.$is('Ok'), encodeForward(forward)))),
     info: Effect.fn('Mux.info')((control: string, subject: string, name: 'connection' | 'channels', timeout: Duration.Input = Duration.infinity) => Effect.map(expectReply(control, subject, timeout, mux.request.info, MuxReply.$is('ExtInfo'), [name]), Struct.get('message'))),
@@ -192,9 +192,9 @@ const Mux = {
             send: (type: number, ...fields: readonly Field[]) => channel.transmit(Channel.packFrame([type], fields)),
         };
     }, Channel.scoped),
-    dial: Effect.fn('Mux.dial')(function* (control: string, subject: string, target: Net.Host.HostPort | Net.NetAddress.UnixPathAddress, timeout: Duration.Input = Duration.infinity) {
+    dial: Effect.fn('Mux.dial')(function* (control: string, subject: string, target: Host.HostPort | NetAddress.UnixPathAddress, timeout: Duration.Input = Duration.infinity) {
         const [kind, ...fields] = Match.valueTags(target, {
-            HostPort: ({ host, port }) => ['direct-tcpip', Net.Host.formatHost(host), port, ...Channel.origin] as const,
+            HostPort: ({ host, port }) => ['direct-tcpip', Host.formatHost(host), port, ...Channel.origin] as const,
             UnixPathAddress: ({ path }) => ['direct-streamlocal@openssh.com', path, '', 0] as const,
         });
         const channel = yield* Channel.withTimeout(
