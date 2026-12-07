@@ -5,7 +5,11 @@
     "treatTagHintsAsErrors": true,
     "ignoreBinaries": ["cmake", "make", "uv"],
     "ignoreDependencies": ["@effect/language-service", "adobe", "claude-code", "indesign-uxp-types"],
-    "ignoreExportsUsedInFile": true,
+    "cycles": { "dynamicImports": true },
+    "rules": { "cycles": "error" },
+    "oxlint": {
+        "config": [".config/oxlintrc.json"]
+    },
     "ignoreIssues": {
         "package.json": ["dependencies", "devDependencies", "optionalPeerDependencies"],
         "products/apps/chrome/*/package.json": ["subpaths"]

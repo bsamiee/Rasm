@@ -209,19 +209,6 @@ steps {
   local clangConfigs = List("**/.clang-format", "**/.clang-tidy", "**/.clangd")
   ["oxfmt"] = (Builtins.oxfmt) {
     glob = (super.glob as List<String>) + clangConfigs
-    exclude =
-      (super.exclude as List<String>)
-        + List(
-          "**/*.md",
-          "**/*.toml",
-          "**/*.xcassets/**",
-          "**/*.icon/**",
-          "**/vcpkg.json",
-          "**/packages*.lock.json",
-          ".config/mise/locks/**",
-          "assets/**",
-          "plugins/*/*/skills/*/assets/**",
-        )
     depends = List("ryl", "stylelint")
   }
   ["pkl-format"] = (Builtins.pkl_format) { depends = "editorconfig-checker" }
