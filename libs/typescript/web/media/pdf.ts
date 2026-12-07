@@ -105,9 +105,9 @@ const mount = Effect.fn('Pdf.mount')(function* (
     const { url, initialPage, initialScale = defaultScale, scrollMode, spreadMode, disableStream, disableAutoFetch, gestures = true, pan = false, pinchDrawingDelayMs, ...viewerOptions } = options;
     const updates = yield* Effect.acquireRelease(Queue.make<typeof Event.Type, Cause.Done>(), Queue.shutdown);
     const document = yield* open({ url, disableStream, disableAutoFetch }, url);
-    const rawLabels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: MediaError.of({ _tag: 'Unreadable' }, 'PDF page labels') }).pipe(Effect.orElseSucceed(() => null));
+    const labels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: MediaError.of({ _tag: 'Unreadable' }, 'PDF page labels') }).pipe(Effect.orElseSucceed(() => null));
     const pageLabels = Array.makeBy(document.numPages, (index) =>
-        Array.get(rawLabels ?? [], index).pipe(
+        Array.get(labels ?? [], index).pipe(
             Option.filter(String.isNonEmpty),
             Option.getOrElse(() => `${index + 1}`),
         ),
@@ -146,7 +146,7 @@ const mount = Effect.fn('Pdf.mount')(function* (
                 updates,
                 Result.try({
                     try: () => {
-                        viewer.setPageLabels(rawLabels);
+                        viewer.setPageLabels(labels);
                         Object.assign(viewer, Record.filter({ currentScaleValue: initialScale, scrollMode, spreadMode, currentPageNumber: initialPage }, Predicate.isNotUndefined));
                         resizeObserver.observe(container);
                         return Option.toArray(Schema.decodeUnknownOption(Snapshot)(viewer)).map((snapshot) => Event.cases.Ready.make({ pageLabels, snapshot }));
@@ -188,8 +188,7 @@ const mount = Effect.fn('Pdf.mount')(function* (
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const document = Atom.family((source: DocumentInitParameters & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`)));
-const Pdf = { document, open, pages, mount, Action, Event, Snapshot, MatchesCount, ScaleValue, TextLayerMode: { DISABLE: 0, ENABLE: 1, ENABLE_PERMISSIONS: 2 }, defaultScale } as const;
+const Pdf = { document: Atom.family((source: DocumentInitParameters & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`))), open, pages, mount, Action, Event, Snapshot, MatchesCount, ScaleValue, TextLayerMode: { DISABLE: 0, ENABLE: 1, ENABLE_PERMISSIONS: 2 }, defaultScale } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

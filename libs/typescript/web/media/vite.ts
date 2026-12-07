@@ -24,10 +24,11 @@ const pdfjs = (): Plugin => ({
         Effect.gen(function* () {
             const { layerHttpServices, makeHandler } = yield* platform;
             const scope = yield* Scope.make();
+            const folder = resolvePdfjsRoot(root);
             yield* Effect.forEach(
                 DIRECTORIES,
                 (directory) =>
-                    HttpStaticServer.make({ root: join(resolvePdfjsRoot(root), directory), index: undefined, cacheControl: 'no-cache', mimeTypes: { icc: 'application/vnd.iccprofile' } }).pipe(
+                    HttpStaticServer.make({ root: join(folder, directory), index: undefined, cacheControl: 'no-cache', mimeTypes: { icc: 'application/vnd.iccprofile' } }).pipe(
                         Effect.flatMap((app) => makeHandler(app, { scope })),
                         Effect.map((handler) => middlewares.use(posix.join(base, 'pdfjs', directory), handler)),
                     ),

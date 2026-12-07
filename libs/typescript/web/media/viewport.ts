@@ -54,11 +54,9 @@ const gestures = (node: HTMLElement) =>
         ),
     );
 
-const MountGestures = Mount.makeStream('MediaViewport', {}, gestures);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const MediaViewport = { State, Bounds, Action, initial, defaultBounds, reduce, style, gestures, Mount: MountGestures } as const;
+const MediaViewport = { State, Bounds, Action, initial, defaultBounds, reduce, style, gestures, Mount: Mount.makeStream('MediaViewport', {}, gestures) } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
