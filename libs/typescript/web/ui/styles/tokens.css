@@ -4,20 +4,21 @@
 
 @layer tokens {
     :root {
-        --color-surface: light-dark(oklch(98.5% 0.003 106.4deg), oklch(17.5% 0.006 260deg));
-        --color-surface-subtle: light-dark(oklch(95.4% 0.004 106.5deg), oklch(22.5% 0.008 260deg));
-        --color-surface-elevated: light-dark(oklch(100% 0 0deg), oklch(25.5% 0.009 260deg));
-        --color-foreground: light-dark(oklch(20.8% 0.004 106.7deg), oklch(93.5% 0.005 106deg));
-        --color-muted: light-dark(oklch(52% 0.006 106.6deg), oklch(68% 0.008 260deg));
-        --color-border: light-dark(oklch(87.8% 0.007 106.5deg), oklch(34% 0.01 260deg));
-        --color-control-border: light-dark(oklch(63.1% 0.012 106.7deg), oklch(52% 0.012 260deg));
-        --color-accent: light-dark(oklch(54.1% 0.184 31.6deg), oklch(71% 0.175 34deg));
-        --color-accent-foreground: light-dark(oklch(98.5% 0.003 106.4deg), oklch(16% 0.006 260deg));
-        --color-danger: light-dark(oklch(53% 0.21 25deg), oklch(69% 0.19 25deg));
-        --color-danger-surface: light-dark(oklch(96% 0.025 25deg), oklch(24% 0.055 25deg));
-        --color-highlight: light-dark(oklch(93% 0.015 260deg), oklch(32% 0.02 260deg));
-        --color-scrim: light-dark(oklch(18% 0.005 260deg / 0.5), oklch(8% 0.005 260deg / 0.68));
-        --color-shadow: light-dark(oklch(0% 0 0deg / 0.12), oklch(0% 0 0deg / 0.4));
+        --color-canvas: light-dark(oklch(99% 0.0047 260deg), oklch(15% 0.008 260deg));
+        --color-panel: light-dark(oklch(94.33% 0.008 260deg), oklch(19.67% 0.008 260deg));
+        --color-elevated: light-dark(oklch(100% 0 none), oklch(24.33% 0.008 260deg));
+        --color-danger-surface: light-dark(oklch(92.46% 0.0162 351.3deg), oklch(23.32% 0.0401 10.96deg));
+        --color-highlight: light-dark(oklch(90.97% 0.0097 352.4deg), oklch(23.9% 0.0237 17.3deg));
+        --color-foreground: light-dark(oklch(17.33% 0.008 260deg), oklch(97.13% 0.008 260deg));
+        --color-muted: light-dark(oklch(52.85% 0.008 260deg), oklch(66.33% 0.008 260deg));
+        --color-inverse: light-dark(oklch(99% 0.0047 260deg), oklch(15% 0.008 260deg));
+        --color-accent: light-dark(oklch(42% 0.1592 32deg), oklch(72% 0.1755 32deg));
+        --color-danger: light-dark(oklch(42% 0.1703 25deg), oklch(72% 0.1742 25deg));
+        --color-border: light-dark(oklch(75.67% 0.008 260deg), oklch(33.67% 0.008 260deg));
+        --color-control-border: light-dark(oklch(61.67% 0.008 260deg), oklch(48.71% 0.008 260deg));
+        --color-border-focused: light-dark(oklch(42% 0.1592 32deg), oklch(72% 0.1755 32deg));
+        --color-scrim: light-dark(oklch(18% 0.008 260deg / 0.5), oklch(8% 0.008 260deg / 0.68));
+        --color-shadow: light-dark(oklch(0% 0 none / 0.12), oklch(0% 0 none / 0.4));
         --duration-fast: 120ms;
         --duration-normal: 180ms;
         --ease-standard: cubic-bezier(0.2, 0, 0, 1);
