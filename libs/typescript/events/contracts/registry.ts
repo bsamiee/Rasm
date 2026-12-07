@@ -117,21 +117,16 @@ interface AssociationCreateOrUpdateInfo extends AssociationInfo {
     readonly normalize?: boolean | undefined;
 }
 
-interface AssociationCreateOrUpdateRequest {
+interface AssociationBatch<A extends AssociationInfo> {
     readonly resourceName?: string | undefined;
     readonly resourceNamespace?: string | undefined;
     readonly resourceId?: string | undefined;
     readonly resourceType?: string | undefined;
-    readonly associations?: readonly AssociationCreateOrUpdateInfo[] | undefined;
+    readonly associations?: readonly A[] | undefined;
 }
 
-interface AssociationResponse {
-    readonly resourceName?: string | undefined;
-    readonly resourceNamespace?: string | undefined;
-    readonly resourceId?: string | undefined;
-    readonly resourceType?: string | undefined;
-    readonly associations?: readonly AssociationInfo[] | undefined;
-}
+type AssociationCreateOrUpdateRequest = AssociationBatch<AssociationCreateOrUpdateInfo>;
+type AssociationResponse = AssociationBatch<AssociationInfo>;
 
 interface AssociationQueryOptions {
     readonly resourceNamespace?: string | undefined;

@@ -66,17 +66,10 @@ interface RawDeserializer {
     readonly deserialize: (topic: string, payload: Buffer, headers?: Record<string, Buffer>) => Promise<unknown>;
 }
 
-interface SerializerEnv {
+interface SerdeEnv<C> {
     readonly client: ConfluentClient;
     readonly serdeType: SerdeType;
-    readonly config: ConfluentSerializerConfig;
-    readonly ruleRegistry: RuleRegistry | undefined;
-}
-
-interface DeserializerEnv {
-    readonly client: ConfluentClient;
-    readonly serdeType: SerdeType;
-    readonly config: ConfluentDeserializerConfig;
+    readonly config: C;
     readonly ruleRegistry: RuleRegistry | undefined;
 }
 
@@ -85,8 +78,8 @@ interface CodecSpec<A, R = never> {
     readonly options: SerdeCodecOptions;
     readonly recordName?: string | undefined;
     readonly explicitSchema?: RegistrySchemaInfo | undefined;
-    readonly createSerializer: (env: SerializerEnv) => RawSerializer;
-    readonly createDeserializer: (env: DeserializerEnv) => RawDeserializer;
+    readonly createSerializer: (env: SerdeEnv<ConfluentSerializerConfig>) => RawSerializer;
+    readonly createDeserializer: (env: SerdeEnv<ConfluentDeserializerConfig>) => RawDeserializer;
     readonly prepareEncode?: ((subject: string, value: A) => Effect.Effect<unknown, ContractError, R>) | undefined;
     readonly finishDecode: (subject: string, raw: unknown) => Effect.Effect<A, ContractError, R>;
 }
