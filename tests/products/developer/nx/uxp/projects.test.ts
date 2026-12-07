@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import uxp from '@rasm/nx-uxp';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
-import { Record } from 'effect';
+import { Predicate, Record, String } from 'effect';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createProjectFileMapUsingProjectGraph } from 'nx/src/project-graph/file-map-utils';
@@ -11,11 +11,6 @@ import { describe, expect, vi } from 'vitest';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SINGLE_HOST = '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.2.3", "host": { "app": "PS", "minVersion": "24.0.0" } }';
-const MULTI_HOST = '{ "manifestVersion": 6, "id": "com.example.suite", "name": "Suite", "version": "2.0.0", "main": "index.html", "host": [{ "app": "PS", "minVersion": "25.0.0" }, { "app": "ID", "minVersion": "20.0.0" }] }';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isFabricatedTag = (tag: string) => tag.startsWith('technology:') || tag.startsWith('os:') || tag.startsWith('host:');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -35,7 +30,7 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
             .write({
                 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
                 'panel/manifest.json': SINGLE_HOST,
-                'suite/manifest.json': MULTI_HOST,
+                'suite/manifest.json': '{ "manifestVersion": 6, "id": "com.example.suite", "name": "Suite", "version": "2.0.0", "main": "index.html", "host": [{ "app": "PS", "minVersion": "25.0.0" }, { "app": "ID", "minVersion": "20.0.0" }] }',
             })
             .graph(uxp);
         const { nxReleaseConfig } = await createNxReleaseConfig(graph, await createProjectFileMapUsingProjectGraph(graph), readNxJson(workspace.root).release);
@@ -45,7 +40,7 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
                 root,
                 metadata,
                 released: tags.includes('release'),
-                fabricatedTags: tags.filter(isFabricatedTag),
+                fabricatedTags: tags.filter(Predicate.or(String.startsWith('technology:'), Predicate.or(String.startsWith('os:'), String.startsWith('host:')))),
                 targets: Record.keys(targets).toSorted(),
             })),
         ).toStrictEqual({
@@ -87,7 +82,7 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
     it('refuses a malformed UXP manifest naming the file', async ({ workspace }) => {
         const broken = workspace.write({ 'panel/manifest.json': '{ "manifestVersion": 5, "host": {} }' }).graph(uxp);
 
-        await expect(broken).rejects.toSatisfy(refused(/^panel\/manifest\.json does not decode/u));
+        await expect(broken).rejects.toSatisfy(refused(/^panel\/manifest\.json undecodable/u));
     });
 
     it('supports custom target name overrides and omits pre/post execution hooks', async ({ workspace }) => {

@@ -73,7 +73,7 @@ describe('@rasm/nx-uxp platforms and installation', () => {
         host.home = '';
         const graph = await workspace.write(FILES).graph(uxp);
 
-        await expect(installUxp({}, workspace.context(graph, 'com.example.panel', 'install'))).rejects.toThrow(/: uxp installs on darwin, win32, not linux$/u);
+        await expect(installUxp({}, workspace.context(graph, 'com.example.panel', 'install'))).rejects.toThrow(/ unsupported linux darwin, win32$/u);
     });
 
     it('installs after build without packing into .ccx', async ({ workspace }) => {
