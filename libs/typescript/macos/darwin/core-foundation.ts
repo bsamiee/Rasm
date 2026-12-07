@@ -133,7 +133,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
             adopt,
             readValue,
             createValue,
-            readDictionary: (ref: bigint, keys: Record.ReadonlyRecord<string, string>, call: Parameters<typeof Ffi.failStatus>[2]) =>
+            readDictionary: (ref: bigint, keys: Record.ReadonlyRecord<string, string>, call: Parameters<Ffi['Service']['failPosix']>[0]) =>
                 Effect.succeed(ref).pipe(
                     Effect.filterOrFail(
                         (held) => held !== 0n && functions.CFGetTypeID(held) === dictionaryType,
@@ -213,7 +213,7 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/cor
                         Effect.asVoid,
                     );
                 }),
-            checkStatus: Effect.fnUntraced(function* (call: Parameters<typeof Ffi.failStatus>[2], run: (out: { readonly result: BigUint64Array; readonly error: BigUint64Array }) => number) {
+            checkStatus: Effect.fnUntraced(function* (call: Parameters<Ffi['Service']['failPosix']>[0], run: (out: { readonly result: BigUint64Array; readonly error: BigUint64Array }) => number) {
                 const stack = yield* Ffi.scopedStack;
                 const out = { result: new BigUint64Array(1), error: new BigUint64Array(1) };
                 const status = run(out);

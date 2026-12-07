@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import { DISK_IO_DIRECTION_VALUE_READ, DISK_IO_DIRECTION_VALUE_WRITE, NETWORK_IO_DIRECTION_VALUE_RECEIVE, NETWORK_IO_DIRECTION_VALUE_TRANSMIT } from '@opentelemetry/semantic-conventions/incubating';
 import { OsCounters } from '@rasm/telemetry/os-counters';
-import { Array, ByteSize, Effect, Layer, PlatformError, Record, Result } from 'effect';
+import { Array, ByteSize, Effect, Layer, Record, Result } from 'effect';
 import { Ffi } from '#/ffi';
 import { Processes } from '#/processes';
 import { sdk } from '#/sdk';
@@ -11,8 +11,8 @@ import { sdk } from '#/sdk';
 
 const KernelStatistics = Effect.gen(function* () {
     const [{ ffi, functions, symbols, checkErrno, checkMach }, processes] = yield* Effect.all([Ffi, Processes]);
-    const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT, PROC_PIDLISTFDS, PROC_PIDTASKINFO } = sdk.constants;
-    const { ifmibdata, vm_statistics64, proc_taskinfo, proc_fdinfo } = sdk.structs;
+    const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT } = sdk.constants;
+    const { ifmibdata, vm_statistics64 } = sdk.structs;
     const self = yield* processes.instance(process.pid);
     const { mach_task_self_ } = symbols;
     const task = ffi.getUint32(mach_task_self_);
@@ -25,17 +25,6 @@ const KernelStatistics = Effect.gen(function* () {
     );
     const sysctl = <Into extends Int32Array | Buffer>(mib: Int32Array, into: Into) =>
         checkErrno({ module: OsCounters.key, method: 'interfaces', syscall: functions.sysctl.name, pathOrDescriptor: mib.join('.') }, () => functions.sysctl(mib, mib.length, into, BigUint64Array.of(BigInt(into.byteLength)), null, 0n)).pipe(Effect.as(into));
-    const call = { module: OsCounters.key, method: 'process', syscall: functions.proc_pidinfo.name, pathOrDescriptor: process.pid };
-    const listDescriptors = (capacity: number): Effect.Effect<number, PlatformError.PlatformError> =>
-        Effect.suspend(() => {
-            const buffer = Buffer.alloc(capacity);
-            return checkErrno(call, () => functions.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, buffer, capacity)).pipe(
-                Effect.filterOrElse(
-                    (held) => held < capacity,
-                    () => listDescriptors(capacity * 2),
-                ),
-            );
-        });
     return {
         interfaces: Effect.gen(function* () {
             const [rows = 0] = yield* sysctl(Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT), new Int32Array(1));
@@ -71,24 +60,14 @@ const KernelStatistics = Effect.gen(function* () {
                 }),
             );
         }),
-        process: Effect.gen(function* () {
-            const info = Buffer.alloc(proc_taskinfo.size);
-            const decoded = yield* checkErrno(call, () => functions.proc_pidinfo(process.pid, PROC_PIDTASKINFO, 0n, info, info.length)).pipe(
-                Effect.filterOrFail(
-                    (written) => written === info.length,
-                    (written) => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: `proc_pidinfo wrote ${written} of ${info.length} bytes` }),
-                ),
-                Effect.map(() => Ffi.decodeStruct({ ...proc_taskinfo.fields, ...proc_taskinfo.units.bytes })(info)),
-            );
-            const descriptors = yield* checkErrno(call, () => functions.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, null, 0)).pipe(Effect.flatMap((needed) => listDescriptors(Math.max(needed + proc_fdinfo.size * 16, proc_fdinfo.size * 16))));
-            const usage = yield* processes.resourceUsage(self);
-            return {
-                threads: decoded.pti_threadnum,
-                virtual: ByteSize.bytes(decoded.pti_virtual_size),
-                descriptors: descriptors / proc_fdinfo.size,
+        process: Effect.all([processes.taskInfo(self), processes.descriptors(self), processes.resourceUsage(self)]).pipe(
+            Effect.map(([info, descriptors, usage]) => ({
+                threads: info.pti_threadnum,
+                virtual: info.pti_virtual_size,
+                descriptors,
                 disk: { [DISK_IO_DIRECTION_VALUE_READ]: usage.ri_diskio_bytesread, [DISK_IO_DIRECTION_VALUE_WRITE]: usage.ri_diskio_byteswritten },
-            };
-        }),
+            })),
+        ),
     };
 }).pipe(Layer.effect(OsCounters), Layer.provide([Ffi.layer, Processes.layer]));
 

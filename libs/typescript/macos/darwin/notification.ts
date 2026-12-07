@@ -11,15 +11,15 @@ class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/da
     make: Effect.gen(function* () {
         const { functions, checkErrno } = yield* Ffi;
         const { NOTIFY_STATUS_OK, NOTIFY_STATUS_NOT_AUTHORIZED } = sdk.enumerations.notify_status;
-        const call = (method: string, syscall: { readonly name: string }, name: string | number): Parameters<typeof Ffi.failStatus>[2] => ({ module: DarwinNotification.key, method, syscall: syscall.name, pathOrDescriptor: name });
-        const invoke = (called: ReturnType<typeof call>, run: () => number) =>
+        const call = (method: string, syscall: { readonly name: string }, name: string | number): Parameters<Ffi['Service']['failPosix']>[0] => ({ module: DarwinNotification.key, method, syscall: syscall.name, pathOrDescriptor: name });
+        const invoke = (called: Parameters<Ffi['Service']['failPosix']>[0], run: () => number) =>
             Effect.try({ try: run, catch: (cause): PlatformError.PlatformError => PlatformError.badArgument({ module: DarwinNotification.key, method: called.method, cause }) }).pipe(
                 Effect.filterOrFail(
                     (status) => status === NOTIFY_STATUS_OK,
                     (status) => Ffi.failStatus(sdk.enumerations.notify_status, status, called),
                 ),
             );
-        const acquireToken = (called: ReturnType<typeof call>, run: (token: Int32Array) => number) =>
+        const acquireToken = (called: Parameters<Ffi['Service']['failPosix']>[0], run: (token: Int32Array) => number) =>
             Effect.acquireRelease(
                 Effect.suspend(() => {
                     const token = new Int32Array(1);
@@ -30,38 +30,38 @@ class DarwinNotification extends Context.Service<DarwinNotification>()('@rasm/da
                         functions.notify_cancel(token);
                     }),
             );
-        const readState = (called: ReturnType<typeof call>, token: number) =>
+        const readState = (method: string, name: string, token: number) =>
             Effect.suspend(() => {
                 const current = new BigUint64Array(1);
-                return invoke(called, () => functions.notify_get_state(token, current)).pipe(Effect.map(() => current[0] ?? 0n));
+                return invoke(call(method, functions.notify_get_state, name), () => functions.notify_get_state(token, current)).pipe(Effect.map(() => current[0] ?? 0n));
             });
-        const readCheck = (called: ReturnType<typeof call>, token: number) =>
+        const readCheck = (method: string, name: string, token: number) =>
             Effect.suspend(() => {
                 const changed = new Int32Array(1);
-                return invoke(called, () => functions.notify_check(token, changed)).pipe(Effect.map(() => changed[0] !== 0));
+                return invoke(call(method, functions.notify_check, name), () => functions.notify_check(token, changed)).pipe(Effect.map(() => changed[0] !== 0));
             });
         return {
             post: Effect.fnUntraced(function* (name: string) {
                 const token = yield* acquireToken(call('post', functions.notify_register_check, name), (held) => functions.notify_register_check(name, held));
-                yield* readCheck(call('post', functions.notify_check, name), token);
+                yield* readCheck('post', name, token);
                 yield* invoke(call('post', functions.notify_post, name), () => functions.notify_post(name));
-                yield* readState(call('post', functions.notify_get_state, name), token);
-                yield* readCheck(call('post', functions.notify_check, name), token).pipe(Effect.filterOrFail(Boolean, () => Ffi.failStatus(sdk.enumerations.notify_status, NOTIFY_STATUS_NOT_AUTHORIZED, call('post', functions.notify_post, name))));
+                yield* readState('post', name, token);
+                yield* readCheck('post', name, token).pipe(Effect.filterOrFail(Boolean, () => Ffi.failStatus(sdk.enumerations.notify_status, NOTIFY_STATUS_NOT_AUTHORIZED, call('post', functions.notify_post, name))));
             }, Effect.scoped),
             register: Effect.fnUntraced(function* (name: string) {
                 const token = yield* acquireToken(call('register', functions.notify_register_check, name), (held) => functions.notify_register_check(name, held));
                 return {
-                    state: readState(call('state', functions.notify_get_state, name), token),
+                    state: readState('state', name, token),
                     setState: (value: bigint) =>
                         invoke(call('setState', functions.notify_set_state, name), () => functions.notify_set_state(token, value)).pipe(
-                            Effect.andThen(readState(call('setState', functions.notify_get_state, name), token)),
+                            Effect.andThen(readState('setState', name, token)),
                             Effect.filterOrFail(
                                 (held) => held === value,
                                 () => Ffi.failStatus(sdk.enumerations.notify_status, NOTIFY_STATUS_NOT_AUTHORIZED, call('setState', functions.notify_set_state, name)),
                             ),
                             Effect.asVoid,
                         ),
-                    check: readCheck(call('check', functions.notify_check, name), token),
+                    check: readCheck('check', name, token),
                 };
             }),
             watch: Effect.fnUntraced(function* (names: Array.NonEmptyReadonlyArray<string>) {

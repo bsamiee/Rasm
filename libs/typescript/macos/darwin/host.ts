@@ -17,7 +17,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
         const { _dispatch_source_type_memorypressure } = symbols;
         const { notify, IOPSGetProvidingPowerSourceType, IOPSGetPowerSourceDescription, IOPSCopyExternalPowerAdapterDetails } = sdk.strings;
         const { dispatch_source_memorypressure_flags_t, OSThermalPressureLevel, IOSystemLoadAdvisoryLevel, IOPSLowBatteryWarningLevel } = sdk.enumerations;
-        const call = (method: string, syscall: { readonly name: string }, pathOrDescriptor?: string): Parameters<typeof Ffi.failStatus>[2] => ({ module: Host.key, method, syscall: syscall.name, pathOrDescriptor });
+        const call = (method: string, syscall: { readonly name: string }, pathOrDescriptor?: string): Parameters<Ffi['Service']['failPosix']>[0] => ({ module: Host.key, method, syscall: syscall.name, pathOrDescriptor });
         const processInfo = send['NSProcessInfo.processInfo']();
         const sysctl = (name: string) =>
             Effect.suspend(() => {

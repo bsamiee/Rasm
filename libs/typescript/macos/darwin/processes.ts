@@ -30,8 +30,13 @@ const SigningNumbers = Schema.Struct({
 class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
     make: Effect.gen(function* () {
         const [{ ffi, functions, symbols, checkErrno, checkMach }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
-        const { CTL_KERN, KERN_PROC, KERN_PROC_PID, KERN_PROCARGS2, PROC_PIDVNODEPATHINFO, PROC_PIDARCHINFO, PROC_PIDPATHINFO_MAXSIZE, RUSAGE_INFO_V6, TASK_AUDIT_TOKEN, TASK_AUDIT_TOKEN_COUNT } = sdk.constants;
-        const call = (method: string, syscall: { readonly name: string }, target: number | string | ProcessIdentity): Parameters<typeof Ffi.failStatus>[2] => ({ module: Processes.key, method, syscall: syscall.name, pathOrDescriptor: Predicate.isString(target) || Predicate.isNumber(target) ? target : target.pid });
+        const { CTL_KERN, KERN_PROC, KERN_PROC_PID, KERN_PROCARGS2, PROC_PIDVNODEPATHINFO, PROC_PIDARCHINFO, PROC_PIDTASKINFO, PROC_PIDLISTFDS, PROC_PIDPATHINFO_MAXSIZE, RUSAGE_INFO_V6, TASK_AUDIT_TOKEN, TASK_AUDIT_TOKEN_COUNT } = sdk.constants;
+        const call = (method: string, syscall: { readonly name: string }, target: number | string | ProcessIdentity): Parameters<Ffi['Service']['failPosix']>[0] => ({
+            module: Processes.key,
+            method,
+            syscall: syscall.name,
+            pathOrDescriptor: Predicate.isString(target) || Predicate.isNumber(target) ? target : target.pid,
+        });
         const { mach_task_self_ } = symbols;
         const task = ffi.getUint32(mach_task_self_);
         const timebase = new Uint32Array(2);
@@ -41,12 +46,15 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             Effect.suspend(() => {
                 const record = Buffer.alloc(sdk.structs.kinfo_proc.size);
                 const length = BigUint64Array.of(BigInt(record.byteLength));
-                return checkErrno(call(method, functions.sysctl, pid), () => functions.sysctl(Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid), 4, record, length, null, 0n)).pipe(Effect.map(() => Option.liftPredicate(decodeKinfo(record), () => length[0] !== 0n)));
+                return checkErrno(call(method, functions.sysctl, pid), () => functions.sysctl(Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid), 4, record, length, null, 0n)).pipe(
+                    Effect.map(() => Option.liftPredicate(Ffi.decodeStruct(sdk.structs.kinfo_proc.fields)(record), () => length[0] !== 0n)),
+                    Effect.map(Option.map((values) => ({ values, started: DateTime.makeUnsafe(Number(values['kp_proc.p_starttime.tv_sec']) * 1000 + Math.trunc(values['kp_proc.p_starttime.tv_usec'] / 1000)) }))),
+                );
             });
         const verify = (process: ProcessIdentity, method: string) =>
             kernel(process.pid, method).pipe(
                 Effect.filterOrFail(
-                    Option.exists((values) => Equal.equals(readStartTime(values), process.started)),
+                    Option.exists(({ started }) => Equal.equals(started, process.started)),
                     () => PlatformError.systemError({ _tag: 'NotFound', ...call(method, functions.sysctl, process), description: `process ${process.pid} started ${DateTime.formatIso(process.started)} exited` }),
                 ),
                 Effect.asVoid,
@@ -58,7 +66,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 Effect.flatten,
             );
         const instance = Effect.fnUntraced(function* (pid: number) {
-            const values = yield* Effect.fromOption(yield* kernel(pid, 'instance'), () => PlatformError.systemError({ _tag: 'NotFound', ...call('instance', functions.sysctl, pid), description: `no process ${pid}` }));
+            const { values, started } = yield* Effect.fromOption(yield* kernel(pid, 'instance'), () => PlatformError.systemError({ _tag: 'NotFound', ...call('instance', functions.sysctl, pid), description: `no process ${pid}` }));
             const path = Buffer.alloc(PROC_PIDPATHINFO_MAXSIZE);
             const written = yield* checkErrno(
                 call('instance', functions.proc_pidpath, pid),
@@ -67,7 +75,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             );
             const found = {
                 pid,
-                started: readStartTime(values),
+                started,
                 ppid: values['kp_eproc.e_ppid'],
                 pgid: values['kp_eproc.e_pgid'],
                 uid: values['kp_eproc.e_ucred.cr_uid'],
@@ -91,20 +99,28 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                     ),
                 );
             });
-        const readPidInfo =
-            <Fields extends Parameters<typeof Ffi.decodeStruct>[0]>(flavor: number, layout: { readonly size: number; readonly fields: Fields }) =>
-            (process: ProcessIdentity, method: string) =>
-                Effect.suspend(() => {
-                    const info = Buffer.alloc(layout.size);
-                    return checkErrno(call(method, functions.proc_pidinfo, process), () => functions.proc_pidinfo(process.pid, flavor, 0n, info, info.length)).pipe(
-                        Effect.filterOrFail(
-                            (written) => written === info.length,
-                            (written) => PlatformError.systemError({ _tag: 'InvalidData', ...call(method, functions.proc_pidinfo, process), description: `proc_pidinfo wrote ${written} of ${info.length} bytes` }),
-                        ),
-                        (read) => verified(process, method, read),
-                        Effect.map(() => Ffi.decodeStruct(layout.fields)(info)),
-                    );
-                });
+        const readPidInfo = (flavor: number, size: number) => (process: ProcessIdentity, method: string) =>
+            Effect.suspend(() => {
+                const info = Buffer.alloc(size);
+                return checkErrno(call(method, functions.proc_pidinfo, process), () => functions.proc_pidinfo(process.pid, flavor, 0n, info, info.length)).pipe(
+                    Effect.filterOrFail(
+                        (written) => written === info.length,
+                        (written) => PlatformError.systemError({ _tag: 'InvalidData', ...call(method, functions.proc_pidinfo, process), description: `proc_pidinfo wrote ${written} of ${info.length} bytes` }),
+                    ),
+                    (read) => verified(process, method, read),
+                    Effect.as(info),
+                );
+            });
+        const listDescriptors = (process: ProcessIdentity, capacity: number): Effect.Effect<number, PlatformError.PlatformError> =>
+            Effect.suspend(() => {
+                const listed = Buffer.alloc(capacity);
+                return checkErrno(call('descriptors', functions.proc_pidinfo, process), () => functions.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, listed, capacity)).pipe(
+                    Effect.filterOrElse(
+                        (written) => written < capacity,
+                        () => listDescriptors(process, capacity * 2),
+                    ),
+                );
+            });
         const code = (target: string | ProcessIdentity, method: string) =>
             Predicate.isString(target)
                 ? Effect.gen(function* () {
@@ -168,14 +184,21 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 );
                 return { arguments: strings.slice(0, count), environment: Option.liftPredicate(environment, () => end !== -1) };
             }),
-            workingDirectory: (process: ProcessIdentity) => readPidInfo(PROC_PIDVNODEPATHINFO, sdk.structs.proc_vnodepathinfo)(process, 'workingDirectory').pipe(Effect.map(Struct.get('pvi_cdir.vip_path'))),
+            workingDirectory: (process: ProcessIdentity) => readPidInfo(PROC_PIDVNODEPATHINFO, sdk.structs.proc_vnodepathinfo.size)(process, 'workingDirectory').pipe(Effect.map(flow(Ffi.decodeStruct(sdk.structs.proc_vnodepathinfo.fields), Struct.get('pvi_cdir.vip_path')))),
             architecture: (process: ProcessIdentity) =>
-                readPidInfo(PROC_PIDARCHINFO, sdk.structs.proc_archinfo)(process, 'architecture').pipe(
+                readPidInfo(PROC_PIDARCHINFO, sdk.structs.proc_archinfo.size)(process, 'architecture').pipe(
+                    Effect.map(Ffi.decodeStruct(sdk.structs.proc_archinfo.fields)),
                     Effect.flatMap(({ p_cputype, p_cpusubtype }) =>
                         Effect.fromOption(Option.fromNullishOr(ffi.toString(functions.macho_arch_name_for_cpu_type(p_cputype, p_cpusubtype))), () =>
                             PlatformError.systemError({ _tag: 'InvalidData', ...call('architecture', functions.macho_arch_name_for_cpu_type, process), description: `cpu type ${p_cputype} subtype ${p_cpusubtype} names no architecture` }),
                         ),
                     ),
+                ),
+            taskInfo: (process: ProcessIdentity) =>
+                readPidInfo(PROC_PIDTASKINFO, sdk.structs.proc_taskinfo.size)(process, 'taskInfo').pipe(Effect.map((info) => ({ ...Ffi.decodeStruct(sdk.structs.proc_taskinfo.fields)(info), ...Record.map(Ffi.decodeStruct(sdk.structs.proc_taskinfo.units.bytes)(info), ByteSize.bytes) }))),
+            descriptors: (process: ProcessIdentity) =>
+                verified(process, 'descriptors', checkErrno(call('descriptors', functions.proc_pidinfo, process), () => functions.proc_pidinfo(process.pid, PROC_PIDLISTFDS, 0n, null, 0)).pipe(Effect.flatMap((needed) => listDescriptors(process, needed + sdk.structs.proc_fdinfo.size * 16)))).pipe(
+                    Effect.map((written) => written / sdk.structs.proc_fdinfo.size),
                 ),
             resourceUsage: (process: ProcessIdentity) =>
                 Effect.suspend(() => {
@@ -242,8 +265,6 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeKinfo = Ffi.decodeStruct(sdk.structs.kinfo_proc.fields);
-const readStartTime = (values: ReturnType<typeof decodeKinfo>) => DateTime.makeUnsafe(Number(values['kp_proc.p_starttime.tv_sec']) * 1000 + Math.trunc(values['kp_proc.p_starttime.tv_usec'] / 1000));
 const mask = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, members: readonly Name[]) => members.map((member) => group[member]).reduce((bits, flag) => bits | flag, 0) >>> 0;
 function decodeFlags<const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: bigint): readonly (Name | bigint)[];
 function decodeFlags<const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: number): readonly (Name | number)[];

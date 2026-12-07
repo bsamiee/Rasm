@@ -13,7 +13,7 @@ type Attributes = { readonly [Key in keyof typeof sdk.strings.SecItem]?: keyof (
 class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
     make: Effect.gen(function* () {
         const [{ functions }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
-        const call = (method: string, syscall: { readonly name: string }): Parameters<typeof Ffi.failStatus>[2] => ({ module: Keychain.key, method, syscall: syscall.name });
+        const call = (method: string, syscall: { readonly name: string }): Parameters<Ffi['Service']['failPosix']>[0] => ({ module: Keychain.key, method, syscall: syscall.name });
         const items: Record.ReadonlyRecord<string, { readonly key: string; readonly values: Record.ReadonlyRecord<string, string> }> = sdk.strings.SecItem;
         const encode = (attributes: Record.ReadonlyRecord<string, Parameters<CoreFoundation['Service']['createValue']>[0]>) =>
             Effect.flatMap(Ffi.scopedStack, (stack) =>
