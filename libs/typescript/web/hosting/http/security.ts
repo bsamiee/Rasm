@@ -37,17 +37,6 @@ type ContentSecurityPolicy = Partial<
     readonly sandbox?: boolean | readonly string[];
     readonly 'report-to'?: string;
 };
-interface SecurityHeadersOptions {
-    readonly frameOptions?: 'DENY' | 'SAMEORIGIN' | false;
-    readonly referrerPolicy?: 'no-referrer' | 'no-referrer-when-downgrade' | 'origin' | 'origin-when-cross-origin' | 'same-origin' | 'strict-origin' | 'strict-origin-when-cross-origin' | 'unsafe-url' | false;
-    readonly coop?: 'same-origin' | 'same-origin-allow-popups' | 'unsafe-none' | false;
-    readonly corp?: 'same-origin' | 'same-site' | 'cross-origin' | false;
-    readonly coep?: 'require-corp' | 'credentialless' | 'unsafe-none' | false;
-    readonly originAgentCluster?: boolean;
-    readonly hsts?: { readonly maxAge: number; readonly includeSubDomains?: boolean; readonly preload?: boolean } | false;
-    readonly permissionsPolicy?: Record.ReadonlyRecord<string, readonly ('self' | '*' | `https://${string}` | `http://${string}`)[]>;
-    readonly reportingEndpoints?: Record.ReadonlyRecord<string, string>;
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -138,7 +127,20 @@ const serializeCsp = (policy: ContentSecurityPolicy, { scriptNonce, styleNonce }
 const EMPTY_PARAMS = new Map<string, never>();
 const toPermissionsItem = (entry: string): [string | Token, Map<string, never>] => [entry === 'self' || entry === '*' ? new Token(entry) : entry, EMPTY_PARAMS];
 const serializeStructuredHeader = (directive: string, serialize: () => string): Result.Result<string, HostingError> => Result.try({ try: serialize, catch: HostingError.of({ _tag: 'InvalidPolicy', directive }, directive) });
-const buildSecurityHeaders = (options: SecurityHeadersOptions = {}, isHttps = false): Result.Result<Record.ReadonlyRecord<string, string>, HostingError> =>
+const buildSecurityHeaders = (
+    options: {
+        readonly frameOptions?: 'DENY' | 'SAMEORIGIN' | false;
+        readonly referrerPolicy?: 'no-referrer' | 'no-referrer-when-downgrade' | 'origin' | 'origin-when-cross-origin' | 'same-origin' | 'strict-origin' | 'strict-origin-when-cross-origin' | 'unsafe-url' | false;
+        readonly coop?: 'same-origin' | 'same-origin-allow-popups' | 'unsafe-none' | false;
+        readonly corp?: 'same-origin' | 'same-site' | 'cross-origin' | false;
+        readonly coep?: 'require-corp' | 'credentialless' | 'unsafe-none' | false;
+        readonly originAgentCluster?: boolean;
+        readonly hsts?: { readonly maxAge: number; readonly includeSubDomains?: boolean; readonly preload?: boolean } | false;
+        readonly permissionsPolicy?: Record.ReadonlyRecord<string, readonly ('self' | '*' | `https://${string}` | `http://${string}`)[]>;
+        readonly reportingEndpoints?: Record.ReadonlyRecord<string, string>;
+    } = {},
+    isHttps = false,
+): Result.Result<Record.ReadonlyRecord<string, string>, HostingError> =>
     Result.gen(function* () {
         const { frameOptions = 'DENY', referrerPolicy = 'strict-origin-when-cross-origin', coop = false, corp = false, coep = false, originAgentCluster = true, hsts = false, permissionsPolicy, reportingEndpoints } = options;
         if (hsts !== false && (!Number.isSafeInteger(hsts.maxAge) || hsts.maxAge < 0)) {
@@ -160,7 +162,7 @@ const buildSecurityHeaders = (options: SecurityHeadersOptions = {}, isHttps = fa
         };
     });
 const isHttpsRequest = (request: HttpServerRequest.HttpServerRequest): boolean => request.protocol === 'https' || (request.protocol === undefined && Option.exists(HttpServerRequest.toURL(request), ({ protocol }) => protocol === 'https:'));
-const headersMiddleware = (options: SecurityHeadersOptions = {}) => {
+const headersMiddleware = (options: Parameters<typeof buildSecurityHeaders>[0] = {}) => {
     const httpDefaults = Result.getOrThrow(buildSecurityHeaders(options, false));
     const httpsDefaults = Result.getOrThrow(buildSecurityHeaders(options, true));
     return HttpMiddleware.make(
@@ -213,4 +215,3 @@ const Security = {
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 export { Security };
-export type { SecurityHeadersOptions };

@@ -9,12 +9,18 @@ import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Functio
 import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStaticServer, HttpStatus } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { WebApp } from '#/app';
-import type { Renderer, RendererConfig } from '#/html/renderer';
-import { mount, type MountBound, type MountOptions, type MountRuntime, type MountServed } from '#/http/mount';
+import type { Renderer } from '#/html/renderer';
+import { mount } from '#/http/mount';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface ServeOptions<ReadinessErr = never> extends Omit<MountOptions<ReadinessErr>, 'draining'> {
+type MountRuntime = Parameters<typeof mount>[1];
+type MountBound<E extends Record.ReadonlyRecord<string, WebApp['env'][string]>> = ReturnType<typeof mount.schema<E>>['Type'];
+type MountServed<Extra = never> = Layer.Services<ReturnType<Parameters<typeof mount<Record.ReadonlyRecord<string, WebApp['env'][string]>>>[2]>> | Extra | HttpRouter.Request.From<'Requires', Extra>;
+type BaseMountOptions = Omit<NonNullable<Parameters<typeof mount>[3]>, 'draining' | 'readiness'>;
+
+interface ServeOptions<ReadinessErr = never> extends BaseMountOptions {
+    readonly readiness?: Effect.Effect<void, ReadinessErr>;
     readonly assetsRoot?: string;
     readonly trustedProxies?: Parameters<typeof HttpMiddleware.xForwardedHeaders>[0]['trustedProxies'];
     readonly gracefulShutdownTimeout?: Duration.Input;
@@ -26,7 +32,7 @@ interface ServeOptions<ReadinessErr = never> extends Omit<MountOptions<Readiness
 }
 
 interface ServeHtmlOptions<ReadinessErr = never> extends ServeOptions<ReadinessErr> {
-    readonly renderer?: Omit<RendererConfig, 'readTemplate'>;
+    readonly renderer?: Parameters<typeof Renderer.fromFileSystem>[1];
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -72,7 +78,7 @@ const buildStaticMiddleware = Effect.fnUntraced(function* (root: string, fs: Fil
     );
 });
 
-const loadRendererLayer = (root: string, rendererOptions?: Omit<RendererConfig, 'readTemplate'>) =>
+const loadRendererLayer = (root: string, rendererOptions?: Parameters<typeof Renderer.fromFileSystem>[1]) =>
     Effect.map(
         Effect.promise(() => import('#/html/renderer')),
         ({ Renderer: HtmlRenderer }) => HtmlRenderer.fromFileSystem(root, rendererOptions),

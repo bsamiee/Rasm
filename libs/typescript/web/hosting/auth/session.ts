@@ -13,16 +13,18 @@ const AUTH_ERRORS = [HttpApiError.UnauthorizedNoContent, HttpApiError.ForbiddenN
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const User = Schema.Struct({
-    id: Schema.NonEmptyString,
-    email: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
-    name: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
-});
+class User extends Schema.Opaque<User>()(
+    Schema.Struct({
+        id: Schema.NonEmptyString,
+        email: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
+        name: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
+    }),
+) {}
 const ReturnTo = Schema.Struct({ return_to: Schema.NonEmptyString });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class CurrentUser extends Context.Service<CurrentUser, typeof User.Type>()('@rasm/web-hosting/auth/session/CurrentUser') {}
+class CurrentUser extends Context.Service<CurrentUser, User>()('@rasm/web-hosting/auth/session/CurrentUser') {}
 
 class RequireSignedIn extends HttpApiMiddleware.Service<RequireSignedIn, { provides: CurrentUser }>()('@rasm/web-hosting/auth/session/RequireSignedIn', {
     error: AUTH_ERRORS,

@@ -65,15 +65,15 @@ const PositivePort = Schema.Port.check(Schema.isGreaterThan(0));
 
 // --- [BINDINGS]
 
-const resolveStaticBinding = (
-    workerName: string,
-    configuredWorkerName: string,
-    qualifyName: (configured: string) => string,
-    workersByName: Record.ReadonlyRecord<string, Worker>,
-    stores: Stores,
-    variable: string,
-    binding: Exclude<ConfiguredBinding, { readonly type: 'secret' }>,
-): Result.Result<BindingSpec, HostingError> => {
+interface BindingScope {
+    readonly workerName: string;
+    readonly configuredWorkerName: string;
+    readonly qualifyName: (configured: string) => string;
+    readonly workersByName: Record.ReadonlyRecord<string, Worker>;
+    readonly stores: Stores;
+}
+
+const resolveStaticBinding = ({ workerName, configuredWorkerName, qualifyName, workersByName, stores }: BindingScope, variable: string, binding: Exclude<ConfiguredBinding, { readonly type: 'secret' }>): Result.Result<BindingSpec, HostingError> => {
     const ok = (spec: BindingSpec): Result.Result<BindingSpec, HostingError> => Result.succeed(spec);
     const passthrough = ({ type }: { readonly type: string }) => ok({ type: String.kebabToSnake(type) });
     const unsupported = (): Result.Result<BindingSpec, HostingError> => Result.fail(HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding.type }, workerName)());
@@ -140,20 +140,12 @@ const resolveStaticBinding = (
         Match.orElse(unsupported),
     );
 };
-const resolveWorkerBinding = Effect.fnUntraced(function* (
-    workerName: string,
-    configuredWorkerName: string,
-    qualifyName: (configured: string) => string,
-    workersByName: Record.ReadonlyRecord<string, Worker>,
-    stores: Stores,
-    variable: string,
-    binding: ConfiguredBinding,
-): Effect.fn.Return<types.input.WorkerVersionBinding, Config.ConfigError | HostingError> {
+const resolveWorkerBinding = Effect.fnUntraced(function* (scope: BindingScope, variable: string, binding: ConfiguredBinding): Effect.fn.Return<types.input.WorkerVersionBinding, Config.ConfigError | HostingError> {
     if (binding.type === 'secret') {
         const value = yield* Config.Redacted(variable);
         return { name: variable, type: 'secret_text', text: secret(Redacted.value(value)) };
     }
-    const resolved = yield* Effect.fromResult(resolveStaticBinding(workerName, configuredWorkerName, qualifyName, workersByName, stores, variable, binding));
+    const resolved = yield* Effect.fromResult(resolveStaticBinding(scope, variable, binding));
     return { ...resolved, name: variable };
 });
 
@@ -340,12 +332,21 @@ const unsupportedWorkerFields = (config: BuildOutputWorker['config'], triggers: 
 ];
 const attachWorkerTriggers = (
     { accountId, qualifyName, isProduction, options }: DeployContext,
-    name: string,
-    worker: Worker,
-    stores: Stores,
-    triggers: readonly NonNullable<BuildOutputWorker['config']['triggers']>[number][],
-    exported: NonNullable<BuildOutputWorker['config']['exports']>,
-    triggerOptions: CustomResourceOptions,
+    {
+        name,
+        worker,
+        stores,
+        triggers,
+        exported,
+        triggerOptions,
+    }: {
+        readonly name: string;
+        readonly worker: Worker;
+        readonly stores: Stores;
+        readonly triggers: readonly NonNullable<BuildOutputWorker['config']['triggers']>[number][];
+        readonly exported: NonNullable<BuildOutputWorker['config']['exports']>;
+        readonly triggerOptions: CustomResourceOptions;
+    },
 ): Result.Result<readonly Output<string>[], HostingError> =>
     Result.gen(function* () {
         const schedules = triggers.filter((trigger) => trigger.type === 'scheduled');
@@ -447,9 +448,10 @@ const deployWorker = Effect.fnUntraced(function* (
     if (replacedAsset !== undefined) {
         return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `${name}.env.${replacedAsset[0]}`)();
     }
+    const bindingScope: BindingScope = { workerName: name, configuredWorkerName: config.name, qualifyName, workersByName, stores };
     const resolvedBindings = yield* Effect.forEach(
         configuredBindings.filter(([variable]) => !Record.has(managedBindings, variable)),
-        ([variable, binding]) => resolveWorkerBinding(name, config.name, qualifyName, workersByName, stores, variable, binding),
+        ([variable, binding]) => resolveWorkerBinding(bindingScope, variable, binding),
     );
     const modules = bundleDir === undefined ? undefined : Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: MODULE_CONTENT_TYPES[type], contentFile: path.join(bundleDir, module) }));
     const qualifyInternal = (target: string) => (Record.has(workersByName, target) ? qualifyName(target) : target);
@@ -486,7 +488,7 @@ const deployWorker = Effect.fnUntraced(function* (
     );
     const triggerOptions = mergeOptions(options, { dependsOn: [version] });
     const domains = configuredDomains.map(({ hostname, production: prodEnabled, previews }) => new WorkersCustomDomain(hostname, { accountId, hostname, service: worker.name, enabled: prodEnabled, previewsEnabled: previews }, triggerOptions));
-    const invoked = yield* Effect.fromResult(attachWorkerTriggers(ctx, name, worker, stores, triggers, exported, triggerOptions));
+    const invoked = yield* Effect.fromResult(attachWorkerTriggers(ctx, { name, worker, stores, triggers, exported, triggerOptions }));
     return { url: address, domains: domains.map(({ hostname }) => hostname), version: version.id, invoked };
 });
 

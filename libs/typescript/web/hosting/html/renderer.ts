@@ -174,4 +174,4 @@ const resolveResponseHeaders = Effect.fnUntraced(function* (options: RenderOptio
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Renderer, type RendererConfig, type RenderOptions };
+export { Renderer };

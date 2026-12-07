@@ -6,7 +6,7 @@ import { HostingError } from '#/error';
 type Binding = Data.TaggedEnum<{
     Sqlite: object;
     Postgres: object;
-    Bucket: typeof Bucket.Type;
+    Bucket: Bucket;
     Kv: object;
     Secret: object;
     Text: { readonly value: string };
@@ -30,22 +30,24 @@ const PositiveDuration = Schema.Duration.check(
     }),
 );
 const BucketAges = Schema.Record(Schema.String, PositiveDuration);
-const Bucket = Schema.Struct({
-    abortMultipartUpload: PositiveDuration,
-    expire: Schema.optionalKey(Schema.Struct(Record.map(ENVIRONMENTS, () => Schema.optionalKey(BucketAges)))),
-    infrequentAccess: Schema.optionalKey(BucketAges),
-    cors: Schema.Struct({
-        origins: Schema.NonEmptyArray(Schema.NonEmptyString),
-        methods: Schema.NonEmptyArray(Schema.Literals(['GET', 'PUT', 'POST', 'DELETE', 'HEAD'])),
-        headers: Schema.Array(Schema.NonEmptyString),
-        exposeHeaders: Schema.Array(Schema.NonEmptyString),
-        maxAge: Schema.Duration.check(
-            Schema.makeFilter((duration) => Duration.between(duration, { minimum: Duration.zero, maximum: Duration.days(1) }), {
-                expected: 'a finite duration between 0 and 1 day',
-            }),
-        ),
-    }).pipe(Schema.Array, Schema.optionalKey),
-});
+class Bucket extends Schema.Opaque<Bucket>()(
+    Schema.Struct({
+        abortMultipartUpload: PositiveDuration,
+        expire: Schema.optionalKey(Schema.Struct(Record.map(ENVIRONMENTS, () => Schema.optionalKey(BucketAges)))),
+        infrequentAccess: Schema.optionalKey(BucketAges),
+        cors: Schema.Struct({
+            origins: Schema.NonEmptyArray(Schema.NonEmptyString),
+            methods: Schema.NonEmptyArray(Schema.Literals(['GET', 'PUT', 'POST', 'DELETE', 'HEAD'])),
+            headers: Schema.Array(Schema.NonEmptyString),
+            exposeHeaders: Schema.Array(Schema.NonEmptyString),
+            maxAge: Schema.Duration.check(
+                Schema.makeFilter((duration) => Duration.between(duration, { minimum: Duration.zero, maximum: Duration.days(1) }), {
+                    expected: 'a finite duration between 0 and 1 day',
+                }),
+            ),
+        }).pipe(Schema.Array, Schema.optionalKey),
+    }),
+) {}
 
 class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>> extends Data.Class<{
     readonly name: string;

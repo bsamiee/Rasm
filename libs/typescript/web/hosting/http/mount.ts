@@ -126,9 +126,10 @@ const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Recor
 
 const mount = Object.assign(mountApp, {
     BackgroundTasks,
+    schema: boundSchema,
     waitUntil: <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => BackgroundTasks.use(({ waitUntil }) => waitUntil(effect)),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { mount, type MountBound, type MountOptions, type MountRuntime, type MountServed };
+export { mount };
