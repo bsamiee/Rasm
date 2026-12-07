@@ -46,17 +46,22 @@
         "@use-gesture/vanilla": "catalog:"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "pdfjs-dist": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
+        "@effect/platform-node": "catalog:peers",
         "effect": "catalog:peers",
         "pdfjs-dist": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@effect/platform-node": {
+            "optional": true
+        },
         "pdfjs-dist": {
             "optional": true
         },
