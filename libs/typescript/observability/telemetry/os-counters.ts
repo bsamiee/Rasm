@@ -2,8 +2,8 @@ import { Array, ByteSize, Context, Effect, FileSystem, Function, Layer, Option, 
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const COLON_FIELD = /^\s*(?<key>[^:\s]+)\s*:\s*(?<value>\S+)/u;
-const SPACE_FIELD = /^\s*(?<key>\S+)\s+(?<value>\S+)/u;
+const FIELD = /^\s*(?<key>[^:\s]+):?\s+(?<value>\S+)/u;
+const INTERFACE = /^(?<name>.+):(?<counters>.*)$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -55,6 +55,8 @@ class ProcDiskIo extends Schema.Opaque<ProcDiskIo>()(
 ) {}
 
 const ProcNetRow = Schema.Tuple([...TrafficColumns, ...IgnoredColumns, ...TrafficColumns, ...IgnoredColumns]);
+const ProcField = Schema.Struct({ key: Schema.String, value: Schema.String });
+const ProcInterface = Schema.Struct({ name: Schema.Trim.check(Schema.isNonEmpty()), counters: Schema.Trim });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -78,57 +80,50 @@ class OsCounters extends Context.Service<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ignoreMissing = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>) => effect.pipe(Effect.asSome, Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
+const ignoreMissing = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>): Effect.Effect<Option.Option<A>, PlatformError.PlatformError> => effect.pipe(Effect.asSome, Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
 
-const parseProcFields = (pattern: RegExp) => (content: string) =>
-    Record.fromEntries(
-        Array.filterMap(content.split('\n'), (line) => {
-            const groups = pattern.exec(line)?.groups;
-            return groups?.['key'] !== undefined && groups['value'] !== undefined ? Result.succeed(Tuple.make(groups['key'], groups['value'])) : Result.failVoid;
-        }),
-    );
-
-const readProcFields = <A>(files: FileSystem.FileSystem, path: string, pattern: RegExp, schema: Schema.Decoder<A>) => ignoreMissing(files.readFileString(path)).pipe(Effect.map(Option.map(parseProcFields(pattern))), Effect.map(Option.flatMap(Schema.decodeUnknownOption(schema))));
+const readProcFields = <A>(files: FileSystem.FileSystem, path: string, schema: Schema.Decoder<A>) =>
+    ignoreMissing(files.readFileString(path)).pipe(Effect.map(Option.flatMap((content) => Schema.decodeOption(schema)(Record.fromEntries(Array.filterMap(content.split('\n'), (line) => Schema.decodeUnknownResult(ProcField)(FIELD.exec(line)?.groups).pipe(Result.map(({ key, value }) => Tuple.make(key, value)))))))));
 
 const parseProcNetDev = (table: string) =>
-    Array.filterMap(table.split('\n'), (line) => {
-        const colon = line.lastIndexOf(':');
-        const name = colon > 0 ? line.slice(0, colon).trim() : '';
-        return name === ''
-            ? Result.failVoid
-            : Schema.decodeUnknownResult(ProcNetRow)(
-                  line
-                      .slice(colon + 1)
-                      .trim()
-                      .split(/\s+/u),
-              ).pipe(
-                  Result.mapBoth({
-                      onFailure: Function.constVoid,
-                      onSuccess: (row) => ({
-                          name,
-                          traffic: {
-                              receive: { bytes: row[0], packets: row[1], errors: row[2], dropped: row[3] },
-                              transmit: { bytes: row[8], packets: row[9], errors: row[10], dropped: row[11] },
-                          },
-                      }),
-                  }),
-              );
-    });
+    Array.filterMap(table.split('\n'), (line) =>
+        Schema.decodeUnknownResult(ProcInterface)(INTERFACE.exec(line)?.groups).pipe(
+            Result.flatMap(({ name, counters }) =>
+                Schema.decodeUnknownResult(ProcNetRow)(counters.split(/\s+/u)).pipe(
+                    Result.map((row) => ({
+                        name,
+                        traffic: {
+                            receive: { bytes: row[0], packets: row[1], errors: row[2], dropped: row[3] },
+                            transmit: { bytes: row[8], packets: row[9], errors: row[10], dropped: row[11] },
+                        },
+                    })),
+                ),
+            ),
+        ),
+    );
 
 const readLinuxMemory = Effect.fnUntraced(function* (files: FileSystem.FileSystem) {
-    const [mem, paging] = yield* Effect.all([readProcFields(files, '/proc/meminfo', COLON_FIELD, ProcMemInfo), readProcFields(files, '/proc/vmstat', SPACE_FIELD, ProcVmStat)], { concurrency: 'unbounded' });
+    const [mem, paging] = yield* Effect.all([readProcFields(files, '/proc/meminfo', ProcMemInfo), readProcFields(files, '/proc/vmstat', ProcVmStat)], { concurrency: 'unbounded' });
     return {
-        ...Option.match(mem, { onNone: () => ({}), onSome: ({ total, available }) => ({ used: Option.getOrElse(ByteSize.subtract(total, available), Function.constant(ByteSize.zero)) }) }),
-        ...Option.match(paging, { onNone: () => ({}), onSome: (value) => ({ paging: value }) }),
+        ...mem.pipe(
+            Option.map(({ total, available }) => Option.getOrElse(ByteSize.subtract(total, available), Function.constant(ByteSize.zero))),
+            Option.bindTo('used'),
+            Option.getOrUndefined,
+        ),
+        ...paging.pipe(Option.bindTo('paging'), Option.getOrUndefined),
     };
 });
 
 const readLinuxProcess = Effect.fnUntraced(function* (files: FileSystem.FileSystem) {
-    const [status, disk, entries] = yield* Effect.all([readProcFields(files, '/proc/self/status', COLON_FIELD, ProcStatus), readProcFields(files, '/proc/self/io', COLON_FIELD, ProcDiskIo), ignoreMissing(files.readDirectory('/proc/self/fd'))], { concurrency: 'unbounded' });
+    const [status, disk, entries] = yield* Effect.all([readProcFields(files, '/proc/self/status', ProcStatus), readProcFields(files, '/proc/self/io', ProcDiskIo), ignoreMissing(files.readDirectory('/proc/self/fd'))], { concurrency: 'unbounded' });
     return {
         ...Option.getOrUndefined(status),
-        ...Option.match(entries, { onNone: () => ({}), onSome: (list) => ({ descriptors: Math.max(0, list.length - 1) }) }),
-        ...Option.match(disk, { onNone: () => ({}), onSome: (value) => ({ disk: value }) }),
+        ...entries.pipe(
+            Option.map((list) => Math.max(0, list.length - 1)),
+            Option.bindTo('descriptors'),
+            Option.getOrUndefined,
+        ),
+        ...disk.pipe(Option.bindTo('disk'), Option.getOrUndefined),
     };
 });
 
