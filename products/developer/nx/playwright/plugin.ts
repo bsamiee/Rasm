@@ -206,7 +206,7 @@ const evaluateConfig = Effect.fnUntraced(function* (file: string, options: Optio
                 }),
             },
         },
-        sources: Array.dedupe([...resolved.loaded, manifest, posix.join(home, 'project.json'), ...(hasEarlierUnregistered ? WORKSPACE_MANIFESTS : [])]).map(escapeGlob),
+        sources: Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, manifest, posix.join(home, 'project.json'), ...(hasEarlierUnregistered ? WORKSPACE_MANIFESTS : [])]).map(escapeGlob),
         listings: Array.dedupe([...scanned, PLAYWRIGHT_CONFIG_GLOB, ...earlierManifests]),
         installed,
         environment: resolved.environment,

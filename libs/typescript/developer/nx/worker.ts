@@ -343,11 +343,16 @@ const configInputs = Effect.fnUntraced(function* ({ workspaceRoot, root, input, 
         try: loadConfigInputTools,
         catch: (cause) => new Cause.UnknownError(cause, 'Failed to load @nx/js/internal and Nx typescript utilities'),
     });
-    const nearest = Array.getSomes(folders.filter(paths.isWorkspacePath).map((folder) => Array.findFirst(paths.ancestors(posix.join(folder, 'tsconfig.json')), (at) => Option.liftPredicate(join(workspaceRoot, at, 'tsconfig.json'), existsSync))));
+    const probes = folders.filter(paths.isWorkspacePath).map((folder) =>
+        Array.span(
+            [folder, ...paths.ancestors(folder)].map((at) => posix.join(at, 'tsconfig.json')),
+            (at) => !existsSync(join(workspaceRoot, at)),
+        ),
+    );
     const extended: string[] = [];
-    Array.dedupe(nearest).forEach((config) =>
+    Array.dedupe(probes.flatMap(([, present]) => Array.take(present, 1))).forEach((config) =>
         walkTsconfigExtendsChain(
-            config,
+            join(workspaceRoot, config),
             (at) => {
                 extended.push(paths.relativize(workspaceRoot, at));
                 return 'continue';
@@ -367,6 +372,7 @@ const configInputs = Effect.fnUntraced(function* ({ workspaceRoot, root, input, 
             { dependentTasksOutputFiles: '**/*', transitive: true },
             { externalDependencies: [...packages] },
         ],
+        tsconfigs: Array.dedupe([...probes.flatMap(([missing]) => missing), ...extended]).filter(paths.isWorkspacePath),
     };
 });
 

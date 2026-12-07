@@ -129,7 +129,7 @@ const plugin = createPlugin({
             : [];
         const ownerManifest = findPackageJSON(pathToFileURL(join(workspaceRoot, file)));
         const ownerRelative = Option.flatMap(Option.fromUndefinedOr(ownerManifest), contained);
-        const workspaceSources = [...resolved.loaded, ...Option.toArray(contained(resolved.page)), posix.join(root, 'package.json'), posix.join(root, 'project.json'), ...Option.toArray(ownerRelative)];
+        const workspaceSources = [...resolved.loaded, ...configInput.tsconfigs, ...Option.toArray(contained(resolved.page)), posix.join(root, 'package.json'), posix.join(root, 'project.json'), ...Option.toArray(ownerRelative)];
         const externalInstalled = [...installed, ...resolved.env.files, ...(ownerManifest !== undefined && Option.isNone(ownerRelative) ? [ownerManifest] : [])];
         return {
             projects: {

@@ -245,6 +245,7 @@ const plugin = createPlugin({
                         },
                     ] as const,
                     benchListings: scopedBenches.flatMap(({ scoped }) => scoped.positive),
+                    tsconfigs: configInput.tsconfigs,
                 };
             }),
             { concurrency: 'unbounded' },
@@ -268,7 +269,7 @@ const plugin = createPlugin({
         return {
             projects: projectsWithClean,
             installed: evaluate.findPackages(workspaceRoot, file, ['vitest', 'vite'], loaded).installed,
-            sources: Array.dedupe([...baseSources, 'pnpm-workspace.yaml', 'lerna.json', ...workspaces, ...manifests]),
+            sources: Array.dedupe([...baseSources, ...evaluatedSuites.flatMap(Struct.get('tsconfigs')).map(escapeGlob), 'pnpm-workspace.yaml', 'lerna.json', ...workspaces, ...manifests]),
             listings: Array.dedupe(evaluatedSuites.flatMap(Struct.get('benchListings'))),
             environment: ['NODE_ENV'],
         };

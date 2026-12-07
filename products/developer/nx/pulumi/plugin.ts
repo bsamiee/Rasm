@@ -111,8 +111,8 @@ const inspectClosure = Effect.fnUntraced(function* ({
     const closure = yield* evaluate(WORKER_PATH, workspaceRoot, entry, ClosureReply, task);
     const found = evaluate.findPackages(workspaceRoot, entry, seedPackages, closure.loaded);
     const packages = Array.dedupe([...closure.packages, ...found.packages]);
-    const { inputs } = yield* evaluate.configInputs({ workspaceRoot, root, input, loaded: closure.loaded, packages, codegen });
-    return { closure: { ...closure, packages }, configInputs: inputs, installed: found.installed };
+    const config = yield* evaluate.configInputs({ workspaceRoot, root, input, loaded: closure.loaded, packages, codegen });
+    return { closure: { ...closure, packages }, config, installed: found.installed };
 });
 
 const readManifest = Effect.fnUntraced(function* (workspaceRoot: string, file: string, readJson: PluginContext['readJson'], readProjectName: PluginContext['readProjectName']) {
@@ -184,7 +184,7 @@ const buildProgramNode = (program: ProgramInfo, context: Pick<PluginContext, 'ex
     const [codegenName, installName, deployName, buildName] = [context.targetName('codegen'), context.targetName('install'), context.targetName('deploy'), context.targetName('build')];
     const hasPackages = !Record.isEmptyRecord(program.packages);
     const hasAssets = !Record.isEmptyRecord(program.assets);
-    const baseInputs = [context.input(program.root), ...stripDependentAndExternal(program.configInputs), ...(program.closure.packages.length > 0 ? [{ externalDependencies: [...program.closure.packages] }] : [])];
+    const baseInputs = [context.input(program.root), ...stripDependentAndExternal(program.config.inputs), ...(program.closure.packages.length > 0 ? [{ externalDependencies: [...program.closure.packages] }] : [])];
     const builds = [...(program.closure.needsSelfBuild ? [buildName] : []), ...(program.closure.needsDepBuild ? [`^${buildName}`] : [])];
     const codegenDep = program.hasCodegen ? [codegenName] : [];
     const runTarget = (args: readonly string[], dependsOn: NonNullable<TargetConfiguration['dependsOn']>, serial: boolean) => programCommand(program.root, program, args, [...codegenDep, ...dependsOn], baseInputs, serial);
@@ -244,14 +244,14 @@ const buildProgramNode = (program: ProgramInfo, context: Pick<PluginContext, 'ex
                 ],
             },
         },
-        sources: Array.dedupe([escapeGlob(program.file), escapeGlob(posix.join(program.root, 'project.json')), escapeGlob(program.entry), ...program.closure.loaded.map(escapeGlob)]),
+        sources: Array.dedupe([program.file, posix.join(program.root, 'project.json'), program.entry, ...program.closure.loaded, ...program.config.tsconfigs].map(escapeGlob)),
         installed: program.installed,
     };
 };
 
 const buildHostedNode = (file: string, host: HostInfo, context: Pick<PluginContext, 'targetName' | 'input'>) => {
     const root = posix.dirname(file);
-    const { program, configFile, closure, configInputs, installed } = host;
+    const { program, configFile, closure, config, installed } = host;
     const [codegenName, installName, deployName] = [context.targetName('codegen'), context.targetName('install'), context.targetName('deploy')];
     const buildName = program.hosts?.buildTargetName ?? context.targetName('build');
     const programProjects = [program.projectName];
@@ -259,10 +259,10 @@ const buildHostedNode = (file: string, host: HostInfo, context: Pick<PluginConte
     const allExternal = Array.dedupe([...closure.packages, ...program.closure.packages]);
     const sharedInputs: NonNullable<TargetConfiguration['inputs']> = Array.dedupe([
         context.input(root),
-        ...stripDependentAndExternal(configInputs),
+        ...stripDependentAndExternal(config.inputs),
         { input: programInput, projects: programProjects },
         { input: programInput, projects: programProjects, dependencies: true },
-        ...stripDependentAndExternal(program.configInputs).filter((item) => item !== `^${programInput}`),
+        ...stripDependentAndExternal(program.config.inputs).filter((item) => item !== `^${programInput}`),
         ...(allExternal.length > 0 ? [{ externalDependencies: allExternal }] : []),
     ]);
     const codegenDep = program.hasCodegen ? [{ projects: programProjects, target: codegenName }] : [];
@@ -277,7 +277,7 @@ const buildHostedNode = (file: string, host: HostInfo, context: Pick<PluginConte
                 ],
             },
         },
-        sources: Array.dedupe([escapeGlob(file), escapeGlob(configFile), ...closure.loaded.map(escapeGlob), escapeGlob(program.file), escapeGlob(posix.join(program.root, 'project.json')), escapeGlob(program.entry), ...program.closure.loaded.map(escapeGlob)]),
+        sources: Array.dedupe([file, configFile, ...closure.loaded, ...config.tsconfigs, program.file, posix.join(program.root, 'project.json'), program.entry, ...program.closure.loaded, ...program.config.tsconfigs].map(escapeGlob)),
         installed: Array.dedupe([...installed, ...program.installed]),
     };
 };
