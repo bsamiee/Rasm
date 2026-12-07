@@ -260,13 +260,16 @@ const moved = () => {
 const confirmed = () => {
     const dialog = document.querySelector('[role="alertdialog"]');
     (dialog === null ? [...document.querySelectorAll<HTMLElement>('.editor [role="row"][aria-label="Harbour Library"] button')].find(({ textContent }) => textContent === 'Remove entry') : undefined)?.click();
-    const [keep, save] = [dialog?.querySelector('button'), [...document.querySelectorAll('.editor button')].find(({ textContent }) => textContent === 'Save draft')].map((element) => element?.getBoundingClientRect());
+    const saveButton = [...document.querySelectorAll('.editor button')].find(({ textContent }) => textContent === 'Save draft');
+    const [keep, save] = [dialog?.querySelector('button'), saveButton].map((element) => element?.getBoundingClientRect());
+    const portal = dialog?.closest('[data-dialog-portal]');
+    const atSave = save === undefined ? null : document.elementFromPoint(save.left + save.width / 2, save.top + save.height / 2);
     return dialog === null || keep === undefined || save === undefined
         ? null
         : {
               focused: document.activeElement?.textContent ?? null,
               front: document.elementFromPoint(keep.left + keep.width / 2, keep.top + keep.height / 2)?.textContent ?? null,
-              covered: document.elementFromPoint(save.left + save.width / 2, save.top + save.height / 2)?.closest('.editor') === null,
+              covered: atSave !== null && atSave !== saveButton && portal?.contains(atSave) === true,
           };
 };
 
