@@ -7,11 +7,10 @@ import { Array, Function, Match, Number, Option, Predicate } from 'effect';
 const nameOf = (node: ESTree.ModuleExportName): string => (node.type === 'Literal' ? node.value : node.name);
 const bindable = (name: string) => isIdentifierName(name) && !isKeyword(name) && !isStrictBindReservedWord(name, true);
 const isExported = ({ references }: Variable) => references.some(({ identifier }) => ['ExportDefaultDeclaration', 'ExportSpecifier', 'TSExportAssignment'].includes(identifier.parent.type));
-const atModule = ({ type }: Scope) => type === 'module';
 const keyOf = Match.type<ESTree.ObjectProperty['key']>().pipe(
-    Match.when({ type: 'Identifier' }, ({ name }) => Option.some(name)),
-    Match.when({ type: 'Literal', value: Predicate.or(Predicate.isString, Predicate.isNumber) }, ({ value }) => Option.some(`${value}`)),
-    Match.orElse(() => Option.none()),
+    Match.when({ type: 'Identifier' }, ({ name }) => name),
+    Match.when({ type: 'Literal', value: Predicate.or(Predicate.isString, Predicate.isNumber) }, ({ value }) => `${value}`),
+    Match.option,
 );
 const keysOf = (holder: ESTree.Node): readonly string[] =>
     Match.value(holder).pipe(
@@ -24,12 +23,6 @@ const outer = (node: ESTree.Node): ESTree.Node | null =>
     Match.value(node.parent).pipe(
         Match.when({ type: Match.is('ParenthesizedExpression', 'TSAsExpression', 'TSSatisfiesExpression', 'TSInstantiationExpression', 'TSNonNullExpression', 'TSTypeAssertion') }, outer),
         Match.orElse((parent) => parent),
-    );
-const callback = (node: ESTree.Node) =>
-    Match.value({ node, call: outer(node) }).pipe(
-        Match.when({ node: { type: Match.is('FunctionExpression', 'ArrowFunctionExpression'), generator: false }, call: { type: 'CallExpression' } }, Function.constTrue),
-        Match.when({ node: { type: 'FunctionExpression', generator: true }, call: { type: 'CallExpression' } }, ({ call }) => outer(call)?.type === 'CallExpression'),
-        Match.orElse(Function.constFalse),
     );
 const literal = (node: ESTree.Node | null): boolean =>
     Match.value(node).pipe(
@@ -63,15 +56,15 @@ const imported = (sourceCode: SourceCode, node: ESTree.Node): Option.Option<{ re
         Option.flatMapNullishOr(({ defs }) => defs[0]),
         Option.flatMap(
             Match.type<Definition>().pipe(
-                Match.when({ type: 'ImportBinding', node: { type: 'ImportSpecifier' }, parent: { type: 'ImportDeclaration' } }, (definition) => Option.some({ source: definition.parent.source.value, name: nameOf(definition.node.imported) })),
-                Match.orElse(() => Option.none()),
+                Match.when({ type: 'ImportBinding', node: { type: 'ImportSpecifier' }, parent: { type: 'ImportDeclaration' } }, (definition) => ({ source: definition.parent.source.value, name: nameOf(definition.node.imported) })),
+                Match.option,
             ),
         ),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin = definePlugin({
+export default definePlugin({
     meta: { name: 'rasm' },
     rules: {
         'max-params': defineRule({
@@ -109,10 +102,18 @@ const plugin = definePlugin({
                     Option.liftPredicate(
                         Array.unfold(
                             Option.some(context.sourceCode.getScope(node)),
-                            Option.map((scope) => [scope, Option.fromNullishOr(scope.upper)] as const),
-                        ).filter(({ type, block }) => type === 'function' && callback(block)).length,
-                        (depth) => depth > 3 && callback(node),
-                    ).pipe(Option.match({ onNone: Function.constVoid, onSome: (depth) => context.report({ node, messageId: 'nestedCallbacks', data: { depth: depth - 1 } }) })),
+                            Option.map((scope): readonly [Scope, Option.Option<Scope>] => [scope, Option.fromNullishOr(scope.upper)]),
+                        ).filter(
+                            ({ type, block }) =>
+                                type === 'function' &&
+                                Match.value({ block, call: outer(block) }).pipe(
+                                    Match.when({ block: { type: Match.is('FunctionExpression', 'ArrowFunctionExpression'), generator: false }, call: { type: 'CallExpression' } }, Function.constTrue),
+                                    Match.when({ block: { type: 'FunctionExpression', generator: true }, call: { type: 'CallExpression' } }, ({ call }) => outer(call)?.type === 'CallExpression'),
+                                    Match.orElse(Function.constFalse),
+                                ),
+                        ),
+                        (callbacks) => callbacks.length > 3 && callbacks[0]?.block === node,
+                    ).pipe(Option.match({ onNone: Function.constVoid, onSome: ({ length }) => context.report({ node, messageId: 'nestedCallbacks', data: { depth: length - 1 } }) })),
             }),
         }),
         'no-aliased-binding': defineRule({
@@ -135,16 +136,19 @@ const plugin = definePlugin({
                     specifiers.filter(({ local, exported }) => bindable(nameOf(exported)) && nameOf(local) !== nameOf(exported)).forEach((node) => context.report({ node, messageId: 'aliasedExport', data: { local: nameOf(node.local), exported: nameOf(node.exported) } }));
                 },
                 'ObjectPattern > Property[computed=false][shorthand=false]': (node: (ESTree.BindingProperty | ESTree.AssignmentTargetPropertyProperty) & { readonly parent: ESTree.ObjectPattern }) =>
-                    Option.all({ key: Option.filter(keyOf(node.key), bindable), local: Option.liftPredicate(node.value.type === 'AssignmentPattern' ? node.value.left : node.value, (local): local is ESTree.IdentifierReference => local.type === 'Identifier') }).pipe(
-                        Option.filter(({ key, local }) => local.name !== key),
-                        Option.map(({ key, local: { name } }) => ({ data: { key, local: name }, scope: context.sourceCode.getScope(node) })),
-                        Option.map(({ data, scope }) => ({
-                            data,
-                            scope,
-                            messageId: node.parent.properties.some(({ type }) => type === 'RestElement') && Option.exists(Option.fromNullishOr(scope.set.get(data.local)), ({ references }) => references.every((reference) => !reference.isRead())) ? ('discardedField' as const) : ('aliasedField' as const),
-                        })),
-                        Option.filter(({ data: { key, local }, scope, messageId }) => messageId === 'discardedField' || (!(/^[a-z][a-zA-Z\d]*$/u.test(local) && !/^[a-z][a-zA-Z\d]*$/u.test(key)) && !scope.set.has(key) && !scope.through.some(({ identifier }) => identifier.name === key))),
-                        Option.match({ onNone: Function.constVoid, onSome: ({ data, messageId }) => context.report({ node, messageId, data }) }),
+                    Option.all({
+                        key: Option.filter(keyOf(node.key), bindable),
+                        local: Match.value(node.value).pipe(
+                            Match.when({ type: 'Identifier' }, ({ name }) => name),
+                            Match.when({ type: 'AssignmentPattern', left: { type: 'Identifier' } }, ({ left }) => left.name),
+                            Match.option,
+                        ),
+                    }).pipe(
+                        Option.filter(({ key, local }) => local !== key),
+                        Option.let('scope', () => context.sourceCode.getScope(node)),
+                        Option.let('discarded', ({ local, scope }) => node.parent.properties.some(({ type }) => type === 'RestElement') && Option.exists(Option.fromNullishOr(scope.set.get(local)), ({ references }) => references.every((reference) => !reference.isRead()))),
+                        Option.filter(({ key, local, scope, discarded }) => discarded || (!(/^[a-z][a-zA-Z\d]*$/u.test(local) && !/^[a-z][a-zA-Z\d]*$/u.test(key)) && !scope.set.has(key) && !scope.through.some(({ identifier }) => identifier.name === key))),
+                        Option.match({ onNone: Function.constVoid, onSome: ({ key, local, discarded }) => context.report({ node, messageId: discarded ? 'discardedField' : 'aliasedField', data: { key, local } }) }),
                     ),
             }),
         }),
@@ -192,10 +196,10 @@ const plugin = definePlugin({
                         ),
                         Option.bind('messageId', ({ key, value, level, root }) =>
                             Match.value({ type: value.type, named: value.type === 'Identifier' && value.name === key, imported: root.defs.some(({ type }) => type === 'ImportBinding'), last: value.type === 'MemberExpression' && !value.computed && value.property.name === key }).pipe(
-                                Match.when({ type: 'Identifier', imported: true, named: false }, () => Option.some('reexported' as const)),
-                                Match.when({ type: 'Identifier', imported: true }, () => Option.liftPredicate('reexported' as const, () => node.type !== 'Property' || node.shorthand)),
-                                Match.when({ type: 'Identifier', named: false }, () => Option.liftPredicate('renamed' as const, () => !bound.has(key))),
-                                Match.when({ type: 'MemberExpression', last: true }, () => Option.liftPredicate('forwarded' as const, () => level === 0)),
+                                Match.when({ type: 'Identifier', imported: true, named: false }, () => Option.some('reexported')),
+                                Match.when({ type: 'Identifier', imported: true }, () => Option.liftPredicate('reexported', () => node.type !== 'Property' || node.shorthand)),
+                                Match.when({ type: 'Identifier', named: false }, () => Option.liftPredicate('renamed', () => !bound.has(key))),
+                                Match.when({ type: 'MemberExpression', last: true }, () => Option.liftPredicate('forwarded', () => level === 0)),
                                 Match.orElse(() => Option.none()),
                             ),
                         ),
@@ -287,10 +291,10 @@ const plugin = definePlugin({
                             Array.matchLeft(
                                 variable.references.filter(({ init }) => !init),
                                 {
-                                    onEmpty: () => Option.none<'singleUse' | 'hoisted'>(),
+                                    onEmpty: () => Option.none<string>(),
                                     onNonEmpty: ({ identifier }, rest) =>
-                                        Option.liftPredicate('singleUse' as const, () => single(variable.scope, identifier) && Array.isReadonlyArrayEmpty(rest) && (identifier.range[0] < node.range[0] || identifier.range[0] >= node.range[1]) && Option.isNone(holderDepth(context.sourceCode, identifier))).pipe(
-                                            Option.orElse(() => Option.liftPredicate('hoisted' as const, () => free && !atModule(variable.scope))),
+                                        Option.liftPredicate('singleUse', () => single(variable.scope, identifier) && Array.isReadonlyArrayEmpty(rest) && (identifier.range[0] < node.range[0] || identifier.range[0] >= node.range[1]) && Option.isNone(holderDepth(context.sourceCode, identifier))).pipe(
+                                            Option.orElse(() => Option.liftPredicate('hoisted', () => free && variable.scope.type !== 'module')),
                                         ),
                                 },
                             ).pipe(Option.match({ onNone: Function.constVoid, onSome: (messageId) => context.report({ node: variable.identifiers[0] ?? node, messageId, data: { name: variable.name } }) })),
@@ -308,14 +312,14 @@ const plugin = definePlugin({
                             node,
                             null,
                             (scope, read) =>
-                                atModule(scope) &&
+                                scope.type === 'module' &&
                                 !Array.zip(shaping, read.parent?.type === 'TSTypeReference' ? (read.parent.typeArguments?.params ?? []) : []).some(
                                     ([shaped, argument]) => shaped && !(argument.type === 'TSTypeReference' && Option.exists(resolve(context.sourceCode, argument.typeName), ({ identifiers }) => identifiers[0]?.parent.type === 'TSTypeParameter')),
                                 ),
                         );
                     },
-                    'Program > TSInterfaceDeclaration': (node: ESTree.TSInterfaceDeclaration) => report(node, null, (scope) => atModule(scope) && !context.sourceCode.getTokens(node.body).some(({ value }) => value === 'this')),
-                    ':not(ExportNamedDeclaration) > VariableDeclaration[kind="const"] > VariableDeclarator[id.type="Identifier"]': (node: ESTree.VariableDeclarator) => report(node, node.init, (scope) => callable(node.init) || (literal(node.init) && atModule(scope))),
+                    'Program > TSInterfaceDeclaration': (node: ESTree.TSInterfaceDeclaration) => report(node, null, (scope) => scope.type === 'module' && !context.sourceCode.getTokens(node.body).some(({ value }) => value === 'this')),
+                    ':not(ExportNamedDeclaration) > VariableDeclaration[kind="const"] > VariableDeclarator[id.type="Identifier"]': (node: ESTree.VariableDeclarator) => report(node, node.init, (scope) => callable(node.init) || (literal(node.init) && scope.type === 'module')),
                 };
             },
         }),
@@ -345,12 +349,10 @@ const plugin = definePlugin({
                         (node.callee.type === 'MemberExpression' && !node.callee.computed && [...steps, 'pipe'].includes(node.callee.property.name) && isStruct(node.callee.object) && (node.callee.property.name !== 'pipe' || node.arguments.every(isStep))));
                 const isPlain = (node: ESTree.Node | null) => node !== null && isStruct(node) && !Array.window(context.sourceCode.getTokens(node), 2).some(([token, next]) => token.value === 'suspend' && ['(', '<'].includes(next.value));
                 const structs = new Set(
-                    context.sourceCode.ast.body.flatMap((statement) =>
-                        Match.value(statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement).pipe(
-                            Match.when({ type: 'VariableDeclaration', kind: 'const' }, ({ declarations }) => declarations.flatMap(({ id, init }) => (id.type === 'Identifier' && isPlain(init) ? [id.name] : []))),
-                            Match.when({ type: 'ClassDeclaration', id: { type: 'Identifier' } }, ({ id, body }) =>
-                                body.body.flatMap((element) => (element.type === 'PropertyDefinition' && element.static && !element.computed && element.key.type === 'Identifier' && isPlain(element.value) ? [`${id.name}.${element.key.name}`] : [])),
-                            ),
+                    (context.sourceCode.scopeManager.acquire(context.sourceCode.ast, true)?.variables ?? []).flatMap(({ name, defs: [definition] }) =>
+                        Match.value(definition).pipe(
+                            Match.when({ node: { type: 'VariableDeclarator', init: isPlain } }, () => [name]),
+                            Match.when({ node: { type: 'ClassDeclaration' } }, ({ node: { body } }) => body.body.flatMap((element) => (element.type === 'PropertyDefinition' && element.static && !element.computed && element.key.type === 'Identifier' && isPlain(element.value) ? [`${name}.${element.key.name}`] : []))),
                             Match.orElse(() => []),
                         ),
                     ),
@@ -390,7 +392,3 @@ const plugin = definePlugin({
         }),
     },
 });
-
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-export default plugin;
