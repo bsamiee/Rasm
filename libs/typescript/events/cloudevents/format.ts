@@ -1,4 +1,4 @@
-import { Array, DateTime, Effect, Function, Match, Option, pipe, Predicate, Record, Result, Schema, Stream } from 'effect';
+import { Array, Boolean, DateTime, Effect, Function, Match, Number, Option, pipe, Predicate, Record, Result, Schema, Stream } from 'effect';
 import { Base64, JsonArray } from 'effect/encoding';
 import { ProtobufDescriptor, ProtobufMessage } from 'effect/protobuf';
 import { CloudEventError } from '#/error';
@@ -10,7 +10,8 @@ const JSON_MEDIA_TYPE = 'application/cloudevents+json';
 const JSON_BATCH_MEDIA_TYPE = 'application/cloudevents-batch+json';
 const PROTOBUF_MEDIA_TYPE = 'application/cloudevents+protobuf';
 const PROTOBUF_BATCH_MEDIA_TYPE = 'application/cloudevents-batch+protobuf';
-const PROTO_TIMESTAMP_SECONDS = { min: -62_135_596_800, max: 253_402_300_799 } as const;
+const PROTO_TIMESTAMP_SECONDS = { minimum: -62_135_596_800, maximum: 253_402_300_799 } as const;
+const PROTO_TIMESTAMP_NANOS = { minimum: 0, maximum: 999_999_999 } as const;
 const PROTO_OPTIONAL_STANDARD_ATTRIBUTES: ReadonlySet<string> = new Set(['datacontenttype', 'dataschema', 'subject', 'time']);
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
@@ -100,8 +101,15 @@ const protoRegistry = Result.getOrThrow(
     ]),
 );
 
-const cloudEventDescriptor = Option.getOrThrow(Option.fromUndefinedOr(protoRegistry.getMessage('io.cloudevents.v1.CloudEvent')));
-const cloudEventBatchDescriptor = Option.getOrThrow(Option.fromUndefinedOr(protoRegistry.getMessage('io.cloudevents.v1.CloudEventBatch')));
+const requireDescriptor = (name: string) =>
+    Option.match(Option.fromUndefinedOr(protoRegistry.getMessage(name)), {
+        onSome: Function.identity,
+        onNone: () => {
+            throw new Error(`Missing embedded protobuf descriptor: ${name}`);
+        },
+    });
+const cloudEventDescriptor = requireDescriptor('io.cloudevents.v1.CloudEvent');
+const cloudEventBatchDescriptor = requireDescriptor('io.cloudevents.v1.CloudEventBatch');
 const encodeProtoEventMessage = ProtobufMessage.encode(cloudEventDescriptor);
 const decodeProtoEventMessage = ProtobufMessage.decode(cloudEventDescriptor);
 const encodeProtoBatchMessage = ProtobufMessage.encode(cloudEventBatchDescriptor);
@@ -129,7 +137,7 @@ const ProtoData = Schema.TaggedUnion({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isPlainRecord = (value: unknown): value is Readonly<Record<string, unknown>> => Predicate.isReadonlyObject(value) && !Predicate.isUint8Array(value);
+const isPlainRecord = (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isReadonlyObject(value) && !Predicate.isUint8Array(value);
 const isProtoAny = Schema.is(Schema.Struct({ typeUrl: Schema.String, value: Schema.Uint8Array }));
 const isProtoAttr = Schema.is(ProtoAttr);
 const isProtoData = Schema.is(ProtoData);
@@ -144,18 +152,17 @@ const decodeJsonInput = (input: Uint8Array | string, format: string): Result.Res
 
 const encodeJson = (value: unknown, format: string): Result.Result<string, CloudEventError> => Result.mapError(encodeJsonText(value), CloudEventError.formatError(format, 'failed to serialize JSON'));
 
-const readOptionalStringAttr = (obj: Readonly<Record<string, unknown>>, name: string): Result.Result<string | undefined, CloudEventError> => {
-    const raw = Record.has(obj, name) ? obj[name] : undefined;
-    if (raw === undefined || raw === null) {
-        return Result.succeed(undefined);
-    }
-    return Predicate.isString(raw) ? Result.succeed(raw) : Result.fail(CloudEventError.invalidAttribute(name, `attribute ${name} must be a string`)());
-};
+const readOptionalStringAttr = (obj: Record.ReadonlyRecord<string, unknown>, name: string): Result.Result<string | undefined, CloudEventError> =>
+    Match.value(Record.has(obj, name) ? obj[name] : undefined).pipe(
+        Match.when(Predicate.isNullish, () => Result.succeed(undefined)),
+        Match.when(Predicate.isString, (text) => Result.succeed(text)),
+        Match.orElse(() => Result.fail(CloudEventError.invalidAttribute(name, `attribute ${name} must be a string`)())),
+    );
 
-const readRequiredStringAttr = (obj: Readonly<Record<string, unknown>>, name: string): Result.Result<string, CloudEventError> => Result.flatMap(readOptionalStringAttr(obj, name), (raw) => Result.fromNullishOr(raw, CloudEventError.invalidEnvelope(name, `missing required attribute ${name}`)));
+const readRequiredStringAttr = (obj: Record.ReadonlyRecord<string, unknown>, name: string): Result.Result<string, CloudEventError> => Result.flatMap(readOptionalStringAttr(obj, name), (raw) => Result.fromNullishOr(raw, CloudEventError.invalidEnvelope(name, `missing required attribute ${name}`)));
 
-const toJsonObject = (event: CloudEvent): Result.Result<Record<string, unknown>, CloudEventError> => {
-    const base: Record<string, unknown> = {
+const toJsonObject = (event: CloudEvent): Result.Result<Record.ReadonlyRecord<string, unknown>, CloudEventError> => {
+    const base: Record.ReadonlyRecord<string, unknown> = {
         specversion: event.specversion,
         id: event.id,
         source: event.source,
@@ -166,73 +173,77 @@ const toJsonObject = (event: CloudEvent): Result.Result<Record<string, unknown>,
         ...(event.time === undefined ? {} : { time: DateTime.formatIso(event.time) }),
         ...Record.map(event.extensions, (value) => Match.value(value).pipe(Match.when(Predicate.isUint8Array, Base64.encode), Match.when(DateTime.isDateTime, DateTime.formatIso), Match.orElse(Function.identity))),
     };
-    if (!event.hasData) {
-        return Result.succeed(base);
-    }
-    const payload = event.data;
-    if (Predicate.isUint8Array(payload)) {
-        return Result.succeed({ ...base, data_base64: Base64.encode(payload) });
-    }
-    if (event.datacontenttype === undefined || CloudEvent.isJsonMediaType(event.datacontenttype) || Predicate.isString(payload)) {
-        return Result.succeed({ ...base, data: payload });
-    }
-    return Result.fail(CloudEventError.formatError(JSON_MEDIA_TYPE, `non-JSON datacontenttype ${event.datacontenttype} requires string or Uint8Array data`)());
+    return Option.match(event.dataOption, {
+        onNone: () => Result.succeed(base),
+        onSome: (payload) =>
+            Match.value(payload).pipe(
+                Match.when(Predicate.isUint8Array, (bytes) => Result.succeed({ ...base, data_base64: Base64.encode(bytes) })),
+                Match.orElse(() =>
+                    Boolean.match(event.datacontenttype === undefined || CloudEvent.isJsonMediaType(event.datacontenttype) || Predicate.isString(payload), {
+                        onTrue: () => Result.succeed({ ...base, data: payload }),
+                        onFalse: () => Result.fail(CloudEventError.formatError(JSON_MEDIA_TYPE, `non-JSON datacontenttype ${event.datacontenttype} requires string or Uint8Array data`)()),
+                    }),
+                ),
+            ),
+    });
 };
+
+const decodeJsonExtension = (value: unknown, key: string): Result.Result<CloudEvent['extensions'][string], CloudEventError> =>
+    Boolean.match(CloudEvent.isValidAttributeName(key), {
+        onFalse: () => Result.fail(CloudEventError.invalidAttribute(key, 'invalid extension attribute name')()),
+        onTrue: () =>
+            Match.value(value).pipe(
+                Match.when(Predicate.isBoolean, (flag) => Result.succeed(flag)),
+                Match.when(Predicate.isString, (text) => (CloudEvent.isValidAttributeValue(text) ? Result.succeed(text) : Result.fail(CloudEventError.invalidAttribute(key, 'invalid CloudEvents string value')()))),
+                Match.when(Predicate.isNumber, (num) => (CloudEvent.isValidAttributeValue(num) ? Result.succeed(num) : Result.fail(CloudEventError.invalidAttribute(key, 'numeric extension attribute must be a 32-bit signed integer')()))),
+                Match.orElse(() => Result.fail(CloudEventError.invalidAttribute(key, 'JSON extension attributes must be boolean, int32 integer, or string')())),
+            ),
+    });
 
 const fromJsonObject = (input: unknown): Result.Result<CloudEvent, CloudEventError> =>
     Result.gen(function* () {
-        if (!isPlainRecord(input)) {
-            return yield* Result.fail(CloudEventError.invalidEnvelope('event', 'JSON CloudEvent must be an object')());
-        }
-        const specversion = yield* readRequiredStringAttr(input, 'specversion');
-        if (specversion !== CloudEvent.SPEC_VERSION) {
-            return yield* Result.fail(CloudEventError.unsupportedSpecVersion(specversion, CloudEvent.SPEC_VERSION)());
-        }
+        const record = yield* Option.liftPredicate(input, isPlainRecord).pipe(Result.fromOption(CloudEventError.invalidEnvelope('event', 'JSON CloudEvent must be an object')));
+        const specversion = yield* readRequiredStringAttr(record, 'specversion');
+        yield* Boolean.match(specversion === CloudEvent.SPEC_VERSION, {
+            onTrue: () => Result.void,
+            onFalse: () => Result.fail(CloudEventError.unsupportedSpecVersion(specversion, CloudEvent.SPEC_VERSION)()),
+        });
         const { id, source, type, datacontenttype, dataschema, subject, timeRaw } = yield* Result.all({
-            id: readRequiredStringAttr(input, 'id'),
-            source: readRequiredStringAttr(input, 'source'),
-            type: readRequiredStringAttr(input, 'type'),
-            datacontenttype: readOptionalStringAttr(input, 'datacontenttype'),
-            dataschema: readOptionalStringAttr(input, 'dataschema'),
-            subject: readOptionalStringAttr(input, 'subject'),
-            timeRaw: readOptionalStringAttr(input, 'time'),
+            id: readRequiredStringAttr(record, 'id'),
+            source: readRequiredStringAttr(record, 'source'),
+            type: readRequiredStringAttr(record, 'type'),
+            datacontenttype: readOptionalStringAttr(record, 'datacontenttype'),
+            dataschema: readOptionalStringAttr(record, 'dataschema'),
+            subject: readOptionalStringAttr(record, 'subject'),
+            timeRaw: readOptionalStringAttr(record, 'time'),
         });
         const time = timeRaw === undefined ? undefined : yield* Result.fromOption(CloudEvent.parseTimestamp(timeRaw), CloudEventError.invalidAttribute('time', 'must be a strict RFC 3339 timestamp'));
         const extensions = yield* pipe(
-            input,
+            record,
             Record.filter((value, key) => !CloudEvent.STANDARD_ATTRIBUTES.has(key) && key !== 'data' && key !== 'data_base64' && value !== null && value !== undefined),
-            Record.map((value, key): Result.Result<CloudEvent['extensions'][string], CloudEventError> => {
-                if (!CloudEvent.isValidAttributeName(key)) {
-                    return Result.fail(CloudEventError.invalidAttribute(key, 'invalid extension attribute name')());
-                }
-                if (Predicate.isBoolean(value) || Predicate.isString(value)) {
-                    return CloudEvent.isValidAttributeValue(value) ? Result.succeed(value) : Result.fail(CloudEventError.invalidAttribute(key, 'invalid CloudEvents string value')());
-                }
-                if (Predicate.isNumber(value)) {
-                    return CloudEvent.isValidAttributeValue(value) ? Result.succeed(value) : Result.fail(CloudEventError.invalidAttribute(key, 'numeric extension attribute must be a 32-bit signed integer')());
-                }
-                return Result.fail(CloudEventError.invalidAttribute(key, 'JSON extension attributes must be boolean, int32 integer, or string')());
-            }),
+            Record.map(decodeJsonExtension),
             Result.all,
         );
-        const hasDataOwn = Record.has(input, 'data');
-        const hasBase64Own = Record.has(input, 'data_base64');
-        if (hasDataOwn && hasBase64Own) {
-            return yield* Result.fail(CloudEventError.invalidEnvelope('data', 'data and data_base64 are mutually exclusive')());
-        }
+        const hasDataOwn = Record.has(record, 'data');
+        const hasBase64Own = Record.has(record, 'data_base64');
+        yield* Boolean.match(hasDataOwn && hasBase64Own, {
+            onTrue: () => Result.fail(CloudEventError.invalidEnvelope('data', 'data and data_base64 are mutually exclusive')()),
+            onFalse: () => Result.void,
+        });
         const baseInput = { specversion, id, source, type, datacontenttype, dataschema, subject, time, extensions };
-        const rawBase64 = hasBase64Own ? input['data_base64'] : undefined;
-        if (rawBase64 !== undefined && rawBase64 !== null) {
-            if (!Predicate.isString(rawBase64)) {
-                return yield* Result.fail(CloudEventError.invalidEnvelope('data_base64', 'data_base64 must be a base64 string')());
-            }
-            const data = yield* Result.mapError(Base64.decode(rawBase64), CloudEventError.formatError(JSON_MEDIA_TYPE, 'invalid base64 in data_base64', 'data_base64'));
-            return yield* CloudEvent.make({ ...baseInput, data });
-        }
-        return yield* CloudEvent.make(hasDataOwn && input['data'] !== undefined ? { ...baseInput, data: input['data'] } : baseInput);
+        const rawBase64 = hasBase64Own ? record['data_base64'] : undefined;
+        return yield* Option.match(Option.fromNullishOr(rawBase64), {
+            onSome: (encoded) =>
+                Option.liftPredicate(encoded, Predicate.isString).pipe(
+                    Result.fromOption(CloudEventError.invalidEnvelope('data_base64', 'data_base64 must be a base64 string')),
+                    Result.flatMap((text) => Result.mapError(Base64.decode(text), CloudEventError.formatError(JSON_MEDIA_TYPE, 'invalid base64 in data_base64', 'data_base64'))),
+                    Result.flatMap((data) => CloudEvent.make({ ...baseInput, data })),
+                ),
+            onNone: () => CloudEvent.make(hasDataOwn && record['data'] !== undefined ? { ...baseInput, data: record['data'] } : baseInput),
+        });
     });
 
-const toProtoAttributeValue = (value: CloudEvent['extensions'][string]): Readonly<Record<string, unknown>> =>
+const toProtoAttributeValue = (value: CloudEvent['extensions'][string]): Record.ReadonlyRecord<string, unknown> =>
     Match.value(value).pipe(
         Match.when(Predicate.isBoolean, (ce) => ({ attr: { _tag: 'ce_boolean', value: ce } })),
         Match.when(Predicate.isNumber, (ce) => ({ attr: { _tag: 'ce_integer', value: ce } })),
@@ -244,29 +255,33 @@ const toProtoAttributeValue = (value: CloudEvent['extensions'][string]): Readonl
         Match.orElse((ce) => ({ attr: { _tag: 'ce_string', value: ce } })),
     );
 
-const decodeProtoAttribute = (entry: unknown, key: string): Result.Result<CloudEvent['extensions'][string], CloudEventError> => {
-    if (!isPlainRecord(entry) || !isProtoAttr(entry['attr'])) {
-        return Result.fail(CloudEventError.invalidAttribute(key, 'unsupported or malformed protobuf attribute value')());
-    }
-    return ProtoAttr.matchOrElse(
-        entry['attr'],
-        {
-            ce_uri: ({ value }) => (CloudEvent.isValidUri(value) ? Result.succeed(value) : Result.fail(CloudEventError.invalidAttribute(key, 'must be a valid RFC 3986 absolute URI')())),
-            ce_uri_ref: ({ value }) => (CloudEvent.isValidUriReference(value) ? Result.succeed(value) : Result.fail(CloudEventError.invalidAttribute(key, 'must be a non-empty RFC 3986 URI-reference')())),
-            ce_timestamp: ({ value: { seconds: rawSeconds, nanos } }) => {
-                const seconds = Predicate.isBigInt(rawSeconds) ? Number(rawSeconds) : rawSeconds;
-                if (!Number.isSafeInteger(seconds) || seconds < PROTO_TIMESTAMP_SECONDS.min || seconds > PROTO_TIMESTAMP_SECONDS.max || !Number.isInteger(nanos) || nanos < 0 || nanos > 999_999_999) {
-                    return Result.fail(CloudEventError.invalidAttribute(key, 'invalid protobuf Timestamp seconds or nanos')());
-                }
-                return Result.fromOption(DateTime.make(seconds * 1000 + Math.trunc(nanos / 1_000_000)), CloudEventError.invalidAttribute(key, 'protobuf Timestamp out of range'));
-            },
-        },
-        ({ value }) => Result.succeed(value),
+const decodeProtoAttribute = (entry: unknown, key: string): Result.Result<CloudEvent['extensions'][string], CloudEventError> =>
+    Option.liftPredicate(entry, isPlainRecord).pipe(
+        Option.map((record) => record['attr']),
+        Option.filter(isProtoAttr),
+        Result.fromOption(CloudEventError.invalidAttribute(key, 'unsupported or malformed protobuf attribute value')),
+        Result.flatMap((attr) =>
+            ProtoAttr.matchOrElse(
+                attr,
+                {
+                    ce_uri: ({ value }) => (CloudEvent.isValidUri(value) ? Result.succeed(value) : Result.fail(CloudEventError.invalidAttribute(key, 'must be a valid RFC 3986 absolute URI')())),
+                    ce_uri_ref: ({ value }) => (CloudEvent.isValidUriReference(value) ? Result.succeed(value) : Result.fail(CloudEventError.invalidAttribute(key, 'must be a non-empty RFC 3986 URI-reference')())),
+                    ce_timestamp: ({ value: { seconds: rawSeconds, nanos } }) => {
+                        const seconds = Predicate.isBigInt(rawSeconds) ? globalThis.Number(rawSeconds) : rawSeconds;
+                        const valid = globalThis.Number.isSafeInteger(seconds) && Number.between(PROTO_TIMESTAMP_SECONDS)(seconds) && globalThis.Number.isInteger(nanos) && Number.between(PROTO_TIMESTAMP_NANOS)(nanos);
+                        return Boolean.match(valid, {
+                            onFalse: () => Result.fail(CloudEventError.invalidAttribute(key, 'invalid protobuf Timestamp seconds or nanos')()),
+                            onTrue: () => Result.fromOption(DateTime.make(seconds * 1000 + Math.trunc(nanos / 1_000_000)), CloudEventError.invalidAttribute(key, 'protobuf Timestamp out of range')),
+                        });
+                    },
+                },
+                ({ value }) => Result.succeed(value),
+            ),
+        ),
     );
-};
 
-const toProtoEventObject = (event: CloudEvent): Result.Result<Record<string, unknown>, CloudEventError> => {
-    const base: Record<string, unknown> = {
+const toProtoEventObject = (event: CloudEvent): Result.Result<Record.ReadonlyRecord<string, unknown>, CloudEventError> => {
+    const base: Record.ReadonlyRecord<string, unknown> = {
         id: event.id,
         source: event.source,
         spec_version: event.specversion,
@@ -279,39 +294,39 @@ const toProtoEventObject = (event: CloudEvent): Result.Result<Record<string, unk
             ...Record.map(event.extensions, toProtoAttributeValue),
         },
     };
-    if (!event.hasData) {
-        return Result.succeed(base);
-    }
-    const payload = event.data;
-    if (Predicate.isUint8Array(payload)) {
-        return Result.succeed({ ...base, data: { _tag: 'binary_data', value: payload } });
-    }
     const contentEssence = event.datacontenttype === undefined ? undefined : CloudEvent.mediaTypeEssence(event.datacontenttype);
-    if (isProtoAny(payload) && (contentEssence === undefined || contentEssence === 'application/protobuf' || contentEssence.endsWith('+protobuf'))) {
-        return Result.succeed({ ...base, data: { _tag: 'proto_data', value: { type_url: payload.typeUrl, value: payload.value } } });
-    }
-    if (event.datacontenttype === undefined || CloudEvent.isJsonMediaType(event.datacontenttype)) {
-        return Result.map(encodeJson(payload, PROTOBUF_MEDIA_TYPE), (text) => ({ ...base, data: { _tag: 'text_data', value: text } }));
-    }
-    if (Predicate.isString(payload)) {
-        return Result.succeed({ ...base, data: { _tag: 'text_data', value: payload } });
-    }
-    return Result.fail(CloudEventError.formatError(PROTOBUF_MEDIA_TYPE, `non-JSON datacontenttype ${event.datacontenttype} requires string or Uint8Array data`)());
+    const isProtoContentType = contentEssence === undefined || contentEssence === 'application/protobuf' || contentEssence.endsWith('+protobuf');
+    return Option.match(event.dataOption, {
+        onNone: () => Result.succeed(base),
+        onSome: (payload) =>
+            Match.value(payload).pipe(
+                Match.when(Predicate.isUint8Array, (bytes) => Result.succeed({ ...base, data: { _tag: 'binary_data', value: bytes } })),
+                Match.when(
+                    (value: unknown): value is { readonly typeUrl: string; readonly value: Uint8Array } => isProtoContentType && isProtoAny(value),
+                    (anyValue) => Result.succeed({ ...base, data: { _tag: 'proto_data', value: { type_url: anyValue.typeUrl, value: anyValue.value } } }),
+                ),
+                Match.orElse(() =>
+                    Boolean.match(event.datacontenttype === undefined || CloudEvent.isJsonMediaType(event.datacontenttype), {
+                        onTrue: () => Result.map(encodeJson(payload, PROTOBUF_MEDIA_TYPE), (text) => ({ ...base, data: { _tag: 'text_data', value: text } })),
+                        onFalse: () => (Predicate.isString(payload) ? Result.succeed({ ...base, data: { _tag: 'text_data', value: payload } }) : Result.fail(CloudEventError.formatError(PROTOBUF_MEDIA_TYPE, `non-JSON datacontenttype ${event.datacontenttype} requires string or Uint8Array data`)())),
+                    }),
+                ),
+            ),
+    });
 };
 
 const fromProtoEventObject = (message: unknown): Result.Result<CloudEvent, CloudEventError> =>
     Result.gen(function* () {
-        if (!isPlainRecord(message)) {
-            return yield* Result.fail(CloudEventError.invalidEnvelope('event', 'protobuf CloudEvent must be a message')());
-        }
-        const specversion = Predicate.isString(message['spec_version']) ? message['spec_version'] : '';
-        if (specversion !== CloudEvent.SPEC_VERSION) {
-            return yield* Result.fail(CloudEventError.unsupportedSpecVersion(specversion, CloudEvent.SPEC_VERSION)());
-        }
-        const id = Predicate.isString(message['id']) ? message['id'] : '';
-        const source = Predicate.isString(message['source']) ? message['source'] : '';
-        const type = Predicate.isString(message['type']) ? message['type'] : '';
-        const rawAttributes = message['attributes'];
+        const record = yield* Option.liftPredicate(message, isPlainRecord).pipe(Result.fromOption(CloudEventError.invalidEnvelope('event', 'protobuf CloudEvent must be a message')));
+        const specversion = Predicate.isString(record['spec_version']) ? record['spec_version'] : '';
+        yield* Boolean.match(specversion === CloudEvent.SPEC_VERSION, {
+            onTrue: () => Result.void,
+            onFalse: () => Result.fail(CloudEventError.unsupportedSpecVersion(specversion, CloudEvent.SPEC_VERSION)()),
+        });
+        const id = Predicate.isString(record['id']) ? record['id'] : '';
+        const source = Predicate.isString(record['source']) ? record['source'] : '';
+        const type = Predicate.isString(record['type']) ? record['type'] : '';
+        const rawAttributes = record['attributes'];
         const decodedAttrs = isPlainRecord(rawAttributes) ? yield* Result.all(Record.map(rawAttributes, decodeProtoAttribute)) : Record.empty<string, CloudEvent['extensions'][string]>();
         const { datacontenttype, dataschema, subject } = yield* Result.all({
             datacontenttype: readOptionalStringAttr(decodedAttrs, 'datacontenttype'),
@@ -335,19 +350,21 @@ const fromProtoEventObject = (message: unknown): Result.Result<CloudEvent, Cloud
             time,
             extensions: Record.filter(decodedAttrs, (_, key) => !PROTO_OPTIONAL_STANDARD_ATTRIBUTES.has(key)),
         };
-        const rawData = message['data'];
-        if (rawData === undefined) {
-            return yield* CloudEvent.make(baseInput);
-        }
-        if (!isProtoData(rawData)) {
-            return yield* Result.fail(CloudEventError.formatError(PROTOBUF_MEDIA_TYPE, 'invalid protobuf data oneof')());
-        }
-        const data = yield* ProtoData.match(rawData, {
-            binary_data: ({ value }) => Result.succeed<unknown>(value),
-            text_data: ({ value }) => (datacontenttype === undefined || CloudEvent.isJsonMediaType(datacontenttype) ? Result.mapError(decodeJsonText(value), CloudEventError.formatError(PROTOBUF_MEDIA_TYPE, 'invalid JSON syntax')) : Result.succeed<unknown>(value)),
-            proto_data: ({ value: { type_url, value } }) => Result.succeed<unknown>({ typeUrl: type_url, value }),
+        return yield* Option.match(Option.fromUndefinedOr(record['data']), {
+            onNone: () => CloudEvent.make(baseInput),
+            onSome: (rawData) =>
+                Option.liftPredicate(rawData, isProtoData).pipe(
+                    Result.fromOption(CloudEventError.formatError(PROTOBUF_MEDIA_TYPE, 'invalid protobuf data oneof')),
+                    Result.flatMap((protoData) =>
+                        ProtoData.match(protoData, {
+                            binary_data: ({ value }) => Result.succeed<unknown>(value),
+                            text_data: ({ value }) => (datacontenttype === undefined || CloudEvent.isJsonMediaType(datacontenttype) ? Result.mapError(decodeJsonText(value), CloudEventError.formatError(PROTOBUF_MEDIA_TYPE, 'invalid JSON syntax')) : Result.succeed<unknown>(value)),
+                            proto_data: ({ value: { type_url, value } }) => Result.succeed<unknown>({ typeUrl: type_url, value }),
+                        }),
+                    ),
+                    Result.flatMap((data) => CloudEvent.make({ ...baseInput, data })),
+                ),
         });
-        return yield* CloudEvent.make({ ...baseInput, data });
     });
 
 const mapJsonArrayError = <E>(error: E | JsonArray.JsonArrayError): E | CloudEventError => (JsonArray.isJsonArrayError(error) ? CloudEventError.formatError(JSON_BATCH_MEDIA_TYPE, error.message)(error) : error);
@@ -378,13 +395,14 @@ const jsonFormat = {
     encodeBatch: (events: readonly CloudEvent[]): Result.Result<Uint8Array, CloudEventError> => Result.map(jsonFormat.encodeBatchString(events), (text) => utf8Encoder.encode(text)),
 
     decodeBatch: (input: Uint8Array | string): Result.Result<readonly CloudEvent[], CloudEventError> =>
-        Result.gen(function* () {
-            const parsed = yield* decodeJsonInput(input, JSON_BATCH_MEDIA_TYPE);
-            if (!Array.isArray(parsed)) {
-                return yield* Result.fail(CloudEventError.invalidEnvelope('batch', 'JSON CloudEvents batch must be an array')());
-            }
-            return yield* Result.all(parsed.map(fromJsonObject));
-        }),
+        decodeJsonInput(input, JSON_BATCH_MEDIA_TYPE).pipe(
+            Result.flatMap((parsed) =>
+                Option.liftPredicate(parsed, (candidate): candidate is readonly unknown[] => Array.isArray(candidate)).pipe(
+                    Result.fromOption(CloudEventError.invalidEnvelope('batch', 'JSON CloudEvents batch must be an array')),
+                    Result.flatMap((items) => Result.all(items.map(fromJsonObject))),
+                ),
+            ),
+        ),
 
     decodeBatchStream: <E, R>(input: Stream.Stream<Uint8Array, E, R>, options?: JsonArray.DecodeOptions): Stream.Stream<CloudEvent, E | CloudEventError, R> =>
         input.pipe(
@@ -436,17 +454,13 @@ const protobufFormat = {
         ),
 
     decodeBatch: (input: Uint8Array): Result.Result<readonly CloudEvent[], CloudEventError> =>
-        Result.gen(function* () {
-            const decoded = yield* Result.mapError(decodeProtoBatchMessage(input), mapProtoError(PROTOBUF_BATCH_MEDIA_TYPE));
-            const rawEvents = decoded['events'];
-            if (!Array.isArray(rawEvents)) {
-                return [];
-            }
-            return yield* Result.all(rawEvents.map(fromProtoEventObject));
-        }),
+        decodeProtoBatchMessage(input).pipe(
+            Result.mapError(mapProtoError(PROTOBUF_BATCH_MEDIA_TYPE)),
+            Result.flatMap((decoded) => (Array.isArray(decoded['events']) ? Result.all(decoded['events'].map(fromProtoEventObject)) : Result.succeed(Array.empty<CloudEvent>()))),
+        ),
 } as const;
 
-const formatsByMediaType: Readonly<Record<string, { readonly format: typeof jsonFormat | typeof protobufFormat; readonly batched: boolean }>> = {
+const formatsByMediaType: Record.ReadonlyRecord<string, { readonly format: typeof jsonFormat | typeof protobufFormat; readonly batched: boolean }> = {
     [jsonFormat.mediaType]: { format: jsonFormat, batched: false },
     [jsonFormat.batchMediaType]: { format: jsonFormat, batched: true },
     [protobufFormat.mediaType]: { format: protobufFormat, batched: false },

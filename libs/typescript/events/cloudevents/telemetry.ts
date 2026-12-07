@@ -22,7 +22,7 @@ const spanAttributes = (event: CloudEvent) =>
         ...(event.subject === undefined ? {} : { [ATTR_CLOUDEVENTS_EVENT_SUBJECT]: event.subject }),
     }) as const;
 
-const spanLink = (event: CloudEvent, attributes?: Readonly<Record<string, unknown>>) => Option.map(parentSpan(event), (span): Tracer.SpanLink => ({ span, attributes: { ...spanAttributes(event), ...attributes } }));
+const spanLink = (event: CloudEvent, attributes?: Record.ReadonlyRecord<string, unknown>) => Option.map(parentSpan(event), (span): Tracer.SpanLink => ({ span, attributes: { ...spanAttributes(event), ...attributes } }));
 
 const injectTraceContext = Effect.fnUntraced(function* <T>(event: CloudEvent<T>) {
     const [enabled, disabled, span, traceState, baggage] = yield* Effect.all([References.TracerEnabled, Tracer.DisablePropagation, Effect.option(Effect.currentParentSpan), CurrentTraceState, HttpTraceContext.CurrentBaggage]);

@@ -1,4 +1,4 @@
-import { DateTime, Effect, Match, Number, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, String, pipe } from 'effect';
+import { Boolean, DateTime, Effect, Match, Number, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, String, pipe } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { CloudEventError } from '#/error';
 
@@ -26,25 +26,21 @@ const MEDIA_TYPE_PATTERN = /^[!#$%&'*+\-.^_`|~0-9a-z]+\/[!#$%&'*+\-.^_`|~0-9a-z]
 const JSON_MEDIA_TYPE_PATTERN = /^(?:(?:application|text)\/json|[!#$%&'*+\-.^_`|~0-9a-z]+\/[!#$%&'*+\-.^_`|~0-9a-z]+\+json)$/u;
 const utf8Encoder = new TextEncoder();
 
-const { uri: URI_PATTERN, uriReference: URI_REFERENCE_PATTERN } = (() => {
-    const pchar = "(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})";
-    const pcharNoColon = "(?:[A-Za-z0-9._~!$&'()*+,;=@-]|%[0-9A-Fa-f]{2})";
-    const userinfo = "(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*";
-    const ipLiteral = globalThis.String.raw`\[(?:[0-9A-Fa-f:.]+|[vV][0-9A-Fa-f]+\.[A-Za-z0-9._~!$&'()*+,;=:-]+)\]`;
-    const regName = "(?:[A-Za-z0-9._~!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*";
-    const authority = `(?:${userinfo}@)?(?:${ipLiteral}|${regName})(?::\\d*)?`;
-    const pathAbempty = `(?:/${pchar}*)*`;
-    const pathAbsolute = `/(?:${pchar}+${pathAbempty})?`;
-    const hierPart = `(?://${authority}${pathAbempty}|${pathAbsolute}|${pchar}+${pathAbempty}|)`;
-    const relativePart = `(?://${authority}${pathAbempty}|${pathAbsolute}|${pcharNoColon}+${pathAbempty}|)`;
-    const queryOrFragment = "(?:[A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*";
-    const suffix = `(?:\\?${queryOrFragment})?(?:#${queryOrFragment})?`;
-    const scheme = '[A-Za-z][A-Za-z0-9+.-]*';
-    return {
-        uri: new RegExp(`^${scheme}:${hierPart}${suffix}$`, 'u'),
-        uriReference: new RegExp(`^(?:${scheme}:${hierPart}|${relativePart})${suffix}$`, 'u'),
-    };
-})();
+const PCHAR = "(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})";
+const PCHAR_NO_COLON = "(?:[A-Za-z0-9._~!$&'()*+,;=@-]|%[0-9A-Fa-f]{2})";
+const USERINFO = "(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*";
+const IP_LITERAL = globalThis.String.raw`\[(?:[0-9A-Fa-f:.]+|[vV][0-9A-Fa-f]+\.[A-Za-z0-9._~!$&'()*+,;=:-]+)\]`;
+const REG_NAME = "(?:[A-Za-z0-9._~!$&'()*+,;=-]|%[0-9A-Fa-f]{2})*";
+const AUTHORITY = `(?:${USERINFO}@)?(?:${IP_LITERAL}|${REG_NAME})(?::\\d*)?`;
+const PATH_ABEMPTY = `(?:/${PCHAR}*)*`;
+const PATH_ABSOLUTE = `/(?:${PCHAR}+${PATH_ABEMPTY})?`;
+const HIER_PART = `(?://${AUTHORITY}${PATH_ABEMPTY}|${PATH_ABSOLUTE}|${PCHAR}+${PATH_ABEMPTY}|)`;
+const RELATIVE_PART = `(?://${AUTHORITY}${PATH_ABEMPTY}|${PATH_ABSOLUTE}|${PCHAR_NO_COLON}+${PATH_ABEMPTY}|)`;
+const QUERY_OR_FRAGMENT = "(?:[A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*";
+const URI_SUFFIX = `(?:\\?${QUERY_OR_FRAGMENT})?(?:#${QUERY_OR_FRAGMENT})?`;
+const URI_SCHEME = '[A-Za-z][A-Za-z0-9+.-]*';
+const URI_PATTERN = new RegExp(`^${URI_SCHEME}:${HIER_PART}${URI_SUFFIX}$`, 'u');
+const URI_REFERENCE_PATTERN = new RegExp(`^(?:${URI_SCHEME}:${HIER_PART}|${RELATIVE_PART})${URI_SUFFIX}$`, 'u');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -131,25 +127,24 @@ class CloudEvent<T = unknown> {
             const second = globalThis.Number.parseInt(groups['second'] ?? '', 10);
             const offHour = groups['offHour'] === undefined ? 0 : globalThis.Number.parseInt(groups['offHour'], 10);
             const offMin = groups['offMin'] === undefined ? 0 : globalThis.Number.parseInt(groups['offMin'], 10);
-            if (hour > 23 || minute > 59 || second > 60 || offHour > 23 || offMin > 59) {
-                return yield* Option.none();
-            }
+            yield* Option.liftPredicate(hour <= 23 && minute <= 59 && second <= 60 && offHour <= 23 && offMin <= 59, Boolean.Boolean);
             const millisecond = groups['fraction'] === undefined ? 0 : globalThis.Number.parseInt(groups['fraction'].slice(0, 3).padEnd(3, '0'), 10);
-            const base = yield* DateTime.make({ year, month, day, hour, minute, second: second === 60 ? 59 : second, millisecond });
-            const parts = DateTime.toPartsUtc(base);
-            if (parts.year !== year || parts.month !== month || parts.day !== day) {
-                return yield* Option.none();
-            }
+            const base = yield* DateTime.make({ year, month, day, hour, minute, second: second === 60 ? 59 : second, millisecond }).pipe(
+                Option.filter((candidate) => {
+                    const parts = DateTime.toPartsUtc(candidate);
+                    return parts.year === year && parts.month === month && parts.day === day;
+                }),
+            );
             const delta = { hours: offHour, minutes: offMin };
             const shifted = groups['sign'] === '+' ? DateTime.subtract(base, delta) : DateTime.add(base, delta);
-            if (second === 60) {
-                const utc = DateTime.toPartsUtc(shifted);
-                if (utc.hour !== 23 || utc.minute !== 59) {
-                    return yield* Option.none();
-                }
-                return DateTime.add(shifted, { seconds: 1 });
-            }
-            return shifted;
+            return yield* Boolean.match(second === 60, {
+                onFalse: () => Option.some(shifted),
+                onTrue: () =>
+                    Option.liftPredicate(shifted, (candidate) => {
+                        const utc = DateTime.toPartsUtc(candidate);
+                        return utc.hour === 23 && utc.minute === 59;
+                    }).pipe(Option.map((candidate) => DateTime.add(candidate, { seconds: 1 }))),
+            });
         });
 
     static readonly formatTimestamp = DateTime.formatIso;
@@ -203,9 +198,10 @@ class CloudEvent<T = unknown> {
     static readonly make = <U = unknown>(input: CloudEventInput<U>): Result.Result<CloudEvent<U>, CloudEventError> =>
         Result.gen(function* () {
             const specversion = input.specversion ?? SPEC_VERSION;
-            if (specversion !== SPEC_VERSION) {
-                return yield* Result.fail(CloudEventError.unsupportedSpecVersion(specversion, SPEC_VERSION)());
-            }
+            yield* Boolean.match(specversion === SPEC_VERSION, {
+                onTrue: () => Result.void,
+                onFalse: () => Result.fail(CloudEventError.unsupportedSpecVersion(specversion, SPEC_VERSION)()),
+            });
             const failure = [
                 { invalid: !isValidNonEmptyCeString(input.id), attribute: 'id', detail: 'must be a non-empty valid CloudEvents string' },
                 { invalid: !CloudEvent.isValidUriReference(input.source), attribute: 'source', detail: 'must be a non-empty RFC 3986 URI-reference' },
@@ -215,9 +211,10 @@ class CloudEvent<T = unknown> {
                 { invalid: input.subject !== undefined && !isValidNonEmptyCeString(input.subject), attribute: 'subject', detail: 'must be a non-empty valid CloudEvents string' },
                 { invalid: input.time !== undefined && !(DateTime.isDateTime(input.time) && DateTime.isUtc(input.time)), attribute: 'time', detail: 'must be a UTC DateTime' },
             ].find(({ invalid }) => invalid);
-            if (failure !== undefined) {
-                return yield* Result.fail(CloudEventError.invalidAttribute(failure.attribute, failure.detail)());
-            }
+            yield* Option.match(Option.fromUndefinedOr(failure), {
+                onNone: () => Result.void,
+                onSome: ({ attribute, detail }) => Result.fail(CloudEventError.invalidAttribute(attribute, detail)()),
+            });
             const extensions = input.extensions === undefined ? {} : yield* validateExtensions(input.extensions);
             return new CloudEvent<U>({
                 specversion: SPEC_VERSION,
@@ -250,7 +247,7 @@ class CloudEvent<T = unknown> {
     readonly dataschema: string | undefined;
     readonly subject: string | undefined;
     readonly time: DateTime.Utc | undefined;
-    readonly extensions: Readonly<Record<string, typeof CloudEvent.CeAttributeValue.Type>>;
+    readonly extensions: Record.ReadonlyRecord<string, (typeof CloudEvent.CeAttributeValue)['Type']>;
     readonly #data: Option.Option<T>;
 
     private constructor(fields: Pick<CloudEvent, Exclude<keyof CloudEventInput, 'data'>> & { readonly data: Option.Option<T> }) {
@@ -296,10 +293,10 @@ class CloudEvent<T = unknown> {
     }
 
     withData<U>(data: U, datacontenttype?: string): Result.Result<CloudEvent<U>, CloudEventError> {
-        if (datacontenttype !== undefined && !isValidDataContentType(datacontenttype)) {
-            return Result.fail(CloudEventError.invalidAttribute('datacontenttype', 'must be a non-empty valid RFC 2046 media type string')());
-        }
-        return Result.succeed(this.#with<U>(Option.fromUndefinedOr(data), { datacontenttype }));
+        return Boolean.match(datacontenttype !== undefined && !isValidDataContentType(datacontenttype), {
+            onTrue: () => Result.fail(CloudEventError.invalidAttribute('datacontenttype', 'must be a non-empty valid RFC 2046 media type string')()),
+            onFalse: () => Result.succeed(this.#with<U>(Option.fromUndefinedOr(data), { datacontenttype })),
+        });
     }
 
     withoutData(): CloudEvent<never> {

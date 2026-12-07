@@ -39,6 +39,14 @@ interface AbuseProtectionOptions<ECallback = never, RCallback = never> {
     readonly allowMethods?: string | undefined;
 }
 
+interface SseClientOptions {
+    readonly lastEventId?: string | undefined;
+    readonly bearerToken?: string | Redacted.Redacted | undefined;
+    readonly headers?: Headers.Input | undefined;
+    readonly decodeOptions?: Sse.DecodeOptions | undefined;
+    readonly reconnect?: boolean | undefined;
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FORMAT_NAMES = ['json', 'protobuf'] as const;
@@ -53,6 +61,8 @@ const BEARER_PATTERN = /^bearer[ \t]+(?<token>\S+)$/iu;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const allowsPost = (headerValue: string) => headerValue.split(',').some((method) => String.toUpperCase(String.trim(method)) === 'POST');
+
 const getTrimmedHeader = (headers: Headers.Headers, key: string): Option.Option<string> => pipe(Headers.get(headers, key), Option.map(String.trim), Option.filter(String.isNonEmpty));
 
 const withBearerToken =
@@ -65,74 +75,81 @@ const parseCallbackUrl = (origin: Option.Option<string>, input: string | URL): R
     return Result.flatMap(parsed, (url) => (url.protocol === 'https:' || url.protocol === 'http:' ? Result.succeed(url) : Result.fail(CloudEventError.abuseProtectionDenied(origin, 'WebHook-Request-Callback must use http or https scheme')())));
 };
 
-const readBoundedBody = Effect.fnUntraced(function* <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, maxBodySize: ByteSize.Input | undefined): Effect.fn.Return<Uint8Array, E | CloudEventError> {
-    if (maxBodySize === undefined) {
-        return new Uint8Array(yield* message.arrayBuffer);
-    }
-    const parsedLimit = ByteSize.fromInput(maxBodySize);
-    const limit = Option.flatMap(parsedLimit, ByteSize.toNumber);
-    if (Option.isNone(parsedLimit) || Option.isNone(limit)) {
-        return yield* CloudEventError.invalidAttribute('maxBodySize', 'must be a non-negative safe integer byte size')();
-    }
+const parseByteLimit = (limitInput: ByteSize.Input) =>
+    ByteSize.fromInput(limitInput).pipe(
+        Option.flatMap((byteSize) => Option.map(ByteSize.toNumber(byteSize), (numeric) => [byteSize, numeric] as const)),
+        Effect.fromOption(CloudEventError.invalidAttribute('maxBodySize', 'must be a non-negative safe integer byte size')),
+    );
+
+const readLimitedBody = Effect.fnUntraced(function* <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, limitInput: ByteSize.Input): Effect.fn.Return<Uint8Array, E | CloudEventError> {
+    const [parsedLimit, limit] = yield* parseByteLimit(limitInput);
     const declaredLength = pipe(
         getTrimmedHeader(message.headers, 'content-length'),
         Option.filter((value) => UNSIGNED_INT_PATTERN.test(value)),
         Option.map((value) => Number.parseInt(value, 10)),
     );
-    if (Option.isSome(declaredLength) && declaredLength.value > limit.value) {
-        return yield* CloudEventError.payloadTooLarge(declaredLength.value, limit.value)();
-    }
+    yield* declaredLength.pipe(
+        Option.filter((length) => length > limit),
+        Option.match({ onNone: () => Effect.void, onSome: (length) => CloudEventError.payloadTooLarge(length, limit)() }),
+    );
     const buffer = yield* message.arrayBuffer.pipe(
-        Effect.provideService(HttpIncomingMessage.MaxBodySize, parsedLimit.value),
-        Effect.mapError((error): E | CloudEventError => (HttpServerError.isHttpServerError(error) && error.reason._tag === 'RequestParseError' && error.reason.reason === 'BodyTooLarge' ? CloudEventError.payloadTooLarge(limit.value + 1, limit.value)(error) : error)),
+        Effect.provideService(HttpIncomingMessage.MaxBodySize, parsedLimit),
+        Effect.mapError((error): E | CloudEventError => (HttpServerError.isHttpServerError(error) && error.reason._tag === 'RequestParseError' && error.reason.reason === 'BodyTooLarge' ? CloudEventError.payloadTooLarge(limit + 1, limit)(error) : error)),
     );
     const bytes = new Uint8Array(buffer);
-    if (bytes.byteLength > limit.value) {
-        return yield* CloudEventError.payloadTooLarge(bytes.byteLength, limit.value)();
-    }
-    return bytes;
+    return yield* Effect.succeed(bytes).pipe(
+        Effect.filterOrFail(
+            (data) => data.byteLength <= limit,
+            (data) => CloudEventError.payloadTooLarge(data.byteLength, limit)(),
+        ),
+    );
+});
+
+const readBoundedBody = <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, maxBodySize: ByteSize.Input | undefined): Effect.Effect<Uint8Array, E | CloudEventError> =>
+    Option.fromUndefinedOr(maxBodySize).pipe(
+        Option.match({
+            onNone: () => Effect.map(message.arrayBuffer, (buffer) => new Uint8Array(buffer)),
+            onSome: (limitInput) => readLimitedBody(message, limitInput),
+        }),
+    );
+
+const decodeStructured = Effect.fnUntraced(function* <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, contentType: Option.Option<string>, options?: DecodeOptions): Effect.fn.Return<CloudEvent, E | CloudEventError> {
+    const entry = yield* pipe(
+        contentType,
+        Option.flatMap(EventFormat.byMediaType),
+        Option.filter((candidate) => !candidate.batched),
+        Effect.fromOption(CloudEventError.unsupportedMediaType(contentType, SUPPORTED_MEDIA_TYPES)),
+    );
+    const bytes = yield* readBoundedBody(message, options?.maxBodySize);
+    return yield* Effect.fromResult(entry.format.decode(bytes));
 });
 
 const decode = Effect.fnUntraced(function* <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, options?: DecodeOptions): Effect.fn.Return<CloudEvent, E | CloudEventError> {
     const contentType = Headers.get(message.headers, 'content-type');
-    const mode = ProtocolBinding.detectMode(message.headers, ProtocolBinding.configs.http);
-    if (mode === 'batched') {
-        return yield* CloudEventError.unsupportedMediaType(contentType, SUPPORTED_MEDIA_TYPES)();
-    }
-    if (mode === 'unknown') {
-        return yield* Option.match(contentType, {
-            onSome: () => CloudEventError.unsupportedMediaType(contentType, SUPPORTED_MEDIA_TYPES)(),
-            onNone: () => CloudEventError.invalidEnvelope('http', 'incoming HTTP message is neither binary nor structured CloudEvent')(),
-        });
-    }
-    if (mode === 'binary') {
-        const bytes = yield* readBoundedBody(message, options?.maxBodySize);
-        return yield* Effect.fromResult(ProtocolBinding.decodeBinary(ProtocolBinding.configs.http, message.headers, bytes));
-    }
-    const matched = pipe(
-        contentType,
-        Option.flatMap(EventFormat.byMediaType),
-        Option.filter((entry) => !entry.batched),
+    return yield* Match.value(ProtocolBinding.detectMode(message.headers, ProtocolBinding.configs.http)).pipe(
+        Match.when('batched', () => CloudEventError.unsupportedMediaType(contentType, SUPPORTED_MEDIA_TYPES)()),
+        Match.when('unknown', () =>
+            Option.match(contentType, {
+                onSome: () => CloudEventError.unsupportedMediaType(contentType, SUPPORTED_MEDIA_TYPES)(),
+                onNone: () => CloudEventError.invalidEnvelope('http', 'incoming HTTP message is neither binary nor structured CloudEvent')(),
+            }),
+        ),
+        Match.when('binary', () => readBoundedBody(message, options?.maxBodySize).pipe(Effect.flatMap((bytes) => Effect.fromResult(ProtocolBinding.decodeBinary(ProtocolBinding.configs.http, message.headers, bytes))))),
+        Match.when('structured', () => decodeStructured(message, contentType, options)),
+        Match.exhaustive,
     );
-    if (Option.isNone(matched)) {
-        return yield* CloudEventError.unsupportedMediaType(contentType, SUPPORTED_MEDIA_TYPES)();
-    }
-    const bytes = yield* readBoundedBody(message, options?.maxBodySize);
-    return yield* Effect.fromResult(matched.value.format.decode(bytes));
 });
 
 const decodeBatch = Effect.fnUntraced(function* <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, options?: DecodeOptions): Effect.fn.Return<readonly CloudEvent[], E | CloudEventError> {
     const contentType = Headers.get(message.headers, 'content-type');
-    const matched = pipe(
+    const matched = yield* pipe(
         contentType,
         Option.flatMap(EventFormat.byMediaType),
         Option.filter((entry) => entry.batched),
+        Effect.fromOption(CloudEventError.unsupportedMediaType(contentType, SUPPORTED_BATCH_MEDIA_TYPES)),
     );
-    if (Option.isNone(matched)) {
-        return yield* CloudEventError.unsupportedMediaType(contentType, SUPPORTED_BATCH_MEDIA_TYPES)();
-    }
     const bytes = yield* readBoundedBody(message, options?.maxBodySize);
-    return yield* Effect.fromResult(matched.value.format.decodeBatch(bytes));
+    return yield* Effect.fromResult(matched.format.decodeBatch(bytes));
 });
 
 const decodeAny = <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, options?: DecodeOptions): Effect.Effect<readonly CloudEvent[], E | CloudEventError> =>
@@ -140,17 +157,19 @@ const decodeAny = <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, optio
 
 const encodeRequest = (url: string | URL, event: CloudEvent, options?: EncodeRequestOptions): Result.Result<HttpClientRequest.HttpClientRequest, CloudEventError> => {
     const base = HttpClientRequest.make(options?.method ?? 'POST')(url, { headers: options?.headers }).pipe(withBearerToken(options?.bearerToken));
-    if (options?.mode === 'structured') {
-        const format = FORMATS[options.format ?? 'json'];
+    const encodeStructured = () => {
+        const format = FORMATS[options?.format ?? 'json'];
         return Result.map(format.encode(event), (bytes) => HttpClientRequest.bodyUint8Array(base, bytes, format.mediaType));
-    }
-    return Result.map(ProtocolBinding.encodeBinary(ProtocolBinding.configs.http, event), ({ headers, body }) => {
-        const withHeaders = HttpClientRequest.setHeaders(base, headers);
-        return Option.match(body, {
-            onNone: () => withHeaders,
-            onSome: (bytes) => HttpClientRequest.bodyUint8Array(withHeaders, bytes, headers['content-type']),
+    };
+    const encodeBinary = () =>
+        Result.map(ProtocolBinding.encodeBinary(ProtocolBinding.configs.http, event), ({ headers, body }) => {
+            const withHeaders = HttpClientRequest.setHeaders(base, headers);
+            return Option.match(body, {
+                onNone: () => withHeaders,
+                onSome: (bytes) => HttpClientRequest.bodyUint8Array(withHeaders, bytes, headers['content-type']),
+            });
         });
-    });
+    return options?.mode === 'structured' ? encodeStructured() : encodeBinary();
 };
 
 const encodeBatchRequest = (url: string | URL, events: readonly CloudEvent[], options?: Omit<EncodeRequestOptions, 'mode'>): Result.Result<HttpClientRequest.HttpClientRequest, CloudEventError> => {
@@ -160,23 +179,19 @@ const encodeBatchRequest = (url: string | URL, events: readonly CloudEvent[], op
 };
 
 const encodeResponse = (event: CloudEvent, options?: EncodeResponseOptions): Result.Result<HttpServerResponse.HttpServerResponse, CloudEventError> => {
-    if (options?.mode === 'structured') {
-        const format = FORMATS[options.format ?? 'json'];
-        return Result.map(format.encode(event), (bytes) =>
-            HttpServerResponse.uint8Array(bytes, {
-                status: options.status,
-                contentType: format.mediaType,
-                headers: options.headers,
-            }),
-        );
-    }
-    return Result.map(ProtocolBinding.encodeBinary(ProtocolBinding.configs.http, event), ({ headers, body }) => {
-        const mergedHeaders = Headers.setAll(Headers.fromInput(options?.headers), headers);
-        return Option.match(body, {
-            onNone: () => HttpServerResponse.empty({ status: options?.status ?? HttpStatus.fromLiteral('OK'), headers: mergedHeaders }),
-            onSome: (bytes) => HttpServerResponse.uint8Array(bytes, { status: options?.status, contentType: headers['content-type'], headers: mergedHeaders }),
+    const encodeStructured = () => {
+        const format = FORMATS[options?.format ?? 'json'];
+        return Result.map(format.encode(event), (bytes) => HttpServerResponse.uint8Array(bytes, { status: options?.status, contentType: format.mediaType, headers: options?.headers }));
+    };
+    const encodeBinary = () =>
+        Result.map(ProtocolBinding.encodeBinary(ProtocolBinding.configs.http, event), ({ headers, body }) => {
+            const mergedHeaders = Headers.setAll(Headers.fromInput(options?.headers), headers);
+            return Option.match(body, {
+                onNone: () => HttpServerResponse.empty({ status: options?.status ?? HttpStatus.fromLiteral('OK'), headers: mergedHeaders }),
+                onSome: (bytes) => HttpServerResponse.uint8Array(bytes, { status: options?.status, contentType: headers['content-type'], headers: mergedHeaders }),
+            });
         });
-    });
+    return options?.mode === 'structured' ? encodeStructured() : encodeBinary();
 };
 
 const encodeBatchResponse = (events: readonly CloudEvent[], options?: Omit<EncodeResponseOptions, 'mode'>): Result.Result<HttpServerResponse.HttpServerResponse, CloudEventError> => {
@@ -200,46 +215,39 @@ const send = (url: string | URL, event: CloudEvent, options?: EncodeRequestOptio
 const sendBatch = (url: string | URL, events: readonly CloudEvent[], options?: Omit<EncodeRequestOptions, 'mode'>): Effect.Effect<HttpClientResponse.HttpClientResponse, CloudEventError | HttpClientError.HttpClientError, HttpClient.HttpClient> =>
     encodeBatchRequest(url, events, options).pipe(Effect.fromResult, Effect.flatMap(executeNoRedirects));
 
+const validatePreflightCallback = Effect.fnUntraced(function* <ECallback, RCallback>(origin: Option.Option<string>, callbackText: string, allowCallback: AbuseProtectionOptions<ECallback, RCallback>['allowCallback']): Effect.fn.Return<void, CloudEventError | ECallback, RCallback> {
+    const parsedCallback = yield* Effect.fromResult(parseCallbackUrl(origin, callbackText));
+    yield* Match.value(allowCallback).pipe(
+        Match.when(false, () => CloudEventError.abuseProtectionDenied(origin, 'callback URL handshakes are not permitted')()),
+        Match.when(Predicate.isFunction, (check) => Effect.flatMap(check(parsedCallback), (permitted) => (permitted ? Effect.void : CloudEventError.abuseProtectionDenied(origin, 'callback URL rejected by policy')()))),
+        Match.orElse(() => Effect.void),
+    );
+});
+
 const handlePreflight = Effect.fnUntraced(function* <ECallback = never, RCallback = never>(request: HttpServerRequest.HttpServerRequest, options: AbuseProtectionOptions<ECallback, RCallback>): Effect.fn.Return<HttpServerResponse.HttpServerResponse, CloudEventError | ECallback, RCallback> {
-    const origin = getTrimmedHeader(request.headers, 'webhook-request-origin');
-    if (Option.isNone(origin)) {
-        return yield* CloudEventError.abuseProtectionDenied(Option.none(), 'missing WebHook-Request-Origin header')();
-    }
-    if (INVALID_ORIGIN_PATTERN.test(origin.value)) {
-        return yield* CloudEventError.abuseProtectionDenied(origin, 'WebHook-Request-Origin must be a single origin value')();
-    }
-    const allowed = options.allowedOrigins === '*' || (Predicate.isFunction(options.allowedOrigins) ? options.allowedOrigins(origin.value) : options.allowedOrigins.includes('*') || options.allowedOrigins.includes(origin.value));
-    if (!allowed) {
-        return yield* CloudEventError.abuseProtectionDenied(origin, 'origin is not allowed')();
-    }
-    const rawCallback = getTrimmedHeader(request.headers, 'webhook-request-callback');
-    if (Option.isSome(rawCallback)) {
-        const parsedCallback = yield* Effect.fromResult(parseCallbackUrl(origin, rawCallback.value));
-        if (options.allowCallback === false) {
-            return yield* CloudEventError.abuseProtectionDenied(origin, 'callback URL handshakes are not permitted')();
-        }
-        if (Predicate.isFunction(options.allowCallback) && !(yield* options.allowCallback(parsedCallback))) {
-            return yield* CloudEventError.abuseProtectionDenied(origin, 'callback URL rejected by policy')();
-        }
-    }
+    const originValue = yield* Effect.fromOption(getTrimmedHeader(request.headers, 'webhook-request-origin'), CloudEventError.abuseProtectionDenied(Option.none(), 'missing WebHook-Request-Origin header'));
+    const origin = Option.some(originValue);
+    yield* INVALID_ORIGIN_PATTERN.test(originValue) ? CloudEventError.abuseProtectionDenied(origin, 'WebHook-Request-Origin must be a single origin value')() : Effect.void;
+    const allowed = options.allowedOrigins === '*' || (Predicate.isFunction(options.allowedOrigins) ? options.allowedOrigins(originValue) : options.allowedOrigins.includes('*') || options.allowedOrigins.includes(originValue));
+    yield* allowed ? Effect.void : CloudEventError.abuseProtectionDenied(origin, 'origin is not allowed')();
+    yield* Option.match(getTrimmedHeader(request.headers, 'webhook-request-callback'), { onNone: () => Effect.void, onSome: (callbackText) => validatePreflightCallback(origin, callbackText, options.allowCallback) });
     const rawRate = getTrimmedHeader(request.headers, 'webhook-request-rate');
-    if (Option.isSome(rawRate) && !POSITIVE_INT_PATTERN.test(rawRate.value)) {
-        return yield* CloudEventError.abuseProtectionDenied(origin, 'WebHook-Request-Rate must be a positive integer')();
-    }
+    yield* Option.exists(rawRate, (rateText) => !POSITIVE_INT_PATTERN.test(rateText)) ? CloudEventError.abuseProtectionDenied(origin, 'WebHook-Request-Rate must be a positive integer')() : Effect.void;
     const allowedRateHeader = Option.match(rawRate, {
         onNone: () => (options.allowedRate === undefined ? undefined : `${options.allowedRate}`),
         onSome: (rateText) => {
-            if (options.allowedRate === '*') {
-                return '*';
-            }
             const requestedRate = Number.parseInt(rateText, 10);
-            return options.allowedRate === undefined ? `${requestedRate}` : `${Math.min(requestedRate, options.allowedRate)}`;
+            return Match.value(options.allowedRate).pipe(
+                Match.when('*', () => '*'),
+                Match.when(undefined, () => `${requestedRate}`),
+                Match.orElse((maxRate) => `${Math.min(requestedRate, maxRate)}`),
+            );
         },
     });
     return HttpServerResponse.empty({
         status: HttpStatus.fromLiteral('OK'),
         headers: {
-            'webhook-allowed-origin': origin.value,
+            'webhook-allowed-origin': originValue,
             allow: options.allowMethods ?? 'POST',
             ...(allowedRateHeader === undefined ? {} : { 'webhook-allowed-rate': allowedRateHeader }),
         },
@@ -251,10 +259,7 @@ const abuseProtection = <ECallback = never, RCallback = never, const Global exte
         (httpEffect) =>
             Effect.gen(function* () {
                 const request = yield* HttpServerRequest.HttpServerRequest;
-                if (request.method === 'OPTIONS' && Headers.has(request.headers, 'webhook-request-origin')) {
-                    return yield* handlePreflight(request, options);
-                }
-                return yield* httpEffect;
+                return yield* request.method === 'OPTIONS' && Headers.has(request.headers, 'webhook-request-origin') ? handlePreflight(request, options) : httpEffect;
             }),
         { global: options.global },
     );
@@ -286,13 +291,9 @@ const preflight = Effect.fnUntraced(function* (
     HttpClient.HttpClient
 > {
     const trimmedOrigin = String.trim(origin);
-    if (!String.isNonEmpty(trimmedOrigin) || INVALID_ORIGIN_PATTERN.test(trimmedOrigin)) {
-        return yield* CloudEventError.abuseProtectionDenied(Option.none(), 'WebHook-Request-Origin must be a non-empty single origin value')();
-    }
+    yield* String.isNonEmpty(trimmedOrigin) && !INVALID_ORIGIN_PATTERN.test(trimmedOrigin) ? Effect.void : CloudEventError.abuseProtectionDenied(Option.none(), 'WebHook-Request-Origin must be a non-empty single origin value')();
     const originOption = Option.some(trimmedOrigin);
-    if (options?.requestRate !== undefined && (!Number.isInteger(options.requestRate) || options.requestRate <= 0)) {
-        return yield* CloudEventError.abuseProtectionDenied(originOption, 'WebHook-Request-Rate must be a positive integer')();
-    }
+    yield* options?.requestRate !== undefined && (!Number.isInteger(options.requestRate) || options.requestRate <= 0) ? CloudEventError.abuseProtectionDenied(originOption, 'WebHook-Request-Rate must be a positive integer')() : Effect.void;
     const callbackHref = options?.callbackUrl === undefined ? undefined : (yield* Effect.fromResult(parseCallbackUrl(originOption, options.callbackUrl))).href;
     const request = HttpClientRequest.options(url, {
         headers: Headers.setAll(Headers.fromInput(options?.headers), {
@@ -303,29 +304,20 @@ const preflight = Effect.fnUntraced(function* (
     }).pipe(withBearerToken(options?.bearerToken));
     const response = yield* executeNoRedirects(request);
     const urls = Option.all([HttpClientRequest.toUrl(request), Url.fromString(response.url).pipe(Result.getSuccess)]);
-    if (Option.exists(urls, ([expected, received]) => Url.setHash(expected, '').href !== Url.setHash(received, '').href)) {
-        return yield* CloudEventError.abuseProtectionDenied(originOption, 'preflight redirect is not allowed')();
-    }
+    yield* Option.exists(urls, ([expected, received]) => Url.setHash(expected, '').href !== Url.setHash(received, '').href) ? CloudEventError.abuseProtectionDenied(originOption, 'preflight redirect is not allowed')() : Effect.void;
     const validated = yield* HttpClientResponse.matchStatus(response, {
         0: () => CloudEventError.abuseProtectionDenied(originOption, 'preflight redirect is not allowed')(),
         '3xx': (res) => CloudEventError.abuseProtectionDenied(originOption, `preflight redirect HTTP ${res.status} is not allowed`)(),
         '2xx': (res) => Effect.succeed(res),
         orElse: (res) => CloudEventError.abuseProtectionDenied(originOption, `preflight rejected with HTTP ${res.status}`)(),
     });
-    const allowedOrigin = pipe(
+    const allowedOrigin = yield* pipe(
         getTrimmedHeader(validated.headers, 'webhook-allowed-origin'),
         Option.filter((value) => value === '*' || value === trimmedOrigin),
+        Effect.fromOption(CloudEventError.abuseProtectionDenied(originOption, 'response missing matching WebHook-Allowed-Origin header')),
     );
-    if (Option.isNone(allowedOrigin)) {
-        return yield* CloudEventError.abuseProtectionDenied(originOption, 'response missing matching WebHook-Allowed-Origin header')();
-    }
     const allow = getTrimmedHeader(validated.headers, 'allow');
-    if (Option.isSome(allow)) {
-        const methods = allow.value.split(',').map((method) => String.toUpperCase(String.trim(method)));
-        if (!methods.includes('POST')) {
-            return yield* CloudEventError.abuseProtectionDenied(originOption, 'response Allow header does not permit POST')();
-        }
-    }
+    yield* Option.exists(allow, (headerValue) => !allowsPost(headerValue)) ? CloudEventError.abuseProtectionDenied(originOption, 'response Allow header does not permit POST')() : Effect.void;
     const allowedRate = yield* getTrimmedHeader(validated.headers, 'webhook-allowed-rate').pipe(
         Option.getOrUndefined,
         Match.value,
@@ -338,7 +330,7 @@ const preflight = Effect.fnUntraced(function* (
         Match.orElse(() => CloudEventError.abuseProtectionDenied(originOption, 'response WebHook-Allowed-Rate must be * or a positive integer')()),
     );
     return {
-        allowedOrigin: allowedOrigin.value,
+        allowedOrigin,
         allowedRate,
         allow,
     };
@@ -362,14 +354,12 @@ const route = <const Defs extends CatalogDefinitions, Handlers extends CatalogHa
         'POST',
         path,
         Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest) {
-            if (options?.acceptBatch !== false && ProtocolBinding.detectMode(request.headers, ProtocolBinding.configs.http) === 'batched') {
-                const events = yield* decodeBatch(request, decodeOptions);
-                yield* Effect.forEach(events, dispatch);
-                return HttpServerResponse.empty();
-            }
-            const event = yield* decode(request, decodeOptions);
-            const result = yield* dispatch(event);
-            return HttpServerResponse.isHttpServerResponse(result) ? result : HttpServerResponse.empty();
+            return yield* options?.acceptBatch !== false && ProtocolBinding.detectMode(request.headers, ProtocolBinding.configs.http) === 'batched'
+                ? decodeBatch(request, decodeOptions).pipe(Effect.flatMap(Effect.forEach(dispatch)), Effect.as(HttpServerResponse.empty()))
+                : decode(request, decodeOptions).pipe(
+                      Effect.flatMap(dispatch),
+                      Effect.map((result) => (HttpServerResponse.isHttpServerResponse(result) ? result : HttpServerResponse.empty())),
+                  );
         }),
         {
             uninterruptible: options?.uninterruptible,
@@ -377,6 +367,17 @@ const route = <const Defs extends CatalogDefinitions, Handlers extends CatalogHa
         },
     );
 };
+
+const connectSseOnce = (url: string | URL, options?: SseClientOptions): Stream.Stream<CloudEvent, CloudEventError | HttpClientError.HttpClientError | Sse.SseError | Sse.Retry, HttpClient.HttpClient> => {
+    const request = HttpClientRequest.get(url, {
+        headers: options?.headers,
+        accept: 'text/event-stream',
+    }).pipe(withBearerToken(options?.bearerToken), (req) => (options?.lastEventId === undefined ? req : HttpClientRequest.setHeader(req, 'last-event-id', options.lastEventId)));
+    return request.pipe(HttpClient.execute, Effect.flatMap(HttpClientResponse.filterStatusOk), HttpClientResponse.stream, (bytes) => sse.decodeBytes(bytes, options?.decodeOptions));
+};
+
+const connectSseReconnecting = (url: string | URL, options: SseClientOptions): Stream.Stream<CloudEvent, CloudEventError | HttpClientError.HttpClientError | Sse.SseError, HttpClient.HttpClient> =>
+    Stream.suspend(() => connectSseOnce(url, options).pipe(Stream.catch((error) => (Sse.Retry.is(error) ? error.duration.pipe(Effect.sleep, Stream.fromEffect, Stream.drain, Stream.concat(connectSseReconnecting(url, { ...options, lastEventId: error.lastEventId ?? options.lastEventId }))) : Stream.fail(error)))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -397,7 +398,7 @@ const sse = {
     decodeBytes: <E, R>(chunks: Stream.Stream<Uint8Array, E, R>, options?: Sse.DecodeOptions): Stream.Stream<CloudEvent, E | CloudEventError | Sse.SseError | Sse.Retry, R> => sse.decode(Stream.decodeText(chunks), options),
 
     response: <E = never>(events: Stream.Stream<CloudEvent, E | Sse.Retry>, options?: { readonly status?: number | undefined; readonly headers?: Headers.Input | undefined }): HttpServerResponse.HttpServerResponse => {
-        const defaultHeaders = Headers.fromInput({ 'cache-control': 'no-cache' });
+        const defaultHeaders = Headers.fromInput({ 'cache-control': 'no-cache, no-transform' });
         return HttpServerResponse.stream(Stream.encodeText(sse.encode(events)), {
             status: options?.status,
             contentType: 'text/event-stream; charset=utf-8',
@@ -405,21 +406,7 @@ const sse = {
         });
     },
 
-    client: (
-        url: string | URL,
-        options?: {
-            readonly lastEventId?: string | undefined;
-            readonly bearerToken?: string | Redacted.Redacted | undefined;
-            readonly headers?: Headers.Input | undefined;
-            readonly decodeOptions?: Sse.DecodeOptions | undefined;
-        },
-    ): Stream.Stream<CloudEvent, CloudEventError | HttpClientError.HttpClientError | Sse.SseError | Sse.Retry, HttpClient.HttpClient> => {
-        const request = HttpClientRequest.get(url, {
-            headers: options?.headers,
-            accept: 'text/event-stream',
-        }).pipe(withBearerToken(options?.bearerToken), (req) => (options?.lastEventId === undefined ? req : HttpClientRequest.setHeader(req, 'last-event-id', options.lastEventId)));
-        return request.pipe(HttpClient.execute, Effect.flatMap(HttpClientResponse.filterStatusOk), HttpClientResponse.stream, (bytes) => sse.decodeBytes(bytes, options?.decodeOptions));
-    },
+    client: (url: string | URL, options?: SseClientOptions): Stream.Stream<CloudEvent, CloudEventError | HttpClientError.HttpClientError | Sse.SseError | Sse.Retry, HttpClient.HttpClient> => (options?.reconnect === true ? connectSseReconnecting(url, options) : connectSseOnce(url, options)),
 } as const;
 
 const HttpBinding = {

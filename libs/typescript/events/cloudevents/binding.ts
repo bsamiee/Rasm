@@ -1,4 +1,4 @@
-import { Array, DateTime, Function, Match, Option, pipe, Predicate, Record, Result, Schema, String } from 'effect';
+import { Array, Boolean, DateTime, Function, Match, Option, pipe, Predicate, Record, Result, Schema, String } from 'effect';
 import { Base64, Hex } from 'effect/encoding';
 import { CloudEventError } from '#/error';
 import { CloudEvent } from '#/event';
@@ -18,7 +18,7 @@ interface BindingConfig {
 }
 
 interface EncodedBinaryMessage<V = string> {
-    readonly headers: Readonly<Record<string, V>>;
+    readonly headers: Record.ReadonlyRecord<string, V>;
     readonly body: Option.Option<Uint8Array>;
 }
 
@@ -62,7 +62,7 @@ const CONFIGS = {
         allowNativeValues: true,
         caseInsensitiveKeys: false,
     },
-} as const satisfies Record<string, BindingConfig>;
+} as const satisfies Record.ReadonlyRecord<string, BindingConfig>;
 
 const STRUCTURED_PREFIX = 'application/cloudevents+';
 const BATCHED_PREFIX = 'application/cloudevents-batch+';
@@ -88,23 +88,35 @@ const percentEncode = (value: string): string => value.replaceAll(PERCENT_UNSAFE
 
 const percentDecode = (value: string, attribute = 'header'): Result.Result<string, CloudEventError> => {
     const trimmed = value.replaceAll(HTTP_OWS_EDGE_PATTERN, '');
-    if (!trimmed.isWellFormed()) {
-        return Result.fail(CloudEventError.invalidAttribute(attribute, 'malformed UTF-16 sequence')());
-    }
-    if (trimmed.startsWith('"') && !QUOTED_STRING_PATTERN.test(trimmed)) {
-        return Result.fail(CloudEventError.invalidAttribute(attribute, 'invalid quoted-string header value')());
-    }
-    const text = trimmed.startsWith('"') ? trimmed.slice(1, -1).replaceAll(QUOTED_PAIR_PATTERN, '$<char>') : trimmed;
-    if (INVALID_PERCENT_PATTERN.test(text)) {
-        return Result.fail(CloudEventError.invalidAttribute(attribute, 'invalid percent-encoding sequence')());
-    }
-    if (!text.includes('%')) {
-        return Result.succeed(text);
-    }
-    return Result.try({
-        try: () => text.replaceAll(PERCENT_RUN_PATTERN, (run) => utf8PercentDecoder.decode(Result.getOrThrow(Hex.decode(run.replaceAll('%', ''))))),
-        catch: CloudEventError.invalidAttribute(attribute, 'invalid UTF-8 sequence after percent-decoding'),
-    });
+    return Match.value(trimmed).pipe(
+        Match.when(
+            (candidate) => !candidate.isWellFormed(),
+            () => Result.fail(CloudEventError.invalidAttribute(attribute, 'malformed UTF-16 sequence')()),
+        ),
+        Match.when(
+            (candidate) => candidate.startsWith('"') && !QUOTED_STRING_PATTERN.test(candidate),
+            () => Result.fail(CloudEventError.invalidAttribute(attribute, 'invalid quoted-string header value')()),
+        ),
+        Match.orElse((candidate) => {
+            const text = candidate.startsWith('"') ? candidate.slice(1, -1).replaceAll(QUOTED_PAIR_PATTERN, '$<char>') : candidate;
+            return Match.value(text).pipe(
+                Match.when(
+                    (unescaped) => INVALID_PERCENT_PATTERN.test(unescaped),
+                    () => Result.fail(CloudEventError.invalidAttribute(attribute, 'invalid percent-encoding sequence')()),
+                ),
+                Match.when(
+                    (unescaped) => !unescaped.includes('%'),
+                    (unescaped) => Result.succeed(unescaped),
+                ),
+                Match.orElse((unescaped) =>
+                    Result.try({
+                        try: () => unescaped.replaceAll(PERCENT_RUN_PATTERN, (run) => utf8PercentDecoder.decode(Result.getOrThrow(Hex.decode(run.replaceAll('%', ''))))),
+                        catch: CloudEventError.invalidAttribute(attribute, 'invalid UTF-8 sequence after percent-decoding'),
+                    }),
+                ),
+            );
+        }),
+    );
 };
 
 const normalizeKey = (key: string, config: BindingConfig): string => (config.caseInsensitiveKeys === false ? key : String.toLowerCase(key));
@@ -114,19 +126,21 @@ const normalizedPrefixes = (config: BindingConfig): readonly string[] => {
     return prefixes.map((prefix) => normalizeKey(prefix, config));
 };
 
-const findHeaderValue = (headers: Readonly<Record<string, unknown>>, targetKey: string, config: BindingConfig): Option.Option<unknown> => {
-    if (!String.isNonEmpty(targetKey)) {
-        return Option.none();
-    }
-    if (config.caseInsensitiveKeys === false) {
-        return Option.filter(Record.get(headers, targetKey), Predicate.isNotUndefined);
-    }
-    const wanted = String.toLowerCase(targetKey);
-    return Option.map(
-        Record.findFirst(headers, (value, key) => value !== undefined && String.toLowerCase(key) === wanted),
-        ([, value]) => value,
-    );
-};
+const findHeaderValue = (headers: Record.ReadonlyRecord<string, unknown>, targetKey: string, config: BindingConfig): Option.Option<unknown> =>
+    Boolean.match(String.isNonEmpty(targetKey), {
+        onFalse: Option.none,
+        onTrue: () =>
+            Boolean.match(config.caseInsensitiveKeys === false, {
+                onTrue: () => Option.filter(Record.get(headers, targetKey), Predicate.isNotUndefined),
+                onFalse: () => {
+                    const wanted = String.toLowerCase(targetKey);
+                    return Option.map(
+                        Record.findFirst(headers, (value, key) => value !== undefined && String.toLowerCase(key) === wanted),
+                        ([, value]) => value,
+                    );
+                },
+            }),
+    });
 
 const matchPrefix = (key: string, prefixes: readonly string[], config: BindingConfig): Option.Option<string> => {
     const normalized = normalizeKey(key, config);
@@ -136,16 +150,30 @@ const matchPrefix = (key: string, prefixes: readonly string[], config: BindingCo
     );
 };
 
-const detectMode = (headers: Readonly<Record<string, unknown>>, config: BindingConfig): 'binary' | 'structured' | 'batched' | 'unknown' => {
-    const essence = findHeaderValue(headers, config.contentTypeKey, config).pipe(Option.filter(Predicate.isString), Option.map(CloudEvent.mediaTypeEssence), Option.getOrUndefined);
-    if (essence !== undefined && essence.startsWith(BATCHED_PREFIX) && essence.length > BATCHED_PREFIX.length) {
-        return 'batched';
-    }
-    if (essence !== undefined && essence.startsWith(STRUCTURED_PREFIX) && essence.length > STRUCTURED_PREFIX.length) {
-        return 'structured';
-    }
-    const prefixes = normalizedPrefixes(config);
-    return Record.some(headers, (value, key) => value !== undefined && Option.exists(matchPrefix(key, prefixes, config), (attr) => attr === 'specversion')) ? 'binary' : 'unknown';
+const detectMode = (headers: Record.ReadonlyRecord<string, unknown>, config: BindingConfig): 'binary' | 'structured' | 'batched' | 'unknown' => {
+    const fallback = () => {
+        const prefixes = normalizedPrefixes(config);
+        return Record.some(headers, (value, key) => value !== undefined && Option.exists(matchPrefix(key, prefixes, config), (attr) => attr === 'specversion')) ? ('binary' as const) : ('unknown' as const);
+    };
+    return findHeaderValue(headers, config.contentTypeKey, config).pipe(
+        Option.filter(Predicate.isString),
+        Option.map(CloudEvent.mediaTypeEssence),
+        Option.match({
+            onNone: fallback,
+            onSome: (essence) =>
+                Match.value(essence).pipe(
+                    Match.when(
+                        (value) => value.startsWith(BATCHED_PREFIX) && value.length > BATCHED_PREFIX.length,
+                        () => 'batched' as const,
+                    ),
+                    Match.when(
+                        (value) => value.startsWith(STRUCTURED_PREFIX) && value.length > STRUCTURED_PREFIX.length,
+                        () => 'structured' as const,
+                    ),
+                    Match.orElse(fallback),
+                ),
+        }),
+    );
 };
 
 const serializeAttributeToString = (value: AttributeValue, config: BindingConfig): string => {
@@ -159,108 +187,126 @@ const serializeAttributeToString = (value: AttributeValue, config: BindingConfig
     return config.percentEncode ? percentEncode(raw) : raw;
 };
 
-const decodeStringHeader = (attribute: string, raw: unknown, config: BindingConfig): Result.Result<string, CloudEventError> => {
-    if (!Predicate.isString(raw)) {
-        return Result.fail(CloudEventError.invalidAttribute(attribute, 'header value must be a string')());
-    }
-    return config.percentEncode ? percentDecode(raw, attribute) : Result.succeed(raw);
-};
+const decodeStringHeader = (attribute: string, raw: unknown, config: BindingConfig): Result.Result<string, CloudEventError> =>
+    Match.value(raw).pipe(
+        Match.when(Predicate.isString, (text) => (config.percentEncode ? percentDecode(text, attribute) : Result.succeed(text))),
+        Match.orElse(() => Result.fail(CloudEventError.invalidAttribute(attribute, 'header value must be a string')())),
+    );
 
-const deserializeAttributeValue = (attribute: string, raw: unknown, config: BindingConfig): Result.Result<AttributeValue, CloudEventError> => {
-    if (Predicate.isString(raw)) {
-        return config.percentEncode ? percentDecode(raw, attribute) : Result.succeed(raw);
-    }
-    if (config.allowNativeValues === true && CloudEvent.isValidAttributeValue(raw)) {
-        return Result.succeed(raw);
-    }
-    return Result.fail(CloudEventError.invalidAttribute(attribute, 'unsupported header attribute value type')());
-};
+const deserializeAttributeValue = (attribute: string, raw: unknown, config: BindingConfig): Result.Result<AttributeValue, CloudEventError> =>
+    Match.value(raw).pipe(
+        Match.when(Predicate.isString, (text) => (config.percentEncode ? percentDecode(text, attribute) : Result.succeed(text))),
+        Match.when(
+            (candidate: unknown): candidate is AttributeValue => config.allowNativeValues === true && CloudEvent.isValidAttributeValue(candidate),
+            (nativeValue) => Result.succeed(nativeValue),
+        ),
+        Match.orElse(() => Result.fail(CloudEventError.invalidAttribute(attribute, 'unsupported header attribute value type')())),
+    );
 
-const buildBinaryMessage = <V>(config: BindingConfig, event: CloudEvent, encodeAttribute: (value: AttributeValue) => V, encodeContentType: (contentType: string) => V): Result.Result<EncodedBinaryMessage<V>, CloudEventError> => {
-    const encodedPayload = Result.transposeMapOption(event.dataOption, (payload) => {
-        if (Predicate.isUint8Array(payload)) {
-            return Result.succeed({
-                bytes: payload,
-                inferredContentType: event.datacontenttype === undefined ? Option.some('application/octet-stream') : Option.none<string>(),
-            });
-        }
-        if (event.datacontenttype === undefined || CloudEvent.isJsonMediaType(event.datacontenttype)) {
-            return pipe(
-                encodeJsonText(payload),
-                Result.mapError(CloudEventError.formatError('binary', 'failed to serialize JSON data')),
-                Result.map((json) => ({
-                    bytes: utf8Encoder.encode(json),
-                    inferredContentType: event.datacontenttype === undefined ? Option.some('application/json') : Option.none(),
-                })),
+const encodeBinaryPayload = (payload: unknown, datacontenttype: string | undefined): Result.Result<{ readonly bytes: Uint8Array; readonly inferredContentType: Option.Option<string> }, CloudEventError> =>
+    Match.value(payload).pipe(
+        Match.when(Predicate.isUint8Array, (bytes) => Result.succeed({ bytes, inferredContentType: datacontenttype === undefined ? Option.some('application/octet-stream') : Option.none<string>() })),
+        Match.when(
+            () => datacontenttype === undefined || CloudEvent.isJsonMediaType(datacontenttype),
+            (value) =>
+                pipe(
+                    encodeJsonText(value),
+                    Result.mapError(CloudEventError.formatError('binary', 'failed to serialize JSON data')),
+                    Result.map((json) => ({
+                        bytes: utf8Encoder.encode(json),
+                        inferredContentType: datacontenttype === undefined ? Option.some('application/json') : Option.none(),
+                    })),
+                ),
+        ),
+        Match.when(Predicate.isString, (text) => Result.succeed({ bytes: utf8Encoder.encode(text), inferredContentType: Option.none<string>() })),
+        Match.orElse(() => Result.fail(CloudEventError.formatError('binary', `non-JSON datacontenttype ${datacontenttype} requires string or Uint8Array data`)())),
+    );
+
+const buildBinaryMessage = <V>(config: BindingConfig, event: CloudEvent, encodeAttribute: (value: AttributeValue) => V, encodeContentType: (contentType: string) => V): Result.Result<EncodedBinaryMessage<V>, CloudEventError> =>
+    event.dataOption.pipe(
+        Result.transposeMapOption((payload) => encodeBinaryPayload(payload, event.datacontenttype)),
+        Result.map((encoded) => {
+            const body = Option.map(encoded, ({ bytes }) => bytes);
+            const inferredContentType = Option.flatMap(encoded, ({ inferredContentType: inferred }) => inferred);
+            const effectiveContentType = event.datacontenttype ?? Option.getOrUndefined(inferredContentType);
+            const prefixed = (name: string) => `${config.prefix}${name}`;
+            const contentTypeHeader: Record.ReadonlyRecord<string, V> = Match.value({ effectiveContentType, mapToPrefix: config.mapDataContentTypeToPrefix, hasContentTypeKey: String.isNonEmpty(config.contentTypeKey) }).pipe(
+                Match.when({ effectiveContentType: Match.string, mapToPrefix: true }, ({ effectiveContentType: mediaType }) => ({ [prefixed('datacontenttype')]: encodeAttribute(mediaType) })),
+                Match.when({ effectiveContentType: Match.string, hasContentTypeKey: true }, ({ effectiveContentType: mediaType }) => ({ [config.contentTypeKey]: encodeContentType(mediaType) })),
+                Match.orElse(() => ({})),
             );
-        }
-        if (Predicate.isString(payload)) {
-            return Result.succeed({ bytes: utf8Encoder.encode(payload), inferredContentType: Option.none<string>() });
-        }
-        return Result.fail(CloudEventError.formatError('binary', `non-JSON datacontenttype ${event.datacontenttype} requires string or Uint8Array data`)());
-    });
-
-    return Result.map(encodedPayload, (encoded) => {
-        const body = Option.map(encoded, ({ bytes }) => bytes);
-        const inferredContentType = Option.flatMap(encoded, ({ inferredContentType: inferred }) => inferred);
-        const effectiveContentType = event.datacontenttype ?? Option.getOrUndefined(inferredContentType);
-        const prefixed = (name: string) => `${config.prefix}${name}`;
-        const contentTypeHeader: Readonly<Record<string, V>> = Match.value({ effectiveContentType, mapToPrefix: config.mapDataContentTypeToPrefix, hasContentTypeKey: String.isNonEmpty(config.contentTypeKey) }).pipe(
-            Match.when({ effectiveContentType: Match.string, mapToPrefix: true }, ({ effectiveContentType: mediaType }) => ({ [prefixed('datacontenttype')]: encodeAttribute(mediaType) })),
-            Match.when({ effectiveContentType: Match.string, hasContentTypeKey: true }, ({ effectiveContentType: mediaType }) => ({ [config.contentTypeKey]: encodeContentType(mediaType) })),
-            Match.orElse(() => ({})),
-        );
-        const headers: Readonly<Record<string, V>> = {
-            [prefixed('specversion')]: encodeAttribute(event.specversion),
-            [prefixed('id')]: encodeAttribute(event.id),
-            [prefixed('source')]: encodeAttribute(event.source),
-            [prefixed('type')]: encodeAttribute(event.type),
-            ...contentTypeHeader,
-            ...(event.dataschema === undefined ? {} : { [prefixed('dataschema')]: encodeAttribute(event.dataschema) }),
-            ...(event.subject === undefined ? {} : { [prefixed('subject')]: encodeAttribute(event.subject) }),
-            ...(event.time === undefined ? {} : { [prefixed('time')]: encodeAttribute(event.time) }),
-            ...Record.mapEntries(event.extensions, (value, key) => [prefixed(key), encodeAttribute(value)]),
-        };
-        return { headers, body };
-    });
-};
+            const headers: Record.ReadonlyRecord<string, V> = {
+                [prefixed('specversion')]: encodeAttribute(event.specversion),
+                [prefixed('id')]: encodeAttribute(event.id),
+                [prefixed('source')]: encodeAttribute(event.source),
+                [prefixed('type')]: encodeAttribute(event.type),
+                ...contentTypeHeader,
+                ...(event.dataschema === undefined ? {} : { [prefixed('dataschema')]: encodeAttribute(event.dataschema) }),
+                ...(event.subject === undefined ? {} : { [prefixed('subject')]: encodeAttribute(event.subject) }),
+                ...(event.time === undefined ? {} : { [prefixed('time')]: encodeAttribute(event.time) }),
+                ...Record.mapEntries(event.extensions, (value, key) => [prefixed(key), encodeAttribute(value)]),
+            };
+            return { headers, body };
+        }),
+    );
 
 const encodeBinary = (config: BindingConfig, event: CloudEvent): Result.Result<EncodedBinaryMessage<string>, CloudEventError> => buildBinaryMessage(config, event, (value) => serializeAttributeToString(value, config), Function.identity);
 
 const encodeBinaryNative = (config: BindingConfig, event: CloudEvent): Result.Result<EncodedBinaryMessage<AttributeValue>, CloudEventError> => (config.allowNativeValues === true ? buildBinaryMessage<AttributeValue>(config, event, Function.identity, Function.identity) : encodeBinary(config, event));
 
-const decodeBinary = (config: BindingConfig, headers: Readonly<Record<string, unknown>>, body?: Uint8Array): Result.Result<CloudEvent, CloudEventError> =>
+const decodeBinaryPayload = (bytes: Uint8Array, datacontenttype: string | undefined): Result.Result<unknown, CloudEventError> =>
+    Match.value(datacontenttype).pipe(
+        Match.when(undefined, () => Result.try(() => utf8Decoder.decode(bytes)).pipe(Result.flatMap(decodeJsonText), Result.getOrElse(Function.constant(bytes)), Result.succeed)),
+        Match.when(CloudEvent.isJsonMediaType, () =>
+            pipe(
+                Result.try({
+                    try: () => utf8Decoder.decode(bytes),
+                    catch: CloudEventError.formatError('binary', 'invalid UTF-8 JSON binary payload'),
+                }),
+                Result.flatMap((text) => Result.mapError(decodeJsonText(text), CloudEventError.formatError('binary', 'failed to decode JSON binary payload'))),
+            ),
+        ),
+        Match.when(
+            (mediaType) => TEXT_MEDIA_TYPE_PATTERN.test(CloudEvent.mediaTypeEssence(mediaType)),
+            () =>
+                Result.try({
+                    try: () => utf8Decoder.decode(bytes),
+                    catch: CloudEventError.formatError('binary', 'invalid UTF-8 text payload'),
+                }),
+        ),
+        Match.orElse(() => Result.succeed<unknown>(bytes)),
+    );
+
+const decodeBinary = (config: BindingConfig, headers: Record.ReadonlyRecord<string, unknown>, body?: Uint8Array): Result.Result<CloudEvent, CloudEventError> =>
     Result.gen(function* () {
         const prefixes = normalizedPrefixes(config);
         const normalizedContentTypeKey = String.isNonEmpty(config.contentTypeKey) ? normalizeKey(config.contentTypeKey, config) : undefined;
         const matchedAttrs = new Map(
-            Record.toEntries(headers).flatMap(([key, raw]) => {
-                if (raw === undefined) {
-                    return [];
-                }
-                const attr = matchPrefix(key, prefixes, config);
-                if (Option.isNone(attr)) {
-                    return [];
-                }
-                if (normalizedContentTypeKey === normalizeKey(key, config) && attr.value !== 'datacontenttype') {
-                    return [];
-                }
-                return [[attr.value, raw] as const];
-            }),
+            Array.filterMap(Record.toEntries(headers), ([key, raw]) =>
+                raw === undefined
+                    ? Result.failVoid
+                    : matchPrefix(key, prefixes, config).pipe(
+                          Option.filter((attr) => !(normalizedContentTypeKey === normalizeKey(key, config) && attr !== 'datacontenttype')),
+                          Option.map((attr) => [attr, raw] as const),
+                          Result.fromOption(Function.constVoid),
+                      ),
+            ),
         );
 
         const decodeOptional = (name: string) => Result.transposeMapOption(Option.fromUndefinedOr(matchedAttrs.get(name)), (raw) => decodeStringHeader(name, raw, config));
         const decodeRequired = (name: string) => decodeOptional(name).pipe(Result.flatMap(Result.fromOption(CloudEventError.invalidEnvelope(name, `missing required ${config.prefix}${name} header`))));
 
-        if (matchedAttrs.has('datacontenttype') && !config.mapDataContentTypeToPrefix) {
-            return yield* Result.fail(CloudEventError.invalidAttribute('datacontenttype', `${config.prefix}datacontenttype is forbidden; use ${config.contentTypeKey}`)());
-        }
+        yield* Boolean.match(matchedAttrs.has('datacontenttype') && !config.mapDataContentTypeToPrefix, {
+            onTrue: () => Result.fail(CloudEventError.invalidAttribute('datacontenttype', `${config.prefix}datacontenttype is forbidden; use ${config.contentTypeKey}`)()),
+            onFalse: () => Result.void,
+        });
         const prefixedDataContentType = Option.getOrUndefined(yield* decodeOptional('datacontenttype'));
 
         const specversion = yield* decodeRequired('specversion');
-        if (specversion !== CloudEvent.SPEC_VERSION) {
-            return yield* Result.fail(CloudEventError.unsupportedSpecVersion(specversion, CloudEvent.SPEC_VERSION)());
-        }
+        yield* Boolean.match(specversion === CloudEvent.SPEC_VERSION, {
+            onTrue: () => Result.void,
+            onFalse: () => Result.fail(CloudEventError.unsupportedSpecVersion(specversion, CloudEvent.SPEC_VERSION)()),
+        });
         const id = yield* decodeRequired('id');
         const source = yield* decodeRequired('source');
         const type = yield* decodeRequired('type');
@@ -286,27 +332,7 @@ const decodeBinary = (config: BindingConfig, headers: Readonly<Record<string, un
 
         const payload = yield* Option.fromUndefinedOr(body).pipe(
             Option.filter((bytes) => bytes.byteLength > 0),
-            Result.transposeMapOption((bytes) => {
-                if (datacontenttype === undefined) {
-                    return Result.try(() => utf8Decoder.decode(bytes)).pipe(Result.flatMap(decodeJsonText), Result.getOrElse(Function.constant(bytes)), Result.succeed);
-                }
-                if (CloudEvent.isJsonMediaType(datacontenttype)) {
-                    return pipe(
-                        Result.try({
-                            try: () => utf8Decoder.decode(bytes),
-                            catch: CloudEventError.formatError('binary', 'invalid UTF-8 JSON binary payload'),
-                        }),
-                        Result.flatMap((text) => Result.mapError(decodeJsonText(text), CloudEventError.formatError('binary', 'failed to decode JSON binary payload'))),
-                    );
-                }
-                if (TEXT_MEDIA_TYPE_PATTERN.test(CloudEvent.mediaTypeEssence(datacontenttype))) {
-                    return Result.try({
-                        try: () => utf8Decoder.decode(bytes),
-                        catch: CloudEventError.formatError('binary', 'invalid UTF-8 text payload'),
-                    });
-                }
-                return Result.succeed<unknown>(bytes);
-            }),
+            Result.transposeMapOption((bytes) => decodeBinaryPayload(bytes, datacontenttype)),
         );
 
         return yield* CloudEvent.make({
@@ -319,7 +345,7 @@ const decodeBinary = (config: BindingConfig, headers: Readonly<Record<string, un
             subject,
             time,
             extensions,
-            ...(Option.isSome(payload) ? { data: payload.value } : {}),
+            ...Record.getSomes({ data: payload }),
         });
     });
 
