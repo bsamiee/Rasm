@@ -1,7 +1,7 @@
 {
     "name": "@rasm/dreamweave",
     "private": true,
-    "description": "Claude Code auto-memory: a memory skill, a MEMORY.md index generated with git history, pointers and refusals on the calls each memory names, and whole skill text after compaction",
+    "description": "Claude Code auto-memory: a memory skill, a MEMORY.md index generated with git history, and whole skill text after compaction",
     "files": [
         "skills/**"
     ],
@@ -12,7 +12,6 @@
     "devDependencies": {
         "@rasm/claude-harness": "workspace:*",
         "@rasm/process": "workspace:*",
-        "@rasm/shell": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

@@ -1,12 +1,9 @@
-import { Bash } from '@rasm/claude-harness/bash';
 import { Engine } from '@rasm/claude-harness/engine';
 import { mount } from '@rasm/claude-harness/mount';
 import { Skills } from '@rasm/claude-harness/skills';
 import { run } from '@rasm/process/run';
-import type { Invocation } from '@rasm/shell/invocation';
-import { Shell } from '@rasm/shell/shell';
-import type { Frozen, On, ToolCallInput } from 'claude-code';
-import { Array, Context, Duration, Effect, FileSystem, Glob, HashSet, Layer, Match, Option, Path, Predicate, Record, Ref, Result, Schema, Semaphore, Struct } from 'effect';
+import type { On } from 'claude-code';
+import { Array, Context, Duration, Effect, FileSystem, Layer, Match, Option, Path, Record, Ref, Semaphore, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,29 +16,11 @@ const POINTER: readonly (readonly [RegExp, string])[] = [
 ];
 const MARKER = '\n\n[... skill content truncated for compaction; use Read on the skill path if you need the full text]';
 const CUT = new RegExp(`(?<head>### Skill: (?<name>[^\\n]+)(?:(?!\\n\\n)[^])*?\\n\\n)(?<prefix>(?:(?!### Skill: )[^])*?)${RegExp.escape(MARKER)}`, 'gu');
-const UNREACHED = { invocations: Array.empty<Invocation>(), paths: Array.empty<string>(), written: Option.none<string>() };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Texts = Schema.Array(Schema.String);
-const Tools = Schema.Array(Schema.Struct({ name: Schema.String, input: Schema.Record(Schema.String, Texts) }));
-const Rows = Schema.Struct({
-    memory: Schema.String,
-    description: Schema.String,
-    file: Schema.String,
-    triggers: Schema.Struct({ paths: Texts, programs: Texts, tools: Tools, output: Texts, refuse: Schema.Struct({ programs: Texts, tools: Tools }) }),
-}).pipe(Schema.Array, Schema.fromJsonString);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Memories extends Context.Service<Memories>()('@rasm/dreamweave/hooks/register/Memories', {
-    make: Effect.all({
-        rows: Ref.make<typeof Rows.Type>([]),
-        root: Ref.make(Option.none<string>()),
-        heard: Ref.make(HashSet.empty<readonly [string | undefined, string]>()),
-        read: Ref.make(HashSet.empty<readonly [string | undefined, string]>()),
-        lock: Semaphore.make(1),
-    }),
+    make: Effect.all({ root: Ref.make(Option.none<string>()), lock: Semaphore.make(1) }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
 }
@@ -52,41 +31,14 @@ const real = (path: string) => FileSystem.FileSystem.use((fs) => fs.realPath(pat
 const queued = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flatMap(Memories, ({ lock }) => Semaphore.withPermit(lock)(effect));
 const regenerate = (root: string) =>
     Effect.gen(function* () {
-        const [engine, path, { rows }] = yield* Effect.all([Engine, Path.Path, Memories]);
-        const [project, session] = yield* Effect.all([engine.root, engine.id], { concurrency: 'unbounded' });
-        const { failed, stdout, stderr } = yield* run(['uv', 'run', '--locked', '--script', path.join(engine.plugin.root, 'skills', 'memory', 'scripts', 'index.py'), root, project, '--table'], { env: { CLAUDE_CODE_SESSION_ID: session }, within: Duration.minutes(2) }).pipe(
+        const [engine, path] = yield* Effect.all([Engine, Path.Path]);
+        const { failed, stdout } = yield* run(['uv', 'run', '--locked', '--script', path.join(engine.plugin.root, 'skills', 'memory', 'scripts', 'index.py'), root], { env: { CLAUDE_CODE_SESSION_ID: yield* engine.id }, within: Duration.minutes(2) }).pipe(
             Effect.map((ok) => ({ ...ok, failed: false })),
             Effect.catchTag('ExitError', (exited) => Effect.succeed({ ...exited, failed: true })),
         );
-        yield* Effect.transposeOption(Option.map(Schema.decodeOption(Rows)(stdout), (decoded) => Ref.set(rows, decoded)));
-        return { failed, report: stderr.trim() };
+        return { failed, report: stdout.trim() };
     }).pipe(queued);
 const refresh = (root: string) => Effect.tap(regenerate(root), () => Engine.use((engine) => engine.invalidate('prompt.context')));
-const reached = (e: Frozen<ToolCallInput>) =>
-    Match.value(e).pipe(
-        Match.when({ tool: Match.is('Bash', 'Monitor'), command: Match.string }, ({ command }) =>
-            Effect.gen(function* () {
-                const [bash, shell] = yield* Effect.all([Bash, Shell]);
-                const { environment, path } = yield* bash.shell(Option.fromUndefinedOr(e.agentId));
-                const script = yield* shell.read(command, yield* environment);
-                const invocations = (yield* Effect.provideService(script.invocations, Path.Path, path)).flatMap(Struct.get('leaves'));
-                return { ...UNREACHED, invocations, paths: invocations.flatMap(({ reads, writes }) => [...reads, ...writes].map((field) => Option.getOrElse(field.text, () => field.prefix))) };
-            }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('command unread', cause), UNREACHED))),
-        ),
-        Match.when({ tool: Match.is('Read', 'Write', 'Edit') }, ({ tool, file_path }) => Effect.map(real(file_path), (path) => ({ ...UNREACHED, paths: [path], written: Option.liftPredicate(path, () => tool !== 'Read') }))),
-        Match.orElse(() => Effect.succeed(UNREACHED)),
-    );
-const holds = (texts: readonly string[], value: unknown) => Predicate.isString(value) && texts.some((text) => value.toLowerCase().includes(text.toLowerCase()));
-const runs = (written: readonly string[], invocations: readonly Invocation[]) =>
-    written.some((form) => {
-        const [program = form, ...rest] = form.split(' ');
-        const [words, flags] = Array.partition(rest, (word) => (word.startsWith('-') ? Result.fail(word) : Result.succeed(word)));
-        return invocations.some((invocation) => {
-            const stated = [...invocation.path, ...Array.getSomes(invocation.operands.map(({ word }) => word.text))];
-            return invocation.runs(program) && words.every((word, at) => stated[at] === word) && flags.every((flag) => invocation.has(flag));
-        });
-    });
-const calls = (tools: typeof Tools.Type, e: Record.ReadonlyRecord<string, unknown> & Pick<ToolCallInput, 'tool'>) => tools.some(({ name, input }) => Glob.match(Glob.make(name, { dot: true }), e.tool) && Record.every(input, (texts, field) => holds(texts, e[field])));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -94,7 +46,7 @@ function register(on: On) {
     mount(
         on,
         {
-            layer: Layer.mergeAll(Memories.layer, Bash.layer),
+            layer: Memories.layer,
             hooks: {
                 'prompt.section': (e, next) =>
                     e.name === 'memory'
@@ -145,34 +97,24 @@ function register(on: On) {
                             },
                         ),
                     ),
-                'tool.call': Effect.fnUntraced(function* (e, next) {
-                    const [{ rows, root, heard, read }, reach] = yield* Effect.all([Memories, reached(e)]);
-                    const [held, under, opened] = yield* Effect.all([Ref.get(rows), Ref.get(root), Ref.get(read)]);
-                    const agent = e.agentId;
-                    yield* Ref.update(read, HashSet.union(HashSet.fromIterable(held.filter(({ file }) => reach.paths.includes(file)).map(({ memory }) => [agent, memory] as const))));
-                    const refusals = [
-                        ...Option.toArray(Option.filter(reach.written, (path) => Option.contains(under, path.slice(0, -INDEX.length)) && path.endsWith(INDEX))).map(() => `${INDEX}: generated from each memory file's description on every write, edit that description`),
-                        ...held.filter(({ memory, triggers: { refuse } }) => !HashSet.has(opened, [agent, memory]) && (runs(refuse.programs, reach.invocations) || calls(refuse.tools, e))).map(({ memory, file }) => `memory ${memory} guards this call and this agent has not read it: Read ${file}, then call again`),
-                    ];
-                    return yield* Array.match(refusals, {
-                        onNonEmpty: (lines) => Effect.succeed({ deny: lines.join('\n') }),
-                        onEmpty: Effect.fnUntraced(function* () {
-                            const answer = yield* next(e);
-                            const pointed = held.filter(
-                                ({ triggers }) => reach.paths.some((path) => triggers.paths.some((glob) => Glob.match(Glob.make(glob, { dot: true }), path))) || runs(triggers.programs, reach.invocations) || calls(triggers.tools, e) || (answer.isReadOnly !== true && holds(triggers.output, answer.text)),
-                            );
-                            const fresh = yield* Ref.modify(heard, (known) => [pointed.filter(({ memory }) => !HashSet.has(known, [agent, memory])), HashSet.union(known, HashSet.fromIterable(pointed.map(({ memory }) => [agent, memory] as const)))] as const);
-                            const changed = Option.filter(reach.written, (path) => path.endsWith('.md') && Option.exists(under, (folder) => path.startsWith(folder)));
-                            const indexed = yield* Effect.transposeOption(
-                                Option.map(
-                                    Option.filter(Option.all([under, changed]), () => answer.deny === undefined),
-                                    ([folder]) => refresh(folder),
-                                ),
-                            );
-                            return answer.deny === undefined ? { ...answer, context: [...(answer.context ?? []), ...Option.toArray(Option.map(indexed, Struct.get('report'))), ...fresh.map(({ memory, description, file }) => `memory ${memory}: ${description} (Read ${file})`)] } : answer;
-                        }),
-                    });
-                }),
+                'tool.call': (e, next) =>
+                    Match.value(e).pipe(
+                        Match.when({ tool: Match.is('Write', 'Edit') }, ({ file_path }) =>
+                            Effect.gen(function* () {
+                                const [path, under] = yield* Effect.all([real(file_path), Memories.use(({ root }) => Ref.get(root))]);
+                                const folder = Option.filter(under, (held) => path.startsWith(held) && path.endsWith('.md'));
+                                const answer = yield* Option.exists(folder, (held) => path === `${held}${INDEX}`) ? Effect.succeed({ deny: `${INDEX}: generated from each memory file's description on every write, edit that description` }) : next(e);
+                                const indexed = yield* Effect.transposeOption(
+                                    Option.map(
+                                        Option.filter(folder, () => answer.deny === undefined),
+                                        refresh,
+                                    ),
+                                );
+                                return answer.deny === undefined ? { ...answer, context: [...(answer.context ?? []), ...Option.toArray(Option.map(indexed, Struct.get('report')))] } : answer;
+                            }),
+                        ),
+                        Match.orElse(next),
+                    ),
                 'turn.complete': (e, next) =>
                     Effect.tap(next(e), () =>
                         Memories.use(({ root }) => Ref.get(root)).pipe(
@@ -194,7 +136,6 @@ function register(on: On) {
                             Effect.flatMap(Effect.transposeOption),
                         ),
                     ),
-                'classic.PostCompact': (e, next) => Memories.use(({ heard, read }) => Effect.forEach([heard, read], Ref.update(HashSet.filter(([agent]) => agent !== e.agent_id)), { discard: true })).pipe(Effect.andThen(next(e))),
             },
         },
         Skills.mod,

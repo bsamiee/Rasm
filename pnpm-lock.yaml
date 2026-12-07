@@ -2120,9 +2120,6 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../libs/typescript/system/process
-      '@rasm/shell':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/system/shell
       '@rasm/vite':
         specifier: workspace:*
         version: link:../../../libs/typescript/developer/vite
