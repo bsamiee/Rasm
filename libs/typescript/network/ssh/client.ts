@@ -277,9 +277,8 @@ const writeHostConfig = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, 
 });
 const startMaster = (local: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, ChildProcessSpawner.ChildProcessSpawner>>, path: Path.Path, root: string, host: Host) => {
     const commands = host.masterCommands(path, root);
-    const preferredTimeouts = host.route._tag === 'Direct' ? host.route.preferred.map(({ timeout }) => timeout) : [];
-    const fallbackTimeout = hostTimeout(host);
-    const attempts = commands.map((words, index) => local(run(words, { within: preferredTimeouts[index] ?? fallbackTimeout, env: posixEnv, detached: false })));
+    const timeouts = [...(host.route._tag === 'Direct' ? host.route.preferred.map(({ timeout }) => timeout) : []), hostTimeout(host)];
+    const attempts = Iterator.zip([commands, timeouts]).map(([words, within]) => local(run(words, { within, env: posixEnv, detached: false })));
     return Effect.firstSuccessOf(attempts).pipe(
         Effect.catchTags({
             ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr }, host.name)(exit),

@@ -915,7 +915,7 @@ const prepareWorkspace = Effect.fnUntraced(function* (missed: Array.NonEmptyRead
     const failures = new Map<string, Error>(legacy.map((file) => [file, new Cause.UnknownError(file, `${file}: no project.xcproj beside it`)]));
     const warningsByFile = new Map<string, string[]>();
     const pushWarning = (file: string, message: string) => {
-        warningsByFile.set(file, [...(warningsByFile.get(file) ?? []), message]);
+        warningsByFile.getOrInsertComputed(file, () => []).push(message);
     };
     if (Option.isNone(toolchain) && manifests[0] !== undefined) {
         pushWarning(manifests[0], `no project from ${manifests.join(', ')}: no Swift toolchain`);

@@ -56,7 +56,11 @@ describe('python task hashing', () => {
         const edited = await workspace.write({ [file]: content }).graph(python);
         const after = await Promise.all(tasks.map(({ project, target }) => workspace.hashed(edited, project, target)));
 
-        expect(after.map((hash, index) => hash === before[index])).toStrictEqual([false, false, false]);
+        expect(
+            Iterator.zip([after, before])
+                .map(([next, prev]) => next === prev)
+                .toArray(),
+        ).toStrictEqual([false, false, false]);
     });
 
     it('keeps the check hash of a member after a .python-version in the member root, whose minor uv run never picks', async ({ workspace }) => {

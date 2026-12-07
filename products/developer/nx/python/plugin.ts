@@ -192,7 +192,9 @@ const readWorkspace = Effect.fnUntraced(function* (lock: string, pixi: PixiDetec
                 onFailure: () => refusal,
                 onSuccess: ([{ stdout: names }, { stdout: paths }]): typeof Metadata.Type => ({
                     workspace: { path: cwd, id: cwd },
-                    members: Array.zipWith(String.linesIterator(names), String.linesIterator(paths), (name, path) => ({ name, path, id: name })),
+                    members: Iterator.zipKeyed({ name: String.linesIterator(names), path: String.linesIterator(paths) })
+                        .map(({ name, path }) => ({ name, path, id: name }))
+                        .toArray(),
                     resolution: {},
                 }),
             }),
@@ -662,7 +664,7 @@ const prepareWorkspaces = Effect.fnUntraced(function* (missed: Array.NonEmptyRea
     const plansByLock = new Map(allSucceeded.filter((workspace) => missedSet.has(workspace.lock)).map((workspace) => [workspace.lock, workspace.projects.map((member) => buildMemberPlan(workspace, member, options, pixi.workspace, context))]));
     const globs = Array.dedupe([...plansByLock.values()].flat().flatMap(({ checks }) => checks.flatMap(Struct.get('patterns'))));
     const globbed = globs.length === 0 ? [] : yield* glob(context, globs, 'Failed to glob Python checker targets');
-    const matched = new Map(globs.map((pattern, index) => [pattern, globbed[index] ?? []] as const));
+    const matched = new Map(Iterator.zip([globs, globbed]));
     const allProjects = allSucceeded.flatMap((workspace) => workspace.projects.map(({ root, name }) => ({ lock: workspace.lock, root, name })));
     const allMemberRoots = new Set(allProjects.map(Struct.get('root')));
     const generatedPaths = allProjects.flatMap(({ root, name }) => [options.environmentPath, options.outputPath].flatMap(Array.fromNullishOr).map((template) => context.resolveOutput(template, root, name)));

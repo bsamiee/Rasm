@@ -33,7 +33,13 @@ const readNotaryCredentials = Effect.gen(function* () {
     if (Option.isSome(secret) && Option.isSome(id) && Option.isSome(issuer)) {
         return { kind: 'ready' as const, secret: secret.value, id: id.value, issuer: issuer.value };
     }
-    return { kind: 'missing' as const, missing: NOTARY_CREDENTIALS.filter((_, index) => Option.isNone([secret, id, issuer][index] ?? Option.none())) };
+    return {
+        kind: 'missing' as const,
+        missing: Iterator.zip([NOTARY_CREDENTIALS, [secret, id, issuer]])
+            .filter(([, value]) => Option.isNone(value))
+            .map(([name]) => name)
+            .toArray(),
+    };
 });
 
 const resolveExportOptions = Effect.fnUntraced(function* (cwd: string, staging: string, configured: string | undefined) {

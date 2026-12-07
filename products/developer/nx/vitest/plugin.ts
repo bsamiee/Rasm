@@ -170,7 +170,10 @@ const plugin = createPlugin({
                         try: () => multiGlob(positives, exclude),
                         catch: (cause) => new Cause.UnknownError(cause, `${file} failed to scan benchmark files`),
                     });
-                    return positives.filter((_, index) => Array.isReadonlyArrayNonEmpty(matches[index] ?? [])).map((glob) => `${excludeKey}\0${glob}`);
+                    return Iterator.zip([positives, matches])
+                        .filter(([, matched]) => Array.isReadonlyArrayNonEmpty(matched))
+                        .map(([glob]) => `${excludeKey}\0${glob}`)
+                        .toArray();
                 }),
                 { concurrency: 'unbounded' },
             )).flat(),

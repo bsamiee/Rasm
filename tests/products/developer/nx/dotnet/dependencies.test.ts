@@ -109,7 +109,11 @@ describe('central package versions', () => {
 
         const after = await hashes(await workspace.write({ [lockPath]: locked('4.3.1', 'bmV4dA==') }).graph(plugin));
 
-        expect(after.map((hash, index) => hash !== before[index])).toStrictEqual([true, false]);
+        expect(
+            Iterator.zip([after, before])
+                .map(([next, prev]) => next !== prev)
+                .toArray(),
+        ).toStrictEqual([true, false]);
     });
 
     it('hashes restore props, imports, NuGet configs, and solution targets into only the solution restore that reads them', async ({ workspace }) => {

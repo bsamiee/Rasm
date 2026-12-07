@@ -10,7 +10,7 @@ type PgSingleConfig<R = never> = Omit<Parameters<typeof PgClient.makeClient<R>>[
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const pgEpochMs = Date.UTC(2000, 0, 1);
+const pgEpochMs = Temporal.Instant.from('2000-01-01T00:00:00Z').epochMilliseconds;
 const jsonbWireVersion = 1;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

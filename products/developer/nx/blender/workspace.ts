@@ -87,7 +87,7 @@ const resolveWorkspaces = Effect.fnUntraced(function* ({ workspaceRoot, multiGlo
                   try: () => multiGlob(globMembers),
                   catch: (cause) => new Cause.UnknownError(cause, 'Failed to glob uv workspace members'),
               });
-    const matchedByPattern = new Map(globMembers.map((pattern, index) => [pattern, (globbed[index] ?? []).map((file) => normalizeRoot(posix.dirname(file)))] as const));
+    const matchedByPattern = new Map(Iterator.zip([globMembers, globbed]).map(([pattern, files]) => [pattern, files.map((file) => normalizeRoot(posix.dirname(file)))] as const));
     const memberOwner = new Map<string, OwnedWorkspace>();
     parsed
         .toSorted((left, right) => depthOf(left.workspace.root) - depthOf(right.workspace.root) || left.workspace.root.localeCompare(right.workspace.root))
