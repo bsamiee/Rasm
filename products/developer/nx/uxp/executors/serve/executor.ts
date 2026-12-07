@@ -13,7 +13,6 @@ import { Uxp } from '#/manifest';
 type Action = 'load' | 'debug' | 'reload' | 'unload';
 
 interface Session {
-    readonly client: number;
     readonly app: App;
     readonly id: string;
 }
@@ -118,18 +117,18 @@ const serveFolder = Effect.fnUntraced(function* (folder: string) {
     const loadPlugin = Effect.fnUntraced(function* (client: number, app: App) {
         yield* ready.await;
         const { pluginSessionId } = yield* Effect.flatMap(request(client, 'load', { params: { provider: { type: 'disk', path: folder } }, breakOnStart: false }), Schema.decodeUnknownEffect(LoadReply));
-        yield* Ref.update(activeSessions, HashMap.set(client, { client, app, id: pluginSessionId }));
+        yield* Ref.update(activeSessions, HashMap.set(client, { app, id: pluginSessionId }));
         const { wsdebugUrl } = yield* Effect.flatMap(request(client, 'debug', { pluginSessionId }), Schema.decodeUnknownEffect(DebugReply));
         yield* Effect.logInfo(`${pluginId} loaded in ${app.appName} ${app.appVersion}, debugger ws://${wsdebugUrl[1]}`);
     });
-    const reloadSession = ({ client, app, id }: Session) =>
+    const reloadSession = ([client, { app, id }]: readonly [number, Session]) =>
         request(client, 'reload', { pluginSessionId: id }).pipe(
             Effect.flatMap(Schema.decodeUnknownEffect(LoadReply)),
-            Effect.tap(({ pluginSessionId }) => Ref.update(activeSessions, HashMap.set(client, { client, app, id: pluginSessionId }))),
+            Effect.tap(({ pluginSessionId }) => Ref.update(activeSessions, HashMap.set(client, { app, id: pluginSessionId }))),
             Effect.andThen(Effect.logInfo(`${pluginId} reloaded in ${app.appName}`)),
             Effect.ignoreCause({ log: 'Error', message: `${pluginId} failed to reload in ${app.appName}` }),
         );
-    const unloadSession = ({ client, id }: Session) => Effect.flatMap(nextRequestId, (requestId) => Effect.ignore(sendPluginAction(requestId, client, 'unload', { pluginSessionId: id })));
+    const unloadSession = ([client, { id }]: readonly [number, Session]) => Effect.flatMap(nextRequestId, (requestId) => Effect.ignore(sendPluginAction(requestId, client, 'unload', { pluginSessionId: id })));
     const handleFrame = Frame.to.match({
         reply: (frame) =>
             Ref.get(pending).pipe(
@@ -155,7 +154,7 @@ const serveFolder = Effect.fnUntraced(function* (folder: string) {
         hostAppLog: ({ details }) => (hostApps.has(details.appInfo.appId) ? Effect.logInfo(details.message) : Effect.void),
     });
     const pull = yield* Effect.mapError(Socket.readerString(socket), unavailable);
-    const currentSessions = activeSessions.pipe(Ref.get, Effect.map(HashMap.toValues));
+    const currentSessions = activeSessions.pipe(Ref.get, Effect.map(HashMap.toEntries));
     const failAllPending = (reason: string) => failMatchingPending(pending, () => true, new Cause.UnknownError(service, reason));
     yield* Effect.addFinalizer(() => failAllPending(`UXP Developer Tools closed ${service}`).pipe(Effect.andThen(Effect.flatMap(currentSessions, Effect.forEach(unloadSession, { concurrency: 'unbounded', discard: true })))));
     const receiveFrames = pull.pipe(Effect.succeed, Stream.fromPull, Stream.mapError(unavailable), Stream.filterMapEffect(decodeFrame), Stream.runForEach(handleFrame), Effect.ensuring(failAllPending(`UXP Developer Tools socket closed ${service}`)));

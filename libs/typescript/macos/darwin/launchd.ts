@@ -113,7 +113,7 @@ class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
         const executable = yield* Effect.fromOption(bundleExecutable, () => new Cause.NoSuchElementError(`${location}: no bundle executable`));
         const info = yield* Schema.decodeUnknownEffect(Info)(declared);
         const socketEntries = agent.sockets.pipe(Option.map(flow(Record.values, Array.flatten)), Option.getOrElse(Array.empty<SocketEntry>));
-        const address = yield* Array.findFirst(socketEntries, extractHostPort).pipe(
+        const address = yield* Array.findFirst(socketEntries, (entry) => Option.all({ host: entry.host, port: Option.flatMap(entry.port, parsePort) })).pipe(
             Option.map((input) => Effect.fromResult(Host.hostPortFromInput(input))),
             Effect.transposeOption,
         );
@@ -161,7 +161,6 @@ const parsePort = (port: number | string): Option.Option<number> => {
     }
     return DECIMAL_INT.test(port) ? Option.some(Number(port)) : Option.none();
 };
-const extractHostPort = (entry: SocketEntry) => Option.map(Option.all({ host: entry.host, port: Option.flatMap(entry.port, parsePort) }), ({ host, port }) => ({ host, port }));
 const resolveArgumentPath = (first: string): readonly string[] => {
     if (isAbsolute(first)) {
         return [first];

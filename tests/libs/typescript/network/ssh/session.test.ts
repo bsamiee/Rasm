@@ -1,6 +1,7 @@
 import { layerNet } from '@effect/platform-node/NodeSocket';
 import { make as makeSocketServer } from '@effect/platform-node/NodeSocketServer';
 import { assert, it } from '@effect/vitest';
+import { assertTrue } from '@effect/vitest/utils';
 import { Duplex } from '@rasm/rpc/duplex';
 import { Endpoint } from '@rasm/rpc/endpoint';
 import { RpcError } from '@rasm/rpc/error';
@@ -48,10 +49,6 @@ const serverHandlers = ServerRpcs.toLayer({
 const clientHandlers = ClientRpcs.toLayer({
     ping: ({ nonce }) => Effect.succeed(`pong:${nonce}`),
 });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const extractBoundPort = (address: NetAddress.SocketAddress): number => (address._tag === 'UnixPathAddress' ? 0 : address.port);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -102,18 +99,14 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             assert.strictEqual(Duration.toSeconds(parsed.persist), 150);
             assert.strictEqual(Option.map(parsed.timeout, Duration.toSeconds).pipe(Option.getOrUndefined), 15);
             assert.strictEqual(parsed.compression, true);
-            assert.strictEqual(parsed.route._tag, 'Jump');
-            if (parsed.route._tag === 'Jump') {
-                assert.strictEqual(parsed.route.hops.length, 1);
-                assert.strictEqual(parsed.route.hops[0].name, 'bastion');
-            }
+            assertTrue(parsed.route._tag === 'Jump', 'the app must route through ProxyJump');
+            assert.strictEqual(parsed.route.hops.length, 1);
+            assert.strictEqual(parsed.route.hops[0].name, 'bastion');
             const configFile = path.join(dir, 'ssh_config');
             yield* fs.writeFileString(configFile, configText);
             const fromFile = yield* Host.fromConfig('proxied', { path: configFile, home: '/home/tester', defaultUser: 'tester' });
-            assert.strictEqual(fromFile.route._tag, 'ProxyCommand');
-            if (fromFile.route._tag === 'ProxyCommand') {
-                assert.deepStrictEqual(fromFile.route.command, ['nc', '10.0.0.5', '22']);
-            }
+            assertTrue(fromFile.route._tag === 'ProxyCommand', 'the proxied host must route through ProxyCommand');
+            assert.deepStrictEqual(fromFile.route.command, ['nc', '10.0.0.5', '22']);
             const cycleError = yield* Effect.flip(Host.fromConfigText('looped-a', { text: configText, home: '/home/tester', defaultUser: 'tester' }));
             assert.strictEqual(cycleError._tag, 'SshError');
         }),
@@ -232,14 +225,14 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             const sshd = yield* Sshd;
             const [{ ssh }, host, dir] = yield* Effect.all([sshd.client, sshd.hostFor('rpc-over-ssh'), sshd.scratch]);
             const rpcServer = yield* makeSocketServer({ host: '127.0.0.1', port: 0 });
-            const localPort = extractBoundPort(rpcServer.address);
+            assertTrue(NetAddress.isInetAddress(rpcServer.address), 'the RPC socket must bind to an IP address');
+            const localPort = rpcServer.address.port;
             yield* Layer.launch(serverEndpoint.serveSocket().pipe(Layer.provide(serverHandlers), Layer.provide(Layer.succeed(SocketServer.SocketServer, rpcServer)))).pipe(Effect.forkScoped);
             const remoteTcp = yield* ssh.forward(host, yield* Forward.remote('127.0.0.1:0', `127.0.0.1:${localPort}`));
             assert.strictEqual(remoteTcp._tag, 'Remote');
-            assert.strictEqual(remoteTcp.bind._tag, 'HostPort');
-            const remoteAddr = remoteTcp.bind;
-            const remotePort = remoteAddr._tag === 'HostPort' ? remoteAddr.port : 0;
-            assert.isAbove(remotePort, 0);
+            const { bind: remoteAddr } = remoteTcp;
+            assertTrue(Address.isHostPort(remoteAddr), 'the remote TCP forward must bind to a host and port');
+            assert.isAbove(remoteAddr.port, 0);
             const dialTcpSocket = yield* ssh.dial(host, remoteAddr);
             const dialTcpClient = yield* serverEndpoint.clientSocket().pipe(Effect.provideService(Socket.Socket, dialTcpSocket));
             assert.strictEqual(yield* dialTcpClient.echo({ message: 'via-dial-tcp' }), 'echo:via-dial-tcp');
@@ -256,19 +249,19 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             assert.isAbove(tunnelAddr.port, 0);
             const tunnelClient = yield* serverEndpoint.clientSocket().pipe(Effect.provide(layerNet({ host: Address.formatHost(tunnelAddr.host), port: tunnelAddr.port })));
             assert.strictEqual(yield* tunnelClient.echo({ message: 'via-tunnel' }), 'echo:via-tunnel');
-            const spawnerClient = yield* serverEndpoint.clientSubprocess(ChildProcess.make('nc', ['127.0.0.1', `${remotePort}`]).pipe(Effect.provide(ssh.spawnerLayer(host))));
+            const spawnerClient = yield* serverEndpoint.clientSubprocess(ChildProcess.make('nc', ['127.0.0.1', `${remoteAddr.port}`]).pipe(Effect.provide(ssh.spawnerLayer(host))));
             assert.strictEqual(yield* spawnerClient.echo({ message: 'via-spawner' }), 'echo:via-spawner');
             const spawnerCounts = yield* spawnerClient.count({ upTo: 3 }).pipe(Stream.runCollect);
             assert.deepStrictEqual(spawnerCounts, [1, 2, 3]);
             const duplexServer = yield* makeSocketServer({ host: '127.0.0.1', port: 0 });
-            const duplexPort = extractBoundPort(duplexServer.address);
+            assertTrue(NetAddress.isInetAddress(duplexServer.address), 'the duplex socket must bind to an IP address');
             const serverCalledClient = yield* Deferred.make<string>();
             yield* Duplex.listen({
                 local: ServerRpcs,
                 remote: ClientRpcs,
                 onPeer: (conn) => Effect.flatMap(conn.client.ping({ nonce: 'from-server' }), (reply) => Deferred.succeed(serverCalledClient, reply)),
             }).pipe(Effect.provide([serverHandlers, RpcSerialization.layerNdjson, Layer.succeed(SocketServer.SocketServer, duplexServer)]), Effect.forkScoped);
-            const duplexForward = yield* ssh.forward(host, yield* Forward.remote('127.0.0.1:0', `127.0.0.1:${duplexPort}`));
+            const duplexForward = yield* ssh.forward(host, yield* Forward.remote('127.0.0.1:0', `127.0.0.1:${duplexServer.address.port}`));
             assert.strictEqual(duplexForward._tag, 'Remote');
             const duplexSocket = yield* ssh.dial(host, duplexForward.bind);
             const duplexConn = yield* Duplex.connect(duplexSocket, { local: ClientRpcs, remote: ServerRpcs }).pipe(Effect.provide([clientHandlers, RpcSerialization.layerNdjson]));

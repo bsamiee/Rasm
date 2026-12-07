@@ -22,18 +22,18 @@ const RENDER = (version: string, extra = '') => `# Marks points\nschema_version 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inferred = Effect.fnUntraced(function* (workspace: Workspace, text: string, options?: { readonly storeUrl?: string }) {
+const inferred = Effect.fnUntraced(function* (workspace: Workspace, text: string) {
     const graph = yield* Effect.promise(() =>
         workspace
             .write({
                 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }',
                 [FILE]: text,
             })
-            .graph(blender, options),
+            .graph(blender),
     );
     const tree = new FsTree(workspace.root, false);
     const actions = yield* Effect.promise(() => versionActions(BlenderVersionActions, tree, graph, PROJECT, readNxJson(workspace.root).release));
-    return { actions, tree, graph };
+    return { actions, tree };
 });
 
 const packArchive = (workspace: Workspace, directory: string, archiveName: string, manifestText: string) => {
@@ -47,15 +47,13 @@ const packArchive = (workspace: Workspace, directory: string, archiveName: strin
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('store', ({}) => {
-        const asked = new Array<string>();
         const answers = new Map<string, Response>();
         vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
             const request = new Request(input, init);
             const key = `${request.method} ${request.url}`;
-            asked.push(key);
             return Promise.resolve(answers.get(key)?.clone() ?? Response.json({ error: `${key} is unknown` }, { status: 404 }));
         });
-        return { asked: () => [...asked], answer: (key: string, response: Response) => answers.set(key, response) };
+        return answers;
     });
 
 describe('@rasm/nx-blender/version-actions', () => {
@@ -78,7 +76,7 @@ describe('@rasm/nx-blender/version-actions', () => {
         const { actions, tree } = await Effect.runPromise(inferred(workspace, RENDER('1.2.3', 'platforms = ["linux-x64", "macos-arm64"]\n')));
         packArchive(workspace, 'out', 'marker_tools-1.2.3-linux_x64.zip', RENDER('1.2.3', 'platforms = ["linux-x64"]\n'));
         packArchive(workspace, 'out', 'marker_tools-1.2.3-macos_arm64.zip', RENDER('1.2.3', 'platforms = ["macos-arm64"]\n'));
-        store.answer(
+        store.set(
             'GET https://extensions.blender.org/api/v1/extensions/',
             Response.json({
                 data: [
@@ -91,7 +89,7 @@ describe('@rasm/nx-blender/version-actions', () => {
         const linux = await actions.readCurrentVersionFromRegistry(tree, { file: 'out/marker_tools-1.2.3-linux_x64.zip' });
         const macos = await actions.readCurrentVersionFromRegistry(tree, { file: 'out/marker_tools-1.2.3-macos_arm64.zip' });
 
-        store.answer('GET https://extensions.blender.org/api/v1/extensions/', Response.json({ data: [] }));
+        store.set('GET https://extensions.blender.org/api/v1/extensions/', Response.json({ data: [] }));
         const unlisted = await actions.readCurrentVersionFromRegistry(tree, { file: 'out/marker_tools-1.2.3-linux_x64.zip' });
 
         expect(linux?.currentVersion).toBe('1.2.3');
@@ -131,7 +129,7 @@ describe('@rasm/nx-blender/version-actions', () => {
         expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped marker_tools: no tag at HEAD$/u));
 
         git('tag', '--annotate', `${PROJECT}@1.2.3`, '--message', `${PROJECT}@1.2.3`);
-        store.answer(
+        store.set(
             'GET https://extensions.blender.org/api/v1/extensions/',
             Response.json({
                 data: [

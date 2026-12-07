@@ -5,20 +5,18 @@ import { Ndjson } from 'effect/encoding';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const TrimmedText = Schema.Trim.pipe(Schema.decodeTo(Schema.Option(Schema.String), { decode: SchemaGetter.transform(Option.liftPredicate(String.isNonEmpty)), encode: SchemaGetter.forbiddenEncoding }));
-class DocumentationRow extends Schema.Opaque<DocumentationRow, { readonly brand: unique symbol }>()(
-    Schema.Struct({
-        name: Schema.String,
-        description: Schema.OptionFromNullOr(Schema.String),
-        properties: Schema.Array(Schema.Struct({ Name: Schema.String, Type: TrimmedText, Access: Schema.Literals(['R', 'RW']).transform([true, false]), 'Min Version': TrimmedText, Description: TrimmedText })),
-        methods: Schema.Array(
-            Schema.Struct({ name: Schema.String, returns: Schema.OptionFromNullOr(Schema.String), since: Schema.OptionFromNullOr(Schema.String), description: Schema.OptionFromNullOr(Schema.String), parameters: Schema.Array(Schema.Struct({ Name: Schema.String, Type: TrimmedText, Description: TrimmedText })) }),
-        ),
-    }),
-) {}
+const DocumentationRow = Schema.Struct({
+    name: Schema.String,
+    description: Schema.OptionFromNullOr(Schema.String),
+    properties: Schema.Array(Schema.Struct({ Name: Schema.String, Type: TrimmedText, Access: Schema.Literals(['R', 'RW']).transform([true, false]), 'Min Version': TrimmedText, Description: TrimmedText })),
+    methods: Schema.Array(
+        Schema.Struct({ name: Schema.String, returns: Schema.OptionFromNullOr(Schema.String), since: Schema.OptionFromNullOr(Schema.String), description: Schema.OptionFromNullOr(Schema.String), parameters: Schema.Array(Schema.Struct({ Name: Schema.String, Type: TrimmedText, Description: TrimmedText })) }),
+    ),
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readMethod = (each: DocumentationRow['methods'][number]) =>
+const readMethod = (each: typeof DocumentationRow.fields.methods.value.Type) =>
     Declaration.Method.make({
         name: each.name,
         description: each.description,

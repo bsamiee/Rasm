@@ -50,10 +50,10 @@ const Phase = Schema.TaggedUnion({
 });
 
 const PdfViewerMessage = UiSchema.TaggedEnum({
-    Ready: { pageLabels: Schema.Array(Schema.String), snapshot: ViewerSnapshot },
+    Ready: { pageLabels: Phase.cases.Ready.fields.pageLabels, snapshot: ViewerSnapshot },
     ViewChanged: { snapshot: ViewerSnapshot },
     FindUpdated: { matchesCount: MatchesCount },
-    Failed: { message: Schema.String },
+    Failed: { message: Phase.cases.Failed.fields.message },
     IssuedAction: { action: ViewerAction },
     ToggledPan: { pan: Schema.Boolean },
     ToggledFind: { open: Schema.Boolean },
@@ -183,7 +183,7 @@ const PdfViewer = Object.assign(
     Html.component({
         name: 'PdfViewer',
         props: Schema.Struct({ ...ViewerConfig, href: Schema.String, className: Schema.optional(Schema.String), controlsClass: Schema.optional(Schema.String), stageClass: Schema.optional(Schema.String) }),
-        model: Schema.Struct({ phase: Phase, currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, pan: Schema.Boolean, findOpen: Schema.Boolean, query: Schema.String, matchesCount: MatchesCount, actionSeq: Schema.Int, action: Schema.NullOr(ViewerAction) }),
+        model: Schema.Struct({ phase: Phase, ...ViewerSnapshot.fields, pan: Schema.Boolean, findOpen: Schema.Boolean, query: Schema.String, matchesCount: MatchesCount, actionSeq: Schema.Int, action: Schema.NullOr(ViewerAction) }),
         message: PdfViewerMessage,
     }).make({
         init: ($) => ({ phase: { _tag: 'Loading' as const }, currentPageNumber: $.props.initialPage ?? 1, currentScaleValue: $.props.initialScale ?? DEFAULT_SCALE, pan: false, findOpen: false, query: '', matchesCount: { current: 0, total: 0 }, actionSeq: 0, action: null }),

@@ -1,17 +1,15 @@
-import { execFileSync } from 'node:child_process';
 import python from '@rasm/nx-python';
 import { execute as clean } from '@rasm/nx/executors/clean';
 import { execute as runExecutor } from '@rasm/nx/executors/run';
 import { describe, expect, vi } from 'vitest';
-import { BUILT, it } from '#/fixtures';
+import { it, LIBRARY, locked, TESTED } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TESTED = {
+const FILES = {
     'pyproject.toml': '[project]\nname = "root"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[dependency-groups]\ndev = ["mypy"]\ntest = ["pytest>=8"]\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n',
-    'proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${BUILT}`,
-    'proj/library/src/library/__init__.py': 'def one() -> int:\n    return 1\n',
-    'proj/library/tests/test_library.py': 'from library import one\n\n\ndef test_one() -> None:\n    assert one() == 1\n',
+    ...LIBRARY,
+    ...TESTED,
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -22,7 +20,7 @@ const kept = (file: string) => file.startsWith('tmp/environments/library/') || (
 
 describe('python clean', () => {
     it('keeps what the checkers and tests of a member wrote under plain clean, and removes its environments, tool caches, and __pycache__ folders under configuration cache', async ({ workspace }) => {
-        execFileSync(...workspace.write(TESTED).spawned('uv', ['lock', '--quiet']));
+        locked(workspace, FILES);
         vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
         vi.stubEnv('PYTHONPYCACHEPREFIX', undefined);
         const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });

@@ -1,16 +1,13 @@
-import { booleanOpDWithPolyTree, ClipType, FillRule as ClipperFillRule, type PolyPathD, PolyTreeD } from 'clipper2-ts';
+import { booleanOpDWithPolyTree, ClipType, type PolyPathD, PolyTreeD } from 'clipper2-ts';
 import earcut, { deviation as earcutDeviation, flatten as earcutFlatten, refine as earcutRefine } from 'earcut';
 import { Array, Number as Num, Result, Schema, Struct } from 'effect';
 import { Clipper } from '#/clipper';
-import type { Path } from '#/path';
+import { Path } from '#/path';
 import { Point } from '#/point';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const FILL_RULES = {
-    nonzero: ClipperFillRule.NonZero,
-    evenodd: ClipperFillRule.EvenOdd,
-} as const;
+const FILL_RULES = Struct.pick(Clipper.fillRules, Path.FillRule.literals);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -54,7 +51,7 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
 
 const childrenOf = (node: PolyPathD): readonly PolyPathD[] => (node.count === 0 ? [] : Array.makeBy(node.count, (index) => node.child(index)));
 
-const triangulateNode = (outerNode: PolyPathD, shouldRefine: boolean): readonly { readonly vertices: readonly Point[]; readonly indices: readonly number[]; readonly deviation: number }[] => {
+const triangulateNode = (outerNode: PolyPathD, shouldRefine: boolean): readonly Pick<Triangulation, 'vertices' | 'indices' | 'deviation'>[] => {
     const outerPoly = outerNode.poly;
     if (outerPoly === null || outerPoly.length < 3) {
         return [];

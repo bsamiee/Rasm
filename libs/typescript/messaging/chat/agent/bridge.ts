@@ -1,6 +1,6 @@
-import { Array, Effect, Function, Match, Option, Ref, Result, Schema, Stream, String } from 'effect';
+import { Array, Effect, Function, Match, Option, Ref, Result, Schema, Stream, String, Struct } from 'effect';
 import { Chat as AiChat, Prompt, type Response, type Tool } from 'effect/ai';
-import { Chat, type ChatAdapter, type ChatError, ChatInteraction, ChatMarkdown, type ChatMessage, ChatThread, type ChatUi } from 'effect/chat';
+import { Chat, type ChatAdapter, type ChatError, ChatInteraction, ChatMarkdown, type ChatMessage, type ChatThread, type ChatUi } from 'effect/chat';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -8,11 +8,9 @@ class ApprovalPayload extends Schema.Opaque<ApprovalPayload>()(Schema.Struct({ a
 
 class ApprovalDecision extends Schema.Opaque<ApprovalDecision>()(
     Schema.Struct({
-        approvalId: Schema.NonEmptyString,
-        approved: Schema.Boolean,
-        userId: Schema.String,
-        thread: ChatThread.ChatThread,
-        messageId: Schema.String,
+        ...ApprovalPayload.fields,
+        approved: Prompt.ToolApprovalResponsePart.fields.approved,
+        ...Struct.pick(ChatInteraction.ButtonClicked.fields, ['userId', 'thread', 'messageId']),
         reason: Schema.optionalKey(Schema.String),
     }),
 ) {}
@@ -170,9 +168,7 @@ const Approval = {
     toPromptMessage: ({ approvalId, approved, reason }: ApprovalDecision): Prompt.ToolMessage => Prompt.toolMessage({ content: [Prompt.toolApprovalResponsePart({ approvalId, approved, ...(reason === undefined ? {} : { reason }) })] }),
     postRequest: Effect.fn('Bridge.Approval.postRequest')(function* (
         thread: ChatThread.ChatThread,
-        request: {
-            readonly approvalId: string;
-            readonly toolCallId: string;
+        request: Pick<Response.ToolApprovalRequestPart, 'approvalId' | 'toolCallId'> & {
             readonly toolName?: string | undefined;
             readonly summary?: string | undefined;
             readonly approveLabel?: string | undefined;
@@ -193,7 +189,7 @@ const Approval = {
     group: <R = never>(onDecision: (decision: ApprovalDecision) => Effect.Effect<ChatInteraction.ClickReply, never, R>) => {
         const group = ChatInteraction.group(approveButton, rejectButton);
         const toDecision = (approved: boolean) => (click: ChatInteraction.Click<ApprovalPayload>) => onDecision({ approvalId: click.value.approvalId, approved, userId: click.userId, thread: click.thread, messageId: click.messageId });
-        return { group, layer: group.toLayer({ rasm_tool_approve: toDecision(true), rasm_tool_reject: toDecision(false) }) };
+        return { group, layer: group.toLayer({ [approveButton.id]: toDecision(true), [rejectButton.id]: toDecision(false) }) };
     },
 };
 

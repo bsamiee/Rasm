@@ -8,7 +8,6 @@ import { Dialects, Oracle } from '#/oracle';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const flat = (held: readonly Invocation[]): readonly Invocation[] => held.flatMap((invocation) => [invocation, ...flat(invocation.inner)]);
 const shown = (fields: Invocation['writes']) => fields.map((field) => Option.getOrElse(field.text, () => `${field.prefix}*`));
 const spelled = ({ field }: Invocation['words'][number]) => field.pieces.map((piece) => Match.valueTags(piece, { Text: ({ text }) => text, Wild: ({ text }) => text, Secret: () => '<Secret>', Unknown: ({ origin }) => `<${origin._tag}>` })).join('');
 const exported = (version: string, rm: string) => `case "$*" in --version) echo '${version}' ;; 'rm export') ${rm} ;; *) exec "$CARAPACE" "$@" ;; esac`;
@@ -81,7 +80,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('programs', (suite) => {
             const { named } = yield* Dialects;
             const shell = yield* Shell.make({ processor, programs: [{ name: 'nx', flags: [['one', '--outputs']], values: { '--outputs': { roles: ['write'] } } }] });
             const [first, ...rest] = yield* Effect.flatMap(shell.read(source, { dialect: named.bash, cwd: '/' }), (script) => script.invocations);
-            const ran = flat([...(first?.inner ?? []), ...rest]).flatMap(({ program }) => (program._tag === 'Unknown' ? [] : [program.name]));
+            const ran = [...(first?.inner ?? []), ...rest].flatMap(Struct.get('leaves')).flatMap(({ program }) => (program._tag === 'Unknown' ? [] : [program.name]));
             assert.deepStrictEqual<unknown>({ reads: shown(first?.reads ?? []), writes: shown(first?.writes ?? []), deletes: shown(first?.deletes ?? []), inner: ran }, { reads, writes, deletes, inner });
         }),
     );

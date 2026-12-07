@@ -1,5 +1,5 @@
 import { Context, DateTime, Duration, Effect, HashMap, Latch, Layer, Option, Ref, Semaphore, Stream } from 'effect';
-import { Chat, type ChatError, type ChatEvent, type ChatInteraction, ChatThread, type ChatUi } from 'effect/chat';
+import { Chat, type ChatAdapter, type ChatEvent, type ChatInteraction, ChatThread } from 'effect/chat';
 import { ChatRuntimeError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,7 +46,7 @@ const DeferredCommand = {
             get isConsumed() {
                 return Ref.get(consumed);
             },
-            followUp: Effect.fnUntraced(function* (content: { readonly markdown: string; readonly actions?: readonly ChatUi.Action[] | undefined }): Effect.fn.Return<boolean, ChatError.ChatError | ChatRuntimeError, Chat.Chat> {
+            followUp: Effect.fnUntraced(function* (content: Parameters<ChatAdapter.Ops['followUp']>[1]) {
                 if (yield* Ref.getAndSet(consumed, true)) {
                     return false;
                 }
@@ -62,20 +62,8 @@ const DeferredCommand = {
     }),
 };
 
-class ThreadRunner extends Context.Service<
-    ThreadRunner,
-    {
-        readonly run: <A, E, R>(thread: ChatThread.ChatThread, work: (turn: Turn) => Effect.Effect<A, E, R>, options?: { readonly cancelPrevious?: boolean | undefined }) => Effect.Effect<A, E, R>;
-        readonly stop: (thread: ChatThread.ChatThread) => Effect.Effect<boolean>;
-        readonly handleStop: (event: ChatEvent.StopRequested) => Effect.Effect<boolean>;
-        readonly isRunning: (thread: ChatThread.ChatThread) => Effect.Effect<boolean>;
-    }
->()('@rasm/chat/runtime/threads/ThreadRunner') {
-    // --- [CONSTRUCTORS]
-
-    static readonly DeferredCommand = DeferredCommand;
-
-    static readonly make = Effect.gen(function* () {
+class ThreadRunner extends Context.Service<ThreadRunner>()('@rasm/chat/runtime/threads/ThreadRunner', {
+    make: Effect.gen(function* () {
         const entries = yield* Ref.make(HashMap.empty<string, Entry>());
         const activeOf = (thread: ChatThread.ChatThread) =>
             Ref.get(entries).pipe(
@@ -119,9 +107,12 @@ class ThreadRunner extends Context.Service<
                     return yield* restore(semaphore.withPermit(runActiveTurn(thread, work, setActive(key)))).pipe(Effect.ensuring(release(key)));
                 }),
             );
-        return ThreadRunner.of({ run, stop, handleStop: ({ thread }) => stop(thread), isRunning: (thread) => Effect.map(activeOf(thread), Option.isSome) });
-    });
+        return { run, stop, handleStop: ({ thread }: ChatEvent.StopRequested) => stop(thread), isRunning: (thread: ChatThread.ChatThread) => Effect.map(activeOf(thread), Option.isSome) } as const;
+    }),
+}) {
+    // --- [CONSTRUCTORS]
 
+    static readonly DeferredCommand = DeferredCommand;
     static readonly layer = Layer.effect(ThreadRunner, ThreadRunner.make);
 }
 

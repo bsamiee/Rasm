@@ -2,17 +2,18 @@ import { createServer } from 'node:http';
 import { layerFetch } from '@effect/platform-node/NodeHttpClient';
 import { layer as served } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, it } from '@effect/vitest';
+import { assertTrue } from '@effect/vitest/utils';
 import { Endpoint } from '@rasm/rpc/endpoint';
 import { RpcError } from '@rasm/rpc/error';
 import { Serialization } from '@rasm/rpc/serialization';
 import { Context, Effect, Layer, Metric, Schema, Stream } from 'effect';
 import { HttpBody, HttpClient, HttpIncomingMessage, HttpRouter, HttpServer } from 'effect/http';
+import { NetAddress } from 'effect/net';
 import { OpenRpc, Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Bound = Schema.Struct({ port: Schema.Int });
 const Discovery = Schema.Struct({ openrpc: Schema.String });
 const Item = Schema.Struct({ id: Schema.String, count: Schema.Int }).annotate({ identifier: 'Item' });
 
@@ -27,27 +28,23 @@ const ApiHandlers = ApiRpcs.toLayer({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(Endpoint, () => {
-    it.effect(
-        'generates OpenRPC 1.3.2 spec with shared components.schemas, RpcError codes, and x-effect-stream',
-        Effect.fnUntraced(function* () {
-            const api = Endpoint.make(ApiRpcs, {
-                info: { title: 'Catalog', version: '1.2.3', description: undefined },
-                servers: [{ name: 'local', url: 'http://localhost:3000/rpc', summary: undefined }],
-            });
-            const spec = api.openRpc();
-            assert.strictEqual(spec.openrpc, '1.3.2');
-            assert.strictEqual(spec.info.title, 'Catalog');
-            assert.strictEqual(spec.methods.length, 3);
-            assert.isDefined(spec.components.schemas['Item']);
-            const getItem = spec.methods.find((method) => method.name === 'getItem');
-            const streamItems = spec.methods.find((method) => method.name === 'streamItems');
-            assert.strictEqual(getItem?.summary, 'Fetch item by ID');
-            assert.strictEqual(getItem?.errors?.length, 7);
-            assert.isDefined(streamItems?.['x-effect-stream']);
-            assert.strictEqual(api.openRpc(), spec);
-            yield* Effect.void;
-        }),
-    );
+    it('generates OpenRPC 1.3.2 spec with shared components.schemas, RpcError codes, and x-effect-stream', () => {
+        const api = Endpoint.make(ApiRpcs, {
+            info: { title: 'Catalog', version: '1.2.3', description: undefined },
+            servers: [{ name: 'local', url: 'http://localhost:3000/rpc', summary: undefined }],
+        });
+        const spec = api.openRpc();
+        assert.strictEqual(spec.openrpc, '1.3.2');
+        assert.strictEqual(spec.info.title, 'Catalog');
+        assert.strictEqual(spec.methods.length, 3);
+        assert.isDefined(spec.components.schemas['Item']);
+        const getItem = spec.methods.find((method) => method.name === 'getItem');
+        const streamItems = spec.methods.find((method) => method.name === 'streamItems');
+        assert.strictEqual(getItem?.summary, 'Fetch item by ID');
+        assert.strictEqual(getItem?.errors?.length, 7);
+        assert.isDefined(streamItems?.['x-effect-stream']);
+        assert.strictEqual(api.openRpc(), spec);
+    });
 
     it.live(
         'serves HTTP RPC, OpenRPC GET discovery, and rpc.discover with clientHttp',
@@ -59,19 +56,20 @@ describe(Endpoint, () => {
             });
             const routes = api.serveHttp({ path: '/rpc', discoveryPath: '/openrpc.json', discoverMethod: true }).pipe(Layer.provide(ApiHandlers));
             const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port: 0 })), Layer.build);
-            const bound = yield* Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address);
+            const { address } = Context.get(services, HttpServer.HttpServer);
+            assertTrue(NetAddress.isInetAddress(address), 'the HTTP RPC listener must bind to an IP address');
 
-            const client = yield* api.clientHttp(`http://127.0.0.1:${bound.port}/rpc`).pipe(Effect.provide(layerFetch));
+            const client = yield* api.clientHttp(`http://127.0.0.1:${address.port}/rpc`).pipe(Effect.provide(layerFetch));
             assert.deepStrictEqual(yield* client.getItem({ id: 'abc' }), { id: 'abc', count: 3 });
             const missing = yield* Effect.flip(client.getItem({ id: 'missing' }));
             assert.strictEqual(missing._tag, 'RpcError');
 
             const httpClient = yield* Effect.provide(HttpClient.HttpClient, layerFetch);
-            const docResponse = yield* httpClient.get(`http://127.0.0.1:${bound.port}/openrpc.json`);
+            const docResponse = yield* httpClient.get(`http://127.0.0.1:${address.port}/openrpc.json`);
             const document = yield* HttpIncomingMessage.schemaBodyJson(Discovery)(docResponse);
             assert.strictEqual(document.openrpc, '1.3.2');
 
-            const discoverRes = yield* httpClient.post(`http://127.0.0.1:${bound.port}/rpc`, { body: HttpBody.text('{"jsonrpc":"2.0","id":"d1","method":"rpc.discover"}\n', 'application/json') });
+            const discoverRes = yield* httpClient.post(`http://127.0.0.1:${address.port}/rpc`, { body: HttpBody.text('{"jsonrpc":"2.0","id":"d1","method":"rpc.discover"}\n', 'application/json') });
             const discoverText = yield* discoverRes.text;
             assert.isTrue(discoverText.includes('"openrpc":"1.3.2"'));
         }, Effect.scoped),
@@ -83,9 +81,10 @@ describe(Endpoint, () => {
             const api = Endpoint.make(ApiRpcs, { serialization: Serialization.layerMsgpack(), telemetry: true });
             const routes = api.serveHttp({ path: '/ws', protocol: 'websocket' }).pipe(Layer.provide(ApiHandlers));
             const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port: 0 })), Layer.build);
-            const bound = yield* Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address);
+            const { address } = Context.get(services, HttpServer.HttpServer);
+            assertTrue(NetAddress.isInetAddress(address), 'the WebSocket RPC listener must bind to an IP address');
 
-            const client = yield* api.clientWebSocket(`ws://127.0.0.1:${bound.port}/ws`).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal));
+            const client = yield* api.clientWebSocket(`ws://127.0.0.1:${address.port}/ws`).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal));
             const items = yield* Stream.runCollect(client.streamItems({ count: 2 }));
             assert.deepStrictEqual(items, [
                 { id: 'item-0', count: 0 },

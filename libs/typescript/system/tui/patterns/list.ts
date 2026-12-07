@@ -8,8 +8,6 @@ import { TuiTokens } from '#/theme/tokens';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ShortcutHint<Msg> = ReturnType<typeof AppShell.shortcuts<Msg>>[number];
-
 interface RenderOptions<Msg, T, E, R = never> {
     readonly items: AsyncResult.AsyncResult<readonly T[], E>;
     readonly cursor: number;
@@ -61,7 +59,8 @@ class State extends Schema.Opaque<State>()(Schema.Struct({ cursor: Schema.Int, s
     };
 }
 
-const Event = UiSchema.TaggedEnum({ SelectionChanged: { index: Schema.Int, item: Item }, Activated: { index: Schema.Int, item: Item } });
+const selectionFields = { index: State.fields.cursor, item: Item } as const;
+const Event = UiSchema.TaggedEnum({ SelectionChanged: selectionFields, Activated: selectionFields });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -81,7 +80,7 @@ const SHORTCUT_SPECS = [
 
 const clampIndex = (index: number, maxIndex: number): number => Math.max(0, Math.min(maxIndex, index));
 
-const shortcuts = <Msg>(map: (action: (typeof Action)['Type']) => Msg, options?: { readonly vim?: boolean | undefined; readonly whileTyping?: boolean | undefined }): readonly ShortcutHint<Msg>[] => {
+const shortcuts = <Msg>(map: (action: (typeof Action)['Type']) => Msg, options?: { readonly vim?: boolean | undefined; readonly whileTyping?: boolean | undefined }): ReturnType<typeof AppShell.shortcuts<Msg>> => {
     const vim = options?.vim ?? true;
     const whileTyping = options?.whileTyping ?? false;
     return SHORTCUT_SPECS.filter((spec) => vim || !spec.vim).map((spec) => ({ key: spec.key, ...('shift' in spec ? { shift: spec.shift } : undefined), ...(spec.repeat ? { repeat: true } : undefined), message: map(spec.action), label: spec.label, whileTyping }));

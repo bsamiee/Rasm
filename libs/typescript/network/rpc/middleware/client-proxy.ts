@@ -44,7 +44,6 @@ interface ClientInterceptor<EAdd = never> {
 const decodeHeaderInput = Schema.decodeUnknownOption(Schema.Union([Schema.Array(Schema.Tuple([Schema.String, Schema.String])), Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String), Schema.Undefined]))]));
 
 const isClientEffect = (value: unknown): value is Effect.Effect<unknown, never> => Effect.isEffect(value);
-const isClientStream = (value: unknown): value is Stream.Stream<unknown, never> => Stream.isStream(value);
 
 const extractCallHeaders = (args: readonly unknown[], stripHeader: string | undefined): { readonly headers: Headers.Headers | undefined; readonly callArgs: readonly unknown[] } => {
     const [first, options, ...rest] = args;
@@ -80,7 +79,7 @@ function ClientProxy(client: object, interceptor: ClientInterceptor): object {
                 if (isClientEffect(result)) {
                     return interceptor.onEffect(property, result, headers);
                 }
-                return interceptor.onStream !== undefined && isClientStream(result) ? interceptor.onStream(property, result, headers) : result;
+                return interceptor.onStream !== undefined && Stream.isStream(result) ? interceptor.onStream(property, result, headers) : result;
             });
         },
     });

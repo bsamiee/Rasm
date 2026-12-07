@@ -20,16 +20,14 @@ class HostSpec extends Schema.Opaque<HostSpec>()(
     }),
 ) {}
 
-const ManifestObject = Schema.Struct({
+const Manifest = Schema.Struct({
     manifestVersion: Schema.Literals([4, 5, 6]),
     id: Schema.NonEmptyString,
     name: Schema.NonEmptyString,
     version: Version,
     main: Schema.optionalKey(Schema.String),
     host: Schema.Union([HostSpec, Schema.NonEmptyArray(HostSpec)]),
-});
-
-const Manifest = Schema.fromJsonString(ManifestObject);
+}).pipe(Schema.fromJsonString);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -53,7 +51,6 @@ const Uxp = {
     ARCHIVE_EXT,
     PLATFORMS,
     Manifest,
-    ManifestObject,
     hostsOf,
     adobeFolder,
 } as const;

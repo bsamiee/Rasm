@@ -5,10 +5,6 @@ import { UiSchema } from 'effect/ui';
 import { AppShell } from '#/patterns/shell';
 import { TuiTokens } from '#/theme/tokens';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type ShortcutHint<Msg> = ReturnType<typeof AppShell.shortcuts<Msg>>[number];
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Command extends Schema.Opaque<Command>()(Schema.Struct({ id: Schema.String, title: Schema.String, category: Schema.optionalKey(Schema.String), keywords: Schema.String.pipe(Schema.Array, Schema.optionalKey), shortcut: Schema.optionalKey(Schema.String), disabled: Schema.optionalKey(Schema.Boolean) })) {}
@@ -28,9 +24,12 @@ const rank = (query: string, commands: readonly Command[]): readonly Command[] =
         (command) => [command.title, ...(command.category === undefined ? [] : [command.category]), ...(command.keywords ?? [])],
     );
 
-const triggerShortcuts = <Msg>(onOpen: Msg, options?: { readonly colon?: boolean | undefined }): readonly ShortcutHint<Msg>[] => [{ key: 'k', mod: true, message: onOpen, label: 'commands', whileTyping: true }, ...(options?.colon === false ? [] : [{ key: ':', message: onOpen, label: 'commands', whileTyping: false }])];
+const triggerShortcuts = <Msg>(onOpen: Msg, options?: { readonly colon?: boolean | undefined }): ReturnType<typeof AppShell.shortcuts<Msg>> => [
+    { key: 'k', mod: true, message: onOpen, label: 'commands', whileTyping: true },
+    ...(options?.colon === false ? [] : [{ key: ':', message: onOpen, label: 'commands', whileTyping: false }]),
+];
 
-const openShortcuts = <Msg>(handlers: { readonly close: Msg; readonly next: Msg; readonly previous: Msg; readonly confirm: Msg }): readonly ShortcutHint<Msg>[] => [
+const openShortcuts = <Msg>(handlers: { readonly close: Msg; readonly next: Msg; readonly previous: Msg; readonly confirm: Msg }): ReturnType<typeof AppShell.shortcuts<Msg>> => [
     { key: 'escape', message: handlers.close, label: 'close', whileTyping: true },
     { key: 'down', message: handlers.next, label: 'next', repeat: true, whileTyping: true },
     { key: 'up', message: handlers.previous, label: 'prev', repeat: true, whileTyping: true },
@@ -41,10 +40,7 @@ const PALETTE_HINTS = AppShell.hintsFrom(openShortcuts({ close: 0, next: 0, prev
 
 const render = <Msg>(
     h: OpenTui.H<Msg>,
-    options: {
-        readonly open: boolean;
-        readonly query: string;
-        readonly cursor: number;
+    options: (typeof State)['Type'] & {
         readonly commands: readonly Command[];
         readonly placeholder?: string | undefined;
         readonly title?: string | undefined;
@@ -107,7 +103,7 @@ const component = OpenTui.component({
     name: 'CommandPalette',
     props: Schema.Struct({
         commands: Schema.Array(Command),
-        open: Schema.optionalKey(Schema.Boolean),
+        open: Schema.optionalKey(State.fields.open),
         title: Schema.optionalKey(Schema.String),
         placeholder: Schema.optionalKey(Schema.String),
         maxVisible: Schema.optionalKey(Schema.Int),

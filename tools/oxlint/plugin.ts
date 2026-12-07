@@ -119,13 +119,12 @@ const collectBindingNames = (pattern: ESTree.BindingPattern | ESTree.BindingRest
 const exportedIdentifierName = (node: ESTree.IdentifierName | ESTree.StringLiteral): string => (node.type === 'Identifier' ? node.name : node.value);
 
 const collectExportedEntries = (statements: readonly ESTree.Statement[]): readonly ExportedEntry[] =>
-    statements.flatMap<ExportedEntry>((statement): readonly ExportedEntry[] => {
+    statements.flatMap<ExportedEntry>((statement) => {
         if (statement.type === 'ExportDefaultDeclaration') {
             return [{ name: 'default', kind: 'value' as const, node: statement }];
         }
         if (statement.type === 'ExportAllDeclaration') {
-            const kind = statement.exportKind === 'type' ? ('type' as const) : ('value' as const);
-            return [{ name: statement.exported === null ? '*' : exportedIdentifierName(statement.exported), kind, node: statement }];
+            return [{ name: statement.exported === null ? '*' : exportedIdentifierName(statement.exported), kind: statement.exportKind ?? 'value', node: statement }];
         }
         if (statement.type !== 'ExportNamedDeclaration') {
             return [];

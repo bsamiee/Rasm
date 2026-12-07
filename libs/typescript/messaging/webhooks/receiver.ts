@@ -66,7 +66,7 @@ interface DynamicSecrets<KeyInput, ESec, RSec> {
     readonly resolveSecrets: (headers: Headers.Headers) => Effect.Effect<Array.NonEmptyReadonlyArray<Types.NoInfer<KeyInput>>, ESec, RSec>;
 }
 interface ReceiverConfig<EResolve, RResolve, EDeduplication> {
-    readonly verifySignature: (headers: Headers.Headers, input: VerifyInput) => Effect.Effect<{ readonly id: Option.Option<string>; readonly queryAuth?: boolean | undefined }, EResolve | CryptoError.CryptoError | WebhookError, RResolve>;
+    readonly verifySignature: (input: VerifyInput) => Effect.Effect<Effect.Success<ReturnType<Endpoint['protocol']['verifyMessage']>>, EResolve | CryptoError.CryptoError | WebhookError, RResolve>;
     readonly respondChallenge: ((headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, EResolve | CryptoError.CryptoError, RResolve>) | undefined;
     readonly digest: Digest.Digest['Service'];
     readonly requireContentType: boolean;
@@ -96,7 +96,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
     ): Effect.Effect<Receiver<Payload, ESec | ELoad, RSec | RLoad, DeduplicationError<D>>, [D | A] extends [undefined] ? never : Cause.IllegalArgumentError, Digest.Digest | DeduplicationServices<D>>;
     static make<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, ESec = never, RSec = never>(
         options: ReceiverOptions & { readonly endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload> } & ({ readonly secrets: Array.NonEmptyReadonlyArray<KeyInput>; readonly resolveSecrets?: undefined } | DynamicSecrets<KeyInput, ESec, RSec>),
-    ): Effect.Effect<Receiver<Payload, ESec | ELoad, RSec | RLoad, Persistence.PersistenceError>, ELoad | Cause.IllegalArgumentError, RLoad | Digest.Digest | Persistence.BackingPersistence | Scope.Scope> {
+    ) {
         return Effect.gen(function* () {
             const abuse = options.abuseProtection;
             const abuseProtection =
@@ -118,7 +118,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
             const store = deduplicate === undefined ? undefined : yield* (yield* Persistence.BackingPersistence).make(deduplicate.storeId);
             const deduplication = store === undefined ? undefined : { isSeen: (id: string) => Effect.map(store.get(id), Predicate.isNotUndefined), markSeen: (id: string) => store.set(id, { seen: true }, expires) };
             return new Receiver(options.endpoint, {
-                verifySignature: (headers, input) => Effect.flatMap(resolveKeys(headers), (keys) => protocol.verifyMessage(keys, input)),
+                verifySignature: (input) => Effect.flatMap(resolveKeys(input.headers), (keys) => protocol.verifyMessage(keys, input)),
                 respondChallenge: challenge === undefined ? undefined : (headers) => Effect.flatMap(resolveKeys(headers), (keys) => challenge.call(protocol, keys, headers)),
                 digest: yield* Digest.Digest,
                 requireContentType: options.requireContentType ?? true,
@@ -167,11 +167,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
     static mount<KeyInput, Key, ELoad, RLoad, Payload extends Schema.Top, EH, RH, ESec = never, RSec = never, EDL = never, RDL = never>(
         endpoint: Endpoint<VerifyingProtocol<KeyInput, Key, ELoad, RLoad>, Payload>,
         options: MountOptions<Payload, EH, RH, EDL, RDL> & ({ readonly secrets: Array.NonEmptyReadonlyArray<KeyInput> | Effect.Effect<Array.NonEmptyReadonlyArray<KeyInput>, ESec, RSec>; readonly resolveSecrets?: undefined } | DynamicSecrets<KeyInput, ESec, RSec>),
-    ): Effect.Effect<
-        HttpRouter.Route<EH | ESec | ELoad | Persistence.PersistenceError | PersistedQueue.PersistedQueueError | ReceiveError, Exclude<RH | RSec | RLoad | Payload['EncodingServices'] | Payload['DecodingServices'], HttpRouter.Provided>>,
-        ESec | ELoad | Cause.IllegalArgumentError,
-        RSec | RLoad | Digest.Digest | Persistence.BackingPersistence | PersistedQueue.PersistedQueueFactory | Scope.Scope | Payload['EncodingServices'] | Payload['DecodingServices'] | RH | RDL
-    > {
+    ) {
         return Effect.gen(function* () {
             const { path, handle, queue, uninterruptible, redactedParams, requireContentType, deduplicate, abuseProtection } = options;
             const receiver: Receiver<Payload, ESec | ELoad, RSec | RLoad, Persistence.PersistenceError> =
@@ -285,7 +281,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
         return Receiver.#delivery.measure(
             Effect.gen({ self: this }, function* () {
                 const now = yield* DateTime.now;
-                const verified = yield* this.#config.verifySignature(headers, {
+                const verified = yield* this.#config.verifySignature({
                     method: request?.method ?? 'POST',
                     url: request?.url ?? Delivery.defaultUrl,
                     headers,

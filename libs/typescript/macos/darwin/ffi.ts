@@ -15,11 +15,7 @@ interface Read extends Struct.Lambda {
     (field: Field): number | bigint | string;
     readonly '~lambda.out': Extract<this['~lambda.in'], Field>['type'] extends 'cstring' ? string : ReturnType<(typeof READERS)[Exclude<Extract<this['~lambda.in'], Field>['type'], 'cstring'>]>;
 }
-interface Method {
-    readonly receiver?: string;
-    readonly selector: string;
-    readonly signature: FunctionSignature;
-}
+type Method = typeof sdk.methods extends Readonly<Record<string, infer Entry>> ? Entry : never;
 interface Send extends Struct.Lambda {
     (method: Method): (...args: readonly unknown[]) => unknown;
     readonly '~lambda.out': WrappedFunctionFromSignature<Extract<this['~lambda.in'], Method>['signature']> extends (receiver: infer Receiver, selector: never, ...rest: infer Rest) => infer Output
@@ -179,12 +175,13 @@ const bindMethods = (lib: DynamicLibrary, messenger: bigint, registerSelector: (
     Struct.map(
         sdk.methods,
         Struct.lambda<Send>((method) => {
-            const message = lib.toFunction(messenger, method.signature);
+            const message = lib.toFunction<FunctionSignature>(messenger, method.signature);
             const named = registerSelector(method.selector);
-            if (method.receiver === undefined) {
+            const className = 'receiver' in method ? method.receiver : undefined;
+            if (className === undefined) {
                 return (receiver: unknown, ...rest: readonly unknown[]): unknown => message(receiver, named, ...rest);
             }
-            const bound = classes.get(method.receiver);
+            const bound = classes.get(className);
             return (...rest: readonly unknown[]): unknown => message(bound, named, ...rest);
         }),
     );

@@ -1,12 +1,10 @@
 import { join, parse } from 'node:path';
 import { prependPath, it as workspaced } from '@rasm/testing/nx';
-import { Record } from 'effect';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STUB = { report: '.stub/report.json' } as const;
-const SERVERLESS = { UseSharedCompilation: 'false' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,10 +47,7 @@ const report = (nodes: readonly ReturnType<typeof node>[]) => ({ [STUB.report]: 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = workspaced.extend('serverless', { auto: true }, ({}) => {
-    Record.toEntries(SERVERLESS).forEach(([name, value]) => {
-        vi.stubEnv(name, value);
-    });
-    return SERVERLESS;
+    vi.stubEnv('UseSharedCompilation', 'false');
 });
 
 const reported = it.extend('analyzer', { auto: true }, ({ workspace }) => {

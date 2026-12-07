@@ -9,14 +9,6 @@ import type { Space } from '#/space';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface SeedInput {
-    readonly neutral?: Color | undefined;
-    readonly accent?: Color | undefined;
-    readonly success?: Color | undefined;
-    readonly warning?: Color | undefined;
-    readonly danger?: Color | undefined;
-}
-
 interface DeriveOptions {
     readonly gamut?: (typeof Space.GamutId)['Type'] | undefined;
     readonly algorithm?: 'wcag' | 'apca' | undefined;
@@ -36,12 +28,6 @@ interface CssOptions extends CssVariablesOptions {
     readonly layer?: string | undefined;
 }
 
-interface VerifyOptions {
-    readonly algorithm?: 'wcag' | 'apca' | undefined;
-    readonly minText?: number | undefined;
-    readonly minMuted?: number | undefined;
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const NEUTRAL_STEPS = [50, 70, 100, 200, 300, 400, 450, 500, 700, 750, 800, 850, 875, 900, 925, 950] as const;
@@ -59,15 +45,7 @@ const DEFAULT_SEEDS = {
 
 const Mode = Schema.Literals(['light', 'dark']);
 
-class Seeds extends Schema.Opaque<Seeds>()(
-    Schema.Struct({
-        neutral: Color.FromInput,
-        accent: Color.FromInput,
-        success: Color.FromInput,
-        warning: Color.FromInput,
-        danger: Color.FromInput,
-    }),
-) {}
+class Seeds extends Schema.Opaque<Seeds>()(Schema.Struct<Record.ReadonlyRecord<keyof typeof DEFAULT_SEEDS, typeof Color.FromInput>>(Record.map(DEFAULT_SEEDS, () => Color.FromInput))) {}
 
 class Roles extends Schema.Opaque<Roles>()(
     Schema.Struct({
@@ -125,14 +103,8 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         return created;
     }
 
-    static readonly derive = (seeds?: SeedInput, options?: DeriveOptions): ColorScheme => {
-        const resolved = Seeds.make({
-            neutral: seeds?.neutral ?? DEFAULT_SEEDS.neutral,
-            accent: seeds?.accent ?? DEFAULT_SEEDS.accent,
-            success: seeds?.success ?? DEFAULT_SEEDS.success,
-            warning: seeds?.warning ?? DEFAULT_SEEDS.warning,
-            danger: seeds?.danger ?? DEFAULT_SEEDS.danger,
-        });
+    static readonly derive = (seeds?: { readonly [Role in keyof Seeds]?: Seeds[Role] | undefined }, options?: DeriveOptions): ColorScheme => {
+        const resolved = Seeds.make(Record.map(Seeds.fields, (_, role) => seeds?.[role] ?? DEFAULT_SEEDS[role]));
         const gamut = options?.gamut ?? 'srgb';
         const targets = { gamut, ...resolveTargets(options) };
         const chromatic = (seed: Color, minLightness = 0.42, maxLightness = 0.72) => indexScale(Scale.tonal(seed, { steps: CHROMATIC_STEPS, gamut, minLightness, maxLightness }));
@@ -185,7 +157,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         return (options?.layer === undefined ? block : [`@layer ${options.layer} {`, ...block, '}']).join('\n');
     }
 
-    verify(options?: VerifyOptions): boolean {
+    verify(options?: Pick<DeriveOptions, 'algorithm' | 'minText' | 'minMuted'>): boolean {
         const { algorithm, minText, minMuted } = resolveTargets(options);
         return verifyRoles(this.light, algorithm, minText, minMuted) && verifyRoles(this.dark, algorithm, minText, minMuted);
     }

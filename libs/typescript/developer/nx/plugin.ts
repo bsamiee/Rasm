@@ -382,10 +382,8 @@ const buildCleanTarget = (contribution: CleanContribution | undefined): TargetCo
     };
 };
 
-const isTargetRows = (targets: ProjectDefinition['targets']): targets is readonly TargetRow[] => Array.isArray(targets);
-
 const normalizeDeclaredTargets = (rawTargets: ProjectDefinition['targets'], options: unknown) => {
-    if (rawTargets === undefined || !isTargetRows(rawTargets)) {
+    if (!Array.isArray<typeof rawTargets>(rawTargets)) {
         return { declared: rawTargets ?? {}, releaseTargets: Array.empty<string>(), suppressedTech: new Set<string>() };
     }
     const rows = rawTargets.map((row) => {
@@ -531,7 +529,7 @@ const makePluginContext = <Options>(context: CreateNodesContext, pluginName: str
 };
 
 const buildPlugin = <Options, Prepared>(spec: PluginSpec<Options, Prepared>, decodeOptions: (raw: Options | undefined) => Options): NxPlugin<Options> => {
-    const pluginName = spec.name ?? (spec.module === undefined ? '' : paths.readPackageName(spec.module));
+    const pluginName = spec.name ?? (spec.module === undefined ? '' : paths.readPackageManifest(spec.module).name);
     const versionActions = spec.versionActions === true ? `${pluginName}/version-actions` : spec.versionActions;
     const links = new Map<string, Map<string, readonly RawProjectGraphDependency[]>>();
 

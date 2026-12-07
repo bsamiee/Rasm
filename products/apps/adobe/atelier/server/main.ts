@@ -63,7 +63,7 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
             },
             script: {
                 description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or else via the script command as InDesign UXP, Acrobat JavaScript, or ExtendScript; failures report the body line. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). ${Declarations.checked.join(', ')} scripts are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs`,
-                run: (yield* scripts(links, identifier)).run,
+                run: yield* scripts(links, identifier),
             },
             render: Effect.fnUntraced(function* (row, id) {
                 const [target, { client }] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(id), pick(matching(row, UxpPeer.Render), `linked plugin of ${row.name} rendering objects`)]);
@@ -74,7 +74,7 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
                 Effect.map(links.peers, (peers) =>
                     Option.map(Array.findFirst(peers, matching(row, InterfaceDescription.Rpcs)), ({ client }) => ({
                         describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolbar(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)),
-                        operate: (operation) => client.operate(operation),
+                        operate: client.operate,
                     })),
                 ),
         }),
@@ -84,8 +84,8 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
                 runs: (target) => client.runs({ target }),
                 font: (name) => Effect.flatMap(client.font({ name }), Schema.encodeEffect(FontName.Result)),
                 source: (name, text) => readSource(client, name, text),
-                kern: (request) => client.kerns(request),
-                typeset: (request) => client.typeset(request),
+                kern: client.kerns,
+                typeset: client.typeset,
             })),
         }),
     );

@@ -49,7 +49,7 @@ class FetchHandler extends Context.Service<FetchHandler, (request: Request, invo
 
 const NON_SECRET_MEMBERS = ['put', 'head', 'delete', 'list', 'idFromName', 'create', 'fetch', 'connect', 'send', 'prepare'] as const;
 const configProviders = new WeakMap<object, ConfigProvider.ConfigProvider>();
-const isSecretsStore = (value: unknown): value is { readonly get: () => Promise<string> } => Predicate.isObject(value) && Predicate.hasProperty(value, 'get') && Predicate.isFunction(value.get) && value.get.length === 0 && NON_SECRET_MEMBERS.every((key) => !(key in value));
+const isSecretsStore = (value: unknown): value is SecretsStoreSecret => Predicate.isObject(value) && Predicate.hasProperty(value, 'get') && Predicate.isFunction(value.get) && value.get.length === 0 && NON_SECRET_MEMBERS.every((key) => !(key in value));
 const isPlainJsonValue = (value: unknown): boolean => Predicate.isNumber(value) || Predicate.isBoolean(value) || value === null || globalThis.Array.isArray(value) || (Predicate.isObject(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null));
 const envConfigProvider = (env: Cloudflare.Env): ConfigProvider.ConfigProvider => {
     const cached = configProviders.get(env);
@@ -58,7 +58,7 @@ const envConfigProvider = (env: Cloudflare.Env): ConfigProvider.ConfigProvider =
     }
     const stringEnv: Record<string, string> = {};
     const jsonEnv: Record<string, unknown> = {};
-    const secretBindings = new Map<string, { readonly get: () => Promise<string> }>();
+    const secretBindings = new Map<string, SecretsStoreSecret>();
     for (const [key, value] of Object.entries(env)) {
         if (Predicate.isString(value)) {
             stringEnv[key] = value;
@@ -267,13 +267,7 @@ const buildWebFetcher = <E, RReq>(
 
 // --- [QUEUE]
 
-const processQueueMessage = <R, EQ, S extends Schema.Decoder<unknown, R>>(
-    queue: string,
-    decode: (input: unknown) => Effect.Effect<S['Type'], Schema.SchemaError, R>,
-    work: NonNullable<Handlers<R, never, never, never, never, never, EQ, S, never, never>['queue']>['work'],
-    onDecodeError: NonNullable<Handlers<R, never, never, never, never, never, EQ, S, never, never>['queue']>['onDecodeError'],
-    message: Message,
-) =>
+const processQueueMessage = <R, EQ, S extends Schema.Decoder<unknown, R>>(queue: string, decode: (input: unknown) => Effect.Effect<S['Type'], Schema.SchemaError, R>, { work, onDecodeError }: NonNullable<Handlers<R, never, never, never, never, never, EQ, S, never, never>['queue']>, message: Message) =>
     Effect.gen(function* () {
         let settled = false;
         const settle = (fn: () => void) => {
@@ -448,7 +442,7 @@ const createWorker = <R, E, AF = never, EF = never, HE = never, HGE = never, ES 
                           env,
                           execution,
                           flushTimeout,
-                          Effect.forEach(batch.messages, (message) => processQueueMessage(batch.queue, decodeQueue, queue.work, queue.onDecodeError, message), { concurrency: queue.concurrency ?? 4, discard: true }),
+                          Effect.forEach(batch.messages, (message) => processQueueMessage(batch.queue, decodeQueue, queue, message), { concurrency: queue.concurrency ?? 4, discard: true }),
                       ),
               }),
         ...(tail === undefined

@@ -1,5 +1,4 @@
 import { ColorScheme } from '@rasm/color/scheme';
-import { Option } from 'effect';
 import { type Html, HtmlHead } from 'effect/ui/html';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,16 +10,7 @@ type CssOptions = Parameters<ColorScheme['toCss']>[0];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-let cachedDefaultCss: Option.Option<string> = Option.none();
-
-const defaultCss = (): string => {
-    if (Option.isSome(cachedDefaultCss)) {
-        return cachedDefaultCss.value;
-    }
-    const created = ColorScheme.default.toCss();
-    cachedDefaultCss = Option.some(created);
-    return created;
-};
+let cachedDefaultCss: string | null = null;
 
 const derive = (seeds?: SeedInput, options?: DeriveOptions): ColorScheme => ColorScheme.derive(seeds, options);
 
@@ -39,7 +29,7 @@ const WebTheme = {
         return ColorScheme.default;
     },
     get defaultCss(): string {
-        return defaultCss();
+        return (cachedDefaultCss ??= ColorScheme.default.toCss());
     },
     derive,
     toCss,

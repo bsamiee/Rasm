@@ -20,12 +20,6 @@ interface Pen {
     close(): Pen;
 }
 
-interface IndexedCurve {
-    readonly contourIndex: number;
-    readonly segmentIndex: number;
-    readonly points: number[][];
-}
-
 interface Intersection {
     readonly point: Point;
     readonly t1: number;
@@ -51,8 +45,6 @@ const Segment = Schema.TaggedUnion({
     Quad: { control: Point, to: Point },
     Cubic: { control1: Point, control2: Point, to: Point },
 });
-
-const FillRule = Schema.Literals(['nonzero', 'evenodd']);
 
 const Command = Schema.TaggedUnion({
     MoveTo: { to: Point },
@@ -102,7 +94,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     // --- [SCHEMAS]
 
     static readonly Segment: typeof Segment = Segment;
-    static readonly FillRule: typeof FillRule = FillRule;
+    static readonly FillRule = Schema.Literals(['nonzero', 'evenodd']);
     static readonly Command: typeof Command = Command;
     static readonly Shape: typeof Shape = Shape;
     static readonly empty = Path.make({ contours: [] });
@@ -174,18 +166,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             .flatMap(([first, second]) => pairIntersections(first.curve, second.curve, false));
     };
 
-    static readonly equalize = (
-        a: Path,
-        b: Path,
-        options?: {
-            readonly points?: number | 'auto';
-            readonly strategy?: 'segment' | 'arcLength';
-            readonly align?: boolean;
-            readonly reverse?: boolean | 'auto';
-            readonly mode?: 'auto' | 'line' | 'curve';
-            readonly close?: boolean;
-        },
-    ): readonly [Path, Path] => {
+    static readonly equalize = (a: Path, b: Path, options?: Readonly<Pick<NonNullable<Parameters<typeof equalize>[2]>, 'points' | 'strategy' | 'align' | 'reverse' | 'mode' | 'close'>>): readonly [Path, Path] => {
         if (a.isEmpty || b.isEmpty) {
             return [a, b];
         }
@@ -289,7 +270,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             : Option.none();
     }
 
-    containsPoint(point: Point, fillRule: typeof FillRule.Type = 'nonzero'): boolean {
+    containsPoint(point: Point, fillRule: typeof Path.FillRule.Type = 'nonzero'): boolean {
         return !this.isEmpty && isPointInPath(toPathArray(this), point, { fillRule });
     }
 
@@ -451,7 +432,7 @@ const normalSegmentToCommand = Match.type<ReturnType<typeof normalizePath>[numbe
 
 const fromPathArray = (pathArray: PathArray): Path => Path.fromCommands(normalizePath(pathArray).map(normalSegmentToCommand));
 
-const pairIntersections = (curveA: IndexedCurve, curveB: IndexedCurve, skipEndpoints: boolean): readonly Intersection[] =>
+const pairIntersections = (curveA: ReturnType<typeof indexedCurves>[number], curveB: typeof curveA, skipEndpoints: boolean): readonly Intersection[] =>
     bezierBezierIntersection(curveA.points, curveB.points)
         .filter((hit) => !skipEndpoints || hit.kind !== 4)
         .map((hit) => ({
@@ -506,7 +487,7 @@ const contourCurves = (contour: Contour): number[][][] => {
         : curves;
 };
 
-const indexedCurves = (path: Path): readonly IndexedCurve[] => path.contours.flatMap((contour, contourIndex) => contourCurves(contour).map((points, segmentIndex) => ({ contourIndex, segmentIndex, points })));
+const indexedCurves = (path: Path) => path.contours.flatMap((contour, contourIndex) => contourCurves(contour).map((points, segmentIndex) => ({ contourIndex, segmentIndex, points }) as const));
 
 const arcSpans = (path: Path) =>
     Array.mapAccum(indexedCurves(path), 0, (start, curve) => {

@@ -14,14 +14,7 @@ const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
 const PackageNxName = Schema.Struct({ nx: ProjectName });
 const PluginManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.optionalKey(Schema.NonEmptyString) }));
 
-const Options = Schema.Struct({
-    outputPath: Schema.optionalKey(Schema.NonEmptyString),
-    marketplace: Schema.optionalKey(Schema.NonEmptyString),
-    packTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    installTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    attachTargetName: Schema.optionalKey(Schema.NonEmptyString),
-});
+const Options = Schema.Struct(Struct.Record(['outputPath', 'marketplace', 'packTargetName', 'installTargetName', 'cleanTargetName', 'attachTargetName'], Schema.optionalKey(Schema.NonEmptyString)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

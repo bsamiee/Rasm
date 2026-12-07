@@ -1,10 +1,11 @@
 import { SlackChat, SlackWebApi } from '@effect/chat-slack';
-import { Array, Config, type Duration, Effect, Layer, Option, type Redacted, Schema } from 'effect';
+import { Array, Config, Effect, Layer, Option, Schema } from 'effect';
 import { Chat, type ChatAdapter, type ChatError } from 'effect/chat';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isAttachFailed = Schema.is(SlackChat.SlackAttachFailed);
+const isUncertainError = (error: ChatError.ChatError) => error.retry === 'uncertain';
 
 const extractAttachFailure = (error: ChatError.ChatError): Option.Option<SlackChat.SlackAttachFailed> => (isAttachFailed(error.reason.cause) ? Option.some(error.reason.cause) : Option.none());
 
@@ -17,13 +18,11 @@ const postIdempotent = Effect.fn('Slack.postIdempotent')(function* (
     return yield* chat.post(thread, content).pipe(
         SlackChat.withPostOptions({ ...options.postOptions, metadata: options.metadata }),
         Effect.map((posted) => ({ posted, recovered: false })),
-        Effect.catchIf(
-            (error) => error.retry === 'uncertain',
-            (error) =>
-                slack.findPosts(thread, options.metadata, options.after === undefined ? undefined : { after: options.after }).pipe(
-                    Effect.orElseSucceed(Array.empty),
-                    Effect.flatMap(([first]) => (first === undefined ? error : Effect.succeed({ posted: { id: first.id, thread: first.thread, timestamp: first.timestamp }, recovered: true }))),
-                ),
+        Effect.catchIf(isUncertainError, (error) =>
+            slack.findPosts(thread, options.metadata, options.after === undefined ? undefined : { after: options.after }).pipe(
+                Effect.orElseSucceed(Array.empty),
+                Effect.flatMap(([first]) => (first === undefined ? error : Effect.succeed({ posted: { id: first.id, thread: first.thread, timestamp: first.timestamp }, recovered: true }))),
+            ),
         ),
     );
 });
@@ -62,13 +61,9 @@ const layerEndpoints = ({
     eventsPath,
     interactivityPath,
     ...shared
-}: {
-    readonly signingSecret: Redacted.Redacted<string>;
-    readonly appId: string;
+}: Omit<Parameters<typeof SlackChat.layerWebhook>[0], 'path'> & {
     readonly eventsPath: `/${string}`;
     readonly interactivityPath: `/${string}`;
-    readonly deadline?: Duration.Duration | undefined;
-    readonly maxBodyBytes?: number | undefined;
 }) => Layer.merge(SlackChat.layerWebhook({ path: eventsPath, ...shared }), SlackChat.layerInteractivity({ path: interactivityPath, ...shared }));
 
 const loadConfig = (prefix = 'SLACK') =>
@@ -93,7 +88,7 @@ const Slack = {
             Effect.map(({ botToken, teamId }) => SlackChat.layer({ botToken, teamId })),
             Layer.unwrap,
         ),
-    isUncertainError: (error: ChatError.ChatError) => error.retry === 'uncertain',
+    isUncertainError,
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

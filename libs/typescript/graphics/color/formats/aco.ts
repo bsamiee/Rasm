@@ -84,7 +84,7 @@ const encodeEntry = (swatch: (typeof Palette.Swatch)['Type']) =>
         Gray: ({ gray }) => ({ space: ACO_SPACE_GRAY, w: clampU16(gray * GRAY_SCALE), x: 0, y: 0, z: 0 }),
     });
 
-const decodeSwatch = (entry: { readonly space: number; readonly w: number; readonly x: number; readonly y: number; readonly z: number }, name: string, subject: string): Result.Result<(typeof Palette.Swatch)['Type'], ColorError> =>
+const decodeSwatch = (entry: Readonly<ReturnType<typeof EntryCodec.decode>>, name: string, subject: string): Result.Result<(typeof Palette.Swatch)['Type'], ColorError> =>
     Match.value(entry.space).pipe(
         Match.when(ACO_SPACE_RGB, () => Result.succeed<(typeof Palette.Value)['Type']>({ _tag: 'Color', color: Color.of('srgb', [entry.w / U16_MAX, entry.x / U16_MAX, entry.y / U16_MAX]) })),
         Match.when(ACO_SPACE_HSB, () => Result.succeed<(typeof Palette.Value)['Type']>({ _tag: 'Color', color: Color.of('hsv', [(entry.w / U16_MAX) * 360, (entry.x / U16_MAX) * 100, (entry.y / U16_MAX) * 100]) })),

@@ -19,13 +19,6 @@ interface DockerfileToken {
     readonly line: number;
 }
 
-interface DockerfileSpan {
-    readonly from: string;
-    readonly start: number;
-    readonly end: number;
-    readonly line: number;
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PIN_PATTERN = /^(?<repository>[^@]+):(?<version>v?\d+(?:\.\d+)*)(?<tail>[\w.-]*)$/u;
@@ -66,7 +59,7 @@ const parseImagePin = (from: string): Option.Option<ImagePin> => {
 
 const isDockerfileName = (name: string) => name === 'Dockerfile' || name.startsWith('Dockerfile.');
 
-const parseDockerfilePins = (text: string): readonly DockerfileSpan[] => {
+const parseDockerfilePins = (text: string): readonly DockerfileToken[] => {
     const rawLines = text.split(/(?<=\n)/u);
     const escapeChar =
         Array.takeWhile(rawLines, (line) => line.trim().startsWith('#'))
@@ -96,7 +89,7 @@ const parseDockerfilePins = (text: string): readonly DockerfileSpan[] => {
         { completed: [], pending: [] },
     );
     const instructions = pending.length > 0 ? [...completed, pending] : completed;
-    return instructions.reduce<{ readonly stages: ReadonlySet<string>; readonly spans: readonly DockerfileSpan[] }>(
+    return instructions.reduce<{ readonly stages: ReadonlySet<string>; readonly spans: readonly DockerfileToken[] }>(
         (state, [head, ...rest]) => {
             if (head?.value.toUpperCase() !== 'FROM') {
                 return state;
@@ -110,7 +103,7 @@ const parseDockerfilePins = (text: string): readonly DockerfileSpan[] => {
             const lower = image.value.toLowerCase();
             const isStageRef = lower === 'scratch' || state.stages.has(lower) || image.value.includes('$');
             const stages = asKeyword?.value.toUpperCase() === 'AS' && stage !== undefined ? new Set([...state.stages, stage.value.toLowerCase()]) : state.stages;
-            const spans = isStageRef ? state.spans : [...state.spans, { from: image.value, start: image.start, end: image.end, line: image.line }];
+            const spans = isStageRef ? state.spans : [...state.spans, image];
             return { stages, spans };
         },
         { stages: new Set(), spans: [] },
@@ -143,11 +136,11 @@ const readManifestImages = Effect.fnUntraced(function* (root: string, manifestFi
     return decoded.nx?.metadata?.docker?.images ?? {};
 });
 
-const applyDockerfileUpgrades = Effect.fnUntraced(function* (root: string, file: string, spans: readonly DockerfileSpan[], dryRun: boolean, resolveTarget: (pin: ImagePin) => Option.Option<string>) {
+const applyDockerfileUpgrades = Effect.fnUntraced(function* (root: string, file: string, spans: readonly DockerfileToken[], dryRun: boolean, resolveTarget: (pin: ImagePin) => Option.Option<string>) {
     const fs = yield* FileSystem.FileSystem;
     const replacements = new Map(
         Array.getSomes(
-            spans.map(({ from }) =>
+            spans.map(({ value: from }) =>
                 parseImagePin(from).pipe(
                     Option.flatMap(resolveTarget),
                     Option.map((to) => [from, to] as const),
@@ -159,8 +152,8 @@ const applyDockerfileUpgrades = Effect.fnUntraced(function* (root: string, file:
         return;
     }
     const targetText = dryRun ? undefined : yield* fs.readFileString(join(root, file));
-    const activeSpans = Array.getSomes((targetText === undefined ? spans : parseDockerfilePins(targetText)).map((span) => Option.map(Option.fromUndefinedOr(replacements.get(span.from)), (to) => ({ ...span, to })))).toSorted((left, right) => left.start - right.start);
-    yield* Effect.forEach(activeSpans, ({ line, from, to }) => Console.log(`${file}:${line} ${from} -> ${to}`), { discard: true });
+    const activeSpans = Array.getSomes((targetText === undefined ? spans : parseDockerfilePins(targetText)).map((span) => Option.map(Option.fromUndefinedOr(replacements.get(span.value)), (to) => ({ ...span, to })))).toSorted((left, right) => left.start - right.start);
+    yield* Effect.forEach(activeSpans, ({ line, value: from, to }) => Console.log(`${file}:${line} ${from} -> ${to}`), { discard: true });
     if (targetText !== undefined && activeSpans.length > 0) {
         const updated = activeSpans.toReversed().reduce((held, { start, end, to }) => `${held.slice(0, start)}${to}${held.slice(end)}`, targetText);
         yield* fs.writeFileString(join(root, file), updated);
@@ -182,7 +175,7 @@ const execute = executor(
         const [images, dockerfiles] = yield* Effect.all([readManifestImages(root, manifestFile), findDockerfiles(root, projectRoot)], { concurrency: 'unbounded' });
         const dockerfileContents = yield* Effect.forEach(dockerfiles, (file) => fs.readFileString(join(root, file)).pipe(Effect.map((text) => ({ file, spans: parseDockerfilePins(text) }))), { concurrency: 'unbounded' });
         const imagePins = Array.getSomes(Record.collect(images, (name, from) => Option.map(parseImagePin(from), (pin) => ({ name, ...pin }))));
-        const dockerfilePins = dockerfileContents.flatMap(({ spans }) => Array.getSomes(spans.map(({ from }) => parseImagePin(from))));
+        const dockerfilePins = dockerfileContents.flatMap(({ spans }) => Array.getSomes(spans.map(({ value }) => parseImagePin(value))));
         const queries = Array.dedupeWith(
             [...imagePins, ...dockerfilePins].map(({ repository, pattern }) => ({ key: `${repository}\0${pattern}`, repository, pattern })),
             (left, right) => left.key === right.key,

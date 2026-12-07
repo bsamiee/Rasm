@@ -1,29 +1,21 @@
 import { MediaError } from '@rasm/media/error';
 import { Uploader as MediaUploader } from '@rasm/media/uploader';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Array, type Cause, Effect, Match, Queue, Schema, Stream } from 'effect';
+import { Array, type Cause, Effect, Match, Queue, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 import { AtomRegistry } from 'effect/reactivity';
 import { Command } from 'effect/ui';
 import { EditorState } from '#/editor/state';
-import { Api, type UploadRefused } from '#/model/api';
+import { Api } from '#/model/api';
 import { Asset, AssetId, PdfAsset, VideoAsset } from '#/model/asset';
 import { Composition, Placement } from '#/model/placement';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const refused = {
-    UploadRefused: ({ message }: UploadRefused) => message,
-    HttpClientError: () => 'Upload could not reach storage. Retry',
-    Conflict: () => 'File already uploaded with other details. Remove it and add it again',
-    Unauthorized: () => 'Session ended. Sign in again and retry',
-    Forbidden: () => 'Session ended. Sign in again and retry',
-    ServiceUnavailable: () => 'Server could not record upload. Retry',
-} as const;
-
 const stagedFiles = new Map<string, File>();
+const uploadArgs = Struct.pick(EditorState.UploadItem.fields, ['id', 'destination']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,13 +27,6 @@ const UploadEvent = Schema.TaggedUnion({
     Completed: { id: Schema.String, asset: Asset, compositions: Composition.pipe(Schema.toType, Schema.Array) },
     Failed: { id: Schema.String, message: Schema.String },
 });
-
-class UploadArgs extends Schema.Opaque<UploadArgs>()(
-    Schema.Struct({
-        id: Schema.String,
-        destination: EditorState.UploadDestination,
-    }),
-) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -76,7 +61,7 @@ const describeMediaError = (type: string) =>
         }),
     );
 
-const runUpload = ({ id, destination }: UploadArgs): Stream.Stream<typeof UploadEvent.Type> =>
+const runUpload = ({ id, destination }: Command.ArgsOf<typeof uploadArgs>) =>
     Stream.unwrap(
         Effect.gen(function* () {
             const events = yield* Effect.acquireRelease(Queue.make<typeof UploadEvent.Type, Cause.Done>(), Queue.shutdown);
@@ -94,7 +79,7 @@ const runUpload = ({ id, destination }: UploadArgs): Stream.Stream<typeof Upload
                 const { attempt, objects } = yield* api.assets.begin({ payload: asset });
                 yield* Effect.forEach(
                     Array.zip(objects, renditions),
-                    Effect.fnUntraced(function* ([{ key }, rendition]: readonly [{ readonly key: string }, File]) {
+                    Effect.fnUntraced(function* ([{ key }, rendition]) {
                         const { url, headers } = yield* api.assets.sign({ payload: ObjectStorage.UploadRequest.cases.PutObject.make({ key }) });
                         const body = yield* Effect.tryPromise({ try: () => rendition.bytes(), catch: MediaError.of('Unreadable', `${file.name} rendition ${rendition.name}`) });
                         yield* Effect.flatMap(http.execute(HttpClientRequest.put(url, { headers }).pipe(HttpClientRequest.bodyUint8Array(body, rendition.type))), HttpClientResponse.filterStatusOk).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false));
@@ -124,7 +109,12 @@ const runUpload = ({ id, destination }: UploadArgs): Stream.Stream<typeof Upload
                         const message = Match.valueTags(error, {
                             MediaError: ({ reason }) => describeMediaError(file.type)(reason),
                             SchemaError: ({ message: text }) => `${text}. Remove it and add new export`,
-                            ...refused,
+                            UploadRefused: ({ message: text }) => text,
+                            HttpClientError: () => 'Upload could not reach storage. Retry',
+                            Conflict: () => 'File already uploaded with other details. Remove it and add it again',
+                            Unauthorized: () => 'Session ended. Sign in again and retry',
+                            Forbidden: () => 'Session ended. Sign in again and retry',
+                            ServiceUnavailable: () => 'Server could not record upload. Retry',
                         });
                         Queue.offerUnsafe(events, { _tag: 'Failed', id, message });
                     }),
@@ -137,14 +127,7 @@ const runUpload = ({ id, destination }: UploadArgs): Stream.Stream<typeof Upload
         }),
     );
 
-const UploadFile = Command.make(
-    'Editor.UploadFile',
-    {
-        args: { id: Schema.String, destination: EditorState.UploadDestination },
-        stream: true,
-    },
-    runUpload,
-);
+const UploadFile = Command.make('Editor.UploadFile', { args: uploadArgs, stream: true }, runUpload);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

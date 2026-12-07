@@ -15,7 +15,6 @@ const sshd = `127.0.0.1:${served}`;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeForward = Schema.decodeEffect(Forward);
 const freePort = Effect.acquireDisposable(Effect.sync(() => new BoundSocket({ host: '127.0.0.1' }))).pipe(
     Effect.map((socket) => socket.address().port),
     Effect.scoped,
@@ -31,7 +30,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('forwardin
             const running = yield* Sshd;
             const [{ ssh }, host, free] = yield* Effect.all([running.client, running.hostFor('local'), freePort]);
             const at = { host: '127.0.0.1', port: free };
-            const open = yield* ssh.forward(host, yield* decodeForward({ _tag: 'Local', bind: `127.0.0.1:${free}`, connect: sshd })).pipe(Effect.andThen(probe(at)), Effect.scoped);
+            const open = yield* ssh.forward(host, yield* Forward.local(`127.0.0.1:${free}`, sshd)).pipe(Effect.andThen(probe(at)), Effect.scoped);
             assert.deepStrictEqual([readBanner(open), yield* probe(at)], [Option.some(banner), Option.none()]);
         }),
     );
@@ -42,7 +41,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('forwardin
             const running = yield* Sshd;
             const [{ ssh }, host, free] = yield* Effect.all([running.client, running.hostFor('dynamic'), freePort]);
             const at = { host: '127.0.0.1', port: free };
-            const open = yield* ssh.forward(host, yield* decodeForward({ _tag: 'Dynamic', bind: `127.0.0.1:${free}` })).pipe(Effect.andThen(probe(at, socks.greeting)), Effect.scoped);
+            const open = yield* ssh.forward(host, yield* Forward.dynamic(`127.0.0.1:${free}`)).pipe(Effect.andThen(probe(at, socks.greeting)), Effect.scoped);
             assert.deepStrictEqual([open, yield* probe(at, socks.greeting)], [Option.some(socks.accepted), Option.none()]);
         }),
     );
@@ -52,10 +51,10 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('forwardin
         Effect.fnUntraced(function* () {
             const [running, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
             const [{ ssh }, host, folder, scope] = yield* Effect.all([running.client, running.hostFor('remote'), fs.makeTempDirectoryScoped(), Effect.flatMap(Effect.scope, Scope.fork)]);
-            const remote = yield* decodeForward({ _tag: 'Remote', bind: '127.0.0.1:0', connect: `${running.served.dial.host}:${running.served.dial.port}` });
-            const { bind } = yield* ssh.forward(host, remote).pipe(Scope.provide(scope), Effect.flatMap(Schema.encodeEffect(Forward)));
+            const remote = yield* Forward.remote('127.0.0.1:0', `${running.served.dial.host}:${running.served.dial.port}`);
+            const { bind } = yield* Scope.provide(ssh.forward(host, remote), scope);
             const through = { path: path.join(folder, 'through') };
-            yield* ssh.forward(host, yield* decodeForward({ _tag: 'Local', bind: through.path, connect: bind }));
+            yield* ssh.forward(host, yield* Forward.local(through.path, bind));
             const open = yield* probe(through);
             yield* Scope.close(scope, Exit.void);
             assert.deepStrictEqual([readBanner(open), (yield* probe(through)).pipe(readBanner, Option.contains(banner))], [Option.some(banner), false]);
@@ -67,7 +66,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('forwardin
         Effect.fnUntraced(function* () {
             const running = yield* Sshd;
             const [{ ssh }, host, free] = yield* Effect.all([running.client, running.hostFor('bound'), freePort]);
-            const bound = yield* ssh.forward(host, yield* decodeForward({ _tag: 'Local', bind: `127.0.0.1:${free}`, connect: sshd }));
+            const bound = yield* ssh.forward(host, yield* Forward.local(`127.0.0.1:${free}`, sshd));
             assert.strictEqual(yield* classify(ssh.forward(host, bound)), 'Refused');
         }),
     );
@@ -78,7 +77,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('forwardin
             const [running, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
             const [{ folder }, host, made] = yield* Effect.all([running.client, running.hostFor('owned'), fs.makeTempDirectoryScoped()]);
             const at = { path: path.join(made, 'bound') };
-            const request = yield* Schema.encodeEffect(PeerRequest)({ folder, host, forward: Option.some(yield* decodeForward({ _tag: 'Local', bind: at.path, connect: sshd })), calls: 1, remote: ['true'] });
+            const request = yield* Schema.encodeEffect(PeerRequest)({ folder, host, forward: Option.some(yield* Forward.local(at.path, sshd)), calls: 1, remote: ['true'] });
             const peer = yield* ChildProcess.make(process.execPath, [path.join(import.meta.dirname, 'peer.ts'), request], { stdin: 'ignore', stderr: 'inherit' });
             yield* readLine(peer, 'the forwarding process');
             const open = yield* openProbe(at);

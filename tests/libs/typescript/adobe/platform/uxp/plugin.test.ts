@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { layer as served } from '@effect/platform-node/NodeHttpServer';
 import { layerWebSocketConstructor } from '@effect/platform-node/NodeSocket';
 import { assert, it } from '@effect/vitest';
+import { assertTrue } from '@effect/vitest/utils';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Containment } from '@rasm/object-model/containment';
 import { HostError } from '@rasm/object-model/host-error';
@@ -11,6 +12,7 @@ import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpPlugin } from '@rasm/uxp/plugin';
 import { Array, Cause, Context, Deferred, Effect, flow, Layer, MutableRef, Option, Record, Schema, type Scope, Stream, Struct } from 'effect';
 import { HttpRouter, HttpServer, Url } from 'effect/http';
+import { NetAddress } from 'effect/net';
 import { RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { vi } from 'vitest';
@@ -26,10 +28,6 @@ const DIALOGS = Record.fromIterableWith(['alert', 'confirm', 'prompt'], (name) =
 ]);
 const ANSWERED = "return Number(alert('saved') === undefined) + Number(confirm('replace?')) * 2 + Number(prompt('name', 'untitled') === null) * 4;";
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Bound = Schema.Struct({ port: Schema.Int });
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const linked = Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs)), UxpPeer.listener(ORIGIN)).pipe(Effect.provide(RpcSerialization.layerJson));
@@ -37,13 +35,14 @@ const firstClient = (links: Effect.Success<typeof linked>) => links.peers.pipe(E
 const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) => Effect.Effect<unknown, HostError, Scope.Scope>, ended: Stream.Stream<never, HostError>) {
     const [ready, host, seen, subscribed] = [yield* Deferred.make<Effect.Success<typeof linked>>(), { level: 'interactive' }, MutableRef.make<readonly string[]>([]), yield* Deferred.make<void>()];
     const routes = Effect.flatMap(linked, (listened) => Deferred.succeed(ready, listened)).pipe(Layer.effectDiscard);
-    const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port: 0 })), Layer.build);
-    const [{ port }, links] = yield* Effect.all([Schema.decodeUnknownEffect(Bound)(Context.get(services, HttpServer.HttpServer).address), Deferred.await(ready)]);
+    const { address } = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port: 0 })), Layer.build, Effect.map(Context.get(HttpServer.HttpServer)));
+    assertTrue(NetAddress.isInetAddress(address), 'the UXP peer listener must bind to an IP address');
+    const links = yield* Deferred.await(ready);
     const observed = Effect.sync(() => {
         MutableRef.update(seen, Array.append(host.level));
         return host.level;
     });
-    const sockets = Effect.map(Socket.WebSocketConstructor, (make) => (url: string) => make(Url.setHost(new URL(url), `127.0.0.1:${port}`).href, { headers: { origin: ORIGIN } })).pipe(Layer.effect(Socket.WebSocketConstructor), Layer.provide(layerWebSocketConstructor));
+    const sockets = Effect.map(Socket.WebSocketConstructor, (make) => (url: string) => make(Url.setHost(new URL(url), `127.0.0.1:${address.port}`).href, { headers: { origin: ORIGIN } })).pipe(Layer.effect(Socket.WebSocketConstructor), Layer.provide(layerWebSocketConstructor));
     const described = InterfaceDescription.serve(InterfaceDescription.fromToolbar({ current: Effect.map(observed, (id) => ({ id, label: id })), select: () => Effect.void, changes: Stream.never }));
     const link = UxpPlugin.dial({
         application: Effect.succeed('Suite Host'),
@@ -53,7 +52,7 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
         dialogs: dialogs(host),
     });
     yield* Layer.build(link.pipe(Layer.provide(Layer.merge(Layer.succeed(UxpPlugin)({ id: 'app.rasm.suite', host: { app: 'ID' }, requiredPermissions: { network: { domains: ['https://example.com', 'ws://localhost:7490'] } } }), sockets))));
-    yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`the suite plugin linked to no listener on port ${port} within 20 seconds`) }));
+    yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`the suite plugin linked to no listener on port ${address.port} within 20 seconds`) }));
     return {
         links,
         host,

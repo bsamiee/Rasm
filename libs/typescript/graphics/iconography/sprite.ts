@@ -70,20 +70,20 @@ class Sprite extends Schema.Class<Sprite, { readonly brand: unique symbol }>('Sp
         return Record.get(this.symbols, name);
     }
 
-    ref(name: string): Option.Option<{ readonly id: string; readonly href: string; readonly viewBox: string }> {
+    ref(name: string) {
         return Option.map(Record.get(this.symbols, name), (box) => makeRef(this.prefix, name, box));
     }
 
-    refs(): Record.ReadonlyRecord<string, { readonly id: string; readonly href: string; readonly viewBox: string }> {
+    refs(): Record.ReadonlyRecord<string, ReturnType<typeof makeRef>> {
         return Record.map(this.symbols, (box, name) => makeRef(this.prefix, name, box));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const makeRef = (prefix: string, name: string, box: Box) => {
+const makeRef = (prefix: string, name: string, box: Box): { readonly id: string; readonly href: string; readonly viewBox: string } => {
     const id = `${prefix}${name}`;
-    return { id, href: `#${id}`, viewBox: box.toViewBox() } as const;
+    return { id, href: `#${id}`, viewBox: box.toViewBox() };
 };
 
 const validateSymbolEntry = (name: string, master: Master, prefix: string) => {
@@ -91,7 +91,7 @@ const validateSymbolEntry = (name: string, master: Master, prefix: string) => {
         return IconographyError.of({ _tag: 'Unsupported', detail: `invalid symbol name '${name}'` }, name)();
     }
     const symbolId = `${prefix}${name}`;
-    return Option.isSome(decodeXmlId(symbolId)) ? Effect.succeed({ name, symbolId, master }) : IconographyError.of({ _tag: 'Unsupported', detail: `invalid symbol id '${symbolId}'` }, name)();
+    return Option.isSome(decodeXmlId(symbolId)) ? Effect.succeed({ name, symbolId, master } as const) : IconographyError.of({ _tag: 'Unsupported', detail: `invalid symbol id '${symbolId}'` }, name)();
 };
 
 const collectNamespaces = (entries: readonly (readonly [string, string, string])[]) => {
@@ -300,7 +300,7 @@ const uniqueInternalPrefix = (index: number, symbolIds: readonly string[], salt 
     return symbolIds.some((id) => id.startsWith(candidate)) ? uniqueInternalPrefix(index, symbolIds, salt + 1) : candidate;
 };
 
-const extractSymbol = Effect.fnUntraced(function* ({ name, symbolId, master }: { readonly name: string; readonly symbolId: string; readonly master: Master }, index: number, symbolIds: readonly string[], optimizeFlag: boolean) {
+const extractSymbol = Effect.fnUntraced(function* ({ name, symbolId, master }: Effect.Success<ReturnType<typeof validateSymbolEntry>>, index: number, symbolIds: readonly string[], optimizeFlag: boolean) {
     const internalPrefix = uniqueInternalPrefix(index, symbolIds);
     const source = optimizeFlag
         ? yield* Effect.try({

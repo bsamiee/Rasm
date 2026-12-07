@@ -145,8 +145,7 @@ const decodeClipboardRead = (result: OpenTui.ClipboardRead, subject = 'clipboard
     Match.value(result).pipe(
         Match.when({ status: 'read' }, ({ text }) => Result.succeed(Option.some(text))),
         Match.when({ status: 'empty' }, () => Result.succeed(Option.none<string>())),
-        Match.when({ status: 'unsupported' }, () => Result.fail(TuiError.of({ _tag: 'Clipboard', operation: 'read', status: 'unsupported' }, subject)())),
-        Match.when({ status: 'failed' }, () => Result.fail(TuiError.of({ _tag: 'Clipboard', operation: 'read', status: 'failed' }, subject)())),
+        Match.when({ status: Match.is('unsupported', 'failed') }, ({ status }) => Result.fail(TuiError.of({ _tag: 'Clipboard', operation: 'read', status }, subject)())),
         Match.exhaustive,
     );
 

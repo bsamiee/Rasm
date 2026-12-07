@@ -34,17 +34,13 @@ const ancestors = (at: string): readonly string[] => [
 
 const relativize = (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.';
 
-const readManifest = (specifier: string, fromUrl: string = import.meta.url) => Result.getOrThrow(Schema.decodeUnknownResult(PackageManifest)(createRequire(fromUrl)(specifier)));
-
 const readPackageManifest = (moduleUrl: string) => {
     const manifest = findManifest(moduleUrl);
     if (manifest === undefined) {
         throw new Error(`No package.json found for module ${moduleUrl}`);
     }
-    return readManifest(manifest, moduleUrl);
+    return Result.getOrThrow(Schema.decodeUnknownResult(PackageManifest)(createRequire(moduleUrl)(manifest)));
 };
-
-const readPackageName = (moduleUrl: string): string => readPackageManifest(moduleUrl).name;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -59,7 +55,7 @@ const paths = {
     normalizeRoot,
     ancestors,
     relativize,
-    readPackageName,
+    readPackageManifest,
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

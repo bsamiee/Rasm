@@ -1,4 +1,4 @@
-import { Array, Equivalence, Option, pipe, Record, Result, Schema, SchemaIssue, Struct } from 'effect';
+import { Array, Equivalence, Option, Record, Result, Schema, SchemaIssue, Struct } from 'effect';
 import type { Renderer, Validation } from 'effect/ui';
 import { type Html, HtmlCommand } from 'effect/ui/html';
 
@@ -37,21 +37,21 @@ const summary = <Msg>(
         readonly className?: string | undefined;
         readonly listClassName?: string | undefined;
         readonly buttonClassName?: string | undefined;
-        readonly formatLine?: ((line: { readonly path: readonly PropertyKey[]; readonly message: string }) => string) | undefined;
+        readonly formatLine?: ((line: ReturnType<typeof lines>[number]) => string) | undefined;
         readonly onSelect?: ((path: readonly PropertyKey[]) => Msg) | undefined;
     },
 ) =>
-    Option.flatMap(options.issue, (issue) => {
-        const entries = pipe(
-            lines(issue),
-            Array.map((line) => ({
-                path: line.path,
-                text: options.formatLine?.(line) ?? (Array.isReadonlyArrayNonEmpty(line.path) ? `${line.path.map(String).join(' › ')} · ${line.message}` : line.message),
-            })),
-            Array.dedupeWith(Equivalence.mapInput(Equivalence.String, Struct.get('text'))),
-        );
-        return Array.isReadonlyArrayNonEmpty(entries) ? Option.some(entries) : Option.none();
-    }).pipe(
+    options.issue.pipe(
+        Option.map((issue) =>
+            Array.dedupeWith(
+                lines(issue).map((line) => ({
+                    path: line.path,
+                    text: options.formatLine?.(line) ?? (Array.isReadonlyArrayNonEmpty(line.path) ? `${line.path.map(String).join(' › ')} · ${line.message}` : line.message),
+                })),
+                Equivalence.mapInput(Equivalence.String, Struct.get('text')),
+            ),
+        ),
+        Option.filter((entries) => Array.isReadonlyArrayNonEmpty(entries)),
         Option.map((entries) =>
             h.div
                 .class(options.className)

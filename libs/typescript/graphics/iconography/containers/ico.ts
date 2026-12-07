@@ -1,5 +1,6 @@
 import { getArrayCodec, getConstantCodec, getHiddenPrefixCodec, getI32Codec, getStructCodec, getU8Codec, getU16Codec, getU32Codec, transformCodec } from '@solana/codecs';
 import { Array, Bytes, Effect, Option, Order, Predicate, Record, Schema, String, Struct, pipe } from 'effect';
+import { encode as encodePng, hasPngSignature } from 'fast-png';
 import { Png } from '#/containers/png';
 import { IconographyError } from '#/error';
 import { Frame } from '#/frame';
@@ -80,7 +81,7 @@ const frameWithinLimit = Frame.matchOrElse(
 
 const readAndAlpha = (bytes: Uint8Array, andBase: number | undefined, andStride: number, srcRow: number, x: number): number => (andBase !== undefined && ((bytes[andBase + srcRow * andStride + (x >>> 3)] ?? 0) & (0x80 >>> (x & 7))) !== 0 ? 0 : 255);
 
-const decodeBmpEntry = Effect.fnUntraced(function* (bytes: Uint8Array, subject: string, expected: { readonly index: number; readonly width: number; readonly height: number }) {
+const decodeBmpEntry = Effect.fnUntraced(function* (bytes: Uint8Array, subject: string, expected: NonNullable<Parameters<typeof checkDimension>[1]>) {
     if (bytes.byteLength < DibHeader.fixedSize) {
         return yield* IconographyError.of({ _tag: 'Unreadable', detail: 'truncated ico bmp entry' }, subject)();
     }
@@ -126,7 +127,7 @@ const decodeBmpEntry = Effect.fnUntraced(function* (bytes: Uint8Array, subject: 
         const srcRow = topDown ? y : height - 1 - y;
         rgba[pixel * 4 + 3] = readAndAlpha(bytes, andBase, andStride, srcRow, x);
     }
-    return { width, height, png: Png.encode(width, height, rgba) } as const;
+    return { width, height, png: encodePng({ width, height, data: rgba, depth: 8, channels: 4 }) } as const;
 });
 
 const encode = Effect.fn('Ico.encode')(function* (images: readonly Uint8Array[], subject?: string) {
@@ -186,7 +187,7 @@ const decode = Effect.fn('Ico.decode')(function* (bytes: Uint8Array, subject?: s
         ({ width, height, size, offset }, index) => {
             const entry = bytes.subarray(offset, offset + size);
             const expected = { index, width, height };
-            return Png.hasSignature(entry) ? Png.read(entry, 'ico', label, checkDimension(label, expected)).pipe(Effect.as({ width, height, png: new Uint8Array(entry) })) : decodeBmpEntry(entry, label, expected);
+            return hasPngSignature(entry) ? Png.read(entry, 'ico', label, checkDimension(label, expected)).pipe(Effect.as({ width, height, png: new Uint8Array(entry) })) : decodeBmpEntry(entry, label, expected);
         },
         { concurrency: 'unbounded' },
     );

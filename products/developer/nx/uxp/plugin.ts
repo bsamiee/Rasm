@@ -40,7 +40,7 @@ const plugin = createPlugin({
         if (!(Predicate.hasProperty(parsed, 'manifestVersion') && Predicate.hasProperty(parsed, 'host'))) {
             return { sources: [escapeGlob(file)] };
         }
-        const { id } = decodeOrThrow(Schema.decodeUnknownResult(Uxp.ManifestObject)(parsed), file);
+        const { id } = decodeOrThrow(Schema.decodeUnknownResult(Uxp.Manifest.to)(parsed), file);
         const root = posix.dirname(file);
         const sourceInput = context.input(root);
         const outputPath = context.resolveOutput(options.outputPath ?? '{projectRoot}', root, context.isProject(root) ? undefined : id);

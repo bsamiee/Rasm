@@ -14,16 +14,15 @@ const WORKSPACE_FILES = { ...Record.filter(PACKAGES, (_, at) => !at.startsWith('
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('ready', { scope: 'file' }, async ({ fileWorkspace }) => {
-    const graph = await fileWorkspace
+const it = nx.extend('graph', { scope: 'file' }, ({ fileWorkspace }) =>
+    fileWorkspace
         .install(...INSTALLED)
         .write(WORKSPACE_FILES)
-        .graph(swiftPlugin, { outputPath: 'dist' });
-    return { root: fileWorkspace.root, graph, workspace: fileWorkspace };
-});
+        .graph(swiftPlugin, { outputPath: 'dist' }),
+);
 
 describe('live SwiftPM build and workspace scheme test execution', () => {
-    it('writes each declared output of build where swift build puts the product, omitting any no-op check target on a pure Swift package', async ({ ready: { graph, workspace } }) => {
+    it('writes each declared output of build where swift build puts the product, omitting any no-op check target on a pure Swift package', async ({ graph, fileWorkspace: workspace }) => {
         const before = workspace.files('tmp', 'packages/signer/.build');
 
         const { success } = await workspace.execute(runExecutor, graph, 'Signer', 'build');
@@ -39,9 +38,9 @@ describe('live SwiftPM build and workspace scheme test execution', () => {
         }).toStrictEqual({ success: true, declared: 1, missing: [], files: before, hasCheck: false });
     });
 
-    it('passes every test the scheme lists through the run executor', async ({ ready: { root, graph, workspace } }) => {
-        vi.stubEnv('CFFIXED_USER_HOME', root);
-        vi.stubEnv('XDG_CONFIG_HOME', join(root, '.config'));
+    it('passes every test the scheme lists through the run executor', async ({ graph, fileWorkspace: workspace }) => {
+        vi.stubEnv('CFFIXED_USER_HOME', workspace.root);
+        vi.stubEnv('XDG_CONFIG_HOME', join(workspace.root, '.config'));
 
         const { success } = await workspace.execute(runExecutor, graph, 'Fixture-Package', 'test');
 

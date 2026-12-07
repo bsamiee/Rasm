@@ -183,11 +183,7 @@ const distribute = (line: Array.NonEmptyReadonlyArray<Justification>, rank: numb
     const group = line
         .flatMap((justification, index) => {
             const extra = stretching ? [...alternates(justification, rank), ...justification.scriptFamily.pipe(scriptJustification, Option.match({ onNone: Array.empty, onSome: (rule) => rule.mechanisms(justification, rank) }))] : [];
-            const indexed: (Mechanism & { readonly index: number })[] = [];
-            for (const mechanism of [...spacings(justification, rank, stretching), ...extra]) {
-                indexed.push({ ...mechanism, index });
-            }
-            return indexed;
+            return [...spacings(justification, rank, stretching), ...extra].map((mechanism) => ({ ...mechanism, index }));
         })
         .filter((mechanism) => mechanism.capacity > 0);
     const total = Math.sumPrecise(group.map(Struct.get('capacity')));

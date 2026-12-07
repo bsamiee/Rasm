@@ -16,20 +16,17 @@ interface RendererConfig {
     readonly security?: Parameters<typeof Security.buildHeaders>[0] | undefined;
 }
 
-interface RenderOptions {
+interface RenderOptions extends Pick<RendererConfig, 'budget' | 'noncePlaceholder' | 'security'> {
     readonly status?: number | undefined;
     readonly headers?: Headers.Input | undefined;
     readonly cookies?: Cookies.Cookies | undefined;
     readonly template?: string | undefined;
-    readonly budget?: Duration.Input | undefined;
     readonly key?: string | undefined;
     readonly static?: boolean | undefined;
     readonly includeProps?: boolean | undefined;
     readonly csp?: Parameters<typeof Security.csp.serialize>[0] | undefined;
     readonly cspReportOnly?: Parameters<typeof Security.csp.serialize>[0] | undefined;
     readonly styleNonce?: boolean | undefined;
-    readonly noncePlaceholder?: string | undefined;
-    readonly security?: Parameters<typeof Security.buildHeaders>[0] | undefined;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

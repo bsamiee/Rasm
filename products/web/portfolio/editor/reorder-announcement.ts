@@ -1,17 +1,9 @@
 import { Match } from 'effect';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface SortableAnnouncement {
-    readonly _tag: 'PickedUp' | 'Moved' | 'Dropped' | 'Cancelled';
-    readonly id: string;
-    readonly position: number;
-    readonly count: number;
-}
+import type { SortableListAnnouncement } from 'effect/ui/kit';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const formatReorderAnnouncement = <Item extends { readonly id: string }>(items: readonly Item[], labelOf: (item: Item) => string, announcement: SortableAnnouncement | undefined): string => {
+const formatReorderAnnouncement = <Item extends { readonly id: string }>(items: readonly Item[], labelOf: (item: Item) => string, announcement: SortableListAnnouncement | undefined): string => {
     if (announcement === undefined) {
         return '';
     }

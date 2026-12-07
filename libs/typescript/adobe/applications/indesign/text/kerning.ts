@@ -11,13 +11,7 @@ import { TextSettings } from '#/text/settings';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Glyph {
-    readonly mark: boolean;
-    readonly separator: boolean;
-    readonly extent: number;
-}
-type Glyphs = (at: number) => Option.Option<Glyph>;
-type Gap = Option.Option.Value<ReturnType<typeof gap>>;
+type Glyphs = ReturnType<typeof glyphsOf>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -34,19 +28,19 @@ const Kerned = Schema.Array(Schema.Struct({ index: Schema.Int, length: Schema.In
 
 // --- [GAPS]
 
-const glyphsOf = ({ characters }: Pick<Text, 'characters'>): Glyphs => {
-    const read = new Map<number, Option.Option<Glyph>>();
+const glyphsOf = ({ characters }: Pick<Text, 'characters'>) => {
     const laid = (at: number) =>
         Result.getSuccess(
             Result.try(() => {
                 const character = characters.item(at);
                 const { contents } = character;
-                return { mark: Predicate.isString(contents) && MARK.test(contents), separator: !Predicate.isString(contents) || SEPARATOR.test(contents), extent: character.endHorizontalOffset - character.horizontalOffset };
+                return { mark: Predicate.isString(contents) && MARK.test(contents), separator: !Predicate.isString(contents) || SEPARATOR.test(contents), extent: character.endHorizontalOffset - character.horizontalOffset } as const;
             }),
         );
-    return (at) => read.get(at) ?? read.set(at, at >= 0 && at < characters.length ? laid(at) : Option.none()).get(at) ?? Option.none();
+    const read = new Map<number, ReturnType<typeof laid>>();
+    return (at: number) => read.get(at) ?? read.set(at, at >= 0 && at < characters.length ? laid(at) : Option.none()).get(at) ?? Option.none();
 };
-const runStart = (glyphs: Glyphs, end: number, holds: Predicate.Predicate<Glyph>) => end - Array.unfold(end - 1, (at) => glyphs(at).pipe(Option.filter(holds), Option.as([at, at - 1] as const))).length;
+const runStart = (glyphs: Glyphs, end: number, holds: Predicate.Predicate<Option.Option.Value<ReturnType<Glyphs>>>) => end - Array.unfold(end - 1, (at) => glyphs(at).pipe(Option.filter(holds), Option.as([at, at - 1] as const))).length;
 const gap = (glyphs: Glyphs, boundary: number) =>
     Option.flatMap(glyphs(boundary - 1), (last) => {
         const marked = runStart(glyphs, boundary, Struct.get('mark'));
@@ -66,7 +60,7 @@ const automaticAt =
             Option.flatMap((point) => Result.getSuccess(Result.try(() => insertionPoints.item(point).kerningValue))),
             Option.filter((amount) => amount !== 0),
         );
-const carried = (glyphs: Glyphs, gaps: readonly Gap[], automatic: (at: number) => Option.Option<number>) => {
+const carried = (glyphs: Glyphs, gaps: readonly Option.Option.Value<ReturnType<typeof gap>>[], automatic: (at: number) => Option.Option<number>) => {
     const written = new Set(Array.map(gaps, Struct.get('point')));
     return Array.dedupeWith(
         gaps.flatMap(({ start }) =>

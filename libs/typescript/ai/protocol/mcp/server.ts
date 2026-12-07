@@ -7,7 +7,7 @@ import { Array, Boolean, Cause, Context, Data, Deferred, Duration, Effect, Exit,
 import { McpProtocol, McpSchema, McpServer, type Tool, type Toolkit } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import { HttpApiBuilder, HttpApiError } from 'effect/http-api';
+import { HttpApiBuilder, type HttpApiEndpoint, HttpApiError } from 'effect/http-api';
 import { Jwk, Jwt } from 'effect/jose';
 import { Host, NetAddress } from 'effect/net';
 import { HandlesApi } from '#/handles';
@@ -18,26 +18,19 @@ import { ToolCall } from '#/tool-call';
 
 type CallOutcome = McpSchema.CallToolResult | McpSchema.InputRequired;
 type CallExit = Exit.Exit<CallOutcome, McpSchema.InternalError | Cause.NoSuchElementError>;
-interface RunningCall {
-    readonly call: number;
-    readonly tool: string;
+type RunningCall = (typeof HandleStore.Record.Type)['running'][number] & {
     readonly fiber: Fiber.Fiber<CallOutcome, McpSchema.InternalError | Cause.NoSuchElementError>;
     readonly ends: Stream.Stream<string>;
-}
-interface HandleState {
+};
+type HandleState = Pick<typeof HandleStore.Record.Type, (typeof COPIED_FIELDS)[number]> & {
     readonly state: Context.Context<never>;
     readonly pending: Record.ReadonlyRecord<string, Schema.Json>;
-    readonly dropped: number;
     readonly held: readonly ((slot: HandleState) => HandleState)[];
-    readonly notices: readonly (typeof HandlesApi.Notice.Type)[];
-    readonly handed: readonly (typeof HandlesApi.Notice.Type)[];
-    readonly rows: typeof HandlesApi.Rows.Type;
     readonly blocks: readonly McpSchema.ContentBlock[];
-    readonly calls: number;
     readonly polls: number;
     readonly inProgress: number;
     readonly running: readonly RunningCall[];
-}
+};
 interface CallEnd {
     readonly exit: Option.Option<CallExit>;
     readonly detached: Option.Option<RunningCall>;
@@ -97,7 +90,7 @@ class Server extends Context.Service<
         readonly drain: Effect.Effect<void>;
         readonly notifyListChanged: Effect.Effect<void, Error>;
         readonly bind: Effect.Effect<typeof HandlesApi.Binding.Type>;
-        readonly poll: (handle: string, query: { readonly after: number; readonly rows: number; readonly idle: boolean; readonly wait: number }) => Effect.Effect<typeof HandlesApi.PollResult.Type, Cause.NoSuchElementError>;
+        readonly poll: (handle: string, query: HttpApiEndpoint.Query<typeof HandlesApi.groups.handles.endpoints.poll>['Type']) => Effect.Effect<typeof HandlesApi.PollResult.Type, Cause.NoSuchElementError>;
         readonly press: (handle: string, key: string) => Effect.Effect<void, Cause.NoSuchElementError | Cause.UnknownError>;
         readonly release: (handle: string) => Effect.Effect<void, Cause.NoSuchElementError>;
     }
@@ -390,7 +383,7 @@ const encodeHandle = (persisted: Ref.Ref<Record.ReadonlyRecord<string, (state: C
     });
 const interruptRestored =
     (limit: number, nextSequence: Effect.Effect<number>) =>
-    ({ row, ...call }: { readonly row: TxSubscriptionRef.TxSubscriptionRef<HandleState>; readonly call: number; readonly tool: string }) =>
+    ({ row, ...call }: (typeof HandleStore.Record.Type)['running'][number] & { readonly row: TxSubscriptionRef.TxSubscriptionRef<HandleState> }) =>
         nextSequence.pipe(
             Effect.flatMap((at) => TxSubscriptionRef.update(row, recordCompletion(limit, at, call, Exit.interrupt()))),
             Effect.tx,

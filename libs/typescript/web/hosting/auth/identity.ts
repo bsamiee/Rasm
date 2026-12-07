@@ -86,7 +86,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         if (allowed.size > 0) {
             return yield* HostingError.of({ _tag: 'MissingAuthProvider' }, 'Identity')();
         }
-        return { read: noUser, allowed, routes: Layer.empty };
+        return { read: noUser(), allowed, routes: Layer.empty };
     }),
 }) {
     // --- [DESCRIPTORS]
@@ -246,18 +246,17 @@ const verifyCloudflare = Effect.fnUntraced(function* ({ teamDomain, audience }: 
     }).pipe(Effect.provideService(Jwks.Jwks, jwks), Effect.provideService(Signature.Signature, signature));
     return { read, logout: CLOUDFLARE.logout, redactedHeaders: [CLOUDFLARE.header] };
 });
-const noUser: Effect.Effect<Option.Option<User>> = Effect.succeedNone;
-const rejectedToken = () => noUser;
+const noUser = Function.constant<Effect.Effect<Option.Option<User>>>(Effect.succeedNone);
 const resolveUser = (read: Effect.Effect<Option.Option<User>, Cause.NoSuchElementError | Schema.SchemaError | JoseError.JoseError, HttpServerRequest.HttpServerRequest>) =>
     read.pipe(
-        Effect.catchTag(['NoSuchElementError', 'SchemaError'], rejectedToken),
+        Effect.catchTag(['NoSuchElementError', 'SchemaError'], noUser),
         Effect.catchReasons('JoseError', {
-            InvalidToken: rejectedToken,
-            AlgorithmNotAllowed: rejectedToken,
-            SignatureVerificationFailed: rejectedToken,
-            KeyNotFound: rejectedToken,
-            AmbiguousKey: rejectedToken,
-            ClaimValidationFailed: rejectedToken,
+            InvalidToken: noUser,
+            AlgorithmNotAllowed: noUser,
+            SignatureVerificationFailed: noUser,
+            KeyNotFound: noUser,
+            AmbiguousKey: noUser,
+            ClaimValidationFailed: noUser,
         }),
         Effect.tapError(Effect.logError),
         Effect.mapError(() => HttpApiError.ServiceUnavailable.make()),

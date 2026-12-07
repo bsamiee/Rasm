@@ -1,16 +1,16 @@
 import { layerNet } from '@effect/platform-node/NodeSocket';
-import { layer as listening } from '@effect/platform-node/NodeSocketServer';
+import { make as makeSocketServer } from '@effect/platform-node/NodeSocketServer';
 import { assert, describe, it } from '@effect/vitest';
+import { assertTrue } from '@effect/vitest/utils';
 import { Duplex } from '@rasm/rpc/duplex';
 import { Serialization } from '@rasm/rpc/serialization';
-import { Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Ref, Schema } from 'effect';
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Ref, Schema } from 'effect';
 import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
 import { TestClock } from 'effect/testing';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Bound = Schema.Struct({ port: Schema.Int });
 const ClientRpcs = RpcGroup.make(Rpc.make('notify', { payload: { text: Schema.String }, success: Schema.String }));
 const ServerRpcs = RpcGroup.make(Rpc.make('greet', { payload: { name: Schema.String }, success: Schema.String }));
 
@@ -80,8 +80,7 @@ describe(Duplex.connect, () => {
             yield* TestClock.adjust(Duration.seconds(1));
             yield* TestClock.adjust(Duration.seconds(2));
             yield* connection.closed;
-            const exit = yield* Fiber.join(callFiber);
-            assert.isTrue(Exit.isFailure(exit));
+            assert.isTrue(Exit.isFailure(yield* Fiber.join(callFiber)));
             assert.isTrue(yield* Ref.get(timedOut));
         }, Effect.scoped),
     );
@@ -94,8 +93,8 @@ describe(Duplex.listen, () => {
             const received = yield* Deferred.make<string>();
             const serverHandlers = ServerRpcs.toLayer({ greet: ({ name }) => Effect.succeed(`tcp:${name}`) });
             const clientHandlers = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(`ack:${text}`) });
-            const serverCtx = yield* Layer.build(listening({ port: 0, host: '127.0.0.1' }));
-            const { port } = yield* Schema.decodeUnknownEffect(Bound)(Context.get(serverCtx, SocketServer.SocketServer).address);
+            const server = yield* makeSocketServer({ port: 0, host: '127.0.0.1' });
+            assertTrue(server.address._tag !== 'UnixPathAddress', 'the duplex listener must bind to an IP address');
 
             const serverEnv = yield* Layer.build(Layer.mergeAll(serverHandlers, Serialization.layerMsgpack()));
             yield* Duplex.listen({
@@ -106,9 +105,9 @@ describe(Duplex.listen, () => {
                         Effect.flatMap((reply) => Deferred.succeed(received, reply)),
                         Effect.asVoid,
                     ),
-            }).pipe(Effect.provide(Context.merge(serverCtx, serverEnv)), Effect.forkScoped({ startImmediately: true }));
+            }).pipe(Effect.provide(serverEnv), Effect.provideService(SocketServer.SocketServer, server), Effect.forkScoped({ startImmediately: true }));
 
-            const clientEnv = yield* Layer.build(Layer.mergeAll(layerNet({ host: '127.0.0.1', port }), clientHandlers, Serialization.layerMsgpack()));
+            const clientEnv = yield* Layer.build(Layer.mergeAll(layerNet({ host: '127.0.0.1', port: server.address.port }), clientHandlers, Serialization.layerMsgpack()));
             const peer = yield* Duplex.dial({ local: ClientRpcs, remote: ServerRpcs }).pipe(Effect.provide(clientEnv));
             const [greeted, pushed] = yield* Effect.all([peer.client.greet({ name: 'duplex' }), Deferred.await(received)], { concurrency: 2 }).pipe(Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, 'TCP duplex round-trip timed out')) }));
             assert.deepStrictEqual([greeted, pushed], ['tcp:duplex', 'ack:welcome']);

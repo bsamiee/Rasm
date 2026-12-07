@@ -25,10 +25,7 @@ type RegistrySchemaInfo = Parameters<SchemaRegistry['Service']['register']>[1];
 type RegistrySchemaMetadata = Effect.Success<ReturnType<SchemaRegistry['Service']['registerFullResponse']>>;
 type WireHeaders = typeof WireFormat.Headers.Type;
 
-interface SerdeRegisterOptions {
-    readonly references?: RegistrySchemaInfo['references'];
-    readonly metadata?: RegistrySchemaInfo['metadata'];
-    readonly ruleSet?: RegistrySchemaInfo['ruleSet'];
+interface SerdeRegisterOptions extends Pick<RegistrySchemaInfo, 'references' | 'metadata' | 'ruleSet'> {
     readonly normalize?: boolean | undefined;
 }
 

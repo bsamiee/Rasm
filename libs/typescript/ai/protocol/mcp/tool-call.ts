@@ -89,13 +89,10 @@ const progress =
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const register: <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown> }>>(
+const register = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown> }>>(
     toolkit: Toolkit.Toolkit<Tools>,
-    options?: { readonly descriptions?: { readonly [Name in keyof Tools]?: string }; readonly annotations?: Context.Context<never>; readonly alwaysLoad?: readonly (keyof Tools & string)[] },
-) => Effect.Effect<void, never, McpServer.McpServer | McpServer.ToolkitRequirements<Tools>> = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown> }>>(
-    toolkit: Toolkit.Toolkit<Tools>,
-    { descriptions = {}, annotations = Context.empty(), alwaysLoad = [] }: { readonly descriptions?: Record.ReadonlyRecord<string, string | undefined>; readonly annotations?: Context.Context<never>; readonly alwaysLoad?: readonly string[] } = {},
-) => {
+    { descriptions = {}, annotations = Context.empty(), alwaysLoad = [] }: { readonly descriptions?: { readonly [Name in keyof Tools]?: string }; readonly annotations?: Context.Context<never>; readonly alwaysLoad?: readonly (keyof Tools & string)[] } = {},
+): Effect.Effect<void, never, McpServer.McpServer | McpServer.ToolkitRequirements<Tools>> => {
     const decoders = Record.map(toolkit.tools, (tool) => Schema.decodeUnknownEffect(Schema.toCodecJson(tool.parametersSchema)));
     const configured = toolkit.pipe(
         Struct.lambda<<Held extends Record.ReadonlyRecord<string, Tool.Any>>(held: Toolkit.Toolkit<Held>) => Toolkit.Toolkit<Held>>((held) =>
@@ -108,7 +105,7 @@ const register: <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readon
                 ...server,
                 addTool: ({ services = Context.empty(), ...registration }) => {
                     const decode = Option.getOrUndefined(Record.get(decoders, registration.tool.name));
-                    const suffix = Option.getOrUndefined(Record.get(descriptions, registration.tool.name));
+                    const suffix = Option.getOrUndefined(Record.get<string, string | undefined>(descriptions, registration.tool.name));
                     const tool = suffix === undefined ? registration.tool : McpSchema.Tool.make({ ...registration.tool, description: [...Array.fromNullishOr(registration.tool.description), suffix].join('; ') });
                     return server.addTool({
                         ...registration,

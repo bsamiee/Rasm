@@ -20,8 +20,7 @@ class Size extends Schema.Opaque<Size>()(Schema.Struct({ width: NonNegative, hei
 class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     x: Schema.Finite,
     y: Schema.Finite,
-    width: NonNegative,
-    height: NonNegative,
+    ...Size.fields,
 }) {
     // --- [SCHEMAS]
 

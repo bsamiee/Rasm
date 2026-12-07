@@ -264,7 +264,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
         return Effect.forEach(keys, (key) => Effect.map(key.sign(content), (bytes) => ({ label: key.label, bytes }))).pipe(Effect.map((signatures) => this.formatHeaders(input.id, input.now, signatures)));
     }
 
-    verifyMessage(keys: Array.NonEmptyReadonlyArray<Pick<LoadedKey<never>, 'label' | 'verify'>>, input: Parameters<Endpoint['protocol']['verifyMessage']>[1]): Effect.Effect<{ readonly id: Option.Option<string>; readonly queryAuth?: boolean | undefined }, CryptoError.CryptoError | WebhookError> {
+    verifyMessage(keys: Array.NonEmptyReadonlyArray<Pick<LoadedKey<never>, 'label' | 'verify'>>, input: Parameters<Endpoint['protocol']['verifyMessage']>[1]): ReturnType<Endpoint['protocol']['verifyMessage']> {
         return Effect.gen({ self: this }, function* () {
             const parsed = yield* Effect.fromResult(this.parse(input.headers, input.body, input.url));
             const candidates = Array.cartesian(keys, parsed.signatures).filter(([key, { label }]) => label === key.label);
@@ -410,7 +410,7 @@ const loadEd25519Key = Effect.fnUntraced(function* <EKey = never, RHash = never>
     };
 });
 
-const encodeSigningInput = (content: { readonly separator: string; readonly prefix?: string } | undefined, parts: readonly string[], body: Uint8Array): Uint8Array => {
+const encodeSigningInput = (content: Scheme['content'], parts: readonly string[], body: Uint8Array): Uint8Array => {
     if (content === undefined) {
         return body;
     }

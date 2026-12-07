@@ -15,12 +15,7 @@ interface Packet {
     readonly type: number;
     readonly payload: Uint8Array;
 }
-interface Limits {
-    readonly maxPacketLength: number;
-    readonly maxReadLength: number;
-    readonly maxWriteLength: number;
-    readonly maxOpenHandles: number;
-}
+type Limits = Readonly<ReturnType<typeof readLimits>>;
 interface Attrs {
     readonly size?: bigint | undefined;
     readonly uid?: number | undefined;
@@ -54,7 +49,7 @@ interface CopyContext {
 const maxUint32 = 0xff_ff_ff_ff;
 const sftp = {
     version: 3,
-    defaultLimits: { maxPacketLength: 256 * 1024, maxReadLength: 32 * 1024, maxWriteLength: 32 * 1024, maxOpenHandles: 64 } satisfies Limits,
+    defaultLimits: { maxPacketLength: 256 * 1024, maxReadLength: 32 * 1024, maxWriteLength: 32 * 1024, maxOpenHandles: 64 },
     maxFrameHardCap: 4 * 1024 * 1024,
     pipelineConcurrency: 16,
     packet: {
@@ -814,7 +809,7 @@ const readStatVfs = (reader: SshReader) => {
     return stats;
 };
 const clampLimit = (value: bigint, fallback: number, min: number, max: number) => (value <= 0n ? fallback : Number(Order.clamp(Order.BigInt)(value, { minimum: BigInt(min), maximum: BigInt(max) })));
-const readLimits = (reader: SshReader): Limits => {
+const readLimits = (reader: SshReader) => {
     const maxPacketLength = clampLimit(reader.readUint64(), sftp.defaultLimits.maxPacketLength, 32 * 1024, sftp.maxFrameHardCap);
     const maxPayload = Order.clamp(Order.Number)(maxPacketLength - 1024, { minimum: 1024, maximum: 256 * 1024 });
     const parsed = {

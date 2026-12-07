@@ -6,7 +6,7 @@ import { runtime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type DependencyCollection = 'dependencies' | 'devDependencies' | 'peerDependencies' | 'optionalDependencies';
+type DependencyCollection = Extract<VersionActions['finalConfigForProject']['preserveMatchingDependencyRanges'], readonly string[]>[number];
 
 type VersionActionsConstructor = new (...args: ConstructorParameters<typeof VersionActions>) => VersionActions;
 
@@ -62,10 +62,7 @@ const preservedDependencyCollections = (setting: boolean | readonly DependencyCo
     if (setting === false) {
         return new Set();
     }
-    if (setting === true || setting === undefined) {
-        return new Set(ALL_DEPENDENCY_COLLECTIONS);
-    }
-    return new Set(setting);
+    return new Set(setting === true || setting === undefined ? ALL_DEPENDENCY_COLLECTIONS : setting);
 };
 
 const requireStableSemver = (version: string, file: string) =>

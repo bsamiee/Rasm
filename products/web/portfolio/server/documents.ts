@@ -60,13 +60,7 @@ const findDocument = SqlSchema.findOne({
         FROM (SELECT ${requested} AS state) s LEFT JOIN documents d ON d.state = s.state`,
         ),
 });
-const readDocument = Effect.fn('readDocument')(
-    function* (requested: typeof documents.schema.fields.state.Type) {
-        return yield* findDocument(requested);
-    },
-    Effect.catchTag('NoSuchElementError', Effect.die),
-    Effect.catchTag(['SqlError', 'SchemaError'], unavailable),
-);
+const readDocument = Effect.fn('readDocument')(findDocument, Effect.catchTag('NoSuchElementError', Effect.die), Effect.catchTag(['SqlError', 'SchemaError'], unavailable));
 const storeDraft = SqlSchema.findOne({
     Request: Schema.Struct({ body: documents.schema.fields.body, publish: Schema.Boolean, revision: documents.schema.fields.revision }),
     Result: Schema.Struct({
@@ -97,7 +91,7 @@ const storeDraft = SqlSchema.findOne({
         }),
 });
 const writeDocument = Effect.fn('writeDocument')(
-    function* (request: { readonly body: typeof documents.schema.fields.body.Type; readonly publish: boolean; readonly revision: typeof documents.schema.fields.revision.Type }) {
+    function* (request: Parameters<typeof storeDraft>[0]) {
         const stored = yield* storeDraft(request);
         return yield* Match.value(stored).pipe(
             Match.when({ stored: true }, ({ revision: current }) => Effect.succeed(HttpApiSchema.withHeaders({ body: undefined, headers: { 'draft-etag': current } }))),

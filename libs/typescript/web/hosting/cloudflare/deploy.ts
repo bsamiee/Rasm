@@ -317,10 +317,6 @@ const MODULE_CONTENT_TYPES = {
     'python-requirement': 'text/x-python-requirement',
 } as const satisfies Record<NonNullable<BuildOutputWorker['config']['manifest']>['modules'][string]['type'], string>;
 const toCronSchedule = (cron: string) => ({ cron });
-const stageAssets = Effect.fnUntraced(function* ({ root, environment }: DeployContext, directory: string, assetsDir: string) {
-    const path = yield* Path.Path;
-    return yield* stageAssetTree(assetsDir, path.join(root, '.cloudflare', 'staged', environment, directory));
-});
 const unsupportedWorkerFields = (config: BuildOutputWorker['config'], triggers: readonly NonNullable<BuildOutputWorker['config']['triggers']>[number][], exported: NonNullable<BuildOutputWorker['config']['exports']>) => [
     ...Array.dedupe(triggers.filter((trigger) => trigger.type !== 'queue' && trigger.type !== 'scheduled' && trigger.type !== 'fetch').map(({ type }) => `triggers.${type}`)),
     ...(Predicate.hasProperty(config.placement, 'hint') && config.placement.hint !== undefined ? ['placement.hint'] : []),
@@ -421,9 +417,9 @@ const deployWorker = Effect.fnUntraced(function* (
     { worker: { config, bundleDir, assetsDir }, resource: worker, effectiveWorkersDev }: { readonly worker: BuildOutputWorker; readonly resource: Worker; readonly effectiveWorkersDev: boolean | undefined },
 ) {
     const path = yield* Path.Path;
-    const { accountId, app, isProduction, qualifyName, options } = ctx;
+    const { accountId, app, environment, isProduction, options, qualifyName, root } = ctx;
     const name = qualifyName(config.name);
-    const stagedAssetsDir = assetsDir === undefined ? undefined : yield* stageAssets(ctx, directory, assetsDir);
+    const stagedAssetsDir = assetsDir === undefined ? undefined : yield* stageAssetTree(assetsDir, path.join(root, '.cloudflare', 'staged', environment, directory));
     const triggers = config.triggers ?? [];
     const exported = config.exports ?? {};
     const unsupportedFields = unsupportedWorkerFields(config, triggers, exported);

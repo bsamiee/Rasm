@@ -6,11 +6,7 @@ import { Palette } from '#/palette';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface DecodeState {
-    readonly swatches: readonly (typeof Palette.Swatch)['Type'][];
-    readonly groups: readonly (typeof Palette.Group)['Type'][];
-    readonly currentGroup: Option.Option<{ readonly name: string; readonly swatches: readonly (typeof Palette.Swatch)['Type'][] }>;
-}
+type DecodeState = Pick<Palette, 'swatches' | 'groups'> & { readonly currentGroup: Option.Option<(typeof Palette.Group)['Type']> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -154,7 +150,7 @@ const decodeColorBody = (body: ReadonlyUint8Array, subject: string): Result.Resu
         return kind === undefined ? yield* Result.fail(codecFail(`invalid ASE swatch kind ${kindCode}`, subject)()) : Palette.Swatch.make({ name, value, kind });
     });
 
-const stepBlock = (state: DecodeState, block: { readonly type: number; readonly body: ReadonlyUint8Array }, subject: string): Result.Result<DecodeState, ColorError> => {
+const stepBlock = (state: DecodeState, block: Readonly<ReturnType<typeof FileCodec.decode>['blocks'][number]>, subject: string): Result.Result<DecodeState, ColorError> => {
     if (block.type === BLOCK_GROUP_START) {
         return Option.match(state.currentGroup, {
             onSome: () => Result.fail(codecFail('nested ASE groups are invalid', subject)()),

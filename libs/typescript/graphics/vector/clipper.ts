@@ -1,3 +1,4 @@
+import { FillRule, JoinType } from 'clipper2-ts';
 import { Array, Filter, Option } from 'effect';
 import { Box } from '#/box';
 import { Path } from '#/path';
@@ -6,6 +7,18 @@ import type { Point } from '#/point';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Clipper = {
+    fillRules: {
+        evenodd: FillRule.EvenOdd,
+        nonzero: FillRule.NonZero,
+        positive: FillRule.Positive,
+        negative: FillRule.Negative,
+    },
+    joinTypes: {
+        miter: JoinType.Miter,
+        square: JoinType.Square,
+        bevel: JoinType.Bevel,
+        round: JoinType.Round,
+    },
     adaptiveMetrics: (paths: readonly Path[], options?: { readonly extraBox?: Box; readonly pad?: number }): { readonly precision: number; readonly tolerance: number } =>
         Option.match(Box.unionAll([...paths.flatMap((path) => Option.toArray(path.bounds())), ...Array.fromNullishOr(options?.extraBox)]), {
             onNone: () => ({ precision: 6, tolerance: 0.25 }),

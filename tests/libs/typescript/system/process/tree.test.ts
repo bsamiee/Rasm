@@ -120,8 +120,7 @@ describe(ProcessTree, () => {
                 '/tmp/newer.log': DateTime.toDate(DateTime.makeUnsafe('2026-01-01T00:00:20.000Z')),
             };
             const spawner = ChildProcessSpawner.make((command) => Effect.as(ChildProcess.isStandardCommand(command) ? Ref.update(seen, Array.append(command)) : Effect.void, makeHandle(lsofOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) })));
-            const fs = FileSystem.make({
-                ...FileSystem.makeNoop({}),
+            const fs = FileSystem.makeNoop({
                 stat: (path) =>
                     Ref.update(stated, Array.append(path)).pipe(
                         Effect.andThen(() => {
@@ -239,8 +238,7 @@ describe(ProcessTree, () => {
                     ),
                     Effect.provideService(
                         FileSystem.FileSystem,
-                        FileSystem.make({
-                            ...FileSystem.makeNoop({}),
+                        FileSystem.makeNoop({
                             stat: (path) => Effect.fail(PlatformError.systemError({ _tag: 'BadResource', module: 'FileSystem', method: 'stat', pathOrDescriptor: path })),
                         }),
                     ),

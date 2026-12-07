@@ -19,13 +19,6 @@ const PUBLISH_CALL = `POST ${ROOT_API}:publish Bearer access-9`;
 
 const revision = (state: string, crxVersion: string) => ({ state, distributionChannels: [{ crxVersion }] });
 
-const clipperFiles = (stated: { readonly item?: string }) => ({
-    '.gitignore': '*.zip\nnode_modules\n',
-    'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }',
-    'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }',
-    'clipper/store.json': JSON.stringify({ ...stated, ...LISTING }),
-});
-
 const popResponse = (queue: Response[] | undefined): Response | undefined => {
     if (queue === undefined || queue.length === 0) {
         return;
@@ -59,7 +52,12 @@ const createStore = () => {
 };
 
 const prepareClipper = (workspace: Workspace, stated: { readonly item?: string }, ...tags: readonly string[]) => {
-    workspace.install(import.meta.resolve('@rasm/nx-chrome/package.json')).write(clipperFiles(stated));
+    workspace.install(import.meta.resolve('@rasm/nx-chrome/package.json')).write({
+        '.gitignore': '*.zip\nnode_modules\n',
+        'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }',
+        'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }',
+        'clipper/store.json': JSON.stringify({ ...stated, ...LISTING }),
+    });
     execFileSync(...workspace.spawned('zip', ['--quiet', 'clipper.zip', 'manifest.json'], { cwd: join(workspace.root, 'clipper') }));
     workspace.committed(...tags);
     return workspace.graph(chrome);

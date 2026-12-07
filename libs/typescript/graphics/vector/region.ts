@@ -1,5 +1,5 @@
 import polybool, { GeometryEpsilon, PolyBool } from '@velipso/polybool';
-import { booleanOpD, ClipType, EndType, FillRule as ClipperFillRule, inflatePathsD, JoinType, minkowskiDiffD, minkowskiSumD, rectClipD, rectClipLinesD } from 'clipper2-ts';
+import { booleanOpD, ClipType, EndType, inflatePathsD, minkowskiDiffD, minkowskiSumD, rectClipD, rectClipLinesD } from 'clipper2-ts';
 import { Array, Function, Option, Predicate, Schema, Struct } from 'effect';
 import { maxAbsCoordinate, quadraticToCubic } from 'flo-bezier3';
 import { boolean as floBoolean, get2ndMomentOfInertia, getCentroidOfWeightedPoints, getPrincipalAxes, getProdMomentOfInertia, getShapeArea, getShapeCentroid, isLoopInLoop, reverseShapeOrientation, simplifyPaths } from 'flo-boolean';
@@ -10,31 +10,11 @@ import { Point } from '#/point';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CLIP_TYPES = {
-    union: ClipType.Union,
-    intersection: ClipType.Intersection,
-    difference: ClipType.Difference,
-    xor: ClipType.Xor,
-} as const;
-
-const FLO_OPS = {
-    union: 'OR',
-    intersection: 'AND',
-    xor: 'XOR',
-} as const;
-
-const FILL_RULES = {
-    evenodd: ClipperFillRule.EvenOdd,
-    nonzero: ClipperFillRule.NonZero,
-    positive: ClipperFillRule.Positive,
-    negative: ClipperFillRule.Negative,
-} as const;
-
-const JOIN_TYPES = {
-    miter: JoinType.Miter,
-    square: JoinType.Square,
-    bevel: JoinType.Bevel,
-    round: JoinType.Round,
+const OPERATIONS = {
+    union: { clipper: ClipType.Union, flo: 'OR' },
+    intersection: { clipper: ClipType.Intersection, flo: 'AND' },
+    difference: { clipper: ClipType.Difference },
+    xor: { clipper: ClipType.Xor, flo: 'XOR' },
 } as const;
 
 const MINKOWSKI_OPS = {
@@ -42,9 +22,9 @@ const MINKOWSKI_OPS = {
     difference: minkowskiDiffD,
 } as const;
 
-const Operation = Schema.Literals(Struct.keys(CLIP_TYPES));
-const FillRule = Schema.Literals(Struct.keys(FILL_RULES));
-const Join = Schema.Literals(Struct.keys(JOIN_TYPES));
+const Operation = Schema.Literals(Struct.keys(OPERATIONS));
+const FillRule = Schema.Literals(Struct.keys(Clipper.fillRules));
+const Join = Schema.Literals(Struct.keys(Clipper.joinTypes));
 const MinkowskiOperation = Schema.Literals(Struct.keys(MINKOWSKI_OPS));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -124,7 +104,7 @@ const Region = {
             return Path.empty;
         }
         const combined = [...orientLoopsPositive(loopsA), ...orientLoopsPositive(loopsB)];
-        return maxLoopCoordinate(combined) === 0 ? Path.empty : Path.fromBeziers(floBoolean(FLO_OPS[operation], combined), true);
+        return maxLoopCoordinate(combined) === 0 ? Path.empty : Path.fromBeziers(floBoolean(OPERATIONS[operation].flo, combined), true);
     },
     combine: (
         operation: typeof Operation.Type,
@@ -140,7 +120,7 @@ const Region = {
         const tolerance = options?.tolerance ?? metrics.tolerance;
         const subjectPolys = Clipper.toPaths(subject, tolerance, true);
         const clipPolys = Clipper.toPaths(clip, tolerance, true);
-        return subjectPolys.length === 0 && clipPolys.length === 0 ? Path.empty : Clipper.fromPaths(booleanOpD(CLIP_TYPES[operation], subjectPolys, clipPolys, FILL_RULES[options?.fillRule ?? 'nonzero'], options?.precision ?? metrics.precision), true);
+        return subjectPolys.length === 0 && clipPolys.length === 0 ? Path.empty : Clipper.fromPaths(booleanOpD(OPERATIONS[operation].clipper, subjectPolys, clipPolys, Clipper.fillRules[options?.fillRule ?? 'nonzero'], options?.precision ?? metrics.precision), true);
     },
     offset: (
         path: Path,
@@ -155,7 +135,7 @@ const Region = {
     ): Path => {
         const metrics = Clipper.adaptiveMetrics([path]);
         const polys = Clipper.toPaths(path, options?.tolerance ?? metrics.tolerance, true);
-        return polys.length === 0 ? Path.empty : Clipper.fromPaths(inflatePathsD(polys, delta, JOIN_TYPES[options?.join ?? 'miter'], EndType.Polygon, options?.miterLimit, options?.precision ?? metrics.precision, options?.arcTolerance), true);
+        return polys.length === 0 ? Path.empty : Clipper.fromPaths(inflatePathsD(polys, delta, Clipper.joinTypes[options?.join ?? 'miter'], EndType.Polygon, options?.miterLimit, options?.precision ?? metrics.precision, options?.arcTolerance), true);
     },
     minkowski: (
         operation: typeof MinkowskiOperation.Type,

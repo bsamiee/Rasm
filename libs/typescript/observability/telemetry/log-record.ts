@@ -22,7 +22,7 @@ const SourceMapJson = Schema.fromJsonString(
     }),
 );
 const SourceOrigin = Schema.Struct({ fileName: Schema.NonEmptyString, lineNumber: Schema.Int, columnNumber: Schema.Int });
-const ConcreteSeverity = Schema.Literals(['Fatal', 'Error', 'Warn', 'Info', 'Debug', 'Trace'] satisfies readonly LogLevel.Severity[]);
+const ConcreteSeverity = Schema.Literals(LogLevel.values.filter((level) => level !== 'All' && level !== 'None'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

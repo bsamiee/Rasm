@@ -27,7 +27,6 @@ interface BatchSuite {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SUITE_KINDS = ['all', 'graph', 'affected', 'batch'] as const;
 const NX_BENCH_ENV = { NX_DAEMON: 'false', NX_TUI: 'false', NX_NO_CLOUD: 'true' } as const;
 const RUN_COUNTS = {
     graphWarm: { warmup: 2, minRuns: 10 },
@@ -44,8 +43,6 @@ const BATCH_EXECUTORS: readonly { readonly id: string; readonly executors: reado
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ComparisonTier = Schema.Literals(['deterministic', 'timing']);
-const ComparisonStatus = Schema.Literals(['pass', 'warn', 'fail']);
 const TaskStatus = Schema.Literals(['success', 'failure', 'skipped', 'local-cache-kept-existing', 'local-cache', 'remote-cache', 'stopped']);
 
 class ProfileEntry extends Schema.Opaque<ProfileEntry>()(
@@ -229,18 +226,16 @@ const BaselineJson = Schema.fromJsonString(Baseline);
 class Comparison extends Schema.Opaque<Comparison>()(
     Schema.Struct({
         metric: Schema.String,
-        tier: ComparisonTier,
+        tier: Schema.Literals(['deterministic', 'timing']),
         unit: Schema.String,
         current: Schema.Finite,
         baseline: Schema.optionalKey(Schema.Finite),
         budget: Schema.Finite,
         direction: Schema.Literals(['max', 'min']),
         deltaPct: Schema.optionalKey(Schema.Finite),
-        status: ComparisonStatus,
+        status: Schema.Literals(['pass', 'warn', 'fail']),
     }),
 ) {}
-
-const opaqueCodec = <A, E>(schema: Schema.Codec<A, E>): Schema.Codec<A, E> => schema;
 
 class BenchmarkReport extends Schema.Opaque<BenchmarkReport>()(
     Schema.Struct({
@@ -256,12 +251,12 @@ class BenchmarkReport extends Schema.Opaque<BenchmarkReport>()(
             totalMemoryBytes: Schema.Int,
         }),
         projectGraph: Schema.Struct({ projects: Schema.Int, edges: Schema.Int, uniqueTargets: Schema.Int, targetInstances: Schema.Int }),
-        nxShowProjects: Schema.optionalKey(Schema.Struct({ warm: opaqueCodec(GraphRunMetrics), cold: opaqueCodec(GraphRunMetrics) })),
-        affected: AffectedMetrics.pipe(opaqueCodec, Schema.optionalKey),
-        cacheInvalidation: invalidation.InvalidationSummary.pipe(opaqueCodec, Schema.optionalKey),
+        nxShowProjects: Schema.optionalKey(Schema.Struct({ warm: Schema.revealCodec(GraphRunMetrics), cold: Schema.revealCodec(GraphRunMetrics) })),
+        affected: AffectedMetrics.pipe(Schema.revealCodec, Schema.optionalKey),
+        cacheInvalidation: invalidation.InvalidationSummary.pipe(Schema.revealCodec, Schema.optionalKey),
         checkOxlintSample20: Schema.optionalKey(Schema.Struct({ projects: Schema.Array(Schema.String), wallSeconds: Schema.Finite, maxRssBytes: Schema.Int })),
-        batchExecutors: Schema.Record(Schema.String, opaqueCodec(BatchMetrics)),
-        comparisons: Comparison.pipe(opaqueCodec, Schema.Array),
+        batchExecutors: Schema.Record(Schema.String, Schema.revealCodec(BatchMetrics)),
+        comparisons: Comparison.pipe(Schema.revealCodec, Schema.Array),
         gatePassed: Schema.Boolean,
     }),
 ) {}
@@ -372,20 +367,14 @@ const checkMetric = ({
     minFloor,
     baseline,
     deterministicOnly,
-}: {
-    readonly metric: string;
-    readonly tier: typeof ComparisonTier.Type;
-    readonly unit: string;
-    readonly current: number;
-    readonly budget: number;
-    readonly direction: 'max' | 'min';
+}: Omit<Comparison, 'baseline' | 'deltaPct' | 'status'> & {
     readonly minFloor?: number;
-    readonly baseline?: number | undefined;
+    readonly baseline?: Comparison['baseline'];
     readonly deterministicOnly: boolean;
 }): Comparison => {
     const passed = (direction === 'max' ? current <= budget : current >= budget) && (minFloor === undefined || current >= minFloor);
-    const failureStatus: typeof ComparisonStatus.Type = tier === 'timing' && deterministicOnly ? 'warn' : 'fail';
-    const status: typeof ComparisonStatus.Type = passed ? 'pass' : failureStatus;
+    const failureStatus = tier === 'timing' && deterministicOnly ? 'warn' : 'fail';
+    const status = passed ? 'pass' : failureStatus;
     const deltaPct = baseline === undefined || baseline === 0 ? undefined : round(((current - baseline) / baseline) * 100);
     return { metric, tier, unit, current, ...(baseline !== undefined && { baseline }), budget, direction, ...(deltaPct !== undefined && { deltaPct }), status };
 };
@@ -737,17 +726,7 @@ const writeFileCreatingParent = Effect.fnUntraced(function* (targetPath: string,
     yield* fs.writeFileString(resolved, content);
 });
 
-const runHarness = Effect.fnUntraced(function* (options: {
-    readonly suite: (typeof SUITE_KINDS)[number];
-    readonly compare: Option.Option<string>;
-    readonly budgets: Option.Option<string>;
-    readonly out: Option.Option<string>;
-    readonly markdown: Option.Option<string>;
-    readonly updateBaseline: Option.Option<string>;
-    readonly compareUnbatched: boolean;
-    readonly gate: boolean;
-    readonly deterministicOnly: boolean;
-}) {
+const runHarness = Effect.fnUntraced(function* (options: Command.Command.Config.Infer<typeof flags>) {
     const budgets = Option.getOrElse(yield* loadOptionalJson(options.budgets, BudgetsJson), () => DEFAULT_BUDGETS);
     const baseline = yield* loadOptionalJson(options.compare, BaselineJson);
     const [head, now, projectGraph] = yield* Effect.all(
@@ -806,26 +785,23 @@ const runHarness = Effect.fnUntraced(function* (options: {
         const failed = comparisons.filter(({ status }) => status === 'fail').map(({ metric, current, budget, unit }) => `${metric}=${current}${unit} (budget ${budget}${unit})`);
         return yield* new Cause.UnknownError(failed, `Nx benchmark regression gate failed: ${failed.join(', ')}`);
     }
-    return report;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const cli = Command.make(
-    'nx-bench',
-    {
-        suite: Flag.Literals('suite', SUITE_KINDS).pipe(Flag.withDefault('all'), Flag.withDescription('Benchmark suite to execute: all, graph, affected, or batch')),
-        compare: Flag.optional(Flag.Path('compare')).pipe(Flag.withDescription('Path to baseline.json to compute deltas and tighten regression budgets')),
-        budgets: Flag.optional(Flag.Path('budgets')).pipe(Flag.withDescription('Path to budgets.json overriding the committed workspace regression budgets')),
-        out: Flag.optional(Flag.Path('out')).pipe(Flag.withDescription('Output path for the structured JSON benchmark report')),
-        markdown: Flag.optional(Flag.Path('markdown')).pipe(Flag.withDescription('Output path for the Markdown summary table (e.g. $GITHUB_STEP_SUMMARY)')),
-        updateBaseline: Flag.optional(Flag.Path('update-baseline')).pipe(Flag.withDescription('Write this run as the new baseline JSON at the given path')),
-        compareUnbatched: Flag.Boolean('compare-unbatched').pipe(Flag.withDefault(false), Flag.withDescription('Also time NX_BATCH_MODE=false on the Oxlint sample to measure batch speedup')),
-        gate: Flag.Boolean('gate').pipe(Flag.withDefault(false), Flag.withDescription('Exit non-zero when any active regression budget fails')),
-        deterministicOnly: Flag.Boolean('deterministic-only').pipe(Flag.withDefault(false), Flag.withDescription('Fail --gate only on deterministic invariants and report timing/RSS breaches as warnings')),
-    },
-    (flags) => Effect.asVoid(runHarness(flags)),
-).pipe(Command.withDescription('Measures Nx graph creation, affected calculation, cache invalidation accuracy, and batched executor throughput'));
+const flags = {
+    suite: Flag.Literals('suite', ['all', 'graph', 'affected', 'batch']).pipe(Flag.withDefault('all'), Flag.withDescription('Benchmark suite to execute: all, graph, affected, or batch')),
+    compare: Flag.optional(Flag.Path('compare')).pipe(Flag.withDescription('Path to baseline.json to compute deltas and tighten regression budgets')),
+    budgets: Flag.optional(Flag.Path('budgets')).pipe(Flag.withDescription('Path to budgets.json overriding the committed workspace regression budgets')),
+    out: Flag.optional(Flag.Path('out')).pipe(Flag.withDescription('Output path for the structured JSON benchmark report')),
+    markdown: Flag.optional(Flag.Path('markdown')).pipe(Flag.withDescription('Output path for the Markdown summary table (e.g. $GITHUB_STEP_SUMMARY)')),
+    updateBaseline: Flag.optional(Flag.Path('update-baseline')).pipe(Flag.withDescription('Write this run as the new baseline JSON at the given path')),
+    compareUnbatched: Flag.Boolean('compare-unbatched').pipe(Flag.withDefault(false), Flag.withDescription('Also time NX_BATCH_MODE=false on the Oxlint sample to measure batch speedup')),
+    gate: Flag.Boolean('gate').pipe(Flag.withDefault(false), Flag.withDescription('Exit non-zero when any active regression budget fails')),
+    deterministicOnly: Flag.Boolean('deterministic-only').pipe(Flag.withDefault(false), Flag.withDescription('Fail --gate only on deterministic invariants and report timing/RSS breaches as warnings')),
+};
+
+const cli = Command.make('nx-bench', flags, runHarness).pipe(Command.withDescription('Measures Nx graph creation, affected calculation, cache invalidation accuracy, and batched executor throughput'));
 
 if (import.meta.main) {
     Command.run(cli, { version: '0.1.0' }).pipe(

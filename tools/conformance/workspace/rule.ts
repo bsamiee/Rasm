@@ -16,9 +16,6 @@ const TSCONFIG_FILE = /^tsconfig(?:\..+)?\.json$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Platforms = Schema.NonEmptyArray(Schema.Literals(['darwin', 'linux', 'win32'])).check(Schema.isUnique());
-const Technologies = Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isUnique());
-const Host = Schema.NonEmptyString;
 const DependencyMap = Schema.optionalKey(Schema.Record(Schema.String, Schema.String));
 const UnknownMap = Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown));
 const CollectionEntries = Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ schema: Schema.optionalKey(Schema.String) })])));
@@ -78,11 +75,11 @@ const ALIGNED_PACKAGES = new Set([NX_MANIFEST.name, ...(readNxMigrateConfig(NX_M
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const METADATA_CHECKS: readonly (readonly [field: string, schema: Schema.Decoder<unknown, never>, hint: string])[] = [
-    ['platforms', Platforms, 'use non-empty subset of darwin, linux, win32'],
-    ['technologies', Technologies, 'use non-empty unique strings'],
-    ['host', Host, 'use a non-empty string'],
-];
+const METADATA_CHECKS = [
+    { field: 'platforms', valid: Schema.is(Schema.NonEmptyArray(Schema.Literals(['darwin', 'linux', 'win32'])).check(Schema.isUnique())), hint: 'use non-empty subset of darwin, linux, win32' },
+    { field: 'technologies', valid: Schema.is(Schema.NonEmptyArray(Schema.NonEmptyString).check(Schema.isUnique())), hint: 'use non-empty unique strings' },
+    { field: 'host', valid: Schema.is(Schema.NonEmptyString), hint: 'use a non-empty string' },
+] as const;
 
 const readJson = <A>(tree: Tree, file: string, schema: Schema.Decoder<A, never>): Option.Option<A> => Option.fromNullishOr(tree.read(file, 'utf-8')).pipe(Option.flatMap(Option.liftThrowable((text: string): unknown => parseJson(text))), Option.flatMap(Schema.decodeUnknownOption(schema)));
 
@@ -219,9 +216,9 @@ const rule = createConformanceRule({
                 ...(installed.length > 1 ? [{ workspaceViolation: true, message: `Installs nx and its migration group at ${installed.join('; ')}, move each to one version` }] : []),
                 ...nodes.flatMap(({ name, data: { tags = [] } }) => tags.filter((tag) => FABRICATED_TAG.test(tag)).map((tag) => ({ sourceProject: name, message: `${name} carries fabricated tag ${tag}, move it to project metadata instead` }))),
                 ...nodes.flatMap(({ name, data: { metadata } }) =>
-                    METADATA_CHECKS.flatMap(([field, schema, hint]) => {
+                    METADATA_CHECKS.flatMap(({ field, valid, hint }) => {
                         const value: unknown = metadata?.[field];
-                        return value === undefined || Schema.is(schema)(value) ? [] : [{ sourceProject: name, message: `${name} states invalid metadata.${field} ${JSON.stringify(value)}, ${hint}` }];
+                        return value === undefined || valid(value) ? [] : [{ sourceProject: name, message: `${name} states invalid metadata.${field} ${JSON.stringify(value)}, ${hint}` }];
                     }),
                 ),
                 ...packageViolations(tree, nodes),

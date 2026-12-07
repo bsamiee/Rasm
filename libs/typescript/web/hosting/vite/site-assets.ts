@@ -3,7 +3,7 @@ import { basename, parse as parsePath, posix, resolve } from 'node:path';
 import type { Color } from '@rasm/color/color';
 import { Array, Cause, Duration, Effect, Exit, FileSystem, Function, Layer, ManagedRuntime, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import type { Declaration, MediaCondition, MediaQuery, Rule, Selector, StyleSheet, TokenOrValue, transformStyleAttribute } from 'lightningcss';
-import { type HtmlTagDescriptor, normalizePath, type Plugin, preprocessCSS, type ResolvedConfig } from 'vite';
+import { type HtmlTagDescriptor, normalizePath, type Plugin, preprocessCSS, type ResolvedConfig, type ViteDevServer } from 'vite';
 import type { WebAppManifest } from 'web-app-manifest';
 import { HostingError } from '#/error';
 
@@ -227,15 +227,8 @@ const expandCssValue = (transformAttribute: typeof transformStyleAttribute, sche
         .trim();
     return { next, changed: pass.changed, unresolved: pass.unresolved };
 };
-const resolveThemeColor = (
-    tools: { readonly parseColor: typeof Color.parse; readonly transformStyleAttribute: typeof transformStyleAttribute },
-    declared: Readonly<Record<typeof Scheme.Type, ReadonlyMap<string, readonly TokenOrValue[]>>>,
-    stylesheet: string,
-    scheme: typeof Scheme.Type,
-    property: `--${string}`,
-): Effect.Effect<Color, HostingError> => {
+const resolveThemeColor = (tools: { readonly parseColor: typeof Color.parse; readonly transformStyleAttribute: typeof transformStyleAttribute }, schemeMap: ReadonlyMap<string, readonly TokenOrValue[]>, stylesheet: string, scheme: typeof Scheme.Type, property: `--${string}`): Effect.Effect<Color, HostingError> => {
     const failed = HostingError.of({ _tag: 'SiteAssetFailed' }, `${stylesheet} ${scheme} ${property}`);
-    const schemeMap = declared[scheme];
     return Effect.try({
         try: () => {
             let current = `var(${property})`;
@@ -280,7 +273,7 @@ const resolveThemeColors = Effect.fnUntraced(function* (resolved: ResolvedConfig
     });
     const sheet = yield* Effect.fromOption(Option.fromUndefinedOr(captured.sheet), failed);
     const declared = extractRootCustomProperties(sheet);
-    const resolveColor = (scheme: typeof Scheme.Type, property: `--${string}`) => resolveThemeColor({ parseColor: Color.parse, transformStyleAttribute: transformAttribute }, declared, stylesheet, scheme, property);
+    const resolveColor = (scheme: typeof Scheme.Type, property: `--${string}`) => resolveThemeColor({ parseColor: Color.parse, transformStyleAttribute: transformAttribute }, declared[scheme], stylesheet, scheme, property);
     const [lightFill, darkFill, lightBackground, darkBackground] = yield* Effect.all([resolveColor('light', fill), resolveColor('dark', fill), resolveColor('light', background), resolveColor('dark', background)]);
     const [lightBackgroundHex, darkBackgroundHex, lightFillHex, darkFillHex] = [formatHex(lightBackground), formatHex(darkBackground), formatHex(lightFill), formatHex(darkFill)] as const;
     const singleScheme = (lightBackground.to('oklch').coords[0] ?? 0) < 0.5 ? 'only dark' : 'only light';
@@ -389,7 +382,7 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
         runtime?: ManagedRuntime.ManagedRuntime<Layer.Success<typeof runtimeLayer>, Layer.Error<typeof runtimeLayer>> | undefined;
         signature?: string;
         watched: ReadonlySet<string>;
-        watcher?: { add: (paths: readonly string[]) => void };
+        watcher?: ViteDevServer['watcher'];
         registeredWatched: ReadonlySet<string>;
     } = {
         watched: new Set(),
@@ -509,7 +502,7 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
             const { config, hot } = this.environment;
             return getRuntime().runPromise(
                 Effect.gen(function* () {
-                    const resolved = Option.getOrUndefined(yield* Effect.option(resolveThemeColors(config, options)));
+                    const resolved = yield* Effect.orElseSucceed(resolveThemeColors(config, options), Function.constUndefined);
                     if (resolved === undefined) {
                         return modules;
                     }

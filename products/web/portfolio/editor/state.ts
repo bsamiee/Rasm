@@ -1,9 +1,9 @@
 import { SchemaValidation } from '@rasm/web-ui/validation/schema';
-import { Array, Effect, Equivalence, Layer, Match, Optic, Option, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, Equivalence, Layer, Match, Optic, Option, Predicate, Schema, String, Struct } from 'effect';
 import { FetchHttpClient, type HttpClientError } from 'effect/http';
 import { type HttpApi, HttpApiClient, type HttpApiEndpoint, type HttpApiGroup } from 'effect/http-api';
 import { Command } from 'effect/ui';
-import { Api, Recovery } from '#/model/api';
+import { Api, PlacementConflict, PreconditionFailed, Recovery } from '#/model/api';
 import { AssetId, Assets } from '#/model/asset';
 import { Composition, type Placement } from '#/model/placement';
 import { Entry, Portfolio, type PortfolioData } from '#/model/portfolio';
@@ -14,18 +14,13 @@ type RequestFailure = (typeof Api extends HttpApi.HttpApi<string, infer Groups> 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PathSegment = Schema.Union([Schema.String, Schema.Int]);
-const IssueEntry = Schema.Struct({ path: Schema.Array(PathSegment), message: Schema.String });
-
 const RequestError = Schema.TaggedUnion({
     SchemaError: {
-        lines: Schema.Array(IssueEntry),
+        lines: Schema.Array(Schema.Struct({ path: Schema.Array(Schema.Union([Schema.String, Schema.Int])), message: Schema.String })),
         fields: Schema.Record(Schema.String, Schema.Array(Schema.String)),
     },
-    PlacementConflict: {
-        placements: Schema.Array(Schema.Struct({ path: Schema.Array(PathSegment), assetId: AssetId })),
-    },
-    PreconditionFailed: { revision: Schema.Natural },
+    PlacementConflict: { placements: Schema.Array(PlacementConflict.fields.placements.value) },
+    PreconditionFailed: { revision: PreconditionFailed.fields.revision },
     UploadRefused: { message: Schema.String },
     Unauthorized: {},
     Forbidden: {},
@@ -113,8 +108,7 @@ const toRequestError = (error: RequestFailure): typeof RequestError.Type =>
                 rawLines.map((line) => ({ path: toPathSegments(line.path), message: line.message })),
                 Equivalence.mapInput(Equivalence.String, ({ path, message }) => `${path.join('.')}:${message}`),
             );
-            const fields = Record.map(SchemaValidation.fieldErrors(issue), (messages) => [...messages]);
-            return { _tag: 'SchemaError' as const, lines: deduped, fields };
+            return { _tag: 'SchemaError' as const, lines: deduped, fields: SchemaValidation.fieldErrors(issue) };
         }),
         Match.tag('PlacementConflict', ({ placements }) => ({ _tag: 'PlacementConflict' as const, placements })),
         Match.tag('PreconditionFailed', ({ revision }) => ({ _tag: 'PreconditionFailed' as const, revision })),

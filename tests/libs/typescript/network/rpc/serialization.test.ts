@@ -1,4 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
+import { assertInstanceOf } from '@effect/vitest/utils';
 import { Serialization } from '@rasm/rpc/serialization';
 import { Bytes, Cause, Effect, Option } from 'effect';
 import { RpcSerialization } from 'effect/rpc';
@@ -16,10 +17,9 @@ describe(Serialization.msgpack, () => {
             const codec = Serialization.msgpack();
             const parser = codec.makeUnsafe();
             const encoded = parser.encode([{ _tag: 'Request', id: '1', tag: 'ping', payload: { ok: true }, headers: [] }, { _tag: 'Ping' }]);
-            assert.isTrue(encoded instanceof Uint8Array);
-            const bytes = encoded instanceof Uint8Array ? encoded : new Uint8Array();
-            const firstHalf = parser.decode(bytes.subarray(0, 5));
-            const secondHalf = parser.decode(bytes.subarray(5));
+            assertInstanceOf(encoded, Uint8Array);
+            const firstHalf = parser.decode(encoded.subarray(0, 5));
+            const secondHalf = parser.decode(encoded.subarray(5));
             assert.deepStrictEqual(firstHalf, []);
             assert.strictEqual(secondHalf.length, 2);
             assert.deepStrictEqual(secondHalf[1], { _tag: 'Ping' });
@@ -65,9 +65,8 @@ describe(Serialization.contentLength, () => {
                 },
             });
             const encoded = parser.encode({ _tag: 'Request', id: 'req-1', tag: 'sum', payload: { a: 1, b: 2 }, headers: [] });
-            assert.isTrue(encoded instanceof Uint8Array);
-            const bytes = encoded instanceof Uint8Array ? encoded : new Uint8Array();
-            const decoded = [...parser.decode(bytes.subarray(0, 12)), ...parser.decode(bytes.subarray(12))];
+            assertInstanceOf(encoded, Uint8Array);
+            const decoded = [...parser.decode(encoded.subarray(0, 12)), ...parser.decode(encoded.subarray(12))];
             assert.strictEqual(decoded.length, 1);
             const smuggled = ENCODER.encode('Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}');
             assert.throws(() => {

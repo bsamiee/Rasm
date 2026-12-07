@@ -27,100 +27,91 @@ class Binding extends Data.Class<{ readonly origin: string; readonly agent: Opti
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Bindings extends Context.Service<
-    Bindings,
-    {
-        readonly describe: (tool: string, server: Option.Option<ToolMcpServer>) => Effect.Effect<void>;
-        readonly local: (tool: string) => Effect.Effect<boolean>;
-        readonly bind: (tool: string, agent: Option.Option<string>) => Effect.Effect<Option.Option<string>>;
-        readonly report: (agent: string) => Effect.Effect<void>;
-    }
->()('@rasm/risman/hooks/register/Bindings') {
-    static readonly layer = Layer.effect(
-        Bindings,
-        Effect.gen(function* () {
-            const [engine, http] = yield* Effect.all([Engine, HttpClient.HttpClient]);
-            const show = (handle: string, rows: Record.ReadonlyRecord<string, string>) => Effect.catchCause(engine.deliver(Engine.Delivery.Band({ group: handle, rows })), Effect.logWarning);
-            const forget = (follower: Follower) => held.pipe(SynchronizedRef.update(HashMap.modifyAt(follower.binding, (kept) => Option.filter(kept, (each) => each !== follower))));
-            const [origins, bound, held, polls] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, string>>({}), Ref.make<Record.ReadonlyRecord<string, boolean>>({}), SynchronizedRef.make(HashMap.empty<Binding, Follower>()), FiberMap.make<string>()]);
-            const deliver = Effect.fnUntraced(function* (follower: Follower, revision: number, polled: typeof HandlesApi.PollResult.Type) {
-                const rows = Record.fromIterableWith(polled.rows.items, ({ key, text }) => [follower.urls.press({ params: { handle: follower.handle, key } }), text]);
-                yield* Effect.when(show(follower.handle, rows), Effect.succeed(polled.rows.revision !== revision));
-                const idle = !(yield* engine.isRunning(follower.binding.agent));
-                yield* Array.last(polled.notices).pipe(
-                    Option.filter(() => !idle || polled.notices.some(Struct.get('wake'))),
-                    Option.match({
-                        onNone: () => Effect.void,
-                        onSome: ({ sequence }) => engine.deliver(Engine.Delivery.Message({ agent: follower.binding.agent, text: Array.map(polled.notices, Struct.get('text')).join('\n') })).pipe(Effect.andThen(Ref.set(follower.after, sequence))),
-                    }),
-                );
-                return polled.rows.revision;
+class Bindings extends Context.Service<Bindings>()('@rasm/risman/hooks/register/Bindings', {
+    make: Effect.gen(function* () {
+        const [engine, http] = yield* Effect.all([Engine, HttpClient.HttpClient]);
+        const show = (handle: string, rows: Record.ReadonlyRecord<string, string>) => Effect.catchCause(engine.deliver(Engine.Delivery.Band({ group: handle, rows })), Effect.logWarning);
+        const forget = (follower: Follower) => held.pipe(SynchronizedRef.update(HashMap.modifyAt(follower.binding, (kept) => Option.filter(kept, (each) => each !== follower))));
+        const [origins, bound, held, polls] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, string>>({}), Ref.make<Record.ReadonlyRecord<string, boolean>>({}), SynchronizedRef.make(HashMap.empty<Binding, Follower>()), FiberMap.make<string>()]);
+        const deliver = Effect.fnUntraced(function* (follower: Follower, revision: number, polled: typeof HandlesApi.PollResult.Type) {
+            const rows = Record.fromIterableWith(polled.rows.items, ({ key, text }) => [follower.urls.press({ params: { handle: follower.handle, key } }), text]);
+            yield* Effect.when(show(follower.handle, rows), Effect.succeed(polled.rows.revision !== revision));
+            const idle = !(yield* engine.isRunning(follower.binding.agent));
+            yield* Array.last(polled.notices).pipe(
+                Option.filter(() => !idle || polled.notices.some(Struct.get('wake'))),
+                Option.match({
+                    onNone: () => Effect.void,
+                    onSome: ({ sequence }) => engine.deliver(Engine.Delivery.Message({ agent: follower.binding.agent, text: Array.map(polled.notices, Struct.get('text')).join('\n') })).pipe(Effect.andThen(Ref.set(follower.after, sequence))),
+                }),
+            );
+            return polled.rows.revision;
+        });
+        const round = Effect.fnUntraced(function* (follower: Follower, revision: number) {
+            const { agent } = follower.binding;
+            const idle = !(yield* engine.isRunning(agent));
+            const turned = engine.turns.pipe(
+                Stream.filter((running) => HashSet.has(running, agent) === idle),
+                Stream.runHead,
+                Effect.as(Option.none()),
+            );
+            const query = { after: yield* Ref.get(follower.after), rows: revision, idle, wait: Duration.toSeconds(HTTP_FETCH_LIMIT) / 2 };
+            const polled = yield* follower.api.poll({ params: { handle: follower.handle }, query }).pipe(
+                Effect.tapError(() => show(follower.handle, {})),
+                Effect.tapErrorTag('NotFound', () => forget(follower)),
+                Effect.asSome,
+                Effect.raceFirst(turned),
+            );
+            const next = yield* Option.match(polled, { onNone: () => Effect.succeed(revision), onSome: (answer) => deliver(follower, revision, answer) });
+            return [Array.empty<never>(), Option.some(next)] as const;
+        });
+        const follow = (follower: Follower) =>
+            Stream.paginate(0, (revision: number) => round(follower, revision)).pipe(
+                Stream.runDrain,
+                Effect.catchCause((cause) => Effect.logWarning('poll ended', cause)),
+                Effect.annotateLogs({ origin: follower.binding.origin, handle: follower.handle }),
+            );
+        const bind = Effect.fnUntraced(function* (binding: Binding, bindings: HashMap.HashMap<Binding, Follower>) {
+            const api = yield* Effect.provideService(HttpApiClient.make(HandlesApi, { baseUrl: binding.origin }), HttpClient.HttpClient, http);
+            const claimed = yield* Effect.result(api.bind());
+            const answered = Result.match(claimed, {
+                onSuccess: Function.constTrue,
+                onFailure: (failure) => HttpClientError.isHttpClientError(failure) && Option.exists(Option.fromUndefinedOr(failure.response), ({ status }) => status < HttpStatus.fromLiteral('InternalServerError')),
             });
-            const round = Effect.fnUntraced(function* (follower: Follower, revision: number) {
-                const { agent } = follower.binding;
-                const idle = !(yield* engine.isRunning(agent));
-                const turned = engine.turns.pipe(
-                    Stream.filter((running) => HashSet.has(running, agent) === idle),
-                    Stream.runHead,
-                    Effect.as(Option.none<typeof HandlesApi.PollResult.Type>()),
+            yield* bound.pipe(Ref.update(Record.set(binding.origin, Result.isSuccess(claimed))), Effect.when(Effect.succeed(answered)));
+            const { handle } = yield* Effect.fromResult(claimed);
+            const follower: Follower = { binding, handle, api, urls: HttpApiClient.urlBuilder(HandlesApi, { baseUrl: binding.origin }), after: yield* Ref.make(0) };
+            yield* FiberMap.run(polls, handle, follow(follower));
+            return [handle, HashMap.set(bindings, binding, follower)] as const;
+        });
+        const resume = (agent: Option.Option<string>) => held.pipe(SynchronizedRef.get, Effect.map(HashMap.filter(owns(agent))), Effect.map(HashMap.values), Effect.flatMap(Effect.forEach((follower) => FiberMap.run(polls, follower.handle, follow(follower), { onlyIfMissing: true }), { discard: true })));
+        const release = (owned: (follower: Follower) => boolean) =>
+            held.pipe(
+                SynchronizedRef.getAndUpdate(HashMap.filter(Predicate.not(owned))),
+                Effect.map(HashMap.filter(owned)),
+                Effect.map(HashMap.values),
+                Effect.flatMap(Effect.forEach((follower) => FiberMap.remove(polls, follower.handle).pipe(Effect.andThen(show(follower.handle, {})), Effect.andThen(follower.api.release({ params: { handle: follower.handle } })), Effect.catchCause(Effect.logWarning)), { concurrency: 'unbounded', discard: true })),
+            );
+        yield* Effect.addFinalizer(() => release(Function.constTrue));
+        yield* engine.turns.pipe(Stream.runForEach(Effect.forEach(resume, { discard: true })), Effect.forkScoped);
+        yield* engine.invalidate('tool.describe');
+        return {
+            describe: (tool: string, server: Option.Option<ToolMcpServer>) => Ref.update(origins, (known) => server.pipe(Option.flatMap(loopback), Option.match({ onNone: () => Record.remove(known, tool), onSome: (origin) => Record.set(known, tool, origin) }))),
+            local: (tool: string) => Ref.get(origins).pipe(Effect.map((known) => Record.has(known, tool))),
+            bind: Effect.fnUntraced(function* (tool: string, agent: Option.Option<string>) {
+                yield* resume(agent);
+                const servers = yield* Ref.get(bound);
+                const origin = yield* Record.get(yield* Ref.get(origins), tool).pipe(
+                    Option.filter((at) => Option.getOrElse(Record.get(servers, at), Function.constTrue)),
+                    Effect.fromOption,
                 );
-                const query = { after: yield* Ref.get(follower.after), rows: revision, idle, wait: Duration.toSeconds(HTTP_FETCH_LIMIT) / 2 };
-                const polled = yield* follower.api.poll({ params: { handle: follower.handle }, query }).pipe(
-                    Effect.tapError(() => show(follower.handle, {})),
-                    Effect.tapErrorTag('NotFound', () => forget(follower)),
-                    Effect.asSome,
-                    Effect.raceFirst(turned),
-                );
-                const next = yield* Option.match(polled, { onNone: () => Effect.succeed(revision), onSome: (answer) => deliver(follower, revision, answer) });
-                return [Array.empty<never>(), Option.some(next)] as const;
-            });
-            const follow = (follower: Follower) =>
-                Stream.paginate(0, (revision: number) => round(follower, revision)).pipe(
-                    Stream.runDrain,
-                    Effect.catchCause((cause) => Effect.logWarning('poll ended', cause)),
-                    Effect.annotateLogs({ origin: follower.binding.origin, handle: follower.handle }),
-                );
-            const bind = Effect.fnUntraced(function* (binding: Binding, bindings: HashMap.HashMap<Binding, Follower>) {
-                const api = yield* Effect.provideService(HttpApiClient.make(HandlesApi, { baseUrl: binding.origin }), HttpClient.HttpClient, http);
-                const claimed = yield* Effect.result(api.bind());
-                const answered = Result.match(claimed, {
-                    onSuccess: Function.constTrue,
-                    onFailure: (failure) => HttpClientError.isHttpClientError(failure) && Option.exists(Option.fromUndefinedOr(failure.response), ({ status }) => status < HttpStatus.fromLiteral('InternalServerError')),
-                });
-                yield* bound.pipe(Ref.update(Record.set(binding.origin, Result.isSuccess(claimed))), Effect.when(Effect.succeed(answered)));
-                const { handle } = yield* Effect.fromResult(claimed);
-                const follower: Follower = { binding, handle, api, urls: HttpApiClient.urlBuilder(HandlesApi, { baseUrl: binding.origin }), after: yield* Ref.make(0) };
-                yield* FiberMap.run(polls, handle, follow(follower));
-                return [handle, HashMap.set(bindings, binding, follower)] as const;
-            });
-            const resume = (agent: Option.Option<string>) => held.pipe(SynchronizedRef.get, Effect.map(HashMap.filter(owns(agent))), Effect.map(HashMap.values), Effect.flatMap(Effect.forEach((follower) => FiberMap.run(polls, follower.handle, follow(follower), { onlyIfMissing: true }), { discard: true })));
-            const release = (owned: (follower: Follower) => boolean) =>
-                held.pipe(
-                    SynchronizedRef.getAndUpdate(HashMap.filter(Predicate.not(owned))),
-                    Effect.map(HashMap.filter(owned)),
-                    Effect.map(HashMap.values),
-                    Effect.flatMap(Effect.forEach((follower) => FiberMap.remove(polls, follower.handle).pipe(Effect.andThen(show(follower.handle, {})), Effect.andThen(follower.api.release({ params: { handle: follower.handle } })), Effect.catchCause(Effect.logWarning)), { concurrency: 'unbounded', discard: true })),
-                );
-            yield* Effect.addFinalizer(() => release(Function.constTrue));
-            yield* engine.turns.pipe(Stream.runForEach(Effect.forEach(resume, { discard: true })), Effect.forkScoped);
-            yield* engine.invalidate('tool.describe');
-            return {
-                describe: (tool, server) => Ref.update(origins, (known) => server.pipe(Option.flatMap(loopback), Option.match({ onNone: () => Record.remove(known, tool), onSome: (origin) => Record.set(known, tool, origin) }))),
-                local: (tool) => Ref.get(origins).pipe(Effect.map((known) => Record.has(known, tool))),
-                bind: Effect.fnUntraced(function* (tool: string, agent: Option.Option<string>) {
-                    yield* resume(agent);
-                    const servers = yield* Ref.get(bound);
-                    const origin = yield* Record.get(yield* Ref.get(origins), tool).pipe(
-                        Option.filter((at) => Option.getOrElse(Record.get(servers, at), Function.constTrue)),
-                        Effect.fromOption,
-                    );
-                    const binding = new Binding({ origin, agent });
-                    return yield* SynchronizedRef.modifyEffect(held, (known) => known.pipe(HashMap.get(binding), Option.match({ onNone: () => bind(binding, known), onSome: (follower) => Effect.succeed([follower.handle, known] as const) })));
-                }, Effect.option),
-                report: (agent) => Option.some(agent).pipe(owns, release),
-            };
-        }),
-    );
+                const binding = new Binding({ origin, agent });
+                return yield* SynchronizedRef.modifyEffect(held, (known) => known.pipe(HashMap.get(binding), Option.match({ onNone: () => bind(binding, known), onSome: (follower) => Effect.succeed([follower.handle, known] as const) })));
+            }, Effect.option),
+            report: (agent: string) => Option.some(agent).pipe(owns, release),
+        } as const;
+    }),
+}) {
+    static readonly layer = Layer.effect(Bindings, Bindings.make);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

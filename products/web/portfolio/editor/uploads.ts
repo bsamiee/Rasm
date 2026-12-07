@@ -1,7 +1,7 @@
 import { ActionMenu } from '@rasm/web-ui/interaction/action-menu';
 import { Array, ByteSize, Match, Result, String } from 'effect';
 import type { Html } from 'effect/ui/html';
-import { Button, FileDrop, Progress } from 'effect/ui/kit';
+import { Button, FileDrop, type FileDropRejectReason, Progress } from 'effect/ui/kit';
 import { Choice } from '#/editor/choice';
 import { EditorState } from '#/editor/state';
 import { Labels } from '#/media/labels';
@@ -10,25 +10,17 @@ import type { Entry } from '#/model/portfolio';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const statusText = (item: typeof EditorState.UploadItem.Type): string =>
+const uploadProgress = (item: typeof EditorState.UploadItem.Type) =>
     Match.value(item.status).pipe(
-        Match.when('queued', () => 'Queued'),
-        Match.when('reading', () => 'Reading file…'),
-        Match.when('uploading', () => (item.total > 0 ? `Uploading ${Math.round((item.uploaded / item.total) * 100)}%` : 'Uploading…')),
-        Match.when('saving', () => 'Saving file…'),
-        Match.when('done', () => 'Uploaded'),
-        Match.when('failed', () => item.error ?? 'Upload failed'),
-        Match.exhaustive,
-    );
-
-const progressValue = (item: typeof EditorState.UploadItem.Type): number | null =>
-    Match.value(item.status).pipe(
-        Match.when('queued', () => 0),
-        Match.when('reading', () => null),
-        Match.when('uploading', () => (item.total > 0 ? Math.min(100, (item.uploaded / item.total) * 100) : null)),
-        Match.when('saving', () => null),
-        Match.when('done', () => 100),
-        Match.when('failed', () => 0),
+        Match.when('queued', () => ({ value: 0, valueText: 'Queued' })),
+        Match.when('reading', () => ({ value: null, valueText: 'Reading file…' })),
+        Match.when('uploading', () => {
+            const percent = item.total > 0 ? (item.uploaded / item.total) * 100 : null;
+            return percent === null ? { value: null, valueText: 'Uploading…' } : { value: Math.min(100, percent), valueText: `Uploading ${Math.round(percent)}%` };
+        }),
+        Match.when('saving', () => ({ value: null, valueText: 'Saving file…' })),
+        Match.when('done', () => ({ value: 100, valueText: 'Uploaded' })),
+        Match.when('failed', () => ({ value: 0, valueText: item.error ?? 'Upload failed' })),
         Match.exhaustive,
     );
 
@@ -47,7 +39,7 @@ const Uploads = <Msg>(
         readonly onSelectFile: (id: string | null) => Msg;
         readonly onFileDestination: (id: string, target: typeof EditorState.UploadDestination.Type) => Msg;
         readonly onPicked: (files: readonly File[]) => Msg;
-        readonly onRejected: (reason: 'file-too-large' | 'invalid-type' | 'too-many-files', files: readonly File[]) => Msg;
+        readonly onRejected: (reason: FileDropRejectReason, files: readonly File[]) => Msg;
         readonly onStartAll: Msg;
         readonly onRetry: (id: string) => Msg;
         readonly onRemove: (id: string) => Msg;
@@ -169,7 +161,7 @@ const Uploads = <Msg>(
                                           .children(h.span.class('asset-name').children(item.name), h.span.class('meta-line').children(Labels.joinDetails([Labels.format.bytes(ByteSize.bytes(item.size)), targets.find((option) => option.id === EditorState.destinationKey(item.destination))?.label ?? 'Removed entry']))),
                                       Progress(h, {
                                           key: `progress-${item.id}`,
-                                          props: { value: progressValue(item), valueText: statusText(item) },
+                                          props: uploadProgress(item),
                                           view: (progress) =>
                                               progress.root(h.div.class('upload-progress').attr('aria-label', `${item.name} upload progress`)).children(progress.value(h.span.class('meta-line')), progress.track(h.div.class('upload-progress-track')).children(progress.indicator(h.div.class('upload-progress-fill')))),
                                       }),

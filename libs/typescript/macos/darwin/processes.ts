@@ -12,16 +12,6 @@ interface ProcessIdentity {
     readonly pid: number;
     readonly started: DateTime.Utc;
 }
-interface ProcessSnapshot extends ProcessIdentity {
-    readonly ppid: number;
-    readonly pgid: number;
-    readonly uid: number;
-    readonly ruid: number;
-    readonly rgid: number;
-    readonly stat: keyof typeof sdk.enumerations.p_stat;
-    readonly comm: string;
-    readonly executable: Option.Option<string>;
-}
 type SigningInfoFlag<Target> = Target extends string ? Exclude<keyof typeof SIGNING_INFO_FLAGS, 'kSecCSDynamicInformation'> : keyof typeof SIGNING_INFO_FLAGS;
 type Validity<Target> = keyof typeof sdk.enumerations.SecCSFlags | (Target extends string ? keyof typeof sdk.enumerations.SecStaticCodeCheckValidity : never);
 
@@ -93,7 +83,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             }
             const executable = length > 0 ? Option.some(path.toString('utf-8', 0, length)) : Option.none<string>();
             const decoded = decodeKinfo(record);
-            const found: ProcessSnapshot = {
+            const found = {
                 pid,
                 started: readStartTime(decoded),
                 ppid: decoded['kp_eproc.e_ppid'],
@@ -104,11 +94,11 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 stat: yield* Ffi.decodeEnum(p_stat, decoded['kp_proc.p_stat'], call('instance', 'sysctl', pid)),
                 comm: decoded['kp_proc.p_comm'],
                 executable,
-            };
+            } as const;
             yield* verify(found, 'instance');
             return found;
         });
-        const list: Effect.Effect<readonly ProcessSnapshot[], PlatformError.PlatformError> = Effect.suspend(() => {
+        const list: Effect.Effect<readonly Effect.Success<ReturnType<typeof instance>>[], PlatformError.PlatformError> = Effect.suspend(() => {
             clearErrno();
             const initial = native.proc_listallpids(null, 0);
             if (initial < 0) {

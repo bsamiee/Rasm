@@ -18,7 +18,6 @@ const printers = (origin: Origin): readonly string[] =>
         Match.tag('Variable', ({ origins }) => [...origins].flatMap(printers)),
         Match.orElse(() => []),
     );
-const flat = (held: readonly Invocation[]): readonly Invocation[] => held.flatMap((invocation) => [invocation, ...flat(invocation.inner)]);
 const known = (fields: Invocation['reads']) => Array.getSomes(fields.map(Struct.get('text'))).filter((text) => !text.endsWith('/**'));
 const heard = (invocation: Invocation, all: readonly Invocation[], files: ReadonlyMap<string, string>): Option.Option<string> =>
     Match.valueTags(invocation.stdin, {
@@ -87,7 +86,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('walk', (suite) => {
             const file = yield* oracle.written(sourced);
             const script = yield* shell.read(source.replaceAll('{file}', file).replaceAll('{dir}', path.dirname(file)), { dialect: kind === 'aliased' ? yield* probed('zsh', environment) : named[kind], cwd: oracle.fixture });
             const [invocations, { records }] = yield* Effect.all([script.invocations, oracle.run(script.argv(), environment, oracle.fixture)]);
-            const all = flat(invocations);
+            const all = invocations.flatMap(Struct.get('leaves'));
             const under = all.filter(({ within: [closest] }) => wrapper === '' || (closest?._tag === 'Wrapper' && closest.name === wrapper) || (closest?._tag === 'File' && closest.path.endsWith(`/${wrapper}`)));
             const printed = Array.dedupe(
                 under

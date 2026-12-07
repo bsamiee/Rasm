@@ -15,12 +15,8 @@ import { skills } from '#/hooks/skills';
 type Mcp = typeof Action.cases.Mcp.Type;
 type Agent = Action['agent'];
 type Memory = ReturnType<typeof compiled>;
+type Form = ReturnType<typeof form>;
 type Opened = HashSet.HashSet<{ readonly agent: Agent; readonly memory: string }>;
-interface Form {
-    readonly program: string;
-    readonly words: readonly string[];
-    readonly flags: readonly string[];
-}
 interface Reach {
     readonly paths: readonly string[];
     readonly invocations: readonly Invocation[];
@@ -42,7 +38,7 @@ const POINTER: readonly (readonly [RegExp, string])[] = [
 
 const Texts = Schema.Array(Schema.String);
 const Tools = Schema.Array(Schema.Struct({ name: Schema.String, input: Schema.Record(Schema.String, Texts) }));
-const form = (written: string): Form => {
+const form = (written: string) => {
     const [program = written, ...rest] = written.split(' ');
     return { program, words: rest.filter((word) => !word.startsWith('-')), flags: rest.filter((word) => word.startsWith('-')) };
 };
@@ -55,10 +51,8 @@ class Row extends Schema.Opaque<Row>()(
         triggers: Schema.Struct({ paths: Texts, programs: Texts, tools: Tools, output: Texts, refuse: Schema.Struct({ programs: Texts, tools: Tools }) }),
     }),
 ) {}
-const compiled = ({ memory, description, file, triggers: { paths, programs, tools, output, refuse } }: Row) => ({
-    memory,
-    description,
-    file,
+const compiled = ({ triggers: { paths, programs, tools, output, refuse }, ...memory }: Row) => ({
+    ...memory,
     paths: paths.map((path) => Glob.make(path, { dot: true })),
     programs: programs.map(form),
     tools: named(tools),
@@ -118,7 +112,7 @@ const triggers = (heard: ReturnType<typeof told>) => {
         'memory.write': { action: 'Write', decide: ({ agent, path }) => heard(agent, { ...none, paths: [path] }) },
         'memory.edit': { action: 'Edit', decide: ({ agent, path }) => heard(agent, { ...none, paths: [path] }) },
         'memory.shell': { action: 'Shell', decide: (_, { action: { agent }, invocations }) => heard(agent, { ...none, invocations, paths: touched(invocations) }) },
-        'memory.tool': { action: 'Mcp', decide: ({ agent, server, tool, input }) => heard(agent, { ...none, tool: Option.some({ server, tool, input }) }) },
+        'memory.tool': { action: 'Mcp', decide: (action) => heard(action.agent, { ...none, tool: Option.some(action) }) },
         'memory.output': {
             action: 'Output',
             decide: ({ agent, text, readOnly }) => (readOnly ? [] : Effect.map(heard(agent, { ...none, output: Option.some(text) }), Array.filter(Policy.Verdict.$is('Note')))),

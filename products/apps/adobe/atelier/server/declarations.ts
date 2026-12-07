@@ -22,14 +22,7 @@ import { McpSchema } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
-type Catalog = Effect.Success<ReturnType<typeof readDeclarations>>;
-type CatalogError = Effect.Error<typeof readInstalledOmv> | Effect.Error<ReturnType<typeof readDeclarations>> | Effect.Error<ReturnType<typeof readInstalledManifest>> | Effect.Error<ReturnType<typeof readDocuments>> | Cause.NoSuchElementError;
-interface DeclarationsShape {
-    readonly index: (host: typeof Host.Type) => Effect.Effect<Catalog['index'], CatalogError>;
-    readonly definition: (host: typeof Host.Type, name: string) => Effect.Effect<Effect.Success<ReturnType<Catalog['definition']>>, CatalogError | Effect.Error<ReturnType<Catalog['definition']>>>;
-    readonly check: (row: Listed, program: string, line: (at: number) => Option.Option<number>) => Effect.Effect<void, CatalogError | Cause.IllegalArgumentError, Effect.Services<typeof ToolCall>>;
-}
+type CatalogError = Effect.Error<typeof readInstalledOmv | ReturnType<typeof readDeclarations | typeof readInstalledManifest | typeof readDocuments>> | Cause.NoSuchElementError;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -48,7 +41,7 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Declarations extends Context.Service<Declarations, DeclarationsShape>()('@rasm/atelier/declarations', {
+class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
         const [{ entries: rows }, server, { cache }, scope] = yield* Effect.all([ApplicationCatalog, Server, Cli, Effect.scope]);
         const opened = yield* TypeScriptDeclarations.open(join(import.meta.dirname, 'node_modules'), Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea)).pipe(Scope.provide(scope), cacheSuccess);
@@ -64,9 +57,8 @@ class Declarations extends Context.Service<Declarations, DeclarationsShape>()('@
             }),
         );
         const aftereffects = yield* Effect.cached(readDocuments(AFTEREFFECTS));
-        const catalogs = { illustrator, mediaencoder, aftereffects };
-        const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<typeof catalogs.illustrator>, Effect.Error<(typeof catalogs)[keyof typeof catalogs]>>> = { ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))), ...catalogs };
-        const check = Effect.fnUntraced(function* (row: Listed, program: string, line: (at: number) => Option.Option<number>) {
+        const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<ReturnType<typeof readDeclarations>>, CatalogError>> = { ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))), illustrator, mediaencoder, aftereffects };
+        const check = Effect.fnUntraced(function* (row: Effect.Success<typeof rows>[number], program: string, line: (at: number) => Option.Option<number>): Effect.fn.Return<void, CatalogError | Cause.IllegalArgumentError> {
             const host = Option.getOrUndefined(Record.get(PRODUCTS, row.product));
             if (host === undefined) {
                 return;
@@ -87,7 +79,7 @@ class Declarations extends Context.Service<Declarations, DeclarationsShape>()('@
                 ].join('\n'),
             );
         });
-        return { index: (host: typeof Host.Type) => Effect.map(resolved[host], Struct.get('index')), definition: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (catalog) => catalog.definition(name)), check };
+        return { index: (host: typeof Host.Type) => Effect.map(resolved[host], Struct.get('index')), definition: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (catalog) => catalog.definition(name)), check } as const;
     }),
 }) {
     static readonly layer = Layer.effect(Declarations, Declarations.make);

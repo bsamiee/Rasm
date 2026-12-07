@@ -8,6 +8,7 @@ import { context, type DiagLogger, DiagLogLevel, diag, logs, metrics, propagatio
 import type { config as OtelConfigApi } from '@opentelemetry/api-config';
 import { diagLogLevelFromString, getStringFromEnv, W3CTraceContextPropagator } from '@opentelemetry/core';
 import { EnvironmentGetter } from '@opentelemetry/propagator-env-carrier';
+import type { ConfigurationModel, MetricProducerConfigModel } from '@opentelemetry/sdk-config';
 import type { IMetricReader, MetricProducer, PushMetricExporter } from '@opentelemetry/sdk-metrics';
 import type { StartSdkFromConfigOptions, StartSdkFromEnvOptions } from '@opentelemetry/sdk-node';
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
@@ -23,14 +24,12 @@ import { SystemLog } from '#/system-log';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type DeclarativeConfig = Parameters<NonNullable<StartSdkFromConfigOptions['customizeConfig']>>[0];
-
 type Sink = Logger.Logger<unknown, unknown> | Effect.Effect<Logger.Logger<unknown, unknown>, never, Scope.Scope>;
 
 interface NodeOptions {
     readonly resource: Parameters<typeof configToAttributes>[0];
     readonly level?: LogLevel.LogLevel | undefined;
-    readonly filter?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined;
+    readonly filter?: typeof LogFilter.Scopes.Type | undefined;
     readonly file?: { readonly path: string; readonly rotation?: Parameters<typeof RotatingFile.toLogger>[2] | undefined } | undefined;
     readonly sinks?: readonly Sink[] | undefined;
     readonly metrics?: false | Parameters<typeof NodeMetrics.layer>[0] | undefined;
@@ -305,12 +304,12 @@ const readSignalExporters = Effect.fnUntraced(function* (variable: string, suppo
     return valid;
 });
 
-const appendEffectProducer = (producers: readonly Record<string, object | null | undefined>[] | null | undefined, entry: Record<string, object | null | undefined>) => {
+const appendEffectProducer = (producers: readonly MetricProducerConfigModel[] | null | undefined, entry: MetricProducerConfigModel) => {
     const existing = producers ?? [];
     return existing.some((producer) => Predicate.isObject(producer) && 'effect' in producer) ? [...existing] : [...existing, entry];
 };
 
-const attachEffectProducers = (meterProvider: DeclarativeConfig['meter_provider'] | null) => {
+const attachEffectProducers = (meterProvider: ConfigurationModel['meter_provider'] | null) => {
     if (Predicate.isNullish(meterProvider) || !globalThis.Array.isArray(meterProvider.readers)) {
         return;
     }
@@ -374,7 +373,7 @@ const startFromConfigFile = Effect.fnUntraced(function* (configFile: string, opt
         return Layer.empty;
     }
     const [{ startNodeSdk }, { config: otelConfig }, { mergeResourceAttributesConfig }, { makeProducer }] = loaded.value;
-    const inspected: { customized: boolean; disabled: boolean; logLevel: DeclarativeConfig['log_level'] } = { customized: false, disabled: false, logLevel: undefined };
+    const inspected: { customized: boolean; disabled: boolean; logLevel: ConfigurationModel['log_level'] } = { customized: false, disabled: false, logLevel: undefined };
     const componentProviderRegistries: NonNullable<StartSdkFromConfigOptions['componentProviderRegistries']> = [
         {
             MetricProducer: {
@@ -382,7 +381,7 @@ const startFromConfigFile = Effect.fnUntraced(function* (configFile: string, opt
             },
         },
     ];
-    const customizeConfig = (config: DeclarativeConfig) => {
+    const customizeConfig = (config: ConfigurationModel) => {
         const disabled = config.disabled === true;
         inspected.customized = true;
         inspected.disabled = disabled;
@@ -506,7 +505,7 @@ const processHooksLayer = (path?: string) =>
         yield* Effect.addFinalizer(reportScopeFailure);
     }).pipe(Layer.effectDiscard);
 
-const systemAndFilterLayer = Effect.fnUntraced(function* (record: ReturnType<typeof LogRecord.make>, serviceName: string, level: LogLevel.LogLevel, filter: Record.ReadonlyRecord<string, LogLevel.LogLevel>) {
+const systemAndFilterLayer = Effect.fnUntraced(function* (record: ReturnType<typeof LogRecord.make>, serviceName: string, level: LogLevel.LogLevel, filter: typeof LogFilter.Scopes.Type) {
     const service = yield* Effect.serviceOption(SystemLog);
     const write = Option.isSome(service) ? yield* Effect.option(service.value.open(serviceName).pipe(Effect.tapError((error) => Effect.logWarning('system log unavailable', Cause.fail(error))))) : Option.none();
     if (Option.isNone(write)) {

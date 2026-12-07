@@ -11,6 +11,16 @@ vi.mock(import('node:process'), async (actual) => {
     return { ...(await actual()), platform };
 });
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const MARKER = {
+    FileVersion: 3,
+    Version: 1,
+    VersionName: '1.2.3',
+    FabURL: 'https://www.fab.com/listings/00000000-0000-0000-0000-000000000000',
+    Modules: [{ Name: 'Marker', Type: 'Runtime', PlatformAllowList: ['Mac', 'Linux'] }],
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const listed = (workspace: Workspace, archive: string) => {
@@ -47,18 +57,6 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
                 'esac',
             ].join('\n'),
         });
-        const uplugin = JSON.stringify(
-            {
-                FileVersion: 3,
-                Version: 1,
-                VersionName: '1.2.3',
-                FabURL: 'https://www.fab.com/listings/00000000-0000-0000-0000-000000000000',
-                Modules: [{ Name: 'Marker', Type: 'Runtime', PlatformAllowList: ['Mac', 'Linux'] }],
-                nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib', target: 'install', configuration: 'unreal' } } },
-            },
-            null,
-            4,
-        );
         workspace.write({
             '.gitignore': '.artifacts\n.bin\n*.log\nbuild\n',
             'CMakePresets.json': '{ "version": 8 }',
@@ -73,7 +71,7 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
                 String.raw`printf "*\n" > "$pkg/Source/ThirdParty/Native/Mac/.gitignore"`,
             ].join('\n'),
             'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
-            'Plugins/Marker/Marker.uplugin': uplugin,
+            'Plugins/Marker/Marker.uplugin': JSON.stringify({ ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib', target: 'install', configuration: 'unreal' } } } }, null, 4),
             'Plugins/Marker/Source/Marker/Marker.cpp': '// Copyright 2026 Rasm. All Rights Reserved.\nint marker() { return 0; }\n',
         });
         chmodSync(join(workspace.root, 'Engine/Engine/Build/BatchFiles/RunUAT.sh'), 0o755);
@@ -106,25 +104,13 @@ describe('@rasm/nx-unreal build, check, pack, and install', () => {
     });
 
     it('installs into available enabling hosts when another enabling host engine is absent and excludes generated ThirdParty .gitignore from Fab archives', async ({ workspace }) => {
-        const uplugin = JSON.stringify(
-            {
-                FileVersion: 3,
-                Version: 1,
-                VersionName: '1.2.3',
-                FabURL: 'https://www.fab.com/listings/00000000-0000-0000-0000-000000000000',
-                Modules: [{ Name: 'Marker', Type: 'Runtime', PlatformAllowList: ['Mac', 'Linux'] }],
-                nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } },
-            },
-            null,
-            4,
-        );
         workspace.write({
             '.gitignore': '.artifacts\n',
             'libs/native/project.json': '{ "name": "native_lib" }',
             'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
             'GamePresent/GamePresent.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
             'GameMissing/GameMissing.uproject': '{ "FileVersion": 3, "EngineAssociation": "../NoEngine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
-            'Plugins/Marker/Marker.uplugin': uplugin,
+            'Plugins/Marker/Marker.uplugin': JSON.stringify({ ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } } }, null, 4),
             'Plugins/Marker/Source/Marker/Marker.cpp': '// Copyright 2026 Rasm. All Rights Reserved.\nint marker() { return 0; }\n',
             'Plugins/Marker/Source/ThirdParty/Native/Mac/.gitignore': '*\n',
             '.artifacts/unreal/Marker/package/5.6/Marker/Source/ThirdParty/Native/Mac/lib/native.a': 'lib',

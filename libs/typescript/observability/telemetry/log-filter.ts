@@ -117,13 +117,7 @@ const matchScope = (name: string, scopes: Record.ReadonlyRecord<string, LogLevel
     return dot <= 0 ? Option.none() : matchScope(name.slice(0, dot), scopes);
 };
 
-const matchSpan = (span: Tracer.AnySpan | undefined, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): Option.Option<LogLevel.LogLevel> => {
-    if (span?._tag !== 'Span') {
-        return Option.none();
-    }
-    const matched = matchScope(span.name, scopes);
-    return Option.isSome(matched) ? matched : matchSpan(Option.getOrUndefined(span.parent), scopes);
-};
+const matchSpan = (span: Tracer.AnySpan | undefined, scopes: typeof Scopes.Type): Option.Option<LogLevel.LogLevel> => (span?._tag === 'Span' ? Option.orElse(matchScope(span.name, scopes), () => matchSpan(Option.getOrUndefined(span.parent), scopes)) : Option.none());
 
 const allowsEntry = (entry: Logger.Options<unknown>, minimum: LogLevel.LogLevel, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): boolean => {
     const floor = Record.isEmptyRecord(scopes)

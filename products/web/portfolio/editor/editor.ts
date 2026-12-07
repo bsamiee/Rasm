@@ -210,7 +210,7 @@ const loadRecoveryCommand = () => Command.map(EditorState.LoadRecovery.make({}),
 const saveDraftCommand = (args: { readonly portfolio: Portfolio; readonly assets: (typeof EditorState.Draft.Type)['assets']; readonly revision: number; readonly publish: boolean }) => Command.map(EditorState.SaveDraft.make(args), (outcome) => EditorMessage.CompletedSaveDraft({ outcome }));
 const deleteAssetCommand = (id: typeof AssetId.Type) => Command.map(EditorState.DeleteAsset.make({ id }), (outcome) => EditorMessage.CompletedDeleteAsset({ outcome }));
 const discardUploadCommand = (upload: Recovery) => Command.map(EditorState.DiscardUpload.make({ upload }), (outcome) => EditorMessage.CompletedDiscardUpload({ outcome }));
-const uploadFileCommand = (args: { readonly id: string; readonly destination: typeof EditorState.UploadDestination.Type }) => Command.map(Uploader.UploadFile.make(args), (event) => EditorMessage.ReceivedUploadEvent({ event }));
+const uploadFileCommand = (args: Parameters<typeof Uploader.UploadFile.make>[0]) => Command.map(Uploader.UploadFile.make(args), (event) => EditorMessage.ReceivedUploadEvent({ event }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -466,8 +466,7 @@ const Editor = Html.component({
             const added: (typeof EditorState.UploadItem.Type)[] = [];
             const notices: string[] = [];
             for (const file of files) {
-                const pendingHero = EditorState.isPendingHero([...$.model.uploads, ...added]);
-                if ($.model.uploadDestination._tag === 'Hero' && pendingHero) {
+                if ($.model.uploadDestination._tag === 'Hero' && (EditorState.isPendingHero($.model.uploads) || EditorState.isPendingHero(added))) {
                     notices.push('Finish or remove queued hero file first');
                 } else {
                     const id = SecureRandom.uuidV7Unsafe();

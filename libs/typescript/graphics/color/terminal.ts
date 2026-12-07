@@ -12,11 +12,7 @@ interface QuantizeOptions {
     readonly minContrast?: number | undefined;
 }
 
-interface PaletteEntry {
-    readonly index: number;
-    readonly color: Color;
-    readonly hex: string;
-}
+type PaletteEntry = Required<Pick<Quantized, 'index' | 'color' | 'hex'>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

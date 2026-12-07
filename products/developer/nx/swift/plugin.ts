@@ -107,8 +107,6 @@ const Setting = Schema.Struct({
     kind: Schema.Struct({ define: Payload(Schema.String), headerSearchPath: Payload(Schema.String), unsafeFlags: Payload(Strings) }),
 });
 
-class RawSwiftPackage extends Schema.Opaque<RawSwiftPackage>()(Schema.Struct({ described: Schema.String, dumped: Schema.String, debug: Schema.String, release: Schema.String })) {}
-
 class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
     Schema.Struct({
         described: Schema.Struct({
@@ -795,7 +793,7 @@ const emptyJson = () => Effect.succeed('{}');
 
 const readPackagesCached = Effect.fnUntraced(function* (run: RunProcess, workspaceRoot: string, manifests: readonly string[], installed: readonly string[], toolchains: Option.Option<string>) {
     const fs = yield* FileSystem.FileSystem;
-    const cache = new PluginCache<{ readonly stamp: string; readonly raw: RawSwiftPackage }>(join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'rasm-nx-swift-packages.hash'));
+    const cache = new PluginCache<{ readonly stamp: string; readonly raw: typeof SwiftPackage.Encoded }>(join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'rasm-nx-swift-packages.hash'));
     const envGeneration = getDaemonClientEnvGeneration();
     const installedStamp = hashObject([...installed.map((at) => [at, hashFile(at)]), ['TOOLCHAINS', Option.getOrNull(toolchains)]]);
     const sourceHashes = yield* Effect.tryPromise({

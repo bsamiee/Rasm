@@ -1,4 +1,4 @@
-import { Array, Effect, Function, Number, Option, Order, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct, Tuple } from 'effect';
+import { Array, Effect, Function, Number, Option, Order, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, otTagToLanguage, otTagToScript, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Tag } from '#/font/tag';
@@ -14,11 +14,7 @@ const ASCII = /^[\u{20}-\u{7E}]+$/u;
 const BOUNDS = Struct.makeReducer({ minX: Number.ReducerMin, minY: Number.ReducerMin, maxX: Number.ReducerMax, maxY: Number.ReducerMax });
 const GLYPH_FLAG_NAMES = Struct.keys(Struct.omit(GlyphFlag, ['DEFINED']));
 const GLYPH_CLASS_BY_VALUE = new Map(Record.toEntries(GlyphClass).map(([name, value]) => [value, name] as const));
-const GLYPH_FLAGS_BY_MASK_GROUPS = Map.groupBy(
-    Array.cartesian(Array.range(0, GlyphFlag.DEFINED), GLYPH_FLAG_NAMES).filter(([mask, flag]) => (mask & GlyphFlag[flag]) !== 0),
-    Tuple.get(0),
-);
-const GLYPH_FLAGS_BY_MASK = Array.makeBy(GlyphFlag.DEFINED + 1, (mask) => (GLYPH_FLAGS_BY_MASK_GROUPS.get(mask) ?? []).map(Tuple.get(1)));
+const GLYPH_FLAGS_BY_MASK = Array.makeBy(GlyphFlag.DEFINED + 1, (mask) => GLYPH_FLAG_NAMES.filter((flag) => (mask & GlyphFlag[flag]) !== 0));
 
 // --- [MODELS] --------------------------------------------------------------------------
 

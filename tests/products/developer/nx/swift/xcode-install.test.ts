@@ -9,23 +9,22 @@ import { modular, unregisterLaunchServices } from '#/fixtures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('ready', { scope: 'file' }, async ({ fileWorkspace }, { onCleanup }) => {
+const it = nx.extend('graph', { scope: 'file' }, ({ fileWorkspace }, { onCleanup }) => {
     onCleanup(() => {
         unregisterLaunchServices(fileWorkspace.root);
     });
-    const graph = await modular(fileWorkspace, {}).graph(swiftPlugin, { outputPath: 'dist' });
-    return { root: fileWorkspace.root, graph, workspace: fileWorkspace };
+    return modular(fileWorkspace, {}).graph(swiftPlugin, { outputPath: 'dist' });
 });
 
 describe('live Xcode application archive and install', () => {
-    it('installs the application into the applications folder xcodebuild names, its bundle identifier approved for screen capture in the replayd ledger under the home xcodebuild states', async ({ ready: { root, graph, workspace } }) => {
-        const applications = join(root, 'installed');
-        vi.stubEnv('CFFIXED_USER_HOME', root);
-        vi.stubEnv('XDG_CONFIG_HOME', join(root, '.config'));
+    it('installs the application into the applications folder xcodebuild names, its bundle identifier approved for screen capture in the replayd ledger under the home xcodebuild states', async ({ graph, fileWorkspace: workspace }) => {
+        const applications = join(workspace.root, 'installed');
+        vi.stubEnv('CFFIXED_USER_HOME', workspace.root);
+        vi.stubEnv('XDG_CONFIG_HOME', join(workspace.root, '.config'));
 
         const { success } = await workspace.execute(installExecutor, graph, 'Viewer', 'install', undefined, { __unparsed__: [`LOCAL_APPS_DIR=${applications}`] });
 
-        const ledger = join(root, 'Library', 'Group Containers', 'group.com.apple.replayd', 'ScreenCaptureApprovals.plist');
+        const ledger = join(workspace.root, 'Library', 'Group Containers', 'group.com.apple.replayd', 'ScreenCaptureApprovals.plist');
         const approved = ['kScreenCaptureApprovalLastAlerted', 'kScreenCapturePrivacyHintDate'].map((field) => execFileSync(...workspace.spawned('plutil', ['-extract', `example\\.fixture\\.viewer.${field}`, 'raw', '-o', '-', ledger], { encoding: 'utf-8' })).trim());
 
         expect({ success, installed: readdirSync(applications), approved }).toStrictEqual({ success: true, installed: ['Viewer.app'], approved: ['4000-01-01T00:00:00Z', '4000-01-01T00:00:00Z'] });

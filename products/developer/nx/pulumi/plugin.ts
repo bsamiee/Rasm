@@ -28,18 +28,7 @@ const RUN_CONFIGURATIONS = { release: { args: '--production' }, converged: { arg
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        codegenTargetName: Schema.optionalKey(Schema.NonEmptyString),
-        installTargetName: Schema.optionalKey(Schema.NonEmptyString),
-        deployTargetName: Schema.optionalKey(Schema.NonEmptyString),
-        dryRunTargetName: Schema.optionalKey(Schema.NonEmptyString),
-        cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
-        upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
-        upgradePulumiTargetName: Schema.optionalKey(Schema.NonEmptyString),
-        buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    }),
-) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['codegenTargetName', 'installTargetName', 'deployTargetName', 'dryRunTargetName', 'cleanTargetName', 'upgradeTargetName', 'upgradePulumiTargetName', 'buildTargetName'], Schema.optionalKey(Schema.NonEmptyString)))) {}
 
 const Package = Schema.Struct({
     source: Schema.NonEmptyString,

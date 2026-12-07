@@ -1,6 +1,5 @@
 import { Array, Function, Option, Result, Schema, Struct } from 'effect';
 import { Justification } from '#/composition/justification';
-import type { Face } from '#/font/face';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Bidi } from '#/shaping/bidi';
 import { ShapedText } from '#/shaping/shaped-text';
@@ -10,11 +9,7 @@ import { TextStyle } from '#/text/style';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Styled {
-    readonly face: Face;
-    readonly run: typeof ShapedText.Run.Type;
-    readonly settings: TextStyle;
-}
+type Styled = Pick<Justification, 'face' | 'run' | 'settings'>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

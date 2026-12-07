@@ -1,4 +1,4 @@
-import { EndType, inflatePathsD, JoinType } from 'clipper2-ts';
+import { EndType, inflatePathsD } from 'clipper2-ts';
 import { Array, Number as Num, Option, Schema, Struct } from 'effect';
 import type { Box } from '#/box';
 import { Clipper } from '#/clipper';
@@ -13,12 +13,7 @@ const CAP_END_TYPES = {
     round: EndType.Round,
 } as const;
 
-const JOIN_TYPES = {
-    miter: JoinType.Miter,
-    bevel: JoinType.Bevel,
-    round: JoinType.Round,
-} as const;
-
+const JOIN_TYPES = Struct.omit(Clipper.joinTypes, ['square']);
 const Cap = Schema.Literals(Struct.keys(CAP_END_TYPES));
 const Join = Schema.Literals(Struct.keys(JOIN_TYPES));
 

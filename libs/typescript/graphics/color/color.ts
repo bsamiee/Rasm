@@ -22,7 +22,6 @@ const TEXEL_GAMUTS = {
 const Coord = Schema.NullOr(Schema.Finite);
 const Coords = Schema.Tuple([Coord, Coord, Coord]);
 const Alpha = Schema.NullOr(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })));
-const DeltaEMethod = Schema.Literals(['76', 'CMC', '2000', 'Jz', 'ITP', 'OK', 'OK2', 'HCT', 'Helmlab']);
 const FiniteArray = Schema.Array(Schema.Finite);
 
 class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Color')({
@@ -32,7 +31,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 }) {
     // --- [SCHEMAS]
 
-    static readonly DeltaEMethod = DeltaEMethod;
+    static readonly DeltaEMethod = Schema.Literals(['76', 'CMC', '2000', 'Jz', 'ITP', 'OK', 'OK2', 'HCT', 'Helmlab']);
 
     static readonly Css = Schema.String.pipe(
         Schema.decodeTo(Schema.toType(Color), {
@@ -120,7 +119,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return colorJsInGamut(toPlain(this), space ?? this.space, epsilon === undefined ? undefined : { epsilon });
     }
 
-    deltaE(other: Color, method: (typeof DeltaEMethod)['Type'] = '2000'): number {
+    deltaE(other: Color, method: (typeof Color.DeltaEMethod)['Type'] = '2000'): number {
         return colorJsDeltaE(toPlain(this), toPlain(other), method);
     }
 
@@ -199,15 +198,13 @@ const parseCss = (input: string): Result.Result<Color, ColorError> => {
 
 const fromXyz100 = (xyz: readonly number[], alpha: number | null): Color => Color.make({ space: 'xyz-d65', coords: [(xyz[0] ?? 0) / 100, (xyz[1] ?? 0) / 100, (xyz[2] ?? 0) / 100], alpha });
 
-const isXyzFn = (value: unknown): value is (x: number, y: number, z: number) => unknown => Predicate.isFunction(value);
-
 const convertXyzWithColorSpace = (name: 'ciecam16' | 'cct-duv' | 'wavelength', color: Color): readonly number[] => {
     const xyz = color.to('xyz-d65');
     const converter = colorSpaceXyz[name];
-    if (!isXyzFn(converter)) {
+    if (!Predicate.isFunction(converter)) {
         return [];
     }
-    const raw = converter((xyz.coords[0] ?? 0) * 100, (xyz.coords[1] ?? 0) * 100, (xyz.coords[2] ?? 0) * 100);
+    const raw: unknown = Reflect.apply(converter, undefined, [(xyz.coords[0] ?? 0) * 100, (xyz.coords[1] ?? 0) * 100, (xyz.coords[2] ?? 0) * 100]);
     return Option.getOrElse(Schema.decodeUnknownOption(FiniteArray)(raw), () => []);
 };
 

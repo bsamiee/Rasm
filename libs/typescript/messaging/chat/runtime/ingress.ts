@@ -58,7 +58,7 @@ class Ingress<R = never> {
     static make<E, RHandler, EDL = never, RDL = never, D extends Deduplicate | undefined = undefined, Q extends Queue<E, EDL, RDL> | undefined = undefined>(
         options: Options<E, RHandler, EDL, RDL, D, Q>,
     ): Effect.Effect<Ingress<HandlerServices<RHandler, Q>>, BuildError<D, Q>, DedupeServices<D> | QueueServices<RHandler, RDL, Q>>;
-    static make<E, RHandler, EDL = never, RDL = never>(options: Options<E, RHandler, EDL, RDL>): Effect.Effect<Ingress<RHandler>, Cause.IllegalArgumentError, Persistence.BackingPersistence | PersistedQueue.PersistedQueueFactory | Scope.Scope | RHandler | RDL> {
+    static make<E, RHandler, EDL = never, RDL = never>(options: Options<E, RHandler, EDL, RDL>) {
         return Effect.gen(function* () {
             const { deduplicate, queue: queueOptions, handle } = options;
             const keyOf = deduplicate?.key ?? ChatEvent.dedupeKey;
@@ -121,12 +121,7 @@ const buildDeduplication = Effect.fnUntraced(function* ({ storeId, ttl: input }:
     };
 });
 
-const startQueueWorkers = Effect.fnUntraced(function* <E, R, EDL, RDL>(
-    queueOptions: Queue<E, EDL, RDL>,
-    keyOf: (event: ChatEvent.ChatEvent) => string,
-    handle: (event: ChatEvent.ChatEvent, attempts: number) => Effect.Effect<unknown, E, R>,
-    measure: <A, EA, RA>(event: ChatEvent.ChatEvent, effect: Effect.Effect<A, EA, RA>) => Effect.Effect<A, EA, RA>,
-) {
+const startQueueWorkers = Effect.fnUntraced(function* <E, R, EDL, RDL>(queueOptions: Queue<E, EDL, RDL>, keyOf: (event: ChatEvent.ChatEvent) => string, handle: Options<E, R>['handle'], measure: <A, EA, RA>(event: ChatEvent.ChatEvent, effect: Effect.Effect<A, EA, RA>) => Effect.Effect<A, EA, RA>) {
     const { concurrency = 1, maxAttempts = 10, onDeadLetter, ...persistedOptions } = queueOptions;
     yield* Effect.all([positiveInt('queue.concurrency', concurrency), positiveInt('queue.maxAttempts', maxAttempts)]);
     const persisted = yield* PersistedQueue.make({ ...persistedOptions, maxAttempts, schema: ChatEvent.ChatEvent });

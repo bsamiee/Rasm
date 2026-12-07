@@ -62,15 +62,11 @@ const viewport = (frame: Frame, canvas: Box | typeof Box.Size.Type, inkBounds: O
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Frame: typeof FrameUnion & {
-    readonly targetWidth: typeof targetWidth;
-    readonly square: typeof square;
-    readonly viewport: typeof viewport;
-} = Object.assign(FrameUnion, {
+const Frame = Object.assign(FrameUnion, {
     targetWidth,
     square,
     viewport,
-});
+} as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

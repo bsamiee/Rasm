@@ -53,11 +53,12 @@ const AttributeValue: Schema.Codec<AttributeValue> = Schema.Union([
     }),
 ]);
 const Modifier = Schema.Literals(['command', 'shift', 'option', 'control', 'function']);
+const isSingleGrapheme = (text: string) => Iterator.from(GRAPHEMES.segment(text)).take(2).toArray().length === 1;
 const Shortcut = Schema.Struct({
     key: Schema.Union([
         Schema.Literals(['return', 'enter', 'tab', 'space', 'delete', 'forwardDelete', 'escape', 'clear', 'home', 'end', 'pageUp', 'pageDown', 'left', 'right', 'down', 'up', 'help', 'contextualMenu', 'eisu', 'kana']),
         Schema.TemplateLiteral(['f', Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19])]),
-        Schema.String.check(Schema.makeFilter((text: string) => isSingleGrapheme(text), { expected: 'one character or a special key name' })),
+        Schema.String.check(Schema.makeFilter(isSingleGrapheme, { expected: 'one character or a special key name' })),
         Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 })),
     ]),
     modifiers: Schema.Array(Modifier).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
@@ -205,12 +206,8 @@ const Element = Object.assign(Schema.TaggedUnion({ container: { ...container, ch
     ControlDescriptor,
     Observation,
     InterfaceTree,
-    isSingleGrapheme: (text: string) => isSingleGrapheme(text),
+    isSingleGrapheme,
 });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isSingleGrapheme = (text: string) => Iterator.from(GRAPHEMES.segment(text)).take(2).toArray().length === 1;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

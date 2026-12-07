@@ -264,29 +264,9 @@ interface SchemaRegistryService {
 
 const clientRegistry = new WeakMap<SchemaRegistryService, ConfluentClient>();
 
-const compatibilityFromConfluent = {
-    [ConfluentCompatibility.NONE]: 'NONE',
-    [ConfluentCompatibility.BACKWARD]: 'BACKWARD',
-    [ConfluentCompatibility.FORWARD]: 'FORWARD',
-    [ConfluentCompatibility.FULL]: 'FULL',
-    [ConfluentCompatibility.BACKWARD_TRANSITIVE]: 'BACKWARD_TRANSITIVE',
-    [ConfluentCompatibility.FORWARD_TRANSITIVE]: 'FORWARD_TRANSITIVE',
-    [ConfluentCompatibility.FULL_TRANSITIVE]: 'FULL_TRANSITIVE',
-} as const satisfies Record<ConfluentCompatibility, CompatibilityLevel>;
-
-const ruleModeFromConfluent = {
-    [ConfluentRuleMode.UPGRADE]: 'UPGRADE',
-    [ConfluentRuleMode.DOWNGRADE]: 'DOWNGRADE',
-    [ConfluentRuleMode.UPDOWN]: 'UPDOWN',
-    [ConfluentRuleMode.WRITE]: 'WRITE',
-    [ConfluentRuleMode.READ]: 'READ',
-    [ConfluentRuleMode.WRITEREAD]: 'WRITEREAD',
-} as const satisfies Record<ConfluentRuleMode, RuleMode>;
-
-const lifecyclePolicyFromConfluent = {
-    [ConfluentLifecyclePolicy.STRONG]: 'STRONG',
-    [ConfluentLifecyclePolicy.WEAK]: 'WEAK',
-} as const satisfies Record<ConfluentLifecyclePolicy, LifecyclePolicy>;
+const compatibilityFromConfluent = Record.mapEntries(ConfluentCompatibility, (value, key) => [value, key]);
+const ruleModeFromConfluent = Record.mapEntries(ConfluentRuleMode, (value, key) => [value, key]);
+const lifecyclePolicyFromConfluent = Record.mapEntries(ConfluentLifecyclePolicy, (value, key) => [value, key]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 

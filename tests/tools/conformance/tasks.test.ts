@@ -18,15 +18,11 @@ const owned = (inputs: NonNullable<TargetConfiguration['inputs']>): TargetConfig
 
 const checked = (...projects: readonly ProjectNodesWithFiles[]) => violations(rule, undefined, { projects, files: { '.gitignore': '.artifacts/\ndist/\n', '.nxignore': 'generated/\n' } });
 
-const stubbed = (variable: string, value: string) => {
-    vi.stubEnv(variable, value);
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('tasks', () => {
     it('accepts ignored cached outputs apart under every configuration, a merged clean target, a cached task hashing its workspace executor, timestamps and machine folder names inside relative paths, and machine paths in projects no cached task hashes or in inputs of uncached targets', async () => {
-        stubbed('RASM_CONFORMANCE_MODE', 'ci');
+        vi.stubEnv('RASM_CONFORMANCE_MODE', 'ci');
         const lib = cleaned(
             'lib',
             {
@@ -98,8 +94,8 @@ describe('tasks', () => {
     });
 
     it('reports a machine path in the configuration of a project a cached task hashes or in cached inputs, a path outside the workspace in a cached target, hashed variables naming this machine or a path outside the workspace, and a cached task hashing no file of its workspace executor', async () => {
-        stubbed('RASM_CONFORMANCE_TOOL', `node ${homedir()}/bin/tool`);
-        stubbed('RASM_CONFORMANCE_PREFIX', '/opt/rasm');
+        vi.stubEnv('RASM_CONFORMANCE_TOOL', `node ${homedir()}/bin/tool`);
+        vi.stubEnv('RASM_CONFORMANCE_PREFIX', '/opt/rasm');
         const rows = [
             'lib | lib:codegen runs an executor of tool and hashes no file of tool',
             'lib | lib:codegen-env runs an executor of tool and hashes no file of tool',

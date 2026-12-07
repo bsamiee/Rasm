@@ -2,10 +2,10 @@ import { DiscordChat } from '@effect/chat-discord';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
-import { DispatchHook, type DispatchHookContext } from 'dfx/DiscordGateway/Shard/DispatchHook';
+import { DispatchHook, type DispatchHookContext, type DispatchHookService } from 'dfx/DiscordGateway/Shard/DispatchHook';
 import { type ShardState, ShardStateStore } from 'dfx/DiscordGateway/Shard/StateStore';
 import { DiscordREST } from 'dfx/DiscordREST';
-import { GatewayCloseCodes, type GatewayDispatchPayload, InteractionCallbackTypes, InteractionTypes, make as makeDiscordRest } from 'dfx/types';
+import { GatewayCloseCodes, InteractionCallbackTypes, InteractionTypes, make as makeDiscordRest } from 'dfx/types';
 import { ByteSize, Cause, Context, DateTime, Duration, Effect, Function, Layer, Option, Predicate, type Redacted, Ref, Schedule, Schema } from 'effect';
 import { Chat, type ChatHandler, type ChatInteraction } from 'effect/chat';
 import type { Signature } from 'effect/crypto';
@@ -15,10 +15,8 @@ import { ChatRuntimeError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface WatchdogSnapshot {
-    readonly shard: readonly [id: number, count: number];
-    readonly sessionId: string;
-    readonly sequence: number | null;
+interface WatchdogSnapshot extends DispatchHookContext {
+    readonly sequence: ShardState['sequence'];
     readonly lastDispatchAt: DateTime.Utc;
 }
 
@@ -126,14 +124,15 @@ const layerShardWatchdog = <R = never>(
             const watcherLayer = Layer.effectDiscard(check.pipe(Effect.repeat(Schedule.spaced(checkInterval)), Effect.forkScoped));
             const hookLayer = DispatchHook.pipe(
                 Effect.map(
-                    (innerHook) => (payload: GatewayDispatchPayload, context: DispatchHookContext) =>
-                        Effect.gen(function* () {
-                            yield* Ref.set(snapshotRef, Option.some({ shard: context.shard, sessionId: context.sessionId, sequence: payload.s, lastDispatchAt: yield* DateTime.now }));
-                            const [elapsed] = yield* Effect.timed(innerHook(payload, context));
-                            if (Duration.isGreaterThan(elapsed, maxDispatchDuration)) {
-                                yield* Effect.logWarning('Discord dispatch hook exceeded heartbeat safety budget').pipe(Effect.annotateLogs({ event: payload.t, elapsed: Duration.format(elapsed), budget: Duration.format(maxDispatchDuration) }));
-                            }
-                        }),
+                    (innerHook): DispatchHookService =>
+                        (payload, context) =>
+                            Effect.gen(function* () {
+                                yield* Ref.set(snapshotRef, Option.some({ shard: context.shard, sessionId: context.sessionId, sequence: payload.s, lastDispatchAt: yield* DateTime.now }));
+                                const [elapsed] = yield* Effect.timed(innerHook(payload, context));
+                                if (Duration.isGreaterThan(elapsed, maxDispatchDuration)) {
+                                    yield* Effect.logWarning('Discord dispatch hook exceeded heartbeat safety budget').pipe(Effect.annotateLogs({ event: payload.t, elapsed: Duration.format(elapsed), budget: Duration.format(maxDispatchDuration) }));
+                                }
+                            }),
                 ),
                 Layer.effect(DispatchHook),
                 Layer.provide(DiscordChat.layerDispatchHook),

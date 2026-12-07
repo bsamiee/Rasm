@@ -4,13 +4,6 @@ import { Bidi as IcuBidi, BidiClass, type BidiInfo, CodePointMapData8 } from 'ic
 import type { Direction } from '#/text/direction';
 import { Span } from '#/text/span';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Paragraph {
-    readonly span: Span;
-    readonly level: number;
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BIDI = new IcuBidi();
@@ -22,7 +15,7 @@ const L1_CARRY = new Set([BidiClass.WhiteSpace.toIntegerValue(), BidiClass.First
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Bidi extends Data.Class<{ readonly text: string; readonly levels: readonly number[]; readonly paragraphs: readonly Paragraph[] }> {
+class Bidi extends Data.Class<{ readonly text: string; readonly levels: readonly number[]; readonly paragraphs: Readonly<ReturnType<typeof readParagraphs>> }> {
     static readonly directionOf = (level: number): typeof Direction.Type => (IcuBidi.levelIsRtl(level) ? 'RTL' : 'LTR');
     static readonly reorderVisual = (levels: readonly number[]): readonly number[] => BIDI.reorderVisual([...levels]).asSlice;
     static readonly resolve = (text: string, base: Option.Option<typeof Direction.Type>, overrides: readonly { readonly span: Span; readonly direction: typeof Direction.Type }[] = []): Bidi => {
@@ -120,7 +113,7 @@ const markOverrides = (text: string, overrides: readonly { readonly span: Span; 
     return [...pieces.flat(), { text: text.slice(rest), kept: true }].filter(({ text: part }) => part.length > 0);
 };
 const readUnits = (info: BidiInfo, marked: string) => Array.mapAccum(marked, 0, (byte, character) => [byte + Buffer.byteLength(character), Array.replicate({ byte, level: info.levelAt(byte) }, character.length)] as const)[1].flat();
-const readParagraphs = (info: BidiInfo, units: ReturnType<typeof readUnits>): readonly Paragraph[] => {
+const readParagraphs = (info: BidiInfo, units: ReturnType<typeof readUnits>) => {
     const native = Array.getSomes(Array.makeBy(info.paragraphCount, (at) => Option.fromNullishOr(info.paragraphAt(at))));
     return Array.mapAccum(native, 0, (start, { rangeEnd }) => {
         let end = start;

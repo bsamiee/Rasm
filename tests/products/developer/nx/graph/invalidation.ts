@@ -13,13 +13,6 @@ import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface EcosystemDefinition {
-    readonly id: typeof Ecosystem.Type;
-    readonly technologies: readonly string[];
-    readonly extensions: readonly string[];
-    readonly testPattern: RegExp;
-}
-
 interface EvaluateInput {
     readonly projectGraph: ProjectGraph;
     readonly nxJson: NxJsonConfiguration;
@@ -31,19 +24,20 @@ interface EvaluateInput {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEFAULT_TARGETS = ['check', 'build', 'test'] as const;
+const DOCS_ECOSYSTEM = 'docs';
 
-const ECOSYSTEMS: readonly EcosystemDefinition[] = [
-    { id: 'typescript', technologies: ['typescript', 'vite', 'vitest', 'playwright', 'chrome', 'uxp', 'cloudflare'], extensions: ['.ts', '.mts', '.cts'], testPattern: /\.(?:test|spec|bench|media)\.[cm]?ts$/u },
-    { id: 'python', technologies: ['python', 'uv', 'blender', 'pixi'], extensions: ['.py'], testPattern: /(?:^|\/)(?:(?:test|case|ui|bench)_[^/]+|[^/]+_test|conftest)\.py$/u },
-    { id: 'rust', technologies: ['rust', 'cargo'], extensions: ['.rs'], testPattern: /(?:^|\/)(?:tests|benches)\//u },
-    { id: 'dotnet', technologies: ['dotnet', 'csharp'], extensions: ['.cs'], testPattern: /(?:Tests?|Benchmarks?)\.cs$/u },
-    { id: 'cpp', technologies: ['cpp', 'cmake'], extensions: ['.cpp', '.cc', '.cxx', '.hpp', '.h', '.mm', '.m'], testPattern: /(?:test|bench)[^/]*\.(?:cpp|cc|cxx|mm)$/iu },
-    { id: 'swift', technologies: ['swift', 'xcode', 'apple'], extensions: ['.swift'], testPattern: /(?:Tests?|Benchmarks?)\.swift$/u },
-];
+const ECOSYSTEMS = {
+    typescript: { technologies: ['typescript', 'vite', 'vitest', 'playwright', 'chrome', 'uxp', 'cloudflare'], extensions: ['.ts', '.mts', '.cts'], testPattern: /\.(?:test|spec|bench|media)\.[cm]?ts$/u },
+    python: { technologies: ['python', 'uv', 'blender', 'pixi'], extensions: ['.py'], testPattern: /(?:^|\/)(?:(?:test|case|ui|bench)_[^/]+|[^/]+_test|conftest)\.py$/u },
+    rust: { technologies: ['rust', 'cargo'], extensions: ['.rs'], testPattern: /(?:^|\/)(?:tests|benches)\//u },
+    dotnet: { technologies: ['dotnet', 'csharp'], extensions: ['.cs'], testPattern: /(?:Tests?|Benchmarks?)\.cs$/u },
+    cpp: { technologies: ['cpp', 'cmake'], extensions: ['.cpp', '.cc', '.cxx', '.hpp', '.h', '.mm', '.m'], testPattern: /(?:test|bench)[^/]*\.(?:cpp|cc|cxx|mm)$/iu },
+    swift: { technologies: ['swift', 'xcode', 'apple'], extensions: ['.swift'], testPattern: /(?:Tests?|Benchmarks?)\.swift$/u },
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Ecosystem = Schema.Literals(['typescript', 'python', 'rust', 'dotnet', 'cpp', 'swift', 'docs']);
+const Ecosystem = Schema.Literals([...Struct.keys(ECOSYSTEMS), DOCS_ECOSYSTEM]);
 const ProbeKind = Schema.Literals(['leaf-source', 'test-file', 'shared-lib', 'readme']);
 const JsonRecord = Schema.Record(Schema.String, Schema.Unknown);
 
@@ -90,8 +84,6 @@ class InvalidationSummary extends Schema.Opaque<InvalidationSummary>()(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hasExtension = (file: string, extensions: readonly string[]) => extensions.some((ext) => file.endsWith(ext));
-
-const matchesEcosystem = (ecosystem: EcosystemDefinition, technologies: readonly string[], files: readonly string[]) => (technologies.length > 0 ? technologies.some((tech) => ecosystem.technologies.includes(tech)) : files.some((file) => hasExtension(file, ecosystem.extensions)));
 
 const buildDependencyGraph = (projectGraph: ProjectGraph) => {
     const names = Record.keys(projectGraph.nodes).toSorted(Order.String);
@@ -182,7 +174,8 @@ const pickProbeFile = (files: readonly string[], extensions: readonly string[], 
     return Array.isReadonlyArrayNonEmpty(matching) ? Option.some(Array.min(matching, Order.String)) : Option.none();
 };
 
-const selectEcosystemProbes = (ecosystem: EcosystemDefinition, projectGraph: ProjectGraph, projectFileMap: ProjectFileMap, dependencyGraph: ReturnType<typeof buildDependencyGraph>): readonly Probe[] => {
+const selectEcosystemProbes = (ecosystem: keyof typeof ECOSYSTEMS, projectGraph: ProjectGraph, projectFileMap: ProjectFileMap, dependencyGraph: ReturnType<typeof buildDependencyGraph>): readonly Probe[] => {
+    const { technologies, extensions, testPattern } = ECOSYSTEMS[ecosystem];
     const candidates = Record.keys(projectGraph.nodes)
         .toSorted(Order.String)
         .flatMap((name) => {
@@ -191,7 +184,9 @@ const selectEcosystemProbes = (ecosystem: EcosystemDefinition, projectGraph: Pro
                 return [];
             }
             const files = (projectFileMap[name] ?? []).map(Struct.get('file'));
-            if (!matchesEcosystem(ecosystem, node.data.metadata?.technologies ?? [], files)) {
+            const projectTechnologies = node.data.metadata?.technologies ?? [];
+            const matches = projectTechnologies.length > 0 ? projectTechnologies.some((technology) => technologies.includes(technology)) : files.some((file) => hasExtension(file, extensions));
+            if (!matches) {
                 return [];
             }
             const closure = reverseDependents(dependencyGraph, name);
@@ -203,9 +198,9 @@ const selectEcosystemProbes = (ecosystem: EcosystemDefinition, projectGraph: Pro
         pipe(
             rows.toSorted((left, right) => Number(right.cacheable) - Number(left.cacheable)),
             Array.filterMap(({ name, files, closure }) =>
-                Option.match(pickProbeFile(files, ecosystem.extensions, ecosystem.testPattern, wantTest), {
+                Option.match(pickProbeFile(files, extensions, testPattern, wantTest), {
                     onNone: () => Result.failVoid,
-                    onSome: (file) => Result.succeed({ ecosystem: ecosystem.id, kind, project: name, file, allowedProjects: closure } satisfies Probe),
+                    onSome: (file) => Result.succeed({ ecosystem, kind, project: name, file, allowedProjects: closure } satisfies Probe),
                 }),
             ),
             Array.head,
@@ -239,14 +234,14 @@ const selectReadmeProbe = (projectGraph: ProjectGraph, projectFileMap: ProjectFi
                 return Result.failVoid;
             }
             const expected = posix.join(node.data.root, 'README.md');
-            return (projectFileMap[name] ?? []).some(({ file }) => file === expected) ? Result.succeed({ ecosystem: 'docs', kind: 'readme', project: name, file: expected, allowedProjects: [] } satisfies Probe) : Result.failVoid;
+            return (projectFileMap[name] ?? []).some(({ file }) => file === expected) ? Result.succeed({ ecosystem: DOCS_ECOSYSTEM, kind: 'readme', project: name, file: expected, allowedProjects: [] } satisfies Probe) : Result.failVoid;
         }),
         Array.head,
     );
 
 const selectProbes = (projectGraph: ProjectGraph, projectFileMap: ProjectFileMap): readonly Probe[] => {
     const dependencyGraph = buildDependencyGraph(projectGraph);
-    return [...ECOSYSTEMS.flatMap((ecosystem) => selectEcosystemProbes(ecosystem, projectGraph, projectFileMap, dependencyGraph)), ...Option.toArray(selectReadmeProbe(projectGraph, projectFileMap))];
+    return [...Struct.keys(ECOSYSTEMS).flatMap((ecosystem) => selectEcosystemProbes(ecosystem, projectGraph, projectFileMap, dependencyGraph)), ...Option.toArray(selectReadmeProbe(projectGraph, projectFileMap))];
 };
 
 const isProductionExcluded = (probe: Probe, projectGraph: ProjectGraph, nxJson: NxJsonConfiguration): boolean => {

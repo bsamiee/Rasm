@@ -1,8 +1,8 @@
-import type { OpenTui, OpenTuiHost } from '@effect/ui-opentui';
+import type { OpenTuiHost } from '@effect/ui-opentui';
 import { OpenTuiPlay, TestOpenTuiEvents } from '@effect/ui-opentui/testing';
 import type { ColorScheme } from '@rasm/color/scheme';
 import { Effect, Layer, Predicate } from 'effect';
-import { type Component, type Renderer, type Router, RouterStack, type View } from 'effect/ui';
+import { type Component, type Router, RouterStack, type View } from 'effect/ui';
 import { type Case, type Play, TestHost } from 'effect/ui/testing';
 import { TuiHost } from '#/runtime/host';
 import type { TuiTokens } from '#/theme/tokens';
@@ -10,7 +10,7 @@ import type { TuiTokens } from '#/theme/tokens';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type KeyStroke = string | { readonly key: string; readonly details?: OpenTuiPlay.KeyDetails | undefined };
-type HarnessServices = TestHost.TestHost | Renderer.Renderer | TestOpenTuiEvents.TestOpenTuiEvents | TestOpenTuiEvents.TestOpenTuiHost | OpenTui.Host | Layer.Success<ReturnType<typeof TuiHost.layer>>;
+type HarnessServices = Layer.Success<typeof TestOpenTuiEvents.layer | ReturnType<typeof TestHost.layer | typeof TuiHost.layer>>;
 
 interface LayerOptions {
     readonly budget?: number | undefined;

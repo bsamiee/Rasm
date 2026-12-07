@@ -94,7 +94,7 @@ class IccTransform {
     static readonly create = (input: IccProfile, output: IccProfile, options?: PipelineOptions & { readonly intent?: (typeof Intent)['Type'] }): Result.Result<IccTransform, ColorError> =>
         IccTransform.#fromPlan({ _tag: 'Pair', input, output, intent: options?.intent ?? 'relative' }, { bpc: true, ...options }, `${input.name || 'input'}->${output.name || 'output'}`);
 
-    static readonly deviceLink = (profile: IccProfile, options?: { readonly bpc?: boolean; readonly buildLut?: boolean }): Result.Result<IccTransform, ColorError> => IccTransform.#fromPlan({ _tag: 'DeviceLink', profile }, { bpc: false, ...options }, profile.name || 'device-link');
+    static readonly deviceLink = (profile: IccProfile, options?: Pick<PipelineOptions, 'bpc' | 'buildLut'>): Result.Result<IccTransform, ColorError> => IccTransform.#fromPlan({ _tag: 'DeviceLink', profile }, { bpc: false, ...options }, profile.name || 'device-link');
 
     static readonly proof = (
         source: IccProfile,

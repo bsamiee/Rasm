@@ -13,7 +13,6 @@ const AlignX = Schema.Literals(Struct.keys(ALIGN_X));
 const AlignY = Schema.Literals(Struct.keys(ALIGN_Y));
 const MeetOrSlice = Schema.Literals(Struct.keys(SCALE_MODE));
 const Align = Schema.TemplateLiteral([AlignX, AlignY]);
-const PreserveAspectRatio = Schema.Union([Schema.Literal('none'), Align, Schema.TemplateLiteral([Align, ' ', MeetOrSlice])]);
 const ParsedAspectRatio = Schema.Union([Schema.TemplateLiteralParser([AlignX, AlignY, ' ', MeetOrSlice]), Schema.TemplateLiteralParser([AlignX, AlignY])]);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -28,7 +27,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
 }) {
     // --- [SCHEMAS]
 
-    static readonly PreserveAspectRatio: typeof PreserveAspectRatio = PreserveAspectRatio;
+    static readonly PreserveAspectRatio = Schema.Union([Schema.Literal('none'), Align, Schema.TemplateLiteral([Align, ' ', MeetOrSlice])]);
     static readonly identity = Transform.make(identity());
 
     // --- [CONSTRUCTORS]
@@ -58,7 +57,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
                   catch: fail,
               }).pipe(Result.flatMap(Function.flow(Schema.decodeResult(Transform), Result.mapError(fail))));
     };
-    static readonly viewport = (viewBox: Box, viewport: Box | typeof Box.Size.Type, preserveAspectRatio: typeof PreserveAspectRatio.Type = 'xMidYMid meet'): Transform => {
+    static readonly viewport = (viewBox: Box, viewport: Box | typeof Box.Size.Type, preserveAspectRatio: typeof Transform.PreserveAspectRatio.Type = 'xMidYMid meet'): Transform => {
         const target = 'x' in viewport ? viewport : Box.of(0, 0, viewport.width, viewport.height);
         if (viewBox.isEmpty) {
             return Transform.translate(target.x - viewBox.x, target.y - viewBox.y);

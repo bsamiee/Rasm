@@ -20,6 +20,8 @@ const EXECUTION_ID = '15b76cf3-910e-434b-80bc-f63011397fa8';
 const IDS = `testId="${TEST_ID}" executionId="${EXECUTION_ID}"`;
 const PASSED = `<UnitTestResult ${IDS} outcome="Passed" />`;
 const COUNTERS = 'total="1" executed="1" passed="1" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0"';
+const BENCHMARK = '<PackageReference Include="BenchmarkDotNet" />';
+const CORE_REFERENCE = '<ProjectReference Include="../../libs/Core/Core.csproj" />';
 const STUB_GRAPH: ProjectGraph = {
     nodes: {
         application: {
@@ -52,18 +54,15 @@ const STUB_GRAPH: ProjectGraph = {
 
 const project = (properties: string, items: string) => `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>${properties}</PropertyGroup><ItemGroup>${items}</ItemGroup></Project>`;
 
-const discoveryFiles = () => {
-    const benchmark = '<PackageReference Include="BenchmarkDotNet" />';
-    return {
-        'tests/host/Host.csproj': project('<IsTestProject>true</IsTestProject><TestHost>metal</TestHost>', '<ProjectReference Include="../../libs/Core/Core.csproj" />'),
-        'tests/cases/Cases.csproj': project('<IsTestProject>true</IsTestProject>', '<ProjectReference Include="../../libs/Core/Core.csproj" /><Content Include="../../shared/fixture.txt" Link="fixture.txt" />'),
-        'shared/fixture.txt': 'external test input',
-        'libs/Core/Core.csproj': project('', ''),
-        'libs/Core/Entry.cs': 'internal sealed class Entry;',
-        'bench/run/Run.csproj': project('<OutputType>Exe</OutputType>', benchmark),
-        'bench/library/Library.csproj': project('', benchmark),
-        'apps/tool/Tool.csproj': project('<OutputType>Exe</OutputType>', ''),
-    };
+const DISCOVERY_FILES = {
+    'tests/host/Host.csproj': project('<IsTestProject>true</IsTestProject><TestHost>metal</TestHost>', CORE_REFERENCE),
+    'tests/cases/Cases.csproj': project('<IsTestProject>true</IsTestProject>', `${CORE_REFERENCE}<Content Include="../../shared/fixture.txt" Link="fixture.txt" />`),
+    'shared/fixture.txt': 'external test input',
+    'libs/Core/Core.csproj': project('', ''),
+    'libs/Core/Entry.cs': 'internal sealed class Entry;',
+    'bench/run/Run.csproj': project('<OutputType>Exe</OutputType>', BENCHMARK),
+    'bench/library/Library.csproj': project('', BENCHMARK),
+    'apps/tool/Tool.csproj': project('<OutputType>Exe</OutputType>', ''),
 };
 
 const trx = (results: string, counters: string, outcome = 'Completed', info = '') =>
@@ -79,7 +78,7 @@ const it = base
             [ASSETS]: '{}',
         }),
     )
-    .extend('discovered', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(discoveryFiles()).graph(plugin) }));
+    .extend('discovered', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(DISCOVERY_FILES).graph(plugin) }));
 
 describe('TRX report validation and restore skipping', () => {
     it('skips redundant dotnet restore when assetsFile exists and restores only when absent', async ({ trxWorkspace }) => {
@@ -197,7 +196,7 @@ describe('test host, benchmark, and affected discovery', () => {
     });
 
     it('selects tests after changes to project references or linked runtime inputs and hashes linked runtime inputs', async ({ workspace }) => {
-        const discovered = await workspace.write(discoveryFiles()).graph(plugin);
+        const discovered = await workspace.write(DISCOVERY_FILES).graph(plugin);
         const { affectedTaskIds } = await computeAffectedTasks({
             projectGraph: discovered,
             nxJson: readNxJson(workspace.root),

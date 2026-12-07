@@ -41,9 +41,6 @@ const SYNTHESIZABLE_SPACES = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Builtin = Schema.Literals(Struct.keys(BUILTIN_NAMES));
-const Synthesizable = Schema.Literals(Struct.keys(SYNTHESIZABLE_SPACES));
-
 class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbol }>('IccProfile')({
     name: Schema.String,
     description: Schema.String,
@@ -60,8 +57,8 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
 }) {
     // --- [SCHEMAS]
 
-    static readonly Builtin = Builtin;
-    static readonly Synthesizable = Synthesizable;
+    static readonly Builtin = Schema.Literals(Struct.keys(BUILTIN_NAMES));
+    static readonly Synthesizable = Schema.Literals(Struct.keys(SYNTHESIZABLE_SPACES));
 
     // --- [CONSTRUCTORS]
 
@@ -69,7 +66,7 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
 
     static readonly extract = (containerBytes: Uint8Array, subject = 'embedded-icc'): Result.Result<IccProfile, ColorError> => decodeBytes(containerBytes, true, subject);
 
-    static readonly builtin = (name: (typeof Builtin)['Type']): Result.Result<IccProfile, ColorError> =>
+    static readonly builtin = (name: (typeof IccProfile.Builtin)['Type']): Result.Result<IccProfile, ColorError> =>
         Result.try({
             try: () => {
                 const raw = new jsColorEngine.Profile();
@@ -80,7 +77,7 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
         }).pipe(Result.flatMap((raw) => buildProfile(raw, name)));
 
     static readonly synthesize = (
-        space: (typeof Synthesizable)['Type'],
+        space: (typeof IccProfile.Synthesizable)['Type'],
         options?: {
             readonly description?: string;
             readonly samples?: number;

@@ -138,7 +138,7 @@ const renderPixmap = Effect.fnUntraced(function* (source: Master | Icon, options
     return { pixmap, subject } as const;
 });
 
-const renderPng = Effect.fn('Renderer.png')(function* (source: Master | Icon, options?: { readonly theme?: Theme; readonly frame?: Frame; readonly dpi?: number }) {
+const renderPng = Effect.fn('Renderer.png')(function* (source: Master | Icon, options?: Parameters<typeof renderPixmap>[1]) {
     const { pixmap, subject } = yield* renderPixmap(source, options);
     const buffer = yield* Effect.tryPromise({
         try: (signal) => pixmap.encodePngAsync(signal),
@@ -147,7 +147,7 @@ const renderPng = Effect.fn('Renderer.png')(function* (source: Master | Icon, op
     return new Uint8Array(buffer);
 }, Effect.scoped);
 
-const renderPixels = Effect.fn('Renderer.pixels')(function* (source: Master | Icon, options?: { readonly theme?: Theme; readonly frame?: Frame; readonly channels?: 'rgba' | 'argb'; readonly dpi?: number }) {
+const renderPixels = Effect.fn('Renderer.pixels')(function* (source: Master | Icon, options?: Parameters<typeof renderPixmap>[1] & { readonly channels?: 'rgba' | 'argb' }) {
     const channels = options?.channels ?? 'rgba';
     const { pixmap } = yield* renderPixmap(source, options);
     const width = pixmap.width();
@@ -223,7 +223,7 @@ const rewriteSvg = (
         viewport,
         css,
     }: {
-        readonly viewport?: ReturnType<typeof Frame.viewport> & { readonly projectFrom?: Master };
+        readonly viewport?: Parameters<typeof applyViewport>[2];
         readonly css?: string;
     },
 ) =>

@@ -13,17 +13,7 @@ interface Prepared {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({
-    outputPath: Schema.optionalKey(Schema.NonEmptyString),
-    credential: Schema.optionalKey(Schema.NonEmptyString),
-    publisher: Schema.optionalKey(Schema.NonEmptyString),
-    packTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    installTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    deployTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    dryRunTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    attachTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
-});
+const Options = Schema.Struct(Struct.Record(['outputPath', 'credential', 'publisher', 'packTargetName', 'installTargetName', 'deployTargetName', 'dryRunTargetName', 'attachTargetName', 'cleanTargetName'], Schema.optionalKey(Schema.NonEmptyString)));
 
 const RawJson = Schema.fromJsonString(Schema.Unknown);
 

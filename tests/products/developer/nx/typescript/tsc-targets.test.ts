@@ -7,6 +7,7 @@ import { describe, expect } from 'vitest';
 
 const ROOT = { 'package.json': '{"name":"root","workspaces":["libs/*"]}', 'package-lock.json': '' };
 const CHECKED = '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}';
+const EMITTING = '{"files":["index.ts"],"compilerOptions":{"outDir":"dist"}}';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -36,16 +37,15 @@ describe('projects nx check type-checks', () => {
     });
 
     it('schedules for an emitting project its build after upstream build, with no no-op check--tsc, and schedules build before check on publishable packages', async ({ workspace }) => {
-        const emitting = '{"files":["index.ts"],"compilerOptions":{"outDir":"dist"}}';
         const graph = await workspace
             .install(typescript, new URL('../package.json', import.meta.resolve('publint')).href)
             .write({
                 ...ROOT,
                 'libs/lib/package.json': '{"name":"lib"}',
-                'libs/lib/tsconfig.json': emitting,
+                'libs/lib/tsconfig.json': EMITTING,
                 'libs/lib/index.ts': 'export {};',
                 'libs/pub/package.json': '{"name":"pub","version":"1.0.0","nx":{"implicitDependencies":["lib"]}}',
-                'libs/pub/tsconfig.json': emitting,
+                'libs/pub/tsconfig.json': EMITTING,
                 'libs/pub/index.ts': 'export {};',
             })
             .graph(plugin);
@@ -76,10 +76,9 @@ describe('projects nx check type-checks', () => {
     });
 
     it('honors target name overrides from plugin options', async ({ workspace }) => {
-        const emitting = '{"files":["index.ts"],"compilerOptions":{"outDir":"dist"}}';
         const graph = await workspace
             .install(typescript)
-            .write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib","version":"1.0.0"}', 'libs/lib/tsconfig.json': emitting, 'libs/lib/index.ts': 'export {};' })
+            .write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib","version":"1.0.0"}', 'libs/lib/tsconfig.json': EMITTING, 'libs/lib/index.ts': 'export {};' })
             .graph(plugin, { buildTargetName: 'compile', packTargetName: 'tarball' });
 
         const targets = Object.keys(graph.nodes['lib']?.data.targets ?? {});
