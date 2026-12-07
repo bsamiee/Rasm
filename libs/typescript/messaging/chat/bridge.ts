@@ -1,4 +1,4 @@
-import { Array, Boolean, Effect, Function, Match, Option, Ref, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Effect, Function, Match, Option, Ref, Result, Schema, Stream, String, Struct } from 'effect';
 import * as Ai from 'effect/ai';
 import { Chat, type ChatAdapter, type ChatError, ChatInteraction, ChatMarkdown, type ChatMessage, type ChatThread, type ChatUi } from 'effect/chat';
 
@@ -75,24 +75,11 @@ const hydrateAttachment = Effect.fnUntraced(function* (
     config: { readonly maxBytes: number; readonly maxFiles?: number | undefined; readonly accept?: ((attachment: ChatMessage.Attachment) => boolean) | undefined },
     remainingBudget: Ref.Ref<number>,
 ) {
-    const precheck = (
-        [
-            [!canDownload, 'download_unsupported'],
-            [config.accept !== undefined && !config.accept(attachment), 'filtered'],
-            [attachment.size !== undefined && attachment.size > config.maxBytes, 'too_large'],
-        ] as const
-    ).find(([hit]) => hit)?.[1];
-    yield* Option.fromUndefinedOr(precheck).pipe(
-        Option.match({
-            onNone: () => Effect.void,
-            onSome: (reason) => Effect.fail({ attachment, reason }),
-        }),
-    );
+    yield* canDownload ? Effect.void : Effect.fail({ attachment, reason: 'download_unsupported' as const });
+    yield* config.accept !== undefined && !config.accept(attachment) ? Effect.fail({ attachment, reason: 'filtered' as const }) : Effect.void;
+    yield* attachment.size !== undefined && attachment.size > config.maxBytes ? Effect.fail({ attachment, reason: 'too_large' as const }) : Effect.void;
     const acquired = yield* Ref.modify(remainingBudget, (left) => (left <= 0 ? ([false, 0] as const) : ([true, left - 1] as const)));
-    yield* Boolean.match(acquired, {
-        onTrue: () => Effect.void,
-        onFalse: () => Effect.fail({ attachment, reason: 'max_files_exceeded' as const }),
-    });
+    yield* acquired ? Effect.void : Effect.fail({ attachment, reason: 'max_files_exceeded' as const });
     return yield* chat.download(thread, attachment, { maxBytes: config.maxBytes }).pipe(
         Stream.mkUint8Array,
         Effect.mapBoth({
@@ -110,12 +97,13 @@ const hydrateUserMessage = Effect.fnUntraced(function* (message: ChatMessage.Cha
     return { message: Ai.Prompt.userMessage({ content: [...(String.isNonEmpty(text) || files.length === 0 ? [Ai.Prompt.textPart({ text })] : []), ...files] }), skipped };
 });
 
+const recordFinishPart = <Tools extends Record<string, Ai.Tool.Any>, Mode extends Ai.Response.ToolParametersMode>(state: ReplyStreamState<Tools, Mode>, part: Ai.Response.StreamPart<Tools, Mode>): ReplyStreamState<Tools, Mode> => (part.type === 'finish' ? { ...state, finishReason: Option.some(part.reason) } : state);
+
+const recordToolOrFinishPart = <Tools extends Record<string, Ai.Tool.Any>, Mode extends Ai.Response.ToolParametersMode>(state: ReplyStreamState<Tools, Mode>, part: Ai.Response.StreamPart<Tools, Mode>): ReplyStreamState<Tools, Mode> =>
+    part.type === 'tool-call' ? { ...state, toolCalls: [...state.toolCalls, part] } : recordFinishPart(state, part);
+
 const recordStreamPart = <Tools extends Record<string, Ai.Tool.Any>, Mode extends Ai.Response.ToolParametersMode>(state: ReplyStreamState<Tools, Mode>, part: Ai.Response.StreamPart<Tools, Mode>): ReplyStreamState<Tools, Mode> =>
-    Option.firstSomeOf([
-        part.type === 'tool-approval-request' ? Option.some<ReplyStreamState<Tools, Mode>>({ ...state, approvalRequests: [...state.approvalRequests, part] }) : Option.none(),
-        part.type === 'tool-call' ? Option.some<ReplyStreamState<Tools, Mode>>({ ...state, toolCalls: [...state.toolCalls, part] }) : Option.none(),
-        part.type === 'finish' ? Option.some<ReplyStreamState<Tools, Mode>>({ ...state, finishReason: Option.some(part.reason) }) : Option.none(),
-    ]).pipe(Option.getOrElse(() => state));
+    part.type === 'tool-approval-request' ? { ...state, approvalRequests: [...state.approvalRequests, part] } : recordToolOrFinishPart(state, part);
 
 const hydratePrompt = Effect.fn('Bridge.hydratePrompt')(function* (
     thread: ChatThread.ChatThread,
@@ -140,11 +128,7 @@ const hydratePrompt = Effect.fn('Bridge.hydratePrompt')(function* (
     const remainingBudget = yield* Ref.make(attachmentConfig?.maxFiles ?? Number.POSITIVE_INFINITY);
     const formatUser = options?.formatUserMessage ?? (({ author, text }: ChatMessage.ChatMessage) => (String.isNonEmpty(author.name ?? author.id) ? `[${author.name ?? author.id}]: ${text}` : text));
     const hydrateContext: HydrateContext = { chat, thread, canDownload, attachmentConfig, remainingBudget, formatUser };
-    const hydrateMessage = (message: ChatMessage.ChatMessage): Effect.Effect<HydratedMessage> =>
-        Boolean.match(message.author.isSelf, {
-            onTrue: () => Effect.succeed<HydratedMessage>({ message: Ai.Prompt.assistantMessage({ content: [Ai.Prompt.textPart({ text: message.text })] }), skipped: [] }),
-            onFalse: () => hydrateUserMessage(message, hydrateContext),
-        });
+    const hydrateMessage = (message: ChatMessage.ChatMessage): Effect.Effect<HydratedMessage> => (message.author.isSelf ? Effect.succeed<HydratedMessage>({ message: Ai.Prompt.assistantMessage({ content: [Ai.Prompt.textPart({ text: message.text })] }), skipped: [] }) : hydrateUserMessage(message, hydrateContext));
     const hydrated = yield* Effect.forEach(messages, hydrateMessage);
     const source: 'history' | 'fallback' = hasHistory ? 'history' : 'fallback';
     return {

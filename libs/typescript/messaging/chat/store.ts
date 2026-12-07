@@ -1,4 +1,4 @@
-import { Boolean, type Duration, Effect, Option, Schema, TxHashSet } from 'effect';
+import { type Duration, Effect, Option, Schema, TxHashSet } from 'effect';
 import { Persistence } from 'effect/persistence';
 import { ChatRuntimeError } from '#/error';
 
@@ -24,14 +24,9 @@ const open = Effect.fnUntraced(function* <S extends Schema.Top & { readonly Deco
     const remove = (key: string): Effect.Effect<void, ChatRuntimeError> => store.remove(key).pipe(Effect.mapError(mapError));
 
     const tryClaim = (key: string): Effect.Effect<boolean> =>
-        Effect.tx(
-            Effect.gen(function* () {
-                const active = yield* TxHashSet.has(inFlight, key);
-                return yield* Boolean.match(active, {
-                    onTrue: () => Effect.succeed(false),
-                    onFalse: () => TxHashSet.add(inFlight, key).pipe(Effect.as(true)),
-                });
-            }),
+        TxHashSet.has(inFlight, key).pipe(
+            Effect.flatMap((active) => (active ? Effect.succeed(false) : TxHashSet.add(inFlight, key).pipe(Effect.as(true)))),
+            Effect.tx,
         );
 
     const executeAndMark = Effect.fnUntraced(function* <A, E, R>(key: string, marker: object, ttl: Duration.Duration | undefined, work: Effect.Effect<A, E, R>) {
@@ -40,22 +35,19 @@ const open = Effect.fnUntraced(function* <S extends Schema.Top & { readonly Deco
         return Option.some(result);
     });
 
+    const runIfUnseen = <A, E, R>(key: string, marker: object, ttl: Duration.Duration | undefined, work: Effect.Effect<A, E, R>) =>
+        Effect.flatMap(
+            get(key),
+            Option.match({
+                onSome: () => Effect.succeedNone,
+                onNone: () => executeAndMark(key, marker, ttl, work),
+            }),
+        );
+
     const runOnce = <A, E, R>(key: string, marker: object, ttl: Duration.Duration | undefined, work: Effect.Effect<A, E, R>): Effect.Effect<Option.Option<A>, E | ChatRuntimeError, R> =>
-        Effect.acquireUseRelease(
-            tryClaim(key),
-            (claimed) =>
-                Boolean.match(claimed, {
-                    onFalse: () => Effect.succeedNone,
-                    onTrue: () =>
-                        Effect.flatMap(
-                            get(key),
-                            Option.match({
-                                onSome: () => Effect.succeedNone,
-                                onNone: () => executeAndMark(key, marker, ttl, work),
-                            }),
-                        ),
-                }),
-            (claimed) => (claimed ? TxHashSet.remove(inFlight, key).pipe(Effect.asVoid) : Effect.void),
+        Effect.acquireRelease(tryClaim(key), (claimed) => (claimed ? TxHashSet.remove(inFlight, key).pipe(Effect.asVoid) : Effect.void)).pipe(
+            Effect.flatMap((claimed) => (claimed ? runIfUnseen(key, marker, ttl, work) : Effect.succeedNone)),
+            Effect.scoped,
         );
 
     return { get, set, remove, runOnce } as const;

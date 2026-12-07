@@ -1,5 +1,5 @@
 import { WhatsAppChat, type WhatsAppUpdate } from '@effect/chat-whatsapp';
-import { Boolean, DateTime, Duration, Effect, Match, Option, Schema, type Scope } from 'effect';
+import { DateTime, Duration, Effect, Match, Option, Schema, type Scope } from 'effect';
 import { Chat, type ChatAdapter, type ChatError, ChatThread } from 'effect/chat';
 import type { Persistence } from 'effect/persistence';
 import { ChatRuntimeError } from '#/error';
@@ -47,14 +47,12 @@ const CustomerWindow = {
                     const sendFallback = (cause?: ChatError.ChatError): Effect.Effect<{ readonly posted: ChatAdapter.Posted; readonly transport: 'template' }, ChatError.ChatError | ChatRuntimeError> =>
                         fallbackTemplate === undefined ? ChatRuntimeError.of({ _tag: 'WindowExpired', thread: ChatThread.toString(thread) }, 'whatsapp')(cause) : Effect.map(whatsApp.sendTemplate(thread, fallbackTemplate), (posted) => ({ posted, transport: 'template' as const }));
                     const localExpired = enforceLocalWindow && !(yield* isOpen(thread));
-                    return yield* Boolean.match(localExpired, {
-                        onTrue: () => sendFallback(),
-                        onFalse: () =>
-                            chat.post(thread, content).pipe(
-                                Effect.map((posted) => ({ posted, transport: 'message' as const })),
-                                Effect.catchIf(isOutsideWindowError, (error) => clear(thread).pipe(Effect.andThen(sendFallback(error)))),
-                            ),
-                    });
+                    return yield* localExpired
+                        ? sendFallback()
+                        : chat.post(thread, content).pipe(
+                              Effect.map((posted) => ({ posted, transport: 'message' as const })),
+                              Effect.catchIf(isOutsideWindowError, (error) => clear(thread).pipe(Effect.andThen(sendFallback(error)))),
+                          );
                 }),
             };
         }),

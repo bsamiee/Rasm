@@ -1,4 +1,4 @@
-import { Boolean, Context, DateTime, Duration, Effect, HashMap, Latch, Layer, Option, Ref, Semaphore, Stream } from 'effect';
+import { Context, DateTime, Duration, Effect, HashMap, Latch, Layer, Option, Ref, Semaphore, Stream } from 'effect';
 import { Chat, type ChatAdapter, type ChatEvent, type ChatInteraction, ChatThread } from 'effect/chat';
 import { ChatRuntimeError } from '#/error';
 
@@ -45,10 +45,7 @@ const DeferredCommand = {
             },
             followUp: Effect.fnUntraced(function* (content: Parameters<ChatAdapter.Ops['followUp']>[1]) {
                 const resetConsumed = () => Ref.set(consumed, false);
-                return yield* Boolean.match(yield* Ref.getAndSet(consumed, true), {
-                    onTrue: () => Effect.succeed(false),
-                    onFalse: () => sendFollowUp(deferred, content, createdAt, followUpAge, summary, resetConsumed),
-                });
+                return (yield* Ref.getAndSet(consumed, true)) ? false : yield* sendFollowUp(deferred, content, createdAt, followUpAge, summary, resetConsumed);
             }),
             toJSON: () => ({ ...summary, createdAt: DateTime.formatIso(createdAt), followUpAge: Duration.format(followUpAge) }),
         };
