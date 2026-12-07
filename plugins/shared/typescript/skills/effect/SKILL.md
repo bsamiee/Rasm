@@ -1,151 +1,68 @@
 ---
 name: effect
-description: "Use when calling an Effect module family, covering UI and UI Kit, HttpApi, HTTP clients and routes, RPC, sockets and atoms, SQL, AI, MCP and chat platforms, child processes, workers and CLIs, persistence and durable execution, files, encodings, crypto, and telemetry"
+description: "Use when calling an Effect domain module family, covering SQL, persistence, clusters, workflows, event logs, AI, MCP, chat platforms, child processes, workers, CLIs, files, encodings, protobuf, crypto, JOSE, and observability"
 ---
 
 # [TYPESCRIPT_EFFECT]
 
-Covers module families `effect` exports by path (`effect/<family>`) and the `@effect/*` packages adding platform layers, drivers, and bridges.
+Covers domain module families `effect` exports by path (`effect/<family>`) and `@effect/*` packages adding drivers, providers, adapters, and bridges.
+
+Use `typescript:coding` for core Effect primitives, `typescript:node` for Node runtime layers, `typescript:transport` for HTTP, RPC, GraphQL, sockets, and `effect/net`, `typescript:ui` for UI and reactivity, and `typescript:testing` for contract test clients.
 
 [REFERENCES]:
-- [01]-[HTTP](references/http.md): HttpApi contracts, middleware, handlers, HTTP clients, raw routes, and GraphQL clients
-- [02]-[RPC](references/rpc.md): RPC groups, servers, clients, protocols, and sockets
-- [03]-[REACTIVITY](references/reactivity.md): Atoms over HttpApi and RPC clients, invalidation keys, and `UiAtom` bridge
-- [04]-[SQL](references/sql.md): Statements, schema queries, transactions, and drivers
-- [05]-[AI](references/ai.md): Tools, language and decision models, and chat platforms
-- [06]-[MCP](references/mcp.md): MCP servers and clients
-- [07]-[PROCESSES](references/processes.md): Child processes, worker threads and pools, and command-line programs
-- [08]-[PERSISTENCE](references/persistence.md): Stores, caches, queues, limits, and durable execution
-- [09]-[PLATFORM](references/platform.md): Files, encodings, crypto, tokens, and addresses
+- [01]-[SQL](references/sql.md): Statements, schema queries, repositories, migrations, batching, transactions, and drivers
+- [02]-[PERSISTENCE](references/persistence.md): Key-value stores, persisted caches, queues, rate limiters, and circuit breakers
+- [03]-[DURABLE](references/durable.md): Sharded cluster entities, durable workflows, and encrypted event logs
+- [04]-[AI](references/ai.md): Tools, language, embedding, transcription, and decision models, AG-UI, and Agent Skills
+- [05]-[MCP](references/mcp.md): MCP servers, middleware, dynamic tool sources, protocol adapters, and clients
+- [06]-[CHAT](references/chat.md): Platform-neutral chat routing, handlers, interactions, capabilities, errors, and platform adapters
+- [07]-[PROCESSES](references/processes.md): Child processes, worker pools, transferables, shared memory, and command-line programs
+- [08]-[FILES_ENCODING](references/files-encoding.md): File systems, path filters, text and archive codecs, binary schemas, and protobuf
+- [09]-[SECURITY](references/security.md): WebCrypto primitives, post-quantum signatures, password storage, and JOSE tokens
+- [10]-[OBSERVABILITY](references/observability.md): Native OTLP export, Prometheus metrics, OpenTelemetry SDK bridges, and runtime DevTools
 
 ## [01]-[FAMILIES]
 
-Families serve one need each, and a need a row excludes takes the family it names:
+Families serve one domain role each, and a role a row excludes takes the family it names:
 
-| [INDEX] | [FAMILY]                                 | [FITS]                                      | [NOT]                                    |
-| :-----: | :--------------------------------------- | :------------------------------------------ | :--------------------------------------- |
-|  [01]   | `effect/http-api`                        | Endpoints a codebase serves and calls       | Third-party APIs (`HttpClient`)          |
-|  [02]   | `effect/http`                            | Third-party HTTP, raw routes, static files  | Endpoints a contract types (`HttpApi`)   |
-|  [03]   | `effect/graphql`                         | GraphQL servers a client calls              | Serving GraphQL, no server module        |
-|  [04]   | `effect/rpc`, `effect/socket`            | Procedures over sockets, stdio, workers     | Public APIs needing OpenAPI (`HttpApi`)  |
-|  [05]   | `effect/ui`, `effect/ui/kit`             | Web and terminal UI, SSR HTML, headless kit | Raw DOM mutation or third-party UI kits  |
-|  [06]   | `effect/reactivity`                      | Async UI state derived from effects         | Server state (`SubscriptionRef`)         |
-|  [07]   | `effect/sql`                             | Relational reads and writes                 | Key lookups (`KeyValueStore`)            |
-|  [08]   | `effect/ai`                              | Language models, tools, MCP                 | Chat platform bots (`effect/chat`)       |
-|  [09]   | `effect/chat`                            | Chat platform bots                          | Model conversations (`effect/ai` `Chat`) |
-|  [10]   | `effect/process`, `/workers`             | Programs and modules beside the process     | Work one thread's fibers run             |
-|  [11]   | `effect/cli`                             | Programs taking flags, servers included     | Programs taking no flag (`Layer.launch`) |
-|  [12]   | `effect/persistence`                     | Caches, stores, queues outliving one call   | Values one process caches (`Cache`)      |
-|  [13]   | `effect/workflow`, `/cluster`            | Work surviving restarts and machines        | Single jobs (`PersistedQueue`)           |
-|  [14]   | `effect/eventlog`                        | Local-first state synced across devices     | Server-owned rows (`effect/sql`)         |
-|  [15]   | `effect/encoding`                        | Byte, text, and archive formats             | Records a schema decodes (`Schema`)      |
-|  [16]   | `effect/protobuf`                        | Protobuf messages from descriptors          | Schema-typed binary (`SchemaBinary`)     |
-|  [17]   | `effect/crypto`, `effect/jose`           | Digests, keys, ciphers, signed tokens       | Structural hashes (`Hash.hash`)          |
-|  [18]   | `effect/net`                             | Addresses and name resolution               | Connections (`effect/socket`)            |
-|  [19]   | `effect/observability`                   | Telemetry export                            | Spans and logs in code (`Effect.fn`)     |
-|  [20]   | `effect/devtools`, `@effect/ui-devtools` | Span stream and UI time-travel inspector    | Collectors (`effect/observability`)      |
+| [INDEX] | [FAMILY]                       | [FITS]                                          | [NOT]                                         |
+| :-----: | :----------------------------- | :---------------------------------------------- | :-------------------------------------------- |
+|  [01]   | `effect/sql`                   | Relational queries, models, migrations, batches | Key lookups (`KeyValueStore`)                 |
+|  [02]   | `effect/persistence`           | Cross-call stores, caches, queues, rate limits  | Process-local caches (`Cache`)                |
+|  [03]   | `effect/workflow`, `/cluster`  | Crash-recoverable steps and sharded actors      | Single queued jobs (`PersistedQueue`)         |
+|  [04]   | `effect/eventlog`              | Local-first state synced across devices         | Server-owned rows (`effect/sql`)              |
+|  [05]   | `effect/ai`                    | Models, tools, MCP, AG-UI, Agent Skills         | Chat platform bots (`effect/chat`)            |
+|  [06]   | `effect/chat`                  | Multi-platform chat bots and interactions       | Model sessions (`effect/ai/Chat`)             |
+|  [07]   | `effect/process`, `/workers`   | Child processes, worker threads, shared memory  | Work running on one thread's fibers           |
+|  [08]   | `effect/cli`                   | Programs parsing flags, arguments, and prompts  | Flagless servers (`Layer.launch`)             |
+|  [09]   | `effect/encoding`              | Text, stream, archive, and binary schema codecs | Domain records (`Schema`)                     |
+|  [10]   | `effect/protobuf`              | Wire-level Protocol Buffers from descriptors    | Schema-derived binary (`SchemaBinary`)        |
+|  [11]   | `effect/crypto`, `effect/jose` | Digests, keys, ciphers, signatures, JOSE tokens | Structural hashing (`Hash.hash`)              |
+|  [12]   | `effect/observability`         | Native OTLP export, OTLP proxy, Prometheus      | Spans and logs in libraries (`Effect.fn`)     |
+|  [13]   | `effect/devtools`              | Live span, metric, and fiber inspection streams | Telemetry collectors (`effect/observability`) |
 
 ## [02]-[HOSTS]
 
-Runtimes supply platform services through layers, and the root provides them once:
-
-| [INDEX] | [RUNTIME]             | [LAYERS]                                                                                               |
-| :-----: | :-------------------- | :----------------------------------------------------------------------------------------------------- |
-|  [01]   | Node process          | `NodeServices.layer`, `NodeHttpServer.layerConfig`, `NodeHttpClient.layerNodeHttp`, `NodeCrypto.layer` |
-|  [02]   | Browser               | `BrowserHost.mount`, `HtmlHydrate.hydrate`, `FetchHttpClient.layer`, `DevTools.layer`                  |
-|  [03]   | Terminal TUI          | `OpenTuiHost.run` (`@effect/ui-opentui`), `NodeServices.layer`, `DevToolsHeadless.layerWebSocket`      |
-|  [04]   | Fetch handler         | `HttpServer.layerServices`, `FetchHttpClient.layer`, `ConfigProvider.fromUnknown(env)`                 |
-|  [05]   | Engine with own calls | `FileSystem.make(FileSystem.makeNoop(...))`, `ChildProcessSpawner.make`, `Path.make`                   |
-
-- `NodeServices.layer` provides `ChildProcessSpawner`, `FileSystem`, `Path`, `Stdio`, and `Terminal`, the environment a CLI command reads
-- `NodeHttpServer.layerConfig` supplies `HttpPlatform`, `Etag.Generator`, and every `NodeServices` service beside the server
-- `NodeCrypto.layer` provides every `effect/crypto` service, each supplying its own `SecureRandom`, and `NodeServices` holds none
-- `NodeHttpClient.layerNodeHttp` sends through Node's `node:http`, where `layerUndici` adds the undici package to a bundle
-- `layerNodeHttpOptions({ keepAlive: true })` reuses sockets, as its agents close each one after its response by default
-- `HttpServer.layerServices` supplies `HttpPlatform`, `Etag.Generator`, `Path`, and an empty `FileSystem` for `HttpApiBuilder.layer` on fetch hosts
-
-Engines that run code with calls of their own and no platform layer (the Claude Code hooks engine) take platform services built over those calls, so libraries reading `FileSystem`, `ChildProcessSpawner`, and `Path` run unchanged:
-- Engine rejections map to `PlatformError.systemError({ _tag, module, method, pathOrDescriptor, cause })`, `_tag` read from the errno code
-- `Layer.succeed(Scheduler.Scheduler, scheduler)` sets how fibers yield, `new Scheduler.MixedScheduler('sync')` yielding through microtasks
-- `MixedScheduler` subclasses overriding `shouldYield` yield by elapsed clock time for an engine that stops a long synchronous stretch
+Custom engines lacking a standard platform layer build host services over their own primitives, letting `FileSystem`, `ChildProcessSpawner`, and `Path` consumers run unchanged:
+- `FileSystem.make(FileSystem.makeNoop(primitives))` derives `exists`, `glob`, `readFileString`, `stream`, `sink`, and `writeFileString`
+- `ChildProcessSpawner.make(spawn)` derives `exitCode`, `exitStatus`, `string`, `lines`, and stream helpers from one `spawn` returning `makeHandle`
+- `Path.make({ ...base, resolve })` derives `resolveWithin` from `parse`, `resolve`, `relative`, `isAbsolute`, and `sep`
+- Engine rejections map to `PlatformError.systemError({ _tag, module, method, pathOrDescriptor, cause })`, reading `_tag` from errno codes
+- Unsupported options fail with `PlatformError.badArgument` naming the method in place of falling through to `NotFound`
+- `Layer.succeed(Scheduler.Scheduler, new Scheduler.MixedScheduler('sync'))` yields fibers via microtasks; subclass `shouldYield` to cap sync work
 
 ## [03]-[CONTRACTS]
 
-Contracts (`HttpApi`, `RpcGroup`, `Toolkit`, `GraphQLGroup`, `Entity`, `Workflow`, `EventGroup`) are schema declarations every side derives from, handlers binding through one layer built from services read once and clients deriving a method per member:
-- Contract fields read the record schema owning them (`params: { handle: Bound.fields.handle }`), never a restated `Schema.String`
-
-Use `typescript:testing` for contract test clients.
+Contracts (`Toolkit`, `Entity`, `Workflow`, `EventGroup`) declare schemas once, letting handlers, clients, and proxies derive from them:
+- Contract fields reference owning record schemas (`parameters: { id: Document.fields.id }`), never restated `Schema.String` definitions
+- Handlers bind through one layer built from services read once at layer construction
 
 ## [04]-[ERRORS]
 
-Family errors are one class holding a tagged `reason` union: `HttpClientError`, `HttpServerError`, `SqlError`, `AiError`, `McpClientError`, `PlatformError`, `WorkerError`, `RpcClientError`, `SocketError`, `CryptoError`, `JoseError`, `GraphQLClientError`, `ChatError`, `RateLimiterError`, and `CircuitBreakerError`. Handlers select a reason by tag, and a package error declaring a `reason` union takes the same members:
-- `Effect.catchReason(error, reason, f, orElse)` handles one reason, `orElse` receiving every other reason of that error
-- `Effect.catchReason('JoseError', 'KeySetUnavailable', Effect.fail, () => Effect.succeedNone)` fails one reason and recovers the rest
-- `Effect.catchReasons(error, { Reason: f }, orElse)` handles one reason per key; `Effect.unwrapReason(error)` lifts reasons in place of error
-- Causes holding a defect skip the handler and turn every typed error into a defect
-- `PlatformError` reasons are `BadArgument` and a `SystemError` with a `SystemErrorTag` (`NotFound`, `PermissionDenied`, `AlreadyExists`)
-- `Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))` reads a missing folder as empty
-
-## [05]-[TELEMETRY]
-
-Libraries emit logs, spans, and metrics and export nothing. Each host entry provides one telemetry layer, and Node roots pass a `teardown` flushing it to `runMain`. A collector's transport selects the export member that layer composes:
-
-| [INDEX] | [TRANSPORT]                     | [LAYER]                                                                    |
-| :-----: | :------------------------------ | :------------------------------------------------------------------------- |
-|  [01]   | OTLP push, endpoint from env    | `Otlp.layerFromConfig({ resource })` over an `OtlpSerialization` layer     |
-|  [02]   | OTLP push, endpoint from code   | `Otlp.layerJson({ baseUrl })`, `Otlp.layerProtobuf({ baseUrl })`           |
-|  [03]   | Prometheus scrape               | `PrometheusMetrics.layerHttp({ path })` on `HttpRouter`                    |
-|  [04]   | Browser OTLP through own origin | `OtlpProxy.layer({ baseUrl, headers })` on the server's `HttpRouter`       |
-|  [05]   | OpenTelemetry Node SDK          | `startNodeSdk` of `@opentelemetry/sdk-node` under `OtelTracer.layerGlobal` |
-
-`Otlp.layerFromConfig` exports a signal when `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT` holds a URL and `OTEL_<SIGNAL>_EXPORTER` lists `otlp`, and provides a `Flusher` with nothing to flush otherwise:
-- Endpoints from `OTEL_EXPORTER_OTLP_ENDPOINT` take `/v1/<signal>` appended
-- Headers read `OTEL_EXPORTER_OTLP_<SIGNAL>_HEADERS`, then `OTEL_EXPORTER_OTLP_HEADERS`
-- Resources read `OTEL_SERVICE_NAME`, `OTEL_SERVICE_VERSION`, and `OTEL_RESOURCE_ATTRIBUTES`, named variables winning over attributes
-- `OTEL_SDK_DISABLED` disables signals; `OTEL_METRIC_EXPORT_INTERVAL`, `OTEL_BSP_SCHEDULE_DELAY`, `OTEL_BLRP_SCHEDULE_DELAY` set intervals
-- `OTEL_BSP_MAX_QUEUE_SIZE` and `OTEL_BLRP_MAX_QUEUE_SIZE` bound the pending span and log queues, dropping arrivals past them
-- `OTEL_EXPORTER_OTLP_PROTOCOL` reaches no Effect member; root telemetry maps `http/json` and `http/protobuf` to `OtlpSerialization`
-- `OtlpExporter.Flusher` `flush` waits for in-flight exports and drains queued items, never fails, and has no timeout
-- Short-lived hosts bound `flush` with `Effect.timeoutOption`
-- `NodeSdk.layer` enables a signal only for a processor or reader its configuration names and takes no instrumentations
-- `Metric.enableRuntimeMetricsLayer` adds fiber runtime metrics where metrics export
-
-Loggers are the set `Logger.CurrentLoggers` holds, the root rewrites it, and a stream's reading process decides where records go:
-- `Logger.layer(loggers)` replaces the set, `{ mergeWithExisting: true }` adds to it, and OTLP loggers merge by default
-- `Layer.effect(Logger.CurrentLoggers, ...)` over the current set drops `Logger.defaultLogger` and keeps exporter loggers
-- `Logger.map(Logger.formatSimple, (line) => host.log(line))` writes each formatted line to a host's own log call
-- `Logger.tracerLogger` writes each log as an event on the current local span, writing none under an external or ended span
-- `Logger.LogToStderr` set `true` moves default and pretty loggers to stderr, and `Logger.withConsoleError(Logger.formatJson)` logs JSON to stderr
-- `Logger.toFile(logger, path)` batches into one file it never rotates
-- `References.MinimumLogLevel` drops lines before any logger runs, so per-scope floors set it to the lowest floor and filter inside each logger
-- `Command.run` parses `--log-level` into `References.MinimumLogLevel`, and a root running no command provides that reference
-- `ErrorReporter.layer([ErrorReporter.make(report)], { mergeWithExisting: true })` receives each reported failure
-- Error classes set `[ErrorReporter.severity]` for their level and `[ErrorReporter.ignore]` to skip reporting
-- `Effect.annotateLogs` covers one effect, `Effect.annotateLogsScoped` the rest of a scope, and `Effect.withLogSpan(label)` times each line
-
-Libraries read settings under a config path (`log.level`), and a root's provider maps the path to its spelling. `ConfigProvider.fromEnv().pipe(ConfigProvider.nested(app), ConfigProvider.constantCase)` reads `log.level` from `<APP>_LOG_LEVEL`, `ConfigProvider.orElse(ConfigProvider.fromEnv())` keeping `OTEL_*` variables readable.
-
-Spans name an operation, and attributes hold the values that differ per call:
-- Spans take `{ attributes, links, parent, root, kind, sampled, level }`; spans below `Tracer.MinimumTraceLevel` stay unsampled with descendants
-- HTTP server and client spans take the method alone as name, and `HttpMiddleware.SpanNameGenerator` and `HttpClient.SpanNameGenerator` rename them
-- Request span names are `<method> <target>` over a low-cardinality target (a route, a URI template), each concrete value an attribute
-- `HttpTraceContext.toHeaders(span)` writes a span to headers, and `fromHeaders(headers)` returns an `Option` of the remote span to parent from
-- Parents spawning a child set its environment from `HttpTraceContext.toHeaders(span)` with upper-cased keys (`TRACEPARENT`)
-- Children extract that context through `W3CTraceContextPropagator` over `EnvironmentGetter` of `@opentelemetry/propagator-env-carrier`
-- `Layer.parentSpan(makeExternalSpan(spanContext))` of `@effect/opentelemetry/OtelTracer` parents a child's spans to the extracted context
-
-Metrics take names from `@opentelemetry/semantic-conventions` (`METRIC_*`, `ATTR_*`, `/incubating` for development ones), and an attribute read from the outcome records after the run:
-
-```ts
-const operationDuration = Metric.mapInput(Metric.histogram(METRIC_MCP_SERVER_OPERATION_DURATION, { boundaries: [0.01, 0.1, 1, 10, 60] }), Duration.toSeconds);
-
-const measured = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>, attributes: Readonly<Record<string, string>>) {
-    const [duration, exit] = yield* effect.pipe(Effect.exit, Effect.timed);
-    yield* Metric.update(Metric.withAttributes(operationDuration, { ...attributes, ...failureAttributes(exit) }), duration);
-    return yield* exit;
-});
-```
-
-`failureAttributes` maps an exit to `ATTR_ERROR_TYPE` (`cancelled` for an interrupt, the failure's `_tag`, else `ERROR_TYPE_VALUE_OTHER`). Metrics with attributes known before the run take a tracking member:
-- `Effect.track(metric)`, `trackDuration`, `trackErrors`, and `trackSuccesses` update a metric once per run
-- `Metric.timer` records milliseconds, and a convention stating seconds maps its histogram's input through `Duration.toSeconds`
+Family errors wrap a tagged `reason` union in one class: `SqlError`, `MigrationError`, `AiError`, `McpClientError`, `PlatformError`, `WorkerError`, `CryptoError`, `JoseError`, `ChatError`, `ChatMarkdownError`, `RateLimiterError`, `CircuitBreakerError`, `PersistedQueueError`, `ClusterError`, and `EncodingError`:
+- `Effect.catchReason(errorTag, reasonTag, handler, orElse)` handles one reason while `orElse` receives remaining reasons
+- `Effect.catchReason('JoseError', 'KeySetUnavailable', Effect.fail, () => Effect.succeedNone)` keeps one reason failing and recovers others
+- `Effect.catchReasons(errorTag, { Reason: handler }, orElse)` dispatches per reason tag; `Effect.unwrapReason(errorTag)` lifts reasons directly
+- Causes holding defects bypass reason handlers and promote typed failures to defects
+- `PlatformError` reasons divide into `BadArgument` and `SystemError` tagged by `SystemErrorTag` (`NotFound`, `PermissionDenied`, `AlreadyExists`)
+- `Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))` treats absent directories as empty

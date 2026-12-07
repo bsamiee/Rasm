@@ -2,65 +2,72 @@
 
 ## [01]-[TOOLS]
 
-Tools are schema contracts a `Toolkit` binds to handlers, and one toolkit serves `McpServer`, `LanguageModel`, and `Chat` alike. `Toolkit` decodes parameters and encodes results through each schema's JSON codec (`Schema.toCodecJson`), so a tool declares its domain schemas unwrapped:
+Tools are schema contracts bound to handlers inside one `Toolkit` shared across `LanguageModel`, `McpServer`, and `effect/ai/Chat`. `Toolkit` encodes and decodes arguments and results via `Schema.toCodecJson`, declaring unwrapped domain schemas:
 - `Tool.make` defaults `parameters` to `Tool.EmptyParams`, `success` to `Schema.Void`, `failure` to `Schema.Never`, and `failureMode` to `'error'`
-- `Tool.dynamic` takes an Effect schema or a raw JSON Schema read at run time, `success` defaulting to `Schema.Unknown`
-- `Tool.providerDefined({ id, customName, providerName })(args)` declares a provider-run tool, `requiresHandler: true` adding a local handler
-- `failureMode: 'return'` hands a declared handler failure back as the tool result, and every other failure fails the call
-- `dependencies: [S]` makes `S` a per-request service a middleware or transport provides to the handler
-- `execution: 'client'` declares a tool the requesting application runs, its calls left unresolved with no handler
-- `needsApproval` holds a call for an approval the next turn answers through `Prompt.toolApprovalResponsePart`
-- `toModelOutput(result)` sends content parts (images, files) to the model, and callers keep the typed result
-- `Toolkit.merge` joins toolkits with a later tool replacing an earlier one of its name, and `kit.toLayer(kit.of({...}))` binds handlers
+- `Tool.dynamic` accepts a runtime Effect schema or raw JSON Schema, defaulting `success` to `Schema.Unknown`
+- `Tool.providerDefined({ id, customName, providerName })(args)` declares provider-executed tools; `requiresHandler: true` adds a local handler
+- `failureMode: 'return'` returns declared handler failures as tool results while undeclared errors fail execution
+- `dependencies: [S]` declares per-request services supplied by middleware or transports to the handler
+- `execution: 'client'` leaves client-run tools unresolved without handlers; `needsApproval` pauses until `Prompt.toolApprovalResponsePart`
+- `toModelOutput(result)` maps typed results to model content parts; `context.modelOutput(parts)` overrides them per call keeping `result` typed
+- `context.preliminary(result)` streams interim updates during long-running tool handlers
+- Declaring `McpSchema.InputRequired` in `failure` lets toolkit handlers pause stateless MCP calls by failing with `InputRequired`
+- `Toolkit.merge` combines toolkits with later tools overriding matching names; `kit.toLayer(kit.of({ ... }))` binds handlers
 
-Annotations state behavior to MCP clients and model providers, and `annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Tool.OpenWorld, false)))` sets them in one call:
-- `Tool.Readonly` and `Tool.Idempotent` default `false`, `Tool.OpenWorld` `true`, and an unset `Tool.Destructive` lists as `!Readonly`
-- `Tool.Title` sets the listed title, and `Tool.Meta` the listed `_meta` (`{ 'anthropic/alwaysLoad': true }`)
-- `Tool.getDescription` returns `description` or the description annotation on `parameters`
-- Tool lists send description and `title`, `description`, `default`, and `examples` of `parameters`; `expected` and `message` stay internal
-- Handlers add next calls to library failures where declared, built from `tool.name`, `parametersSchema`, and `Tool.Parameters<typeof tool>`
-- `Tool.Strict` set `true` makes `McpServer` refuse excess keys and list `additionalProperties: false`, a raw JSON Schema tool dying at registration
-- `Tool.Strict` left `undefined` defers to the provider's setting, and `false` sends `strict: false`
+Annotations communicate behavior to providers and MCP clients; combine them in one call with `annotateMerge`:
+- `Tool.Readonly` and `Tool.Idempotent` default `false`, `Tool.OpenWorld` defaults `true`, and unset `Tool.Destructive` lists as `!Readonly`
+- `Tool.Title` sets display titles and `Tool.Meta` attaches `_meta`; `Tool.getDescription` falls back to `parameters` description annotations
+- `Tool.Strict` `true` enforces `additionalProperties: false` on MCP and rejects excess keys (raw JSON Schema tools die at registration)
+- `Tool.Strict` `undefined` defers to providers and `false` sends `strict: false`
 
-## [02]-[LANGUAGE_MODELS]
+## [02]-[MODELS_AND_PROVIDERS]
 
-`LanguageModel` generates text, objects, and streams through a provider layer of a provider package (`@effect/ai-openai`, `@effect/ai-anthropic`):
-- `LanguageModel.generateText({ prompt, toolkit, toolChoice })` resolves tool calls through the toolkit, `toolChoice` typed by its tool names
-- `disableToolCallResolution: true` returns tool calls unresolved, `toolCallValidation: 'deferred'` leaving their parameters `unknown`
-- `LanguageModel.generateObject({ prompt, schema })` decodes `response.value` through `schema`, failing `AiError` with reason `StructuredOutputError`
-- `allowEmpty: true` on `generateObject` returns `Option.none()` for empty output
-- `LanguageModel.streamText` streams response parts, each narrowed on `part.type`
-- `Chat.empty` and `Chat.fromPrompt` start a session keeping history; alias `Chat as AiChat` when importing beside `effect/chat`
-- `Chat.layerPersisted({ storeId })` provides `Chat.Persistence`, whose `getOrCreate(chatId)` returns a chat saved each turn
-- `chat.streamText({ maxSteps })` runs tool rounds until a round needs no tool, finishes incomplete, leaves a call unanswered, or `maxSteps` ends
-- `Model.make(provider, name, layer)` names a provider's model layer for an `ExecutionPlan` to fall back across
-- `isRetryable` and `retryAfter` of an `AiError` read its reason, a `RateLimitError` always retryable
-- `EmbeddingModel.make({ embedMany, batchKey })` batches concurrent `embed` calls into one `embedMany` per `batchKey(context)` value
-- `EmbeddingModel` batches run in their first caller's context, so `batchKey` returns every service `embedMany` reads
-- `LanguageModel.make({ generateText, streamText })` builds the service from provider functions
-- `AgUi.toPrompt` converts an AG-UI run input and `AgUi.fromStreamParts` stream parts to events, `AgUiServer.layerHttp({ path, agent })` serving them
+Provider packages implement `LanguageModel`, `EmbeddingModel`, `TranscriptionModel`, and `DecisionModel`:
 
-## [03]-[DECISIONS]
+| [INDEX] | [PACKAGE]                   | [PROVIDER]            | [SERVICES]                                              |
+| :-----: | :-------------------------- | :-------------------- | :------------------------------------------------------ |
+|  [01]   | `@effect/ai-anthropic`      | Anthropic             | `LanguageModel` with `AnthropicStructuredOutput`        |
+|  [02]   | `@effect/ai-openai`         | OpenAI                | `LanguageModel`, `EmbeddingModel`, `TranscriptionModel` |
+|  [03]   | `@effect/ai-openai-compat`  | OpenAI-compatible API | Generic OpenAI-compatible `LanguageModel`               |
+|  [04]   | `@effect/ai-openrouter`     | OpenRouter            | Multi-vendor routing `LanguageModel`                    |
+|  [05]   | `@effect/ai-amazon-bedrock` | Amazon Bedrock        | AWS Bedrock `LanguageModel`                             |
+|  [06]   | `@effect/ai-cloudflare`     | Cloudflare Workers AI | `DecisionModel`                                         |
+|  [07]   | `@effect/ai-typesafe`       | TypeSafe              | `DecisionModel`                                         |
 
-`Decision.make({ input, decisions })` declares questions over one schema-typed input, and a `DecisionModel` answers them in one provider call:
-- `Decision.classify({ instructions, criteria })` maps each label to its description, and `Decision.rate` lists ordered levels
-- `classify` and `rate` throw at construction when `criteria` offer no choice
-- `Decision.probability` asks for a probability, and `Decision.locate({ instructions, image })` for one box over a `Decision.Image` field
-- `DecisionModel.decideSettled(definition, { input })` answers each key with a `Result`, a label or rating level with its probabilities
-- Rating answers hold a weighted `rating` position beside the level
-- Unanswered keys hold `Result.fail` of an `Unanswered` with `reason` `Missing`, `Refused`, `NoDistribution`, or `Invalid`
-- `decideSettled` fails on encoding and provider errors alone
-- `DecisionModel.decide` fails on the first unanswered decision, a refusal with `ContentPolicyError`
-- Models answering images or `Decision.locate` are built with `supportsImages` and `supportsLocate`
+Model execution rules:
+- `LanguageModel.generateText({ prompt, toolkit, toolChoice })` resolves tool calls through `toolkit` with `toolChoice` typed to tool names
+- `disableToolCallResolution: true` returns raw tool calls; `toolCallValidation: 'deferred'` leaves call parameters as `unknown`
+- `LanguageModel.generateObject({ prompt, schema, allowEmpty })` decodes `response.value` (`Option.none()` when `allowEmpty: true` on empty output)
+- Invalid structured output fails `AiError` with reason `StructuredOutputError`; `LanguageModel.streamText` emits `Response.StreamPart` unions
+- Import AI sessions via subpath `import * as AiChat from 'effect/ai/Chat'` when used beside `effect/chat`
+- `AiChat.empty` and `AiChat.fromPrompt` hold session history; `AiChat.layerPersisted({ storeId })` provides `Persistence` saved per turn
+- `chat.streamText({ maxSteps })` loops tool rounds until no tool call appears, execution stops incomplete, calls stay unresolved, or `maxSteps` ends
+- `Model.make(provider, name, layer)` wraps a provider model layer for `ExecutionPlan` fallback across providers
+- `AiError.isRetryable` and `retryAfter` inspect error reasons (`RateLimitError` is retryable)
+- `EmbeddingModel.make({ embedMany, batchKey })` batches `embed` calls per `batchKey(context)`; return every service `embedMany` reads in `batchKey`
+- `TranscriptionModel.transcribe({ audio, language })` transcribes `base64`, `Uint8Array`, or `URL` recordings into `text`, `segments`, and usage
+- `TranscriptionModel.transcribeLive` streams `pcm16`, `mulaw`, or `alaw` audio without resampling, failing `InvalidUserInputError` on mismatch
+- `WorkloadIdentity` attaches identity tokens, `Tokenizer` counts tokens, `ResponseIdTracker` tracks response ids, and `Telemetry` emits GenAI spans
 
-## [04]-[CHAT_PLATFORMS]
+## [03]-[AG_UI_AND_SKILLS]
 
-`effect/chat` drives chat platforms through `@effect/chat-{discord,slack,teams,telegram,whatsapp}` adapters, and its `Chat` service routes each call by the platform a `ChatThread` names:
-- `Chat.layer` provides the router and an empty `ChatAdapter.Registry`, each adapter layer stacking on it through `Layer.provideMerge`
-- `chat.post(ChatThread.make(platform, id), { markdown })` posts one message, a platform lacking an operation failing with an `Unsupported` reason
-- `ChatError` retry classes are `'retry'`, `'uncertain'`, `'denied'`; `retrySafe` retries `'retry'`, `Chat.withoutRetries` disables retries
-- `ChatMarkdown.post` splits long Markdown; `ChatMarkdown.stream(thread, deltas)` writes `LanguageModel` text deltas as they arrive
-- Adapters deliver inbound events to `ChatHandler` at least once, `NotAccepted` refusing one and `ChatEvent.dedupeKey` keying deliveries
-- `ChatInteraction.button`, `select`, `modal`, and `command` declare static IDs (`Defer` and `followUp` answer within 3s), bound by `group`
-- Teams and Telegram webhooks require manual-redirect `FetchHttpClient` guards so redirects never leak bearer tokens or bot secrets
-- `ChatTest` supplies a 69-rule adapter conformance suite for validating platform implementations
+`AgUi`, `AgUiSchema`, and `AgUiServer` serve Agent-User Interaction streams over HTTP:
+- `AgUi.toPrompt(input, { trustClientInstructions })` converts run inputs to `Prompt`, dropping client system/context unless trusted
+- `AgUi.fromStreamParts` maps `streamText` parts to `TEXT_MESSAGE_*`, `TOOL_CALL_*`, `TOOL_CALL_RESULT`, and reasoning events
+- `AgUi.withRunLifecycle({ threadId, runId })` emits `RUN_STARTED`/`RUN_FINISHED`, closes open spans, and maps stream failures to `RUN_ERROR`
+- `AgUiServer.layerHttp({ path, agent })` mounts the streaming HTTP endpoint on `HttpRouter`
+
+`Skill` (`effect/ai/Skill`) models Agent Skill bundles as plain data (`Frontmatter`, markdown `instructions`, and relative-path `files`):
+- `Skill.fromFiles(fileMap)` parses and validates `SKILL.md` YAML frontmatter and supporting files, failing `IllegalArgumentError` on bad input
+- `Skill.toFiles(skill)` serializes frontmatter as JSON-safe YAML beside supporting files for round-trip fidelity
+- `Skill.make({ frontmatter, instructions, files })` builds validated skills synchronously, throwing on invalid frontmatter or unsafe paths
+
+## [04]-[DECISIONS]
+
+`Decision.make({ input, decisions })` declares typed questions over one schema-validated input answered in one `DecisionModel` call:
+- `Decision.classify({ instructions, criteria })` maps labels to descriptions; `Decision.rate` defines ordered rating levels (throwing if empty)
+- `Decision.probability` asks for calibrated probabilities; `Decision.locate({ instructions, image })` locates a box over `Decision.Image`
+- `DecisionModel.decideSettled(definition, { input })` returns per-key `Result` values with probabilities and weighted ratings
+- `decideSettled` fails only on encoding or provider errors; unanswered keys hold `Missing`, `Refused`, `NoDistribution`, or `Invalid`
+- `DecisionModel.decide` fails on the first unanswered key, mapping refusals to `ContentPolicyError`
+- Providers supporting image inputs or `Decision.locate` build with `supportsImages` and `supportsLocate`

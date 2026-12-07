@@ -1,23 +1,49 @@
 # [VITEST]
 
-## [01]-[ISOLATION]
+## [01]-[ISOLATION_AND_DIAGNOSTICS]
 
-Vitest options separate files and projects sharing a resource or state:
-- `// @vitest-environment <name>` at a file's top overrides one file's environment
-- Pool `forks` is the default, and native addons that are not thread-safe need it
-- `isolate: false` reuses one module graph across files that share no state
-- `sequence.groupOrder` orders projects that compete for one resource (a database container)
-- `fileParallelism: false` serializes files that touch tracked fixtures or git state
+Vitest options control worker isolation, cleanup defaults, and runtime diagnostics:
+- `// @vitest-environment <name>` at file top overrides one file's environment
+- Pool `forks` is default and required for non-thread-safe native addons; `isolate: false` shares one module graph across stateless files
+- `sequence.groupOrder` orders projects competing for shared external resources; `fileParallelism: false` serializes files mutating shared state
+- `unstubEnvs`, `mockReset`, and `restoreMocks` default to `false`; clean up spies with `using` or `onTestFinished` and unstub env vars explicitly
+- `detectAsyncLeaks: true` (or `--detectAsyncLeaks`) reports unclosed async handles left by Node test files (ignored in browser mode)
+- `experimental.traceTimeline: true` logs `expect.poll`, `vi.waitFor`, and `vi.waitUntil` timelines on Node failure (browsers use `browser.traceView`)
+- `experimental.importDurations` (`print`, `failOnDanger`, `limit`, `thresholds: { warn, danger }`) profiles module import self-time
+- `experimental.openTelemetry: { enabled: true, sdkPath, browserSdkPath }` instruments Vitest runs with an OpenTelemetry SDK entry
+
+Extend Vitest fixtures cleanly for Effect tests via `makeMethods(test.extend(...))`:
+
+```ts
+const it = makeMethods(test.extend('workspace', { scope: 'file' }, async ({}, { onCleanup }) => {
+    const dir = mkdtempDisposableSync(path.join(os.tmpdir(), 'suite-'));
+    onCleanup(() => dir[Symbol.dispose]());
+    return dir.path;
+}));
+
+it.effect('writes inside workspace', ({ workspace }) =>
+    Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        assert.isTrue(yield* fs.exists(workspace));
+    }),
+);
+```
+
+- `test.extend('<name>', { scope }, fn)` defines `'test'`, `'file'`, or `'worker'` fixtures with `onCleanup`; destructure fixtures (`({}, use)`)
+- `makeMethods` keeps fixture types across `it.effect`, `it.live`, `it.effect.each`, and `it.layer` (`prop` reads base context; auto fixtures run)
+- `describeWrapped(name, (it) => ...)` creates a named Effect suite without binding a layer
 
 ## [02]-[TYPE_TESTS]
 
-Runtime tests cover executed behavior, and type tests cover inference, assignability, rejection, and displayed types:
-- Vitest `typecheck` runs `*.test-d.ts` files under `typecheck.enabled`, or `--typecheck` on one run (`vitest run --typecheck`)
-- `expectTypeOf` and `assertType` state type assertions Vitest analyzes and never runs
-- `typecheck.checker` defaults to `tsc`, run with `--noEmit`, and `typecheck.tsconfig` to the nearest `tsconfig.json`
-- Source errors fail type tests unless `typecheck.ignoreSourceErrors` is on
+Type tests verify inference, assignability, rejection, and displayed types in `*.test-d.ts` files:
+- Enable via `typecheck.enabled: true` or run on demand with `vitest run --typecheck`
+- Write assertions with `expectTypeOf` and `assertType`, which Vitest analyzes statically without executing
+- `typecheck.checker` defaults to `tsc` (`--noEmit`) against `typecheck.tsconfig` (nearest `tsconfig.json`)
+- Source errors fail typecheck runs unless `typecheck.ignoreSourceErrors: true` is set
 
 ## [03]-[BENCHMARKS]
+
+Benchmarks live in `*.bench.ts` files matched by `benchmark.include` and run via `vitest bench` (or `benchmark.enabled: true`):
 
 ```ts
 import { test } from 'vitest';
@@ -27,14 +53,8 @@ test('decode', async ({ bench }) => {
 });
 ```
 
-`decode` and `input` are the function and value under measurement:
-- Benchmarks sit in `*.bench.ts`, matched by `benchmark.include`, and the `bench` fixture throws in any other file
-- `vitest bench` runs benchmarks alone, and `benchmark.enabled: true` runs them after regular tests
-- `bench.compare()` interleaves iterations of each case and prints one table
-- `writeResult` stores a result as JSON, and `bench.from()` reads it back for comparison
-- `expect(a).toBeFasterThan(b, { delta })` asserts a relative difference
-- Benchmarks import built output, as Vite's module runner wraps each cross-module call of source in a getter
-- Gates compare deterministic quantities alone: bundle bytes against the base, `tsc --extendedDiagnostics` instantiation counts
-- Wall time needs CPU simulation, a dedicated machine, or base and head runs paired in one job
-- Process-level timing runs `hyperfine --warmup <n> --min-runs <n> --export-json <file>` over the built CLI
-- Benchmark tasks depend on the build they measure and stay out of task caching
+`decode` and `input` are the function and fixture under measurement:
+- Accessing `bench` outside `benchmark.include` throws; `bench.compare()` interleaves iterations and prints one comparison table
+- `writeResult` saves results as JSON, `bench.from()` reloads baselines, and `expect(a).toBeFasterThan(b, { delta })` asserts relative speedups
+- Import built output in place of raw source; Vite's module runner wraps cross-module source calls in getters
+- Gate CI on deterministic counts (bundle bytes, `tsc --extendedDiagnostics` instantiations); run wall-time checks paired or via `hyperfine`

@@ -1,105 +1,71 @@
 ---
 name: debugging
-description: "Use when JavaScript or TypeScript misbehaves at runtime in Node, a browser page, a worker, a test runner, or a single executable and its cause is unproven, covering js-debug launch and attach routes, child programs, source maps, exception filters, Node's probe mode, and the evidence Node writes"
+description: "Use when JavaScript or TypeScript misbehaves at runtime or type checking slows down, covering Node probe mode, js-debug launch and attach, ECMA-426 source maps, Effect fibers and DevTools, process timeouts and profiles, Vitest and Playwright diagnostics, browser attach, and native tsc profiling"
 ---
 
 # [TYPESCRIPT_DEBUGGING]
 
-Covers programs V8's inspector serves, debugged under js-debug. Use `tool:debugging` for the method and session answers, and `typescript:testing` for suite design.
+Covers V8 inspector sessions under js-debug, Node probe mode, source map resolution, Effect diagnostics, and TypeScript compiler profiling. Use `tool:debugging` for general session control and `typescript:testing` for suite design.
 
 [REFERENCES]:
-- [01]-[TESTS](references/tests.md): Vitest in Node and browser mode, Playwright specs and their pages, and traces
-- [02]-[BROWSERS](references/browsers.md): Pages a debug browser opens, and pages of a browser already running
-- [03]-[NX](references/nx.md): Nx inference plug-ins and executors
-- [04]-[EFFECT](references/effect.md): Effect fibers, spans, failures, and defects
-- [05]-[PROFILES](references/profiles.md): Crash reports, CPU and heap profiles, heap snapshots, and open handles
+- [01]-[EFFECT](references/effect.md): Fiber inspection, defect stops, `FiberDiagnostics`, `effect/devtools`, and `@effect/ui-devtools`
+- [02]-[PROFILES](references/profiles.md): Process timeouts, crash reports, CPU and heap profiles, heap snapshots, and open handles
+- [03]-[TESTS](references/tests.md): Vitest diagnostics, Playwright traces, and attaching to Node, browser, and Playwright workers
+- [04]-[BROWSERS](references/browsers.md): Launching and attaching `pwa-chrome` pages and choosing between CDP and UI DevTools MCP
+- [05]-[COMPILER](references/compiler.md): Native `tsc` diagnostics, trace generation, resolution tracing, and Go `pprof` profiling
 
-## [01]-[ROUTES]
+## [01]-[PROBE]
 
-Each question takes one route:
-
-| [INDEX] | [QUESTION]                                   | [ROUTE]                  |
-| :-----: | :------------------------------------------- | :----------------------- |
-|  [01]   | Value at known lines of a Node script        | Probe (`[07]`)           |
-|  [02]   | Script, CLI, or server started for the debug | Launch (`[03]`)          |
-|  [03]   | Node process or single executable running    | Attach (`[04]`)          |
-|  [04]   | Failing Vitest test or Playwright spec       | `references/tests.md`    |
-|  [05]   | Page or a script it loads                    | `references/browsers.md` |
-|  [06]   | Nx plug-in or executor                       | `references/nx.md`       |
-|  [07]   | Wrong value or defect inside Effect          | `references/effect.md`   |
-|  [08]   | Slow, leaking, crashed, or unending process  | `references/profiles.md` |
-
-## [02]-[ADAPTER]
-
-js-debug runs under the project's Node, and launched processes hold `--require <js-debug>/bootloader.js --inspect-publish-uid=http` in `NODE_OPTIONS`, which every Node process they start inherits.
-
-## [03]-[LAUNCH]
-
-Launches take the entry as `program` and breakpoints in `.ts` sources:
-- Program 0 is js-debug's adapter session. Program 1 is the first target, and workers and followed processes appear as `child <n>` rows
-- `children: true` follows processes the program forks or spawns (test workers, plug-in workers, executors), and worker threads follow without it
-- Runners and CLIs reading configuration from the project root take `cwd` `<project>`
-- `.ts` entries run where `node <entry>.ts` runs, and other TypeScript runs from its built `.js` with breakpoints in the `.ts` sources
-
-## [04]-[ATTACH]
-
-Running processes attach by `pid`. If the answer is `state: running`, use `read` `threads` to check for program 1 before sending a trigger:
-- Read `breakpoints` for bindings in loaded sources
-- PID attach finds the target's inspector or activates it on demand
-- Inspector activation fails -> start Node with `--inspect=127.0.0.1:<port>`, then attach by `pid` or `address` with `language` `javascript`
-- Start under `--inspect-wait=127.0.0.1:<port>` to hold startup until attach. Supply `breakpoints` on attach to bind before the first line
-- `websocket` `<webSocketDebuggerUrl>` attaches one target of the port's `/json/list`
-- Single executables attach by `pid`. When built with `execArgvExtension: "env"`, start under `NODE_OPTIONS=--inspect=127.0.0.1:<port>`
-- Use the build configuration's `main` path for embedded entry breakpoints and probes
-- When an embedded entry breakpoint stays pending, rebuild with a `debugger` statement at the line to inspect
-
-## [05]-[STOPS]
-
-js-debug takes conditions, hit counts, and logpoints, and refuses function breakpoints:
-- Set logpoints in Node's type-stripped `.ts` files on launch. js-debug 1.140.1 can evaluate expressions twice if added after the file loads
-- Exception filters are `all` and `uncaught`, none armed by default: `uncaught` stops on an uncaught throw or rejection, `all` on every throw
-- Set `exceptions` to `[{"filter": "all"}]` to stop at top-level ES module throws. `uncaught` can miss them
-- Stop snapshots include locals with their scope names when needed. Use `read` `scopes` to list every scope and its ref
-
-## [06]-[SOURCE_MAPS]
-
-Breakpoints in `.ts` sources bind by what built the script, and js-debug pauses each script until its map loads, so first lines bind too:
-
-| [INDEX] | [SCRIPT]                                 | [BINDS]                                                                       |
-| :-----: | :--------------------------------------- | :---------------------------------------------------------------------------- |
-|  [01]   | `.ts` Node runs itself                   | Yes, as type stripping keeps every position                                   |
-|  [02]   | Output with a linked or inline map       | Yes, inside `node_modules` too                                                |
-|  [03]   | Map whose `sources` name another root    | With `settings` `sourceMapPathOverrides` `{"<map root>/*": "<local root>/*"}` |
-|  [04]   | Map without a `sourceMappingURL` comment | Never, `outFiles` included                                                    |
-|  [05]   | No map                                   | On `.js` lines alone                                                          |
-|  [06]   | Package under a symlinked `node_modules` | At the path `realpath node_modules/<package>` prints                          |
-
-Checks of one script, in order:
-1. `tail -c 200 <script> | rg -o 'sourceMappingURL=.*'` prints the map, nothing meaning row `[04]` or `[05]`
-2. `jq -c '{sourceRoot, sources: .sources[:3]}' <map>` prints paths that resolve from the map's folder, else row `[03]`
-3. Frame paths of a stop name the source js-debug resolved, a relative path meaning its map names no local file
-
-Error stacks in program output name `.js` lines unless the program runs with `--enable-source-maps`, which binds no breakpoint.
-
-## [07]-[PROBE]
-
-Node releases whose `node inspect --help` lists `--probe` read values at lines with no session:
+`node inspect --probe` evaluates expressions at source locations non-interactively without starting a REPL or debugger session:
 
 ```bash
-node inspect --probe <file>:<line> --expr '<expression>' --cond '<condition>' --max-hit <n> --json --timeout 5000 -- <script> <argument>
-node inspect --probe <file>:<line> --expr '<expression>' --max-hit 1 --json --pid <pid>
+node inspect --probe <file>:<line>[:<col>] --expr '<expression>' --cond '<condition>' --max-hit <n> --preview --json --timeout 5000 -- <script> <arg>
+node inspect --probe <file>:<line>[:<col>] --expr '<expression>' --max-hit 1 --json --pid <pid>
+node inspect --probe <file>:<line>[:<col>] --expr '<expression>' --host 127.0.0.1 --port 9229
 ```
 
-- `<file>` matches a suffix of a loaded script's URL and never a source map, so built output takes its `.js` line
-- Each `--expr` follows its own `--probe`, probes on one line sharing one pause, and an `--expr` first answers `Unexpected --expr before --probe`
-- `results` hold `hit` events with `result.value`, then `completed`, `timeout`, or `miss` with the `pending` probes that never bound
-- PID probes require `node inspect --help` to list `--pid` under probe options. `--pid` opens the inspector with `SIGUSR1` when needed
-- Use `--port <port>` for a PID probe when the target sets a custom inspector port
-- `--max-hit` ends a launched program at its limit and resumes an attached one
+Probe rules:
+- `<file>` matches a path-separator suffix of loaded script URLs without reading source maps (use `.js` lines for built output); positions are 1-based
+- Place `--expr` immediately after its `--probe`; same-location probes share one pause and evaluate in argument order
+- `--max-hit` scopes per `--probe`/`--expr` pair, terminating launched scripts or resuming attached processes once any probe reaches its limit
+- `--cond` scopes per location and must match across same-location probes
+- Avoid probing `let` or `const` bindings at their declaration line; temporal dead zone reads throw `ReferenceError`
+- `--preview` embeds V8 object previews in `--json` output; `--pid` activates an inactive inspector via `SIGUSR1` (`--port` sets custom ports)
+- `--timeout` (30000 ms default) bounds startup, binding, and capture; pass `--` before Node flags meant for the target script
 
-## [08]-[BRANCHES]
+## [02]-[LAUNCH_AND_ATTACH]
 
-- Launch ends with no stop -> checks of `[06]`, then `children: true` where the line runs in a forked process
-- Stop shows values from before an edit -> built output older than its source runs: rebuild, then launch again
-- `either --process-timeout or --inspect-publish-uid can be used, not both`: remove `--process-timeout` from this run's `NODE_OPTIONS` or arguments
-- If an outer variable gives `ReferenceError`, evaluate in the declaring function's `frame`. V8 only retains variables the closure reads
+js-debug launches Node with `--require <js-debug>/bootloader.js --inspect-publish-uid=http` in `NODE_OPTIONS`, inherited by descendant Node processes:
+- Program 0 is adapter session, program 1 is entry process, and worker threads appear as `child <n>` (`children: true` follows child processes)
+- Run type-stripped `.ts` entries directly with `node <entry>.ts`; run transpiled packages from built `.js` with breakpoints in `.ts` sources
+- Attach running processes by `pid`, `address` (`127.0.0.1:<port>` with `--inspect` or `--inspect-wait`), or `websocket` (`webSocketDebuggerUrl`)
+- Enable extra inspector domains via `--experimental-worker-inspection`, `--experimental-network-inspection`, and `--experimental-storage-inspection`
+- Attach single-executable apps by `pid` or start `execArgvExtension: 'env'` binaries under `NODE_OPTIONS=--inspect=127.0.0.1:<port>`
+- Place single-executable breakpoints at the config `main` path (or rebuild with a temporary `debugger` statement)
+- Set logpoints in type-stripped `.ts` files before launch to prevent double evaluation after load; js-debug rejects function breakpoints
+- Exception filters are `all` and `uncaught` (off by default); set `[{"filter": "all"}]` for top-level ESM throws (`uncaught` can miss them)
+- Remove `--process-timeout` from `NODE_OPTIONS` or arguments during inspector runs; Node refuses `--process-timeout` beside `--inspect-publish-uid`
+- When an outer variable throws `ReferenceError` at a stop, evaluate inside the declaring `frame`; V8 retains only closure-captured bindings
+
+## [03]-[SOURCE_MAPS]
+
+Breakpoints bind to `.ts` sources according to emit settings; js-debug pauses scripts until maps load to bind first lines:
+
+| [INDEX] | [SCRIPT]                                 | [BINDS]                                                                     |
+| :-----: | :--------------------------------------- | :-------------------------------------------------------------------------- |
+|  [01]   | Type-stripped `.ts` run directly in Node | Yes, line positions stay unchanged                                          |
+|  [02]   | Built output with linked or inline map   | Yes, including `node_modules`                                               |
+|  [03]   | Map naming another source root           | With `settings.sourceMapPathOverrides` `{"<map root>/*": "<local root>/*"}` |
+|  [04]   | Map missing `sourceMappingURL` comment   | Never, even with `outFiles`                                                 |
+|  [05]   | Output without map                       | On `.js` lines alone                                                        |
+|  [06]   | Symlinked `node_modules` package         | At the path `realpath node_modules/<package>` prints                        |
+
+Verify map binding in order:
+1. Run `tail -c 200 <script> | rg -o 'sourceMappingURL=.*'` to confirm a linked or inline map exists
+2. Run `jq -c '{sourceRoot, sources: .sources[:3]}' <map>` to confirm paths resolve from the map directory
+3. Inspect stop frame paths; relative paths indicate unresolved local files and stale values indicate unbuilt output
+
+Runtime stack trace mapping and programmatic lookup:
+- `--enable-source-maps` maps runtime error stacks lazily, decoding ECMA-426 `scopes` and `ranges` for original function names
+- Toggle source maps programmatically with `setSourceMapsSupport(enabled, options)` and inspect state via `getSourceMapsSupport()` (`node:module`)
+- Call `findSourceMap(path)` (`node:module`) for loaded maps; use `findOrigin(line, col)` (1-based) and `findEntry(lineOffset, colOffset)` (0-based)

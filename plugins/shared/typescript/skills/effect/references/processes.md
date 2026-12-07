@@ -2,28 +2,22 @@
 
 ## [01]-[PLACEMENT]
 
-Work leaving the current fiber selects its form by what runs and what a caller reads back:
+Work leaving the current fiber selects its isolation form by process boundary and reply model:
 
 | [INDEX] | [WORK]                          | [FORM]                                                  | [RELEASE]                                 |
 | :-----: | :------------------------------ | :------------------------------------------------------ | :---------------------------------------- |
-|  [01]   | Program, output and exit code   | `ChildProcess.make` yielded in a scope                  | Scope close signals process group         |
-|  [02]   | Program, output alone           | `ChildProcessSpawner` `string`, `lines`, `streamLines`  | Output end, exit code never read          |
+|  [01]   | Program, output and exit status | `ChildProcess.make` yielded in a scope                  | Scope close signals process group         |
+|  [02]   | Program, output alone           | `ChildProcessSpawner` `string`, `lines`, `streamLines`  | Output end, exit code unread              |
 |  [03]   | Program, exit code alone        | `ChildProcessSpawner` `exitCode`                        | Leader exit, descendant pipes ignored     |
-|  [04]   | Program, typed requests         | RPC socket protocol over the handle's pipes (`rpc.md`)  | Scope close, as row 01                    |
+|  [04]   | Program, typed requests         | RPC socket protocol over handle pipes                   | Scope close signals process group         |
 |  [05]   | Own module, one reply           | `Worker` or `fork` under `Effect.acquireDisposable`     | `terminate()` or `SIGTERM` at scope close |
 |  [06]   | Own module, many typed requests | `RpcClient.layerProtocolWorker` over `NodeWorker.layer` | Close message, terminate after 5 seconds  |
 
-Worker threads share their process: `process.chdir` and signal listeners are absent, `process.env` is a copy, and `process.exit` ends the thread alone. Work needing its own working directory, its own signals, process-global state (`process.exitCode`), or a crash boundary runs in a `fork` child, and `NodeWorker.layer` drives a forked child as it drives a thread.
-
-Node flags go where the process or thread needing them starts (its argv, `execArgv`, `sea.json`, a target's `NODE_OPTIONS`):
-- Processes calling an experimental API (`node:ffi`, zlib ZIP, single executables) start with `--disable-warning=ExperimentalWarning`
-- Worker `execArgv` scopes a per-thread flag to its thread and refuses a per-process one (`--process-timeout`)
-- Code running inside a host process (an Nx executor) moves a call needing a flag into a Worker started with it
-- `NODE_OPTIONS` refuses `--process-timeout` and `--config-file`, and `--process-timeout` refuses every inspector
+Worker threads share process state (`process.chdir` and signal listeners are absent, `process.env` is copied, `process.exit` ends the thread alone). Work needing its own working directory, signal handlers, `process.exitCode`, or crash boundary runs in a `fork` child driven through `NodeWorker.layer`.
 
 ## [02]-[CHILD_PROCESSES]
 
-`ChildProcess.make` describes a command, and yielding it spawns a process through `ChildProcessSpawner` into a handle the enclosing scope owns. Programs answering through their exit code (`git check-ignore`, `rg`) return it beside their output, and a code outside the answer fails:
+`ChildProcess.make` builds a command description, and yielding it spawns through `ChildProcessSpawner` into a scoped handle. Commands reporting semantics through exit codes compare `exitCode` or structured `exitStatus` (`{ _tag: 'Exited', code }` | `{ _tag: 'Signaled', signal }`) beside output:
 
 ```ts
 const ignored = Effect.fn('ignored')(function* (cwd: string, paths: readonly string[]) {
@@ -33,99 +27,73 @@ const ignored = Effect.fn('ignored')(function* (cwd: string, paths: readonly str
 }, Effect.scoped);
 ```
 
-Effect holds no member failing on a non-zero exit, so code reading one compares `exitCode` beside the output it reads. Pipes default to `'pipe'`, a child blocks before exit on a full pipe no fiber reads, and each piped stream is read or set to `'inherit'` or `'ignore'`:
-- `ChildProcessSpawner` `string`, `lines`, `streamString`, and `streamLines` read stdout, drain stderr, and succeed whatever the exit code
-- `includeStderr: true` interleaves stderr into a `ChildProcessSpawner` read
-- `exitCode` fails with `PlatformError` for a child a signal ended, and a failed `stdin` stream fails it first
-- `ChildProcess.pipeTo(next, { from, to })` pipes `stdout`, `stderr`, `all`, or `fdN` onward, answering the last command's `exitCode` alone
-- `prefix` edits a pipeline's leftmost command, and `setCwd` and `setEnv` edit every command
-- `env` replaces the inherited environment, `PATH` included, `setEnv` merging into it, and its values can be `Redacted`
-- `extendEnv: true` extends the inherited environment and removes each variable set to `undefined`
-- `cwd` resolves through `FileSystem`, a missing folder failing with `NotFound` before spawn
-- `stdin` takes a `Stream`, and `stdout` and `stderr` take a `Sink`, the handle's stream emitting its output
-- `additionalFds: { fd3: { type: 'duplex' } }` opens a descriptor `getInputFd(3)` writes and `getOutputFd(3)` reads, Windows refusing its half-close
-- Commands hold no IPC channel, and a module answering over one runs under `fork` ([03])
-
-Arguments are spelled once, and `make` parses a template when called:
-- `ChildProcess.make(command, args)` and ``ChildProcess.make({ cwd })`git log ${ref}` `` take a `${}` value as one argument, an array one per element
-- Template text holding shell syntax (`|`, `$HOME`, `*`, `~`) throws `CommandLineError` at `make`, a defect the first run shows
-- `CommandLine.template` returns the words of text read at run time as a `Result`
-- `shell` takes the whole script as the command, a `${}` value in a shell template throwing and `shell` with arguments failing with `BadArgument`
-- `CommandLine.quote(word)` and `join(words)` quote one word or argument list as a `Result`, `{ format }` naming `posix`, `powershell`, or `windows`
-- `CommandLine.display(words)` renders a command for logs and errors, each `Redacted` word as `<redacted>`
-
-Release signals the process group a command leads, and each command leads one of its own while `detached` holds its default `true` outside Windows:
-- Scope close sends `killSignal` (`SIGTERM`) to the group, waits for its leader without limit, then up to one second for the group
-- `forceKillAfter` adds `SIGKILL` to scope close, so a leader ignoring `SIGTERM` holds no deadline open
-- Leaders exiting non-zero signal their group at exit, and a zero exit signals it at scope close, ending descendants a program left running
-- `detached: false` keeps the child in the parent's group: terminal interrupts reach it, release signals it alone, and its descendants outlive it
-- `handle.unref` lets a parent exit first and leaves its child running at scope close, the `Reref` effect it returns restoring both
-- Finalizers run on interruption and scope close, and `NodeRuntime.runMain` interrupts on `SIGINT` and `SIGTERM`
-- Hosts ending their process through `process.exit` (an Nx plugin worker) run no finalizer, and a child there takes the host's exit hook
-- `killChildOnHostExit` of `@nx/devkit/internal` is the Nx exit hook, ending the tracked child's tree as the plugin worker exits
-
-Engines with a process call and no Node runtime build the spawner over that call:
-- `ChildProcessSpawner.make(spawn)` derives `exitCode`, `string`, `lines`, `streamString`, and `streamLines` from one `spawn`
-- `spawn` returns `ChildProcessSpawner.makeHandle({ pid, exitCode, isRunning, kill, stdin, stdout, stderr, all, getInputFd, getOutputFd, unref })`
-- Commands the engine cannot run (a pipeline, `shell`, `additionalFds`, an `inherit` pipe) fail with `PlatformError.badArgument` before spawn
+Stream and lifecycle rules:
+- Pipes default to `'pipe'`; read every piped stream or set unused streams to `'inherit'` or `'ignore'` to avoid blocking on full buffers
+- `ChildProcessSpawner` `string`, `lines`, `streamString`, and `streamLines` drain stderr and succeed on any exit code (`includeStderr: true` merges)
+- `handle.exitCode` fails with `PlatformError` when terminated by a signal; `handle.exitStatus` returns a tagged `Exited` or `Signaled` value
+- `ChildProcess.pipeTo(next, { from, to })` pipes `stdout`, `stderr`, `all`, or `fdN` onward and reports the last command's `exitCode`
+- `prefix` modifies a pipeline's leftmost command; `setCwd` and `setEnv` apply to every command
+- `env` replaces inherited variables (`PATH` included), `setEnv` merges (`Redacted` allowed), and `extendEnv: true` removes `undefined` keys
+- `cwd` validates through `FileSystem`, failing `NotFound` before spawn; `stdin` accepts a `Stream`, `stdout` and `stderr` accept `Sink` values
+- `additionalFds: { fd3: { type: 'duplex' } }` opens extra descriptors accessed via `getInputFd(3)` and `getOutputFd(3)`
+- `ChildProcess.make(command, args)` and templates splice each `${}` argument cleanly (arrays expand per item), throwing on shell syntax
+- `CommandLine.template`, `quote(word, { format })`, and `join(words, { format })` parse and quote `posix`, `powershell`, and `windows` (`Result`)
+- `CommandLine.display(words)` formats commands for logs while replacing `Redacted` words with `<redacted>`
+- `shell: true` takes one script string without `${}` interpolations or argument arrays
+- Outside Windows `detached` defaults to `true`, creating a process group signaled on scope close (`killSignal` `SIGTERM`, `forceKillAfter` `SIGKILL`)
+- Non-zero leader exits signal their process group immediately; zero exits signal it on scope close; `detached: false` signals the leader alone
+- `handle.unref` lets parents exit first and leaves children alive on scope close, returning a `Reref` effect restoring both
 
 ## [03]-[WORKERS]
 
-One-shot workers reply once and end:
+One-shot workers return one message and exit inside a scope:
 
 ```ts
-const resolved = Effect.fn('resolved')(function* (at: string) {
-    const failed = (cause: unknown) => new Cause.UnknownError(cause, `${at} does not load as a Vite config`);
-    const worker = yield* Effect.acquireDisposable(Effect.sync(() => new Worker(WORKER, { workerData: { at } })));
+const resolved = Effect.fn('resolved')(function* (path: string) {
+    const failed = (cause: unknown) => new Cause.UnknownError(cause, `${path} failed to load`);
+    const worker = yield* Effect.acquireDisposable(Effect.sync(() => new Worker(WORKER, { workerData: { path } })));
     const [message] = yield* Effect.raceFirst(Effect.tryPromise({ try: (signal) => once(worker, 'message', { signal }), catch: failed }), Effect.flatMap(Effect.tryPromise({ try: (signal) => once(worker, 'exit', { signal }), catch: failed }), failed));
     return yield* Schema.decodeUnknownEffect(Resolved)(message);
 }, Effect.scoped);
 ```
 
-`WORKER` is the worker module's URL, `Resolved` its reply schema, and `once` comes from `node:events`. A throwing worker fails the message arm through `once` rejecting on `error`, and the exit arm fails a worker ending with no message:
-- Worker threads receive their input through `workerData` and reply through `parentPort.postMessage`
-- Replies cross structured clone, class instances arriving as plain objects the reply schema decodes
-- `fork` children take the same race, an `Effect.tap` sending their request before `Effect.raceFirst`
-- `fork(entry, { serialization: 'advanced' })` sends what JSON drops (`Uint8Array`, `Map`, `BigInt`)
-- `Worker` disposes through `terminate()` and awaits its thread's end, a forked child through `kill()` returning at the signal
-- Steps reading a forked child's exit await `once(child, 'exit')` inside the scope
+`WORKER` is the worker URL, `Resolved` the reply schema, and `once` comes from `node:events`:
+- Worker threads read `workerData` and reply via `parentPort.postMessage`; structured clone converts class instances into plain objects
+- `fork(entry, { serialization: 'advanced' })` transfers `Uint8Array`, `Map`, and `BigInt`; await `once(child, 'exit')` in scope for exit order
 
-Long-lived pools answer typed requests over one `RpcGroup`:
+Long-lived worker pools run over `effect/workers` (`Worker`, `WorkerRunner`, `WorkerError`, `Transferable`, `SharedMemory`) and `effect/rpc`:
 
 ```ts
-class Resolver extends Context.Service<Resolver>()('@app/Resolver', { make: RpcClient.make(Configs) }) {
+class Resolver extends Context.Service<Resolver>()('@app/Resolver', { make: RpcClient.make(Items) }) {
     static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(RpcClient.layerProtocolWorker({ size: os.availableParallelism() })), Layer.provide(NodeWorker.layer(() => new Worker(WORKER))));
 }
 
-const serve = RpcServer.layer(Configs, { disableFatalDefects: true }).pipe(Layer.provide([ConfigsLive, RpcServer.layerProtocolWorkerRunner]), Layer.provide(NodeWorkerRunner.layer), Layer.launch, NodeRuntime.runMain);
+const serve = RpcServer.layer(Items, { disableFatalDefects: true }).pipe(Layer.provide([ItemsLive, RpcServer.layerProtocolWorkerRunner]), Layer.provide(NodeWorkerRunner.layer), Layer.launch, NodeRuntime.runMain);
 ```
 
-`Configs` is the `RpcGroup`, `ConfigsLive` its handler layer, and `WORKER` a module running `serve`:
-- `{ size }` holds a fixed pool, `{ minSize, maxSize, timeToLive }` resizes it, and `concurrency` bounds requests per worker
-- Failed workers respawn every second, and requests open on a dead worker fail with `RpcClientError`
-- Handler defects under default options fail the open requests of every worker in the pool, and `disableFatalDefects: true` keeps one to its call
-- `NodeWorker.layer` release posts a close message, then after 5 seconds ends a thread through `terminate()` and a forked child through `SIGKILL`
-- Worker protocols post each schema's JSON codec output by structured clone and read no `RpcSerialization` layer
-- `Schema.Uint8Array` fields cross as base64 copies, and `Transferable.Uint8Array` moves the buffer to a thread with no copy
-- `SharedMemory.schema(Int32Array)` shares one `SharedArrayBuffer` across threads and refuses the copy a forked child receives
-- `RpcWorker.layerInitialMessage(schema, build)` sends each worker one value as it starts, `RpcWorker.initialMessage(schema)` decoding it inside
-- Pools respawn a worker that ends, and work that must end with its reply takes the one-shot form
+`Items` is the `RpcGroup`, `ItemsLive` its handler layer, and `WORKER` runs `serve`:
+- Configure fixed pools with `{ size }` or dynamic pools with `{ minSize, maxSize, timeToLive }`, bounding per-worker parallelism via `concurrency`
+- Crashed workers respawn every second, failing open requests with `RpcClientError`; `disableFatalDefects: true` isolates handler defects
+- `NodeWorker.layer` release sends a close message, terminating threads or signaling forked children after 5 seconds (`Worker.CloseTimeout`)
+- Worker protocols post JSON-codec values by structured clone without `RpcSerialization`
+- `Transferable.Uint8Array` moves buffers zero-copy and `SharedMemory.schema(Int32Array)` shares `SharedArrayBuffer` across worker threads
+- `RpcWorker.layerInitialMessage(schema, build)` sends startup state decoded inside workers via `RpcWorker.initialMessage(schema)`
 
 ## [04]-[COMMANDS]
 
-`Command.make(name, params, handler)` derives the handler input from its flags and arguments, and a setting every subcommand reads decodes its flag and its configuration fallback through one string codec:
+`effect/cli` (`Command`, `CommandSpec`, `CliConfig`, `CliOutput`, `CliError`, `HelpDoc`, `Flag`, `GlobalFlag`, `Argument`, `Param`, `Primitive`, `Prompt`, `Completions`, `TerminalCapabilities`) derives typed handler input from flags and arguments via `Command.make(name, params, handler)`:
 
 ```ts
 const setting = <const Name extends string, A>(name: Name, schema: Schema.Codec<A, string>, fallback: A) =>
     GlobalFlag.Setting(name)({ flag: Flag.String(name).pipe(Flag.withSchema(schema), Flag.withFallbackConfig(Config.schema(schema, name.split('-'))), Flag.withDefault(fallback)) });
 const Retention = setting('retention', Schema.DurationFromString, Duration.hours(1));
 
-const call = Command.make('call', { tool: Argument.String('tool'), given: Argument.String('json').pipe(Argument.withSchema(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))), Argument.withDefault({})) }, ({ tool, given }) => invoke(tool, given));
+const call = Command.make('call', { target: Argument.String('target'), input: Argument.String('json').pipe(Argument.withSchema(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))), Argument.withDefault({})) }, ({ target, input }) => invoke(target, input));
 
 Command.make(name, {}, () => Effect.flatMap(Retention, serve)).pipe(Command.withSubcommands([call]), Command.withGlobalFlags([Retention]), Command.run({ version }), Effect.provide(NodeServices.layer), NodeRuntime.runMain);
 ```
 
-`invoke` calls one tool, `serve` serves with the retention it receives, and `name` and `version` come from the package manifest. Fallback combinators catch a missing flag or argument alone and apply in pipe order, `withFallbackConfig` reading `Config`, `withFallbackPrompt` asking, and `withDefault`, taking a value or an effect over the CLI environment, closing the chain. Commands a flag reaches select where it is declared:
+`invoke` executes one call, `serve` starts with `retention`, and `name`/`version` come from package metadata. Fallback combinators apply in pipe order for missing inputs (`withFallbackConfig`, `withFallbackPrompt`, `withDefault`):
 
 | [INDEX] | [REACH]                        | [DECLARATION]                                                 | [READ]                          |
 | :-----: | :----------------------------- | :------------------------------------------------------------ | :------------------------------ |
@@ -133,12 +101,8 @@ Command.make(name, {}, () => Effect.flatMap(Retention, serve)).pipe(Command.with
 |  [02]   | Command and its subcommands    | `Command.withSharedFlags`                                     | `yield* parent` in a subcommand |
 |  [03]   | Every descendant, as a service | `Command.withGlobalFlags([GlobalFlag.Setting(id)({ flag })])` | `yield*` of the setting         |
 
-Shared flags parse before or after the subcommand name, global flags outside their declaring command fail with help, and a run wraps its handler:
-- `Command.run` reads `Stdio` args and parses `--help`, `--version`, `--completions`, `--wizard`, and `--log-level` from `CliConfig.builtIns`
-- `CliConfig.layer({ builtIns })` replaces the built-in flag list
-- `GlobalFlag.LogLevel` yields the parsed `--log-level` `Option`
-- `Command.provide(layer | (input) => layer)` provides services chosen from the parsed input
-- `CliError.UserError.make({ cause, userMessage })` and a package error with a `[CliError.userMessage]` getter render through `CliOutput.Formatter`
-- Rendered errors keep their tag, and `runMain` logs them no second time
-- `renderErrors: false` on `Command.run` leaves rendering to a host owning it
-- `Prompt` values are effects reading `FileSystem`, `Path`, and `Terminal`, a quit interrupting the run `runMain` ends with code 130
+Execution rules:
+- `Command.run` reads `Stdio` args and parses `--help`, `--version`, `--completions`, `--wizard`, and `--log-level` (`CliConfig.layer({ builtIns })`)
+- `GlobalFlag.LogLevel` yields parsed `--log-level` `Option`; `Command.provide(layer | (input) => layer)` builds services from parsed input
+- `CliError.UserError.make` and `[CliError.userMessage]` format via `CliOutput.Formatter` without double-logging (`renderErrors: false` disables)
+- `Prompt` reads `FileSystem`, `Path`, and `Terminal`, interrupting with exit code 130 on user cancel; `Completions` emits bash, zsh, and fish scripts

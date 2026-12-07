@@ -2,119 +2,117 @@
 
 ## [01]-[SEAMS]
 
-Doubles enter where code under test reads its dependency, first matching row winning:
+Inject doubles at the boundary code under test reads, first matching row winning:
 
-| [INDEX] | [CODE_READS]              | [DOUBLE_ENTERS_THROUGH]                                                          |
-| :-----: | :------------------------ | :------------------------------------------------------------------------------- |
-|  [01]   | Effect service            | `Effect.provideService(Tag, double)`, a test layer for a block                   |
-|  [02]   | `Config`                  | `ConfigProvider.fromUnknown(record)` provided as `ConfigProvider.ConfigProvider` |
-|  [03]   | `process.env` itself      | `vi.stubEnv(name, value)`, `undefined` deleting the variable                     |
-|  [04]   | Module export             | `vi.mock(import('<module>'), factory)`                                           |
-|  [05]   | Member of a global object | `vi.spyOn(object, member)`                                                       |
-|  [06]   | Callback parameter        | `vi.fn<Signature>()`                                                             |
+| [INDEX] | [CODE_READS]           | [DOUBLE_ENTERS_THROUGH]                                                          |
+| :-----: | :--------------------- | :------------------------------------------------------------------------------- |
+|  [01]   | Effect service         | `Effect.provideService(Tag, double)` or a test layer                             |
+|  [02]   | `Config`               | `ConfigProvider.fromUnknown(record)` provided as `ConfigProvider.ConfigProvider` |
+|  [03]   | `process.env` directly | `vi.stubEnv(name, value)`, passing `undefined` to delete                         |
+|  [04]   | Module export          | `vi.mock(import('<module>'), factory)`                                           |
+|  [05]   | Global object member   | `vi.spyOn(object, member)`                                                       |
+|  [06]   | Callback parameter     | `vi.fn<Signature>()`                                                             |
 
-Effect `Config` reads ignore `vi.stubEnv` after a file's first read: the default `ConfigProvider` is `fromEnv()`, built once per module instance, and `fromEnv` copies `process.env` at its first lookup. Tests against a reference oracle reading `process.env` (Nx's own `workspaceDataDirectoryForWorkspace`) stub each variable for the oracle and pass the same record to the code under test through `ConfigProvider.fromUnknown`.
+Default `ConfigProvider.fromEnv()` snapshots `process.env` once per module instance, leaving later `vi.stubEnv` calls unread; supply `ConfigProvider.fromUnknown(record)` for deterministic config tests.
 
 ## [02]-[PLATFORM]
 
-Platform services take their own constructor, and members a double leaves out take the constructor's default:
+Platform service doubles use package constructors to keep derived method semantics intact:
 
-| [INDEX] | [SERVICE]             | [CONSTRUCTOR]                         | [LEFT_OUT]                                                   |
-| :-----: | :-------------------- | :------------------------------------ | :----------------------------------------------------------- |
-|  [01]   | `FileSystem`          | `FileSystem.make` over `makeNoop({})` | Derived from given primitives, others fail `NotFound`        |
-|  [02]   | `FileSystem`, no read | `FileSystem.layerNoop({})`            | Fail `NotFound`, temporary paths and `makeDirectory` die     |
-|  [03]   | `Stdio`               | `Stdio.layerTest(fields)`             | Empty arguments and input, draining sinks, no terminal       |
-|  [04]   | `Terminal`            | `Terminal.make(members)`              | None, each member given                                      |
-|  [05]   | `ChildProcessSpawner` | `ChildProcessSpawner.make(spawn)`     | `exitCode`, `string`, `lines`, `streamString`, `streamLines` |
-|  [06]   | `Path`                | `Path.layer`, real POSIX paths        | None                                                         |
+| [INDEX] | [SERVICE]             | [CONSTRUCTOR]                         | [DEFAULT_BEHAVIOR]                                             |
+| :-----: | :-------------------- | :------------------------------------ | :------------------------------------------------------------- |
+|  [01]   | `FileSystem`          | `FileSystem.make` over `makeNoop({})` | Derives high-level reads/writes; omitted calls fail `NotFound` |
+|  [02]   | `FileSystem`, unused  | `FileSystem.layerNoop({})`            | Fails `NotFound`; temp paths and `makeDirectory` die           |
+|  [03]   | `Stdio`               | `Stdio.layerTest(fields)`             | Empty args/stdin, draining sinks, non-TTY                      |
+|  [04]   | `Terminal`            | `TestTerminal.layer(options)`         | Scripted keys/text, recorded display output, 80x24 default     |
+|  [05]   | `ChildProcessSpawner` | `ChildProcessSpawner.make(spawn)`     | Derives `exitCode`, `exitStatus`, `string`, `lines`, streams   |
+|  [06]   | `Path`                | `Path.layer`                          | Real POSIX path operations                                     |
 
-`makeNoop` alone derives nothing: beside a given `readFile` its `readFileString` fails `NotFound`, and beside a given `access` its `exists` answers `false`. Spread under the given members into `FileSystem.make`, it fills every member the run never reaches, and `make` replaces `exists`, `glob`, `readFileString`, `stream`, `sink`, and `writeFileString` with forms reading the given primitives. `tasks`, the code under test, reads Nx's cached graph through both services:
+`FileSystem.makeNoop` derives nothing on its own; spread `FileSystem.makeNoop({})` under provided primitives inside `FileSystem.make` to derive `exists`, `glob`, `readFileString`, `stream`, `sink`, and `writeFileString`:
 
 ```ts
-const served = (files: ReadonlyMap<string, Uint8Array>) =>
+const memoryFs = (files: ReadonlyMap<string, Uint8Array>) =>
     FileSystem.make({
         ...FileSystem.makeNoop({}),
         readFile: (path) => Effect.fromNullishOr(files.get(path)).pipe(Effect.mapError(() => PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'readFile', pathOrDescriptor: path }))),
     });
 
-const read = (files: ReadonlyMap<string, Uint8Array>, environment: Record.ReadonlyRecord<string, string>) =>
-    tasks(ROOT).pipe(Effect.provideService(FileSystem.FileSystem, served(files)), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(environment)), Effect.provide(Path.layer));
+const run = (files: ReadonlyMap<string, Uint8Array>, config: Record.ReadonlyRecord<string, string>) =>
+    loadDocuments(ROOT).pipe(Effect.provideService(FileSystem.FileSystem, memoryFs(files)), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(config)), Effect.provide(Path.layer));
 ```
 
-- Missing entries fail with the `PlatformError` reason the Node layer raises, as derived `exists` answers `false` for `NotFound` alone and fails for every other reason
-- Members a run never reaches take `Effect.die('<member>')`, so a reach the test did not plan names that member in its defect
-- `Stdio.layerTest({ args, stdout: () => Sink.forEach(...) })` overrides the fields a case reads, a sink writing each chunk to a `Ref` the test reads after the run
-- `Terminal.make` takes `readInput` as a scoped queue of `UserInput` (`{ input, key: { name, ctrl, meta, shift } }`) for a prompt, and a prompt reading past its end fails with `QuitError`
+Platform double rules:
+- Missing entries must fail with `PlatformError` reason `NotFound` to let derived `exists` return `false` while other errors propagate
+- Stub unreachable members with `Effect.die('<member>')` to surface unexpected calls by name
+- `Stdio.layerTest({ args, stdout: () => Sink.forEach(...) })` captures stdout chunks into a `Ref` read after completion
+- `TestTerminal` (`effect/testing`) supplies `TestTerminal.layer({ columns, rows, open })`, `make`, `inputText`, `inputKey`, `endInput`, and `output`
+- Unread `TestTerminal` input returns on reader scope close to feed chained `Prompt.run` calls; Escape, Ctrl+C, and Ctrl+D fail `Terminal.QuitError`
+- Pass `{ open: true }` to `TestTerminal.layer` when feeding input asynchronously before calling `TestTerminal.endInput`
 
-Spawner doubles record each command and answer from the request. `unspawned` records each argument vector and fails with the error the test then asserts by identity, so the test proves both the attempt and the propagation:
+Record spawned command invocations while returning scripted outcomes or failures:
 
 ```ts
 const unspawned = (requested: Ref.Ref<ReadonlyArray<string>>, refused: PlatformError.PlatformError) =>
     ChildProcessSpawner.make((command) => Effect.andThen(Ref.update(requested, Array.appendAll(ChildProcess.isStandardCommand(command) ? [[command.command, ...command.args.filter(Predicate.isString)].join(' ')] : [])), refused));
 ```
 
-- `ChildProcess.isStandardCommand` narrows a command to `command` and `args`, and `Predicate.isString` drops `Redacted` arguments from a recorded line
-- Scripted runs return `ChildProcessSpawner.makeHandle` with `stdout`, `stderr`, and `all` holding the bytes a real child writes, as derived `exitCode` drains `all` and derived reads drain `stderr`
+- `ChildProcess.isStandardCommand` narrows standard commands and `Predicate.isString` filters `Redacted` arguments from logs
+- Populate `stdout`, `stderr`, and `all` on `ChildProcessSpawner.makeHandle` doubles; derived `exitCode` drains `all` and derived reads drain `stderr`
 
 ## [03]-[COMMANDS]
 
-`Command.runWith(command, { version })(argv)` parses `argv` where `Command.run` reads `Stdio` arguments, and requires `Command.Environment`: `FileSystem`, `Path`, `Terminal`, `ChildProcessSpawner`, and `Stdio`. Runs reaching no file, prompt, or process take the layer the `Command` module documents:
+`Command.runWith(command, { version })(argv)` tests `effect/cli` trees directly over explicit `argv` and requires `Command.Environment`:
 
 ```ts
-const Cli = Layer.mergeAll(
+const CliTest = Layer.mergeAll(
     FileSystem.layerNoop({}),
     Path.layer,
     Stdio.layerTest({}),
-    Layer.succeed(Terminal.Terminal, Terminal.make({ columns: Effect.succeed(80), rows: Effect.succeed(24), size: Effect.die('size'), readInput: Effect.die('readInput'), readLine: Effect.die('readLine'), display: () => Effect.void })),
+    TestTerminal.layer(),
     Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, ChildProcessSpawner.make(() => Effect.die('spawn'))),
 );
 ```
 
-Runs report through `Console` and fail with what they rendered:
-- `CliOutput.defaultPresenter` writes help and version through `Console.log` and parse errors through `Console.error`, so `TestConsole.logLines` and `errorLines` read them and a `Stdio` sink reads none
-- `--help` and `--version` succeed after printing, and a parse failure prints help, then fails with `CliError.ShowHelp` holding `commandPath` and `errors`
-- Handler failures carrying a user message render, then fail with the handler's own error, and `renderErrors: false` skips rendering alone
-- `Terminal.QuitError` from a prompt interrupts the run, so a quit case asserts an interruption through `Effect.exit`
-- Global settings resolve their fallback `Config` through the provided `ConfigProvider`, so a setting case provides `ConfigProvider.fromUnknown` beside `argv`
+CLI test behavior:
+- `CliOutput.defaultPresenter` writes help/version to `Console.log` and parse errors to `Console.error`; assert via `TestConsole`
+- `--help` and `--version` succeed after logging; parse failures log help and fail with `CliError.ShowHelp` (`commandPath`, `errors`)
+- Handler failures exposing a user message print then fail with the handler error (`renderErrors: false` suppresses printing)
+- Prompt cancellation (`Terminal.QuitError`) interrupts command execution; assert interruption through `Effect.exit`
+- Provide `ConfigProvider.fromUnknown` beside `argv` to test `Flag.withFallbackConfig` resolution
 
 ## [04]-[MODELS]
 
-`LanguageModel.make({ generateText, streamText })` returns an effect building the service from provider hooks, a double standing in for the provider alone. Prompt preparation, tool resolution, response decoding, and structured output run as a provider adapter runs them:
+`LanguageModel.make({ generateText, streamText })` builds a model service double executing production prompt preparation, tool resolution, response decoding, and structured output validation:
 
 ```ts
-const model = (answer: (options: LanguageModel.ProviderOptions) => ReadonlyArray<Response.PartEncoded>) =>
+const stubModel = (answer: (options: LanguageModel.ProviderOptions) => ReadonlyArray<Response.PartEncoded>) =>
     Layer.effect(LanguageModel.LanguageModel, LanguageModel.make({ generateText: (options) => Effect.sync(() => [...answer(options)]), streamText: () => Stream.die('streamText') }));
 ```
 
-- Hooks read `options.prompt`, `options.tools`, and `options.responseFormat` (`{ type: 'json', objectName, schema }` under `generateObject`) and answer by rule from them
-- Answers are encoded parts (`{ type: 'text', text }`, `{ type: 'tool-call', id, name, params }`), and `streamText` answers stream parts (`text-start`, `text-delta`, `text-end`, `finish`)
-- Parts failing their schema fail `generateText`, `generateObject`, and `streamText` with an `AiError` whose `reason` is `InvalidOutputError`
-- Tool calls naming a tool outside the toolkit fail with `ToolNotFoundError`, and `toolCallValidation: 'deferred'` returns them unchanged
+- Hooks inspect `options.prompt`, `options.tools`, and `options.responseFormat` (`{ type: 'json', objectName, schema }` for `generateObject`)
+- Return encoded parts (`{ type: 'text', text }`, `{ type: 'tool-call', id, name, params }`) or stream parts (`text-start`, `text-delta`, `finish`)
+- Malformed parts fail `InvalidOutputError`; unknown tool calls fail `ToolNotFoundError` unless `toolCallValidation: 'deferred'`
 
 ## [05]-[MODULES]
 
-Module mocks replace a module export no service carries: a value computed at import (`workspaceDataDirectory` of `@nx/devkit/internal`), a host module absent outside its host (`adobe:uxp`), or `node:path` under another platform's separators (`path.win32`):
+Mock modules only when no Effect service wraps the import (import-time constants, missing host modules, or alternate platform path modules):
 
 ```ts
-vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
-vi.mock(import('@nx/devkit'), async (actual) => ({ ...(await actual()), readCachedProjectGraph: vi.fn<typeof readCachedProjectGraph>() }));
+vi.mock(import('./environment.ts'), async (actual) => ({ ...(await actual()), cacheDirectory: '/tmp/test-cache' }));
+vi.mock(import('./registry.ts'), async (actual) => ({ ...(await actual()), readManifest: vi.fn<typeof readManifest>() }));
 ```
 
-- `vi.mock(import('<module>'), factory)` types `actual` and the returned `Partial` against the module, so a renamed or retyped export fails type checking
-- Vitest hoists `vi.mock` above imports, so a factory reads file-scope variables through `vi.hoisted` alone and imports modules inside itself (`await import('node:path')`)
-- `vi.mocked(member).mockReturnValue(value)` sets one test's answer on a `vi.fn` the factory placed, a case's own value beside its arrangement
-- Vitest defaults clear call records before each test and keep implementations, spies, and stubbed variables in place (`mockReset`, `restoreMocks`, `unstubEnvs` off)
-- `using spy = vi.spyOn(console, 'warn').mockReturnValue(undefined)` restores at block end through the mock's `Symbol.dispose`, and a fixture restores through `onCleanup`
-- `vi.fn<Signature>()` types a callback by the signature it replaces, and `toHaveBeenCalledOnce()` and `toHaveBeenCalledExactlyOnceWith(...args)` assert one call
+- `vi.mock(import('<module>'), factory)` type-checks `actual` and the returned `Partial` against module exports
+- Vitest hoists `vi.mock` above imports; share variables via `vi.hoisted` and load modules inside factories with `await import(...)`
+- Set per-test values via `vi.mocked(member).mockReturnValue(value)`; restore spies with `using spy = vi.spyOn(obj, 'fn')` or `onTestFinished`
 
-Forms with a typed or seam-level counterpart take it:
-
-| [INDEX] | [FORM]                                 | [IN_PLACE_OF]                                     |
-| :-----: | :------------------------------------- | :------------------------------------------------ |
-|  [01]   | `vi.mock(import('<module>'), factory)` | `vi.mock('<module>', factory)`                    |
-|  [02]   | `Effect.provideService(Tag, double)`   | `vi.mock` of a module an Effect service wraps     |
-|  [03]   | `ConfigProvider.fromUnknown(record)`   | `vi.stubEnv` for an Effect `Config` read          |
-|  [04]   | `FileSystem.make` over `makeNoop`      | `makeNoop` alone beside a given primitive, a cast |
-|  [05]   | `vi.fn<Signature>()`                   | Untyped `vi.fn()`                                 |
-|  [06]   | `toHaveBeenCalledOnce()`               | `toHaveBeenCalledTimes(1)`                        |
-|  [07]   | `using` or `onCleanup` restoring a spy | Spy left installed for later tests of its file    |
+| [INDEX] | [PREFERRED]                            | [AVOID]                                            |
+| :-----: | :------------------------------------- | :------------------------------------------------- |
+|  [01]   | `vi.mock(import('<module>'), factory)` | Untyped `vi.mock('<module>', factory)`             |
+|  [02]   | `Effect.provideService(Tag, double)`   | `vi.mock` on a module wrapped by an Effect service |
+|  [03]   | `ConfigProvider.fromUnknown(record)`   | `vi.stubEnv` for an Effect `Config` read           |
+|  [04]   | `FileSystem.make` over `makeNoop`      | `makeNoop` alone beside a primitive or type cast   |
+|  [05]   | `TestTerminal.layer()`                 | Hand-built `Terminal.make` double                  |
+|  [06]   | `vi.fn<Signature>()`                   | Untyped `vi.fn()`                                  |
+|  [07]   | `toHaveBeenCalledOnce()`               | `toHaveBeenCalledTimes(1)`                         |
+|  [08]   | `using` or `onTestFinished` cleanup    | Spy leaking to later tests in the file             |

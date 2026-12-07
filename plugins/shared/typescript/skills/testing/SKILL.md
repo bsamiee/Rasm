@@ -1,115 +1,77 @@
 ---
 name: testing
-description: "Use when writing, running, or debugging TypeScript tests, covering Vitest and @effect/vitest, isolation options, type tests, benchmarks, controlled time, in-memory contract clients, service doubles, generated inputs, fixtures, browser and Workers suites, containers, and Playwright"
+description: "Use when writing, running, or debugging TypeScript tests, covering Vitest and @effect/vitest, isolation and diagnostics, type tests, benchmarks, TestClock, TestConsole, TestTerminal, TestSchema, contract clients, service doubles, generated inputs, UI and TUI testing, browser and Workers suites, containers, and Playwright"
 ---
 
 # [TYPESCRIPT_TESTING]
 
-Covers suites Vitest runs through a `vitest.config.ts` and Playwright through a `playwright.config.ts`. Use `code:test` for test design: oracles, cases, structure, independence, doubles, generated-input kinds, and grading.
-
-Tests use each module below before a hand form:
-
-| [INDEX] | [FIELD]                     | [MODULES]                                                                                              |
-| :-----: | :-------------------------- | :----------------------------------------------------------------------------------------------------- |
-|  [01]   | Runner, assertions          | `vitest`, `@effect/vitest` (`it`, `layer`, `assert`)                                                   |
-|  [02]   | Controlled time and console | `TestClock`, `TestConsole` of `effect/testing`                                                         |
-|  [03]   | Schema codecs               | `TestSchema.Asserts` of `effect/testing`                                                               |
-|  [04]   | Generated inputs            | `effect/Arbitrary` through `it.prop` and `it.effect.prop`                                              |
-|  [05]   | Contract clients, servers   | `HttpApiTest`, `NodeHttpServer.layerTest`, `McpTest`, `RpcTest`, `GraphQLClient.layerTest`, `ChatTest` |
-|  [06]   | Cluster, workflow           | `Entity.makeTestClient`, `TestRunner.layer`, `WorkflowEngine.layerMemory`                              |
-|  [07]   | Platform doubles            | `FileSystem.make`, `Stdio.layerTest`, `Terminal.make`, `ChildProcessSpawner.make`                      |
-|  [08]   | Services in containers      | `testcontainers`, `@testcontainers/*`                                                                  |
-|  [09]   | UI and TUI testing          | `effect/ui/testing`, `effect/ui/html/testing`, `@effect/ui-opentui` (`OpenTuiPlay`)                    |
-|  [10]   | Chromium and accessibility  | `@vitest/browser-playwright`, `@playwright/test`, `html-validate`, `axe-core`, `@axe-core/playwright`  |
-|  [11]   | Firefox                     | `selenium-webdriver`                                                                                   |
-|  [12]   | Workers runtime             | `@cloudflare/vitest-plugin` (`cloudflare:test`, `cloudflare:workers`)                                  |
+Covers suites executed by Vitest and Playwright. Use `code:test` for test design, oracles, case selection, and grading.
 
 [REFERENCES]:
-- [01]-[CLIENTS](references/clients.md): In-memory contract clients, servers on an ephemeral port, routed `fetch`, and what each client encodes
-- [02]-[DOUBLES](references/doubles.md): Platform service doubles, command runs over given arguments, model doubles, and module mocks
-- [03]-[GENERATED](references/generated.md): Schema-derived arbitraries, property checks, seeds, replay tokens, shrinking, and codec round trips
-- [04]-[BROWSER](references/browser.md): Vitest browser mode, `effect/ui/testing`, DevTools Workbench, HTML/axe checks, Playwright, WebDriver
-- [05]-[ENVIRONMENTS](references/environments.md): Containers, Workers bindings, conformance programs, reference implementations, and Nx workspaces
-- [06]-[VITEST](references/vitest.md): Isolation options, type tests, and benchmarks
+- [01]-[VITEST](references/vitest.md): Isolation, diagnostics, fixtures, `makeMethods`, type tests, and benchmarks
+- [02]-[CLIENTS](references/clients.md): In-memory contract clients, ephemeral-port servers, and routed `fetch`
+- [03]-[DOUBLES](references/doubles.md): Platform service doubles, `TestTerminal`, CLI runs, model doubles, and module mocks
+- [04]-[GENERATED](references/generated.md): Schema-derived arbitraries, property checks, shrinking, replay tokens, and `TestSchema.Asserts`
+- [05]-[UI](references/ui.md): `effect/ui/testing`, `effect/ui/html/testing`, `@effect/ui-opentui/testing`, Vitest browser mode, and Playwright
+- [06]-[ENVIRONMENTS](references/environments.md): Containers and Cloudflare Workers suites
 
-## [01]-[RUNNING]
+## [01]-[SELECTION]
 
-`vitest run` runs each project of a `vitest.config.ts`, and `playwright test` each project of a `playwright.config.ts`:
-- `vitest run <file> -t '<title>'` runs the tests of one file a title matches
-- `allowOnly: false` and `update: 'none'` fail a run holding a `.only` test or a missing snapshot
-- `testTimeout` and `hookTimeout` bound hangs alone, so each wait a test makes states its own deadline
-- `silent: 'passed-only'` prints the console of failing tests, and `truncateThreshold: 0` prints each compared value whole
-- `flakyTest` of `@effect/vitest` and the Vitest `retry` option turn a flaky failure green and stay out of every suite
+Tests select package primitives before writing custom doubles or harnesses:
 
-Workspace roots build one Vitest project per manifest naming `vitest`, its dev dependencies selecting the environment, first row winning:
+| [INDEX] | [DOMAIN]                  | [MODULES]                                                                                                    |
+| :-----: | :------------------------ | :----------------------------------------------------------------------------------------------------------- |
+|  [01]   | Runner and assertions     | `vitest`, `@effect/vitest`, `@effect/vitest/utils`                                                           |
+|  [02]   | Test services             | `TestClock`, `TestConsole`, `TestTerminal`, `TestSchema.Asserts` (`effect/testing`)                          |
+|  [03]   | Generated inputs          | `effect/Arbitrary` through `it.prop` and `it.effect.prop`                                                    |
+|  [04]   | Contract clients          | `HttpApiTest`, `McpTest`, `RpcTest`, `GraphQLClient.makeTest`, `ChatTest`, `NodeHttpServer.layerTest`        |
+|  [05]   | Cluster and workflow      | `Entity.makeTestClient`, `TestRunner.layer`, `WorkflowEngine.layerMemory`                                    |
+|  [06]   | Platform doubles          | `FileSystem.make`, `Stdio.layerTest`, `TestTerminal.layer`, `ChildProcessSpawner.make`                       |
+|  [07]   | UI and TUI testing        | `effect/ui/testing`, `effect/ui/html/testing`, `@effect/ui-opentui/testing`                                  |
+|  [08]   | Browser and accessibility | `@vitest/browser-playwright`, `@playwright/test`, `html-validate`, `axe-core`, `@axe-core/playwright`        |
+|  [09]   | Containers and Workers    | `testcontainers`, `@testcontainers/*`, `@cloudflare/vitest-plugin` (`cloudflare:test`, `cloudflare:workers`) |
+|  [10]   | Fiber leak detection      | `FiberDiagnostics` (`effect`)                                                                                |
 
-| [INDEX] | [DEPENDENCY]                 | [ENVIRONMENT]                                         |
-| :-----: | :--------------------------- | :---------------------------------------------------- |
-|  [01]   | `@vitest/browser-playwright` | Components and `effect/ui` cases in headless Chromium |
-|  [02]   | `@cloudflare/vitest-plugin`  | `*.workers.test.ts` in workerd, other files in Node   |
-|  [03]   | `vitest`                     | Node                                                  |
+Execution rules:
+- Run targeted cases via `vitest run <file> -t '<title>'`; set `allowOnly: false` and `update: 'none'` to fail `.only` tests or missing snapshots
+- `testTimeout` and `hookTimeout` cap hangs alone; state explicit deadlines on waits in tests
+- `silent: 'passed-only'` hides passing console output while printing failing output; `truncateThreshold: 0` prints complete diffs
+- Keep `flakyTest` and Vitest `retry` out of suites
 
-## [02]-[EFFECT_TESTS]
+## [02]-[EFFECT_VITEST]
 
-`@effect/vitest` registers effects as tests, each in a scope closing when its test ends:
+`@effect/vitest` runs scoped effects as tests and closes each test scope on completion:
 
 | [INDEX] | [MEMBER]                               | [SERVICES]                         | [USE]                                     |
 | :-----: | :------------------------------------- | :--------------------------------- | :---------------------------------------- |
 |  [01]   | `it.effect`                            | `TestClock`, `TestConsole`         | Logic over time, retries, schedules, logs |
 |  [02]   | `it.live`                              | Live services                      | Sockets, processes, files, real deadlines |
-|  [03]   | `layer(L, options)(name, (it) => ...)` | `L`, test services unless excluded | Services built once for a block           |
-|  [04]   | `it.effect.each(rows)`                 | As `it.effect`                     | One case per row through Vitest `it.for`  |
-|  [05]   | `it.prop`, `it.effect.prop`            | As their tester, no fixtures       | Properties over arbitraries               |
-|  [06]   | `makeMethods(test.extend(...))`        | Vitest fixtures                    | Effect tests reading fixtures             |
-|  [07]   | `beforeAll`, `beforeEach`              | Hook scope                         | Effect setup released after suite or test |
+|  [03]   | `layer(L, options)(name, (it) => ...)` | `L`, test services unless excluded | Shared layer across a block               |
+|  [04]   | `it.effect.each(rows)`                 | Same as `it.effect`                | Parameterized cases via Vitest `it.for`   |
+|  [05]   | `it.prop`, `it.effect.prop`            | Same as tester, no fixtures        | Property checks over schemas/arbitraries  |
+|  [06]   | `makeMethods(test.extend(...))`        | Vitest fixtures                    | Effect tests reading typed fixtures       |
+|  [07]   | `beforeAll`, `beforeEach`              | Hook scope alone                   | Auto-scoped Effect setup and teardown     |
 
-- Blocks of `layer` expose `it.effect` alone; `excludeTestServices: true` runs live services for sockets, containers, and processes
-- Layer builds die on failure, failing every test of a block, and `{ buildPerTest: true }` builds per test, so a failure fails that test alone
-- Nested `it.layer` blocks build into a fork of their parent's memo map, reusing services the parent built
-- Bodies are `Effect.fnUntraced(function* () { ... })` generators, and `describe(<function>, ...)` titles a block with the function under test
-- Row titles interpolate fields (`'$case refuses $input'`) and primitives (`%s`), so a failure names its row
+Registration and assertion rules:
+- `layer` blocks expose `Vitest.MethodsNonLive` (`it.effect`, `it.prop`, `it.layer`, `it.flakyTest`, and base Vitest `it`), omitting `it.live` alone
+- Pass `excludeTestServices: true` to `layer` for live sockets, containers, or processes
+- Failed layer builds fail the block unless `{ buildPerTest: true }` is set; nested blocks inherit `buildPerTest: true` and ignore `timeout`
+- Nested `it.layer` blocks fork their parent memo map, reusing parent services
+- Effect-aware `beforeAll` and `beforeEach` close their `Scope` at teardown, interrupt on hook timeout, and accept zero extra services
+- Write bodies as `Effect.fnUntraced(function* () { ... })` and interpolate row fields (`'$case refuses $input'`) in `each` titles
+- Compare structured facts with `assert.deepStrictEqual`; compare `Equal.equals` types with `assertEquals` (`addEqualityTesters()` is a no-op)
+- `@effect/vitest/utils` provides narrowing assertions: `assertEquals`, `assertSome`, `assertNone`, `assertSuccess`, `assertFailure`, `assertExit*`
+- Additional utilities cover `assertDefined`, `assertUndefined`, `assertTrue`, `assertFalse`, `assertInclude`, `assertMatch`, and `assertInstanceOf`
+- Assert expected failures via `Effect.flip` checking `reason._tag` and subject; keep defects/interrupts via `Effect.exit`
+- Match dynamic run fields via `expect.schemaMatching(Schema.toStandardSchemaV1(S))`
+- Detect leaked fibers and unjoined defects with `FiberDiagnostics.make()`, `Effect.withSupervisor`, `settle`, `snapshot`, and `unjoinedDefects`
 
-Assertions compare observed facts against values written in the test:
-- `assert.deepStrictEqual(<facts>, <want>)` compares one tuple or record of facts against a literal, printing both sides
-- Absence and failure compare against cases (`Option.none()`, `Exit.fail(error)`); `@effect/vitest/utils` (`assertSome`, `assertFailure`) narrows
-- `Effect.flip` returns expected failures; assert `reason._tag` and subject so wrong failures cannot pass
-- `Effect.exit` keeps defects and interruptions for an `Exit` or `Cause` assertion
-- `addEqualityTesters()` registers no tester in 4.2.1, so values `Equal` compares (`HashSet`, `HashMap`) convert to sorted arrays first
-- `expect.schemaMatching(Schema.toStandardSchemaV1(S))` accepts any value `S` decodes, for a field holding a value of one run (a span's instants)
+## [03]-[TEST_SERVICES]
 
-## [03]-[TIME]
-
-`TestClock` starts at epoch 0 and moves through `TestClock.adjust(duration)` and `TestClock.setTime(millis)` alone, each running every sleep due by the new time in order:
-- Effects that sleep fork first (`Effect.forkChild`), the test moves the clock, then joins the fiber and asserts
-- Absence holds exactly once the clock passes every deadline: a redial test adjusts past every redial interval and asserts one dial
-- Instants a check compares set through `setTime` (a signature made at one instant, verified at each tolerance offset)
-- `TestClock.withLive(effect)` runs one effect on the live clock inside `it.effect`
-- Sleeps never advanced log `A test is using time, but is not advancing the test clock` after one second, naming the hang
-- `TestConsole.logLines` and `errorLines` return what `Console` wrote, for code whose output is its behavior
-- Effect code takes time from the `Clock` service, so its tests move `TestClock` in place of `vi.useFakeTimers`
-
-## [04]-[ASYNC]
-
-Async tests await each event they assert and observe absence after its source ends:
-- Doubles complete a `Deferred` the test awaits in place of a sleep or poll
-- Spies are a `Queue` or `Ref` a double writes, read once the source under test ends, so a count of zero is exact
-- `it.live` bounds each wait through `Effect.timeoutOrElse`, failing with a reason naming what never arrived
-- Browser and Playwright tests wait on a DOM state through `expect.poll` and `expect.element`, which retry until their deadline
-- `onTestFinished` releases what a test outside Effect opened, in reverse registration order
-
-## [05]-[FIXTURES]
-
-Tests own what they create under a name no other test uses, released when their scope ends:
-- Files sit under `fs.makeTempDirectoryScoped()` in Effect and `mkdtempDisposableSync` outside it, and servers listen on port 0
-- Handles release through `Effect.acquireDisposable` or `Effect.acquireRelease` in the test's scope, and through `onTestFinished` outside Effect
-- Variables `vi.stubEnv` sets reset automatically under root `unstubEnvs: true` (or `vi.unstubAllEnvs` inside a test)
-- `test.extend('<name>', { scope }, fn)` declares a fixture returning its value with `onCleanup` releasing it, scope `'test'`, `'file'`, or `'worker'`
-- Fixtures and tests reading fixtures destructure their first parameter, `({}, use)` reading none, as Vitest and Playwright refuse other forms
-
-## [06]-[SUITES]
-
-Suites are private packages, one per tested project:
-- Manifests name in `devDependencies` every package a suite imports, its product through `workspace:*`
-- `"imports": { "#/*": "./*.ts" }` reaches a suite's own helpers as `#/<file>`, and products import by package name
-- Shared rows and fixtures sit beside their suite (`fixtures.ts`, `rows.ts`); multi-suite harnesses move to a shared test package
-- Suffixes: `.test.ts` (Node), `.browser.test.ts` (browser), `.workers.test.ts` (workerd), `.cases.ts`, `.spec.ts` (Playwright), `.media.ts`
+`TestClock` starts at epoch 0 and advances strictly through `TestClock.adjust(duration)` and `TestClock.setTime(millis)`:
+- Fork sleeping effects with `Effect.forkChild`, advance `TestClock`, then join and assert; verify absence by adjusting past every scheduled deadline
+- Use `TestClock.withLive(effect)` to run one live-clock operation inside `it.effect`
+- Unadvanced sleeps log `A test is using time, but is not advancing the test clock` after one second; move `TestClock` in place of `vi.useFakeTimers`
+- `TestConsole.logLines` and `TestConsole.errorLines` read captured `Console` output
+- Synchronize async doubles via `Deferred`, `Queue`, or `Ref`; bound `it.live` waits with `Effect.timeoutOrElse` and browser waits with `expect.poll`
+- Acquire temp paths via `fs.makeTempDirectoryScoped()` or `mkdtempDisposableSync`, listen on port 0, and release non-Effect handles via `using`
