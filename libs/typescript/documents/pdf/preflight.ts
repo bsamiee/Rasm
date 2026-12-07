@@ -113,7 +113,10 @@ class PdfPreflight extends Schema.Class<PdfPreflight, { readonly brand: unique s
         const { inspection, structural, validation, conformance } = yield* Effect.all(
             {
                 inspection: documents.inspect(bytes, { ...Struct.pick(options, ['password']), hairline: rules.minHairlinePoints }),
-                structural: validateStructure(bytes, rules.structural),
+                structural: rules.structural.pipe(
+                    Option.toArray,
+                    Effect.forEach((standard) => Effect.try({ try: () => ({ standard, ...STRUCTURAL[standard].validate(bytes) }), catch: PdfError.of({ _tag: 'Engine', engine: 'pdfnative' }, 'PdfPreflight.run') })),
+                ),
                 validation: rules.pageValidation.pipe(
                     Option.toArray,
                     Effect.forEach((validationProfile) => Effect.tryPromise({ try: () => validatePdfBytes(bytes, { profile: validationProfile, ...Struct.pick(options, ['limits']) }), catch: PdfError.of({ _tag: 'Engine', engine: 'page-validation-wasm' }, 'PdfPreflight.run') })),
@@ -133,7 +136,10 @@ class PdfPreflight extends Schema.Class<PdfPreflight, { readonly brand: unique s
             findings: [
                 ...DOCUMENT_RULES.flatMap(({ find, ...rule }) => find(inspection.metadata, rules).map((message) => PreflightFinding.make({ ...rule, source: 'mupdf', message }))),
                 ...Array.cartesian(inspection.pages, PAGE_RULES).flatMap(([page, { find, ...rule }]) => find(page, rules).map((message) => PreflightFinding.make({ ...rule, source: 'mupdf', page: page.pageIndex, message }))),
-                ...structural,
+                ...structural.flatMap(({ standard, errors, warnings }) => [
+                    ...errors.map((message) => PreflightFinding.make({ code: `${standard}_STRUCTURAL_ERROR`, severity: 'error', category: STRUCTURAL[standard].category, source: 'pdfnative', message })),
+                    ...warnings.map((message) => PreflightFinding.make({ code: `${standard}_STRUCTURAL_WARNING`, severity: 'warning', category: STRUCTURAL[standard].category, source: 'pdfnative', message })),
+                ]),
                 ...validation.flatMap(({ failures }) =>
                     failures.map(({ ruleId, category, message, guidance }) =>
                         PreflightFinding.make({ code: ruleId, severity: 'error', category, source: 'page-validation-wasm', message, ...Option.fromNullOr(guidance).pipe(Option.match({ onNone: () => ({}), onSome: ({ possibleCause, suggestedFix }) => ({ guidance: `${possibleCause} ${suggestedFix}` }) })) }),
@@ -260,7 +266,7 @@ const PAGE_RULES: readonly Rule<Inspection['pages'][number]>[] = [
         code: 'UNFLATTENED_WIDGETS',
         severity: 'error',
         category: 'structure',
-        guidance: 'Flatten form fields through flattenForm or the open document bake before press output.',
+        guidance: 'Flatten form fields through the open document bake before press output.',
         find: ({ annotations }, rules) => ['Page holds unflattened form widgets.'].filter(() => rules.forbidUnflattenedWidgets && annotations.some(({ type }) => type === 'Widget')),
     },
     {
@@ -282,20 +288,6 @@ const DOCUMENT_RULES: readonly Rule<Inspection['metadata']>[] = [
     },
     { code: 'REPAIRED_XREF', severity: 'warning', category: 'structure', guidance: 'Rewrite the PDF before print or archival submission.', find: ({ repaired }) => ['Cross-reference table needed repair on open.'].filter(() => repaired) },
 ];
-
-const validateStructure = (bytes: Uint8Array, structural: Rules['structural']) =>
-    structural.pipe(
-        Option.toArray,
-        Effect.forEach((standard) =>
-            Effect.try({ try: () => STRUCTURAL[standard].validate(bytes), catch: PdfError.of({ _tag: 'Engine', engine: 'pdfnative' }, 'PdfPreflight.run') }).pipe(
-                Effect.map(({ errors, warnings }) => [
-                    ...errors.map((message) => PreflightFinding.make({ code: `${standard}_STRUCTURAL_ERROR`, severity: 'error', category: STRUCTURAL[standard].category, source: 'pdfnative', message })),
-                    ...warnings.map((message) => PreflightFinding.make({ code: `${standard}_STRUCTURAL_WARNING`, severity: 'warning', category: STRUCTURAL[standard].category, source: 'pdfnative', message })),
-                ]),
-            ),
-        ),
-        Effect.map(Array.flatten),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
