@@ -99,6 +99,7 @@ class Node extends Schema.Opaque<Node>()(
         testResults: Schema.String,
         platforms: Schema.Array(Schema.String),
         implicit: Schema.Array(Schema.String),
+        testPackages: Schema.Array(Schema.String),
         environment: Schema.Array(Schema.String),
         runtime: Schema.Array(Schema.String),
         releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
@@ -318,7 +319,7 @@ const buildNodeEdges = (node: Node, rootsByName: ReadonlyMap<string, string>): r
     const locked = Record.fromIterableWith(node.packages, (reference) => [reference.id, formatExternalName(reference)] as const);
     return [
         ...node.references.map((reference): RawProjectGraphDependency => ({ source, target: reference.root, ...(reference.declared === node.file && reference.linked ? { type: DependencyType.static, sourceFile: node.file } : { type: DependencyType.implicit }) })),
-        ...node.implicit.map((name): RawProjectGraphDependency => ({ source, target: rootsByName.get(name) ?? name, type: DependencyType.implicit })),
+        ...[...node.implicit, ...node.testPackages].map((name): RawProjectGraphDependency => ({ source, target: rootsByName.get(name) ?? name, type: DependencyType.implicit })),
         ...node.packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source, target: formatExternalName(reference), type: DependencyType.implicit })),
         ...node.packages.flatMap((reference) => Array.getSomes(reference.dependencies.map((id) => Record.get(locked, id))).map((target): RawProjectGraphDependency => ({ source: formatExternalName(reference), target, type: DependencyType.static }))),
     ];
@@ -532,7 +533,7 @@ const inferTargets = ({
                               frameworks: testFrameworks,
                               ...(String.isNonEmpty(node.assetsFile) && { assetsFile: node.assetsFile }),
                           })),
-                          dependsOn: [buildName],
+                          dependsOn: [buildName, ...(node.testPackages.length > 0 ? [{ projects: [...node.testPackages], target: packName }] : [])],
                           cache: !hosted,
                           parallelism: !hosted,
                           inputs: readInputs(node.testInputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, PLATFORM_INPUT, { env: 'DOTNET_TEST_RUNNER' }),

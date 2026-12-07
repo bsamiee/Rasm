@@ -50,6 +50,7 @@ internal sealed record Node(
     string TestResults,
     ImmutableArray<string> Platforms,
     ImmutableArray<string> Implicit,
+    ImmutableArray<string> TestPackages,
     ImmutableArray<string> Environment,
     ImmutableArray<string> Runtime,
     Tracking? Releases);
@@ -345,6 +346,7 @@ internal static partial class Workspace {
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Order(StringComparer.Ordinal)],
                 [.. toSeq(outer.GetItems("NxImplicitDependency")).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)],
+                Stated("NxTestPackage"),
                 Stated("NxEnvironmentInput"),
                 Stated("NxRuntimeInput"),
                 Seq("Shipped", "Unshipped").Map(kept => Path.Combine(folder, $"AnalyzerReleases.{kept}.md")).Filter(probing.FileExists).Map(at => Relative(root, at)) is [var shipped, var unshipped] ? new Tracking(shipped, unshipped) : null),

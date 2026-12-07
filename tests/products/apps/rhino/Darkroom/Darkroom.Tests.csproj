@@ -45,7 +45,7 @@
         <ProjectReference Include="$(RepositoryRoot)products/apps/rhino/Darkroom/Darkroom.csproj" ReferenceOutputAssembly="false" ResolvePlugInBody="true" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
-        <NxImplicitDependency Include="Arches" /> <!-- Installed tests load the Arches Yak package beside Darkroom, which test-host packs -->
+        <NxTestPackage Include="Darkroom;Arches" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Desktop">

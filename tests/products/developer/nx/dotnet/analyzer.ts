@@ -36,6 +36,7 @@ const node = (file: string, stated: Readonly<Record<string, unknown>> = {}) => (
     testResults: '',
     platforms: [],
     implicit: [],
+    testPackages: [],
     environment: [],
     runtime: [],
     releases: null,

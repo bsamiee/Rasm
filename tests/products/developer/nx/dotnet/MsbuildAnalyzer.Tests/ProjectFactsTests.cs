@@ -14,7 +14,7 @@ public sealed class ProjectFactsWorkspace() : Analyzed(
         ("locked/App/packages.lock.json", Lock),
         ("locked/Custom/Custom.csproj", TempWorkspace.Project("<PropertyGroup><NuGetLockFilePath>locks/custom.json</NuGetLockFilePath></PropertyGroup>")),
         ("locked/Custom/locks/custom.json", JsonElement.Parse("""{ "version": 2, "dependencies": { "net10.0": {} } }""").GetRawText()),
-        ("stated/Plugin/Plugin.csproj", """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net10.0-windows</TargetFrameworks><EnableWindowsTargeting>true</EnableWindowsTargeting><TestHost>rhino</TestHost></PropertyGroup><ItemGroup><NxImplicitDependency Include="Host" /></ItemGroup><ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'"><NxEnvironmentInput Include="HOST_INSTALLER" /></ItemGroup></Project>"""),
+        ("stated/Plugin/Plugin.csproj", """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net10.0-windows</TargetFrameworks><EnableWindowsTargeting>true</EnableWindowsTargeting><TestHost>rhino</TestHost></PropertyGroup><ItemGroup><NxImplicitDependency Include="Host" /><NxTestPackage Include="Shell" /></ItemGroup><ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'"><NxEnvironmentInput Include="HOST_INSTALLER" /><NxTestPackage Include="Installer" /></ItemGroup></Project>"""),
         ("stated/App/App.csproj", TempWorkspace.Project("<PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>")),
         ("stated/Rules/Rules.csproj", TempWorkspace.Project()),
         ("stated/Rules/AnalyzerReleases.Shipped.md", ""),
@@ -76,12 +76,13 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
     // --- [STATED]
 
     [Fact]
-    public void TestHostEnvironmentInputsAndPlatformsComeFromEveryFrameworkEvaluationAndImplicitDependenciesFromTheProject() {
+    public void TestHostEnvironmentInputsTestPackagesAndPlatformsComeFromEveryFrameworkEvaluationAndImplicitDependenciesFromTheProject() {
         Node node = analyzed.Node("stated/Plugin/Plugin.csproj");
 
         Assert.Equal("rhino", node.TestHost);
         Assert.Equal("library", node.ProjectType);
         Assert.Equal(["HOST_INSTALLER"], node.Environment);
+        Assert.Equal(["Installer", "Shell"], node.TestPackages);
         Assert.Equal(["Host"], node.Implicit);
         Assert.Equal(["Linux", "Windows", "macOS"], node.Platforms);
     }
