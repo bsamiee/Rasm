@@ -10,7 +10,6 @@ import { WebApp } from '#/app';
 import { Identity } from '#/auth/identity';
 import { HostingError } from '#/error';
 import { Security } from '#/http/security';
-import type { Renderer } from '#/react/renderer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,14 +19,24 @@ interface Typed extends Struct.Lambda {
     readonly '~lambda.in': Binding;
     readonly '~lambda.out': (typeof Bound)[this['~lambda.in']['_tag']];
 }
-type Runtime = {
+type MountRuntime = {
     readonly [K in 'Sqlite' | 'Bucket' | 'Postgres' as Lowercase<K>]: (variable: string) => Effect.Effect<(typeof Bound)[K]['Type'], Config.ConfigError | Schema.SchemaError>;
 } & {
     readonly kv?: (variable: string) => Effect.Effect<(typeof Bound)['Kv']['Type'], Config.ConfigError | Schema.SchemaError>;
     readonly json?: (variable: string) => unknown;
 };
-type SharedServices = Renderer | Identity | Layer.Success<typeof Identity.requireSignedInLayer | typeof Identity.requireAllowedLayer> | HttpClient.HttpClient | SecureRandom.SecureRandom | Digest.Digest | Mac.Mac | Signature.Signature | Aead.Aead | Cipher.Cipher | Kdf.Kdf | KeyAgreement.KeyAgreement | KeyWrap.KeyWrap;
-type Served = SharedServices | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request.From<'Requires', SharedServices | BackgroundTasks> | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown>;
+type MountBound<E extends Record.ReadonlyRecord<string, Binding>> = ReturnType<typeof boundSchema<E>>['Type'];
+interface MountOptions<ReadinessErr = never> {
+    readonly development?: boolean;
+    readonly security?: Parameters<typeof Security.headers>[0] | false;
+    readonly cors?: Parameters<typeof HttpRouter.cors>[0];
+    readonly otlpProxy?: Parameters<typeof OtlpProxy.layerFromConfig>[0] | boolean;
+    readonly prometheus?: Parameters<typeof PrometheusMetrics.layerHttp>[0] | boolean;
+    readonly readiness?: Effect.Effect<void, ReadinessErr>;
+    readonly draining?: () => boolean;
+}
+type SharedServices = Identity | Layer.Success<typeof Identity.requireSignedInLayer | typeof Identity.requireAllowedLayer> | HttpClient.HttpClient | SecureRandom.SecureRandom | Digest.Digest | Mac.Mac | Signature.Signature | Aead.Aead | Cipher.Cipher | Kdf.Kdf | KeyAgreement.KeyAgreement | KeyWrap.KeyWrap;
+type MountServed<Extra = never> = SharedServices | Extra | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request.From<'Requires', SharedServices | Extra | BackgroundTasks> | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -64,19 +73,11 @@ const resolveFlagOption = <T extends object>(option: T | boolean | undefined): P
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, A = never, Err = never, RIn extends Served = Served, ReadinessErr = never>(
+const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, A = never, Err = never, RIn = MountServed, ReadinessErr = never>(
     app: WebApp<E>,
-    runtime: Runtime,
-    routes: (bound: ReturnType<typeof boundSchema<E>>['Type']) => Layer.Layer<A, Err, RIn>,
-    options: {
-        readonly development?: boolean;
-        readonly security?: Parameters<typeof Security.headers>[0] | false;
-        readonly cors?: Parameters<typeof HttpRouter.cors>[0];
-        readonly otlpProxy?: Parameters<typeof OtlpProxy.layerFromConfig>[0] | boolean;
-        readonly prometheus?: Parameters<typeof PrometheusMetrics.layerHttp>[0] | boolean;
-        readonly readiness?: Effect.Effect<void, ReadinessErr>;
-        readonly draining?: () => boolean;
-    } = {},
+    runtime: MountRuntime,
+    routes: (bound: MountBound<E>) => Layer.Layer<A, Err, RIn>,
+    options: MountOptions<ReadinessErr> = {},
 ) => {
     const { draining, readiness } = options;
     const authServices = Layer.mergeAll(Identity.requireSignedInLayer, Identity.requireAllowedLayer).pipe(Layer.provideMerge(Identity.layer(app.access.allowedEmails, options)));
@@ -130,4 +131,4 @@ const mount = Object.assign(mountApp, {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { mount };
+export { mount, type MountBound, type MountOptions, type MountRuntime, type MountServed };

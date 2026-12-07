@@ -2,7 +2,7 @@
     "name": "@rasm/web-hosting",
     "version": "0.1.0",
     "private": true,
-    "description": "Web apps declared once and hosted on Node or Cloudflare Workers, with bindings, request identity, security headers, deployment, and streamed server rendering",
+    "description": "Web apps declared once and hosted on Node or Cloudflare Workers, with bindings, request identity, security headers, deployment, and effect/ui HTML server rendering",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -26,12 +26,11 @@
         "./cloudflare/deploy": "./cloudflare/deploy.ts",
         "./cloudflare/worker": "./cloudflare/worker.ts",
         "./error": "./error.ts",
+        "./html/hydrate": "./html/hydrate.ts",
+        "./html/renderer": "./html/renderer.ts",
         "./http/mount": "./http/mount.ts",
         "./http/security": "./http/security.ts",
         "./node/container": "./node/container.ts",
-        "./react/hydrate": "./react/hydrate.ts",
-        "./react/page": "./react/page.ts",
-        "./react/renderer": "./react/renderer.ts",
         "./server": {
             "workerd": "./cloudflare/serve.ts",
             "default": "./node/serve.ts"
@@ -52,12 +51,11 @@
             "./cloudflare/deploy": "./dist/cloudflare/deploy.js",
             "./cloudflare/worker": "./dist/cloudflare/worker.js",
             "./error": "./dist/error.js",
+            "./html/hydrate": "./dist/html/hydrate.js",
+            "./html/renderer": "./dist/html/renderer.js",
             "./http/mount": "./dist/http/mount.js",
             "./http/security": "./dist/http/security.js",
             "./node/container": "./dist/node/container.js",
-            "./react/hydrate": "./dist/react/hydrate.js",
-            "./react/page": "./dist/react/page.js",
-            "./react/renderer": "./dist/react/renderer.js",
             "./server": {
                 "workerd": "./dist/cloudflare/serve.js",
                 "default": "./dist/node/serve.js"
@@ -70,11 +68,7 @@
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
-        "entities": "catalog:",
-        "parse5": "catalog:",
-        "property-information": "catalog:",
-        "structured-headers": "catalog:",
-        "style-to-js": "catalog:"
+        "structured-headers": "catalog:"
     },
     "devDependencies": {
         "@cloudflare/build-output-utils": "catalog:",
@@ -90,16 +84,12 @@
         "@rasm/object-storage": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@types/node": "catalog:",
-        "@types/react": "catalog:",
-        "@types/react-dom": "catalog:",
         "@types/web-app-manifest": "catalog:",
         "@vite-pwa/assets-generator": "catalog:",
         "cf": "catalog:",
         "effect": "catalog:",
         "lightningcss": "catalog:",
         "miniflare": "catalog:",
-        "react": "catalog:",
-        "react-dom": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
@@ -120,8 +110,6 @@
         "effect": "catalog:peers",
         "lightningcss": "catalog:peers",
         "miniflare": "catalog:peers",
-        "react": "catalog:peers",
-        "react-dom": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
@@ -171,12 +159,6 @@
             "optional": true
         },
         "miniflare": {
-            "optional": true
-        },
-        "react": {
-            "optional": true
-        },
-        "react-dom": {
             "optional": true
         },
         "vite": {

@@ -37,17 +37,17 @@ type ContentSecurityPolicy = Partial<
     readonly sandbox?: boolean | readonly string[];
     readonly 'report-to'?: string;
 };
-type SecurityHeadersOptions = Readonly<{
-    frameOptions?: 'DENY' | 'SAMEORIGIN' | false;
-    referrerPolicy?: 'no-referrer' | 'no-referrer-when-downgrade' | 'origin' | 'origin-when-cross-origin' | 'same-origin' | 'strict-origin' | 'strict-origin-when-cross-origin' | 'unsafe-url' | false;
-    coop?: 'same-origin' | 'same-origin-allow-popups' | 'unsafe-none' | false;
-    corp?: 'same-origin' | 'same-site' | 'cross-origin' | false;
-    coep?: 'require-corp' | 'credentialless' | 'unsafe-none' | false;
-    originAgentCluster?: boolean;
-    hsts?: { readonly maxAge: number; readonly includeSubDomains?: boolean; readonly preload?: boolean } | false;
-    permissionsPolicy?: Record.ReadonlyRecord<string, readonly ('self' | '*' | `https://${string}` | `http://${string}`)[]>;
-    reportingEndpoints?: Record.ReadonlyRecord<string, string>;
-}>;
+interface SecurityHeadersOptions {
+    readonly frameOptions?: 'DENY' | 'SAMEORIGIN' | false;
+    readonly referrerPolicy?: 'no-referrer' | 'no-referrer-when-downgrade' | 'origin' | 'origin-when-cross-origin' | 'same-origin' | 'strict-origin' | 'strict-origin-when-cross-origin' | 'unsafe-url' | false;
+    readonly coop?: 'same-origin' | 'same-origin-allow-popups' | 'unsafe-none' | false;
+    readonly corp?: 'same-origin' | 'same-site' | 'cross-origin' | false;
+    readonly coep?: 'require-corp' | 'credentialless' | 'unsafe-none' | false;
+    readonly originAgentCluster?: boolean;
+    readonly hsts?: { readonly maxAge: number; readonly includeSubDomains?: boolean; readonly preload?: boolean } | false;
+    readonly permissionsPolicy?: Record.ReadonlyRecord<string, readonly ('self' | '*' | `https://${string}` | `http://${string}`)[]>;
+    readonly reportingEndpoints?: Record.ReadonlyRecord<string, string>;
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -92,6 +92,10 @@ const applyNonce = (policy: Record.ReadonlyRecord<string, DirectiveValue>, prima
     const fallbackValues = policy['default-src'];
     const fallback = isStringList(fallbackValues) ? fallbackValues : [];
     const inherited = isStringList(primaryValues) ? primaryValues : fallback;
+    if (primary === 'style-src') {
+        const base = isStringList(elemValues) ? elemValues : inherited;
+        return Result.succeed({ ...policy, [elem]: mergeSourceLists(base, [token]) });
+    }
     return Result.succeed({
         ...policy,
         ...(isStringList(elemValues) ? { [elem]: mergeSourceLists(elemValues, [token]) } : {}),
@@ -209,3 +213,4 @@ const Security = {
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 export { Security };
+export type { SecurityHeadersOptions };

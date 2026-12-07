@@ -2,7 +2,7 @@ import { access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Array, Effect, Function, Layer, Path, Predicate, Record, Struct } from 'effect';
-import type { Plugin, Rolldown, UserConfig } from 'vite';
+import { defaultClientConditions, defaultServerConditions, type Plugin, type Rolldown, type UserConfig } from 'vite';
 import { WebApp } from '#/app';
 import { HostingError } from '#/error';
 import { stageAssetTree } from '#/staging';
@@ -65,20 +65,27 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                     build: {
                         outDir: environments?.[WebApp.bundle.environment]?.build?.outDir ?? join(build?.outDir ?? 'dist', WebApp.bundle.environment),
                         assetsDir: WebApp.bundle.chunks,
-                        emptyOutDir: environments?.[WebApp.bundle.environment]?.build?.emptyOutDir ?? build?.emptyOutDir ?? true,
                         copyPublicDir: false,
                         sourcemap: true,
-                        minify: true,
                         target: 'esnext',
                     },
                 },
             },
         }),
         configEnvironment(name, config, env) {
+            const isProduction = env.mode !== 'development';
+            const productionResolve =
+                isProduction && (name === 'client' || name === WebApp.bundle.environment)
+                    ? {
+                          resolve: {
+                              conditions: Array.dedupe([...(config.resolve?.conditions ?? (name === 'client' ? defaultClientConditions : defaultServerConditions)), 'production']),
+                          },
+                      }
+                    : {};
             if (name !== WebApp.bundle.environment) {
-                return;
+                return productionResolve;
             }
-            const nodeEnv = JSON.stringify(env.mode === 'development' ? 'development' : 'production');
+            const nodeEnv = JSON.stringify(isProduction ? 'production' : 'development');
             const existingExternal = config.build?.rolldownOptions?.external;
             const addedExternal =
                 external !== undefined && external.length > 0
@@ -89,6 +96,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                       }
                     : {};
             return {
+                ...productionResolve,
                 define: {
                     'process.env.NODE_ENV': nodeEnv,
                     'global.process.env.NODE_ENV': nodeEnv,
@@ -121,7 +129,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                         },
                     },
                     outputOptions(outputOptions) {
-                        return outputOptions.minify === undefined || outputOptions.minify === true ? { ...outputOptions, minify: { mangle: false } } : outputOptions;
+                        return outputOptions.minify === undefined || outputOptions.minify === true || outputOptions.minify === 'dce-only' ? { ...outputOptions, minify: { mangle: false } } : outputOptions;
                     },
                     closeBundle: watchStageCloseBundle,
                 };

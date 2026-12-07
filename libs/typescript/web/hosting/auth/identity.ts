@@ -3,7 +3,8 @@ import { Signature } from 'effect/crypto';
 import { FetchHttpClient, Headers, HttpClient, HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
 import { HttpApiError } from 'effect/http-api';
 import { Jwks, type JoseError, Jwt } from 'effect/jose';
-import { escapeAttribute } from 'entities/escape';
+import { Head } from 'effect/ui';
+import { Html, HtmlHead, HtmlServer } from 'effect/ui/html';
 import { Session } from '#/auth/session';
 import { HostingError } from '#/error';
 import { Security } from '#/http/security';
@@ -183,11 +184,37 @@ const providerRoutes = (logout: string, redactedHeaders: readonly string[]) => {
         ),
     );
 };
+const DEV_SHELL = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><!--app-html--></body></html>';
+const SignInPage = Html.component({
+    name: 'SignInPage',
+    props: Schema.Struct({ addresses: Schema.Array(Schema.String) }),
+    model: Schema.Struct({}),
+    message: Schema.Never,
+}).make({
+    init: () => ({}),
+    update: ($) => $.model,
+    head: () => [Head.title('Sign in'), HtmlHead.lang('en')],
+    view: (h) =>
+        h.form.attr('method', 'post').children(
+            h.label(
+                'Email ',
+                h.input.attrs({
+                    autocomplete: 'email',
+                    autofocus: '',
+                    list: 'allowed-emails',
+                    name: 'email',
+                    required: '',
+                    type: 'email',
+                }),
+            ),
+            h.datalist.id('allowed-emails').children(h.props.addresses.map((email) => h.option.key(email).attr('value', email))),
+            ' ',
+            h.button.attr('type', 'submit').children('Sign in'),
+        ),
+});
 const developmentMode = (addresses: readonly string[]) => {
     const readCookie = HttpServerRequest.schemaCookies(DevelopmentCookie).pipe(Effect.map(Struct.get(DEVELOPMENT_COOKIE)), Effect.asSome);
-    const emailOptions = addresses.map((email) => `<option value="${escapeAttribute(email)}"></option>`).join('');
-    const signInPage = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in</title><form method="post"><label>Email <input autocomplete="email" autofocus list="allowed-emails" name="email" required type="email"></label><datalist id="allowed-emails">${emailOptions}</datalist> <button>Sign in</button></form>`;
-    const htmlResponse = (status?: number) => Security.noStore(HttpServerResponse.text(signInPage, { contentType: 'text/html; charset=utf-8', ...(status === undefined ? {} : { status }) }));
+    const htmlResponse = (status?: number) => HtmlServer.renderToHtml(SignInPage, { addresses }).pipe(Effect.map((rendered) => Security.noStore(HttpServerResponse.text(HtmlServer.document(DEV_SHELL, rendered), { contentType: 'text/html; charset=utf-8', ...(status === undefined ? {} : { status }) }))));
     const signOut = guardSignOut.pipe(
         Effect.andThen(redirectBack),
         Effect.map((response) => Security.clearSiteData(HttpServerResponse.expireCookieUnsafe(response, DEVELOPMENT_COOKIE, { path: '/' }))),
@@ -197,7 +224,7 @@ const developmentMode = (addresses: readonly string[]) => {
         const { email } = yield* HttpServerRequest.schemaBodyUrlParams(SignInForm);
         const encoded = yield* Effect.orDie(Schema.encodeEffect(UserJson)({ id: email, email: Option.some(email), name: Option.none() }));
         return HttpServerResponse.setCookieUnsafe(yield* redirectBack, DEVELOPMENT_COOKIE, encoded, { path: '/', httpOnly: true, sameSite: 'lax' });
-    }).pipe(Effect.catchTag('SchemaError', () => Effect.succeed(htmlResponse(HttpStatus.fromLiteral('BadRequest')))));
+    }).pipe(Effect.catchTag('SchemaError', () => htmlResponse(HttpStatus.fromLiteral('BadRequest'))));
     return {
         read: resolveUser(readCookie),
         routes: HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, htmlResponse()), HttpRouter.route('POST', Session.paths.signIn, signInPost), HttpRouter.route('GET', Session.paths.signOut, signOut), HttpRouter.route('POST', Session.paths.signOut, signOut)]),
