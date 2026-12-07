@@ -40,10 +40,6 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
     sourcePath: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
     findings: Schema.Array(Finding),
 }) {
-    // --- [SCHEMAS]
-
-    static readonly Finding = Finding;
-
     // --- [CONSTRUCTORS]
 
     static readonly subject = ({ sourcePath }: Pick<Master, 'sourcePath'>): string => Option.getOrElse(sourcePath, () => 'svg');
@@ -80,7 +76,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
             Array.sort(Order.String),
         );
         const title = Array.findFirst(root.children, (child) => (!Predicate.isString(child) && child.localName === 'title' ? Option.some(textOf(child).trim()) : Option.none())).pipe(Option.filter(String.isNonEmpty));
-        const findings: Finding[] = [...(explicitViewBox === undefined ? [Finding.cases.MissingViewBox.make({})] : []), ...(resolved.size.width === resolved.size.height ? [] : [Finding.cases.NonSquare.make(resolved.size)]), ...nodes.flatMap(auditElement)];
+        const findings = [...(explicitViewBox === undefined ? [Finding.cases.MissingViewBox.make({})] : []), ...(resolved.size.width === resolved.size.height ? [] : [Finding.cases.NonSquare.make(resolved.size)]), ...nodes.flatMap(auditElement)];
         const digest = yield* digestService.digestHex(Digest.sha256, ENCODER.encode(decoded));
         return Master.make({ source: decoded, viewBox: resolved.viewBox, size: resolved.size, classes, usesCurrentColor: nodes.some(hasCurrentColor), title, digest, baseDir, sourcePath, findings });
     });
@@ -126,8 +122,6 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         return `mask: ${this.toCssUrl()} center / contain no-repeat`;
     }
 }
-
-type Finding = Master['findings'][number];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -190,9 +184,9 @@ const normalizeElementPaints = (attributes: Record<string, string>) => {
     );
 };
 
-const auditElement = (element: Xml.Element): readonly Finding[] => {
+const auditElement = (element: Xml.Element): Master['findings'] => {
     const isImage = element.localName === 'image' || element.localName === 'feImage';
-    const hrefFindings = Array.getSomes([Xml.attribute(element, '', 'href'), Xml.attribute(element, XLINK_NS, 'href')]).flatMap((value): readonly Finding[] => {
+    const hrefFindings = Array.getSomes([Xml.attribute(element, '', 'href'), Xml.attribute(element, XLINK_NS, 'href')]).flatMap((value): Master['findings'] => {
         const cleaned = value
             .replaceAll(/[\t\n\r]/gu, '')
             .trimStart()
@@ -203,7 +197,7 @@ const auditElement = (element: Xml.Element): readonly Finding[] => {
             ...(isImage && String.isNonEmpty(trimmed) && !trimmed.toLowerCase().startsWith('data:') && !(element.localName === 'feImage' && trimmed.startsWith('#')) ? [Finding.cases.ExternalImage.make({ href: trimmed })] : []),
         ];
     });
-    const eventFindings = Record.keys(element.attributes).flatMap((name): readonly Finding[] => (!name.includes(':') && EVENT_ATTRIBUTES.has(name.toLowerCase()) ? [Finding.cases.Scripted.make({ detail: name })] : []));
+    const eventFindings = Record.keys(element.attributes).flatMap((name): Master['findings'] => (!name.includes(':') && EVENT_ATTRIBUTES.has(name.toLowerCase()) ? [Finding.cases.Scripted.make({ detail: name })] : []));
     const hasClass = Option.exists(Xml.attribute(element, '', 'class'), String.hasNonWhitespace);
     const attrPaints = hasClass ? [] : PaintAttribute.literals.map((attribute) => [attribute, Option.getOrElse(Xml.attribute(element, '', attribute), () => '')] as const);
     const stylePaints = Option.match(hasClass ? Option.none() : parseStyle(Xml.attribute(element, '', 'style')), {

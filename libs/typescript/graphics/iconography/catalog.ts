@@ -44,7 +44,7 @@ class Catalog extends Schema.Class<Catalog, { readonly brand: unique symbol }>('
 
     // --- [OPERATIONS]
 
-    findings(): Record.ReadonlyRecord<string, readonly Master['findings'][number][]> {
+    findings(): Record.ReadonlyRecord<string, Master['findings']> {
         return Record.map(this.icons, (icon) => icon.masters.flatMap((master) => master.findings));
     }
 

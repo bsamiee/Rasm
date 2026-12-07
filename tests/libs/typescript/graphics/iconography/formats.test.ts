@@ -146,10 +146,10 @@ withLayer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServi
             assert.strictEqual(new TextDecoder().decode(icns.subarray(8, 12)), 'TOC ');
             const decodedIcns = yield* Icns.decode(icns);
             assert.deepStrictEqual(
-                decodedIcns.map(({ type }) => type),
+                decodedIcns.entries.map(({ type }) => type),
                 ['icp4', 'icp5', 'ic11', 'ic08'],
             );
-            assert.deepStrictEqual(decodedIcns[1]?.png, decodedIcns[2]?.png);
+            assert.deepStrictEqual(decodedIcns.entries[1]?.png, decodedIcns.entries[2]?.png);
             const badToc = new Uint8Array(icns);
             badToc[16] = 0x58;
             const flippedIdat = new Uint8Array(icns);

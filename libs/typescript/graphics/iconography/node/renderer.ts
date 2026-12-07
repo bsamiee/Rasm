@@ -89,12 +89,12 @@ const makeRenderer = Effect.fnUntraced(function* (config?: RendererConfig) {
                 types = ['icp4', 'ic11', 'icp5', 'ic12', 'ic07', 'ic13', 'ic08', 'ic14', 'ic09', 'ic10'],
                 frame = (size) => Frame.square(Icon.resolve(source, size), size),
                 ...options
-            }: Omit<RenderOptions, 'frame'> & { readonly types?: Array.NonEmptyReadonlyArray<keyof typeof Icns.sizes>; readonly frame?: (size: number) => Frame } = {},
+            }: Omit<RenderOptions, 'frame'> & { readonly types?: Array.NonEmptyReadonlyArray<Icns['entries'][number]['type']>; readonly frame?: (size: number) => Frame } = {},
         ) {
             const subject = Master.subject(Icon.resolve(source));
             const bySize = yield* Cache.make({ capacity: types.length, lookup: (size: number) => Effect.try({ try: () => frame(size), catch: IconographyError.of({ _tag: 'Unsupported', detail: `invalid icns frame for ${size}px` }, subject) }).pipe(Effect.flatMap((built) => png(source, { ...options, frame: built }))) });
             const entries = yield* Effect.forEach(Array.dedupe(types), (type) => Cache.get(bySize, Icns.sizes[type]).pipe(Effect.map((data) => ({ type, png: data }))), { concurrency: 'unbounded' });
-            return yield* Icns.encode(entries, subject);
+            return yield* Icns.make({ entries }).encode(subject);
         }),
     } as const;
 });
