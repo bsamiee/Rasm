@@ -47,7 +47,7 @@ class TuiTokens extends Schema.Class<TuiTokens, { readonly brand: unique symbol 
         return Match.value(appearance).pipe(
             Match.when('monochrome', () => TuiTokens.monochrome),
             Match.orElse((mode) => {
-                const roles = scheme.forMode(mode);
+                const roles = scheme[mode];
                 const { colorDepth: depth } = capabilities;
                 return Option.gen(function* () {
                     const panel = yield* TerminalPalette.quantize(roles.panel, depth);

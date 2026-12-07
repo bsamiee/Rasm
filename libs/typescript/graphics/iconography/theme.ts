@@ -25,7 +25,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     }
 
     contrast(background: Color): number {
-        return Contrast.measure(this.color, background, 'wcag');
+        return Contrast.measure(this.color, background);
     }
 }
 

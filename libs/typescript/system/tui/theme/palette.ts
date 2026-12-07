@@ -56,20 +56,15 @@ const xterm240 = Function.memoize((levels: readonly number[]): Array.NonEmptyRea
     ...Array.makeBy(216, (offset) => rgbColor(levels[Math.floor(offset / 36)] ?? 0, levels[Math.floor((offset % 36) / 6)] ?? 0, levels[offset % 6] ?? 0)),
     ...Array.makeBy(24, (step) => rgbColor(8 + step * 10, 8 + step * 10, 8 + step * 10)),
 ]);
-const resolveEffective = (color: Color, background?: Color): Color => (background === undefined ? color.withAlpha(1) : Mix.compositeOver(color, background));
 
 const quantizeTruecolor = (color: Color, options?: QuantizeOptions): Quantized => {
-    const mapped = Gamut.map(resolveEffective(color, options?.background), { space: 'srgb', method: 'css' });
-    const resolved = options?.background !== undefined && options.minContrast !== undefined ? Contrast.ensure(mapped, options.background, { target: options.minContrast, algorithm: 'wcag', space: 'srgb', fallback: 'extreme' }) : mapped;
+    const mapped = Gamut.map(Mix.compositeOver(color, options?.background), { space: 'srgb', method: 'css' });
+    const resolved = options?.background !== undefined && options.minContrast !== undefined ? Contrast.ensure(mapped, options.background, { target: options.minContrast, space: 'srgb' }) : mapped;
     return Quantized.make({ depth: 'truecolor', color: resolved, hex: resolved.toHex({ collapse: false }) });
 };
 
 const quantizeIndexed = (color: Color, depth: 'ansi16' | 'ansi256', palette: Array.NonEmptyReadonlyArray<Color>, indexOffset: number, options?: QuantizeOptions): Quantized => {
-    const { color: matched, index } = Scale.match(palette, resolveEffective(color, options?.background), {
-        method: '2000',
-        ...(options?.background === undefined ? {} : { background: options.background }),
-        ...(options?.minContrast === undefined ? {} : { minContrast: options.minContrast, algorithm: 'wcag' as const }),
-    });
+    const { color: matched, index } = Array.headNonEmpty(Scale.nearest(palette, color, options));
     return Quantized.make({ depth, color: matched, hex: matched.toHex({ collapse: false }), index: index + indexOffset });
 };
 

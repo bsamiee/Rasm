@@ -1,43 +1,23 @@
-import { Array, Function, Record, Schema, String, Struct } from 'effect';
+import { Array, Function, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
 import { Color } from '#/color';
 import { Contrast } from '#/contrast';
 import { Gamut } from '#/gamut';
 import { Mix } from '#/mix';
 import { Palette } from '#/palette';
 import { Scale } from '#/scale';
-import type { Space } from '#/space';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Mode = 'light' | 'dark';
-type ScaleMap = ReadonlyMap<string, Color>;
-
-interface DeriveOptions {
-    readonly gamut?: Space['GamutId'] | undefined;
-    readonly algorithm?: 'wcag' | 'apca' | undefined;
-    readonly minText?: number | undefined;
-    readonly minMuted?: number | undefined;
-    readonly minUi?: number | undefined;
-}
-
-interface CssVariablesOptions {
-    readonly prefix?: string | undefined;
-    readonly space?: 'oklch' | 'srgb' | 'p3' | undefined;
-    readonly roles?: readonly (keyof Roles)[] | undefined;
-}
-
-interface CssOptions extends CssVariablesOptions {
-    readonly selector?: string | undefined;
-    readonly layer?: string | undefined;
+interface Targets {
+    readonly algorithm?: 'WCAG21' | 'APCA';
+    readonly text?: number;
+    readonly muted?: number;
+    readonly ui?: number;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NEUTRAL_STEPS = [50, 70, 100, 200, 300, 400, 450, 500, 700, 750, 800, 850, 875, 900, 925, 950] as const;
-const CHROMATIC_STEPS = [300, 500, 700] as const;
-const DEFAULT_KEY = Object.freeze({});
-
-const DEFAULT_SEEDS = {
+const SEEDS = {
     neutral: Color.of('oklch', [0.55, 0.008, 260]),
     accent: Color.of('oklch', [0.6, 0.18, 32]),
     success: Color.of('oklch', [0.6, 0.16, 148]),
@@ -45,43 +25,73 @@ const DEFAULT_SEEDS = {
     danger: Color.of('oklch', [0.58, 0.2, 25]),
 } as const;
 
-const ROLE_KEYS = [
-    'canvas',
-    'surface',
-    'panel',
-    'elevated',
-    'overlay',
-    'selected',
-    'dangerSurface',
-    'highlight',
-    'foreground',
-    'secondary',
-    'muted',
-    'inverse',
-    'accent',
-    'accentForeground',
-    'success',
-    'warning',
-    'danger',
-    'borderSubtle',
-    'border',
-    'controlBorder',
-    'borderFocused',
-    'borderAccent',
-    'borderDanger',
-    'scrim',
-    'shadow',
-] as const;
+const SCALES = {
+    neutral: { steps: [50, 70, 100, 200, 300, 400, 450, 500, 700, 750, 800, 850, 875, 900, 925, 950], lightness: { minimum: 0.15, maximum: 0.99 } },
+    accent: { steps: [300, 500, 700], lightness: { minimum: 0.42, maximum: 0.72 } },
+    success: { steps: [300, 500, 700], lightness: { minimum: 0.42, maximum: 0.72 } },
+    warning: { steps: [300, 500, 700], lightness: { minimum: 0.45, maximum: 0.76 } },
+    danger: { steps: [300, 500, 700], lightness: { minimum: 0.42, maximum: 0.72 } },
+} as const;
+
+const TARGETS = {
+    WCAG21: { text: 4.5, muted: 4.5, ui: 3, foreground: 7, secondary: 5.5 },
+    APCA: { text: 60, muted: 45, ui: 30, foreground: 75, secondary: 65 },
+} as const;
+
+const MODES = {
+    light: {
+        surfaces: { canvas: 50, surface: 70, panel: 100, overlay: 50 },
+        elevated: Option.none<number>(),
+        tints: { selected: 0.12, dangerSurface: 0.1, highlight: 0.08 },
+        text: { foreground: 925, secondary: 750, muted: 500 },
+        tone: 700,
+        borders: { borderSubtle: 200, border: 300, controlBorder: 450 },
+        scrim: { lightness: 0.18, alpha: 0.5 },
+        shadow: 0.12,
+        prefer: 'darker',
+        inverse: 'lighter',
+    },
+    dark: {
+        surfaces: { canvas: 950, surface: 925, panel: 900, overlay: 875 },
+        elevated: Option.some(850),
+        tints: { selected: 0.2, dangerSurface: 0.16, highlight: 0.12 },
+        text: { foreground: 70, secondary: 200, muted: 400 },
+        tone: 300,
+        borders: { borderSubtle: 800, border: 750, controlBorder: 700 },
+        scrim: { lightness: 0.08, alpha: 0.68 },
+        shadow: 0.4,
+        prefer: 'lighter',
+        inverse: 'darker',
+    },
+} as const;
+
+const MUTED = ['canvas', 'surface', 'panel', 'elevated', 'overlay'] as const;
+
+const PRIMARY = [...MUTED, 'selected'] as const;
+
+const CONTRAST = {
+    foreground: { level: 'text', backdrops: [...PRIMARY, 'dangerSurface', 'highlight'] },
+    secondary: { level: 'text', backdrops: PRIMARY },
+    muted: { level: 'muted', backdrops: MUTED },
+    inverse: { level: 'text', backdrops: ['foreground'] },
+    accent: { level: 'text', backdrops: PRIMARY },
+    accentForeground: { level: 'text', backdrops: ['accent'] },
+    success: { level: 'text', backdrops: PRIMARY },
+    warning: { level: 'text', backdrops: PRIMARY },
+    danger: { level: 'text', backdrops: [...PRIMARY, 'dangerSurface'] },
+    controlBorder: { level: 'ui', backdrops: ['canvas', 'surface'] },
+    borderFocused: { level: 'ui', backdrops: ['canvas', 'surface', 'panel', 'elevated'] },
+    borderAccent: { level: 'ui', backdrops: ['canvas', 'surface', 'panel'] },
+    borderDanger: { level: 'ui', backdrops: ['canvas', 'surface', 'dangerSurface'] },
+} as const;
+
+const ROLES = [...PRIMARY, 'dangerSurface', 'highlight', 'foreground', 'secondary', 'muted', 'inverse', 'accent', 'accentForeground', 'success', 'warning', 'danger', 'borderSubtle', 'border', 'controlBorder', 'borderFocused', 'borderAccent', 'borderDanger', 'scrim', 'shadow'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Mode = Schema.Literals<readonly Mode[]>(['light', 'dark']);
-const RoleKey = Schema.Literals(ROLE_KEYS);
+class Seeds extends Schema.Opaque<Seeds>()(Schema.Struct(Struct.Record(Struct.keys(SEEDS), Color.FromInput))) {}
 
-class Seeds extends Schema.Opaque<Seeds>()(Schema.Struct(Struct.Record(Struct.keys(DEFAULT_SEEDS), Color.FromInput))) {}
-class Roles extends Schema.Opaque<Roles>()(Schema.Struct(Struct.Record(ROLE_KEYS, Color))) {}
-class Pair extends Schema.Opaque<Pair>()(Schema.Struct({ light: Color, dark: Color })) {}
-class Token extends Schema.Opaque<Token>()(Schema.Struct({ role: RoleKey, light: Color, dark: Color, lightHex: Schema.String, darkHex: Schema.String, adaptive: Schema.Boolean })) {}
+class Roles extends Schema.Opaque<Roles>()(Schema.Struct(Struct.Record(ROLES, Color))) {}
 
 class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique symbol }>('ColorScheme')({
     light: Roles,
@@ -90,188 +100,99 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     // --- [SCHEMAS]
 
     static readonly Seeds = Seeds;
-    static readonly Roles = Roles;
-    static readonly RoleKey = RoleKey;
-    static readonly Pair = Pair;
-    static readonly Token = Token;
-    static readonly Mode = Mode;
-    static readonly defaultSeeds = DEFAULT_SEEDS;
 
     // --- [CONSTRUCTORS]
 
     static get default(): ColorScheme {
-        return getDefaultScheme(DEFAULT_KEY);
+        return derived(SEEDS);
     }
 
-    static readonly derive = (seeds?: { readonly [Role in keyof Seeds]?: Seeds[Role] | undefined }, options?: DeriveOptions): ColorScheme => {
-        const resolved = Seeds.make(Record.map(Seeds.fields, (_, role) => seeds?.[role] ?? DEFAULT_SEEDS[role]));
-        const gamut = options?.gamut ?? 'srgb';
-        const targets = { gamut, ...resolveTargets(options) };
-        const chromatic = (seed: Color, minLightness = 0.42, maxLightness = 0.72) => indexScale(Scale.tonal(seed, { steps: CHROMATIC_STEPS, gamut, minLightness, maxLightness }));
-        const scales = {
-            neutral: indexScale(Scale.tonal(resolved.neutral, { steps: NEUTRAL_STEPS, gamut, minLightness: 0.15, maxLightness: 0.99 })),
-            accent: chromatic(resolved.accent),
-            success: chromatic(resolved.success),
-            warning: chromatic(resolved.warning, 0.45, 0.76),
-            danger: chromatic(resolved.danger),
-        };
-        return ColorScheme.make({
-            light: deriveRoles('light', resolved.neutral, scales, targets),
-            dark: deriveRoles('dark', resolved.neutral, scales, targets),
-        });
+    static readonly derive = (seeds?: { readonly [Role in keyof Seeds]?: Seeds[Role] | undefined }, { gamut = 'srgb', algorithm = 'WCAG21', ...overrides }: Targets & { readonly gamut?: Gamut['Name'] } = {}): ColorScheme => {
+        const minimum = { ...TARGETS[algorithm], ...overrides };
+        const resolved = Record.map(SEEDS, (fallback, role) => seeds?.[role] ?? fallback);
+        const scales = Record.map(SCALES, ({ steps, lightness }, role) => new Map(Scale.tonal(resolved[role], { steps, lightness, gamut }).stops.map(({ key, color }) => [key, color] as const)));
+        const mapped = (color: Color) => Gamut.map(color, { space: gamut });
+        const tone = (role: keyof Seeds, step: number) => scales[role].get(`${step}`) ?? mapped(resolved[role]);
+        const [, chroma, hue] = resolved.neutral.to('oklch').coords;
+        return ColorScheme.make(
+            Record.map(MODES, (mode) => {
+                const tinted = (role: 'accent' | 'danger', alpha: number, base: Color) => mapped(Mix.compositeOver(tone(role, 500).withAlpha(alpha), base));
+                const surfaces = { ...Record.map(mode.surfaces, (step) => tone('neutral', step)), elevated: Option.match(mode.elevated, { onNone: () => mapped(Color.of('oklch', [1, 0, null])), onSome: (step) => tone('neutral', step) }) };
+                const backdrop = { ...surfaces, selected: tinted('accent', mode.tints.selected, surfaces.surface), dangerSurface: tinted('danger', mode.tints.dangerSurface, surfaces.surface), highlight: tinted('accent', mode.tints.highlight, surfaces.panel) };
+                const solve = (role: Exclude<keyof typeof CONTRAST, 'inverse' | 'accentForeground'>, seed: Color, target = minimum[CONTRAST[role].level]) =>
+                    CONTRAST[role].backdrops.reduce((current: Color, key) => Contrast.ensure(current, backdrop[key], { target, algorithm, space: gamut, prefer: mode.prefer }), mapped(seed));
+                const foreground = solve('foreground', tone('neutral', mode.text.foreground), Math.max(minimum.text, minimum.foreground));
+                const accent = solve('accent', tone('accent', mode.tone));
+                const danger = solve('danger', tone('danger', mode.tone));
+                return Roles.make({
+                    ...backdrop,
+                    foreground,
+                    secondary: solve('secondary', tone('neutral', mode.text.secondary), Math.max(minimum.text, minimum.secondary)),
+                    muted: solve('muted', tone('neutral', mode.text.muted)),
+                    inverse: Contrast.ensure(mapped(backdrop.canvas), foreground, { target: minimum.text, algorithm, space: gamut, prefer: mode.inverse }),
+                    accent,
+                    accentForeground: Contrast.ensure(
+                        mapped(
+                            Array.max(
+                                [backdrop.canvas, foreground],
+                                Order.mapInput(Number.Order, (color) => Math.abs(Contrast.measure(color, accent, algorithm))),
+                            ),
+                        ),
+                        accent,
+                        { target: minimum.text, algorithm, space: gamut },
+                    ),
+                    success: solve('success', tone('success', mode.tone)),
+                    warning: solve('warning', tone('warning', mode.tone)),
+                    danger,
+                    borderSubtle: tone('neutral', mode.borders.borderSubtle),
+                    border: tone('neutral', mode.borders.border),
+                    controlBorder: solve('controlBorder', tone('neutral', mode.borders.controlBorder)),
+                    borderFocused: solve('borderFocused', accent),
+                    borderAccent: solve('borderAccent', accent),
+                    borderDanger: solve('borderDanger', danger),
+                    scrim: mapped(Color.of('oklch', [mode.scrim.lightness, Math.min(chroma ?? 0, 0.01), hue], mode.scrim.alpha)),
+                    shadow: mapped(Color.of('oklch', [0, 0, null], mode.shadow)),
+                });
+            }),
+        );
     };
 
     // --- [OPERATIONS]
 
-    forMode(mode: Mode): Roles {
-        return this[mode];
-    }
-
-    pair(role: keyof Roles): Pair {
-        return Pair.make({ light: this.light[role], dark: this.dark[role] });
-    }
-
-    token(role: keyof Roles): Token {
-        const [light, dark] = [this.light[role], this.dark[role]];
-        const [lightHex, darkHex] = [light.toHex({ collapse: false }), dark.toHex({ collapse: false })];
-        return Token.make({ role, light, dark, lightHex, darkHex, adaptive: lightHex !== darkHex });
-    }
-
-    tokens(roles: readonly (keyof Roles)[] = ROLE_KEYS): readonly Token[] {
-        return roles.map((role) => this.token(role));
+    token(role: keyof Roles) {
+        const [lightHex, darkHex] = [this.light[role].toHex({ collapse: false }), this.dark[role].toHex({ collapse: false })];
+        return { role, light: this.light[role], dark: this.dark[role], lightHex, darkHex, adaptive: lightHex !== darkHex } as const;
     }
 
     toPalette(name?: string): Palette {
         return Palette.make({
             ...(name === undefined ? {} : { name }),
-            groups: Mode.literals.map((mode) => Palette.Group.make({ name: mode, swatches: ROLE_KEYS.map((key) => Palette.Swatch.make({ name: key, value: { _tag: 'Color', color: this[mode][key] }, kind: 'global' })) })),
-            swatches: [],
+            groups: Struct.keys(ColorScheme.fields).map((mode) => ({ name: mode, swatches: ROLES.map((role) => ({ name: role, value: { _tag: 'Color', color: this[mode][role] }, kind: 'global' }) as const) })),
         });
     }
 
-    toCssVariables(options?: CssVariablesOptions): Record.ReadonlyRecord<string, string> {
-        const cleanPrefix = (options?.prefix ?? 'color').replace(/^-+/u, '');
-        const varPrefix = cleanPrefix.length === 0 ? '--' : `--${cleanPrefix}-`;
-        const space = options?.space ?? 'oklch';
-        return Record.fromIterableWith(this.tokens(options?.roles), ({ role, light, dark }) => [`${varPrefix}${String.kebabCase(role)}`, `light-dark(${formatCssColor(light, space)}, ${formatCssColor(dark, space)})`] as const);
+    toCssVariables({ prefix = 'color', space = 'oklch', roles = ROLES }: { readonly prefix?: string; readonly space?: Color['space']; readonly roles?: readonly (keyof Roles)[] } = {}): Record.ReadonlyRecord<string, string> {
+        const { isPolar, coords } = Color.describe(space);
+        const stem = prefix.replace(/^-+/u, '');
+        const format = (color: Color) => Gamut.map(color, { space }).toCss({ precision: 4, inGamut: true, ...(isPolar ? { coords: Record.values(coords).map(({ type }) => (type === 'angle' ? '<angle>' : '<number>')) } : {}) });
+        return Record.fromIterableWith(roles, (role) => [String.isEmpty(stem) ? `--${String.kebabCase(role)}` : `--${stem}-${String.kebabCase(role)}`, `light-dark(${format(this.light[role])}, ${format(this.dark[role])})`] as const);
     }
 
-    toCss(options?: CssOptions): string {
-        const selector = options?.selector ?? ':root';
-        const declarations = Record.collect(this.toCssVariables(options), (name, value) => `${name}: ${value};`);
-        const [indent, selectorIndent] = options?.layer === undefined ? ['    ', ''] : ['        ', '    '];
-        const block = [`${selectorIndent}${selector} {`, ...declarations.map((line) => `${indent}${line}`), '', `${indent}color-scheme: light dark;`, `${selectorIndent}}`];
-        return (options?.layer === undefined ? block : [`@layer ${options.layer} {`, ...block, '}']).join('\n');
+    toCss({ selector = ':root', layer, ...options }: Parameters<ColorScheme['toCssVariables']>[0] & { readonly selector?: string; readonly layer?: string } = {}): string {
+        const indent = layer === undefined ? '' : '    ';
+        const block = [`${indent}${selector} {`, ...Record.collect(this.toCssVariables(options), (name, value) => `${indent}    ${name}: ${value};`), '', `${indent}    color-scheme: light dark;`, `${indent}}`];
+        return (layer === undefined ? block : [`@layer ${layer} {`, ...block, '}']).join('\n');
     }
 
-    verify(options?: Pick<DeriveOptions, 'algorithm' | 'minText' | 'minMuted' | 'minUi'>): boolean {
-        const { algorithm, minText, minMuted, minUi } = resolveTargets(options);
-        return verifyRoles(this.light, algorithm, minText, minMuted, minUi) && verifyRoles(this.dark, algorithm, minText, minMuted, minUi);
+    verify({ algorithm = 'WCAG21', ...overrides }: Targets = {}): boolean {
+        const minimum = { ...TARGETS[algorithm], ...overrides };
+        return [this.light, this.dark].every((roles) => Struct.keys(CONTRAST).every((role) => CONTRAST[role].backdrops.every((key: keyof Roles) => Math.abs(Contrast.measure(roles[role], roles[key], algorithm)) >= minimum[CONTRAST[role].level])));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const getDefaultScheme = Function.memoize((_key: object): ColorScheme => ColorScheme.derive());
-
-const resolveTargets = (options?: DeriveOptions) => {
-    const algorithm = options?.algorithm ?? 'wcag';
-    return {
-        algorithm,
-        minText: options?.minText ?? (algorithm === 'apca' ? 60 : 4.5),
-        minMuted: options?.minMuted ?? (algorithm === 'apca' ? 45 : 4.5),
-        minUi: options?.minUi ?? (algorithm === 'apca' ? 30 : 3),
-    } as const;
-};
-
-const indexScale = (scale: Scale): ScaleMap => new Map(scale.stops.map(({ key, color }) => [key, color] as const));
-
-const deriveSurfaces = (isLight: boolean, neutralAt: (step: number) => Color, scales: Record.ReadonlyRecord<keyof Seeds, ScaleMap>, mapGamut: (color: Color) => Color) => {
-    const tintOver = (base: Color, tint: Color, alpha: number) => mapGamut(Mix.compositeOver(tint.withAlpha(alpha), base));
-    const [canvas, surface, panel, overlay] = [neutralAt(isLight ? 50 : 950), neutralAt(isLight ? 70 : 925), neutralAt(isLight ? 100 : 900), neutralAt(isLight ? 50 : 875)];
-    const elevated = isLight ? mapGamut(Color.of('oklch', [1, 0, null])) : neutralAt(850);
-    const [accentMid, dangerMid] = [scales.accent.get('500') ?? DEFAULT_SEEDS.accent, scales.danger.get('500') ?? DEFAULT_SEEDS.danger];
-    const [selected, dangerSurface, highlight] = [tintOver(surface, accentMid, isLight ? 0.12 : 0.2), tintOver(surface, dangerMid, isLight ? 0.1 : 0.16), tintOver(panel, accentMid, isLight ? 0.08 : 0.12)];
-    const mutedSurfaces = [canvas, surface, panel, elevated, overlay] as const;
-    const primarySurfaces = [...mutedSurfaces, selected] as const;
-    return { canvas, surface, panel, elevated, overlay, selected, dangerSurface, highlight, accentMid, dangerMid, mutedSurfaces, primarySurfaces, allSurfaces: [...primarySurfaces, dangerSurface, highlight] as const };
-};
-
-const deriveRoles = (mode: Mode, neutralSeed: Color, scales: Record.ReadonlyRecord<keyof Seeds, ScaleMap>, targets: { readonly gamut: Space['GamutId']; readonly algorithm: 'wcag' | 'apca'; readonly minText: number; readonly minMuted: number; readonly minUi: number }): Roles => {
-    const isLight = mode === 'light';
-    const prefer: Contrast['Direction'] = isLight ? 'darker' : 'lighter';
-    const { gamut, algorithm, minText, minMuted, minUi } = targets;
-    const mapGamut = (color: Color) => Gamut.map(color, { space: gamut, method: 'css' });
-    const solve = (seed: Color, backgrounds: readonly Color[], target: number, direction: Contrast['Direction'] = prefer) => backgrounds.reduce((current, background) => Contrast.ensure(current, background, { target, algorithm, space: gamut, prefer: direction, fallback: 'extreme' }), mapGamut(seed));
-    const fallbackNeutral = mapGamut(neutralSeed);
-    const neutralAt = (step: number) => scales.neutral.get(`${step}`) ?? fallbackNeutral;
-    const s = deriveSurfaces(isLight, neutralAt, scales, mapGamut);
-
-    const foreground = solve(neutralAt(isLight ? 925 : 70), s.allSurfaces, Math.max(minText, algorithm === 'apca' ? 75 : 7));
-    const secondary = solve(neutralAt(isLight ? 750 : 200), s.primarySurfaces, Math.max(minText, algorithm === 'apca' ? 65 : 5.5));
-    const muted = solve(neutralAt(isLight ? 500 : 400), s.mutedSurfaces, minMuted);
-    const inverse = solve(s.canvas, [foreground], minText, isLight ? 'lighter' : 'darker');
-
-    const tone = `${isLight ? 700 : 300}`;
-    const accent = solve(scales.accent.get(tone) ?? s.accentMid, s.primarySurfaces, minText);
-    const accentSeed = Math.abs(Contrast.measure(s.canvas, accent, algorithm)) >= Math.abs(Contrast.measure(foreground, accent, algorithm)) ? s.canvas : foreground;
-    const accentForeground = solve(accentSeed, [accent], minText, 'auto');
-    const success = solve(scales.success.get(tone) ?? DEFAULT_SEEDS.success, s.primarySurfaces, minText);
-    const warning = solve(scales.warning.get(tone) ?? DEFAULT_SEEDS.warning, s.primarySurfaces, minText);
-    const danger = solve(scales.danger.get(tone) ?? s.dangerMid, [...s.primarySurfaces, s.dangerSurface], minText);
-    const [, neutralChroma, neutralHue] = neutralSeed.to('oklch').coords;
-
-    return Roles.make({
-        canvas: s.canvas,
-        surface: s.surface,
-        panel: s.panel,
-        elevated: s.elevated,
-        overlay: s.overlay,
-        selected: s.selected,
-        dangerSurface: s.dangerSurface,
-        highlight: s.highlight,
-        foreground,
-        secondary,
-        muted,
-        inverse,
-        accent,
-        accentForeground,
-        success,
-        warning,
-        danger,
-        borderSubtle: neutralAt(isLight ? 200 : 800),
-        border: neutralAt(isLight ? 300 : 750),
-        controlBorder: solve(neutralAt(isLight ? 450 : 700), [s.canvas, s.surface], minUi),
-        borderFocused: solve(accent, [s.canvas, s.surface, s.panel, s.elevated], minUi),
-        borderAccent: solve(accent, [s.canvas, s.surface, s.panel], minUi),
-        borderDanger: solve(danger, [s.canvas, s.surface, s.dangerSurface], minUi),
-        scrim: mapGamut(Color.of('oklch', [isLight ? 0.18 : 0.08, Math.min(neutralChroma ?? 0, 0.01), neutralHue], isLight ? 0.5 : 0.68)),
-        shadow: mapGamut(Color.of('oklch', [0, 0, null], isLight ? 0.12 : 0.4)),
-    });
-};
-
-const formatCssColor = (color: Color, space: 'oklch' | 'srgb' | 'p3'): string => (space === 'oklch' ? color.to('oklch').toCss({ precision: 4, coords: ['<number>', '<number>', '<angle>'] }) : Gamut.map(color, { space, method: 'css' }).toCss({ precision: 4, inGamut: true }));
-
-const verifyRoles = (roles: Roles, algorithm: 'wcag' | 'apca', minText: number, minMuted: number, minUi: number): boolean => {
-    const mutedSurfaces = [roles.canvas, roles.surface, roles.panel, roles.elevated, roles.overlay] as const;
-    const primarySurfaces = [...mutedSurfaces, roles.selected] as const;
-    const passes = (pairs: readonly (readonly [Color, Color])[], min: number) => pairs.every(([fg, bg]) => Math.abs(Contrast.measure(fg, bg, algorithm)) >= min);
-    const textPairs: readonly (readonly [Color, Color])[] = [
-        ...Array.cartesian([roles.foreground, roles.secondary, roles.accent, roles.success, roles.warning, roles.danger], primarySurfaces),
-        [roles.foreground, roles.dangerSurface],
-        [roles.foreground, roles.highlight],
-        [roles.danger, roles.dangerSurface],
-        [roles.accentForeground, roles.accent],
-        [roles.inverse, roles.foreground],
-    ];
-    const uiPairs: readonly (readonly [Color, Color])[] = [
-        ...Array.cartesian([roles.controlBorder], [roles.canvas, roles.surface]),
-        ...Array.cartesian([roles.borderFocused], [roles.canvas, roles.surface, roles.panel, roles.elevated]),
-        ...Array.cartesian([roles.borderAccent], [roles.canvas, roles.surface, roles.panel]),
-        ...Array.cartesian([roles.borderDanger], [roles.canvas, roles.surface, roles.dangerSurface]),
-    ];
-    return passes(textPairs, minText) && passes(Array.cartesian([roles.muted], mutedSurfaces), minMuted) && passes(uiPairs, minUi);
-};
+const derived = Function.memoize((seeds: Partial<Seeds>) => ColorScheme.derive(seeds));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

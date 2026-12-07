@@ -1,21 +1,17 @@
 import { Buffer } from 'node:buffer';
 import { assert, describe, it } from '@effect/vitest';
-import { Aco } from '@rasm/color/aco';
-import { Ase } from '@rasm/color/ase';
 import { Color } from '@rasm/color/color';
 import { Contrast } from '@rasm/color/contrast';
-import { Dtcg } from '@rasm/color/dtcg';
 import { Gamut } from '@rasm/color/gamut';
 import { IccProfile } from '@rasm/color/icc/profile';
 import { IccTransform } from '@rasm/color/icc/transform';
 import { Mix } from '@rasm/color/mix';
 import { Palette } from '@rasm/color/palette';
-import { Pigment } from '@rasm/color/pigment';
 import { Scale } from '@rasm/color/scale';
 import { ColorScheme } from '@rasm/color/scheme';
 import { Vision } from '@rasm/color/vision';
 import conformance from 'color-space/conformance.json' with { type: 'json' };
-import { Effect, Option, Order, Result, Schema } from 'effect';
+import { Array, Effect, Option, Order, Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -102,9 +98,9 @@ describe('@rasm/color', () => {
             assert.isAbove(p3Cusp.c, srgbCusp.c);
             assert.isAbove(Gamut.maxChroma(0.65, 29, 'p3'), Gamut.maxChroma(0.65, 29, 'srgb'));
 
-            const okhslP3 = p3Red.toOkhsl('p3');
+            const okhslP3 = Gamut.toModel(p3Red, 'okhsl', 'p3');
             approx(okhslP3[1], 1, 1e-3, 'P3 primary Okhsl S');
-            const roundTripped = Color.fromOkhsl(okhslP3, 'p3').to('p3');
+            const roundTripped = Gamut.fromModel(okhslP3, 'okhsl', 'p3').to('p3');
             approx(roundTripped.coords[0] ?? Number.NaN, 1, 2e-3, 'Okhsl P3 roundtrip R');
             approx(roundTripped.coords[1] ?? Number.NaN, 0, 2e-3, 'Okhsl P3 roundtrip G');
             approx(roundTripped.coords[2] ?? Number.NaN, 0, 2e-3, 'Okhsl P3 roundtrip B');
@@ -118,17 +114,17 @@ describe('@rasm/color', () => {
             const white = Color.of('srgb', [1, 1, 1]);
             const black = Color.of('srgb', [0, 0, 0]);
 
-            const wcagHalf = Contrast.measure(semiBlack, white, 'wcag');
+            const wcagHalf = Contrast.measure(semiBlack, white);
             approx(wcagHalf, 3.9767, 0.05, 'rgba(0,0,0,0.5) over #ffffff WCAG');
 
-            const apcaDarkOnLight = Contrast.measure(semiBlack, white, 'apca');
-            const apcaLightOnDark = Contrast.measure(white, black, 'apca');
+            const apcaDarkOnLight = Contrast.measure(semiBlack, white, 'APCA');
+            const apcaLightOnDark = Contrast.measure(white, black, 'APCA');
             assert.isAbove(apcaDarkOnLight, 50);
             assert.isBelow(apcaLightOnDark, -100);
 
             const seed = Color.of('srgb', [0.45, 0.58, 0.92]);
-            const solved = Option.getOrThrow(Contrast.solve(seed, white, { target: 7, algorithm: 'wcag', space: 'srgb' }));
-            assert.isAtLeast(Contrast.measure(solved, white, 'wcag'), 7);
+            const solved = Option.getOrThrow(Contrast.solve(seed, white, { target: 7, space: 'srgb' }));
+            assert.isAtLeast(Contrast.measure(solved, white), 7);
             assert.isTrue(solved.inGamut('srgb'));
 
             const sample = Color.of('srgb', [0.2, 0.7, 0.95]);
@@ -186,13 +182,13 @@ describe('@rasm/color', () => {
                 swatches: [],
             });
 
-            const aseBytes = yield* Effect.fromResult(Ase.encode(palette));
+            const aseBytes = yield* Effect.fromResult(palette.toAse());
             const labTagOffset = Buffer.from(aseBytes.buffer, aseBytes.byteOffset, aseBytes.byteLength).indexOf('LAB ');
             assert.isAtLeast(labTagOffset, 0, 'ASE LAB tag');
             const aseLabL = new DataView(aseBytes.buffer, aseBytes.byteOffset, aseBytes.byteLength).getFloat32(labTagOffset + 4, false);
             approx(aseLabL, 0.625, 1e-6, 'ASE wire L in [0, 1]');
 
-            const aseDecoded = yield* Effect.fromResult(Ase.decode(aseBytes));
+            const aseDecoded = yield* Effect.fromResult(Palette.fromAse(aseBytes));
             assert.strictEqual(aseDecoded.groups.length, 2);
             const brandGroup = assertDefined(aseDecoded.groups[0], 'ASE brand group');
             const printGroup = assertDefined(aseDecoded.groups[1], 'ASE print group');
@@ -217,13 +213,13 @@ describe('@rasm/color', () => {
                 approx(cyanSwatch.value.k, 0.2, 1e-5, 'ASE CMYK K');
             }
 
-            const acoV2Bytes = yield* Effect.fromResult(Aco.encode(palette, { version: 2 }));
+            const acoV2Bytes = yield* Effect.fromResult(palette.toAco(2));
             const acoView = new DataView(acoV2Bytes.buffer, acoV2Bytes.byteOffset, acoV2Bytes.byteLength);
             const cmykEntryOffset = 4 + 2 * 10;
             assert.strictEqual(acoView.getUint16(cmykEntryOffset, false), 2);
             assert.strictEqual(acoView.getUint16(cmykEntryOffset + 2, false), Math.round((1 - 0.8) * 65_535));
 
-            const acoV2Decoded = yield* Effect.fromResult(Aco.decode(acoV2Bytes));
+            const acoV2Decoded = yield* Effect.fromResult(Palette.fromAco(acoV2Bytes));
             assert.strictEqual(acoV2Decoded.swatches.length, 4);
             assert.strictEqual(assertDefined(acoV2Decoded.swatches[1], 'ACO v2 warm').name, 'Warm 太陽');
             const acoCmyk = assertDefined(acoV2Decoded.swatches[2], 'ACO v2 cyan').value;
@@ -234,8 +230,8 @@ describe('@rasm/color', () => {
                 approx(acoCmyk.k, 0.2, 1e-4, 'ACO v2 CMYK K');
             }
 
-            const acoV1Bytes = yield* Effect.fromResult(Aco.encode(palette, { version: 1 }));
-            const acoV1Decoded = yield* Effect.fromResult(Aco.decode(acoV1Bytes));
+            const acoV1Bytes = yield* Effect.fromResult(palette.toAco(1));
+            const acoV1Decoded = yield* Effect.fromResult(Palette.fromAco(acoV1Bytes));
             assert.strictEqual(acoV1Decoded.swatches.length, 4);
             const acoV1Gray = assertDefined(acoV1Decoded.swatches[3], 'ACO v1 gray').value;
             assert.strictEqual(acoV1Gray._tag, 'Gray');
@@ -243,9 +239,9 @@ describe('@rasm/color', () => {
                 approx(acoV1Gray.gray, 0.5, 1e-3, 'ACO v1 Gray');
             }
 
-            const dtcgStandard = yield* Effect.fromResult(Dtcg.encode(palette));
+            const dtcgStandard = yield* Effect.fromResult(palette.toDtcg());
             assert.notInclude(dtcgStandard, '$extensions');
-            const dtcgStandardDecoded = yield* Effect.fromResult(Dtcg.decode(dtcgStandard));
+            const dtcgStandardDecoded = yield* Effect.fromResult(Palette.fromDtcg(dtcgStandard));
             assert.strictEqual(dtcgStandardDecoded.groups.length, 2);
             const dtcgStandardWarm = assertDefined(assertDefined(dtcgStandardDecoded.groups[0], 'DTCG brand').swatches[1], 'DTCG warm');
             assert.strictEqual(dtcgStandardWarm.name, 'Warm 太陽');
@@ -256,8 +252,8 @@ describe('@rasm/color', () => {
             }
 
             const extensionKey = 'com.example.swatch';
-            const dtcgExtended = yield* Effect.fromResult(Dtcg.encode(palette, { extensionKey }));
-            const dtcgExtendedDecoded = yield* Effect.fromResult(Dtcg.decode(dtcgExtended, { extensionKey }));
+            const dtcgExtended = yield* Effect.fromResult(palette.toDtcg({ extensionKey }));
+            const dtcgExtendedDecoded = yield* Effect.fromResult(Palette.fromDtcg(dtcgExtended, { extensionKey }));
             const dtcgExtWarm = assertDefined(assertDefined(dtcgExtendedDecoded.groups[0], 'DTCG ext brand').swatches[1], 'DTCG ext warm');
             assert.strictEqual(dtcgExtWarm.kind, 'spot');
             const dtcgExtCmyk = assertDefined(assertDefined(dtcgExtendedDecoded.groups[1], 'DTCG ext print').swatches[0], 'DTCG ext cyan').value;
@@ -266,9 +262,9 @@ describe('@rasm/color', () => {
                 approx(dtcgExtCmyk.c, 0.8, 1e-6, 'DTCG CMYK C');
             }
 
-            assertCodecFailure(Ase.decode(aseBytes.subarray(0, 10)), 'ase');
-            assertCodecFailure(Aco.decode(acoV2Bytes.subarray(0, 6)), 'aco');
-            assertCodecFailure(Dtcg.decode('{ not valid json'), 'dtcg');
+            assertCodecFailure(Palette.fromAse(aseBytes.subarray(0, 10)), 'ase');
+            assertCodecFailure(Palette.fromAco(acoV2Bytes.subarray(0, 6)), 'aco');
+            assertCodecFailure(Palette.fromDtcg('{ not valid json'), 'dtcg');
         }),
     );
 
@@ -294,8 +290,8 @@ describe('@rasm/color', () => {
             const extracted = yield* Effect.fromResult(IccProfile.extract(paddedContainer));
             assert.strictEqual(extracted.name, 'Display P3');
 
-            const srgb = yield* Effect.fromResult(IccProfile.builtin('srgb'));
-            const p3ToSrgb = yield* Effect.fromResult(IccTransform.create(extracted, srgb, { intent: 'relative', bpc: true, buildLut: true }));
+            const srgb = yield* Effect.fromResult(IccProfile.builtin('*sRGB'));
+            const p3ToSrgb = yield* Effect.fromResult(IccTransform.create(extracted, srgb, { intent: 'relative', BPC: true, buildLut: true }));
 
             const srgbRedInP3 = [0.91748756, 0.20028681, 0.13856059];
             const converted = yield* Effect.fromResult(p3ToSrgb.convertColor(srgbRedInP3));
@@ -311,7 +307,7 @@ describe('@rasm/color', () => {
             assert.isAtMost(rgbaOutput[2] ?? 255, 8);
             assert.strictEqual(rgbaOutput[3], 180);
 
-            const proofTransform = yield* Effect.fromResult(IccTransform.proof(decoded, srgb, decoded, { renderingIntent: 'relative', proofingIntent: 'relative', bpc: true }));
+            const proofTransform = yield* Effect.fromResult(IccTransform.proof(decoded, srgb, decoded, { intent: 'relative', proofingIntent: 'relative', BPC: true }));
             const proofedP3Red = yield* Effect.fromResult(proofTransform.convertColor([1, 0, 0]));
             approx(proofedP3Red[0] ?? Number.NaN, 0.9175, 0.01, 'Soft-proofed P3 red R');
             approx(proofedP3Red[1] ?? Number.NaN, 0.2003, 0.01, 'Soft-proofed P3 red G');
@@ -319,7 +315,7 @@ describe('@rasm/color', () => {
 
             const yellow = yield* Effect.fromResult(Color.parse('#ffff00'));
             const blue = yield* Effect.fromResult(Color.parse('#0000ff'));
-            const mixed = Pigment.mix([
+            const mixed = Mix.pigment([
                 [yellow, 0.5],
                 [blue, 0.5],
             ]);
@@ -335,8 +331,6 @@ describe('@rasm/color', () => {
         Effect.fnUntraced(function* () {
             const scheme = ColorScheme.default;
             assert.isTrue(scheme.verify());
-            assert.strictEqual(scheme.forMode('light'), scheme.light);
-            assert.strictEqual(scheme.forMode('dark'), scheme.dark);
 
             const canvasToken = scheme.token('canvas');
             assert.strictEqual(canvasToken.role, 'canvas');
@@ -362,16 +356,16 @@ describe('@rasm/color', () => {
             assert.strictEqual(composited.alpha, 1);
             approx(composited.coords[0] ?? Number.NaN, 0.5, 1e-6, 'compositeOver sRGB R');
 
-            const ensuredFg = Contrast.ensure(scheme.light.foreground, scheme.light.panel, { target: 4.5, algorithm: 'wcag', space: 'srgb' });
-            assert.isAtLeast(Contrast.measure(ensuredFg, scheme.light.panel, 'wcag'), 4.5);
+            const ensuredFg = Contrast.ensure(scheme.light.foreground, scheme.light.panel, { target: 4.5, space: 'srgb' });
+            assert.isAtLeast(Contrast.measure(ensuredFg, scheme.light.panel), 4.5);
 
-            const darkPanelMatch = Scale.match(samplePalette, scheme.dark.panel);
-            const darkFgMatch = Scale.match(samplePalette, scheme.dark.foreground, { background: darkPanelMatch.color, minContrast: 4.5 });
-            assert.isAtLeast(Contrast.measure(darkFgMatch.color, darkPanelMatch.color, 'wcag'), 4.5);
+            const darkPanelMatch = Array.headNonEmpty(Scale.nearest(samplePalette, scheme.dark.panel));
+            const darkFgMatch = Array.headNonEmpty(Scale.nearest(samplePalette, scheme.dark.foreground, { background: darkPanelMatch.color, minContrast: 4.5 }));
+            assert.isAtLeast(Contrast.measure(darkFgMatch.color, darkPanelMatch.color), 4.5);
 
             const midGray = Color.of('srgb', [0.5, 0.5, 0.5]);
-            const impossible = Scale.match(samplePalette, midGray, { background: midGray, minContrast: 10 });
-            assert.isAbove(Contrast.measure(impossible.color, midGray, 'wcag'), 3.5);
+            const impossible = Array.headNonEmpty(Scale.nearest(samplePalette, midGray, { background: midGray, minContrast: 10 }));
+            assert.isAbove(Contrast.measure(impossible.color, midGray), 3.5);
             yield* Effect.void;
         }),
     );

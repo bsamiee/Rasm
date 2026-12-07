@@ -18,21 +18,15 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./aco": "./formats/aco.ts",
-        "./ase": "./formats/ase.ts",
         "./color": "./color.ts",
         "./contrast": "./contrast.ts",
-        "./dtcg": "./formats/dtcg.ts",
-        "./error": "./error.ts",
         "./gamut": "./gamut.ts",
         "./icc/profile": "./icc/profile.ts",
         "./icc/transform": "./icc/transform.ts",
         "./mix": "./mix.ts",
         "./palette": "./palette.ts",
-        "./pigment": "./pigment.ts",
         "./scale": "./scale.ts",
         "./scheme": "./scheme.ts",
-        "./space": "./space.ts",
         "./vision": "./vision.ts",
         "./package.json": "./package.json"
     },
@@ -41,21 +35,15 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./aco": "./dist/formats/aco.js",
-            "./ase": "./dist/formats/ase.js",
             "./color": "./dist/color.js",
             "./contrast": "./dist/contrast.js",
-            "./dtcg": "./dist/formats/dtcg.js",
-            "./error": "./dist/error.js",
             "./gamut": "./dist/gamut.js",
             "./icc/profile": "./dist/icc/profile.js",
             "./icc/transform": "./dist/icc/transform.js",
             "./mix": "./dist/mix.js",
             "./palette": "./dist/palette.js",
-            "./pigment": "./dist/pigment.js",
             "./scale": "./dist/scale.js",
             "./scheme": "./dist/scheme.js",
-            "./space": "./dist/space.js",
             "./vision": "./dist/vision.js",
             "./package.json": "./package.json"
         },
@@ -66,10 +54,12 @@
         "@texel/color": "catalog:",
         "color-space": "catalog:",
         "colorjs.io": "catalog:",
+        "culori": "catalog:",
         "jscolorengine": "catalog:",
         "spectral.js": "catalog:"
     },
     "devDependencies": {
+        "@types/culori": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {

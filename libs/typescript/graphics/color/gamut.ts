@@ -1,92 +1,69 @@
-import { MapToAdaptiveCuspL, MapToAdaptiveGray, MapToCuspL, MapToGray, MapToL, OKLCH, degToRad, findCuspOKLCH, gamutMapOKLCH } from '@texel/color';
-import * as ColorJs from 'colorjs.io/fn';
-import { Match, Option, Schema, Struct } from 'effect';
+import { A98RGBGamut, DisplayP3Gamut, type GamutMapMethod, MapToAdaptiveCuspL, MapToAdaptiveGray, MapToCuspL, MapToGray, MapToL, OKHSLToOKLab, OKHSVToOKLab, OKLCH, OKLabToOKHSL, OKLabToOKHSV, Rec2020Gamut, degToRad, findCuspOKLCH, gamutMapOKLCH, sRGBGamut } from '@texel/color';
+import gamuts, { matrix } from 'color-space/gamuts.js';
+import { toGamut } from 'colorjs.io/fn';
+import type { ToGamutOptions } from 'colorjs.io/src/toGamut.js';
+import { Array, Option, Record } from 'effect';
 import { Color } from '#/color';
-import { Space } from '#/space';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type CuspMethod = keyof typeof CUSP_METHODS;
-type TexelTargetId = Space['GamutId'] | `${Space['GamutId']}-linear`;
-type Method = 'css' | 'raytrace' | 'clip' | 'hct' | 'hct-tonal' | CuspMethod;
-type GamutBand = 'srgb' | 'p3' | 'a98rgb' | 'rec2020' | 'prophoto';
-type Category = GamutBand | 'out';
-
 interface Gamut {
-    readonly Method: Method;
-    readonly Category: Category;
+    readonly Name: keyof typeof GAMUTS;
+    readonly Model: keyof typeof MODELS;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CUSP_METHODS = {
-    'cusp-l': MapToL,
-    'cusp-gray': MapToGray,
-    'cusp-cusp-l': MapToCuspL,
-    'cusp-adaptive-gray': MapToAdaptiveCuspL,
-    'cusp-adaptive-cusp-l': MapToAdaptiveGray,
-} as const;
+const GAMUTS = { srgb: sRGBGamut, p3: DisplayP3Gamut, a98rgb: A98RGBGamut, rec2020: Rec2020Gamut } as const;
 
-const GAMUT_LADDER: readonly GamutBand[] = ['srgb', 'p3', 'a98rgb', 'rec2020', 'prophoto'];
+const TARGETS = Record.fromEntries(Record.toEntries(GAMUTS).flatMap(([space, gamut]) => [[space, { gamut, space: gamut.space }] as const, [`${space}-linear`, { gamut, space: gamut.space.base ?? gamut.space }] as const]));
 
-// --- [MODELS] --------------------------------------------------------------------------
+const MAPPINGS = { lightness: MapToL, gray: MapToGray, cusp: MapToCuspL, 'adaptive-gray': MapToAdaptiveGray, 'adaptive-cusp': MapToAdaptiveCuspL } as const;
 
-const Cusp = Schema.Literals(Struct.keys(CUSP_METHODS));
-const TexelTarget = Schema.Literals<readonly TexelTargetId[]>([...Space.GamutId.literals, ...Space.GamutId.literals.map((id) => `${id}-linear` as const)]);
-const Method = Schema.Literals<readonly Method[]>(['css', 'raytrace', 'clip', 'hct', 'hct-tonal', ...Cusp.literals]);
-const Category = Schema.Literals<readonly Category[]>([...GAMUT_LADDER, 'out']);
-const GamutSpaceRef = Schema.Struct({ id: Schema.String });
+const MODELS = { okhsl: { from: OKHSLToOKLab, to: OKLabToOKHSL }, okhsv: { from: OKHSVToOKLab, to: OKLabToOKHSV } } as const;
+
+const LADDER: Array.NonEmptyReadonlyArray<Color['space']> = ['srgb', 'p3', 'a98rgb', 'rec2020', 'prophoto'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isCuspMethod = Schema.is(Cusp);
-const isTexelTarget = Schema.is(TexelTarget);
-const isGamutId = Schema.is(Space.GamutId);
-
-const cusp = (hue: number, gamut: Space['GamutId'] = 'srgb'): { readonly l: number; readonly c: number } => {
-    const radians = degToRad(hue);
-    const out = findCuspOKLCH(Math.cos(radians), Math.sin(radians), Space.texelGamuts[gamut].gamut, [0, 0]);
-    return { l: out[0] ?? 0, c: out[1] ?? 0 };
+const cusp = (hue: number, gamut: Gamut['Name'] = 'srgb'): { readonly l: number; readonly c: number } => {
+    const [l = 0, c = 0] = findCuspOKLCH(Math.cos(degToRad(hue)), Math.sin(degToRad(hue)), GAMUTS[gamut], [0, 0]);
+    return { l, c };
 };
 
-const maxChromaAt = (lightness: number, hue: number, gamut: Space['GamutId']): number => {
+const maxChroma = (lightness: number, hue: number, gamut: Gamut['Name'] = 'srgb'): number => {
     const { l, c } = cusp(hue, gamut);
-    return Math.max(0, gamutMapOKLCH([lightness, c, hue], Space.texelGamuts[gamut].gamut, OKLCH, [0, 0, 0], MapToL, [l, c])[1] ?? 0);
+    return lightness <= 0 || lightness >= 1 ? 0 : Math.max(0, gamutMapOKLCH([lightness, c, hue], GAMUTS[gamut], OKLCH, [0, 0, 0], MapToL, [l, c])[1] ?? 0);
 };
 
-const maxChroma = (lightness: number, hue: number, gamut: Space['GamutId'] = 'srgb'): number => (lightness <= 0 || lightness >= 1 ? 0 : maxChromaAt(lightness, hue, gamut));
+const map = (color: Color, { space = color.space, method = 'css' }: { readonly space?: Color['space']; readonly method?: ToGamutOptions['method'] } = {}): Color =>
+    Option.match(Option.all({ mapping: Record.get<string, GamutMapMethod>(MAPPINGS, method), target: Record.get(TARGETS, space) }), {
+        onSome: ({ mapping, target }) => {
+            const [l, c, h] = color.to('oklch').coords;
+            const [first = 0, second = 0, third = 0] = gamutMapOKLCH([l ?? 0, c ?? 0, h ?? 0], target.gamut, target.space, [0, 0, 0], mapping);
+            return Color.of(space, [first, second, third], color.alpha);
+        },
+        onNone: () => Color.fromPlain(toGamut(color.toPlain(), { space: method === 'raytrace' ? Color.describe(space).gamutSpace : Color.describe(space), method: Record.has<string, GamutMapMethod>(MAPPINGS, method) ? 'css' : method })).to(space),
+    });
 
-const mapColorJs = (color: Color, targetSpace: Color['space'], method: Exclude<Method, CuspMethod>): Color => {
-    Space.ensureRegistered();
-    const gamutSpace: unknown = Reflect.get(ColorJs.ColorSpace.get(targetSpace), 'gamutSpace');
-    const gamutId = Schema.decodeUnknownOption(GamutSpaceRef)(gamutSpace).pipe(Option.flatMap(({ id }) => Space.resolve(id)));
-    const mapSpace = method === 'raytrace' ? Option.getOrElse(gamutId, () => targetSpace) : targetSpace;
-    const effectiveMethod = method === 'raytrace' && Space.describe(mapSpace).isUnbounded ? 'css' : method;
-    return Color.fromPlain(ColorJs.to(ColorJs.toGamut(color.toPlain(), { space: mapSpace, method: effectiveMethod }), targetSpace));
+const classify = (color: Color, epsilon?: number): Option.Option<Color['space']> => Array.findFirst(LADDER, (space) => color.inGamut(space, epsilon));
+
+const toModel = (color: Color, model: Gamut['Model'], gamut: Gamut['Name'] = 'srgb'): readonly [number, number, number] => {
+    const [l, a, b] = color.to('oklab').coords;
+    const [first = 0, second = 0, third = 0] = MODELS[model].to([l ?? 0, a ?? 0, b ?? 0], GAMUTS[gamut], [0, 0, 0]);
+    return [first, second, third];
 };
 
-const mapTexel = (color: Color, targetSpace: TexelTargetId, cuspMethod: CuspMethod): Color => {
-    const baseId = isGamutId(targetSpace) ? targetSpace : Option.getOrElse(Schema.decodeUnknownOption(Space.GamutId)(targetSpace.replace(/-linear$/u, '')), () => 'srgb' as const);
-    const entry = Space.texelGamuts[baseId];
-    const oklch = color.to('oklch');
-    const mapped = gamutMapOKLCH([oklch.coords[0] ?? 0, oklch.coords[1] ?? 0, oklch.coords[2] ?? 0], entry.gamut, isGamutId(targetSpace) ? entry.space : entry.linear, [0, 0, 0], CUSP_METHODS[cuspMethod]);
-    return Color.of(targetSpace, [mapped[0] ?? 0, mapped[1] ?? 0, mapped[2] ?? 0], color.alpha);
+const fromModel = (coords: readonly [number, number, number], model: Gamut['Model'], gamut: Gamut['Name'] = 'srgb', alpha: Color['alpha'] = 1): Color => {
+    const [l, a, b] = MODELS[model].from([coords[0], Color.clampUnit(coords[1]), Color.clampUnit(coords[2])], GAMUTS[gamut], [0, 0, 0]);
+    return Color.fromPlain({ space: Color.describe('oklab'), coords: [l ?? null, a ?? null, b ?? null], alpha });
 };
 
-const map = (color: Color, options?: { readonly space?: Color['space']; readonly method?: Method }): Color => {
-    const targetSpace = options?.space ?? color.space;
-    const method = options?.method ?? 'css';
-    return Match.value(method).pipe(
-        Match.when(isCuspMethod, (cuspMethod) => (isTexelTarget(targetSpace) ? mapTexel(color, targetSpace, cuspMethod) : mapColorJs(color, targetSpace, 'css'))),
-        Match.orElse((colorJsMethod) => mapColorJs(color, targetSpace, colorJsMethod)),
-    );
-};
-
-const classify = (color: Color, epsilon?: number): Category => GAMUT_LADDER.find((space) => color.inGamut(space, epsilon)) ?? 'out';
+const primaries = (name: string) => Option.map(Record.get(gamuts, name), (gamut) => ({ ...gamut, matrix: matrix(gamut) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Gamut = { Method, Category, cusp, maxChroma, map, classify } as const;
+const Gamut = { cusp, maxChroma, map, classify, toModel, fromModel, primaries } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

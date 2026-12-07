@@ -1,40 +1,83 @@
-import { type ColorGamut, OKHSLToOKLab, OKHSVToOKLab, OKLabToOKHSL, OKLabToOKHSV } from '@texel/color';
-import cctDuv from 'color-space/cct-duv.js';
-import wavelength from 'color-space/wavelength.js';
-import colorSpaceXyz from 'color-space/xyz.js';
-import * as ColorJs from 'colorjs.io/fn';
-import { Effect, Number, Option, Predicate, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
-import { ColorError } from '#/error';
-import { Space } from '#/space';
+import colorSpace from 'color-space';
+import { whitepoint } from 'color-space/whitepoints.js';
+import { ColorSpace, type Methods, type PlainColorObject, type SerializeOptions, deltaE, equals, getLuminance, inGamut, parse, serialize, spaces, to, uv, xy } from 'colorjs.io/fn';
+import adapt, { getWhite } from 'colorjs.io/src/adapt.js';
+import { CATs } from 'colorjs.io/src/CATs.js';
+import { Effect, Function, Number, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
+import { ColorError } from '#/errors';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-type DeltaEMethod = '76' | 'CMC' | '2000' | 'Jz' | 'ITP' | 'OK' | 'OK2' | 'HCT' | 'Helmlab';
-type Triple = readonly [number, number, number];
+const SPACES = {
+    'xyz-d65': spaces.XYZ_D65,
+    'xyz-d50': spaces.XYZ_D50,
+    'xyz-abs-d65': spaces.XYZ_ABS_D65,
+    'srgb-linear': spaces.sRGB_Linear,
+    srgb: spaces.sRGB,
+    'p3-linear': spaces.P3_Linear,
+    p3: spaces.P3,
+    'a98rgb-linear': spaces.A98RGB_Linear,
+    a98rgb: spaces.A98RGB,
+    'prophoto-linear': spaces.ProPhoto_Linear,
+    prophoto: spaces.ProPhoto,
+    'rec2020-linear': spaces.REC_2020_Linear,
+    rec2020: spaces.REC_2020,
+    '--rec2020-oetf': spaces.REC_2020_Scene_Referred,
+    'rec2100-linear': spaces.REC_2100_Linear,
+    rec2100pq: spaces.REC_2100_PQ,
+    rec2100hlg: spaces.REC_2100_HLG,
+    acescg: spaces.ACEScg,
+    acescc: spaces.ACEScc,
+    lab: spaces.Lab,
+    'lab-d65': spaces.Lab_D65,
+    lch: spaces.LCH,
+    'lch-srgb': spaces.LCH_sRGB,
+    'lch-p3': spaces.LCH_P3,
+    'lch-rec2020': spaces.LCH_REC_2020,
+    oklab: spaces.OKLab,
+    oklch: spaces.OKLCH,
+    'oklch-srgb': spaces.OKLCH_sRGB,
+    'oklch-p3': spaces.OKLCH_P3,
+    'oklch-rec2020': spaces.OKLCH_REC_2020,
+    oklrab: spaces.OKLrab,
+    oklrch: spaces.OKLrCH,
+    okhsl: spaces.Okhsl,
+    okhsv: spaces.Okhsv,
+    hsl: spaces.HSL,
+    'hsl-p3': spaces.HSL_P3,
+    'hsl-rec2020': spaces.HSL_REC2020,
+    hsv: spaces.HSV,
+    hwb: spaces.HWB,
+    'cam16-jmh': spaces.CAM16_JMh,
+    hct: spaces.HCT,
+    luv: spaces.Luv,
+    lchuv: spaces.LCHuv,
+    hsluv: spaces.HSLuv,
+    hpluv: spaces.HPLuv,
+    jzazbz: spaces.Jzazbz,
+    jzczhz: spaces.JzCzHz,
+    ictcp: spaces.ICTCP,
+    'helmlab-metric': spaces.Helmlab,
+    helmgen: spaces.HelmGen,
+    helmgenlch: spaces.HelmGenLCh,
+} as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Coord = Schema.NullOr(Schema.Finite);
-const Coords = Schema.Tuple([Coord, Coord, Coord]);
-const Alpha = Schema.NullOr(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })));
-const FiniteArray = Schema.Array(Schema.Finite);
-
 class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Color')({
-    space: Space.Id,
-    coords: Coords,
-    alpha: Alpha.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
+    space: Schema.Literals(Struct.keys(SPACES)),
+    coords: Schema.Tuple([Schema.NullOr(Schema.Finite), Schema.NullOr(Schema.Finite), Schema.NullOr(Schema.Finite)]),
+    alpha: Schema.NullOr(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))).pipe(Schema.withConstructorDefault(Effect.succeed(1))),
 }) {
     // --- [SCHEMAS]
-
-    static readonly DeltaEMethod = Schema.Literals<readonly DeltaEMethod[]>(['76', 'CMC', '2000', 'Jz', 'ITP', 'OK', 'OK2', 'HCT', 'Helmlab']);
 
     static readonly Css = Schema.String.pipe(
         Schema.decodeTo(Schema.toType(Color), {
             decode: SchemaGetter.transformEffect((input, options) =>
-                Result.match(parseCss(input), {
-                    onFailure: (cause) => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'a valid CSS Color 4 string', cause }, input, options)),
-                    onSuccess: Effect.succeed,
-                }),
+                Color.parse(input).pipe(
+                    Effect.fromResult,
+                    Effect.mapError((cause) => new SchemaIssue.InvalidValue({ expected: 'a CSS Color 4 string', cause }, input, options)),
+                ),
             ),
             encode: SchemaGetter.transform((color) => color.toCss()),
         }),
@@ -45,146 +88,147 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     // --- [CONSTRUCTORS]
 
     static readonly clampUnit = Number.clamp({ minimum: 0, maximum: 1 });
-    static readonly parse = (input: string): Result.Result<Color, ColorError> => parseCss(input);
+
     static readonly of = (space: Color['space'], coords: Color['coords'], alpha: Color['alpha'] = 1) => Color.make({ space, coords, alpha });
-    static readonly fromPlain = (plain: ColorJs.PlainColorObject): Color =>
-        makeSanitized(
-            Option.getOrElse(Space.resolve(plain.space.id), () => 'srgb' as const),
-            plain.coords,
-            plain.alpha,
+
+    static readonly fromPlain = (plain: PlainColorObject): Color =>
+        Option.match(Schema.decodeUnknownOption(Color.fields.space)(plain.space.id), {
+            onNone: () => Color.fromPlain(to(plain, SPACES['xyz-d65'])),
+            onSome: (space) => sanitized(space, plain.coords, plain.alpha),
+        });
+
+    static readonly parse = (input: string): Result.Result<Color, ColorError> =>
+        Result.try({
+            try: () => {
+                register(SPACES);
+                return parse(input.trim());
+            },
+            catch: ColorError.of({ _tag: 'Parse' }, input),
+        }).pipe(
+            Result.flatMap(({ spaceId, coords, alpha }) =>
+                Schema.decodeUnknownOption(Color.fields.space)(spaceId).pipe(
+                    Result.fromOption(ColorError.of({ _tag: 'Space', space: spaceId }, input)),
+                    Result.map((space) => sanitized(space, coords, alpha)),
+                ),
+            ),
         );
-    static readonly fromOkhsl = (hsl: Triple, gamut: Space['GamutId'] = 'srgb', alpha: number | null = 1) => fromOkPolar(hsl, gamut, alpha, OKHSLToOKLab);
-    static readonly fromOkhsv = (hsv: Triple, gamut: Space['GamutId'] = 'srgb', alpha: number | null = 1) => fromOkPolar(hsv, gamut, alpha, OKHSVToOKLab);
-    static readonly fromCiecam16 = (jmh: Triple, alpha: number | null = 1) => makeSanitized('cam16-jmh', jmh, alpha).to('xyz-d65');
-    static readonly fromCctDuv = (cct: number, duv = 0, alpha: number | null = 1) => (Number.Number.isFinite(cct) && cct > 0 && Number.Number.isFinite(duv) ? fromXyz100(cctDuv.xyz(cct, duv), alpha) : makeSanitized('xyz-d65', Space.whitepoint('D65'), alpha));
-    static readonly fromWavelength = (nm: number, alpha: number | null = 1) => (Number.Number.isFinite(nm) ? fromXyz100(wavelength.xyz(nm), alpha) : makeSanitized('xyz-d65', [0, 0, 0], alpha));
+
+    static readonly fromCctDuv = (cct: number, duv = 0, alpha: Color['alpha'] = 1) =>
+        sanitized(
+            'xyz-d65',
+            colorSpace['cct-duv'].xyz(cct, duv).map((value) => value / 100),
+            alpha,
+        );
+
+    static readonly fromWavelength = (wavelength: number, alpha: Color['alpha'] = 1) =>
+        sanitized(
+            'xyz-d65',
+            colorSpace.wavelength.xyz(wavelength).map((value) => value / 100),
+            alpha,
+        );
+
+    static readonly fromIlluminant = (illuminant: string, observer: 2 | 10 = 2): Option.Option<Color> =>
+        Option.map(Record.get(whitepoint[observer], illuminant), (xyz) =>
+            sanitized(
+                'xyz-d65',
+                xyz.map((value) => value / 100),
+                1,
+            ),
+        );
+
+    static readonly describe = (space: Color['space']): ColorSpace => SPACES[space];
 
     // --- [CONVERSIONS]
 
-    toPlain(): ColorJs.PlainColorObject {
-        Space.ensureRegistered();
-        return { space: ColorJs.ColorSpace.get(this.space), coords: [this.coords[0], this.coords[1], this.coords[2]], alpha: this.alpha };
+    toPlain(): PlainColorObject {
+        register(SPACES);
+        return { space: SPACES[this.space], coords: [this.coords[0], this.coords[1], this.coords[2]], alpha: this.alpha };
     }
 
     to(space: Color['space']): Color {
-        return this.space === space ? this : Color.fromPlain(ColorJs.to(this.toPlain(), space));
+        return this.space === space ? this : Color.fromPlain(to(this.toPlain(), SPACES[space]));
     }
 
-    toCss(options?: { readonly format?: string; readonly precision?: number; readonly collapse?: boolean; readonly inGamut?: boolean; readonly alpha?: boolean; readonly coords?: readonly string[] }): string {
-        return ColorJs.serialize(this.toPlain(), options === undefined ? undefined : { ...Struct.omit(options, ['coords']), ...(options.coords === undefined ? {} : { coords: [...options.coords] }) });
+    toCss(options?: SerializeOptions): string {
+        return serialize(this.toPlain(), options);
     }
 
-    toHex(options?: { readonly collapse?: boolean; readonly alpha?: boolean }): string {
+    toHex(options?: Pick<SerializeOptions, 'collapse' | 'alpha'>): string {
         return this.to('srgb').toCss({ format: 'hex', inGamut: true, ...options });
     }
 
-    toOkhsl(gamut: Space['GamutId'] = 'srgb'): Triple {
-        return toOkPolar(this, gamut, OKLabToOKHSL);
-    }
-
-    toOkhsv(gamut: Space['GamutId'] = 'srgb'): Triple {
-        return toOkPolar(this, gamut, OKLabToOKHSV);
-    }
-
-    toCiecam16(): Triple {
-        const cam = this.to('cam16-jmh');
-        return [cam.coords[0] ?? 0, cam.coords[1] ?? 0, cam.coords[2] ?? 0];
-    }
-
     toCctDuv(): { readonly cct: number; readonly duv: number } {
-        const out = convertXyzWithColorSpace('cct-duv', this);
-        return { cct: out[0] ?? 6504, duv: out[1] ?? 0 };
+        const [cct = Number.Number.NaN, duv = Number.Number.NaN] = colorSpace.xyz['cct-duv'](...this.toXyz100());
+        return { cct, duv };
     }
 
     toWavelength(): number {
-        return convertXyzWithColorSpace('wavelength', this)[0] ?? 0;
+        return colorSpace.xyz.wavelength(...this.toXyz100())[0] ?? Number.Number.NaN;
+    }
+
+    adapt(from: Color, target: Color, method = 'Bradford'): Option.Option<Color> {
+        return Option.map(Record.get(CATs, method), ({ id }) =>
+            sanitized(
+                'xyz-d65',
+                adapt(from.toXyz100(), target.toXyz100(), this.toXyz100(), { method: id }).map((value) => value / 100),
+                this.alpha,
+            ),
+        );
+    }
+
+    private toXyz100(): [number, number, number] {
+        const [x, y, z] = this.to('xyz-d65').coords;
+        return [(x ?? 0) * 100, (y ?? 0) * 100, (z ?? 0) * 100];
     }
 
     // --- [MEASUREMENTS]
 
-    inGamut(space?: Color['space'], epsilon?: number): boolean {
-        return ColorJs.inGamut(this.toPlain(), space ?? this.space, epsilon === undefined ? undefined : { epsilon });
+    inGamut(space: Color['space'] = this.space, epsilon?: number): boolean {
+        return inGamut(this.toPlain(), SPACES[space], { epsilon });
     }
 
-    deltaE(other: Color, method: DeltaEMethod = '2000'): number {
-        return ColorJs.deltaE(this.toPlain(), other.toPlain(), method);
+    deltaE(other: Color, method: Methods = '2000'): number {
+        return deltaE(this.toPlain(), other.toPlain(), method);
     }
 
     luminance(): number {
-        return ColorJs.getLuminance(this.toPlain());
+        return getLuminance(this.toPlain());
     }
 
     chromaticity(): { readonly xy: readonly [number, number]; readonly uv: readonly [number, number] } {
-        const xyz = this.to('xyz-d65');
-        const plain = (xyz.coords[0] ?? 0) + (xyz.coords[1] ?? 0) + (xyz.coords[2] ?? 0) > 0 ? this.toPlain() : Color.of('xyz-d65', Space.whitepoint('D65')).toPlain();
-        return { xy: ColorJs.xy(plain), uv: ColorJs.uv(plain) };
+        const source = Number.sumAll(this.toXyz100()) > 0 ? this.toPlain() : { space: SPACES['xyz-d65'], coords: getWhite('D65'), alpha: 1 };
+        return { xy: xy(source), uv: uv(source) };
     }
 
     equals(other: Color): boolean {
-        return ColorJs.equals(this.toPlain(), other.toPlain());
+        return equals(this.toPlain(), other.toPlain());
     }
 
     // --- [TRANSITIONS]
 
     withAlpha(alpha: Color['alpha']): Color {
-        return Color.make({ space: this.space, coords: this.coords, alpha });
+        return Color.make({ ...this, alpha });
     }
 
     withCoords(coords: Color['coords']): Color {
-        return Color.make({ space: this.space, coords, alpha: this.alpha });
+        return Color.make({ ...this, coords });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sanitizeCoord = (value: number | null | undefined): number | null => (Predicate.isNumber(value) && Number.Number.isFinite(value) ? value : null);
-const sanitizeAlpha = (value: number | null | undefined): number | null => {
-    const numeric = Predicate.isNumber(value) && Number.Number.isFinite(value) ? Color.clampUnit(value) : 1;
-    return value === null ? null : numeric;
-};
+const register = Function.memoize((table: Record.ReadonlyRecord<string, ColorSpace>) => {
+    Record.values(table)
+        .filter((space) => !Record.has(ColorSpace.registry, space.id))
+        .forEach((space) => {
+            ColorSpace.register(space);
+        });
+    return table;
+});
 
-const makeSanitized = (space: Color['space'], coords: readonly (number | null | undefined)[], alpha: number | null | undefined): Color => Color.make({ space, coords: [sanitizeCoord(coords[0]), sanitizeCoord(coords[1]), sanitizeCoord(coords[2])], alpha: sanitizeAlpha(alpha) });
+const finite = (value: number | null | undefined): number | null => (Predicate.isNumber(value) && Number.Number.isFinite(value) ? value : null);
 
-type PolarConverter = (coords: [number, number, number], gamut: ColorGamut, out: [number, number, number]) => readonly number[];
-
-const fromOkPolar = (polar: Triple, gamut: Space['GamutId'], alpha: number | null, convert: PolarConverter): Color => {
-    const h = Number.Number.isFinite(polar[0]) ? polar[0] : 0;
-    const c1 = Number.Number.isFinite(polar[1]) ? Color.clampUnit(polar[1]) : 0;
-    const c2 = Number.Number.isFinite(polar[2]) ? Color.clampUnit(polar[2]) : 0;
-    return makeSanitized('oklab', convert([h, c1, c2], Space.texelGamuts[gamut].gamut, [0, 0, 0]), alpha);
-};
-
-const toOkPolar = (color: Color, gamut: Space['GamutId'], convert: PolarConverter): Triple => {
-    const oklab = color.to('oklab');
-    const out = convert([oklab.coords[0] ?? 0, oklab.coords[1] ?? 0, oklab.coords[2] ?? 0], Space.texelGamuts[gamut].gamut, [0, 0, 0]);
-    return [out[0] ?? 0, out[1] ?? 0, out[2] ?? 0];
-};
-
-const parseCss = (input: string): Result.Result<Color, ColorError> => {
-    Space.ensureRegistered();
-    return Result.try({
-        try: () => ColorJs.parse(input.trim()),
-        catch: ColorError.of({ _tag: 'Parse', detail: 'invalid CSS color syntax' }, input),
-    }).pipe(
-        Result.flatMap((parsed) =>
-            Option.match(Space.resolve(parsed.spaceId), {
-                onNone: () => Result.fail(ColorError.of({ _tag: 'Space', space: parsed.spaceId }, input)()),
-                onSome: (space) => Result.succeed(makeSanitized(space, parsed.coords, parsed.alpha)),
-            }),
-        ),
-    );
-};
-
-const fromXyz100 = (xyz: readonly number[], alpha: number | null): Color => makeSanitized('xyz-d65', [(xyz[0] ?? 0) / 100, (xyz[1] ?? 0) / 100, (xyz[2] ?? 0) / 100], alpha);
-const isXyzConverter = (value: unknown): value is (x: number, y: number, z: number) => unknown => Predicate.isFunction(value);
-
-const convertXyzWithColorSpace = (name: 'cct-duv' | 'wavelength', color: Color): readonly number[] => {
-    const xyz = color.to('xyz-d65');
-    return Option.liftPredicate(colorSpaceXyz[name], isXyzConverter).pipe(
-        Option.flatMap((converter) => Schema.decodeUnknownOption(FiniteArray)(converter((xyz.coords[0] ?? 0) * 100, (xyz.coords[1] ?? 0) * 100, (xyz.coords[2] ?? 0) * 100))),
-        Option.getOrElse(() => []),
-    );
-};
+const sanitized = (space: Color['space'], coords: readonly (number | null | undefined)[], alpha: number | null | undefined): Color => Color.make({ space, coords: [finite(coords[0]), finite(coords[1]), finite(coords[2])], alpha: alpha === null ? null : Color.clampUnit(finite(alpha) ?? 1) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -349,7 +349,7 @@ catalog:
     '@types/culori': 4.0.1
     color-space: 3.6.0 # Conformance vectors, CIECAM16, ICC v2 profile writer
     colorjs.io: 0.7.1
-    culori: 4.0.2 # Deficiency filters, monotone splines, nearest color
+    culori: 4.0.2 # Spline interpolators and hue fixups
     jscolorengine: 1.7.3 # ICC profile decode, rendering intents, black point, proofing
     spectral.js: 3.0.0 # Kubelka-Munk pigment mixing over reflectance
 

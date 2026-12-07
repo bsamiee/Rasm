@@ -68,7 +68,7 @@ SSR, hydration, and CSP3 rules in Rasm:
 - Replace Vite `noncePlaceholder` on template shells before interpolating `rendered.html` or `rendered.state` to block nonce exfiltration
 - `@rasm/web-hosting/http/security` scopes style nonces to `style-src-elem`, keeping `style-src-attr 'unsafe-inline'` for positioning
 - Keep `<html lang="...">` as single `lang` owner in shell templates; omit duplicate `HtmlHead.lang` calls
-- `@rasm/color/scheme` (`ColorScheme`) derives contrast-verified light/dark OKLCH palettes; `@rasm/color/terminal` (`TerminalColor`) quantizes them
+- `@rasm/color/scheme` (`ColorScheme`) derives contrast-verified light/dark OKLCH palettes; `@rasm/tui/theme/tokens` (`TuiTokens`) quantizes them to a terminal's color depth
 - `@rasm/web-ui/styles/theme` (`WebTheme`) emits `ColorScheme` CSS tokens and head styles; `@rasm/web-ui/icons/sprite` (`SpriteIcon`) draws sprites
 
 ## [03]-[TESTING]
