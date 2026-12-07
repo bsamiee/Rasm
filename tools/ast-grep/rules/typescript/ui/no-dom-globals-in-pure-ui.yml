@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: tsxlang
+severity: error
+utils:
+    make-object:
+        kind: object
+        inside:
+            kind: arguments
+            inside:
+                kind: call_expression
+                has: { field: function, kind: member_expression, has: { field: property, regex: '^make$' } }
+    in-pure-ui:
+        inside:
+            stopBy: end
+            any:
+                - kind: pair
+                  all:
+                      - has: { field: key, regex: '^(init|update|view|subscriptions|head|onPropsChange)$' }
+                      - inside: { matches: make-object }
+                - kind: method_definition
+                  all:
+                      - has: { field: name, regex: '^(init|update|view|subscriptions|head|onPropsChange)$' }
+                      - inside: { matches: make-object }
+rule:
+    kind: identifier
+    pattern: $GLOBAL
+    regex: '^(window|document|navigator|localStorage|sessionStorage|location|history|MutationObserver|ResizeObserver|IntersectionObserver|requestAnimationFrame|cancelAnimationFrame|matchMedia|getComputedStyle|customElements)$'
+    all:
+        - inside: { kind: program, stopBy: end, matches: { typescript-module-importer: { module: { regex: '^effect/ui(/|$)' } } } }
+        - matches: typescript-global-reference
+        - matches: in-pure-ui
+        - not: { inside: { stopBy: end, kind: 'type_annotation, type_arguments, type_query, type_predicate, as_expression, satisfies_expression' } }
+message: '`$GLOBAL` accesses a browser DOM global inside a pure `effect/ui` callback, move DOM access into `Mount.make`, `HtmlCommand`, or `HtmlSubscription` so SSR and `TestHost` stay pure'

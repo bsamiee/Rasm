@@ -1,0 +1,82 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: tsxlang
+severity: error
+utils:
+    static-literal:
+        any:
+            - kind: string
+            - kind: template_string
+              not: { has: { kind: template_substitution } }
+            - kind: as_expression
+              has: { kind: string }
+    static-text:
+        any:
+            - matches: static-literal
+            - matches: { typescript-constant-value: { value: { matches: static-literal } } }
+rule:
+    any:
+        - kind: assignment_expression
+          all:
+              - has: { field: left, kind: member_expression, has: { field: property, pattern: $SINK, regex: '^(innerHTML|outerHTML)$' } }
+              - has: { field: right, not: { matches: static-text } }
+        - kind: call_expression
+          all:
+              - has: { field: function, kind: member_expression, has: { field: property, pattern: $SINK, regex: '^insertAdjacentHTML$' } }
+              - has:
+                    field: arguments
+                    has:
+                        nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } }
+                        not: { matches: static-text }
+        - kind: call_expression
+          all:
+              - has: { field: function, kind: member_expression, pattern: $SINK, regex: '^document\.write(ln)?$' }
+              - has:
+                    field: arguments
+                    has:
+                        nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }
+                        not: { matches: static-text }
+        - kind: call_expression
+          all:
+              - has: { field: function, kind: member_expression, has: { field: property, regex: '^prop$' } }
+              - has:
+                    field: arguments
+                    all:
+                        - has: { nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }, kind: string, pattern: $SINK, regex: '^["''](innerHTML|outerHTML)["'']$' }
+                        - has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } }, not: { matches: static-text } }
+        - kind: call_expression
+          all:
+              - has: { field: function, kind: member_expression, has: { field: property, regex: '^props$' } }
+              - has:
+                    field: arguments
+                    has:
+                        nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }
+                        kind: object
+                        has:
+                            kind: pair
+                            all:
+                                - has: { field: key, pattern: $SINK, regex: '^["'']?(innerHTML|outerHTML)["'']?$' }
+                                - has: { field: value, not: { matches: static-text } }
+        - kind: call_expression
+          all:
+              - has: { field: function, kind: member_expression, has: { field: property, regex: '^attr$' } }
+              - has:
+                    field: arguments
+                    all:
+                        - has: { nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }, kind: string, pattern: $SINK, regex: '^["'']srcdoc["'']$' }
+                        - has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } }, not: { matches: static-text } }
+        - kind: call_expression
+          all:
+              - has: { field: function, kind: member_expression, has: { field: property, regex: '^attrs$' } }
+              - has:
+                    field: arguments
+                    has:
+                        nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }
+                        kind: object
+                        has:
+                            kind: pair
+                            all:
+                                - has: { field: key, pattern: $SINK, regex: '^["'']?srcdoc["'']?$' }
+                                - has: { field: value, not: { matches: static-text } }
+labels:
+    SINK: { style: primary }
+message: '`$SINK` injects dynamic raw HTML, render structured elements through `effect/ui/html` builders instead'

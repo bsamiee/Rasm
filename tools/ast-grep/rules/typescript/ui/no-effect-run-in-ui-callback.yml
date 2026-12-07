@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+language: tsxlang
+severity: error
+utils:
+    runner-name:
+        regex: '^run(Callback|Fork|Promise|PromiseExit|Sync|SyncExit)(With)?$'
+    make-object:
+        kind: object
+        inside:
+            kind: arguments
+            inside:
+                kind: call_expression
+                has: { field: function, kind: member_expression, has: { field: property, regex: '^make$' } }
+    in-ui-callback:
+        inside:
+            stopBy: end
+            any:
+                - kind: pair
+                  all:
+                      - has: { field: key, regex: '^(init|update|view|subscriptions|head|onPropsChange)$' }
+                      - inside: { matches: make-object }
+                - kind: method_definition
+                  all:
+                      - has: { field: name, regex: '^(init|update|view|subscriptions|head|onPropsChange)$' }
+                      - inside: { matches: make-object }
+rule:
+    kind: call_expression
+    all:
+        - inside: { kind: program, stopBy: end, matches: { typescript-module-importer: { module: { regex: '^(effect/ui|@effect/ui-[^/]+)(/|$)' } } } }
+        - has:
+              field: function
+              pattern: $RUN
+              matches: { effect-runner: { name: { matches: runner-name } } }
+        - matches: in-ui-callback
+labels:
+    RUN: { style: primary }
+message: '`$RUN` runs an effect inside a pure UI lifecycle callback, return a `Command`, `Subscription`, or message instead'
