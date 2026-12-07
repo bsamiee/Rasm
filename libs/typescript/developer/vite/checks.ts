@@ -30,7 +30,7 @@ const REFUSED = new Set([
     'UNRESOLVED_IMPORT',
     'UNSUPPORTED_TSCONFIG_OPTION',
 ]);
-const LOCAL_REFUSED = new Set(['CIRCULAR_DEPENDENCY', 'INEFFECTIVE_DYNAMIC_IMPORT', 'MODULE_LEVEL_DIRECTIVE']);
+const LOCAL_REFUSED = new Set(['CIRCULAR_DEPENDENCY', 'EVAL', 'INEFFECTIVE_DYNAMIC_IMPORT', 'MODULE_LEVEL_DIRECTIVE']);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
