@@ -57,7 +57,16 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             const piece = Match.value(command).pipe(
                 Match.tags({
                     Move: ({ to }) => ({ subpath: { start: to }, segments: [], cursor: to, closed: false }),
-                    Arc: (arc) => ({ subpath, segments: lowerArc(state.cursor, arc), cursor: arc.to, closed: false }),
+                    Arc: ({ rx, ry, rotation, largeArc, sweep, to }) => ({
+                        subpath,
+                        segments: Match.value({ degenerate: Point.distance(state.cursor, to) === 0, flat: rx === 0 || ry === 0 }).pipe(
+                            Match.when({ degenerate: true }, () => []),
+                            Match.when({ flat: true }, () => [Command.Line({ to })]),
+                            Match.orElse(() => Array.chunksOf(Array.chunksOf(arcToCubic(state.cursor.x, state.cursor.y, rx, ry, rotation, Number.Number(largeArc), Number.Number(sweep), to.x, to.y), 2).map(Point.fromTuple), 3).map(curveToSegment)),
+                        ),
+                        cursor: to,
+                        closed: false,
+                    }),
                     Close: () => ({ subpath: state.subpath, segments: [], cursor: state.subpath.start, closed: true }),
                 }),
                 Match.orElse((segment) => ({ subpath, segments: [segment], cursor: segment.to, closed: false })),
@@ -244,17 +253,6 @@ const fromPathArray = (pathArray: PathArray): Path =>
                     Z: () => Command.Close(),
                 }),
             ),
-        ),
-    );
-
-const lowerArc = (start: Point, { rx, ry, rotation, largeArc, sweep, to }: Data.TaggedEnum.Value<Command, 'Arc'>) =>
-    Match.value({ degenerate: Point.distance(start, to) === 0, flat: rx === 0 || ry === 0 }).pipe(
-        Match.when({ degenerate: true }, () => []),
-        Match.when({ flat: true }, () => [Command.Line({ to })]),
-        Match.orElse(() =>
-            Array.chunksOf(arcToCubic(start.x, start.y, rx, ry, rotation, Number.Number(largeArc), Number.Number(sweep), to.x, to.y), 6)
-                .filter(Predicate.isTupleOf(6))
-                .map(([c1x, c1y, c2x, c2y, x, y]) => Command.Cubic({ control1: Point.of(c1x, c1y), control2: Point.of(c2x, c2y), to: Point.of(x, y) })),
         ),
     );
 
