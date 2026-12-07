@@ -89,7 +89,7 @@ Tool result and stateless protocol rules:
 const connect = Effect.flip(Effect.forEach(protocols, (protocol) => Effect.flip(McpClient.make(info).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url, protocol }))))));
 ```
 
-`protocols` lists `McpProtocol` adapters newest first and `info` holds `{ name, version }`:
+`protocols` lists client-supported `McpProtocol` adapters (`v2026_07_28` through `v2025_03_26`) newest first and `info` holds `{ name, version }`:
 - `McpClient.ProtocolVersion` covers `'2025-03-26'`, `'2025-06-18'`, `'2025-11-25'`, and `'2026-07-28'` (excluding `2024-11-05`)
 - `McpClient.http({ url, protocol, headers })` reads `HttpClient`; `McpClient.stdio({ command, protocol })` spawns via `ChildProcessSpawner`
 - `McpClient.layerHttp` and `layerStdio` fix one protocol and provide `McpClient` as a service
@@ -99,6 +99,6 @@ const connect = Effect.flip(Effect.forEach(protocols, (protocol) => Effect.flip(
 - `callTool({ tool, arguments })` returns `CallToolResult` (`isError` included); passing `schema` fails `ToolError` and decodes `structuredContent`
 - `McpClient.toolkit(client, options)` builds a `LanguageModel` toolkit (`Tool.Strict` `false`; rebuild when remote tools change)
 - `McpClient` ignores server notifications and resource templates; proxies poll on `Schedule.spaced` via `transport.request`
-- `McpClientError.reason` variants: `TransportError`, `ProtocolError`, `HttpError`, `UnsupportedError`, `ClosedError`
-- Additional `McpClientError.reason` variants: `TimeoutError`, `LimitError`, `ConfigurationError`, `ValidationError`, `ToolError`
+- `McpClientError.reason` variants: `TransportError`, `ProtocolError`, `HttpError`, `UnsupportedError`, `ClosedError`, `InputRequiredError`
+- Remaining `McpClientError.reason` variants: `TimeoutError`, `LimitError`, `ConfigurationError`, `ValidationError`, `ToolError`
 - `ClosedError` with `sessionExpired` or `HttpError` 401/403 signals expired sessions requiring reconnection

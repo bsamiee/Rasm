@@ -2,11 +2,10 @@
 
 ## [01]-[DIAGNOSTICS]
 
-Collect runner diagnostics before attaching a live debugger:
-- Run `vitest run <file> --detectAsyncLeaks` to flag timers, sockets, or handles left open after Node test files complete
-- Enable `experimental.traceTimeline: true` in Vitest Node runs to print retry timelines for `expect.poll`, `vi.waitFor`, and `vi.waitUntil`
-- Configure Vitest browser mode with `browser.traceView` (`failure-only`, `ariaSnapshot: true`) and `browser.locators.errorFormat: 'aria'`
-- Run `playwright trace open` inside a scratch directory (`trace open` writes `.playwright-cli/` into the working directory):
+Collect runner evidence before attaching a debugger. Use `typescript:testing` for Vitest and browser diagnostic configuration:
+- Run `vitest run <file> --detectAsyncLeaks` when Node test files hang at exit to list unclosed timers, sockets, or handles
+- Inspect `traceTimeline` output on Node polling timeouts, or `traceView` ARIA snapshots on browser locator failures
+- Open Playwright `trace.zip` artifacts inside a scratch directory (`trace open` writes `.playwright-cli/` into the working directory):
 
 ```bash
 playwright trace open <trace.zip>

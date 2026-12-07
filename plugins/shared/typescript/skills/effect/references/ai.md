@@ -43,7 +43,7 @@ Model execution rules:
 - `AiChat.empty` and `AiChat.fromPrompt` hold session history; `AiChat.layerPersisted({ storeId })` provides `Persistence` saved per turn
 - `chat.streamText({ maxSteps })` loops tool rounds until no tool call appears, execution stops incomplete, calls stay unresolved, or `maxSteps` ends
 - `Model.make(provider, name, layer)` wraps a provider model layer for `ExecutionPlan` fallback across providers
-- `AiError.isRetryable` and `retryAfter` inspect error reasons (`RateLimitError` is retryable)
+- `error.isRetryable` and `error.retryAfter` are instance getters on `AiError` (`RateLimitError` is retryable)
 - `EmbeddingModel.make({ embedMany, batchKey })` batches `embed` calls per `batchKey(context)`; return every service `embedMany` reads in `batchKey`
 - `TranscriptionModel.transcribe({ audio, language })` transcribes `base64`, `Uint8Array`, or `URL` recordings into `text`, `segments`, and usage
 - `TranscriptionModel.transcribeLive` streams `pcm16`, `mulaw`, or `alaw` audio without resampling, failing `InvalidUserInputError` on mismatch

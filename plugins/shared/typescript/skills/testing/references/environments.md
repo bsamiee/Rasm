@@ -64,7 +64,7 @@ Cloudflare Workers suites run `*.workers.test.ts` inside `workerd` via `@cloudfl
 export default defineConfig({ worker: defineWorker({ name: 'store', compatibilityDate: '2026-10-01', env: { DB: bindings.d1() } }) });
 ```
 
-- Import live bindings from `cloudflare:workers` `env` (`cloudflare:test` `env` and `SELF` are deprecated)
+- Import live bindings directly from `cloudflare:workers` `env`
 - Run `reset()` from `cloudflare:test` in a `buildPerTest: true` layer to wipe bindings per test
 - Invoke handlers directly with `createExecutionContext`, `createScheduledController`, and `createMessageBatch` from `cloudflare:test`:
 

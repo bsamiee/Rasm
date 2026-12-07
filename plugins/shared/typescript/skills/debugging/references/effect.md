@@ -54,9 +54,6 @@ globalThis['~effect/Fiber/currentFiber'].id
 
 ## [04]-[DEVTOOLS]
 
-DevTools packages inspect live runtimes without pausing execution:
-- `effect/devtools` (`DevTools.layer(url)`, `layerWebSocket(url)`, `DevToolsServer`) streams fiber spans, metrics, and runtime dumps over WebSocket
-- `@effect/ui-devtools` inspects `effect/ui` MVU message logs, model diffs, and time-travel state:
-  - Browser apps install `DevTools.layer` (or `DevToolsVite.plugin` from `@effect/ui-devtools/node` for Vite dev servers and `/__workbench/`)
-  - Terminal or non-DOM apps import subpath `@effect/ui-devtools/DevToolsHeadless` (`layer` or `layerWebSocket`) and run `effect-ui-devtools`
-  - `DevToolsServer.layer({ port: 4774, dispatch })` (`@effect/ui-devtools/node`) serves a loopback viewer and `/mcp` rejecting `Origin` headers
+Inspect live timelines, spans, and MVU state transitions without pausing execution. Use `typescript:effect` for `effect/devtools` setup and `typescript:ui` for `@effect/ui-devtools` authoring:
+- Stream fiber spans, metrics, and runtime dumps over `effect/devtools` when bugs disappear under interactive debugger pauses
+- Inspect `effect/ui` message logs, diffs, and time-travel via `@effect/ui-devtools` (`effect-ui-devtools` headless, loopback `/mcp` queries)

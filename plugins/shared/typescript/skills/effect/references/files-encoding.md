@@ -14,7 +14,7 @@ const records = (file: string) => Stream.unwrap(FileSystem.FileSystem.useSync((f
 - `fs.makeTempFileScoped({ suffix })` and `fs.makeTempDirectoryScoped()` remove paths when their scope closes
 - `fs.watch(path, { recursive, onReady })` streams `Create`, `Update`, and `Remove` events, invoking `onReady` once buffering begins
 - `path.resolveWithin(root, input)` returns `Option.none()` for paths escaping `root` or holding their own root without following symlinks
-- `fs.glob(pattern, { root, exclude, dot })` walks depth-first sorted per directory and skips excluded subtrees
+- `fs.glob(input, { root })` accepts `PathFilter.Input` (`!` or `PathFilter.restrict` excludes, `PathFilter.select(..., { dot: true })` adds dotfiles)
 - `Glob.make(pattern, { dot })` compiles once for `Glob.match(glob, path)` without disk access; `Glob.escape(text)` escapes literal segments
 - `PathFilter.make` and `select` evaluate `include`/`exclude` rules (`subtree`: `'barrier'`, `'inherit'`, `'self'`), joined via `concat`/`restrict`
 - `IgnoreFile.gitignore(source, { scope })` parses `.gitignore` into a barrier `PathFilter`

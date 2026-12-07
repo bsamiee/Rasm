@@ -21,7 +21,8 @@ Core `effect/ui/testing` rules:
 ## [02]-[HTML_AND_SSR]
 
 `effect/ui/html/testing` extends `effect/ui/testing` for HTML views, SSR hydration parity, and deterministic browser API doubles:
-- `HtmlScene` and `HtmlPlay` (`make`, `fromCase`) run HTML user steps (`click`, `type`, `keydown`, `submit`) in Node over `TestHtmlHost.layer()`
+- `HtmlScene` (`make`, `start`) requires `Scope.Scope` alone and renders static HTML views in Node
+- `HtmlPlay` (`make`, `fromCase`) runs user steps (`click`, `type`, `keydown`, `submit`) over `TestHost.layer()`, supplying `TestHtmlHost` by default
 - `HtmlLocator` queries by ARIA role (`role`, `getByRole`, `queryAllByRole`, `roleOf`, `nameOf`), `label`, and `placeholder`
 - `HtmlLocator` reads live states (`dialogState`, `popoverState`, `value`, `checked`)
 - `Ssr.ssr(component, props, options)` renders server HTML, hydrates client output, and verifies structural parity between server and client trees
@@ -64,7 +65,7 @@ const appTest = test.extend<{ readonly page: Page }, { readonly server: ServedAp
     baseURL: ({ server: { origin } }, use) => use(origin),
 });
 
-const cleanTest = appTest.extend<{ readonly clean: void }>({ clean: [({ server: { reset } }, use) => reset().then(use), { auto: true }] });
+const resetTest = appTest.extend<{ readonly resetState: void }>({ resetState: [({ server: { reset } }, use) => reset().then(use), { auto: true }] });
 ```
 
 `startServer` is a scoped Effect returning `{ origin, reset }`, and `resource` runs an Effect inside a scope closed on fixture teardown:

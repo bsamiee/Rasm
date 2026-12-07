@@ -44,7 +44,7 @@ js-debug launches Node with `--require <js-debug>/bootloader.js --inspect-publis
 - Place single-executable breakpoints at the config `main` path (or rebuild with a temporary `debugger` statement)
 - Set logpoints in type-stripped `.ts` files before launch to prevent double evaluation after load; js-debug rejects function breakpoints
 - Exception filters are `all` and `uncaught` (off by default); set `[{"filter": "all"}]` for top-level ESM throws (`uncaught` can miss them)
-- Remove `--process-timeout` from `NODE_OPTIONS` or arguments during inspector runs; Node refuses `--process-timeout` beside `--inspect-publish-uid`
+- Remove `--process-timeout` from CLI arguments during inspector runs; Node refuses `--process-timeout` beside `--inspect-publish-uid`
 - When an outer variable throws `ReferenceError` at a stop, evaluate inside the declaring `frame`; V8 retains only closure-captured bindings
 
 ## [03]-[SOURCE_MAPS]

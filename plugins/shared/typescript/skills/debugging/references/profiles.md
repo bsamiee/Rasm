@@ -4,16 +4,14 @@ Diagnostic evidence Node writes to scratch directories without interactive stepp
 
 ## [01]-[PROCESS_TIMEOUT]
 
-Pin down hanging Node processes or CI timeouts directly from CLI flags:
+Triage hanging Node processes by aborting after a bounded duration and capturing active handles, worker stacks, and diagnostic reports. Use `typescript:node` for CLI flag and `--config-file` syntax:
 
 ```bash
-node --process-timeout=30000 --process-timeout-worker-stacks --report-on-process-timeout --report-dir=<dir> <entry>
+node --process-timeout=30s --process-timeout-worker-stacks --report-on-process-timeout --report-dir=<dir> <entry>
 ```
 
-- `--process-timeout=<ms>` aborts live processes at deadline (exit code 124) and prints active handles holding the event loop open
-- `--process-timeout-worker-stacks` includes JavaScript stacks from live `worker_threads` on timeout
-- `--report-on-process-timeout` writes a full JSON diagnostic report when the timeout triggers
-- `--process-timeout` is rejected inside `NODE_OPTIONS`; pass it as a direct CLI flag on non-inspector runs
+- `--process-timeout=<duration>` requires an explicit unit (`ms`, `s`, `m`, or `h`; unitless values exit `9`) and aborts with exit `124`
+- `--process-timeout-worker-stacks` appends JavaScript stacks for live `worker_threads`; `--report-on-process-timeout` writes a full JSON report
 
 ## [02]-[CRASH_REPORTS]
 
@@ -45,7 +43,7 @@ Diagnose allocation spikes and retained memory leaks:
 
 ## [04]-[HANDLES]
 
-Identify handles preventing clean process exit:
+Identify handles preventing process exit:
 1. Evaluate `process.getActiveResourcesInfo().join()` at a pause to list active resource types
 2. Inspect `process.report.getReport().libuv` for handle `type`, `is_active`, and addresses
 3. Run `vitest run <file> --detectAsyncLeaks` to pinpoint leaked async resources per test file

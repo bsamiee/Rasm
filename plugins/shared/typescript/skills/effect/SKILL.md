@@ -59,10 +59,6 @@ Contracts (`Toolkit`, `Entity`, `Workflow`, `EventGroup`) declare schemas once, 
 
 ## [04]-[ERRORS]
 
-Family errors wrap a tagged `reason` union in one class: `SqlError`, `MigrationError`, `AiError`, `McpClientError`, `PlatformError`, `WorkerError`, `CryptoError`, `JoseError`, `ChatError`, `ChatMarkdownError`, `RateLimiterError`, `CircuitBreakerError`, `PersistedQueueError`, `ClusterError`, and `EncodingError`:
-- `Effect.catchReason(errorTag, reasonTag, handler, orElse)` handles one reason while `orElse` receives remaining reasons
-- `Effect.catchReason('JoseError', 'KeySetUnavailable', Effect.fail, () => Effect.succeedNone)` keeps one reason failing and recovers others
-- `Effect.catchReasons(errorTag, { Reason: handler }, orElse)` dispatches per reason tag; `Effect.unwrapReason(errorTag)` lifts reasons directly
-- Causes holding defects bypass reason handlers and promote typed failures to defects
+Family errors with tagged `reason` unions: `SqlError`, `AiError`, `McpClientError`, `PlatformError`, `WorkerError`, `CryptoError`, `JoseError`, `ChatError`, `RateLimiterError`, and `CircuitBreakerError`. `MigrationError`, `EncodingError`, `PersistedQueueError`, `ChatMarkdownError`, and `ClusterError` members discriminate directly by `_tag`, `kind`, or `cause`. Use `typescript:coding` for `Effect.catchReason`, `catchReasons`, and `unwrapReason`:
 - `PlatformError` reasons divide into `BadArgument` and `SystemError` tagged by `SystemErrorTag` (`NotFound`, `PermissionDenied`, `AlreadyExists`)
 - `Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))` treats absent directories as empty

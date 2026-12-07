@@ -43,7 +43,7 @@ const run = (files: ReadonlyMap<string, Uint8Array>, config: Record.ReadonlyReco
 
 Platform double rules:
 - Missing entries must fail with `PlatformError` reason `NotFound` to let derived `exists` return `false` while other errors propagate
-- Stub unreachable members with `Effect.die('<member>')` to surface unexpected calls by name
+- Stub unreachable members with `Effect.die('<member>')` to fail unexpected calls by name
 - `Stdio.layerTest({ args, stdout: () => Sink.forEach(...) })` captures stdout chunks into a `Ref` read after completion
 - `TestTerminal` (`effect/testing`) supplies `TestTerminal.layer({ columns, rows, open })`, `make`, `inputText`, `inputKey`, `endInput`, and `output`
 - Unread `TestTerminal` input returns on reader scope close to feed chained `Prompt.run` calls; Escape, Ctrl+C, and Ctrl+D fail `Terminal.QuitError`

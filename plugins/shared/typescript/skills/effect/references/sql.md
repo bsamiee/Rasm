@@ -81,7 +81,7 @@ const readDocument = Effect.fn('readDocument')(
 
 `sql.withTransaction` executes effects in a transaction and nested calls in savepoints; `sql.batch(statements)` executes statements in order on one connection under one span, returning rows typed per statement:
 - Empty `sql.batch([])` returns `[]` without acquiring a connection; `Statement.CurrentTransformer` applies to every statement in a batch
-- PostgreSQL and libSQL send `sql.batch` in one round trip and one transaction outside `withTransaction`
+- PostgreSQL, libSQL, and D1 send `sql.batch` atomically in one round trip outside `withTransaction`
 - Other drivers run `sql.batch` statements sequentially; wrap in `sql.withTransaction` when atomicity is required
 - Pair transaction-local setup with a query in `sql.batch` (`SELECT set_config('app.org', ${org}, true)` followed by `SELECT * FROM item`)
 - `sqlite-node` starts writable transactions with `BEGIN IMMEDIATE` (taking the write lock for reads); read-only stores open with `readonly: true`
@@ -109,27 +109,27 @@ const exclusive = Effect.fnUntraced(
 ```
 
 Migrations run through `Migrator` (`effect/sql`) and driver migrators (`PgMigrator`, `SqliteMigrator`, `ClickhouseMigrator`):
-- `Migrator.make({ transformWrites, dumpSchema })` runs pending migrations in a transaction (untransactional on ClickHouse) under `Migrator.run`
-- Loaders include `Migrator.fromRecord`, `Migrator.fromGlob`, `Migrator.fromBabelGlob`, and `effect/sql/MigratorFileSystem` over `FileSystem`
+- `Migrator.make({ transformWrites, dumpSchema })` runs migrations in a transaction (untransactional on ClickHouse) under a `'Migrator.run'` span
+- Loaders: `Migrator.fromRecord`, `fromGlob`, `fromBabelGlob`, and `effect/sql/MigratorFileSystem` `fromFileSystem(dir)` (`FileSystem`, `Path`)
 - `MigrationError` classifies failures by `kind`: `BadState`, `ImportError`, `Failed`, `Duplicates`, or `Locked`
 
 ## [04]-[DRIVERS]
 
 Driver layers provide both their driver service and generic `SqlClient` with `Reactivity`; `layerConfig` reads `Config` values:
 
-| [INDEX] | [PACKAGE]                 | [RUNTIME]          | [EXPORTS]                                | [NOTES]                                      |
-| :-----: | :------------------------ | :----------------- | :--------------------------------------- | :------------------------------------------- |
-|  [01]   | `@effect/sql-pg`          | Node, Bun, Deno    | `PgClient`, `PgMigrator`, `PgPool`       | Pure Effect PostgreSQL wire, atomic `batch`  |
-|  [02]   | `@effect/sql-pglite`      | Node, WASM         | `PgliteClient`, `PgliteMigrator`         | Embedded PostgreSQL                          |
-|  [03]   | `@effect/sql-libsql`      | Node, Workers      | `LibsqlClient`, `LibsqlMigrator`         | Turso and libSQL client, atomic `batch`      |
-|  [04]   | `@effect/sql-d1`          | Workers            | `D1Client`                               | Cloudflare D1 binding, `batch` atomic        |
-|  [05]   | `@effect/sql-clickhouse`  | Node               | `ClickhouseClient`, `ClickhouseMigrator` | HTTP client, `param`, `asCommand`, `QueryId` |
-|  [06]   | `@effect/sql-mssql`       | Node               | `MssqlClient`, `MssqlMigrator`           | Microsoft SQL Server                         |
-|  [07]   | `@effect/sql-mysql2`      | Node               | `MysqlClient`, `MysqlMigrator`           | MySQL and MariaDB                            |
-|  [08]   | `@effect/sql-sqlite-node` | Node               | `SqliteClient`, `SqliteMigrator`         | Native `node:sqlite`, `backup`               |
-|  [09]   | `@effect/sql-sqlite-bun`  | Bun                | `SqliteClient`, `SqliteMigrator`         | Built on `bun:sqlite`                        |
-|  [10]   | `@effect/sql-sqlite-do`   | Cloudflare Workers | `SqliteClient`, `SqliteMigrator`         | Durable Objects SQLite storage               |
-|  [11]   | `@effect/sql-sqlite-wasm` | Browser, Worker    | `SqliteClient`, `OpfsWorker`             | WASM SQLite with OPFS worker                 |
+| [INDEX] | [PACKAGE]                 | [RUNTIME]       | [EXPORTS]                                      | [NOTES]                                 |
+| :-----: | :------------------------ | :-------------- | :--------------------------------------------- | :-------------------------------------- |
+|  [01]   | `@effect/sql-pg`          | Node, Bun, Deno | `PgClient`, `PgMigrator`, `PgPool`, `PgTypes`  | Pure Effect PostgreSQL, atomic `batch`  |
+|  [02]   | `@effect/sql-pglite`      | Node, WASM      | `PgliteClient`, `PgliteMigrator`               | Embedded PostgreSQL                     |
+|  [03]   | `@effect/sql-libsql`      | Node, Workers   | `LibsqlClient`, `LibsqlMigrator`               | Turso and libSQL client, atomic `batch` |
+|  [04]   | `@effect/sql-d1`          | Workers         | `D1Client`                                     | Cloudflare D1 binding, atomic `batch`   |
+|  [05]   | `@effect/sql-clickhouse`  | Node            | `ClickhouseClient`, `ClickhouseMigrator`       | HTTP client, `param`, `QueryId`         |
+|  [06]   | `@effect/sql-mssql`       | Node            | `MssqlClient`, `MssqlMigrator`                 | Microsoft SQL Server                    |
+|  [07]   | `@effect/sql-mysql2`      | Node            | `MysqlClient`, `MysqlMigrator`                 | MySQL and MariaDB                       |
+|  [08]   | `@effect/sql-sqlite-node` | Node            | `SqliteClient`, `SqliteMigrator`               | Native `node:sqlite`, `backup`          |
+|  [09]   | `@effect/sql-sqlite-bun`  | Bun             | `SqliteClient`, `SqliteMigrator`               | Built on `bun:sqlite`                   |
+|  [10]   | `@effect/sql-sqlite-do`   | Workers         | `SqliteClient`, `SqliteMigrator`               | Durable Objects SQLite storage          |
+|  [11]   | `@effect/sql-sqlite-wasm` | Browser, Worker | `SqliteClient`, `SqliteMigrator`, `OpfsWorker` | WASM SQLite with OPFS worker            |
 
 Driver specifics:
 - `sql.driver` identifies drivers without the `@effect/sql-` prefix (`pg`, `pglite`, `sqlite-node`); `sql.onDialect` routes D1 to `sqlite`
@@ -138,6 +138,6 @@ Driver specifics:
 - `PgClient` pools via `minConnections`, `maxConnections` (10), `idleTimeout` (60 seconds), `connectionTTL`, and `acquireTimeout`
 - `PgClient` reads `password` effectfully per connection, takes `prepare: false` behind transaction poolers, and sets session `startupParameters`
 - `PgClient` `multiplex: true` pipelines pooled queries while transactions, streams, and `pg.listen(channel)` reserve dedicated connections
-- Register custom PostgreSQL codecs on `PgTypes.makeRegistry().register(oid, { decode, encode }, { arrayOid })` returning `Result`, passed via `types`
+- Build `const registry = PgTypes.makeRegistry()`, call `registry.register(oid, codec, { arrayOid })` (`void`), then pass `registry` via `types`
 - `pg.json(value)` binds `jsonb` transforming keys via `transformQueryNames` unless `transformJson: false`
 - `ClickhouseClient` reads `ClientMethod`, `QueryId`, and `ClickhouseSettings` per statement via `Effect.updateService`

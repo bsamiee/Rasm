@@ -63,18 +63,19 @@ Error handling rules:
 
 Platform adapter packages implement `ChatAdapter`:
 
-| [INDEX] | [PACKAGE]               | [TRANSPORT]            | [CAPABILITIES]                                                                  |
-| :-----: | :---------------------- | :--------------------- | :------------------------------------------------------------------------------ |
-|  [01]   | `@effect/chat-discord`  | Gateway, REST          | All except `nativeStream` and `modalErrors`                                     |
-|  [02]   | `@effect/chat-slack`    | Webhook, Interactivity | All except `replyTo` (includes `nativeStream` and `modalErrors`)                |
-|  [03]   | `@effect/chat-teams`    | Webhook (RS256 JWT)    | Base `edit`, `delete`, `getThread`, `getUser`; opt-in threads, downloads, UI    |
-|  [04]   | `@effect/chat-telegram` | Webhook or polling     | Base `edit`, `delete`, `replyTo`, `download`, `getThread`, `getUser`; opt-in UI |
-|  [05]   | `@effect/chat-whatsapp` | Webhook (Meta Graph)   | `replyTo`, `files`, `download`, `getThread`, `opener`, `buttons`, `selects`     |
+| [INDEX] | [PACKAGE]               | [TRANSPORT]            | [CAPABILITIES]                                                                    |
+| :-----: | :---------------------- | :--------------------- | :-------------------------------------------------------------------------------- |
+|  [01]   | `@effect/chat-discord`  | Gateway, REST          | All except `nativeStream` and `modalErrors`                                       |
+|  [02]   | `@effect/chat-slack`    | Webhook, Interactivity | All except `replyTo` (includes `nativeStream` and `modalErrors`)                  |
+|  [03]   | `@effect/chat-teams`    | Webhook (RS256 JWT)    | Base `edit`, `delete`, `getThread`, `getUser`; opt-in threads, downloads, UI      |
+|  [04]   | `@effect/chat-telegram` | Webhook or polling     | `edit`, `delete`, `replyTo`, `download`, `getThread`, `getUser`; opt-in files, UI |
+|  [05]   | `@effect/chat-whatsapp` | Webhook (Meta Graph)   | `replyTo`, `files`, `download`, `getThread`, `opener`, `buttons`, `selects`       |
 
 Adapter specifics:
 - Provide `FetchHttpClient.RequestInit` with `{ redirect: 'manual' }` on Teams and Telegram to prevent redirects leaking tokens or secrets
 - `@effect/chat-discord` exports `DiscordChat.layer`, `layerGateway`, `layerDispatchHook`, `layerGatewayInteractions`, and `commandRequests`
-- `@effect/chat-slack` exports `SlackChat`, `SlackMetadata`, `metadata(message)`, `withPostOptions`, `SlackAttachFailed`, and `SlackWebApi`
+- `@effect/chat-slack` exports `SlackChat` (`SlackMetadata`, `metadata(message)`, `withPostOptions`, `SlackAttachFailed`) and `SlackWebApi`
 - `@effect/chat-teams` validates Bot Framework RS256 JWTs (`serviceurl`, `msteams`, tenant) and gates opt-in capabilities on `unverified`
-- `@effect/chat-telegram` exports `secretHeader` (add to `Headers.CurrentRedactedNames`), `setWebhook`, `setCommands`, and `TelegramChatMigrated`
-- `@effect/chat-whatsapp` exports `outsideWindow` (`'graph_131047'`) for 24-hour customer windows and `WhatsAppUpdate` (`Alias`, `UserIdChanged`)
+- `@effect/chat-telegram` exports `TelegramChat` (`secretHeader` in `CurrentRedactedNames`, `setWebhook`, `setCommands`) and `TelegramBotApi`
+- `TelegramBotApi` exports `TelegramChatMigrated`
+- `@effect/chat-whatsapp` exports `WhatsAppChat` (`outsideWindow`), `WhatsAppGraphApi`, and `WhatsAppUpdate` (`Alias`, `UserIdChanged`)

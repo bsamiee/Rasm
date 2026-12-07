@@ -36,7 +36,7 @@ Stream and lifecycle rules:
 - `env` replaces inherited variables (`PATH` included), `setEnv` merges (`Redacted` allowed), and `extendEnv: true` removes `undefined` keys
 - `cwd` validates through `FileSystem`, failing `NotFound` before spawn; `stdin` accepts a `Stream`, `stdout` and `stderr` accept `Sink` values
 - `additionalFds: { fd3: { type: 'duplex' } }` opens extra descriptors accessed via `getInputFd(3)` and `getOutputFd(3)`
-- `ChildProcess.make(command, args)` and templates splice each `${}` argument cleanly (arrays expand per item), throwing on shell syntax
+- `ChildProcess.make(command, args)` and templates splice each `${}` argument directly (arrays expand per item), throwing on shell syntax
 - `CommandLine.template`, `quote(word, { format })`, and `join(words, { format })` parse and quote `posix`, `powershell`, and `windows` (`Result`)
 - `CommandLine.display(words)` formats commands for logs while replacing `Redacted` words with `<redacted>`
 - `shell: true` takes one script string without `${}` interpolations or argument arrays

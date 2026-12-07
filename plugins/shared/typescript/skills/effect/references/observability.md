@@ -32,15 +32,14 @@ OTLP export rules:
 
 ## [03]-[LOGS_SPANS_METRICS]
 
-Loggers live in `Logger.CurrentLoggers`, customized once at root composition:
+Loggers register in `Logger.CurrentLoggers`, customized once at root composition:
 - `Logger.layer(loggers)` replaces active loggers; `{ mergeWithExisting: true }` appends (OTLP loggers merge by default)
 - `Logger.map(Logger.formatSimple, (line) => host.log(line))` forwards lines to custom hosts; `Logger.tracerLogger` writes events on active spans
 - `Logger.LogToStderr` redirects default and pretty loggers to stderr; `Logger.withConsoleError(Logger.formatJson)` logs JSON to stderr
 - `Logger.toFile(logger, path)` batches lines into an unrotated file
-- `References.MinimumLogLevel` filters before loggers execute; per-logger floors set the lowest common floor and filter inside each logger
-- `ErrorReporter.layer([ErrorReporter.make(report)], { mergeWithExisting: true })` receives errors; classes set `[ErrorReporter.severity]` or `ignore`
+- `References.MinimumLogLevel` filters before loggers execute; per-logger minimums set the lowest common level and filter inside each logger
+- Use `typescript:coding` for `ErrorReporter` and `ConfigProvider`; chain `orElse(ConfigProvider.fromEnv())` to keep `OTEL_*` variables readable
 - `Effect.annotateLogs`, `Effect.annotateLogsScoped`, and `Effect.withLogSpan(label)` enrich log records
-- Host entries wrap `ConfigProvider.fromEnv()` via `nested(app)` and `constantCase`, chaining `orElse(fromEnv())` to keep `OTEL_*` readable
 
 Span and metric rules:
 - Spans accept `{ attributes, links, parent, root, kind, sampled, level }`; spans below `Tracer.MinimumTraceLevel` stay unsampled with descendants

@@ -88,7 +88,7 @@ Generation rules:
 ## [04]-[SHRINKING]
 
 Shrinking explores up to `maxShrinks` candidates keeping smaller inputs that fail with the same failure class (`false` vs failed effect):
-- Rejected candidates and opposite-class failures spend budget; results are best found within budget, never a proven minimum
+- Rejected candidates and opposite-class failures spend budget; results are the smallest found within budget, never a proven minimum
 - Every shrunk candidate satisfies all schema checks and filters; union values try cheaper members first
 - Override shrinking via `Arbitrary.schema(S, { shrink })` with a synchronous deterministic callback validated by `S`
 
@@ -113,15 +113,15 @@ Convert counterexamples into permanent regression cases:
 
 `new TestSchema.Asserts(S)` (`effect/testing`) covers construction, codecs, AST structure, generation, and round trips:
 
-| [INDEX] | [MEMBER]                                  | [CHECKS]                                                             |
-| :-----: | :---------------------------------------- | :------------------------------------------------------------------- |
-|  [01]   | `decoding(parseOptions).succeed` / `fail` | Unknown input decodes to expected `Type` or fails with exact message |
-|  [02]   | `encoding(parseOptions).succeed` / `fail` | `Type` encodes to expected `Encoded` or fails with exact message     |
-|  [03]   | `make(options).succeed` / `fail`          | `Schema.make` constructs expected value or fails with exact message  |
-|  [04]   | `verifyRoundTrip(options)` / `Effect`     | Encoded arbitrary values decode equal via `Schema.toEquivalence(S)`  |
-|  [05]   | `arbitrary().verifyGeneration(options)`   | Drawn values satisfy `Schema.is(S)` synchronously (20 runs default)  |
-|  [06]   | `Asserts.ast.fields.equals(a, b)`         | Own enumerable struct field ASTs match deeply                        |
-|  [07]   | `Asserts.ast.elements.equals(a, b)`       | Tuple element ASTs match deeply                                      |
+| [INDEX] | [MEMBER]                                      | [CHECKS]                                                             |
+| :-----: | :-------------------------------------------- | :------------------------------------------------------------------- |
+|  [01]   | `decoding({ parseOptions }).succeed` / `fail` | Unknown input decodes to expected `Type` or fails with exact message |
+|  [02]   | `encoding({ parseOptions }).succeed` / `fail` | `Type` encodes to expected `Encoded` or fails with exact message     |
+|  [03]   | `make(options).succeed` / `fail`              | `Schema.make` constructs expected value or fails with exact message  |
+|  [04]   | `verifyRoundTrip(options)` / `Effect`         | Encoded arbitrary values decode equal via `Schema.toEquivalence(S)`  |
+|  [05]   | `arbitrary().verifyGeneration(options)`       | Drawn values satisfy `Schema.is(S)` synchronously (20 runs default)  |
+|  [06]   | `Asserts.ast.fields.equals(a, b)`             | Own enumerable struct field ASTs match deeply                        |
+|  [07]   | `Asserts.ast.elements.equals(a, b)`           | Tuple element ASTs match deeply                                      |
 
 - `decoding`, `encoding`, and `make` expose `*Effect` variants (`succeedEffect`, `failEffect`) keeping schema service requirements in context
 - `verifyRoundTrip` and `verifyRoundTripEffect` (100 runs default) shrink failing codecs and print replay tokens, passing defects unshrunk

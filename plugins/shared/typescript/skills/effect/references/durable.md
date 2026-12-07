@@ -53,8 +53,8 @@ const FulfillOrderLive = FulfillOrder.toLayer(({ orderId }) =>
 |  [07]   | Integration | `ClusterWorkflowEngine`, `ClusterSchema`, `ClusterError`, `ClusterMetrics`                                |
 
 Cluster execution rules:
-- `Entity.make(type, rpcGroup).toLayer(handlers, { maxIdleTime })` processes one message at a time per entity identifier and passivates idle entities
-- `Rpc.fork` runs an entity handler concurrently outside its mailbox queue; `Entity.client` creates typed per-entity clients
+- `Entity.fromRpcGroup(type, rpcGroup)` (or `Entity.make(type, rpcs)`) `.toLayer(handlers, { maxIdleTime })` serializes per entity id
+- `Rpc.fork` runs an entity handler concurrently outside its mailbox queue; `entity.client` yields typed per-entity clients
 - Entity messages stay volatile without `ClusterSchema.Persisted`; `DeliverAt` schedules delivery and `MessageRetention` bounds retention
 - `EntityProxy` and `EntityProxyServer` expose entity RPC groups directly on `HttpApi` routers
 - `Singleton.make` runs one effect on a single shard owner; `ClusterCron.make` schedules distributed cron jobs on a singleton
