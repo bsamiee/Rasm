@@ -66,24 +66,27 @@ const executor = Object.assign(
     ) => {
         const [decode, operate] = [decodeOptions(options), Effect.fnUntraced(body)];
         return Object.assign(
-            Effect.fnUntraced(function* (raw: unknown, context: ExecutorContext) {
-                const { configurationName, projectGraph, root } = context;
-                const [decoded, project, target] = yield* Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[context.projectName ?? '']), Effect.fromNullishOr(context.targetName)]);
-                const opening = Effect.gen(function* () {
-                    const { HashPlanInspector } = yield* Effect.promise(() => import('nx/src/hasher/hash-plan-inspector'));
-                    const inspector = new HashPlanInspector(projectGraph, root, context.nxJsonConfiguration);
-                    yield* Effect.promise(() => inspector.init());
-                    return inspector;
-                });
-                const inspector = yield* Effect.cached(opening);
-                const outputs = Effect.fnUntraced(function* (of: string) {
-                    const id = createTaskId(project.name, of, configurationName);
-                    const inspected = (yield* inspector).inspectTaskInputs({ project: project.name, target: of, ...(configurationName !== undefined && { configuration: configurationName }) });
-                    const [written, dependencies] = [inspected[id]?.depOutputs ?? [], Array.difference(Record.keys(inspected), [id])];
-                    return written.length > 0 || dependencies.length === 0 ? written.toSorted() : yield* new Cause.NoSuchElementError(`dependentTasksOutputFiles of ${id} from ${dependencies.join(' ')}`);
-                });
-                return { success: (yield* Pull.catchDone(operate(decoded, { ...context, project, files: outputs(target), outputs }), (reason: string) => Console.log(reason))) !== false };
-            }, runtime),
+            Effect.fnUntraced(
+                function* (raw: unknown, context: ExecutorContext) {
+                    const { configurationName, projectGraph, root } = context;
+                    const [decoded, project, target] = yield* Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[context.projectName ?? '']), Effect.fromNullishOr(context.targetName)]);
+                    const opening = Effect.gen(function* () {
+                        const { HashPlanInspector } = yield* Effect.promise(() => import('nx/src/hasher/hash-plan-inspector'));
+                        const inspector = new HashPlanInspector(projectGraph, root, context.nxJsonConfiguration);
+                        yield* Effect.promise(() => inspector.init());
+                        return inspector;
+                    });
+                    const inspector = yield* Effect.cached(opening);
+                    const outputs = Effect.fnUntraced(function* (of: string) {
+                        const id = createTaskId(project.name, of, configurationName);
+                        const inspected = (yield* inspector).inspectTaskInputs({ project: project.name, target: of, ...(configurationName !== undefined && { configuration: configurationName }) });
+                        const [written, dependencies] = [inspected[id]?.depOutputs ?? [], Array.difference(Record.keys(inspected), [id])];
+                        return written.length > 0 || dependencies.length === 0 ? written.toSorted() : yield* new Cause.NoSuchElementError(`dependentTasksOutputFiles of ${id} from ${dependencies.join(' ')}`);
+                    });
+                    return { success: (yield* Pull.catchDone(operate(decoded, { ...context, project, files: outputs(target), outputs }), (reason: string) => Console.log(reason))) !== false };
+                },
+                (effect) => runtime(effect),
+            ),
             { options },
         );
     },
