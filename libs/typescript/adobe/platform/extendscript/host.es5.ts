@@ -50,6 +50,17 @@ const stringify = (value: Schema.Json | undefined): string =>
               : value === undefined
                 ? 'null'
                 : String(value);
+const readStringList = (listed: readonly unknown[]): string[] | undefined => {
+    const result: string[] = [];
+    for (let index = 0; index < listed.length; index += 1) {
+        const candidate = read(listed, String(index));
+        if (typeof candidate !== 'string') {
+            return undefined;
+        }
+        result.push(candidate);
+    }
+    return result;
+};
 const toFailure = (error: unknown): Schema.Json => {
     const tag = read(error, '_tag');
     const message = read(error, 'message');
@@ -61,15 +72,8 @@ const toFailure = (error: unknown): Schema.Json => {
         const listed = read(error, 'candidates');
         const query = read(error, 'query');
         if (typeof subject === 'string' && isArray(listed) && (query === undefined || typeof query === 'string')) {
-            const candidates: string[] = [];
-            for (let index = 0; index < listed.length; index += 1) {
-                const candidate = read(listed, String(index));
-                if (typeof candidate !== 'string') {
-                    break;
-                }
-                candidates.push(candidate);
-            }
-            if (candidates.length === listed.length) {
+            const candidates = readStringList(listed);
+            if (candidates !== undefined) {
                 return query === undefined ? { _tag: 'Unmatched', subject, candidates } : { _tag: 'Unmatched', subject, query, candidates };
             }
         }

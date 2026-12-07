@@ -13,12 +13,12 @@ import { ExtendScript } from '#/script.node';
 interface SessionState {
     readonly host: Option.Option<{ readonly specifier: string; readonly engine: string; readonly mode: 'attach' | 'launch' }>;
     readonly firstLine: number;
-    readonly breakpoints: Record.ReadonlyRecord<string, readonly (typeof Requested.Type & { readonly id: number })[]>;
+    readonly breakpoints: Record.ReadonlyRecord<string, readonly (Requested & { readonly id: number })[]>;
     readonly maps: Record.ReadonlyRecord<string, LineMap>;
     readonly caught: boolean;
     readonly frames: number;
     readonly stop: Stop;
-    readonly error: (typeof Stopped.Type)['error'];
+    readonly error: Stopped['error'];
 }
 interface Handler {
     readonly handleDebugProtocolMessage: (reason: number, message: unknown) => boolean;
@@ -76,11 +76,13 @@ const ProtocolModule = Schema.Struct({
 const isDirectMessage = Schema.is(Schema.Struct({ sender: Schema.String, body: Schema.String }));
 const Engines = Schema.Struct({ engines: xmlList('engine', Schema.Struct({ '@name': XmlText })) });
 const HostBreakpoints = Schema.Struct({ breakpoints: xmlList('breakpoint', Schema.Struct({ '@file': XmlText, '@line': Schema.Finite })) });
-const Stopped = Schema.Struct({
-    '@engine': XmlTextDefault,
-    stack: xmlList('frameinfo', XmlText).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(Array.empty))),
-    error: Schema.OptionFromOptionalKey(xmlNode({ '@id': XmlTextDefault }, { '@id': '' })),
-});
+class Stopped extends Schema.Opaque<Stopped>()(
+    Schema.Struct({
+        '@engine': XmlTextDefault,
+        stack: xmlList('frameinfo', XmlText).pipe(Schema.withDecodingDefaultTypeKey(Effect.sync(Array.empty))),
+        error: Schema.OptionFromOptionalKey(xmlNode({ '@id': XmlTextDefault }, { '@id': '' })),
+    }),
+) {}
 const Printed = xmlNode({ '@engine': XmlTextDefault }, { '@engine': '' });
 const Renamed = Schema.Struct({ '@old': XmlTextDefault, '@new': XmlTextDefault });
 const HostFrame = Schema.Struct({ '@type': Schema.String, '@file': XmlTextDefault, '@line': Schema.Finite.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1))), '@name': Schema.OptionFromOptionalKey(XmlText), source: XmlTextDefault });
@@ -100,7 +102,7 @@ const Evaluated = Schema.Union([
     Schema.Struct({ _tag: Schema.tagDefaultOmit('Error'), error: xmlNode({ '@line': Schema.OptionFromOptionalKey(Schema.Int) }, { '@line': Option.none() }) }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
 const OptionalEvaluated = Schema.OptionFromUndefinedOr(Evaluated);
-const Requested = Schema.Struct({ line: Schema.Int, condition: Schema.optionalKey(Schema.String), hitCondition: Schema.optionalKey(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))), logMessage: Schema.optionalKey(Schema.String) });
+class Requested extends Schema.Opaque<Requested>()(Schema.Struct({ line: Schema.Int, condition: Schema.optionalKey(Schema.String), hitCondition: Schema.optionalKey(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))), logMessage: Schema.optionalKey(Schema.String) })) {}
 const DefaultFalse = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
 const Arguments = {
     initialize: Schema.Struct({ linesStartAt1: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))) }),
