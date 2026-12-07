@@ -37,14 +37,13 @@ const Backups = Schema.Trim.pipe(Schema.decodeTo(PositiveIntFromString));
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class RotationError extends Schema.TaggedError<RotationError, { readonly brand: unique symbol }>()('RotationError', { retryable: Schema.Boolean, cause: Schema.Unknown }) {}
+class RotationError extends Schema.TaggedError<RotationError, { readonly brand: unique symbol }>()('RotationError', { cause: Schema.Unknown }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const backupPath = (file: string, index: number) => (index === 0 ? file : `${file}.${index}`);
 const isErrno = (cause: unknown, code: string) => Predicate.hasProperty(cause, 'code') && cause.code === code;
-const toRotationError = (retryable: boolean) => (cause: unknown) => RotationError.make({ retryable, cause });
-const fsOp = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: toRotationError(false) });
+const fsOp = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: (cause) => RotationError.make({ cause }) });
 
 const statPath = (file: string): Effect.Effect<Option.Option<BigIntStats>, RotationError> =>
     fsOp(() => stat(file, { bigint: true })).pipe(
@@ -55,7 +54,7 @@ const statPath = (file: string): Effect.Effect<Option.Option<BigIntStats>, Rotat
         ),
     );
 
-const isSameFile = (current: Option.Option<BigIntStats>, target: Pick<BigIntStats, 'dev' | 'ino'>) => Option.exists(current, (info) => info.dev === target.dev && info.ino === target.ino);
+const isSameFile = (target: Pick<BigIntStats, 'dev' | 'ino'>) => (info: BigIntStats) => info.dev === target.dev && info.ino === target.ino;
 const isRotationDue = (info: BigIntStats, bytes: bigint, expiryNs: bigint, maxBytes: bigint) => info.size > 0n && (info.size + bytes > maxBytes || (info.birthtimeNs > 0n ? info.birthtimeNs : info.mtimeNs) <= expiryNs);
 const closeHandle = (handle: FileHandle) => Effect.ignore(fsOp(() => handle.close()));
 
@@ -70,14 +69,14 @@ const writeAll = (handle: FileHandle, payload: Buffer): Effect.Effect<void, Rota
     fsOp(() => handle.write(payload)).pipe(
         Effect.filterOrFail(
             ({ bytesWritten }) => bytesWritten > 0,
-            () => RotationError.make({ retryable: false, cause: new Error('short write to log file') }),
+            () => RotationError.make({ cause: new Error('short write to log file') }),
         ),
         Effect.flatMap(({ bytesWritten }) => writeAll(handle, payload.subarray(bytesWritten))),
         Effect.when(Effect.succeed(payload.byteLength > 0)),
         Effect.asVoid,
     );
 
-const removeLock = (lockPath: string, held: Pick<BigIntStats, 'dev' | 'ino'>) => fsOp(() => rm(lockPath, { force: true })).pipe(Effect.when(statPath(lockPath).pipe(Effect.map((current) => isSameFile(current, held)))), Effect.ignore);
+const removeLock = (lockPath: string, held: Pick<BigIntStats, 'dev' | 'ino'>) => fsOp(() => rm(lockPath, { force: true })).pipe(Effect.when(statPath(lockPath).pipe(Effect.map(Option.exists(isSameFile(held))))), Effect.ignore);
 
 const evictStaleLock = Effect.fnUntraced(function* (lockPath: string) {
     const existing = yield* statPath(lockPath);
@@ -92,14 +91,11 @@ const evictStaleLock = Effect.fnUntraced(function* (lockPath: string) {
 const acquireLockFile = Effect.fnUntraced(function* (rotation: LogRotation) {
     yield* fsOp(() => mkdir(rotation.directory, { recursive: true, mode: 0o700 }));
     const lockPath = `${rotation.file}.lock`;
-    const tryCreateLock = Effect.tryPromise({
-        try: () => open(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600),
-        catch: (cause) => RotationError.make({ retryable: isErrno(cause, 'EEXIST'), cause }),
-    }).pipe(
+    const tryCreateLock = fsOp(() => open(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600)).pipe(
         Effect.flatMap((lockHandle) => fsOp(() => lockHandle.stat({ bigint: true })).pipe(Effect.ensuring(closeHandle(lockHandle)))),
-        Effect.tapError((error) => evictStaleLock(lockPath).pipe(Effect.when(Effect.succeed(error.retryable)))),
+        Effect.tapError((error) => evictStaleLock(lockPath).pipe(Effect.when(Effect.succeed(isErrno(error.cause, 'EEXIST'))))),
     );
-    return yield* Effect.acquireRelease(tryCreateLock.pipe(Effect.retry({ while: (error) => error.retryable, times: LOCK.attempts - 1, schedule: Schedule.spaced(LOCK.retryWait) })), (lockStat) => removeLock(lockPath, lockStat));
+    return yield* Effect.acquireRelease(tryCreateLock.pipe(Effect.retry({ while: (error) => isErrno(error.cause, 'EEXIST'), times: LOCK.attempts - 1, schedule: Schedule.spaced(LOCK.retryWait) })), (lockStat) => removeLock(lockPath, lockStat));
 });
 
 const shiftBackupSlot = (rotation: LogRotation, shifting: boolean, expiryNs: bigint) => (index: number) => {
@@ -123,25 +119,23 @@ const rotate = Effect.fnUntraced(function* (rotation: LogRotation, bytes: bigint
     return yield* openAppend(rotation.file, rotation.directory);
 });
 
-const reopenOrRotate = Effect.fnUntraced(function* (rotation: LogRotation, bytes: bigint, expiryNs: bigint) {
-    const opened = yield* openAppend(rotation.file, rotation.directory);
-    return isRotationDue(opened.stat, bytes, expiryNs, rotation.maxBytes) ? yield* closeHandle(opened.handle).pipe(Effect.andThen(rotate(rotation, bytes, expiryNs))) : opened;
-});
-
-const acquire = Effect.fnUntraced(function* (rotation: LogRotation, handleRef: Ref.Ref<Option.Option<OpenHandle>>, bytes: bigint, expiryNs: bigint) {
-    const previous = yield* Ref.getAndSet(handleRef, Option.none());
-    return yield* Option.match(previous, {
-        onNone: () => rotate(rotation, bytes, expiryNs),
-        onSome: Effect.fnUntraced(function* (held) {
-            const found = yield* statPath(rotation.file);
-            const sameFile = Option.filter(found, (info) => info.dev === held.dev && info.ino === held.ino);
-            return yield* Option.match(sameFile, {
-                onNone: () => closeHandle(held.handle).pipe(Effect.andThen(reopenOrRotate(rotation, bytes, expiryNs))),
-                onSome: (info) => (isRotationDue(info, bytes, expiryNs, rotation.maxBytes) ? closeHandle(held.handle).pipe(Effect.andThen(rotate(rotation, bytes, expiryNs))) : Effect.succeed({ handle: held.handle, stat: info })),
-            });
-        }),
-    });
-});
+const acquire = (rotation: LogRotation, handleRef: Ref.Ref<Option.Option<OpenHandle>>, bytes: bigint, expiryNs: bigint) =>
+    Ref.getAndSet(handleRef, Option.none()).pipe(
+        Effect.flatMap(
+            Option.match({
+                onNone: () => rotate(rotation, bytes, expiryNs),
+                onSome: (held) =>
+                    statPath(rotation.file).pipe(
+                        Effect.map(Option.filter(isSameFile(held))),
+                        Effect.flatMap(Option.match({ onNone: () => closeHandle(held.handle).pipe(Effect.andThen(openAppend(rotation.file, rotation.directory))), onSome: (info) => Effect.succeed({ handle: held.handle, stat: info }) })),
+                        Effect.filterOrElse(
+                            (opened) => !isRotationDue(opened.stat, bytes, expiryNs, rotation.maxBytes),
+                            ({ handle }) => closeHandle(handle).pipe(Effect.andThen(rotate(rotation, bytes, expiryNs))),
+                        ),
+                    ),
+            }),
+        ),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
