@@ -11,6 +11,7 @@ import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { createAncestorAwareIgnoreChecker, createIgnoreChainResolver } from 'nx/src/utils/ignore';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
+import { Support } from '#/support';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -41,11 +42,6 @@ const machinePathMatcher = (root: string): ((text: string) => boolean) => {
     return pattern === undefined ? Function.constFalse : (text) => pattern.test(text);
 };
 
-const ancestorDirs = (at: string): readonly string[] => {
-    const normalized = paths.normalizeRoot(at);
-    return normalized === '.' ? ['.'] : [normalized, ...paths.ancestors(normalized)];
-};
-
 const isUnknownArray = (value: unknown): value is readonly unknown[] => Array.isArray(value);
 
 const collectStrings = (value: unknown, at: string): readonly (readonly [at: string, text: string])[] =>
@@ -56,7 +52,7 @@ const collectStrings = (value: unknown, at: string): readonly (readonly [at: str
         Match.orElse(() => []),
     );
 
-const literalFolder = (output: string) => Array.findFirst(ancestorDirs(posix.normalize(normalizePath(output))), (at) => escapeGlob(at) === at);
+const literalFolder = (output: string) => Array.findFirst(Support.ancestorDirectories(posix.normalize(normalizePath(output))), (at) => escapeGlob(at) === at);
 
 const extractCwds = (merged: unknown): readonly string[] =>
     Schema.decodeUnknownOption(RunOptions)(merged).pipe(
@@ -94,24 +90,28 @@ const selfContaminationViolations = (
     );
 };
 
-const cachedCleanDependents = (tasks: readonly Task[], graph: TaskGraph, projectGraph: ProjectGraph) => {
-    const cleaningIndices = tasks.flatMap((task, index) => (getExecutorNameForTask(task, projectGraph) === CLEANER ? [index] : []));
-    return cleaningIndices.length === 0
-        ? []
-        : (() => {
-              const indexes = new Map(tasks.map(({ id }, index) => [id, index]));
-              const taskDeps = Graph.fromSnapshot({
-                  type: 'directed',
-                  nodes: tasks.map((data, index) => ({ index, data })),
-                  edges: tasks.flatMap(({ id }, source) => [...(graph.dependencies[id] ?? []), ...(graph.continuousDependencies[id] ?? [])].flatMap((edge) => Array.fromNullishOr(indexes.get(edge.id))).map((target) => ({ source, target, data: undefined }))).map((edge, index) => ({ ...edge, index })),
-              });
-              return taskDeps.pipe(
-                  Graph.dfs({ start: cleaningIndices, direction: 'incoming' }),
-                  Graph.values,
-                  Array.filterMap(({ id, cache, target }) => (cache ? Result.succeed({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${CLEANER} task, drop the cache or that dependsOn entry` }) : Result.failVoid)),
-              );
-          })();
+const collectCachedCleanDependents = (tasks: readonly Task[], graph: TaskGraph, cleaningIndices: Array.NonEmptyReadonlyArray<number>) => {
+    const indexes = new Map(tasks.map(({ id }, index) => [id, index]));
+    const taskDependencies = Graph.fromSnapshot({
+        type: 'directed',
+        nodes: tasks.map((data, index) => ({ index, data })),
+        edges: tasks.flatMap(({ id }, source) => [...(graph.dependencies[id] ?? []), ...(graph.continuousDependencies[id] ?? [])].flatMap((edge) => Array.fromNullishOr(indexes.get(edge.id))).map((target) => ({ source, target, data: undefined }))).map((edge, index) => ({ ...edge, index })),
+    });
+    return taskDependencies.pipe(
+        Graph.dfs({ start: cleaningIndices, direction: 'incoming' }),
+        Graph.values,
+        Array.filterMap(({ id, cache, target }) => (cache ? Result.succeed({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${CLEANER} task, drop the cache or that dependsOn entry` }) : Result.failVoid)),
+    );
 };
+
+const cachedCleanDependents = (tasks: readonly Task[], graph: TaskGraph, projectGraph: ProjectGraph) =>
+    Array.match(
+        tasks.flatMap((task, index) => (getExecutorNameForTask(task, projectGraph) === CLEANER ? [index] : [])),
+        {
+            onEmpty: Array.empty<{ readonly sourceProject: string; readonly message: string }>,
+            onNonEmpty: (cleaningIndices) => collectCachedCleanDependents(tasks, graph, cleaningIndices),
+        },
+    );
 
 const inspectCacheable = (root: string, nxJson: NxJsonConfiguration, projectGraph: ProjectGraph, graph: TaskGraph, roots: ProjectRootMappings, cacheable: readonly Task[]) =>
     cacheable.length === 0
@@ -190,7 +190,7 @@ const rule = createConformanceRule({
                 ...outputFolders
                     .filter(({ base }) => paths.isContained(base))
                     .flatMap((inner) =>
-                        ancestorDirs(inner.base)
+                        Support.ancestorDirectories(inner.base)
                             .flatMap((folder) => writersByFolder[folder] ?? [])
                             .filter((outer) => outer.owner !== inner.owner)
                             .map((outer) => ({ sourceProject: outer.project, message: `${outer.label} writes ${outer.base}, which holds ${inner.base} of ${inner.label}` })),

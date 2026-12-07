@@ -4,14 +4,13 @@ import { createConformanceRule } from '@nx/conformance';
 import { escapeGlob, type ExecutorContext, type ProjectGraph, type ProjectGraphProjectNode, readNxJson, readProjectsConfigurationFromProjectGraph, readTargetOptions, type TargetConfiguration } from '@nx/devkit';
 import { createTaskId, expandDependencyConfigSyntaxSugar, findMatchingTargetNames, normalizeDependencyConfigDefinition, resolveCommandSyntacticSugar } from '@nx/devkit/internal';
 import { Ajv } from 'ajv';
-import { Array, Formatter, Option, pipe, Record, Result, Schema, Struct } from 'effect';
+import { Array, Boolean, Formatter, Option, pipe, Record, Result, Schema, Struct } from 'effect';
+import { Support } from '#/support';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const PROJECT_VALIDATOR = new Ajv({ strict: false, allErrors: true });
 const VALIDATE_PROJECT = PROJECT_VALIDATOR.compile(Result.getOrThrow(Schema.decodeUnknownResult(Schema.Record(Schema.String, Schema.Unknown))(createRequire(import.meta.url)('nx/schemas/project-schema.json'))));
-const ENCODE_JSON = Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
-const formatJson = (value: unknown): string => Result.getOrElse(ENCODE_JSON(value), () => Formatter.format(value));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,17 +26,19 @@ const normalizeTarget = (target: TargetConfiguration, id: string): Result.Result
 
 const resolveTransitiveOwners = (start: string, depended: string, projectGraph: ProjectGraph): readonly string[] => {
     const visited = new Set([start]);
+    const visitNeighbor = (neighbor: string): readonly string[] => {
+        visited.add(neighbor);
+        return Option.match(Option.fromUndefinedOr(projectGraph.nodes[neighbor]), {
+            onNone: Array.empty<string>,
+            onSome: (node) => (depended in (node.data.targets ?? {}) ? [neighbor] : walk(neighbor)),
+        });
+    };
     const walk = (project: string): readonly string[] =>
         (projectGraph.dependencies[project] ?? []).flatMap(({ target: neighbor }) =>
-            visited.has(neighbor)
-                ? []
-                : (() => {
-                      visited.add(neighbor);
-                      return Option.match(Option.fromUndefinedOr(projectGraph.nodes[neighbor]), {
-                          onNone: Array.empty<string>,
-                          onSome: (node) => (depended in (node.data.targets ?? {}) ? [neighbor] : walk(neighbor)),
-                      });
-                  })(),
+            Boolean.match(visited.has(neighbor), {
+                onTrue: Array.empty<string>,
+                onFalse: () => visitNeighbor(neighbor),
+            }),
         );
     return walk(start);
 };
@@ -57,12 +58,12 @@ const danglingImplicitDependencies = (nodes: readonly ProjectGraphProjectNode[],
     return nodes.flatMap(({ name, data }) =>
         (data.implicitDependencies ?? [])
             .filter((entry) => {
-                const ref = entry.startsWith('!') ? entry.slice(1) : entry;
-                return ref === '' || (!ref.startsWith('tag:') && !(isGlob(ref) ? projectNames.some((candidate) => posix.matchesGlob(candidate, ref)) : ref in graphNodes));
+                const reference = entry.startsWith('!') ? entry.slice(1) : entry;
+                return reference === '' || (!reference.startsWith('tag:') && !(isGlob(reference) ? projectNames.some((candidate) => posix.matchesGlob(candidate, reference)) : reference in graphNodes));
             })
             .map((entry) => ({
                 sourceProject: name,
-                message: `${name} implicitDependencies entry ${formatJson(entry)} names no project in the workspace`,
+                message: `${name} implicitDependencies entry ${Support.formatJson(entry)} names no project in the workspace`,
             })),
     );
 };
@@ -127,7 +128,7 @@ const rule = createConformanceRule({
                 ),
             ...dependsOnEntries
                 .filter(({ stated, expanded }) => !expanded.some((selected) => selected.dependencies === true || (stated.projects === undefined && isGlob(stated.target)) || selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))))
-                .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${formatJson(entry)} names no target, name an existing one or drop it` })),
+                .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Support.formatJson(entry)} names no target, name an existing one or drop it` })),
             ...Array.dedupeWith(
                 dependsOnEntries
                     .flatMap(({ name, target, expanded }) => expanded.filter(({ target: depended }) => forwardingNames.has(depended)).map(({ target: depended, projects: owners, dependencies }) => ({ name, target, depended, owners, dependencies })))

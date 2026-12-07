@@ -7,6 +7,7 @@ import { paths } from '@rasm/nx/paths';
 import { Ajv } from 'ajv';
 import { Array, Cause, Effect, Formatter, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
+import { Support } from '#/support';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,6 +15,7 @@ const FABRICATED_TAG = /^(?:technology|os|host):/iu;
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const;
 const COLLECTION_FIELDS = ['executors', 'generators'] as const;
 const PRIVATE_PUBLISH_FIELDS = ['publishConfig', 'license', 'repository'] as const;
+const REMOVED_TS_OPTIONS = ['baseUrl', 'out', 'outFile', 'charset', 'downlevelIteration', 'importsNotUsedAsValues', 'keyofStringsOnly', 'noImplicitUseStrict', 'noStrictGenericChecks', 'preserveValueImports', 'suppressExcessPropertyErrors', 'suppressImplicitAnyIndexErrors'] as const;
 const TSCONFIG_FILE = /^tsconfig(?:\..+)?\.json$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -42,20 +44,7 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
     }),
 ) {}
 
-const RemovedTsOptions = Schema.Struct({
-    baseUrl: Schema.optionalKey(Schema.Unknown),
-    out: Schema.optionalKey(Schema.Unknown),
-    outFile: Schema.optionalKey(Schema.Unknown),
-    charset: Schema.optionalKey(Schema.Unknown),
-    downlevelIteration: Schema.optionalKey(Schema.Unknown),
-    importsNotUsedAsValues: Schema.optionalKey(Schema.Unknown),
-    keyofStringsOnly: Schema.optionalKey(Schema.Unknown),
-    noImplicitUseStrict: Schema.optionalKey(Schema.Unknown),
-    noStrictGenericChecks: Schema.optionalKey(Schema.Unknown),
-    preserveValueImports: Schema.optionalKey(Schema.Unknown),
-    suppressExcessPropertyErrors: Schema.optionalKey(Schema.Unknown),
-    suppressImplicitAnyIndexErrors: Schema.optionalKey(Schema.Unknown),
-});
+const RemovedTsOptions = Schema.Struct(Struct.Record(REMOVED_TS_OPTIONS, Schema.optionalKey(Schema.Unknown)));
 
 const TsConfig = Schema.Struct({
     exclude: Schema.String.pipe(Schema.Array, Schema.optionalKey),
@@ -78,8 +67,6 @@ const NX_MANIFEST = readModulePackageJson('nx', [import.meta.dirname]).packageJs
 const NX_VALIDATOR = new Ajv({ strict: false, allErrors: true });
 const VALIDATE_NX = NX_VALIDATOR.compile(Result.getOrThrow(Schema.decodeUnknownResult(Schema.Record(Schema.String, Schema.Unknown))(require('nx/schemas/nx-schema.json'))));
 const ALIGNED_PACKAGES = new Set([NX_MANIFEST.name, ...(readNxMigrateConfig(NX_MANIFEST).packageGroup ?? []).filter(({ version }) => version === '*').map(({ package: name }) => name)]);
-const ENCODE_JSON = Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
-const formatJson = (value: unknown): string => Result.getOrElse(ENCODE_JSON(value), () => Formatter.format(value));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -102,8 +89,8 @@ const concreteExportTargets = (value: unknown): readonly string[] =>
     );
 
 const subpathSymmetryViolations = (name: string, field: 'exports' | 'imports', source: Record.ReadonlyRecord<string, unknown>, published: Record.ReadonlyRecord<string, unknown>) => [
-    ...Array.difference(Record.keys(source), Record.keys(published)).map((key) => ({ sourceProject: name, message: `${name} publishConfig.${field} is missing subpath ${formatJson(key)} declared in ${field}` })),
-    ...Array.difference(Record.keys(published), Record.keys(source)).map((key) => ({ sourceProject: name, message: `${name} publishConfig.${field} declares extra subpath ${formatJson(key)} absent from ${field}` })),
+    ...Array.difference(Record.keys(source), Record.keys(published)).map((key) => ({ sourceProject: name, message: `${name} publishConfig.${field} is missing subpath ${Support.formatJson(key)} declared in ${field}` })),
+    ...Array.difference(Record.keys(published), Record.keys(source)).map((key) => ({ sourceProject: name, message: `${name} publishConfig.${field} declares extra subpath ${Support.formatJson(key)} absent from ${field}` })),
 ];
 
 const collectionViolations = (tree: Tree, name: string, root: string, manifest: PackageManifest) =>
@@ -112,14 +99,14 @@ const collectionViolations = (tree: Tree, name: string, root: string, manifest: 
             onNone: Array.empty<{ readonly sourceProject: string; readonly message: string }>,
             onSome: (relative) => {
                 const collectionPath = joinPathFragments(root, relative);
-                const collectionDir = posix.dirname(collectionPath);
+                const collectionDirectory = posix.dirname(collectionPath);
                 return tree.exists(collectionPath)
                     ? Option.match(readJson(tree, collectionPath, CollectionManifest), {
                           onNone: Array.empty<{ readonly sourceProject: string; readonly message: string }>,
                           onSome: (parsed) =>
                               Record.toEntries(parsed[field] ?? {}).flatMap(([entryName, entry]) => {
-                                  const schemaPath = Predicate.isString(entry) || entry.schema === undefined ? undefined : joinPathFragments(collectionDir, entry.schema);
-                                  return schemaPath === undefined || tree.exists(schemaPath) ? [] : [{ sourceProject: name, message: `${name} ${field} entry ${formatJson(entryName)} schema points to missing file ${schemaPath}` }];
+                                  const schemaPath = Predicate.isString(entry) || entry.schema === undefined ? undefined : joinPathFragments(collectionDirectory, entry.schema);
+                                  return schemaPath === undefined || tree.exists(schemaPath) ? [] : [{ sourceProject: name, message: `${name} ${field} entry ${Support.formatJson(entryName)} schema points to missing file ${schemaPath}` }];
                               }),
                       })
                     : [{ sourceProject: name, message: `${name} ${field} points to missing file ${collectionPath}` }];
@@ -134,39 +121,39 @@ const exportAndImportViolations = (tree: Tree, name: string, root: string, { exp
               concreteExportTargets(target)
                   .map((entry) => joinPathFragments(root, entry))
                   .filter((resolved) => !tree.exists(resolved))
-                  .map((resolved) => ({ sourceProject: name, message: `${name} exports[${formatJson(subpath)}] points to missing file ${resolved}` })),
+                  .map((resolved) => ({ sourceProject: name, message: `${name} exports[${Support.formatJson(subpath)}] points to missing file ${resolved}` })),
           )
         : []),
     ...(rawImports !== undefined && publishConfig?.exports !== undefined && publishConfig.imports === undefined ? [{ sourceProject: name, message: `${name} declares imports without publishConfig.imports on a package with publishConfig.exports` }] : []),
     ...(rawImports !== undefined && publishConfig?.imports !== undefined ? subpathSymmetryViolations(name, 'imports', rawImports, publishConfig.imports) : []),
 ];
 
-const publishDisciplineViolations = (tree: Tree, name: string, root: string, pkg: PackageManifest) => {
+const publishDisciplineViolations = (tree: Tree, name: string, root: string, manifest: PackageManifest) => {
     const normalizedRoot = paths.normalizeRoot(root);
     const isPluginPackage = tree.exists(joinPathFragments(root, '.claude-plugin/plugin.json'));
-    return Match.value({ isWorkspaceRoot: normalizedRoot === '.', isPrivate: pkg.private === true, isPublishable: pkg.private !== true && pkg.version !== undefined }).pipe(
+    return Match.value({ isWorkspaceRoot: normalizedRoot === '.', isPrivate: manifest.private === true, isPublishable: manifest.private !== true && manifest.version !== undefined }).pipe(
         Match.when({ isWorkspaceRoot: true }, Array.empty<{ readonly sourceProject: string; readonly message: string }>),
         Match.when({ isPrivate: true }, () => [
-            ...PRIVATE_PUBLISH_FIELDS.filter((field) => pkg[field] !== undefined).map((field) => ({ sourceProject: name, message: `${name} is private and declares dead ${field}, drop it or publish the package` })),
-            ...(!isPluginPackage && pkg.files !== undefined ? [{ sourceProject: name, message: `${name} is private and declares dead files, drop it or publish the package` }] : []),
+            ...PRIVATE_PUBLISH_FIELDS.filter((field) => manifest[field] !== undefined).map((field) => ({ sourceProject: name, message: `${name} is private and declares dead ${field}, drop it or publish the package` })),
+            ...(!isPluginPackage && manifest.files !== undefined ? [{ sourceProject: name, message: `${name} is private and declares dead files, drop it or publish the package` }] : []),
         ]),
         Match.when({ isPublishable: true }, () => [
-            ...(pkg.license === undefined ? [{ sourceProject: name, message: `${name} is publishable and omits license` }] : []),
-            ...(pkg.repository === undefined ? [{ sourceProject: name, message: `${name} is publishable and omits repository` }] : []),
-            ...(pkg.files === undefined || pkg.files.length === 0 ? [{ sourceProject: name, message: `${name} is publishable and omits files` }] : []),
-            ...(pkg.publishConfig === undefined ? [{ sourceProject: name, message: `${name} is publishable and omits publishConfig` }] : []),
-            ...(pkg.name?.startsWith('@') === true && pkg.publishConfig !== undefined && pkg.publishConfig.access === undefined ? [{ sourceProject: name, message: `${name} is a scoped publishable package and omits publishConfig.access` }] : []),
+            ...(manifest.license === undefined ? [{ sourceProject: name, message: `${name} is publishable and omits license` }] : []),
+            ...(manifest.repository === undefined ? [{ sourceProject: name, message: `${name} is publishable and omits repository` }] : []),
+            ...(manifest.files === undefined || manifest.files.length === 0 ? [{ sourceProject: name, message: `${name} is publishable and omits files` }] : []),
+            ...(manifest.publishConfig === undefined ? [{ sourceProject: name, message: `${name} is publishable and omits publishConfig` }] : []),
+            ...(manifest.name?.startsWith('@') === true && manifest.publishConfig !== undefined && manifest.publishConfig.access === undefined ? [{ sourceProject: name, message: `${name} is a scoped publishable package and omits publishConfig.access` }] : []),
         ]),
         Match.orElse(Array.empty<{ readonly sourceProject: string; readonly message: string }>),
     );
 };
 
-const isRedundantDistExclude = (exclude: readonly string[] | undefined): boolean =>
-    exclude?.length === 1 &&
-    (() => {
-        const normalized = posix.normalize(normalizePath(exclude[0] ?? '')).replace(/\/+$/u, '');
-        return normalized === 'dist' || normalized === 'dist/**';
-    })();
+const isDistPattern = (entry: string): boolean => {
+    const normalized = posix.normalize(normalizePath(entry)).replace(/\/+$/u, '');
+    return normalized === 'dist' || normalized === 'dist/**';
+};
+
+const isRedundantDistExclude = (exclude: readonly string[] | undefined): boolean => exclude?.length === 1 && exclude.some(isDistPattern);
 
 const tsconfigViolations = (tree: Tree, name: string, root: string) =>
     tree
@@ -195,24 +182,24 @@ const packageViolations = (tree: Tree, nodes: readonly ProjectGraphProjectNode[]
                 name,
                 data: { root },
             },
-            manifest,
+            manifest: maybeManifest,
         }) => {
-            const distPkg = joinPathFragments(root, 'dist/package.json');
+            const distManifest = joinPathFragments(root, 'dist/package.json');
             return [
                 ...tsconfigViolations(tree, name, root),
-                ...Option.match(manifest, {
+                ...Option.match(maybeManifest, {
                     onNone: Array.empty<{ readonly sourceProject: string; readonly message: string }>,
-                    onSome: (pkg) => [
-                        ...(tree.exists(distPkg) ? [{ sourceProject: name, message: `${name} emits ${distPkg}, which breaks Node ESM package resolution inside dist` }] : []),
-                        ...((pkg.files ?? []).some((entry) => posix.normalize(normalizePath(entry)) === 'dist/package.json') ? [{ sourceProject: name, message: `${name} lists dist/package.json in package.json files` }] : []),
+                    onSome: (manifest) => [
+                        ...(tree.exists(distManifest) ? [{ sourceProject: name, message: `${name} emits ${distManifest}, which breaks Node ESM package resolution inside dist` }] : []),
+                        ...((manifest.files ?? []).some((entry) => posix.normalize(normalizePath(entry)) === 'dist/package.json') ? [{ sourceProject: name, message: `${name} lists dist/package.json in package.json files` }] : []),
                         ...DEPENDENCY_FIELDS.flatMap((field) =>
-                            Record.toEntries(pkg[field] ?? {})
-                                .filter(([dep, version]) => version.startsWith('workspace:') && !workspacePackages.has(dep))
-                                .map(([dep]) => ({ sourceProject: name, message: `${name} depends on workspace package ${dep}, which no workspace project provides` })),
+                            Record.toEntries(manifest[field] ?? {})
+                                .filter(([dependency, version]) => version.startsWith('workspace:') && !workspacePackages.has(dependency))
+                                .map(([dependency]) => ({ sourceProject: name, message: `${name} depends on workspace package ${dependency}, which no workspace project provides` })),
                         ),
-                        ...publishDisciplineViolations(tree, name, root, pkg),
-                        ...exportAndImportViolations(tree, name, root, pkg),
-                        ...collectionViolations(tree, name, root, pkg),
+                        ...publishDisciplineViolations(tree, name, root, manifest),
+                        ...exportAndImportViolations(tree, name, root, manifest),
+                        ...collectionViolations(tree, name, root, manifest),
                     ],
                 }),
             ];
@@ -248,7 +235,7 @@ const rule = createConformanceRule({
                 ...nodes.flatMap(({ name, data: { metadata } }) =>
                     METADATA_CHECKS.flatMap(({ field, valid, hint }) => {
                         const value: unknown = metadata?.[field];
-                        return value === undefined || valid(value) ? [] : [{ sourceProject: name, message: `${name} states invalid metadata.${field} ${formatJson(value)}, ${hint}` }];
+                        return value === undefined || valid(value) ? [] : [{ sourceProject: name, message: `${name} states invalid metadata.${field} ${Support.formatJson(value)}, ${hint}` }];
                     }),
                 ),
                 ...packageViolations(tree, nodes),
