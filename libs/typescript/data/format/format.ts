@@ -1,9 +1,11 @@
-import { Array, BigDecimal, type ByteSize, Data, DateTime, Duration, Function, Option, Result, Schema } from 'effect';
+import { Array, BigDecimal, type ByteSize, Data, DateTime, Duration, Function, Option, type Record, Result, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Amount = number | bigint | BigDecimal.BigDecimal;
 type Instant = DateTime.DateTime | Intl.FormattableTemporalObject;
+type ByteUnit = (typeof BYTE_UNITS)[number];
+type PluralNoun = Partial<Record.ReadonlyRecord<Intl.LDMLPluralRule, string>> & { readonly other: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,6 +35,8 @@ class Format extends Data.Class<{
     readonly timeZone?: string;
     readonly relativeNumeric?: Intl.RelativeTimeFormatNumeric;
 }> {
+    // --- [CACHES]
+
     static readonly #plural = Function.memoize((self: Format) => new Intl.PluralRules(self.locales, DIGITS));
     static readonly #count = Function.memoize((self: Format) => new Intl.NumberFormat(self.locales, { ...DIGITS, useGrouping: self.useGrouping, signDisplay: 'negative' }));
     static readonly #numeral = Function.memoize((self: Format) => new Intl.NumberFormat(self.locales, { useGrouping: false, signDisplay: 'negative' }));
@@ -50,17 +54,21 @@ class Format extends Data.Class<{
     static readonly #caches = Function.memoize((_self: Format) => ({
         lists: new Map<Intl.ListFormatType, Intl.ListFormat>(),
         units: new Map<string, Map<Intl.NumberFormatOptions['unitDisplay'], Intl.NumberFormat>>(),
-        bytes: new Map<(typeof BYTE_UNITS)[number], Intl.NumberFormat>(),
+        bytes: new Map<ByteUnit, Intl.NumberFormat>(),
         names: new Map<Intl.DisplayNamesType, Intl.DisplayNames>(),
     }));
 
-    readonly count = (amount: Amount, noun?: Readonly<Partial<Record<Intl.LDMLPluralRule, string>>> & { readonly other: string }) => {
+    // --- [FORMATTERS]
+
+    readonly count = (amount: Amount, noun?: PluralNoun) => {
         const rendered = Format.#count(this).format(toNumeric(amount));
-        if (noun === undefined) {
-            return rendered;
-        }
-        const category = Format.#plural(this).select(BigDecimal.isBigDecimal(amount) ? BigDecimal.toNumberUnsafe(amount) : Number(amount));
-        return `${rendered} ${noun[category] ?? noun.other}`;
+        return Option.match(Option.fromUndefinedOr(noun), {
+            onNone: () => rendered,
+            onSome: (forms) => {
+                const category = Format.#plural(this).select(BigDecimal.isBigDecimal(amount) ? BigDecimal.toNumberUnsafe(amount) : Number(amount));
+                return `${rendered} ${forms[category] ?? forms.other}`;
+            },
+        });
     };
     readonly numeral = (value: number | bigint, total: number | bigint = value) => {
         const format = Format.#numeral(this);
@@ -94,45 +102,13 @@ class Format extends Data.Class<{
             .format(items);
     readonly duration = (elapsed: Duration.Input | Temporal.Duration) => {
         const spans = Format.#spans(this);
-        if (typeof Temporal !== 'undefined' && elapsed instanceof Temporal.Duration) {
-            return elapsed.blank ? spans.zero.format({ milliseconds: 0 }) : spans.whole.format(elapsed);
-        }
-        const span = Duration.fromInputUnsafe(elapsed);
-        if (!Duration.isFinite(span)) {
-            return Format.#count(this).format(Duration.toMillis(span));
-        }
-        if (Duration.isZero(span)) {
-            return spans.zero.format({ milliseconds: 0 });
-        }
-        const nanos = Duration.toNanosUnsafe(span);
-        if (nanos > -1_000_000n && nanos < 1_000_000n) {
-            return spans.whole.format({ microseconds: Number(nanos / 1000n), nanoseconds: Number(nanos % 1000n) });
-        }
-        const millis = roundNanos(nanos, 6);
-        if (millis > -1000n && millis < 1000n) {
-            return spans.whole.format({ milliseconds: Number(millis) });
-        }
-        const tenths = roundNanos(nanos, 8);
-        if (tenths > -600n && tenths < 600n) {
-            return spans.tenths.format({ seconds: Number(tenths / 10n), milliseconds: Number((tenths % 10n) * 100n) });
-        }
-        const { days, hours, minutes, seconds } = Duration.parts(Duration.nanos(roundNanos(nanos, 9) * 1_000_000_000n));
-        return spans.whole.format({ days, hours, minutes, seconds });
+        return isTemporalDuration(elapsed) ? formatTemporalDuration(elapsed, spans) : formatEffectDuration(Duration.fromInputUnsafe(elapsed), spans, Format.#count(this));
     };
     readonly relative = (offset: Duration.Input) => {
         const span = Duration.fromInputUnsafe(offset);
         const [initialUnit, initialTo, from] = relativeUnit(span);
         const raw = initialTo(span);
-        if (!Number.isFinite(raw)) {
-            return Format.#count(this).format(raw);
-        }
-        const rounded = raw < 0 ? -Math.round(-raw) : Math.round(raw);
-        if (rounded === 0) {
-            return Format.#relative(this).format(rounded, initialUnit);
-        }
-        const next = from(rounded);
-        const [unit, to] = relativeUnit(next);
-        return Format.#relative(this).format(Math.round(to(next)), unit);
+        return Number.isFinite(raw) ? formatFiniteRelative(raw, initialUnit, from, Format.#relative(this)) : Format.#count(this).format(raw);
     };
     readonly date = (value: Instant) => Format.#date(this).format(toTemporalOrMillis(value));
     readonly dateRange = (start: Instant, end: Instant) => Format.#date(this).formatRange(toTemporalOrMillis(start), toTemporalOrMillis(end));
@@ -144,14 +120,35 @@ class Format extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toNumeric = (value: Amount): number | bigint | Intl.StringNumericLiteral => {
-    if (!BigDecimal.isBigDecimal(value)) {
-        return value;
-    }
+const isTemporalDuration = (value: Duration.Input | Temporal.Duration): value is Temporal.Duration => typeof Temporal !== 'undefined' && value instanceof Temporal.Duration;
+const formatBigDecimalNumeric = (value: BigDecimal.BigDecimal): number | Intl.StringNumericLiteral => {
     const text = BigDecimal.format(value);
     return isNumericLiteral(text) ? text : Number(text);
 };
+const toNumeric = (value: Amount): number | bigint | Intl.StringNumericLiteral => (BigDecimal.isBigDecimal(value) ? formatBigDecimalNumeric(value) : value);
 const roundNanos = (nanos: bigint, scale: number) => BigDecimal.round(BigDecimal.make(nanos, scale), { scale: 0, mode: 'half-from-zero' }).value;
+const formatFiniteNanos = (nanos: bigint, spans: { readonly whole: Intl.DurationFormat; readonly tenths: Intl.DurationFormat }): string =>
+    Option.firstSomeOf([
+        Option.liftPredicate(nanos, (value) => value > -1_000_000n && value < 1_000_000n).pipe(Option.map((value) => spans.whole.format({ microseconds: Number(value / 1000n), nanoseconds: Number(value % 1000n) }))),
+        Option.liftPredicate(roundNanos(nanos, 6), (millis) => millis > -1000n && millis < 1000n).pipe(Option.map((millis) => spans.whole.format({ milliseconds: Number(millis) }))),
+        Option.liftPredicate(roundNanos(nanos, 8), (tenths) => tenths > -600n && tenths < 600n).pipe(Option.map((tenths) => spans.tenths.format({ seconds: Number(tenths / 10n), milliseconds: Number((tenths % 10n) * 100n) }))),
+    ]).pipe(
+        Option.getOrElse(() => {
+            const { days, hours, minutes, seconds } = Duration.parts(Duration.nanos(roundNanos(nanos, 9) * 1_000_000_000n));
+            return spans.whole.format({ days, hours, minutes, seconds });
+        }),
+    );
+const formatTemporalDuration = (elapsed: Temporal.Duration, spans: { readonly whole: Intl.DurationFormat; readonly zero: Intl.DurationFormat }) => (elapsed.blank ? spans.zero.format({ milliseconds: 0 }) : spans.whole.format(elapsed));
+const formatFiniteRelative = (raw: number, initialUnit: Intl.RelativeTimeFormatUnit, from: (value: number) => Duration.Duration, formatter: Intl.RelativeTimeFormat) => {
+    const rounded = raw < 0 ? -Math.round(-raw) : Math.round(raw);
+    const next = rounded === 0 ? undefined : from(rounded);
+    const [unit, to] = next === undefined ? [initialUnit, undefined] : relativeUnit(next);
+    return formatter.format(to === undefined || next === undefined ? rounded : Math.round(to(next)), unit);
+};
+const formatEffectDuration = (span: Duration.Duration, spans: { readonly whole: Intl.DurationFormat; readonly zero: Intl.DurationFormat; readonly tenths: Intl.DurationFormat }, countFormat: Intl.NumberFormat): string => {
+    const finite = () => (Duration.isZero(span) ? spans.zero.format({ milliseconds: 0 }) : formatFiniteNanos(Duration.toNanosUnsafe(span), spans));
+    return Duration.isFinite(span) ? finite() : countFormat.format(Duration.toMillis(span));
+};
 const relativeUnit = (span: Duration.Duration) => Array.findFirst(RELATIVE_UNITS, ([, to]) => Math.abs(to(span)) >= 1).pipe(Option.getOrElse(() => Array.lastNonEmpty(RELATIVE_UNITS)));
 const toTemporalOrMillis = (value: Instant): number | Intl.FormattableTemporalObject => (DateTime.isDateTime(value) ? DateTime.toEpochMillis(value) : value);
 
