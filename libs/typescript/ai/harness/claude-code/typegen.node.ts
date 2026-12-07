@@ -1,9 +1,9 @@
 import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
 import * as NodeServices from '@effect/platform-node/NodeServices';
-import { classifyErrno } from '@rasm/process/errno';
+import { systemError } from '@rasm/process/errno';
 import { spawn } from '@rasm/process/spawn';
 import { ProcessTree } from '@rasm/process/tree';
-import { Cause, Config, Effect, Fiber, FileSystem, Function, Latch, Option, Path, PlatformError, Predicate, Record, Result, Schema, Stream } from 'effect';
+import { Cause, Config, Effect, Fiber, FileSystem, Function, Latch, Option, Path, Record, Result, Schema, Stream } from 'effect';
 import { type ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -31,7 +31,7 @@ const hangUp = Effect.fnUntraced(function* (session: ChildProcessSpawner.ChildPr
         ({ pid, command }) =>
             Effect.try({
                 try: () => process.kill(pid, 'SIGHUP'),
-                catch: (cause) => PlatformError.systemError({ _tag: classifyErrno(Predicate.hasProperty(cause, 'code') && Predicate.isString(cause.code) ? cause.code : undefined), module: 'process', method: 'kill', pathOrDescriptor: command, cause }),
+                catch: (cause) => systemError({ module: 'process', method: 'kill', pathOrDescriptor: command, cause }),
             }).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void)),
         { discard: true },
     );

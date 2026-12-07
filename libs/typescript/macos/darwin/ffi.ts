@@ -3,7 +3,7 @@ import type { DynamicLibrary, FunctionSignature, WrappedFunctionFromSignature } 
 import { constants, endianness } from 'node:os';
 import { getSystemErrorMap } from 'node:util';
 import { isDataView } from 'node:util/types';
-import { classifyErrno } from '@rasm/process/errno';
+import { systemError } from '@rasm/process/errno';
 import { Array, Context, Effect, Layer, Option, PlatformError, Record, Result, Struct } from 'effect';
 import { sdk } from '#/sdk';
 
@@ -100,7 +100,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             const buffer = Buffer.alloc(256);
             const end = native.strerror_r(code, buffer, buffer.byteLength) === 0 ? buffer.indexOf(0) : -2;
             const message = end === -2 ? 'unknown error' : buffer.toString('utf-8', 0, end === -1 ? buffer.byteLength : end);
-            return PlatformError.systemError({ _tag: classifyErrno(name), ...call, description: `${message} (${name ?? code})` });
+            return systemError({ ...call, code: name, description: `${message} (${name ?? code})` });
         };
         const failMach = (call: Call, code: number) =>
             PlatformError.systemError({

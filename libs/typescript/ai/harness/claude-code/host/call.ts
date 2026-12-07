@@ -1,6 +1,6 @@
-import { classifyErrno } from '@rasm/process/errno';
+import { systemError } from '@rasm/process/errno';
 import type { EventName } from 'claude-code';
-import { Effect, Formatter, Function, PlatformError, Predicate, String } from 'effect';
+import { Effect, Formatter, Function, PlatformError, String } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -10,8 +10,7 @@ const splitEvent = (event: EventName) => {
 };
 const engineError = (event: EventName, subject: string) => (cause: unknown) => {
     const description = Error.isError(cause) && cause.message !== '' ? cause.message : Formatter.format(cause);
-    const code = Predicate.hasProperty(cause, 'code') && Predicate.isString(cause.code) ? cause.code : / failed(?: to start)?: (?<code>E[A-Z0-9]+)$/u.exec(description)?.groups?.['code'];
-    return PlatformError.isPlatformError(cause) ? cause : PlatformError.systemError({ _tag: classifyErrno(code), ...splitEvent(event), pathOrDescriptor: subject, description, cause });
+    return PlatformError.isPlatformError(cause) ? cause : systemError({ ...splitEvent(event), pathOrDescriptor: subject, description, cause, code: / failed(?: to start)?: (?<code>E[A-Z0-9]+)$/u.exec(description)?.groups?.['code'] });
 };
 const call = Effect.fnUntraced(function* <A>(event: EventName, subject: string, run: (signal: AbortSignal) => PromiseLike<A>, refusal: (answer: A) => string | undefined = Function.constUndefined) {
     const answer = yield* Effect.tryPromise({ try: run, catch: engineError(event, subject) });

@@ -1,5 +1,5 @@
 import type { constants } from 'node:os';
-import { Option, type PlatformError, Record } from 'effect';
+import { Array, type Cause, Option, PlatformError, Predicate, pipe, Record } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -26,12 +26,17 @@ const TAGS: Record.ReadonlyRecord<string, PlatformError.SystemErrorTag> = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const classifyErrno = (code: string | undefined): PlatformError.SystemErrorTag =>
-    Option.fromUndefinedOr(code).pipe(
-        Option.flatMap((key) => Record.get(TAGS, key)),
-        Option.getOrElse(() => 'Unknown' as const),
-    );
+const systemError = ({ code, ...options }: Omit<PlatformError.SystemError, keyof Cause.YieldableError | '_tag'> & { readonly cause?: unknown; readonly code?: string | undefined }): PlatformError.PlatformError =>
+    PlatformError.systemError({
+        ...options,
+        _tag: pipe(
+            [Predicate.hasProperty(options.cause, 'code') && options.cause.code, code],
+            Array.filter(Predicate.isString),
+            Array.findFirst((key) => Record.get(TAGS, key)),
+            Option.getOrElse(() => 'Unknown' as const),
+        ),
+    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { classifyErrno };
+export { systemError };

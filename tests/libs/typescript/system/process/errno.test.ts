@@ -1,9 +1,9 @@
 import { assert, describe, it } from '@effect/vitest';
-import { classifyErrno } from '@rasm/process/errno';
+import { systemError } from '@rasm/process/errno';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(classifyErrno, () => {
+describe(systemError, () => {
     it.each([
         { code: 'ENOENT', expected: 'NotFound' },
         { code: 'ESRCH', expected: 'NotFound' },
@@ -31,6 +31,6 @@ describe(classifyErrno, () => {
         { code: 'constructor', expected: 'Unknown' },
         { code: '__proto__', expected: 'Unknown' },
     ])('classifies $code as $expected', ({ code, expected }) => {
-        assert.strictEqual(classifyErrno(code), expected);
+        assert.strictEqual(systemError({ module: 'os', method: 'call', code }).reason._tag, expected);
     });
 });
