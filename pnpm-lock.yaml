@@ -27,6 +27,9 @@ catalogs:
     '@azure/storage-blob':
       specifier: 12.35.0-beta.1
       version: 12.35.0-beta.1
+    '@babel/helper-validator-identifier':
+      specifier: 8.1.5
+      version: 8.1.5
     '@bufbuild/protobuf':
       specifier: 2.17.0
       version: 2.17.0
@@ -651,6 +654,7 @@ overrides:
 patchedDependencies:
   '@leeoniya/ufuzzy@1.0.19': 0e3049ebb3beddbcb20a9da53f2ba459dbe663c8b9ca905f3a562d9d36d1a4c0
   '@types/node@26.6.11': 8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d
+  culori@4.0.2: cfd7b28f49e907b9fd6ea6874e36e705172883d12ad537d13bccdf1ba5f5cf97
   effect@4.2.1: a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2
   spectral.js@3.0.0: 01bfc3fa333f7e3016588bd3847bcffb96725d36597cf3ec72db84da657844ea
 
@@ -661,6 +665,9 @@ importers:
       '@adobe/eslint-plugin-premierepro':
         specifier: 'catalog:'
         version: 27.1.0-beta.23(@adobe/premierepro@27.1.0-beta.23)(@typescript/typescript6@6.0.2)(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@7.1.1-rc)
+      '@babel/helper-validator-identifier':
+        specifier: 'catalog:'
+        version: 8.1.5
       '@cloudflare/vitest-plugin':
         specifier: 'catalog:'
         version: 1.10.3(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(vitest@5.2.0-beta.1)
@@ -1616,7 +1623,7 @@ importers:
         version: 0.7.1
       culori:
         specifier: 'catalog:'
-        version: 4.0.2
+        version: 4.0.2(patch_hash=cfd7b28f49e907b9fd6ea6874e36e705172883d12ad537d13bccdf1ba5f5cf97)
       jscolorengine:
         specifier: 'catalog:'
         version: 1.7.3
@@ -4930,6 +4937,10 @@ packages:
   '@babel/helper-validator-identifier@7.29.7':
     resolution: {integrity: sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg==}
     engines: {node: '>=6.9.0'}
+
+  '@babel/helper-validator-identifier@8.1.5':
+    resolution: {integrity: sha512-NRlPW1cWEuh3BRjDsro0vFFjKyqRKP4Xkan1CDcYu5igr4mXgnQ3xjWRTBl7gXyEX3UUvZl1MBbPPdqsTvPflg==}
+    engines: {node: ^22.18.0 || >=24.11.0}
 
   '@babel/helper-validator-option@7.29.7':
     resolution: {integrity: sha512-N9ZErrD+yW5geCDtBqnOoxmR8+tNKiGuxKlDpuJxfsqpa2dFcexaziGAE/qoHLiDDreVNMupxGmSoNlyvsA3gw==}
@@ -12306,6 +12317,8 @@ snapshots:
 
   '@babel/helper-validator-identifier@7.29.7': {}
 
+  '@babel/helper-validator-identifier@8.1.5': {}
+
   '@babel/helper-validator-option@7.29.7': {}
 
   '@babel/helper-wrap-function@7.29.14(supports-color@10.2.2)':
@@ -16298,7 +16311,7 @@ snapshots:
     dependencies:
       css-tree: 2.2.1
 
-  culori@4.0.2: {}
+  culori@4.0.2(patch_hash=cfd7b28f49e907b9fd6ea6874e36e705172883d12ad537d13bccdf1ba5f5cf97): {}
 
   data-uri-to-buffer@4.0.1: {}
 

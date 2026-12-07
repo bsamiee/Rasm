@@ -40,11 +40,6 @@ const level = (foreground: Color, background: Color, size: 'normal' | 'large' = 
     );
 };
 
-const strength =
-    ({ target, algorithm = 'WCAG21' }: Target) =>
-    (score: number) =>
-        algorithm === 'APCA' && target < 0 ? -score : score;
-
 const bounded = (color: Color, space: Color['space']): Color => (Color.describe(space).isUnbounded ? Gamut.map(color, { space: 'srgb' }).to(space) : Gamut.map(color, { space }));
 
 const solve = (foreground: Color, background: Color, options: Target): Option.Option<Color> => {
@@ -53,7 +48,7 @@ const solve = (foreground: Color, background: Color, options: Target): Option.Op
     const [lightness, chroma, hue] = foreground.to('oklch').coords;
     const start = Color.clampUnit(lightness ?? 0.5);
     const at = (l: number) => bounded(Color.of('oklch', [l, chroma ?? 0, hue], foreground.alpha), space);
-    const satisfies = (color: Color) => strength(options)(measure(color, backdrop, algorithm)) >= Math.abs(options.target);
+    const satisfies = (color: Color) => Math.abs(measure(color, backdrop, algorithm)) >= Math.abs(options.target);
     const search = (extreme: number) =>
         Option.map(Option.liftPredicate(at(extreme), satisfies), (edge) =>
             Array.range(1, 28).reduce(
@@ -86,7 +81,7 @@ const ensure = (foreground: Color, background: Color, options: Target): Color =>
         return prefer === undefined
             ? Array.max(
                   [extremes.darker, extremes.lighter],
-                  Order.mapInput(Number.Order, (color) => strength(options)(measure(color, backdrop, algorithm))),
+                  Order.mapInput(Number.Order, (color) => Math.abs(measure(color, backdrop, algorithm))),
               )
             : extremes[prefer];
     });

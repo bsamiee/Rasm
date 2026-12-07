@@ -62,7 +62,7 @@ const Mix = {
     steps: (a: Color, b: Color, options?: StepsOptions): readonly Color[] => steps(a.toPlain(), b.toPlain(), { space: 'oklab', ...options }).map(Color.fromPlain),
     interpolate: (stops: Array.NonEmptyReadonlyArray<Color>, { space = 'oklch', spline = 'monotone', hue = 'shorter', premultiplied = true }: Mix['Interpolation'] = {}): ((t: number) => Color) => {
         const { isPolar } = Color.describe(space);
-        const converted = stops.map((stop) => stop.to(space));
+        const converted = (Array.isReadonlyArrayNonEmpty(Array.tailNonEmpty(stops)) ? stops : [...stops, ...stops]).map((stop) => stop.to(space));
         const alphas = converted.map((stop) => stop.alpha ?? 1);
         const weights = premultiplied ? alphas : alphas.map(() => 1);
         const seed = Array.findFirst(converted, ({ coords }) => Option.fromNullOr(coords[2]));

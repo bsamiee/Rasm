@@ -24,6 +24,7 @@ storeDir: .cache/pnpm/store
 patchedDependencies:
     '@leeoniya/ufuzzy@1.0.19': .config/patches/@leeoniya__ufuzzy@1.0.19.patch # Number unions in place of ambient const enums `isolatedModules` refuses, until the package declares `IntraMode` and `BoundMode` as values
     '@types/node@26.6.11': .config/patches/@types__node@26.6.11.patch # `ListenOptions.fd`, `DynamicLibrary` `functions` and `toFunction`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
+    culori@4.0.2: .config/patches/culori@4.0.2.patch # Natural spline through three values, until the solver subtracts both end values from its one interior row
     effect@4.2.1: .config/patches/effect@4.2.1.patch # Single-pass NDJSON framing with pre-concatenation overflow check and blocked `./chat/internal/*` export
     spectral.js@3.0.0: .config/patches/spectral.js@3.0.0.patch # TypeScript declarations and `Color#inGamut` epsilon object forwarding for Kubelka-Munk pigment mixing
 
@@ -347,7 +348,7 @@ catalog:
 
     '@texel/color': 1.1.11 # Cusp gamut mapping, Okhsl and Okhsv over RGB gamuts
     '@types/culori': 4.0.1
-    color-space: 3.6.0 # Conformance vectors, CIECAM16, ICC v2 profile writer
+    color-space: 3.6.0 # Conformance vectors, CVD, CCT and wavelength, gamut primaries, ICC v2 profile writer
     colorjs.io: 0.7.1
     culori: 4.0.2 # Spline interpolators and hue fixups
     jscolorengine: 1.7.3 # ICC profile decode, rendering intents, black point, proofing
@@ -504,6 +505,7 @@ catalog:
 
     # --- [LINTING]
 
+    '@babel/helper-validator-identifier': 8.1.5 # Identifier and reserved word tests the rasm oxlint plugin reads
     '@csstools/css-syntax-patches-for-csstree': 1.1.17 # Grammar Stylelint reads over css-tree, read by the Stylelint config for the same value lists
     '@oxlint/plugins': 1.96.0
     '@projectwallace/stylelint-plugin': 1.1.1

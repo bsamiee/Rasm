@@ -18,7 +18,7 @@ const GAMUTS = { srgb: sRGBGamut, p3: DisplayP3Gamut, a98rgb: A98RGBGamut, rec20
 
 const TARGETS = Record.fromEntries(Record.toEntries(GAMUTS).flatMap(([space, gamut]) => [[space, { gamut, space: gamut.space }] as const, [`${space}-linear`, { gamut, space: gamut.space.base ?? gamut.space }] as const]));
 
-const MAPPINGS = { lightness: MapToL, gray: MapToGray, cusp: MapToCuspL, 'adaptive-gray': MapToAdaptiveGray, 'adaptive-cusp': MapToAdaptiveCuspL } as const;
+const MAPPINGS = { lightness: MapToL, gray: MapToGray, cusp: MapToCuspL, 'adaptive-gray': MapToAdaptiveCuspL, 'adaptive-cusp': MapToAdaptiveGray } as const;
 
 const MODELS = { okhsl: { from: OKHSLToOKLab, to: OKLabToOKHSL }, okhsv: { from: OKHSVToOKLab, to: OKLabToOKHSV } } as const;
 
