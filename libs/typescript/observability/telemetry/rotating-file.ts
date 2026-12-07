@@ -3,7 +3,7 @@ import { type BigIntStats, constants } from 'node:fs';
 import { type FileHandle, mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import process from 'node:process';
-import { Array, ByteSize, Clock, Duration, Effect, Formatter, Function, Logger, Option, Predicate, Ref, Schedule, Schema, SchemaTransformation, Semaphore } from 'effect';
+import { Array, ByteSize, Clock, Duration, Effect, Formatter, Logger, Option, Predicate, Ref, Schedule, Schema, SchemaTransformation, Semaphore } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -66,18 +66,26 @@ const openAppend = Effect.fnUntraced(function* (file: string, directory: string)
     return { handle, stat: info };
 });
 
-const writeAll = (handle: FileHandle, payload: Buffer, offset = 0): Effect.Effect<void, RotationError> =>
-    offset >= payload.byteLength
-        ? Effect.void
-        : fsOp(() => handle.write(payload, offset, payload.byteLength - offset)).pipe(Effect.flatMap(({ bytesWritten }) => (bytesWritten > 0 ? writeAll(handle, payload, offset + bytesWritten) : Effect.fail(RotationError.make({ retryable: false, cause: new Error('short write to log file') })))));
+const writeAll = (handle: FileHandle, payload: Buffer): Effect.Effect<void, RotationError> =>
+    fsOp(() => handle.write(payload)).pipe(
+        Effect.filterOrFail(
+            ({ bytesWritten }) => bytesWritten > 0,
+            () => RotationError.make({ retryable: false, cause: new Error('short write to log file') }),
+        ),
+        Effect.flatMap(({ bytesWritten }) => writeAll(handle, payload.subarray(bytesWritten))),
+        Effect.when(Effect.succeed(payload.byteLength > 0)),
+        Effect.asVoid,
+    );
+
+const removeLock = (lockPath: string, held: Pick<BigIntStats, 'dev' | 'ino'>) => fsOp(() => rm(lockPath, { force: true })).pipe(Effect.when(statPath(lockPath).pipe(Effect.map((current) => isSameFile(current, held)))), Effect.ignore);
 
 const evictStaleLock = Effect.fnUntraced(function* (lockPath: string) {
     const existing = yield* statPath(lockPath);
     const cutoffNs = (yield* Clock.currentTimeNanos) - Duration.toNanosUnsafe(LOCK.staleAge);
-    const removeIfSame = (stale: BigIntStats) => statPath(lockPath).pipe(Effect.flatMap((rechecked) => (isSameFile(rechecked, stale) ? Effect.ignore(fsOp(() => rm(lockPath, { force: true }))) : Effect.void)));
     yield* existing.pipe(
         Option.filter((info) => info.mtimeNs <= cutoffNs),
-        Option.match({ onNone: Function.constant(Effect.void), onSome: removeIfSame }),
+        Option.map((stale) => removeLock(lockPath, stale)),
+        Effect.transposeOption,
     );
 });
 
@@ -89,26 +97,18 @@ const acquireLockFile = Effect.fnUntraced(function* (rotation: LogRotation) {
         catch: (cause) => RotationError.make({ retryable: isErrno(cause, 'EEXIST'), cause }),
     }).pipe(
         Effect.flatMap((lockHandle) => fsOp(() => lockHandle.stat({ bigint: true })).pipe(Effect.ensuring(closeHandle(lockHandle)))),
-        Effect.tapError((error) => (error.retryable ? evictStaleLock(lockPath) : Effect.void)),
+        Effect.tapError((error) => evictStaleLock(lockPath).pipe(Effect.when(Effect.succeed(error.retryable)))),
     );
-    const releaseLock = (lockStat: BigIntStats) =>
-        statPath(lockPath).pipe(
-            Effect.flatMap((current) => (isSameFile(current, lockStat) ? fsOp(() => rm(lockPath, { force: true })) : Effect.void)),
-            Effect.ignore,
-        );
-    return yield* Effect.acquireRelease(tryCreateLock.pipe(Effect.retry({ while: (error) => error.retryable, times: LOCK.attempts - 1, schedule: Schedule.spaced(LOCK.retryWait) })), releaseLock);
+    return yield* Effect.acquireRelease(tryCreateLock.pipe(Effect.retry({ while: (error) => error.retryable, times: LOCK.attempts - 1, schedule: Schedule.spaced(LOCK.retryWait) })), (lockStat) => removeLock(lockPath, lockStat));
 });
 
-const shiftBackupSlot = (rotation: LogRotation, shifting: boolean, expiryNs: bigint) =>
-    Effect.fnUntraced(function* (index: number) {
-        const path = backupPath(rotation.file, index);
-        const info = yield* statPath(path);
-        const shiftEntry = (entry: BigIntStats) => {
-            const shiftAction = shifting ? fsOp(() => rename(path, backupPath(rotation.file, index + 1))) : Effect.void;
-            return (shifting && index === rotation.backups) || entry.mtimeNs <= expiryNs ? fsOp(() => rm(path, { force: true })) : shiftAction;
-        };
-        yield* Option.match(info, { onNone: Function.constant(Effect.void), onSome: shiftEntry });
-    });
+const shiftBackupSlot = (rotation: LogRotation, shifting: boolean, expiryNs: bigint) => (index: number) => {
+    const path = backupPath(rotation.file, index);
+    return statPath(path).pipe(
+        Effect.map(Option.map((entry) => ((shifting && index === rotation.backups) || entry.mtimeNs <= expiryNs ? fsOp(() => rm(path, { force: true })) : fsOp(() => rename(path, backupPath(rotation.file, index + 1))).pipe(Effect.when(Effect.succeed(shifting)))))),
+        Effect.flatMap(Effect.transposeOption),
+    );
+};
 
 const rotate = Effect.fnUntraced(function* (rotation: LogRotation, bytes: bigint, expiryNs: bigint) {
     yield* Effect.scoped(
@@ -160,7 +160,7 @@ const toLogger = Effect.fnUntraced(function* <Message>(
     const handleRef = Ref.makeUnsafe<Option.Option<OpenHandle>>(Option.none());
     const hasFailed = Ref.makeUnsafe(false);
     const writeLock = Semaphore.makeUnsafe(1);
-    const closeCached = writeLock.withPermit(Ref.getAndSet(handleRef, Option.none()).pipe(Effect.flatMap(Option.match({ onNone: Function.constant(Effect.void), onSome: ({ handle }) => closeHandle(handle) }))));
+    const closeCached = writeLock.withPermit(Ref.getAndSet(handleRef, Option.none()).pipe(Effect.map(Option.map(({ handle }) => closeHandle(handle))), Effect.flatMap(Effect.transposeOption)));
     yield* Effect.addFinalizer(() => closeCached);
     const reportFailure = (error: RotationError) => Ref.getAndSet(hasFailed, true).pipe(Effect.flatMap((alreadyReported) => Effect.ignore(Effect.sync(() => process.stderr.write(`${rotation.file}: log record append failed, ${Formatter.format(error.cause)}\n`))).pipe(Effect.when(Effect.succeed(!alreadyReported)))));
     const writeBatch = Effect.fnUntraced(
@@ -177,7 +177,7 @@ const toLogger = Effect.fnUntraced(function* <Message>(
     );
     return yield* Logger.batched(self, {
         window: options?.batchWindow ?? DEFAULTS.batchWindow,
-        flush: (lines) => (Array.isReadonlyArrayEmpty(lines) ? Effect.void : writeBatch(lines)),
+        flush: (lines) => writeBatch(lines).pipe(Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(lines)))),
     });
 });
 
