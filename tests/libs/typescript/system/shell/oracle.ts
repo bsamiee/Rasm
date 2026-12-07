@@ -1,15 +1,11 @@
 import { layer } from '@effect/platform-node/NodeServices';
-import { Shell } from '@rasm/shell/shell';
-import { Array, Cause, Config, Context, Effect, FileSystem, Layer, Option, Path, Record, Redacted, Schema, String } from 'effect';
+import type { Invocation } from '@rasm/shell/invocation';
+import { Array, Cause, Config, Context, Effect, Equal, FileSystem, Layer, Match, Option, Path, Redacted, Schema, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
-import { processor } from 'sh-syntax/sync';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const recorder = `#!/bin/sh\nt=$(/usr/bin/mktemp) || exit 1\n{ printf '%s\\0' "$#" "$PWD" "\${0##*/}" "$@"; /bin/cat; printf '\\0'; } > "$t"\n/bin/cat "$t" >> "$RECORD"\n/bin/rm -f "$t"\n`;
-const remote = '#!/bin/sh\nshift\nexec /bin/sh -c "$*"\n';
 const fixture = ['a.txt', 'b.txt', '.dot.txt', 'dir/c.txt', 'space name.txt', 'ab'] as const;
-const charsets = { ascii: { LC_ALL: 'C' }, utf8: { LC_ALL: 'C.UTF-8' } } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -37,8 +33,8 @@ class Oracle extends Context.Service<Oracle>()('@rasm/test-shell/oracle', {
         yield* Effect.forEach(fixture, (name) => fs.writeFileString(path.join(files, name), ''), { concurrency: 'unbounded' });
         yield* Effect.forEach(
             [
-                ['rec', recorder],
-                ['ssh', remote],
+                ['rec', `#!/bin/sh\nt=$(/usr/bin/mktemp) || exit 1\n{ printf '%s\\0' "$#" "$PWD" "\${0##*/}" "$@"; /bin/cat; printf '\\0'; } > "$t"\n/bin/cat "$t" >> "$RECORD"\n/bin/rm -f "$t"\n`],
+                ['ssh', '#!/bin/sh\nshift\nexec /bin/sh -c "$*"\n'],
             ] as const,
             ([name, body]) => Effect.andThen(fs.writeFileString(path.join(bin, name), body), fs.chmod(path.join(bin, name), 0o755)),
             { concurrency: 'unbounded' },
@@ -67,25 +63,57 @@ class Oracle extends Context.Service<Oracle>()('@rasm/test-shell/oracle', {
             const output = yield* Effect.flatMap(fs.exists(record), (present) => (present ? fs.readFileString(record) : Effect.succeed('')));
             return { exit, records: records(output.split('\0')) };
         }, Effect.scoped);
-        const shell = (program: string, source: string, given?: Readonly<Record<string, string>>) => Effect.flatMap(located(program), (binary) => run([binary, '-c', source], given));
-        return { environment, fixture: files, located, run, shell, written, zshenv };
+        return {
+            environment,
+            fixture: files,
+            located,
+            run,
+            shell: (program: string, source: string, given?: Readonly<Record<string, string>>) => Effect.flatMap(located(program), (binary) => run([binary, '-c', source], given)),
+            written,
+            zshenv,
+            unmatched: (recorded: ReturnType<typeof records>, walked: { readonly invocations: readonly Invocation[]; readonly leaves: readonly Invocation[]; readonly files: ReadonlyMap<string, string> }) => {
+                const expected = walked.invocations.flatMap((invocation) =>
+                    Match.value(invocation.program).pipe(
+                        Match.tag('External', ({ name }) => [
+                            {
+                                name,
+                                words: invocation.words.slice(1),
+                                input: Match.valueTags(invocation.stdin, {
+                                    Inherited: () => Option.some(''),
+                                    Closed: () => Option.some(''),
+                                    Text: ({ text }) => text,
+                                    File: ({ path: { text } }) => Option.flatMap(text, (file) => Option.fromUndefinedOr(walked.files.get(file))),
+                                    Piped: () =>
+                                        Array.findFirst(walked.leaves, (other) => other.program._tag === 'Builtin' && other.runs('echo') && other.feeds(invocation)).pipe(
+                                            Option.flatMap(Struct.get('argv')),
+                                            Option.map((argv) => `${argv.slice(1).join(' ')}\n`),
+                                        ),
+                                }),
+                            },
+                        ]),
+                        Match.orElse(() => []),
+                    ),
+                );
+                return recorded
+                    .filter(
+                        (record) =>
+                            !expected.some(
+                                ({ name, words, input }) =>
+                                    name === record.program &&
+                                    (!words.every(Struct.get('exact')) || words.length === record.args.length) &&
+                                    Array.zipWith(words, record.args, ({ field }, arg) => Option.isNone(field.text) || Equal.equals(field.text, Option.some(arg))).every(Boolean) &&
+                                    !Option.exists(input, (text) => text !== record.input),
+                            ),
+                    )
+                    .map(({ program, args, input }) => [program, ...args, input]);
+            },
+        };
     }),
 }) {
+    static readonly charsets = { ascii: { LC_ALL: 'C' }, utf8: { LC_ALL: 'C.UTF-8' } } as const;
     static readonly layer = this.make.pipe(Layer.effect(this), Layer.provideMerge(layer));
-}
-
-class Dialects extends Context.Service<Dialects>()('@rasm/test-shell/oracle/Dialects', {
-    make: Effect.gen(function* () {
-        const [shell, oracle] = yield* Effect.all([Shell, Oracle]);
-        const probed = (program: string, given: Readonly<Record<string, string>> = {}, source?: string) => Effect.flatMap(oracle.located(program), (binary) => shell.dialect({ shell: binary, environment: { ...oracle.environment, ...given }, timeout: '2 minutes', ...(source === undefined ? {} : { source }) }));
-        const named = (given: Readonly<Record<string, string>>) => Effect.all({ sh: probed('sh', given), '/bin/sh': probed('/bin/sh', given), bash: probed('bash', given), zsh: probed('zsh', given), dash: probed('dash', given) }, { concurrency: 'unbounded' });
-        const [inherited, localized] = yield* Effect.all([named({}), Effect.all(Record.map(charsets, named), { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
-        return { probed, named: inherited, localized };
-    }),
-}) {
-    static readonly layer = this.make.pipe(Layer.effect(this), Layer.provideMerge(Shell.make({ processor }).pipe(Layer.effect(Shell), Layer.provideMerge(Oracle.layer))));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { charsets, Dialects, Oracle };
+export { Oracle };

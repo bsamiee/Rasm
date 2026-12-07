@@ -2,7 +2,8 @@ import { assert, it } from '@effect/vitest';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Cause, Effect, Option, Path, Result, Schema, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-import { charsets, Dialects, Oracle } from '#/oracle';
+import { Dialects } from '#/dialects';
+import { Oracle } from '#/oracle';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,7 +36,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('syntax', (suite) => {
         }),
     );
 
-    suite.effect.each(Struct.keys(charsets))(
+    suite.effect.each(Struct.keys(Oracle.charsets))(
         'reads a source bash refuses as a syntax error at the UTF-16 offset of its unclosed token, incomplete exactly when bash runs it once completed, under the %s charset',
         Effect.fnUntraced(function* (charset) {
             const [shell, oracle, { localized }] = yield* Effect.all([Shell, Oracle, Dialects]);
@@ -45,7 +46,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('syntax', (suite) => {
             ] as const;
             const observed = yield* Effect.forEach(
                 rows,
-                ({ source, completion }) => Effect.all([shell.read(source, { dialect: localized[charset].bash }).pipe(Effect.flip, Effect.map(Struct.get('reason'))), oracle.shell('bash', source, charsets[charset]), oracle.shell('bash', `${source}${completion}`, charsets[charset])]),
+                ({ source, completion }) => Effect.all([shell.read(source, { dialect: localized[charset].bash }).pipe(Effect.flip, Effect.map(Struct.get('reason'))), oracle.shell('bash', source, Oracle.charsets[charset]), oracle.shell('bash', `${source}${completion}`, Oracle.charsets[charset])]),
                 { concurrency: 'unbounded' },
             );
             assert.deepStrictEqual(

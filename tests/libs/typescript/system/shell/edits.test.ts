@@ -4,11 +4,11 @@ import type { Script } from '@rasm/shell/script';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Effect, Option } from 'effect';
 import type { Node } from 'sh-syntax';
-import { Dialects, Oracle } from '#/oracle';
+import { Dialects } from '#/dialects';
+import { Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Within = Parameters<Parameters<Shell['Service']['edit']>[1]>[1];
 type Scripts = Readonly<Record<'pair' | 'one' | 'single' | 'double', Script>>;
 type Found = <T extends Node['type']>(type: T, written: string) => Extract<Node, { readonly type: T }>;
 
@@ -74,7 +74,7 @@ const rows = [
     {
         name: 'an edit inside a single-quoted and a double-quoted nested script, quoted again for its quote',
         source: 'ssh h \'rec b c\'; ssh h "rec d"',
-        edits: (at: Found, scripts: Scripts) => (editor: Editor, within: Within) => [
+        edits: (at: Found, scripts: Scripts) => (editor: Editor, within: Parameters<Parameters<Shell['Service']['edit']>[1]>[1]) => [
             editor.nested(at('Word', "'rec b c'"), within(scripts.single).replace(finder(scripts.single)('Word', 'c'), ['it\'s "$q"'])),
             editor.nested(at('Word', '"rec d"'), within(scripts.double).replace(finder(scripts.double)('Word', 'd'), ['it\'s "$q"'])),
         ],

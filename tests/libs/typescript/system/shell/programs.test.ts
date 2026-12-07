@@ -4,7 +4,8 @@ import { Shell } from '@rasm/shell/shell';
 import { Array, Effect, FileSystem, Match, Option, Order, Path, Result, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
-import { Dialects, Oracle } from '#/oracle';
+import { Dialects } from '#/dialects';
+import { Oracle } from '#/oracle';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -47,7 +48,10 @@ it.layer(Dialects.layer, { excludeTestServices: true })('programs', (suite) => {
         Effect.fnUntraced(function* ({ stand, source, answer, calls }) {
             const [fs, path, spawner, oracle, { named }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, Oracle, Dialects]);
             const [folder, carapace] = yield* Effect.all([fs.makeTempDirectoryScoped(), oracle.located('carapace')]);
-            yield* Option.match(stand, { onNone: () => Effect.void, onSome: (body) => Effect.andThen(fs.writeFileString(path.join(folder, 'carapace'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "\${0%/*}/calls"\n${body}\n`), fs.chmod(path.join(folder, 'carapace'), 0o755)) });
+            yield* stand.pipe(
+                Option.map((body) => Effect.andThen(fs.writeFileString(path.join(folder, 'carapace'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "\${0%/*}/calls"\n${body}\n`), fs.chmod(path.join(folder, 'carapace'), 0o755))),
+                Effect.transposeOption,
+            );
             const placed = ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.isStandardCommand(command) ? ChildProcess.setEnv(command, { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, CARAPACE: carapace }) : command));
             const shell = yield* Effect.provideService(Shell.make({ processor }), ChildProcessSpawner.ChildProcessSpawner, placed);
             const found = yield* shell.read(source, { dialect: named.bash }).pipe(Effect.flatMap(Struct.get('invocations')), Effect.result);

@@ -1,48 +1,20 @@
 import { assert, it } from '@effect/vitest';
 import type { Invocation } from '@rasm/shell/invocation';
 import { Shell } from '@rasm/shell/shell';
-import { Array, Effect, Equal, Match, Option, Path, Struct } from 'effect';
+import { Array, Effect, Match, Option, Path, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
-import { Dialects, Oracle } from '#/oracle';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Recorded = Effect.Success<ReturnType<Oracle['Service']['run']>>['records'][number];
-type Origin = Extract<Invocation['words'][number]['field']['pieces'][number], { readonly _tag: 'Unknown' }>['origin'];
+import { Dialects } from '#/dialects';
+import { Oracle } from '#/oracle';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const printers = (origin: Origin): readonly string[] =>
+const printers = (origin: Extract<Invocation['words'][number]['field']['pieces'][number], { readonly _tag: 'Unknown' }>['origin']): readonly string[] =>
     Match.value(origin).pipe(
         Match.tag('Substitution', ({ programs }) => programs),
         Match.tag('Variable', ({ origins }) => [...origins].flatMap(printers)),
         Match.orElse(() => []),
     );
 const known = (fields: Invocation['reads']) => Array.getSomes(fields.map(Struct.get('text'))).filter((text) => !text.endsWith('/**'));
-const heard = (invocation: Invocation, all: readonly Invocation[], files: ReadonlyMap<string, string>): Option.Option<string> =>
-    Match.valueTags(invocation.stdin, {
-        Inherited: () => Option.some(''),
-        Closed: () => Option.some(''),
-        Text: ({ text }) => text,
-        File: ({ path }) => Option.flatMap(path.text, (file) => Option.fromUndefinedOr(files.get(file))),
-        Piped: ({ pipeline, index }) =>
-            Array.findFirst(all, (other) => other.program._tag === 'Builtin' && other.program.name === 'echo' && Option.exists(other.stage, (stage) => stage.pipeline === pipeline && stage.index === index)).pipe(
-                Option.flatMap((echo) => Option.all(echo.words.slice(1).map((word) => word.text))),
-                Option.map((words) => `${words.join(' ')}\n`),
-            ),
-    });
-const fits = (record: Recorded, invocation: Invocation, all: readonly Invocation[], files: ReadonlyMap<string, string>) => {
-    const words = invocation.words.slice(1);
-    const written = words.map(({ field }) => field.text);
-    return (
-        invocation.program._tag === 'External' &&
-        invocation.program.name === record.program &&
-        (!words.every(Struct.get('exact')) || words.length === record.args.length) &&
-        Array.zipWith(written, record.args, (text, arg) => Option.isNone(text) || Equal.equals(text, Option.some(arg))).every(Boolean) &&
-        !Option.exists(heard(invocation, all, files), (input) => input !== record.input)
-    );
-};
-const unmatched = (records: readonly Recorded[], invocations: readonly Invocation[], all: readonly Invocation[], files: ReadonlyMap<string, string>) => records.filter((record) => !invocations.some((invocation) => fits(record, invocation, all, files))).map(({ program, args, input }) => [program, ...args, input]);
 const sourced = 'v=sourced\nrec file "$1" "$0"\n';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -95,7 +67,13 @@ it.layer(Dialects.layer, { excludeTestServices: true })('walk', (suite) => {
                     .flatMap((piece) => (piece._tag === 'Unknown' ? printers(piece.origin) : [])),
             );
             assert.deepStrictEqual<unknown>(
-                [records.length > 0, unmatched(records, under, all, new Map([[file, sourced]])), invocations.some(({ opaque, program }) => opaque && program._tag === 'External' && program.name === wrapper), printed, new Set(records.map(({ program }) => program)).isSupersetOf(new Set(printed))],
+                [
+                    records.length > 0,
+                    oracle.unmatched(records, { invocations: under, leaves: all, files: new Map([[file, sourced]]) }),
+                    invocations.some(({ opaque, program }) => opaque && program._tag === 'External' && program.name === wrapper),
+                    printed,
+                    new Set(records.map(({ program }) => program)).isSupersetOf(new Set(printed)),
+                ],
                 [true, [], false, 'printers' in row ? row.printers : [], true],
             );
         }),

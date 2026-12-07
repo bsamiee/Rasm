@@ -2,7 +2,8 @@ import { inspect } from 'node:util';
 import { assert, it } from '@effect/vitest';
 import { Shell } from '@rasm/shell/shell';
 import { Arbitrary, Array, Effect, Formatter, Option, Redactable, Redacted, Result, Schema, Struct } from 'effect';
-import { charsets, Dialects, Oracle } from '#/oracle';
+import { Dialects } from '#/dialects';
+import { Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,7 +28,7 @@ const heredocs = [
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) => {
-    Struct.keys(charsets).forEach((charset) => {
+    Struct.keys(Oracle.charsets).forEach((charset) => {
         suite.effect.prop(
             `carries any value through every portable hole site and heredoc form, and any operands through argv, as exactly their text, or refuses one inside a quoted command substitution where the shell brace-expands quotes nested there, under the ${charset} charset`,
             [Arbitrary.schema(Schema.Literals(['sh', '/bin/sh', 'bash', 'zsh'])), value, value, Arbitrary.schema(Schema.Boolean), Arbitrary.array(value, { maxLength: 4 }), Arbitrary.schema(Schema.Literals([0, 1, 2, 3])), lined, Arbitrary.array(value, { maxLength: 3 })],
@@ -40,8 +41,8 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
                     heredocs[form].build(script(named[shell]), body),
                     oracle.located(shell),
                 ]);
-                const written = oracle.run(heredoc.argv(), charsets[charset]);
-                const executions = attempt.pipe(Result.match({ onFailure: () => [written], onSuccess: (built) => [oracle.run(built.argv(...operands, Redacted.make('kept')), charsets[charset]), written] }));
+                const written = oracle.run(heredoc.argv(), Oracle.charsets[charset]);
+                const executions = attempt.pipe(Result.match({ onFailure: () => [written], onSuccess: (built) => [oracle.run(built.argv(...operands, Redacted.make('kept')), Oracle.charsets[charset]), written] }));
                 const ran = yield* Effect.all(executions, { concurrency: 'unbounded' });
                 assert.deepStrictEqual(
                     [Result.match(attempt, { onFailure: ({ reason }) => [reason, named[shell].supports('commandQuotes')], onSuccess: () => [] }), ran.flatMap(Struct.get('records')).map(Struct.pick(['args', 'input']))],
@@ -62,7 +63,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
                 const named = localized[charset];
                 const right = same ? held : other;
                 const [built, heredoc] = yield* Effect.all([script(named[shell])`[[ ${held} == ${right} ]] && v=same || v=apart; rec "$v" {x,${held}} {x,${bare}} <<< ${held}`, heredocs[4].build(script(named[shell]), body)]);
-                const ran = yield* Effect.all([oracle.run(built.argv(), charsets[charset]), oracle.run(heredoc.argv(), charsets[charset])], { concurrency: 'unbounded' });
+                const ran = yield* Effect.all([oracle.run(built.argv(), Oracle.charsets[charset]), oracle.run(heredoc.argv(), Oracle.charsets[charset])], { concurrency: 'unbounded' });
                 assert.deepStrictEqual(ran.flatMap(Struct.get('records')).map(Struct.pick(['args', 'input'])), [
                     { args: [held === right ? 'same' : 'apart', 'x', held, 'x', bare], input: `${held}\n` },
                     { args: [], input: `<${body}>\n` },

@@ -2,14 +2,14 @@ import { assert, it } from '@effect/vitest';
 import type { Script } from '@rasm/shell/script';
 import { Shell } from '@rasm/shell/shell';
 import { Arbitrary, Array, Effect, FileSystem, Formatter, Match, Option, Path, Record, Redacted, Schema, Struct } from 'effect';
-import { charsets, Dialects, Oracle } from '#/oracle';
+import { Dialects } from '#/dialects';
+import { Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Expansion = ReturnType<Script['expand']>['expansion'];
 type Field = Extract<Expansion, { readonly _tag: 'Expanded' }>['fields'][number];
 type Recorded = Effect.Success<ReturnType<Oracle['Service']['run']>>['records'][number];
-type Feature = Parameters<Script['dialect']['supports']>[0];
 type Kind = 'bash' | 'zsh' | 'zsh -f' | '/bin/bash' | '/bin/sh' | 'dash';
 interface Row {
     readonly shell: Kind;
@@ -18,7 +18,7 @@ interface Row {
     readonly operands?: readonly string[];
     readonly startup?: string;
     readonly fields: readonly string[];
-    readonly lacking?: { readonly feature: Feature; readonly fields: readonly string[]; readonly exact?: boolean };
+    readonly lacking?: { readonly feature: Parameters<Script['dialect']['supports']>[0]; readonly fields: readonly string[]; readonly exact?: boolean };
     readonly exact: boolean;
 }
 
@@ -81,7 +81,6 @@ const roles = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const perCharset = (rows: readonly Row[]): readonly Row[] => Array.cartesianWith(rows, Record.values(charsets), (row, locale) => ({ ...row, environment: { ...row.environment, ...locale } }));
 const described = (expansion: Expansion): readonly string[] =>
     Match.valueTags(expansion, {
         Refused: ({ origin }) => [`Refused ${origin._tag}`],
@@ -122,10 +121,14 @@ it.layer(Dialects.layer, { excludeTestServices: true })('expansion', (suite) => 
         { shell: 'bash', word: String.raw`"a\$b\\c\d\"e"`, fields: ['Known'], exact: true },
         { shell: 'bash', word: String.raw`$'\u00410'`, fields: ['Known'], exact: true },
         { shell: '/bin/bash', word: String.raw`$'\u00410'`, fields: ['Known'], exact: true },
-        ...perCharset([
-            { shell: 'bash', word: String.raw`$'\x4g\101\cA\e\q\U0001F600'`, fields: ['Known'], exact: true },
-            { shell: 'zsh', word: String.raw`$'\x4g\101\C-a\e\q\U0001F600'`, fields: ['Known'], lacking: { feature: 'wide', fields: ['Refused Bytes'] }, exact: true },
-        ]),
+        ...Array.cartesianWith(
+            [
+                { shell: 'bash', word: String.raw`$'\x4g\101\cA\e\q\U0001F600'`, fields: ['Known'], exact: true },
+                { shell: 'zsh', word: String.raw`$'\x4g\101\C-a\e\q\U0001F600'`, fields: ['Known'], lacking: { feature: 'wide', fields: ['Refused Bytes'] }, exact: true },
+            ] satisfies readonly Row[],
+            Record.values(Oracle.charsets),
+            (row: Row, locale) => ({ ...row, environment: { ...row.environment, ...locale } }),
+        ),
         { shell: 'bash', word: String.raw`$'a\0b'c`, fields: ['Known'], exact: true },
         { shell: 'bash', word: String.raw`$'\xff'`, fields: ['…'], exact: true },
         { shell: 'bash', word: '$x', environment: { x: 'a b' }, fields: ['Known', 'Known'], exact: true },
