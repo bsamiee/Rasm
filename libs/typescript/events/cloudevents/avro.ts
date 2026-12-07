@@ -120,15 +120,6 @@ const unwrapDataEntry = (entry: unknown): unknown =>
 
 const unwrapDataRecord = (record: unknown): unknown => (Predicate.isObject(record) && Predicate.isObject(record['value']) ? Record.map(record['value'], unwrapDataEntry) : record);
 
-const readOptionalString = (attrs: Record.ReadonlyRecord<string, unknown>, name: string): Result.Result<string | undefined, CloudEventError> =>
-    Match.value(Record.has(attrs, name) ? attrs[name] : undefined).pipe(
-        Match.when(Predicate.isNullish, () => Result.succeed(undefined)),
-        Match.when(Predicate.isString, (text) => Result.succeed(text)),
-        Match.orElse(() => Result.fail(CloudEventError.invalidAttribute(name, `attribute ${name} must be a string`)())),
-    );
-
-const readRequiredString = (attrs: Record.ReadonlyRecord<string, unknown>, name: string): Result.Result<string, CloudEventError> => Result.flatMap(readOptionalString(attrs, name), (raw) => Result.fromNullishOr(raw, CloudEventError.invalidEnvelope(name, `missing required attribute ${name}`)));
-
 const encodeEvent = (event: CloudEvent): Result.Result<Uint8Array, CloudEventError> =>
     Result.gen(function* () {
         const encodedExtensions = yield* Result.all(Record.map(event.extensions, (value): Result.Result<unknown, CloudEventError> => (Predicate.isUint8Array(value) ? toAvscBuffer(value) : Result.succeed(DateTime.isDateTime(value) ? DateTime.formatIso(value) : value))));
@@ -189,18 +180,7 @@ const decodeEvent = (input: Uint8Array): Result.Result<CloudEvent, CloudEventErr
             catch: CloudEventError.formatError(AVRO_MEDIA_TYPE, 'Avro decode failed'),
         }).pipe(Result.filterOrFail(Predicate.isObject, CloudEventError.invalidEnvelope('avro', 'decoded Avro record missing attribute map')));
         const attrs = yield* Option.liftPredicate(decoded['attribute'], Predicate.isObject).pipe(Result.fromOption(CloudEventError.invalidEnvelope('avro', 'decoded Avro record missing attribute map')));
-        const specversion = yield* readRequiredString(attrs, 'specversion');
-        yield* specversion === CloudEvent.SPEC_VERSION ? Result.void : Result.fail(CloudEventError.unsupportedSpecVersion(specversion, CloudEvent.SPEC_VERSION)());
-        const { id, source, type, datacontenttype, dataschema, subject, rawTime } = yield* Result.all({
-            id: readRequiredString(attrs, 'id'),
-            source: readRequiredString(attrs, 'source'),
-            type: readRequiredString(attrs, 'type'),
-            datacontenttype: readOptionalString(attrs, 'datacontenttype'),
-            dataschema: readOptionalString(attrs, 'dataschema'),
-            subject: readOptionalString(attrs, 'subject'),
-            rawTime: readOptionalString(attrs, 'time'),
-        });
-        const time = rawTime === undefined ? undefined : yield* Result.fromOption(CloudEvent.parseTimestamp(rawTime), CloudEventError.invalidAttribute('time', 'must be a strict RFC 3339 timestamp'));
+        const attributes = yield* CloudEvent.parseAttributes(attrs);
         const extensions = yield* pipe(
             attrs,
             Record.filter((value, key) => !CloudEvent.STANDARD_ATTRIBUTES.has(key) && value !== null && value !== undefined),
@@ -214,24 +194,13 @@ const decodeEvent = (input: Uint8Array): Result.Result<CloudEvent, CloudEventErr
             Match.when(Predicate.isNullish, Option.none),
             Match.when(Predicate.isUint8Array, (raw) => {
                 const bytes = new Uint8Array(raw);
-                return datacontenttype !== undefined && CloudEvent.isJsonMediaType(datacontenttype) ? Result.try(() => utf8Decoder.decode(bytes)).pipe(Result.flatMap(decodeJsonText), Result.getOrElse(Function.constant(bytes)), Option.some) : Option.some(bytes);
+                return attributes.datacontenttype !== undefined && CloudEvent.isJsonMediaType(attributes.datacontenttype) ? Result.try(() => utf8Decoder.decode(bytes)).pipe(Result.flatMap(decodeJsonText), Result.getOrElse(Function.constant(bytes)), Option.some) : Option.some(bytes);
             }),
             Match.when(Array.isArray, (items) => Option.some(items.map(unwrapDataRecord))),
             Match.when(Predicate.isObject, (record) => Option.some(Record.map(record, (entry) => (Predicate.isObject(entry) ? unwrapDataRecord(entry) : entry)))),
             Match.orElse(Option.some),
         );
-        return yield* CloudEvent.make({
-            specversion,
-            id,
-            source,
-            type,
-            datacontenttype,
-            dataschema,
-            subject,
-            time,
-            extensions,
-            ...Record.getSomes({ data }),
-        });
+        return yield* CloudEvent.make({ ...attributes, extensions, ...Record.getSomes({ data }) });
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -152,15 +152,6 @@ const decodeJsonInput = (input: Uint8Array | string, format: string): Result.Res
 
 const encodeJson = (value: unknown, format: string): Result.Result<string, CloudEventError> => Result.mapError(encodeJsonText(value), CloudEventError.formatError(format, 'failed to serialize JSON'));
 
-const readOptionalStringAttr = (obj: Record.ReadonlyRecord<string, unknown>, name: string): Result.Result<string | undefined, CloudEventError> =>
-    Match.value(Record.has(obj, name) ? obj[name] : undefined).pipe(
-        Match.when(Predicate.isNullish, () => Result.succeed(undefined)),
-        Match.when(Predicate.isString, (text) => Result.succeed(text)),
-        Match.orElse(() => Result.fail(CloudEventError.invalidAttribute(name, `attribute ${name} must be a string`)())),
-    );
-
-const readRequiredStringAttr = (obj: Record.ReadonlyRecord<string, unknown>, name: string): Result.Result<string, CloudEventError> => Result.flatMap(readOptionalStringAttr(obj, name), (raw) => Result.fromNullishOr(raw, CloudEventError.invalidEnvelope(name, `missing required attribute ${name}`)));
-
 const toJsonObject = (event: CloudEvent): Result.Result<Record.ReadonlyRecord<string, unknown>, CloudEventError> => {
     const base: Record.ReadonlyRecord<string, unknown> = {
         specversion: event.specversion,
@@ -200,18 +191,7 @@ const decodeJsonExtension = (value: unknown, key: string): Result.Result<CloudEv
 const fromJsonObject = (input: unknown): Result.Result<CloudEvent, CloudEventError> =>
     Result.gen(function* () {
         const record = yield* Option.liftPredicate(input, isPlainRecord).pipe(Result.fromOption(CloudEventError.invalidEnvelope('event', 'JSON CloudEvent must be an object')));
-        const specversion = yield* readRequiredStringAttr(record, 'specversion');
-        yield* specversion === CloudEvent.SPEC_VERSION ? Result.void : Result.fail(CloudEventError.unsupportedSpecVersion(specversion, CloudEvent.SPEC_VERSION)());
-        const { id, source, type, datacontenttype, dataschema, subject, timeRaw } = yield* Result.all({
-            id: readRequiredStringAttr(record, 'id'),
-            source: readRequiredStringAttr(record, 'source'),
-            type: readRequiredStringAttr(record, 'type'),
-            datacontenttype: readOptionalStringAttr(record, 'datacontenttype'),
-            dataschema: readOptionalStringAttr(record, 'dataschema'),
-            subject: readOptionalStringAttr(record, 'subject'),
-            timeRaw: readOptionalStringAttr(record, 'time'),
-        });
-        const time = timeRaw === undefined ? undefined : yield* Result.fromOption(CloudEvent.parseTimestamp(timeRaw), CloudEventError.invalidAttribute('time', 'must be a strict RFC 3339 timestamp'));
+        const attributes = yield* CloudEvent.parseAttributes(record);
         const extensions = yield* pipe(
             record,
             Record.filter((value, key) => !CloudEvent.STANDARD_ATTRIBUTES.has(key) && key !== 'data' && key !== 'data_base64' && value !== null && value !== undefined),
@@ -221,7 +201,7 @@ const fromJsonObject = (input: unknown): Result.Result<CloudEvent, CloudEventErr
         const hasDataOwn = Record.has(record, 'data');
         const hasBase64Own = Record.has(record, 'data_base64');
         yield* hasDataOwn && hasBase64Own ? Result.fail(CloudEventError.invalidEnvelope('data', 'data and data_base64 are mutually exclusive')()) : Result.void;
-        const baseInput = { specversion, id, source, type, datacontenttype, dataschema, subject, time, extensions };
+        const baseInput = { ...attributes, extensions };
         const rawBase64 = hasBase64Own ? record['data_base64'] : undefined;
         return yield* Option.match(Option.fromNullishOr(rawBase64), {
             onSome: (encoded) =>
@@ -312,9 +292,9 @@ const fromProtoEventObject = (message: unknown): Result.Result<CloudEvent, Cloud
         const rawAttributes = record['attributes'];
         const decodedAttrs = isPlainRecord(rawAttributes) ? yield* Result.all(Record.map(rawAttributes, decodeProtoAttribute)) : Record.empty<string, CloudEvent['extensions'][string]>();
         const { datacontenttype, dataschema, subject } = yield* Result.all({
-            datacontenttype: readOptionalStringAttr(decodedAttrs, 'datacontenttype'),
-            dataschema: readOptionalStringAttr(decodedAttrs, 'dataschema'),
-            subject: readOptionalStringAttr(decodedAttrs, 'subject'),
+            datacontenttype: CloudEvent.parseStringAttribute(decodedAttrs, 'datacontenttype'),
+            dataschema: CloudEvent.parseStringAttribute(decodedAttrs, 'dataschema'),
+            subject: CloudEvent.parseStringAttribute(decodedAttrs, 'subject'),
         });
         const time = yield* Match.value(decodedAttrs['time']).pipe(
             Match.when(Predicate.isUndefined, (): Result.Result<DateTime.Utc | undefined, CloudEventError> => Result.succeed(undefined)),

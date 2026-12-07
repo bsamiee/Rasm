@@ -147,6 +147,30 @@ class CloudEvent<T = unknown> {
 
     static readonly formatTimestamp = DateTime.formatIso;
 
+    static readonly parseStringAttribute = (attributes: Record.ReadonlyRecord<string, unknown>, name: string): Result.Result<string | undefined, CloudEventError> =>
+        Match.value(Record.has(attributes, name) ? attributes[name] : undefined).pipe(
+            Match.when(Predicate.isNullish, () => Result.succeed(undefined)),
+            Match.when(Predicate.isString, (text) => Result.succeed(text)),
+            Match.orElse(() => Result.fail(CloudEventError.invalidAttribute(name, `attribute ${name} must be a string`)())),
+        );
+
+    static readonly parseAttributes = (attributes: Record.ReadonlyRecord<string, unknown>) =>
+        Result.gen(function* () {
+            const required = (name: string) => Result.flatMap(CloudEvent.parseStringAttribute(attributes, name), (raw) => Result.fromNullishOr(raw, CloudEventError.invalidEnvelope(name, `missing required attribute ${name}`)));
+            const specversion = yield* required('specversion');
+            yield* specversion === SPEC_VERSION ? Result.void : Result.fail(CloudEventError.unsupportedSpecVersion(specversion, SPEC_VERSION)());
+            const { time, ...read } = yield* Result.all({
+                id: required('id'),
+                source: required('source'),
+                type: required('type'),
+                datacontenttype: CloudEvent.parseStringAttribute(attributes, 'datacontenttype'),
+                dataschema: CloudEvent.parseStringAttribute(attributes, 'dataschema'),
+                subject: CloudEvent.parseStringAttribute(attributes, 'subject'),
+                time: CloudEvent.parseStringAttribute(attributes, 'time'),
+            });
+            return { ...read, specversion, time: time === undefined ? undefined : yield* Result.fromOption(CloudEvent.parseTimestamp(time), CloudEventError.invalidAttribute('time', 'must be a strict RFC 3339 timestamp')) };
+        });
+
     // --- [SIZING]
 
     static readonly estimateWireSize = (event: CloudEvent): number =>
