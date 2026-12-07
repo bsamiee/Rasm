@@ -1,367 +1,238 @@
 import { Buffer } from 'node:buffer';
 import { constants } from 'node:os';
-import { Array, ByteSize, Context, DateTime, Duration, Effect, Equal, flow, Layer, Option, PlatformError, Predicate, Record, Result, Schema, type Scope } from 'effect';
+import { Array, ByteSize, Context, DateTime, Duration, Effect, Equal, flow, Layer, Option, PlatformError, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { CoreFoundation } from '#/core-foundation';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Call = Parameters<Ffi['Service']['failPosix']>[0];
 interface ProcessIdentity {
     readonly pid: number;
     readonly started: DateTime.Utc;
 }
-type SigningInfoFlag<Target> = Target extends string ? Exclude<keyof typeof SIGNING_INFO_FLAGS, 'kSecCSDynamicInformation'> : keyof typeof SIGNING_INFO_FLAGS;
-type Validity<Target> = keyof typeof sdk.enumerations.SecCSFlags | (Target extends string ? keyof typeof sdk.enumerations.SecStaticCodeCheckValidity : never);
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SIGNING_INFO_FLAGS = {
-    ...sdk.enumerations.SecCodeCopySigningInformation,
-    kSecCSUseClassicalSignature: sdk.enumerations.SecCSFlags.kSecCSUseClassicalSignature,
-    kSecCSUsePostQuantumSignature: sdk.enumerations.SecCSFlags.kSecCSUsePostQuantumSignature,
-} as const;
-const VALIDITY_FLAGS = { ...sdk.enumerations.SecCSFlags, ...sdk.enumerations.SecStaticCodeCheckValidity } as const;
+const SIGNING_INFO_FLAGS = { ...sdk.enumerations.SecCodeCopySigningInformation, ...Struct.pick(sdk.enumerations.SecCSFlags, ['kSecCSUseClassicalSignature', 'kSecCSUsePostQuantumSignature']) };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const SigningNumbers = Schema.Struct({
-    kSecCodeInfoFlags: Schema.optionalKey(Schema.Int),
-    kSecCodeInfoStatus: Schema.optionalKey(Schema.Int),
-    kSecCodeInfoDigestAlgorithm: Schema.optionalKey(Schema.Int),
-    kSecCodeInfoDigestAlgorithms: Schema.Int.pipe(Schema.Array, Schema.optionalKey),
+    kSecCodeInfoFlags: Schema.OptionFromOptionalKey(Schema.Int),
+    kSecCodeInfoStatus: Schema.OptionFromOptionalKey(Schema.Int),
+    kSecCodeInfoDigestAlgorithm: Schema.OptionFromOptionalKey(Schema.Int),
+    kSecCodeInfoDigestAlgorithms: Schema.Int.pipe(Schema.Array, Schema.OptionFromOptionalKey),
 });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
     make: Effect.gen(function* () {
-        const [{ ffi, native, symbols, readErrno, clearErrno, failPosix, failMach, failSecurity }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
-        const { CTL_KERN, KERN_PROC, KERN_PROC_PID, KERN_PROCARGS2, PROC_PIDVNODEPATHINFO, PROC_PIDARCHINFO, PROC_PIDPATHINFO_MAXSIZE, RUSAGE_INFO_V6, TASK_AUDIT_TOKEN, TASK_AUDIT_TOKEN_COUNT, errSecSuccess } = sdk.constants;
-        const { kinfo_proc: kinfo, proc_vnodepathinfo: vnodepathinfo, proc_archinfo: archinfo, rusage_info_v6: rusage } = sdk.structs;
-        const { p_stat, ri_flags: usageFlags, SecCodeSignatureFlags, kSecCodeInfoStatus, SecCSDigestAlgorithm } = sdk.enumerations;
-        const call = (method: string, syscall: string, pathOrDescriptor: number | string): Call => ({ module: Processes.key, method, syscall, pathOrDescriptor });
-        const { mach_task_self_: machTaskSelf } = symbols;
-        const task = ffi.getUint32(machTaskSelf);
+        const [{ ffi, functions, symbols, checkErrno, checkMach }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
+        const { CTL_KERN, KERN_PROC, KERN_PROC_PID, KERN_PROCARGS2, PROC_PIDVNODEPATHINFO, PROC_PIDARCHINFO, PROC_PIDPATHINFO_MAXSIZE, RUSAGE_INFO_V6, TASK_AUDIT_TOKEN, TASK_AUDIT_TOKEN_COUNT } = sdk.constants;
+        const call = (method: string, syscall: { readonly name: string }, target: number | string | ProcessIdentity): Parameters<typeof Ffi.failStatus>[2] => ({ module: Processes.key, method, syscall: syscall.name, pathOrDescriptor: Predicate.isString(target) || Predicate.isNumber(target) ? target : target.pid });
+        const { mach_task_self_ } = symbols;
+        const task = ffi.getUint32(mach_task_self_);
         const timebase = new Uint32Array(2);
-        const timed = native.mach_timebase_info(timebase);
-        if (timed !== 0) {
-            return yield* failMach(call('make', 'mach_timebase_info', 'mach_timebase_info'), timed);
-        }
-        const numer = BigInt(timebase[0] ?? 0);
-        const denom = BigInt(timebase[1] ?? 0);
-        if (denom === 0n) {
-            return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('make', 'mach_timebase_info', 'mach_timebase_info'), description: 'mach_timebase_info returned zero denominator' });
-        }
+        yield* checkMach(call('make', functions.mach_timebase_info, 'mach_timebase_info'), () => functions.mach_timebase_info(timebase));
+        const [numer = 0, denom = 0] = timebase;
         const kernel = (pid: number, method: string) =>
             Effect.suspend(() => {
-                const record = Buffer.alloc(kinfo.size);
+                const record = Buffer.alloc(sdk.structs.kinfo_proc.size);
                 const length = BigUint64Array.of(BigInt(record.byteLength));
-                if (native.sysctl(Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid), 4, record, length, null, 0n) !== 0) {
-                    return failPosix(call(method, 'sysctl', pid));
-                }
-                const [read = 0n] = length;
-                if (read === 0n) {
-                    return Effect.succeedNone;
-                }
-                return read < BigInt(kinfo.size) ? PlatformError.systemError({ _tag: 'InvalidData', ...call(method, 'sysctl', pid), description: `kinfo_proc wrote ${read} of ${kinfo.size} bytes` }) : Effect.succeedSome(record);
+                return checkErrno(call(method, functions.sysctl, pid), () => functions.sysctl(Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid), 4, record, length, null, 0n)).pipe(Effect.map(() => Option.liftPredicate(decodeKinfo(record), () => length[0] !== 0n)));
             });
-        const verify = Effect.fnUntraced(function* (process: ProcessIdentity, method: string) {
-            const current = yield* kernel(process.pid, method);
-            const alive = Option.exists(current, (record) => Equal.equals(readStartTime(decodeKinfo(record)), process.started));
-            return yield* alive ? Effect.void : PlatformError.systemError({ _tag: 'NotFound', ...call(method, 'sysctl', process.pid), description: `process ${process.pid} started ${DateTime.formatIso(process.started)} exited` });
-        });
+        const verify = (process: ProcessIdentity, method: string) =>
+            kernel(process.pid, method).pipe(
+                Effect.filterOrFail(
+                    Option.exists((values) => Equal.equals(readStartTime(values), process.started)),
+                    () => PlatformError.systemError({ _tag: 'NotFound', ...call(method, functions.sysctl, process), description: `process ${process.pid} started ${DateTime.formatIso(process.started)} exited` }),
+                ),
+                Effect.asVoid,
+            );
+        const verified = <A, R>(process: ProcessIdentity, method: string, effect: Effect.Effect<A, PlatformError.PlatformError, R>) =>
+            effect.pipe(
+                Effect.exit,
+                Effect.tap(() => verify(process, method)),
+                Effect.flatten,
+            );
         const instance = Effect.fnUntraced(function* (pid: number) {
-            const record = yield* Effect.fromOption(yield* kernel(pid, 'instance'), () => PlatformError.systemError({ _tag: 'NotFound', ...call('instance', 'sysctl', pid), description: `no process ${pid}` }));
+            const values = yield* Effect.fromOption(yield* kernel(pid, 'instance'), () => PlatformError.systemError({ _tag: 'NotFound', ...call('instance', functions.sysctl, pid), description: `no process ${pid}` }));
             const path = Buffer.alloc(PROC_PIDPATHINFO_MAXSIZE);
-            clearErrno();
-            const length = native.proc_pidpath(pid, path, path.length);
-            const error = length > 0 ? 0 : readErrno();
-            if (error !== 0 && error !== constants.errno.ENOENT && error !== constants.errno.ESRCH) {
-                return yield* failPosix(call('instance', 'proc_pidpath', pid), error);
-            }
-            const executable = length > 0 ? Option.some(path.toString('utf-8', 0, length)) : Option.none<string>();
-            const decoded = decodeKinfo(record);
+            const written = yield* checkErrno(
+                call('instance', functions.proc_pidpath, pid),
+                () => functions.proc_pidpath(pid, path, path.length),
+                (length, errno) => length <= 0 && ![0, constants.errno.ENOENT, constants.errno.ESRCH].includes(errno),
+            );
             const found = {
                 pid,
-                started: readStartTime(decoded),
-                ppid: decoded['kp_eproc.e_ppid'],
-                pgid: decoded['kp_eproc.e_pgid'],
-                uid: decoded['kp_eproc.e_ucred.cr_uid'],
-                ruid: decoded['kp_eproc.e_pcred.p_ruid'],
-                rgid: decoded['kp_eproc.e_pcred.p_rgid'],
-                stat: yield* Ffi.decodeEnum(p_stat, decoded['kp_proc.p_stat'], call('instance', 'sysctl', pid)),
-                comm: decoded['kp_proc.p_comm'],
-                executable,
-            } as const;
+                started: readStartTime(values),
+                ppid: values['kp_eproc.e_ppid'],
+                pgid: values['kp_eproc.e_pgid'],
+                uid: values['kp_eproc.e_ucred.cr_uid'],
+                ruid: values['kp_eproc.e_pcred.p_ruid'],
+                rgid: values['kp_eproc.e_pcred.p_rgid'],
+                stat: yield* Ffi.decodeEnum(sdk.enumerations.p_stat, values['kp_proc.p_stat'], call('instance', functions.sysctl, pid)),
+                comm: values['kp_proc.p_comm'],
+                executable: Option.liftPredicate(written, (length) => length > 0).pipe(Option.map((length) => path.toString('utf-8', 0, length))),
+            };
             yield* verify(found, 'instance');
             return found;
         });
-        const list: Effect.Effect<readonly Effect.Success<ReturnType<typeof instance>>[], PlatformError.PlatformError> = Effect.suspend(() => {
-            clearErrno();
-            const initial = native.proc_listallpids(null, 0);
-            if (initial < 0) {
-                return failPosix(call('list', 'proc_listallpids', 'all'));
-            }
-            if (initial === 0) {
-                const error = readErrno();
-                return error === 0 ? Effect.succeed([]) : failPosix(call('list', 'proc_listallpids', 'all'), error);
-            }
-            let pids = new Int32Array(Math.max(initial + 32, 64));
-            let listed = 0;
-            for (let attempt = 0; attempt < 4; attempt += 1) {
-                clearErrno();
-                listed = native.proc_listallpids(pids, pids.byteLength);
-                if (listed < 0) {
-                    return failPosix(call('list', 'proc_listallpids', 'all'));
-                }
-                if (listed === 0) {
-                    const error = readErrno();
-                    if (error !== 0) {
-                        return failPosix(call('list', 'proc_listallpids', 'all'), error);
-                    }
-                    break;
-                }
-                if (listed < pids.length) {
-                    break;
-                }
-                if (attempt === 3) {
-                    return PlatformError.systemError({ _tag: 'InvalidData', ...call('list', 'proc_listallpids', 'all'), description: `proc_listallpids filled ${listed} pid buffer` });
-                }
-                pids = new Int32Array(pids.length * 2);
-            }
-            return Effect.filterMapEffect(
-                pids.subarray(0, listed),
-                flow(
-                    instance,
-                    Effect.map(Result.succeed),
-                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
-                ),
-            );
-        });
-        const releaseRef = (ref: bigint) =>
-            Effect.sync(() => {
-                if (ref !== 0n) {
-                    native.CFRelease(ref);
-                }
+        const listPids = (capacity: number): Effect.Effect<Int32Array, PlatformError.PlatformError> =>
+            Effect.suspend(() => {
+                const pids = new Int32Array(capacity);
+                return checkErrno(call('list', functions.proc_listallpids, 'all'), () => functions.proc_listallpids(pids, pids.byteLength)).pipe(
+                    Effect.map((listed) => pids.subarray(0, listed)),
+                    Effect.filterOrElse(
+                        (listed) => listed.length < capacity,
+                        () => listPids(capacity * 2),
+                    ),
+                );
             });
-        const acquireCode = Effect.fnUntraced(function* (target: string | ProcessIdentity, method: string): Effect.fn.Return<bigint, PlatformError.PlatformError, Scope.Scope> {
-            const stack = yield* Ffi.scopedStack;
-            const held = new BigUint64Array(1);
-            const adoptLeaked = () => {
-                const [leaked = 0n] = held;
-                if (leaked !== 0n) {
-                    stack.adopt(leaked, native.CFRelease);
-                }
-            };
-            if (Predicate.isString(target)) {
-                const representation = Buffer.from(target);
-                const url = native.CFURLCreateFromFileSystemRepresentation(null, representation, representation.byteLength, 0);
-                if (url === 0n) {
-                    return yield* PlatformError.badArgument({ module: Processes.key, method, description: `path ${target} forms no file URL` });
-                }
-                const status = native.SecStaticCodeCreateWithPath(stack.adopt(url, native.CFRelease), 0, held);
-                if (status !== errSecSuccess) {
-                    adoptLeaked();
-                    return yield* failSecurity(call(method, 'SecStaticCodeCreateWithPath', target), status);
-                }
-            } else {
-                const name = new Uint32Array(1);
-                const named = native.task_name_for_pid(task, target.pid, name);
-                if (named !== 0) {
-                    yield* verify(target, method);
-                    return yield* failMach(call(method, 'task_name_for_pid', target.pid), named);
-                }
-                const [rawPort = 0] = name;
-                if (rawPort === 0) {
-                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call(method, 'task_name_for_pid', target.pid), description: 'task_name_for_pid returned null port' });
-                }
-                const port = stack.adopt(rawPort, (right) => {
-                    native.mach_port_deallocate(task, right);
+        const readPidInfo =
+            <Fields extends Parameters<typeof Ffi.decodeStruct>[0]>(flavor: number, layout: { readonly size: number; readonly fields: Fields }) =>
+            (process: ProcessIdentity, method: string) =>
+                Effect.suspend(() => {
+                    const info = Buffer.alloc(layout.size);
+                    return checkErrno(call(method, functions.proc_pidinfo, process), () => functions.proc_pidinfo(process.pid, flavor, 0n, info, info.length)).pipe(
+                        Effect.filterOrFail(
+                            (written) => written === info.length,
+                            (written) => PlatformError.systemError({ _tag: 'InvalidData', ...call(method, functions.proc_pidinfo, process), description: `proc_pidinfo wrote ${written} of ${info.length} bytes` }),
+                        ),
+                        (read) => verified(process, method, read),
+                        Effect.map(() => Ffi.decodeStruct(layout.fields)(info)),
+                    );
                 });
-                const token = new Uint32Array(TASK_AUDIT_TOKEN_COUNT);
-                const tokenCount = Uint32Array.of(TASK_AUDIT_TOKEN_COUNT);
-                const tokened = native.task_info(port, TASK_AUDIT_TOKEN, token, tokenCount);
-                if (tokened !== 0) {
-                    yield* verify(target, method);
-                    return yield* failMach(call(method, 'task_info', target.pid), tokened);
-                }
-                const [writtenCount = 0] = tokenCount;
-                if (writtenCount !== TASK_AUDIT_TOKEN_COUNT) {
-                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call(method, 'task_info', target.pid), description: `task_info wrote ${writtenCount} of ${TASK_AUDIT_TOKEN_COUNT} words` });
-                }
-                const attributes = yield* Effect.fromResult(cf.createValue({ [sdk.strings.SecCodeCopyGuestWithAttributes.kSecGuestAttributeAudit]: new Uint8Array(token.buffer) }, stack));
-                const status = native.SecCodeCopyGuestWithAttributes(null, attributes, 0, held);
-                if (status !== errSecSuccess) {
-                    adoptLeaked();
-                    yield* verify(target, method);
-                    return yield* failSecurity(call(method, 'SecCodeCopyGuestWithAttributes', target.pid), status);
-                }
-            }
-            const [ref = 0n] = held;
-            if (ref === 0n) {
-                return yield* PlatformError.systemError({
-                    _tag: 'InvalidData',
-                    ...call(method, Predicate.isString(target) ? 'SecStaticCodeCreateWithPath' : 'SecCodeCopyGuestWithAttributes', subject(target)),
-                    description: 'Security returned a null code reference',
-                });
-            }
-            return ref;
-        }, Effect.scoped);
-        const readFixedPidInfo = Effect.fnUntraced(function* (process: ProcessIdentity, method: string, flavor: number, size: number) {
-            const info = Buffer.alloc(size);
-            clearErrno();
-            const written = native.proc_pidinfo(process.pid, flavor, 0n, info, info.length);
-            if (written <= 0) {
-                const error = readErrno();
-                yield* verify(process, method);
-                if (written < 0 || error !== 0) {
-                    return yield* failPosix(call(method, 'proc_pidinfo', process.pid), error);
-                }
-            }
-            if (written !== info.length) {
-                yield* verify(process, method);
-                return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call(method, 'proc_pidinfo', process.pid), description: `proc_pidinfo wrote ${written} of ${info.length} bytes` });
-            }
-            yield* verify(process, method);
-            return info;
-        });
-        const code = (target: string | ProcessIdentity, method: string) => Effect.acquireRelease(acquireCode(target, method), releaseRef).pipe(Effect.tap(() => (Predicate.isString(target) ? Effect.void : verify(target, method))));
+        const code = (target: string | ProcessIdentity, method: string) =>
+            Predicate.isString(target)
+                ? Effect.gen(function* () {
+                      const url = yield* Effect.fromOption(cf.adopt(yield* Ffi.scopedStack, functions.CFURLCreateFromFileSystemRepresentation(null, Buffer.from(target), Buffer.byteLength(target), 0)), (): PlatformError.PlatformError =>
+                          PlatformError.badArgument({ module: Processes.key, method, description: `path ${target} forms no file URL` }),
+                      );
+                      return yield* cf.checkStatus(call(method, functions.SecStaticCodeCreateWithPath, target), ({ result }) => functions.SecStaticCodeCreateWithPath(url, 0, result));
+                  })
+                : Effect.gen(function* () {
+                      const stack = yield* Ffi.scopedStack;
+                      const name = new Uint32Array(1);
+                      yield* checkMach(call(method, functions.task_name_for_pid, target), () => functions.task_name_for_pid(task, target.pid, name));
+                      const port = stack.adopt(name[0] ?? 0, (right) => {
+                          functions.mach_port_deallocate(task, right);
+                      });
+                      const token = new Uint32Array(TASK_AUDIT_TOKEN_COUNT);
+                      yield* checkMach(call(method, functions.task_info, target), () => functions.task_info(port, TASK_AUDIT_TOKEN, token, Uint32Array.of(TASK_AUDIT_TOKEN_COUNT)));
+                      const attributes = yield* Effect.fromResult(cf.createValue({ [sdk.strings.SecCodeCopyGuestWithAttributes.kSecGuestAttributeAudit]: new Uint8Array(token.buffer) }, stack));
+                      return yield* cf.checkStatus(call(method, functions.SecCodeCopyGuestWithAttributes, target), ({ result }) => functions.SecCodeCopyGuestWithAttributes(null, attributes, 0, result));
+                  }).pipe((acquire) => verified(target, method, acquire));
         return {
-            list,
+            list: checkErrno(call('list', functions.proc_listallpids, 'all'), () => functions.proc_listallpids(null, 0)).pipe(
+                Effect.flatMap((count) => listPids(Math.max(count + 32, 64))),
+                Effect.flatMap(
+                    Effect.filterMapEffect(
+                        flow(
+                            instance,
+                            Effect.map(Result.succeed),
+                            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
+                        ),
+                    ),
+                ),
+            ),
             instance,
             invocation: Effect.fnUntraced(function* (process: ProcessIdentity) {
-                const mib = Int32Array.of(CTL_KERN, KERN_PROCARGS2, process.pid);
-                const length = new BigUint64Array(1);
-                if (native.sysctl(mib, 3, null, length, null, 0n) !== 0) {
-                    const error = readErrno();
-                    yield* verify(process, 'invocation');
-                    return yield* failPosix(call('invocation', 'sysctl', process.pid), error);
-                }
-                let area = Buffer.alloc(Math.max(Number(length[0] ?? 0n), 1024));
-                let filled = area;
-                for (let attempt = 0; attempt < 4; attempt += 1) {
-                    length[0] = BigInt(area.byteLength);
-                    if (native.sysctl(mib, 3, area, length, null, 0n) === 0) {
-                        filled = area.subarray(0, Number(length[0]));
-                        break;
-                    }
-                    const errno = readErrno();
-                    if (errno !== constants.errno.ENOMEM || attempt === 3) {
-                        yield* verify(process, 'invocation');
-                        return yield* failPosix(call('invocation', 'sysctl', process.pid), errno);
-                    }
-                    area = Buffer.alloc(Math.max(area.byteLength * 2, Number(length[0]), 1024));
-                }
-                yield* verify(process, 'invocation');
-                if (filled.byteLength < Int32Array.BYTES_PER_ELEMENT) {
-                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('invocation', 'sysctl', process.pid), description: 'KERN_PROCARGS2 truncated before argc' });
-                }
-                const count = Ffi.readInt32(filled, 0);
-                const zero = filled.indexOf(0, Int32Array.BYTES_PER_ELEMENT);
-                if (count < 0 || zero === -1) {
-                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('invocation', 'sysctl', process.pid), description: 'KERN_PROCARGS2 malformed exec path' });
-                }
-                const path = zero - Int32Array.BYTES_PER_ELEMENT;
-                const start = Int32Array.BYTES_PER_ELEMENT + (Math.trunc(path / BigUint64Array.BYTES_PER_ELEMENT) + 1) * BigUint64Array.BYTES_PER_ELEMENT;
-                if (start > filled.byteLength) {
-                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('invocation', 'sysctl', process.pid), description: 'KERN_PROCARGS2 truncated before argv' });
-                }
-                if (filled.byteLength > start && filled[filled.byteLength - 1] !== 0) {
-                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('invocation', 'sysctl', process.pid), description: 'KERN_PROCARGS2 missing trailing NUL' });
-                }
-                const strings = filled.byteLength === start ? [] : filled.toString('utf-8', start).split('\0').slice(0, -1);
-                if (strings.length < count) {
-                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('invocation', 'sysctl', process.pid), description: `KERN_PROCARGS2 held ${strings.length} of ${count} arguments` });
-                }
-                const args: readonly string[] = strings.slice(0, count);
-                const variables = strings.slice(count);
-                const end = variables.indexOf('');
-                const environment: Option.Option<Record.ReadonlyRecord<string, string>> =
-                    end === -1
-                        ? Option.none()
-                        : Option.some(
-                              Record.fromEntries(
-                                  Array.filterMap(variables.slice(0, end).toReversed(), (variable) => {
-                                      const equals = variable.indexOf('=');
-                                      return equals <= 0 ? Result.failVoid : Result.succeed([variable.slice(0, equals), variable.slice(equals + 1)] as const);
-                                  }),
-                              ),
-                          );
-                return { arguments: args, environment };
-            }),
-            workingDirectory: Effect.fnUntraced(function* (process: ProcessIdentity) {
-                const info = yield* readFixedPidInfo(process, 'workingDirectory', PROC_PIDVNODEPATHINFO, vnodepathinfo.size);
-                return decodeVnodePath(info)['pvi_cdir.vip_path'];
-            }),
-            architecture: Effect.fnUntraced(function* (process: ProcessIdentity) {
-                const info = yield* readFixedPidInfo(process, 'architecture', PROC_PIDARCHINFO, archinfo.size);
-                const { p_cputype: type, p_cpusubtype: subtype } = decodeArchitecture(info);
-                const name = ffi.toString(native.macho_arch_name_for_cpu_type(type, subtype));
-                return name ?? (yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('architecture', 'macho_arch_name_for_cpu_type', process.pid), description: `cpu type ${type} subtype ${subtype} names no architecture` }));
-            }),
-            resourceUsage: Effect.fnUntraced(function* (process: ProcessIdentity) {
-                const usage = Buffer.alloc(rusage.size);
-                clearErrno();
-                if (native.proc_pid_rusage(process.pid, RUSAGE_INFO_V6, usage) !== 0) {
-                    const error = readErrno();
-                    yield* verify(process, 'resourceUsage');
-                    return yield* failPosix(call('resourceUsage', 'proc_pid_rusage', process.pid), error);
-                }
-                yield* verify(process, 'resourceUsage');
-                const view = new DataView(usage.buffer, usage.byteOffset, usage.byteLength);
-                const { ri_flags: bits, ...counts } = decodeUsage(view);
-                return {
-                    ...counts,
-                    ri_flags: decodeFlags(usageFlags, bits),
-                    ...Record.map(decodeTicks(view), (ticks) => Duration.nanos((ticks * numer) / denom)),
-                    ...Record.map(decodeBytes(view), ByteSize.bytes),
+                const read = (area: Buffer | null) => {
+                    const length = BigUint64Array.of(BigInt(area?.byteLength ?? 0));
+                    return verified(
+                        process,
+                        'invocation',
+                        checkErrno(call('invocation', functions.sysctl, process), () => functions.sysctl(Int32Array.of(CTL_KERN, KERN_PROCARGS2, process.pid), 3, area, length, null, 0n)),
+                    ).pipe(Effect.map(() => Number(length[0])));
                 };
+                const area = Buffer.alloc(Math.max(yield* read(null), 1024));
+                const filled = area.subarray(0, yield* read(area));
+                const count = new Int32Array(area.buffer, area.byteOffset, 1)[0] ?? 0;
+                const zero = filled.indexOf(0, Int32Array.BYTES_PER_ELEMENT);
+                const strings = yield* Effect.succeed(filled.toString('utf-8', Int32Array.BYTES_PER_ELEMENT + (Math.trunc((zero - Int32Array.BYTES_PER_ELEMENT) / BigUint64Array.BYTES_PER_ELEMENT) + 1) * BigUint64Array.BYTES_PER_ELEMENT).split('\0')).pipe(
+                    Effect.filterOrFail(
+                        (parts) => zero !== -1 && parts.at(-1) === '' && parts.length > count,
+                        (parts) => PlatformError.systemError({ _tag: 'InvalidData', ...call('invocation', functions.sysctl, process), description: `KERN_PROCARGS2 held ${parts.length - 1} strings for ${count} arguments` }),
+                    ),
+                );
+                const variables = strings.slice(count, -1);
+                const end = variables.indexOf('');
+                const environment = Record.fromEntries(
+                    Array.filterMap(variables.slice(0, end).toReversed(), (variable) => {
+                        const equals = variable.indexOf('=');
+                        return equals <= 0 ? Result.failVoid : Result.succeed([variable.slice(0, equals), variable.slice(equals + 1)] as const);
+                    }),
+                );
+                return { arguments: strings.slice(0, count), environment: Option.liftPredicate(environment, () => end !== -1) };
             }),
-            signingInformation: Effect.fnUntraced(function* <Target extends string | ProcessIdentity>(target: Target, kinds: readonly SigningInfoFlag<Target>[]) {
-                const stack = yield* Ffi.scopedStack;
-                const copied = new BigUint64Array(1);
-                const called = call('signingInformation', 'SecCodeCopySigningInformation', subject(target));
-                const status = native.SecCodeCopySigningInformation(yield* code(target, 'signingInformation'), mask(SIGNING_INFO_FLAGS, kinds), copied);
-                const [ref = 0n] = copied;
-                const adopted = ref === 0n ? 0n : stack.adopt(ref, native.CFRelease);
-                if (status !== errSecSuccess) {
-                    return yield* failSecurity(called, status);
-                }
-                const signed = yield* cf.readDictionary(adopted, sdk.strings.SecCodeCopySigningInformation, called);
+            workingDirectory: (process: ProcessIdentity) => readPidInfo(PROC_PIDVNODEPATHINFO, sdk.structs.proc_vnodepathinfo)(process, 'workingDirectory').pipe(Effect.map(Struct.get('pvi_cdir.vip_path'))),
+            architecture: (process: ProcessIdentity) =>
+                readPidInfo(PROC_PIDARCHINFO, sdk.structs.proc_archinfo)(process, 'architecture').pipe(
+                    Effect.flatMap(({ p_cputype, p_cpusubtype }) =>
+                        Effect.fromOption(Option.fromNullishOr(ffi.toString(functions.macho_arch_name_for_cpu_type(p_cputype, p_cpusubtype))), () =>
+                            PlatformError.systemError({ _tag: 'InvalidData', ...call('architecture', functions.macho_arch_name_for_cpu_type, process), description: `cpu type ${p_cputype} subtype ${p_cpusubtype} names no architecture` }),
+                        ),
+                    ),
+                ),
+            resourceUsage: (process: ProcessIdentity) =>
+                Effect.suspend(() => {
+                    const usage = Buffer.alloc(sdk.structs.rusage_info_v6.size);
+                    return verified(
+                        process,
+                        'resourceUsage',
+                        checkErrno(call('resourceUsage', functions.proc_pid_rusage, process), () => functions.proc_pid_rusage(process.pid, RUSAGE_INFO_V6, usage)),
+                    ).pipe(
+                        Effect.map(() => {
+                            const { ri_flags, ...counts } = Ffi.decodeStruct(sdk.structs.rusage_info_v6.fields)(usage);
+                            return {
+                                ...counts,
+                                ri_flags: decodeFlags(sdk.enumerations.ri_flags, ri_flags),
+                                ...Record.map(Ffi.decodeStruct(sdk.structs.rusage_info_v6.units.mach_absolute_time)(usage), (ticks) => Duration.nanos((ticks * BigInt(numer)) / BigInt(denom))),
+                                ...Record.map(Ffi.decodeStruct(sdk.structs.rusage_info_v6.units.bytes)(usage), ByteSize.bytes),
+                            };
+                        }),
+                    );
+                }),
+            signingInformation: Effect.fnUntraced(function* <Target extends string | ProcessIdentity>(target: Target, kinds: readonly (Target extends string ? Exclude<keyof typeof SIGNING_INFO_FLAGS, 'kSecCSDynamicInformation'> : keyof typeof SIGNING_INFO_FLAGS)[]) {
+                const called = call('signingInformation', functions.SecCodeCopySigningInformation, target);
+                const held = yield* code(target, 'signingInformation');
+                const signed = yield* cf.checkStatus(called, ({ result }) => functions.SecCodeCopySigningInformation(held, mask(SIGNING_INFO_FLAGS, kinds), result)).pipe(Effect.flatMap((information) => cf.readDictionary(information, sdk.strings.SecCodeCopySigningInformation, called)));
                 const numbers = yield* Schema.decodeEffect(SigningNumbers)(signed);
-                const algorithm = (value: number) => Ffi.decodeEnum(SecCSDigestAlgorithm, value, called);
+                const algorithm = (value: number) => Ffi.decodeEnum(sdk.enumerations.SecCSDigestAlgorithm, value, called);
                 return {
                     ...signed,
-                    ...(numbers.kSecCodeInfoFlags === undefined ? {} : { kSecCodeInfoFlags: decodeFlags(SecCodeSignatureFlags, numbers.kSecCodeInfoFlags) }),
-                    ...(numbers.kSecCodeInfoStatus === undefined ? {} : { kSecCodeInfoStatus: decodeFlags(kSecCodeInfoStatus, numbers.kSecCodeInfoStatus) }),
-                    ...(numbers.kSecCodeInfoDigestAlgorithm === undefined ? {} : { kSecCodeInfoDigestAlgorithm: yield* algorithm(numbers.kSecCodeInfoDigestAlgorithm) }),
-                    ...(numbers.kSecCodeInfoDigestAlgorithms === undefined ? {} : { kSecCodeInfoDigestAlgorithms: yield* Effect.forEach(numbers.kSecCodeInfoDigestAlgorithms, algorithm) }),
+                    ...numbers.kSecCodeInfoFlags.pipe(
+                        Option.map((bits) => ({ kSecCodeInfoFlags: decodeFlags(sdk.enumerations.SecCodeSignatureFlags, bits) })),
+                        Option.getOrUndefined,
+                    ),
+                    ...numbers.kSecCodeInfoStatus.pipe(
+                        Option.map((bits) => ({ kSecCodeInfoStatus: decodeFlags(sdk.enumerations.kSecCodeInfoStatus, bits) })),
+                        Option.getOrUndefined,
+                    ),
+                    ...(yield* numbers.kSecCodeInfoDigestAlgorithm.pipe(Option.map(algorithm), Effect.transposeOption, Effect.map(Option.map((name) => ({ kSecCodeInfoDigestAlgorithm: name }))), Effect.map(Option.getOrUndefined))),
+                    ...(yield* numbers.kSecCodeInfoDigestAlgorithms.pipe(Option.map(Effect.forEach(algorithm)), Effect.transposeOption, Effect.map(Option.map((names) => ({ kSecCodeInfoDigestAlgorithms: names }))), Effect.map(Option.getOrUndefined))),
                 };
             }, Effect.scoped),
-            checkValidity: Effect.fnUntraced(function* <Target extends string | ProcessIdentity>(target: Target, checks: readonly Validity<Target>[], requirement?: string) {
-                const stack = yield* Ffi.scopedStack;
+            checkValidity: Effect.fnUntraced(function* <Target extends string | ProcessIdentity>(target: Target, checks: readonly (keyof typeof sdk.enumerations.SecCSFlags | (Target extends string ? keyof typeof sdk.enumerations.SecStaticCodeCheckValidity : never))[], requirement?: string) {
                 const held = yield* code(target, 'checkValidity');
-                const errors = new BigUint64Array(1);
-                const created = new BigUint64Array(1);
-                let required = 0n;
-                if (requirement !== undefined) {
-                    const parsed = native.SecRequirementCreateWithStringAndErrors(yield* Effect.fromResult(cf.createValue(requirement, stack)), 0, errors, created);
-                    const [parseError = 0n] = errors;
-                    const adoptedError = parseError === 0n ? 0n : stack.adopt(parseError, native.CFRelease);
-                    const [reqRef = 0n] = created;
-                    required = reqRef === 0n ? 0n : stack.adopt(reqRef, native.CFRelease);
-                    if (parsed !== errSecSuccess) {
-                        return yield* failSecurity(call('checkValidity', 'SecRequirementCreateWithStringAndErrors', subject(target)), parsed, adoptedError);
-                    }
-                }
-                const bits = mask(VALIDITY_FLAGS, checks);
-                errors[0] = 0n;
-                const status = Predicate.isString(target) ? native.SecStaticCodeCheckValidityWithErrors(held, bits, required, errors) : native.SecCodeCheckValidityWithErrors(held, bits, required, errors);
-                const [checkError = 0n] = errors;
-                const adoptedCheckError = checkError === 0n ? 0n : stack.adopt(checkError, native.CFRelease);
-                return yield* status === errSecSuccess ? Effect.void : failSecurity(call('checkValidity', Predicate.isString(target) ? 'SecStaticCodeCheckValidityWithErrors' : 'SecCodeCheckValidityWithErrors', subject(target)), status, adoptedCheckError);
+                const stack = yield* Ffi.scopedStack;
+                const required = yield* Option.fromUndefinedOr(requirement).pipe(
+                    Option.map((text) => Effect.fromResult(cf.createValue(text, stack))),
+                    Option.map(Effect.flatMap((parsed) => cf.checkStatus(call('checkValidity', functions.SecRequirementCreateWithStringAndErrors, target), ({ result, error }) => functions.SecRequirementCreateWithStringAndErrors(parsed, 0, error, result)))),
+                    Effect.transposeOption,
+                );
+                const check = Predicate.isString(target) ? functions.SecStaticCodeCheckValidityWithErrors : functions.SecCodeCheckValidityWithErrors;
+                yield* cf.checkStatus(call('checkValidity', check, target), ({ error }) =>
+                    check(
+                        held,
+                        mask({ ...sdk.enumerations.SecCSFlags, ...sdk.enumerations.SecStaticCodeCheckValidity }, checks),
+                        Option.getOrElse(required, () => 0n),
+                        error,
+                    ),
+                );
             }, Effect.scoped),
         };
     }),
@@ -372,37 +243,21 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeKinfo = Ffi.decodeStruct(sdk.structs.kinfo_proc.fields);
-const decodeVnodePath = Ffi.decodeStruct(sdk.structs.proc_vnodepathinfo.fields);
-const decodeArchitecture = Ffi.decodeStruct(sdk.structs.proc_archinfo.fields);
-const decodeUsage = Ffi.decodeStruct(sdk.structs.rusage_info_v6.fields);
-const decodeTicks = Ffi.decodeStruct(sdk.structs.rusage_info_v6.units.mach_absolute_time);
-const decodeBytes = Ffi.decodeStruct(sdk.structs.rusage_info_v6.units.bytes);
 const readStartTime = (values: ReturnType<typeof decodeKinfo>) => DateTime.makeUnsafe(Number(values['kp_proc.p_starttime.tv_sec']) * 1000 + Math.trunc(values['kp_proc.p_starttime.tv_usec'] / 1000));
-const mask = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, members: readonly Name[]) =>
-    Array.reduce(members, 0, (bits, member) => {
-        const bit = group[member];
-        return (bits | bit) >>> 0;
-    });
+const mask = <const Name extends string>(group: Record.ReadonlyRecord<Name, number>, members: readonly Name[]) => members.map((member) => group[member]).reduce((bits, flag) => bits | flag, 0) >>> 0;
 function decodeFlags<const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: bigint): readonly (Name | bigint)[];
 function decodeFlags<const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: number): readonly (Name | number)[];
 function decodeFlags<const Name extends string>(group: Record.ReadonlyRecord<Name, number>, bits: number | bigint): readonly (Name | number | bigint)[] {
-    const value = Predicate.isBigInt(bits) ? BigInt.asUintN(64, bits) : BigInt(bits < 0 ? bits >>> 0 : bits);
-    const named = Array.filterMap(Record.toEntries(group), ([name, flag]) => (flag !== 0 && (value & BigInt(flag)) === BigInt(flag) ? Result.succeed(name) : Result.failVoid));
-    const known = Array.reduce(named, 0n, (acc, name) => {
-        const bit = BigInt(group[name]);
-        return acc | bit;
-    });
-    const remaining = value & ~known;
-    const unnamed = Array.unfold(remaining, (rest) => {
-        if (rest === 0n) {
-            return Option.none();
-        }
-        const lowest = rest & -rest;
-        return Option.some([Predicate.isBigInt(bits) ? lowest : Number(lowest), rest & (rest - 1n)] as const);
-    });
-    return [...named, ...unnamed];
+    const value = Predicate.isBigInt(bits) ? BigInt.asUintN(64, bits) : BigInt(bits >>> 0);
+    const named = Record.keys(group).filter((name) => group[name] !== 0 && (value & BigInt(group[name])) === BigInt(group[name]));
+    return [
+        ...named,
+        ...Array.unfold(
+            Array.reduce(named, value, (rest, name) => rest & ~BigInt(group[name])),
+            (rest) => Option.map(Option.liftPredicate(rest & -rest, Predicate.isTruthy), (lowest) => [Predicate.isBigInt(bits) ? lowest : Number(lowest), rest & ~lowest] as const),
+        ),
+    ];
 }
-const subject = (target: string | ProcessIdentity) => (Predicate.isString(target) ? target : target.pid);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

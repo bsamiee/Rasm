@@ -1,81 +1,86 @@
-import { Array, Context, Effect, Layer, Option, type PlatformError, Predicate, Record, Result, Struct } from 'effect';
+import { Array, Context, Effect, Function, Layer, Match, Option, Predicate, Record, Result } from 'effect';
 import { CoreFoundation } from '#/core-foundation';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type PropertyList = Parameters<CoreFoundation['Service']['createValue']>[0];
 type Value = Effect.Success<ReturnType<CoreFoundation['Service']['decodePropertyList']>>;
-type Attributes = { readonly [Key in keyof typeof sdk.strings.SecItem]?: keyof (typeof sdk.strings.SecItem)[Key]['values'] | PropertyList } & ({ readonly kSecAttrType?: never } | { readonly kSecAttrKeyType?: never });
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SEC_CLASS = sdk.strings.SecItem.kSecClass;
-const TYPE_RAW_KEY = sdk.strings.SecItem.kSecAttrType.key;
-const KEY_CLASS_RAW_KEY = sdk.strings.SecItem.kSecAttrKeyClass.key;
-const ITEM_KEYS = Record.map(sdk.strings.SecItem, ({ key, values }: { readonly key: string; readonly values: Record.ReadonlyRecord<string, string> }) => {
-    const entries = Record.toEntries(values);
-    return { value: key, encoded: new Map(entries), decoded: new Map(Array.map(entries, ([name, text]) => [text, name] as const)) };
-});
-const ATTR_TYPE_ENTRY = { key: 'kSecAttrType', decoded: ITEM_KEYS.kSecAttrType.decoded } as const;
-const KEY_TYPE_ENTRY = { key: 'kSecAttrKeyType', decoded: ITEM_KEYS.kSecAttrKeyType.decoded } as const;
-const NAMED_KEYS: ReadonlyMap<string, { readonly key: keyof typeof ITEM_KEYS; readonly decoded: ReadonlyMap<string, string> }> = new Map(Array.filterMap(Record.toEntries(ITEM_KEYS), ([key, { value, decoded }]) => (value === TYPE_RAW_KEY ? Result.failVoid : Result.succeed([value, { key, decoded }] as const))));
+type Attributes = { readonly [Key in keyof typeof sdk.strings.SecItem]?: keyof (typeof sdk.strings.SecItem)[Key]['values'] | Parameters<CoreFoundation['Service']['createValue']>[0] } & ({ readonly kSecAttrType?: never } | { readonly kSecAttrKeyType?: never });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
     make: Effect.gen(function* () {
-        const [{ native, failSecurity }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
-        const { errSecSuccess, errSecItemNotFound } = sdk.constants;
-        const fail = (method: string, syscall: string, status: number) => failSecurity({ module: Keychain.key, method, syscall }, status);
-        const encode = (attributes: Attributes, stack: DisposableStack) => cf.createValue(encodeAttributes(attributes), stack);
-        const withEncoded = <A>(attributes: Attributes, run: (encoded: bigint, stack: DisposableStack) => Effect.Effect<A, PlatformError.PlatformError>) =>
-            Effect.suspend(() => {
-                using stack = new DisposableStack();
-                return Result.match(encode(attributes, stack), {
-                    onFailure: Effect.fail,
-                    onSuccess: (encoded) => run(encoded, stack),
-                });
-            });
-        const decodeResult = (ref: bigint, keyClass: boolean | undefined) => (ref === 0n ? Option.none<Value>() : Option.map(cf.readValue(ref), (value) => decodeItem(value, keyClass)));
+        const [{ functions }, cf] = yield* Effect.all([Ffi, CoreFoundation]);
+        const call = (method: string, syscall: { readonly name: string }): Parameters<typeof Ffi.failStatus>[2] => ({ module: Keychain.key, method, syscall: syscall.name });
+        const items: Record.ReadonlyRecord<string, { readonly key: string; readonly values: Record.ReadonlyRecord<string, string> }> = sdk.strings.SecItem;
+        const encode = (attributes: Record.ReadonlyRecord<string, Parameters<CoreFoundation['Service']['createValue']>[0]>) =>
+            Effect.flatMap(Ffi.scopedStack, (stack) =>
+                Effect.fromResult(cf.createValue(Record.fromEntries(Record.values(Record.filterMap(attributes, (held, name) => Result.fromOption(Record.get(items, name), Function.constVoid).pipe(Result.map(({ key, values }) => [key, Predicate.isString(held) ? (values[held] ?? held) : held] as const))))), stack)),
+            );
+        const decodeItem = (value: Value, queryClass: Attributes['kSecClass']): Value =>
+            Match.value(value).pipe(
+                Match.when(Array.isArray<Value>, (listed) => Array.map(listed, (item) => decodeItem(item, queryClass))),
+                Match.when(
+                    (held: Value): held is Record.ReadonlyRecord<string, Value> => Predicate.isObject(held) && Object.getPrototypeOf(held) === Object.prototype,
+                    (record) => {
+                        const { kSecClass, kSecAttrKeyClass, kSecAttrType, kSecAttrKeyType } = sdk.strings.SecItem;
+                        const skipped = Option.match(Option.fromUndefinedOr(record[kSecClass.key] ?? queryClass), {
+                            onSome: (held) => [kSecClass.values.kSecClassKey, kSecClass.values.kSecClassIdentity, 'kSecClassKey', 'kSecClassIdentity'].some((text) => text === held),
+                            onNone: () => kSecAttrKeyClass.key in record || Option.exists(scalar(record[kSecAttrType.key]), (raw) => Record.some(kSecAttrKeyType.values, (text) => text === raw)),
+                        })
+                            ? 'kSecAttrType'
+                            : 'kSecAttrKeyType';
+                        return Record.fromEntries(
+                            Record.collect(record, (raw, held) =>
+                                Option.match(
+                                    Record.findFirst(items, (entry, name) => entry.key === raw && name !== skipped),
+                                    {
+                                        onNone: () => [raw, held] as const,
+                                        onSome: ([name, { values }]) =>
+                                            [
+                                                name,
+                                                Record.findFirst(values, (text) => Option.contains(scalar(held), text)).pipe(
+                                                    Option.map(Array.headNonEmpty),
+                                                    Option.getOrElse(() => held),
+                                                ),
+                                            ] as const,
+                                    },
+                                ),
+                            ),
+                        );
+                    },
+                ),
+                Match.orElse((held) => held),
+            );
+        const decodeResult = (attributes: Attributes) => (found: bigint) => Option.map(cf.readValue(found), (value) => decodeItem(value, attributes.kSecClass));
         return {
             copyMatching: (query: Attributes) =>
-                withEncoded(query, (encoded, stack) => {
-                    const result = new BigUint64Array(1);
-                    const status = native.SecItemCopyMatching(encoded, result);
-                    const [found = 0n] = result;
-                    const adopted = found === 0n ? 0n : stack.adopt(found, native.CFRelease);
-                    if (status === errSecSuccess) {
-                        return Effect.succeed(decodeResult(adopted, classifyQuery(query)));
-                    }
-                    return status === errSecItemNotFound ? Effect.succeedNone : fail('copyMatching', 'SecItemCopyMatching', status);
-                }),
+                encode(query).pipe(
+                    Effect.flatMap((encoded) => cf.checkStatus(call('copyMatching', functions.SecItemCopyMatching), ({ result }) => functions.SecItemCopyMatching(encoded, result))),
+                    Effect.map(decodeResult(query)),
+                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+                    Effect.scoped,
+                ),
             add: (attributes: Attributes) =>
-                withEncoded(attributes, (encoded, stack) => {
-                    const wantsResult = attributes.kSecReturnData === true || attributes.kSecReturnAttributes === true || attributes.kSecReturnPersistentRef === true;
-                    const result = wantsResult ? new BigUint64Array(1) : null;
-                    const status = native.SecItemAdd(encoded, result);
-                    const added = result?.[0] ?? 0n;
-                    const adopted = added === 0n ? 0n : stack.adopt(added, native.CFRelease);
-                    return status === errSecSuccess ? Effect.succeed(decodeResult(adopted, classifyQuery(attributes))) : fail('add', 'SecItemAdd', status);
-                }),
+                encode(attributes).pipe(
+                    Effect.flatMap((encoded) => cf.checkStatus(call('add', functions.SecItemAdd), ({ result }) => functions.SecItemAdd(encoded, [attributes.kSecReturnData, attributes.kSecReturnAttributes, attributes.kSecReturnPersistentRef].includes(true) ? result : null))),
+                    Effect.map(decodeResult(attributes)),
+                    Effect.scoped,
+                ),
             update: (query: Attributes, attributes: Attributes) =>
-                Effect.suspend(() => {
-                    using stack = new DisposableStack();
-                    return Result.match(Result.all([encode(query, stack), encode(attributes, stack)]), {
-                        onFailure: Effect.fail,
-                        onSuccess: ([encodedQuery, encodedAttributes]) => {
-                            const status = native.SecItemUpdate(encodedQuery, encodedAttributes);
-                            return status === errSecSuccess ? Effect.void : fail('update', 'SecItemUpdate', status);
-                        },
-                    });
-                }),
+                Effect.all([encode(query), encode(attributes)]).pipe(
+                    Effect.flatMap(([encodedQuery, encodedAttributes]) => cf.checkStatus(call('update', functions.SecItemUpdate), () => functions.SecItemUpdate(encodedQuery, encodedAttributes))),
+                    Effect.asVoid,
+                    Effect.scoped,
+                ),
             delete: (query: Attributes) =>
-                withEncoded(query, (encoded) => {
-                    const status = native.SecItemDelete(encoded);
-                    return status === errSecSuccess ? Effect.void : fail('delete', 'SecItemDelete', status);
-                }),
+                encode(query).pipe(
+                    Effect.flatMap((encoded) => cf.checkStatus(call('delete', functions.SecItemDelete), () => functions.SecItemDelete(encoded))),
+                    Effect.asVoid,
+                    Effect.scoped,
+                ),
         };
     }),
 }) {
@@ -84,54 +89,7 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isPlainRecord = (value: Value): value is Record.ReadonlyRecord<string, Value> => Predicate.isObject(value) && Object.getPrototypeOf(value) === Object.prototype;
-const classifyQuery = (attributes: Attributes): boolean | undefined => {
-    const cls = attributes.kSecClass;
-    return cls === undefined ? undefined : cls === 'kSecClassKey' || cls === 'kSecClassIdentity' || cls === SEC_CLASS.values.kSecClassKey || cls === SEC_CLASS.values.kSecClassIdentity;
-};
-const isKeyItem = (value: Record.ReadonlyRecord<string, Value>, keyClass: boolean | undefined) => {
-    const rawClass = value[SEC_CLASS.key];
-    if (rawClass !== undefined) {
-        return rawClass === SEC_CLASS.values.kSecClassKey || rawClass === SEC_CLASS.values.kSecClassIdentity;
-    }
-    if (keyClass !== undefined) {
-        return keyClass;
-    }
-    if (KEY_CLASS_RAW_KEY in value) {
-        return true;
-    }
-    const rawType = value[TYPE_RAW_KEY];
-    return (Predicate.isString(rawType) || Predicate.isNumber(rawType)) && KEY_TYPE_ENTRY.decoded.has(String(rawType));
-};
-const encodeAttributes = (attributes: Attributes): Record.ReadonlyRecord<string, PropertyList> =>
-    Record.fromEntries(
-        Array.filterMap(Struct.keys(ITEM_KEYS), (key) => {
-            const held: PropertyList | undefined = attributes[key];
-            if (held === undefined) {
-                return Result.failVoid;
-            }
-            const { value, encoded } = ITEM_KEYS[key];
-            return Result.succeed([value, Predicate.isString(held) ? (encoded.get(held) ?? held) : held] as const);
-        }),
-    );
-const decodeItem = (value: Value, keyClass: boolean | undefined): Value => {
-    if (Array.isArray<Value>(value)) {
-        return Array.map(value, (element) => decodeItem(element, keyClass));
-    }
-    if (!isPlainRecord(value)) {
-        return value;
-    }
-    const typeEntry = isKeyItem(value, keyClass) ? KEY_TYPE_ENTRY : ATTR_TYPE_ENTRY;
-    return Record.fromEntries(
-        Record.collect(value, (raw, held) => {
-            const entry = raw === TYPE_RAW_KEY ? typeEntry : NAMED_KEYS.get(raw);
-            if (entry === undefined) {
-                return [raw, held];
-            }
-            return [entry.key, Predicate.isString(held) || Predicate.isNumber(held) ? (entry.decoded.get(String(held)) ?? held) : held];
-        }),
-    );
-};
+const scalar = (held: Value | undefined) => Option.map(Option.liftPredicate(held, Predicate.or(Predicate.isString, Predicate.isNumber)), String);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

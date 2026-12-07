@@ -49,6 +49,8 @@
         "access": "public"
     },
     "dependencies": {
+        "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/format": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/telemetry": "workspace:*"
     },

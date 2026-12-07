@@ -1728,6 +1728,12 @@ importers:
 
   libs/typescript/macos/darwin:
     dependencies:
+      '@opentelemetry/semantic-conventions':
+        specifier: 'catalog:'
+        version: 1.45.0
+      '@rasm/format':
+        specifier: workspace:*
+        version: link:../../data/format
       '@rasm/process':
         specifier: workspace:*
         version: link:../../system/process
