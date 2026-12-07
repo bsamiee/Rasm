@@ -1,5 +1,5 @@
 import plugin from '@rasm/nx-vite';
-import * as NxTesting from '@rasm/testing/nx';
+import { it, unportable } from '@rasm/testing/nx';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -10,11 +10,11 @@ vi.mock(import('node:path'), async (actual) => {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Planned = Schema.Struct({ command: Schema.String });
+const Planned = Schema.Array(Schema.Struct({ command: Schema.String }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = NxTesting.it.extend('modules', { auto: true }, ({ workspace }) => {
+it.beforeEach(({ workspace }) => {
     workspace.install(import.meta.resolve('vite/package.json'));
     workspace.write({
         'package.json': '{"name":"repo","type":"module","workspaces":["apps/*"]}',
@@ -35,10 +35,9 @@ describe('@rasm/nx-vite under Windows path separators', () => {
         { case: 'outputPath', options: { outputPath: '.artifacts/vite/{projectName}' } },
     ])('hands Nx and vite posix paths for a build into $case', async ({ options }, { workspace }) => {
         const graph = await workspace.graph(plugin, options);
-        const { command: built } = await Schema.decodeUnknownPromise(Planned)(graph.nodes['web']?.data.targets?.['build']?.options);
-        const { command: previewed } = await Schema.decodeUnknownPromise(Planned)(graph.nodes['web']?.data.targets?.['preview']?.options);
+        const planned = await Schema.decodePromise(Planned)([graph.nodes['web']?.data.targets?.['build']?.options, graph.nodes['web']?.data.targets?.['preview']?.options]);
 
-        expect(NxTesting.unportable(graph)).toStrictEqual([]);
-        expect([built, previewed].filter((command) => command.includes('\\'))).toStrictEqual([]);
+        expect(unportable(graph)).toStrictEqual([]);
+        expect(planned.filter(({ command }) => command.includes('\\'))).toStrictEqual([]);
     });
 });

@@ -1,6 +1,6 @@
 import plugin from '@rasm/nx-vite';
 import { clean } from '@rasm/nx/executors/clean';
-import * as NxTesting from '@rasm/testing/nx';
+import { it, taskGraph } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -10,7 +10,7 @@ const LIB = "lib: { entry: 'index.ts', name: 'lib' }";
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = NxTesting.it.extend('modules', { auto: true }, ({ workspace }) => {
+it.beforeEach(({ workspace }) => {
     workspace.install(import.meta.resolve('vite/package.json'));
     workspace.write({ 'package.json': '{"name":"repo","type":"module","workspaces":["apps/*"]}', 'package-lock.json': '{}' });
 });
@@ -122,7 +122,7 @@ describe('projects the Vite targets join', () => {
             })
             .graph(plugin);
 
-        const { dependencies, continuousDependencies } = NxTesting.taskGraph(graph, ['web'], ['preview']);
+        const { dependencies, continuousDependencies } = taskGraph(graph, ['web'], ['preview']);
 
         expect([dependencies['web:preview']?.map(({ id }) => id).toSorted(), continuousDependencies['web:preview'], dependencies['web:build']?.map(({ id }) => id).toSorted()]).toStrictEqual([['web:build', 'web:codegen'], [], ['ui:build', 'web:codegen']]);
     });

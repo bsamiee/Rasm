@@ -1,10 +1,10 @@
 import plugin from '@rasm/nx-vite';
-import * as NxTesting from '@rasm/testing/nx';
+import { it, listen } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = NxTesting.it.extend('modules', { auto: true }, ({ workspace }) => {
+it.beforeEach(({ workspace }) => {
     workspace.install(import.meta.resolve('vite/package.json'));
     workspace.write({ 'package.json': '{"name":"repo","type":"module","workspaces":["apps/*"]}', 'package-lock.json': '{}', 'apps/web/package.json': '{"name":"web","type":"module"}', 'apps/web/index.html': '<!doctype html>\n' });
 });
@@ -20,14 +20,14 @@ describe('readiness of the Vite servers', () => {
         { target: 'serve', block: 'server' },
         { target: 'preview', block: 'preview' },
     ])('counts $target ready once the port of the $block block listens, and not before', async ({ target, block }, { workspace }) => {
-        const [server, preview] = [await NxTesting.listen(), await NxTesting.listen()];
+        const [server, preview] = [await listen(), await listen()];
         await server.close();
         await preview.close();
         const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default { server: { port: ${server.port}, strictPort: true }, preview: { port: ${preview.port}, strictPort: true } };\n` }).graph(plugin);
         const settled = workspace.poll(graph, 'web', target);
 
         const early = await settled('200 millis');
-        await NxTesting.listen(block === 'server' ? server.port : preview.port);
+        await listen(block === 'server' ? server.port : preview.port);
 
         expect([early, await settled('20 seconds')]).toStrictEqual([false, true]);
     });

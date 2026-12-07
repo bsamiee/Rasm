@@ -4,7 +4,7 @@ import { env } from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vite';
 import { refused } from '@rasm/testing/errors';
-import * as NxTesting from '@rasm/testing/nx';
+import { it, taskGraph, type Workspace } from '@rasm/testing/nx';
 import { Option, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
@@ -15,12 +15,12 @@ const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = (workspace: NxTesting.Workspace, graph: ProjectGraph, versions: Record.ReadonlyRecord<string, string> = INSTALLED, variables: Record.ReadonlyRecord<string, string> = {}) =>
+const hashed = (workspace: Workspace, graph: ProjectGraph, { versions = INSTALLED, variables = {} }: { readonly versions?: Record.ReadonlyRecord<string, string>; readonly variables?: Record.ReadonlyRecord<string, string> } = {}) =>
     workspace.hashed({ ...graph, externalNodes: Record.fromEntries(Record.toEntries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, 'web', 'build', undefined, { ...env, ...variables });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = NxTesting.it.extend('modules', { auto: true }, ({ workspace }) => {
+it.beforeEach(({ workspace }) => {
     workspace.install(import.meta.resolve('vite/package.json'));
     workspace.write({
         'package.json': '{"name":"repo","type":"module","workspaces":["apps/*","libs/*"]}',
@@ -116,7 +116,7 @@ describe('what build hashes', () => {
     ])('hashes again after a new release of the installed package $moved: $changes', async ({ moved, changes }, { workspace }) => {
         const graph = await workspace.graph(plugin);
 
-        const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, { ...INSTALLED, [moved]: '9.0.0' })]);
+        const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, { versions: { ...INSTALLED, [moved]: '9.0.0' } })]);
 
         expect(before !== after).toBe(changes);
     });
@@ -128,7 +128,7 @@ describe('what build hashes', () => {
     ])('hashes again after a change to $case: $changes', async ({ variable, config, changes }, { workspace }) => {
         const graph = await (config === undefined ? workspace : workspace.write({ 'apps/web/vite.config.ts': config })).graph(plugin);
 
-        const [before, after] = await Promise.all([hashed(workspace, graph, INSTALLED, { [variable]: 'https://one.test' }), hashed(workspace, graph, INSTALLED, { [variable]: 'https://two.test' })]);
+        const [before, after] = await Promise.all([hashed(workspace, graph, { variables: { [variable]: 'https://one.test' } }), hashed(workspace, graph, { variables: { [variable]: 'https://two.test' } })]);
 
         expect(before !== after).toBe(changes);
     });
@@ -149,7 +149,7 @@ describe('what build hashes', () => {
             })
             .graph(plugin);
 
-        const { dependencies } = NxTesting.taskGraph(graph, ['web'], ['build']);
+        const { dependencies } = taskGraph(graph, ['web'], ['build']);
 
         expect(dependencies['web:build']?.map(({ id }) => id).toSorted()).toStrictEqual(['shared:build']);
     });
