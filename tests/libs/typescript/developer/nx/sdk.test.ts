@@ -15,7 +15,7 @@ import { runtime } from '@rasm/nx/runtime';
 import { versionActions } from '@rasm/nx/version-actions';
 import { evaluate } from '@rasm/nx/worker';
 import { it, versionActions as loadVersionActions } from '@rasm/testing/nx';
-import { DateTime, Effect, Option, Schema, SemVer, Stream } from 'effect';
+import { DateTime, Effect, Formatter, Option, Schema, SemVer, Stream } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -42,8 +42,8 @@ describe('executor.batch', () => {
     it('runs both single-task calls and Nx batch TaskGraph calls through one stream implementation', async ({ workspace }) => {
         const graph = await workspace
             .write({
-                'a/project.json': JSON.stringify({ name: 'a', targets: { check: { executor: 'nx:noop', options: { label: 'alpha' } } } }),
-                'b/project.json': JSON.stringify({ name: 'b', targets: { check: { executor: 'nx:noop', options: { label: 'beta' } } } }),
+                'a/project.json': Formatter.formatJson({ name: 'a', targets: { check: { executor: 'nx:noop', options: { label: 'alpha' } } } }),
+                'b/project.json': Formatter.formatJson({ name: 'b', targets: { check: { executor: 'nx:noop', options: { label: 'beta' } } } }),
             })
             .graph({});
 
@@ -86,7 +86,7 @@ describe('package executor', () => {
     it('writes a deterministic zip preserving Unix executable mode, excluding .map and earlier archives', async ({ workspace }) => {
         const graph = await workspace
             .write({
-                'app/project.json': JSON.stringify({ name: 'app' }),
+                'app/project.json': Formatter.formatJson({ name: 'app' }),
                 'app/dist/bin.sh': '#!/bin/sh\necho hi\n',
                 'app/dist/index.js': 'export const a = 1;\n',
                 'app/dist/index.js.map': '{}',

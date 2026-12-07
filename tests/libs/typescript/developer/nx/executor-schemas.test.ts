@@ -1,7 +1,7 @@
 import { readJson } from '@nx/devkit';
 import { FsTree, flushChanges } from '@nx/devkit/internal';
 import { generate } from '@rasm/nx/generators/executor-schemas';
-import { it as workspaced } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
 import { combineOptionsForExecutor } from 'nx/src/utils/params';
 import { describe, expect, vi } from 'vitest';
 
@@ -9,7 +9,7 @@ vi.mock(import('@nx/devkit'), async (actual) => ({ ...(await actual()), formatFi
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced.extend('tree', ({ workspace }) => {
+const test = it.extend('tree', ({ workspace }) => {
     workspace.write({
         'package.json': '{ "name": "repo", "private": true, "workspaces": ["packages/*"] }',
         'nx.json': '{}',
@@ -24,7 +24,7 @@ const it = workspaced.extend('tree', ({ workspace }) => {
 });
 
 describe('executor-schemas sync generator', () => {
-    it('writes a schema.json Nx applies the declared default and type of each option from', async ({ tree }) => {
+    test('writes a schema.json Nx applies the declared default and type of each option from', async ({ tree }) => {
         await generate(tree);
 
         const schema = readJson<Parameters<typeof combineOptionsForExecutor>[3]>(tree, 'packages/plugin/schema.json');
@@ -35,25 +35,25 @@ describe('executor-schemas sync generator', () => {
         }).toThrow(/cwd/u);
     });
 
-    it('writes the description the options schema declares into executors.json', async ({ tree }) => {
+    test('writes the description the options schema declares into executors.json', async ({ tree }) => {
         await generate(tree);
 
         expect(readJson<{ readonly executors: Readonly<Record<string, { readonly description: string }>> }>(tree, 'packages/plugin/executors.json').executors['run']?.description).toBe('Runs the command in its folder');
     });
 
-    it('refuses a row whose implementation exports no options schema, naming the row', async ({ workspace, tree }) => {
+    test('refuses a row whose implementation exports no options schema, naming the row', async ({ workspace, tree }) => {
         workspace.write({ 'packages/plugin/executor.js': 'const execute = () => Promise.resolve({ success: true });\nexport { execute };\n' });
 
         await expect(generate(tree)).rejects.toThrow(/^packages\/plugin\/executors\.json run: /u);
     });
 
-    it('names each missing or stale file in the details Nx prints', async ({ tree }) => {
+    test('names each missing or stale file in the details Nx prints', async ({ tree }) => {
         const { outOfSyncDetails } = await generate(tree);
 
         expect(outOfSyncDetails.toSorted()).toStrictEqual(['packages/plugin/executors.json', 'packages/plugin/schema.json']);
     });
 
-    it('changes nothing once every schema.json and description is in sync', async ({ workspace, tree }) => {
+    test('changes nothing once every schema.json and description is in sync', async ({ workspace, tree }) => {
         await generate(tree);
         flushChanges(workspace.root, tree.listChanges());
         const synced = new FsTree(workspace.root, false);

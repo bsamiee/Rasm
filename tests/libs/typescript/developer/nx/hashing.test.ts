@@ -7,13 +7,14 @@ import { DependencyType, parseJson, type TargetConfiguration } from '@nx/devkit'
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { createPlugin } from '@rasm/nx/plugin';
 import { it } from '@rasm/testing/nx';
-import { Cause, Effect, MutableRef, Record, Schema } from 'effect';
+import { Cause, Effect, Formatter, MutableRef, Record, Schema, String } from 'effect';
 import type { GraphJson } from 'nx/src/command-line/graph/graph';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const AGGREGATES = ['test', 'bench'];
+const SCOPES = ['first', 'host', 'second'];
 const LINKED_ROOT = 'linked';
 
 const provider = {
@@ -82,21 +83,25 @@ const refusing = createPlugin({
 
 const linked = (scope: string) => `${LINKED_ROOT}/${scope}.txt`;
 
-const mergedPluginSource = (pluginName: string) =>
-    `import { createPlugin } from ${JSON.stringify(import.meta.resolve('@rasm/nx/plugin'))};
+const pluginSource = (pluginName: string, app: object) =>
+    `import { createPlugin } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/plugin'))};
 export const { name, createNodes } = createPlugin({
-    name: ${JSON.stringify(pluginName)},
+    name: ${Formatter.formatJson(pluginName)},
     module: import.meta.url,
     glob: 'app/package.json',
-    nodes: () => ({
-        projects: {
-            app: {
-                clean: { commands: [['echo', ${JSON.stringify(`clean-${pluginName}`)}]], cachePatterns: [${JSON.stringify(`app/*.${pluginName}`)}] },
-                targets: [{ verb: 'check', merge: true, target: { executor: '@rasm/nx:run', options: { commands: [['echo', ${JSON.stringify(`check-${pluginName}`)}]] } } }],
-            },
-        },
-    }),
+    nodes: () => ({ projects: { app: ${Formatter.formatJson(app)} } }),
 });\n`;
+
+const mergedPluginSource = (pluginName: string) =>
+    pluginSource(pluginName, {
+        clean: { commands: [['echo', `clean-${pluginName}`]], cachePatterns: [`app/*.${pluginName}`] },
+        targets: [{ verb: 'check', merge: true, target: { executor: '@rasm/nx:run', options: { commands: [['echo', `check-${pluginName}`]] } } }],
+    });
+
+const scopedPlugins = Record.fromIterableWith(
+    SCOPES,
+    (scope) => [`./${scope}.mjs`, pluginSource(`fixture-${scope}`, { targets: Record.fromIterableWith(AGGREGATES, (verb) => [`${verb}--${scope}`, { command: 'node --version', inputs: [`{workspaceRoot}/${linked(scope)}`], metadata: { standalone: scope === 'host' } }]) })] as const,
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -315,25 +320,11 @@ describe('inferred projects', () => {
     });
 
     it('plans ordinary tests, benchmarks and linked inputs across plugin scopes without a standalone task or input', async ({ workspace }) => {
-        const scopes = ['first', 'host', 'second'];
-        const modules = Record.fromIterableWith(scopes, (scope) => {
-            const targets = Record.fromIterableWith(AGGREGATES, (verb) => [`${verb}--${scope}`, { command: 'node --version', inputs: [`{workspaceRoot}/${linked(scope)}`], metadata: { standalone: scope === 'host' } }]);
-            return [
-                `./${scope}.mjs`,
-                `import { createPlugin } from ${JSON.stringify(import.meta.resolve('@rasm/nx/plugin'))};
-export const { name, createNodes } = createPlugin({
-    name: ${JSON.stringify(`fixture-${scope}`)},
-    module: import.meta.url,
-    glob: 'app/package.json',
-    nodes: () => ({ projects: { app: { targets: ${JSON.stringify(targets)} } } }),
-});\n`,
-            ] as const;
-        });
         workspace.install(import.meta.resolve('nx/package.json')).write({
             ...provider,
-            ...modules,
-            ...Record.fromIterableWith(scopes, (scope) => [linked(scope), scope]),
-            'nx.json': JSON.stringify({ plugins: Record.keys(modules) }),
+            ...scopedPlugins,
+            ...Record.fromIterableWith(SCOPES, (scope) => [linked(scope), scope]),
+            'nx.json': Formatter.formatJson({ plugins: Record.keys(scopedPlugins) }),
         });
 
         const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
@@ -345,7 +336,7 @@ export const { name, createNodes } = createPlugin({
 
         const inputs = await Promise.all(AGGREGATES.map((verb) => workspace.planned(graph, 'app', verb)));
 
-        expect(inputs.map(({ files }) => files.filter((file) => file.startsWith(`${LINKED_ROOT}/`)).toSorted())).toStrictEqual([
+        expect(inputs.map(({ files }) => files.filter(String.startsWith(`${LINKED_ROOT}/`)).toSorted())).toStrictEqual([
             ['linked/first.txt', 'linked/second.txt'],
             ['linked/first.txt', 'linked/second.txt'],
         ]);
@@ -426,7 +417,7 @@ export const { name, createNodes } = createPlugin({
             ...provider,
             './alpha.mjs': mergedPluginSource('alpha'),
             './beta.mjs': mergedPluginSource('beta'),
-            'nx.json': JSON.stringify({ plugins: ['./alpha.mjs', './beta.mjs'] }),
+            'nx.json': Formatter.formatJson({ plugins: ['./alpha.mjs', './beta.mjs'] }),
         });
 
         const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
@@ -475,7 +466,7 @@ export const { name, createNodes } = createPlugin({
                         [root]: {
                             release: {},
                             metadata: {
-                                description: JSON.stringify({
+                                description: Formatter.formatJson({
                                     pluginName: context.pluginName,
                                     ownExec: context.executor('serve'),
                                     nxExec: context.nxExecutor('run'),
@@ -509,7 +500,7 @@ export const { name, createNodes } = createPlugin({
 
         expect(plugin.name).toBe('@rasm/test-nx');
         expect(web?.release).toStrictEqual({ version: { versionActions: '@rasm/test-nx/version-actions' } });
-        expect(JSON.parse(web?.metadata?.description ?? '{}')).toStrictEqual({
+        expect(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(web?.metadata?.description)).toStrictEqual({
             pluginName: '@rasm/test-nx',
             ownExec: '@rasm/test-nx:serve',
             nxExec: '@rasm/nx:run',
@@ -541,7 +532,7 @@ export const { name, createNodes } = createPlugin({
                         [root]: {
                             name: context.readProjectName(`./${root}/`),
                             metadata: {
-                                description: JSON.stringify({
+                                description: Formatter.formatJson({
                                     rootName: context.readProjectName(''),
                                     projectOutput: context.resolveOutput('{projectRoot}/dist', ''),
                                     leadingOutput: context.resolveOutput('/.artifacts/out', root),
@@ -564,7 +555,7 @@ export const { name, createNodes } = createPlugin({
         const after = await workspace.write({ 'package.json': '{ "name": "repo", "private": true, "workspaces": ["apps/*", "loose"] }' }).graph(plugin);
 
         expect(before.nodes['promoted-loose']).toBeUndefined();
-        expect(JSON.parse(after.nodes['promoted-loose']?.data.metadata?.description ?? '{}')).toStrictEqual({
+        expect(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(after.nodes['promoted-loose']?.data.metadata?.description)).toStrictEqual({
             rootName: 'repo',
             projectOutput: 'dist',
             leadingOutput: '.artifacts/out',

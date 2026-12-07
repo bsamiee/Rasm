@@ -4,6 +4,7 @@ import { execPath } from 'node:process';
 import { clean } from '@rasm/nx/executors/clean';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
+import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -17,7 +18,7 @@ const lib = {
     'lib/staged/tracked.txt': 'source',
     '.artifacts/distribution/lib/lib.zip': 'archive',
     '.artifacts/release/lib/lib.zip': 'archive',
-    'lib/project.json': JSON.stringify({
+    'lib/project.json': Formatter.formatJson({
         name: 'lib',
         targets: {
             pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed/lib.tgz'] },
@@ -43,7 +44,7 @@ describe('clean executor', () => {
             .write({
                 ...lib,
                 'lib/packed/lib.tgz.sig': 'signature',
-                'lib/project.json': JSON.stringify({ name: 'lib', targets: { sign: { executor: 'nx:noop', outputs: ['{projectRoot}/packed', '!{projectRoot}/packed/lib.tgz'] } } }),
+                'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { sign: { executor: 'nx:noop', outputs: ['{projectRoot}/packed', '!{projectRoot}/packed/lib.tgz'] } } }),
             })
             .graph({});
 
@@ -56,7 +57,7 @@ describe('clean executor', () => {
         const graph = await workspace
             .write({
                 ...lib,
-                'lib/project.json': JSON.stringify({ name: 'lib', targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed/lib.tgz'] } } }),
+                'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/packed/lib.tgz'] } } }),
             })
             .graph({});
 
@@ -71,7 +72,7 @@ describe('clean executor', () => {
                 ...lib,
                 '.gitignore': `${lib['.gitignore']}..cache\n`,
                 'lib/..cache/out/built.txt': 'built',
-                'lib/project.json': JSON.stringify({ name: 'lib', targets: { cache: { executor: 'nx:noop', outputs: ['{projectRoot}/..cache/out'] } } }),
+                'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { cache: { executor: 'nx:noop', outputs: ['{projectRoot}/..cache/out'] } } }),
             })
             .graph({});
 
@@ -93,7 +94,7 @@ describe('clean executor', () => {
             .write({
                 '.gitignore': 'dist\n',
                 'dist/lib/kept.txt': 'keep',
-                'lib/project.json': JSON.stringify({ name: 'lib', targets: { build: { executor: 'nx:noop' } } }),
+                'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { build: { executor: 'nx:noop' } } }),
             })
             .graph({});
 
@@ -110,7 +111,7 @@ describe('clean executor', () => {
                 'lib/out/a.txt': 'a',
                 'lib/out/b.txt': 'b',
                 'lib/out/c.txt': 'c',
-                'lib/project.json': JSON.stringify({ name: 'lib', targets: { emit: { executor: 'nx:noop', outputs: ['{projectRoot}/out/@(a|b).txt'] } } }),
+                'lib/project.json': Formatter.formatJson({ name: 'lib', targets: { emit: { executor: 'nx:noop', outputs: ['{projectRoot}/out/@(a|b).txt'] } } }),
             })
             .graph({});
 
@@ -135,7 +136,7 @@ describe('clean executor', () => {
     it('keeps the Nx data of the executor workspace until the post-task reset', async ({ workspace }) => {
         const graph = await workspace
             .write({
-                'lib/project.json': JSON.stringify({ name: 'lib' }),
+                'lib/project.json': Formatter.formatJson({ name: 'lib' }),
                 'nested/cache/nx/workspace-data/project-graph.json': '{}',
                 'nested/cache/tool/dump.txt': 'temporary',
             })
@@ -151,7 +152,7 @@ describe('clean executor', () => {
 
     it('removes each match of a workspace pattern, and keeps a same-named folder outside the pattern and each file the workspace tracks under a match', async ({ workspace }) => {
         const scattered = { 'lib/pkg/__pycache__/a.pyc': '', 'lib/pkg/deep/__pycache__/b.pyc': '', 'other/__pycache__/c.pyc': '', 'lib/kept/__pycache__/d.pyc': '', 'lib/kept/__pycache__/tracked.py': 'source' };
-        const graph = await workspace.write({ '.gitignore': '*.pyc\n', 'lib/project.json': JSON.stringify({ name: 'lib' }), ...scattered }).graph({});
+        const graph = await workspace.write({ '.gitignore': '*.pyc\n', 'lib/project.json': Formatter.formatJson({ name: 'lib' }), ...scattered }).graph({});
 
         await clean({ patterns: ['lib/**/__pycache__'] }, workspace.context(graph, 'lib', 'clean'));
 
@@ -178,7 +179,7 @@ describe('clean executor', () => {
             .write({
                 '.gitignore': 'cached.txt\n*.tmp\n',
                 'tools/record.mjs': lib['tools/record.mjs'],
-                'lib/project.json': JSON.stringify({ name: 'lib' }),
+                'lib/project.json': Formatter.formatJson({ name: 'lib' }),
                 'lib/a.tmp': 'temp',
                 'ext-cache/entry.bin': 'data',
             })

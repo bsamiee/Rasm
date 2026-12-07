@@ -1,14 +1,15 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { releasePublish } from '@rasm/nx/executors/release-publish';
-import { it as workspaced } from '@rasm/testing/nx';
+import { it } from '@rasm/testing/nx';
+import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const registry = {
     '.artifacts/lib/lib-1.0.0.tgz': 'archive',
-    'lib/project.json': JSON.stringify({
+    'lib/project.json': Formatter.formatJson({
         name: 'lib',
         targets: {
             pack: { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/lib'] },
@@ -22,18 +23,18 @@ const PREVIEW_COMMAND = String.raw`printf '%s|%s|%s\n' preview {args.file} {args
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced
+const test = it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('baseGraph', { scope: 'file' }, ({ fileWorkspace }) => fileWorkspace.write(registry).graph({}))
-    .extend('released', ({ workspace, baseGraph }) => (files: Readonly<Record<string, string>>, tags: readonly string[], release?: object) => {
+    .extend('released', ({ workspace, baseGraph }) => (files: Readonly<Record<string, string>>, tags: readonly string[], release: object = { projects: ['*'], projectsRelationship: 'independent' }) => {
         vi.stubEnv('LIB_SECRET', 'token-value');
         vi.stubEnv('BLANK_TOKEN', '');
-        workspace.write({ '.gitignore': '.artifacts\n*.txt\n', 'nx.json': JSON.stringify({ release: release ?? { projects: ['*'], projectsRelationship: 'independent' } }), ...files }).committed(...tags);
+        workspace.write({ '.gitignore': '.artifacts\n*.txt\n', 'nx.json': Formatter.formatJson({ release }), ...files }).committed(...tags);
         return { graph: baseGraph, recorded: (file: string) => (existsSync(join(workspace.root, file)) ? readFileSync(join(workspace.root, file), 'utf-8').trim().split('\n') : []) };
     });
 
 describe('release-publish executor', () => {
-    it.for([
+    test.for([
         { case: 'HEAD holds no project tag', tags: [], options: { credentials: ['LIB_SECRET'] }, published: [] },
         { case: 'credentials are set and HEAD holds a stable tag', tags: ['lib@1.0.0'], options: { credentials: ['LIB_SECRET'] }, published: ['push|.artifacts/lib/lib-1.0.0.tgz|1.0.0|lib@1.0.0|latest'] },
         { case: 'a dry run runs preview without needing a tag or credentials', tags: [], options: { credentials: ['UNSET_TOKEN'], preview: [PREVIEW_COMMAND], dryRun: true }, published: ['preview|.artifacts/lib/lib-1.0.0.tgz|latest'] },
@@ -45,7 +46,7 @@ describe('release-publish executor', () => {
         expect(recorded('published.txt')).toStrictEqual(published);
     });
 
-    it('skips publish and names every unset or empty credential variable', async ({ workspace, released, log }) => {
+    test('skips publish and names every unset or empty credential variable', async ({ workspace, released, log }) => {
         const { graph, recorded } = released(registry, ['lib@1.0.0']);
 
         await releasePublish({ commands: [COMMAND], credentials: ['LIB_SECRET', 'UNSET_TOKEN', 'BLANK_TOKEN'] }, workspace.context(graph, 'lib', 'nx-release-publish'));
@@ -54,7 +55,7 @@ describe('release-publish executor', () => {
         expect(log).toHaveBeenCalledWith('skipped lib: UNSET_TOKEN, BLANK_TOKEN not set');
     });
 
-    it('shell-quotes substituted {args.file} tokens holding shell metacharacters without executing them', async ({ workspace, released }) => {
+    test('shell-quotes substituted {args.file} tokens holding shell metacharacters without executing them', async ({ workspace, released }) => {
         const hostile = '.artifacts/lib/lib-$(touch PWNED).tgz';
         const { graph, recorded } = released({ 'lib/project.json': registry['lib/project.json'], [hostile]: 'archive' }, ['lib@1.0.0']);
 
@@ -63,7 +64,7 @@ describe('release-publish executor', () => {
         expect([recorded('published.txt'), existsSync(join(workspace.root, 'PWNED'))]).toStrictEqual([[hostile], false]);
     });
 
-    it('derives distTag from the first prerelease identifier and cleans up {args.scratch} after running', async ({ workspace, released }) => {
+    test('derives distTag from the first prerelease identifier and cleans up {args.scratch} after running', async ({ workspace, released }) => {
         const { graph, recorded } = released(registry, ['lib@1.0.0-beta.2'], { projects: ['*'], projectsRelationship: 'independent', releaseTag: { strictPreid: false } });
 
         await releasePublish({ commands: [String.raw`printf '%s|%s\n' {args.distTag} {args.scratch} >> published.txt`], credentials: ['LIB_SECRET'] }, workspace.context(graph, 'lib', 'nx-release-publish'));
@@ -74,7 +75,7 @@ describe('release-publish executor', () => {
         expect([distTag, scratchDir.length > 0, existsSync(scratchDir)]).toStrictEqual(['beta', true, false]);
     });
 
-    it('skips release files whose version is already reported by VersionActions.readCurrentVersionFromRegistry', async ({ workspace, released, log }) => {
+    test('skips release files whose version is already reported by VersionActions.readCurrentVersionFromRegistry', async ({ workspace, released, log }) => {
         workspace.install(import.meta.resolve('nx/package.json'));
         const { recorded } = released(
             {
@@ -90,7 +91,7 @@ describe('release-publish executor', () => {
                     '    async updateProjectDependencies() { return []; }',
                     '}',
                 ].join('\n'),
-                'lib/project.json': JSON.stringify({
+                'lib/project.json': Formatter.formatJson({
                     name: 'lib',
                     release: { version: { versionActions: './tools/actions.mjs' } },
                     targets: {
