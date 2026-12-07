@@ -117,7 +117,7 @@ const layerShardWatchdog = <R = never>(
                 const reference = Option.match(snapshot, { onNone: () => startedAt, onSome: ({ lastDispatchAt }) => lastDispatchAt });
                 const quietFor = DateTime.distance(reference, now);
                 if (Duration.isGreaterThanOrEqualTo(quietFor, quietThreshold)) {
-                    yield* Effect.logWarning('Discord shard quiet past watchdog threshold', { quietFor: Duration.format(quietFor), threshold: Duration.format(quietThreshold) });
+                    yield* Effect.logWarning('Discord shard quiet past watchdog threshold').pipe(Effect.annotateLogs({ quietFor: Duration.format(quietFor), threshold: Duration.format(quietThreshold) }));
                     if (options.onQuiet !== undefined) {
                         yield* options.onQuiet(snapshot, quietFor);
                     }
@@ -131,7 +131,7 @@ const layerShardWatchdog = <R = never>(
                             yield* Ref.set(snapshotRef, Option.some({ shard: context.shard, sessionId: context.sessionId, sequence: payload.s, lastDispatchAt: yield* DateTime.now }));
                             const [elapsed] = yield* Effect.timed(innerHook(payload, context));
                             if (Duration.isGreaterThan(elapsed, maxDispatchDuration)) {
-                                yield* Effect.logWarning('Discord dispatch hook exceeded heartbeat safety budget', { event: payload.t, elapsed: Duration.format(elapsed), budget: Duration.format(maxDispatchDuration) });
+                                yield* Effect.logWarning('Discord dispatch hook exceeded heartbeat safety budget').pipe(Effect.annotateLogs({ event: payload.t, elapsed: Duration.format(elapsed), budget: Duration.format(maxDispatchDuration) }));
                             }
                         }),
                 ),
