@@ -555,7 +555,10 @@ const binding = (expansion: Expansion): Binding =>
                 ),
             ),
     });
-const matches = (expansion: Expansion, candidate: string): Option.Option<boolean> => Option.flatMap(only(expansion), (field) => field.matches(candidate));
+const matches =
+    (expansion: Expansion) =>
+    (candidate: string): Option.Option<boolean> =>
+        Option.flatMap(only(expansion), (field) => field.matches(candidate));
 const expand = (
     word: Word,
     dialect: Dialect,
