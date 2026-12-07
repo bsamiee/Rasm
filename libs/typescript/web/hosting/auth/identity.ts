@@ -17,7 +17,7 @@ type User = typeof Session.User.Type;
 
 const CLOUDFLARE = { header: 'cf-access-jwt-assertion', cookie: 'CF_Authorization', algorithm: 'RS256', certs: '/cdn-cgi/access/certs', logout: '/cdn-cgi/access/logout', maxTokenLength: 16_384, clockTolerance: Duration.seconds(30) } as const;
 const DEVELOPMENT_COOKIE = 'development-user';
-const ENV = { provider: 'ACCESS', allowed: 'ALLOWED' } as const;
+const variables = { provider: 'ACCESS', allowed: 'ALLOWED' } as const;
 const LOCAL_ORIGIN = 'https://local.invalid';
 const SCHEME_PREFIX = /^[a-z][a-z\d+.-]*:/iu;
 const UNSAFE_PATH_CHAR = /[\\\p{Cc}]/u;
@@ -66,7 +66,7 @@ const ProviderJson = Schema.fromJsonString(Provider);
 
 class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/identity', {
     make: Effect.fnUntraced(function* (allowedEmails: readonly string[] = [], options?: { readonly development?: boolean }) {
-        const [configured, addresses] = yield* Effect.all([Config.option(Config.schema(ProviderJson, ENV.provider)), Config.schema(Addresses, ENV.allowed).pipe(Config.withDefault(allowedEmails))]);
+        const [configured, addresses] = yield* Effect.all([Config.option(Config.schema(ProviderJson, variables.provider)), Config.schema(Addresses, variables.allowed).pipe(Config.withDefault(allowedEmails))]);
         const allowed = new Set(addresses.map(String.toLowerCase));
         if (Option.isSome(configured)) {
             const { read, logout, redactedHeaders } = yield* Provider.match(configured.value, {
@@ -91,7 +91,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
 }) {
     // --- [DESCRIPTORS]
 
-    static readonly variables = ENV;
+    static readonly variables = variables;
     static readonly Provider = Provider;
 
     // --- [LAYERS]
@@ -142,9 +142,9 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         const decoded = yield* Schema.decodeEffect(Provider)(provider);
         const serialized = yield* Schema.encodeEffect(ProviderJson)(decoded);
         if (allowedEmails === undefined) {
-            return { [ENV.provider]: serialized };
+            return { [variables.provider]: serialized };
         }
-        return { [ENV.provider]: serialized, [ENV.allowed]: yield* Schema.encodeEffect(Addresses)(allowedEmails) };
+        return { [variables.provider]: serialized, [variables.allowed]: yield* Schema.encodeEffect(Addresses)(allowedEmails) };
     });
 }
 

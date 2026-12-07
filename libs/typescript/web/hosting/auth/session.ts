@@ -8,7 +8,7 @@ type Session = typeof Session.Type;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PATHS = { signIn: '/signin', signOut: '/signout' } as const;
+const paths = { signIn: '/signin', signOut: '/signout' } as const;
 const AUTH_ERRORS = [HttpApiError.UnauthorizedNoContent, HttpApiError.ForbiddenNoContent, HttpApiError.ServiceUnavailableNoContent] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -42,8 +42,8 @@ const Session = Object.assign(Schema.Literals(['signedOut', 'signedIn', 'allowed
     CurrentUser,
     RequireSignedIn,
     RequireAllowed,
-    paths: PATHS,
-    signIn: (target?: string) => (target === undefined || target === '' ? PATHS.signIn : `${PATHS.signIn}?${UrlParams.toString({ return_to: target })}`),
+    paths,
+    signIn: (target?: string) => (target === undefined || target === '' ? paths.signIn : `${paths.signIn}?${UrlParams.toString({ return_to: target })}`),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -39,7 +39,7 @@ const hydrateLayer = <Name extends string, Props, EProps, Model, Msg, Events, R,
         Layer.unwrap,
     );
 
-const hydrateEffect = Effect.fn('hydrate.effect')(function* <Name extends string, Props, EProps, Model, Msg, Events, R, V extends View.Elements, L = unknown, RF = never, RP = never, EP = never>(
+const effect = Effect.fn('hydrate.effect')(function* <Name extends string, Props, EProps, Model, Msg, Events, R, V extends View.Elements, L = unknown, RF = never, RP = never, EP = never>(
     component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & BrowserHost.HtmlRoot<V> & { readonly props: Schema.Codec<Props, EProps> },
     options: HydrateBaseOptions<Props, EP, RP, V, RF, Events> = {},
 ) {
@@ -47,7 +47,7 @@ const hydrateEffect = Effect.fn('hydrate.effect')(function* <Name extends string
     return yield* HtmlHydrate.hydrateEffect(component, resolveProps(component, state, options.props), container, state, options.mount);
 });
 
-const hydrate = Object.assign(hydrateLayer, { effect: hydrateEffect, readState });
+const hydrate = Object.assign(hydrateLayer, { effect, readState });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

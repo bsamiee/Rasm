@@ -56,7 +56,7 @@ const mergeSourceLists = (base: readonly string[], extra: readonly string[]): re
     const active = merged.filter((token) => !isNoneToken(token));
     return active.length > 0 ? active : [NONE_KEYWORD];
 };
-const mergeCsp = (base: ContentSecurityPolicy, overrides: ContentSecurityPolicy = {}): ContentSecurityPolicy => {
+const merge = (base: ContentSecurityPolicy, overrides: ContentSecurityPolicy = {}): ContentSecurityPolicy => {
     const baseDirectives: Record.ReadonlyRecord<string, DirectiveValue> = base;
     const overrideDirectives: Record.ReadonlyRecord<string, DirectiveValue> = overrides;
     return {
@@ -114,7 +114,7 @@ const serializeDirective = (directive: string, value: DirectiveValue): Result.Re
     }
     return Result.succeed(`${directive} ${mergeSourceLists(value, []).join(' ')}`);
 };
-const serializeCsp = (policy: ContentSecurityPolicy, { scriptNonce, styleNonce }: { readonly scriptNonce?: string; readonly styleNonce?: string } = {}): Result.Result<string, HostingError> =>
+const serialize = (policy: ContentSecurityPolicy, { scriptNonce, styleNonce }: { readonly scriptNonce?: string; readonly styleNonce?: string } = {}): Result.Result<string, HostingError> =>
     Result.gen(function* () {
         const withScript: Record.ReadonlyRecord<string, DirectiveValue> = scriptNonce === undefined ? policy : yield* applyNonce(policy, 'script-src', scriptNonce);
         const effective = styleNonce === undefined ? withScript : yield* applyNonce(withScript, 'style-src', styleNonce);
@@ -126,8 +126,8 @@ const serializeCsp = (policy: ContentSecurityPolicy, { scriptNonce, styleNonce }
 
 const EMPTY_PARAMS = new Map<string, never>();
 const toPermissionsItem = (entry: string): [string | Token, Map<string, never>] => [entry === 'self' || entry === '*' ? new Token(entry) : entry, EMPTY_PARAMS];
-const serializeStructuredHeader = (directive: string, serialize: () => string): Result.Result<string, HostingError> => Result.try({ try: serialize, catch: HostingError.of({ _tag: 'Invalid' }, directive) });
-const buildSecurityHeaders = (
+const serializeStructuredHeader = (directive: string, encode: () => string): Result.Result<string, HostingError> => Result.try({ try: encode, catch: HostingError.of({ _tag: 'Invalid' }, directive) });
+const buildHeaders = (
     options: {
         readonly frameOptions?: 'DENY' | 'SAMEORIGIN' | false;
         readonly referrerPolicy?: 'no-referrer' | 'no-referrer-when-downgrade' | 'origin' | 'origin-when-cross-origin' | 'same-origin' | 'strict-origin' | 'strict-origin-when-cross-origin' | 'unsafe-url' | false;
@@ -162,9 +162,9 @@ const buildSecurityHeaders = (
         };
     });
 const isHttpsRequest = (request: HttpServerRequest.HttpServerRequest): boolean => request.protocol === 'https' || (request.protocol === undefined && Option.exists(HttpServerRequest.toURL(request), ({ protocol }) => protocol === 'https:'));
-const headersMiddleware = (options: Parameters<typeof buildSecurityHeaders>[0] = {}) => {
-    const httpDefaults = Result.getOrThrow(buildSecurityHeaders(options, false));
-    const httpsDefaults = Result.getOrThrow(buildSecurityHeaders(options, true));
+const headers = (options: Parameters<typeof buildHeaders>[0] = {}) => {
+    const httpDefaults = Result.getOrThrow(buildHeaders(options, false));
+    const httpsDefaults = Result.getOrThrow(buildHeaders(options, true));
     return HttpMiddleware.make(
         HttpEffect.withPreResponseHandler((request, response) => {
             const missing = Record.filter(isHttpsRequest(request) ? httpsDefaults : httpDefaults, (_, name) => !Headers.has(response.headers, name));
@@ -183,16 +183,18 @@ const canonicalOrigin = (value: string): string | undefined => {
 const crossOriginProtection = (options: { readonly trustedOrigins?: readonly string[]; readonly allowSameSite?: boolean } = {}) => {
     const trusted = new Set(Array.filterMap(options.trustedOrigins ?? [], (value) => Result.fromNullishOr(canonicalOrigin(value), Function.constVoid)));
     const allowSameSite = options.allowSameSite === true;
-    return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
-        const { origin, host, 'sec-fetch-site': site } = request.headers;
-        const parsedOrigin = origin === undefined ? undefined : canonicalOrigin(origin);
-        const scheme = isHttpsRequest(request) ? 'https' : 'http';
-        const target = host === undefined ? canonicalOrigin(request.originalUrl) : canonicalOrigin(`${scheme}://${host}`);
-        const sameSiteAllowed = site === 'same-origin' || site === 'none' || (allowSameSite && site === 'same-site');
-        const fallbackAllowed = site === undefined && (origin === undefined || (parsedOrigin !== undefined && parsedOrigin === target));
-        const allowed = SAFE_METHODS.has(request.method) || (parsedOrigin !== undefined && trusted.has(parsedOrigin)) || sameSiteAllowed || fallbackAllowed;
-        return allowed ? Effect.void : HttpApiError.Forbidden.make();
-    });
+    return HttpServerRequest.HttpServerRequest.pipe(
+        Effect.filterOrFail(
+            (request) => {
+                const { origin, host, 'sec-fetch-site': site } = request.headers;
+                const parsedOrigin = origin === undefined ? undefined : canonicalOrigin(origin);
+                const target = host === undefined ? canonicalOrigin(request.originalUrl) : canonicalOrigin(`${isHttpsRequest(request) ? 'https' : 'http'}://${host}`);
+                return SAFE_METHODS.has(request.method) || (parsedOrigin !== undefined && trusted.has(parsedOrigin)) || site === 'same-origin' || site === 'none' || (allowSameSite && site === 'same-site') || (site === undefined && (origin === undefined || (parsedOrigin !== undefined && parsedOrigin === target)));
+            },
+            () => HttpApiError.Forbidden.make(),
+        ),
+        Effect.asVoid,
+    );
 };
 
 // --- [RESPONSES]
@@ -203,10 +205,10 @@ const clearSiteData = HttpServerResponse.setHeader('Clear-Site-Data', '"cookies"
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Security = {
-    csp: { merge: mergeCsp, serialize: serializeCsp },
-    buildHeaders: buildSecurityHeaders,
+    csp: { merge, serialize },
+    buildHeaders,
     isHttpsRequest,
-    headers: headersMiddleware,
+    headers,
     crossOriginProtection,
     noStore,
     clearSiteData,
