@@ -146,7 +146,7 @@ const RustVersionActions: versionActions['Class'] = versionActions({
             }),
         ),
     updateVersion: ({ tree, options, manifestPath }, newVersion) => readCrate(tree, manifestPath(MANIFEST), options).pipe(Effect.flatMap(({ version }) => writePatched(tree, [{ ...version, value: newVersion }]))),
-    updateDependencies: Effect.fnUntraced(function* ({ actions, tree, options, manifestPath }, projectGraph, dependenciesToUpdate) {
+    updateDependencies: Effect.fnUntraced(function* ({ actions, tree, options, manifestPath }, { projectGraph, dependenciesToUpdate }) {
         const { required } = yield* readCrate(tree, manifestPath(MANIFEST), options);
         const preserve = versionActions.preservedDependencyCollections(actions.finalConfigForProject.preserveMatchingDependencyRanges);
         const edits = yield* Effect.forEach(required, (row) =>

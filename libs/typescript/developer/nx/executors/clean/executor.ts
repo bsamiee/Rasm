@@ -1,9 +1,10 @@
 import { homedir } from 'node:os';
 import { posix } from 'node:path';
-import { escapeGlob, getOutputsForTargetAndConfiguration } from '@nx/devkit';
+import { escapeGlob } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { Array, Cause, Config, Console, Effect, FileSystem, Option, Order, Path, PathFilter, Record, Schema } from 'effect';
 import { expandOutputs } from 'nx/src/native';
+import { getOutputs } from 'nx/src/tasks-runner/utils';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { Command } from '#/command';
 import { executor } from '#/executor';
@@ -48,14 +49,14 @@ const clean = executor(
     }).annotate({
         description: 'Runs clean commands up to the first failure, then removes declared outputs of every target of the project and glob matches except tracked files, and empties configured folders',
     }),
-    function* ({ commands, cwd, folders, patterns, cache, cacheCommands, cacheFolders, cachePatterns, dryRun, __unparsed__ }, { project, root }) {
+    function* ({ commands, cwd, folders, patterns, cache, cacheCommands, cacheFolders, cachePatterns, dryRun, __unparsed__ }, { project, projectGraph, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const activePatterns = cache ? [...patterns, ...cachePatterns] : patterns;
         yield* Effect.forEach(cache ? [...commands, ...cacheCommands] : commands, (entry) => Command.run(entry, { root, cwd, dryRun, __unparsed__ }), { discard: true });
         const targetOutputs = Record.toEntries(project.data.targets ?? {})
             .filter(([, { outputs }]) => outputs !== undefined && outputs.length > 0)
             .map(([target, config]) => {
-                const declared = Array.dedupe([{}, ...Record.values<string, Record<string, unknown>>(config.configurations ?? {})].flatMap((options) => getOutputsForTargetAndConfiguration({ project: project.name, target }, options, project)));
+                const declared = Array.dedupe([undefined, ...Record.keys(config.configurations ?? {})].flatMap((configuration) => getOutputs(projectGraph.nodes, { project: project.name, target, ...(configuration !== undefined && { configuration }) }, {})));
                 return { positive: declared.filter((output) => !output.startsWith('!')), negated: declared.filter((output) => output.startsWith('!')) };
             });
         const globs = [...Array.dedupe(targetOutputs.flatMap(({ positive }) => positive)), ...activePatterns].flatMap((glob) => [glob, posix.join(glob, '**')]);

@@ -5,6 +5,7 @@ import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { run } from '@rasm/process/run';
 import { Array, Cause, Effect, FileSystem, Match, Option, Predicate, type Record, Result, Schema, type Scope, SemVer, Struct } from 'effect';
 import { type AfterAllProjectsVersioned, type ResolveVersionForDependency, VersionActions } from 'nx/release';
+import type { BUMP_TYPE_REASON_TEXT } from 'nx/src/command-line/release/version/release-group-processor';
 import { runtime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,12 +36,13 @@ interface VersionActionsSpec<Options> {
     readonly writeVersion?: (manifest: { readonly text: string; readonly file: string }, version: string, context: ActionsContext<Options>) => ActionEffect<string>;
     readonly readDependencies?: (context: ActionsContext<Options>, projectGraph: ProjectGraph) => ActionEffect<readonly ProjectGraphDependency[]>;
     readonly readDependency?: (context: ActionsContext<Options>, projectGraph: ProjectGraph, dependencyProjectName: string) => ActionEffect<{ readonly currentVersion: string | null; readonly dependencyCollection: string | null }>;
-    readonly updateDependencies?: (context: ActionsContext<Options>, projectGraph: ProjectGraph, dependenciesToUpdate: Record.ReadonlyRecord<string, string>, resolveVersion?: ResolveVersionForDependency) => ActionEffect<readonly string[]>;
+    readonly updateDependencies?: (context: ActionsContext<Options>, update: { readonly projectGraph: ProjectGraph; readonly dependenciesToUpdate: Record.ReadonlyRecord<string, string>; readonly resolveVersion: ResolveVersionForDependency | undefined }) => ActionEffect<readonly string[]>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ALL_DEPENDENCY_COLLECTIONS: readonly DependencyCollection[] = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
+const DEPENDENCY_REASONS: ReadonlySet<string> = new Set<keyof typeof BUMP_TYPE_REASON_TEXT>(['DEPENDENCY_WAS_BUMPED', 'DEPENDENCY_ACROSS_GROUPS_WAS_BUMPED', 'OTHER_PROJECT_IN_FIXED_GROUP_WAS_BUMPED_DUE_TO_DEPENDENCY']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -187,7 +189,12 @@ const buildVersionActions = <Options>(spec: VersionActionsSpec<Options>, decode:
         }
 
         override updateProjectDependencies(tree: Tree, projectGraph: ProjectGraph, dependenciesToUpdate: Record<string, string>, resolveVersion?: ResolveVersionForDependency) {
-            return updateDependencies === undefined ? Promise.resolve([]) : this.#run(tree, (ctx) => Effect.map(updateDependencies(ctx, projectGraph, dependenciesToUpdate, resolveVersion), (logs) => [...logs]));
+            return updateDependencies === undefined ? Promise.resolve([]) : this.#run(tree, (ctx) => Effect.map(updateDependencies(ctx, { projectGraph, dependenciesToUpdate, resolveVersion }), (logs) => [...logs]));
+        }
+
+        override calculateNewVersion(currentVersion: string | null, newVersionInput: string, newVersionInputReason: string, newVersionInputReasonData: Record<string, unknown>, preid: string) {
+            const held = DEPENDENCY_REASONS.has(newVersionInputReason) && SemVer.parse(currentVersion ?? '').pipe(Result.getSuccess, Option.exists(SemVer.isPrerelease));
+            return super.calculateNewVersion(currentVersion, held ? 'prerelease' : newVersionInput, newVersionInputReason, newVersionInputReasonData, preid);
         }
     };
 };
