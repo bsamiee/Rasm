@@ -4,7 +4,7 @@ import { Array, Effect, ErrorReporter, Option, Record, Schema, Struct } from 'ef
 
 const Reason = Schema.TaggedUnion({
     Unsupported: {
-        refusal: Schema.Literals(['unbounded', 'mixed', 'reserved', 'generatedKey', 'tenant', 'search', 'casefold', 'index', 'retained', 'invalid', 'mergeTree', 'reference', 'fulltext', 'collection', 'mergeTreeColumn', 'mergeTreeExpires', 'duplicateTable', 'duplicateColumn', 'duplicateIndex', 'referenceArity']),
+        refusal: Schema.Literals(['unbounded', 'mixed', 'reserved', 'generatedKey', 'tenant', 'search', 'casefold', 'index', 'opclass', 'retained', 'invalid', 'mergeTree', 'reference', 'fulltext', 'collection', 'mergeTreeColumn', 'mergeTreeExpires', 'duplicateTable', 'duplicateColumn', 'duplicateIndex', 'referenceArity']),
     },
     Required: {},
     Retype: {},
