@@ -1,4 +1,7 @@
+import { Buffer } from 'node:buffer';
+import { buffer } from 'node:stream/consumers';
 import { runInNewContext } from 'node:vm';
+import { createZipArchive, ZipEntry } from 'node:zlib';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { readDeclarations } from '@rasm/extendscript/declarations';
@@ -6,7 +9,6 @@ import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite';
 import { parse } from 'acorn';
 import { Array, Cause, Effect, FileSystem, Formatter, Match, Option, Path, PlatformError, Predicate, Ref, Schema, Sink, Stream, Struct } from 'effect';
-import { Zip } from 'effect/encoding';
 import { ChildProcessSpawner } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -214,8 +216,16 @@ it.layer(layer)('ExtendScript object model', (methods) => {
         Effect.fnUntraced(function* () {
             const [fs, path, requested] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Ref.make<readonly string[]>([])]);
             const folder = yield* fs.makeTempDirectoryScoped();
-            const mount = (at: string) =>
-                Effect.andThen(fs.makeDirectory(path.dirname(path.join(at, PAYLOAD)), { recursive: true }), Stream.fromIterable(Array.map(DECLARATIONS, (member) => Zip.file(member, '<dictionary/>'))).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.run(fs.sink(path.join(at, PAYLOAD))), Effect.orDie));
+            const entries = DECLARATIONS.map((member) => ZipEntry.createSync(member, Buffer.from('<dictionary/>')));
+            const archive = yield* Effect.tryPromise({
+                try: () => buffer(createZipArchive(entries)),
+                catch: (cause) => new Cause.UnknownError(cause, `${PAYLOAD} does not encode`),
+            }).pipe(Effect.orDie);
+            const mount = Effect.fnUntraced(function* (at: string) {
+                const target = path.join(at, PAYLOAD);
+                yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+                yield* fs.writeFile(target, archive);
+            });
             const failed = yield* readDeclarations(HOST, folder).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, mounting(requested, mount)), Effect.flip);
             const [attach, eject] = yield* Ref.get(requested);
             assert.instanceOf(failed, Cause.UnknownError);

@@ -1,5 +1,5 @@
-import { Array, Cause, Effect, FileSystem, Option, Order, Predicate, Schema, Stream, Struct } from 'effect';
-import { Zip } from 'effect/encoding';
+import { ZipFile } from 'node:zlib';
+import { Array, Cause, Effect, Option, Order, Predicate, Schema, Struct } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -95,17 +95,13 @@ const matchesArchiveMember = (entryPath: string, member: string): boolean => {
     return normalized === target || (normalized.endsWith(`/${target}`) && !normalized.slice(0, -target.length - 1).includes('/'));
 };
 
-const extractArchiveEntry = (archive: string, member: string) =>
-    Effect.flatMap(FileSystem.FileSystem, (fs) =>
-        fs.stream(archive).pipe(
-            Stream.pipeThroughChannel(Zip.decode()),
-            Stream.filter(({ header }) => matchesArchiveMember(header.path, member)),
-            Stream.mapEffect(({ body }) => Stream.mkUint8Array(body)),
-            Stream.runHead,
-            Effect.mapError((cause) => new Cause.UnknownError(cause, `${archive} does not read as a zip archive`)),
-            Effect.flatMap((found) => Effect.fromOption(found, () => new Cause.NoSuchElementError(`${archive} contains no ${member}`))),
-        ),
-    );
+const extractArchiveEntry = Effect.fnUntraced(function* (archivePath: string, member: string) {
+    const unreadable = (cause: unknown) => new Cause.UnknownError(cause, `${archivePath} does not read as a zip archive`);
+    const archive = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => ZipFile.open(archivePath), catch: unreadable }));
+    const matched = yield* Effect.fromNullishOr(archive.keys().find((entryPath) => matchesArchiveMember(entryPath, member))).pipe(Effect.mapError(() => new Cause.NoSuchElementError(`${archivePath} contains no ${member}`)));
+    const entry = yield* Effect.try({ try: () => archive.getSync(matched), catch: unreadable });
+    return yield* Effect.tryPromise({ try: () => entry.content(), catch: unreadable });
+}, Effect.scoped);
 
 const readArchiveManifest = (archive: string) =>
     extractArchiveEntry(archive, MANIFEST_FILE).pipe(

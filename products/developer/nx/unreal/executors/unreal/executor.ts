@@ -1,7 +1,9 @@
 import { hash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, createReadStream, createWriteStream } from 'node:fs';
 import { dirname, extname, join, parse, posix, resolve } from 'node:path';
 import { env } from 'node:process';
+import { pipeline } from 'node:stream/promises';
+import { createZipArchive, ZipEntry } from 'node:zlib';
 import { escapeGlob, normalizePath } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
@@ -9,8 +11,8 @@ import { install } from '@rasm/nx/install';
 import { versionActions } from '@rasm/nx/version-actions';
 import { evaluate } from '@rasm/nx/worker';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Console, Effect, FileSystem, Order, Predicate, Record, Result, Schema, Stream } from 'effect';
-import { Ini, Zip } from 'effect/encoding';
+import { Array, Cause, Console, Effect, FileSystem, Order, Predicate, Record, Result, Schema } from 'effect';
+import { Ini } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
 import { engine } from '#/engine';
 
@@ -77,12 +79,11 @@ const writeZip = Effect.fnUntraced(function* (entries: readonly (readonly [name:
     const fs = yield* FileSystem.FileSystem;
     const sorted = Array.sortWith(entries, ([name]) => name, Order.String).filter(([name]) => extname(name) !== '.map');
     const members = yield* Effect.forEach(sorted, ([name, at]) => Effect.map(fs.stat(at), ({ type, mode }) => ({ name, at, type, mode: mode & PERMISSION_MASK })), { concurrency: 'unbounded' });
-    yield* Stream.fromIterable(members.filter(({ type }) => type === 'File')).pipe(
-        Stream.map(({ name, at, mode }) => Zip.fileStream(name, fs.stream(at), { mode })),
-        Stream.pipeThroughChannel(Zip.encode()),
-        Stream.run(fs.sink(file)),
-        Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not write`)),
-    );
+    const files = members.filter(({ type }) => type === 'File');
+    yield* Effect.tryPromise({
+        try: () => pipeline(createZipArchive(files.values().map(({ name, at, mode }) => ZipEntry.createStream(name, createReadStream(at), { mode }))), createWriteStream(file)),
+        catch: (cause) => new Cause.UnknownError(cause, `${file} does not write`),
+    });
 });
 
 const installNativePackage = Effect.fnUntraced(function* (root: string, projectRoot: string, preset: string, prefix: string, variables: Readonly<Record<string, string>>) {

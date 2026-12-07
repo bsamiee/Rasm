@@ -1,7 +1,8 @@
 import { arch, platform } from 'node:process';
+import { ZipFile } from 'node:zlib';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { Array, Cause, Effect, FileSystem, Option, Path, Record, Schema, Stream } from 'effect';
-import { Toml, Zip } from 'effect/encoding';
+import { Array, Cause, Effect, Path, Record, Schema } from 'effect';
+import { Toml } from 'effect/encoding';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -89,17 +90,13 @@ const matchesManifestEntry = (entryPath: string): boolean => {
 };
 
 const extract = Effect.fnUntraced(function* (archivePath: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const bytes = yield* fs.stream(archivePath).pipe(
-        Stream.pipeThroughChannel(Zip.decode()),
-        Stream.filter(({ header }) => matchesManifestEntry(header.path)),
-        Stream.mapEffect(({ body }) => Stream.mkUint8Array(body)),
-        Stream.runHead,
-        Effect.mapError((cause) => new Cause.UnknownError(cause, `${archivePath} does not read as a zip archive`)),
-        Effect.flatMap(Option.match({ onNone: () => Effect.fail(new Cause.NoSuchElementError(`${archivePath} holds no ${MANIFEST_FILE}`)), onSome: Effect.succeed })),
-    );
+    const unreadable = (cause: unknown) => new Cause.UnknownError(cause, `${archivePath} does not read as a zip archive`);
+    const archive = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => ZipFile.open(archivePath), catch: unreadable }));
+    const member = yield* Effect.fromNullishOr(archive.keys().find(matchesManifestEntry)).pipe(Effect.mapError(() => new Cause.NoSuchElementError(`${archivePath} holds no ${MANIFEST_FILE}`)));
+    const entry = yield* Effect.try({ try: () => archive.getSync(member), catch: unreadable });
+    const bytes = yield* Effect.tryPromise({ try: () => entry.content(), catch: unreadable });
     return yield* parse(new TextDecoder().decode(bytes), `${archivePath}/${MANIFEST_FILE}`);
-});
+}, Effect.scoped);
 
 const matchArchives = Effect.fnUntraced(function* (root: string, files: readonly string[], declared: Pick<ParsedManifest, 'id' | 'version'>, label: string) {
     const path = yield* Path.Path;
