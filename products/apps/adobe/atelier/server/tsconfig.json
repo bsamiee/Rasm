@@ -10,9 +10,6 @@
             "path": "../../../../../libs/typescript/adobe/platform/uxp"
         },
         {
-            "path": "../../../../../libs/typescript/ai/tools/typography"
-        },
-        {
             "path": "../../../../../libs/typescript/observability/telemetry"
         },
         {

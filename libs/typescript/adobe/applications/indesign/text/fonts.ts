@@ -1,9 +1,7 @@
 import { HostError } from '@rasm/object-model/host-error';
-import { Unmatched } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
-import { UxpHost } from '@rasm/uxp/host';
-import type { Document, FindChangeTextOption, FindTextPreference, Font } from 'adobe:indesign';
-import { Array, Effect, Equal, Equivalence, Function, Number, Option, Predicate, Record, Result, Struct } from 'effect';
+import type { FindChangeTextOption, FindTextPreference, Font } from 'adobe:indesign';
+import { Array, Effect, Option, Predicate, Result, Struct } from 'effect';
 import { InDesign } from '#/scripting/application';
 import { pick, picked } from '#/scripting/properties';
 import { search } from '#/search/find-change';
@@ -11,27 +9,6 @@ import { Font as FontRecord } from '#/text/records.shared';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fonts = InDesign.use(({ app, FontStatus }) => {
-    const listMissing = (open: Document) => {
-        const used = open.fonts.everyItem();
-        return Array.filterMap(Array.zip(used.name, used.status), ([label, status], index) => (FontStatus.INSTALLED.equals(status) ? Result.failVoid : Result.succeed({ names: Array.of(label), font: (): Font => open.fonts.item(index) })));
-    };
-    return Effect.try({
-        try: () => {
-            const every = app.fonts.everyItem();
-            const faces = Array.map(Array.zip(Array.zip(every.name, every.postscriptName), Array.zip(every.fullName, Array.zip(every.fontFamily, every.fontStyleName))), ([[label, postscript], [full, [family, style]]], index) => ({ label, postscript, full, family, style, index }));
-            const regular = Record.map(Array.groupBy(faces, Struct.get('family')), (listed) => Array.findFirst(listed, Predicate.Struct({ style: Equal.equals('Regular') })).pipe(Option.getOrElse(Function.constant(Array.headNonEmpty(listed)))).index);
-            const installed = Array.map(Array.dedupeWith(faces, Equivalence.mapInput(Equivalence.String, Struct.get('postscript'))), ({ label, postscript, full, family, index }) => ({
-                names: Array.make(label, postscript, full, ...(Option.contains(Record.get(regular, family), index) ? [family] : [])),
-                font: (): Font => app.fonts.item(index),
-            }));
-            const candidates = [...installed, ...Array.flatMap(app.documents.everyItem().getElements(), listMissing)];
-            return (name: string): Effect.Effect<Font, Unmatched> => Effect.map(Unmatched.single(candidates, { subject: 'font', query: Option.some(name), names: Struct.get('names') }), ({ font }) => font());
-        },
-        catch: HostError.refused('fonts'),
-    });
-});
-const findFont = (name: string) => Effect.flatMap(fonts, (lookup) => lookup(name));
 const fontRecord = Effect.fnUntraced(function* (face: Font) {
     const host = yield* InDesign;
     const open = Option.toArray(yield* Effect.option(InDesign.current));
@@ -58,20 +35,7 @@ const fontRecord = Effect.fnUntraced(function* (face: Font) {
     }).pipe(Effect.when(Effect.sync(() => face.status.equals(host.FontStatus.INSTALLED))));
     return yield* pick(FontRecord, face, () => ({ uses: [...Array.flatMap(searched, ({ matches }) => Array.map(matches, Struct.get('specifier'))), ...styled], installed }));
 });
-const fontFile = Effect.fn('fontFile')(function* (face: Font, text: string, file: string) {
-    const [host, { fs }] = yield* Effect.all([InDesign, UxpHost]);
-    const refused = HostError.refused(`subset of ${face.name}`);
-    const subset = Effect.try({ try: () => face.createSubsetFont(text, file), catch: refused }).pipe(
-        Effect.andThen(Effect.try({ try: () => fs.readFileSync(file).byteLength, catch: refused })),
-        Effect.filterOrFail(Number.isGreaterThan(0), () => refused()),
-        Effect.as(Option.some({ file, postscriptName: Option.none<string>() })),
-    );
-    if (!face.status.equals(host.FontStatus.INSTALLED)) {
-        return Option.none();
-    }
-    return (yield* UxpHost.exists(face.location)) ? Option.some({ file: face.location, postscriptName: Option.some(face.postscriptName) }) : yield* subset;
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { findFont, fontFile, fontRecord };
+export { fontRecord };

@@ -1,12 +1,9 @@
 import { Specifier } from '@rasm/object-model/specifier';
-import { TextStyle } from '@rasm/typography/style/text';
-import { UxpPeer } from '@rasm/uxp/peer';
 import { Effect, Option, Record, Schema, Struct } from 'effect';
-import { RpcGroup } from 'effect/rpc';
 import { Inspection, Slice } from '#/inspection/records.shared';
 import { PreflightRun } from '#/preflight/records.shared';
 import { FindChangeMode, Matches } from '#/search/records.shared';
-import { Font, FontFile, KerningDeltas, KernRow, Run, StyleRuns } from '#/text/records.shared';
+import { KerningDeltas } from '#/text/records.shared';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -79,27 +76,7 @@ class Preflight extends Schema.Class<Preflight, { readonly brand: unique symbol 
 class Adjust extends Schema.Class<Adjust, { readonly brand: unique symbol }>('Adjust')({ target: Schema.String.annotate({ description: 'Text or text container specifier, / for text defaults' }), deltas: KerningDeltas }) {
     static readonly Result = Written;
 }
-class Kerns extends Schema.Class<Kerns, { readonly brand: unique symbol }>('Kerns')({
-    target: Schema.String,
-    restore: Schema.OptionFromOptionalKey(Run),
-    kerns: Schema.Array(KernRow),
-}) {
-    static readonly Result = Specifier.Reference.mapFields(Struct.assign({ written: Schema.Int }));
-}
-class Runs extends Schema.Class<Runs, { readonly brand: unique symbol }>('Runs')({ target: Schema.String }) {
-    static readonly Result = StyleRuns;
-}
-class FontName extends Schema.Class<FontName, { readonly brand: unique symbol }>('FontName')({ name: Schema.String }) {
-    static readonly Result = Font;
-}
-class FontSource extends Schema.Class<FontSource, { readonly brand: unique symbol }>('FontSource')(Struct.Record(['name', 'text', 'file'], Schema.String)) {
-    static readonly Result = Schema.Option(FontFile);
-}
-class Typeset extends Schema.Class<Typeset, { readonly brand: unique symbol }>('Typeset')({ target: Schema.String, settings: Schema.OptionFromOptionalKey(TextStyle.Partial.check(Schema.isMinProperties(1))) }) {
-    static readonly Result = TextStyle;
-    static readonly Rpcs = RpcGroup.make(UxpPeer.rpc('runs', Runs), UxpPeer.rpc('kerns', Kerns), UxpPeer.rpc('typeset', Typeset), UxpPeer.rpc('font', FontName), UxpPeer.rpc('fontSource', FontSource));
-}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Adjust, Call, Change, FindChange, FontName, FontSource, Inspect, Kerns, Preflight, Runs, Typeset, Value };
+export { Adjust, Call, Change, FindChange, Inspect, Preflight, Value };

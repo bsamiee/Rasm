@@ -124,7 +124,7 @@ Products hold what one product knows:
 |  [01]   | `products/macos/rasad/Rasad.swift`          | One line calling `AutomationServer.main()`                  |
 |  [02]   | `products/macos/rasad/server/main.ts`       | Server name, instructions, and the six tools with no extras |
 |  [03]   | `products/apps/adobe/atelier/Atelier.swift` | Entry point reading Adobe's cached scripting dictionaries   |
-|  [04]   | `.../atelier/server/main.ts`                | Six tools with Adobe hooks, plugin links, typography tools  |
+|  [04]   | `.../atelier/server/main.ts`                | Six tools with Adobe hooks and plugin links                 |
 |  [05]   | `.../atelier/server/scripts.ts`             | Script runtimes per Adobe application                       |
 |  [06]   | `.../atelier/server/native.ts`              | Adobe applications' own MCP servers                         |
 |  [07]   | `.../atelier/server/declarations.ts`        | Type declarations scripts are checked against               |

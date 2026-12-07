@@ -1,6 +1,6 @@
 import { events } from '@rasm/indesign/events/listeners';
-import { adjust, call, change, findChange, font, fontSource, inspect, kerns, preflight, render, runs, typeset } from '@rasm/indesign/requests/handlers';
-import { Adjust, Call, Change, FindChange, Inspect, Preflight, Typeset } from '@rasm/indesign/requests/records';
+import { adjust, call, change, findChange, inspect, preflight, render } from '@rasm/indesign/requests/handlers';
+import { Adjust, Call, Change, FindChange, Inspect, Preflight } from '@rasm/indesign/requests/records';
 import { InDesign } from '@rasm/indesign/scripting/application';
 import { read } from '@rasm/indesign/scripting/properties';
 import { suppressDialogs } from '@rasm/indesign/scripting/script-preferences';
@@ -146,11 +146,10 @@ const Tools = Toolkit.make(
 UxpPlugin.serve({
     layer: UxpPlugin.dial({
         application,
-        group: UxpPeer.Render.merge(Typeset.Rpcs, InterfaceDescription.Rpcs, PeerTools.Rpcs),
+        group: UxpPeer.Render.merge(InterfaceDescription.Rpcs, PeerTools.Rpcs),
         handlers: Layer.mergeAll(
             PeerTools.toLayer(Tools).pipe(Layer.provide(Tools.toLayer({ read: flow(inspect, hosted), change: flow(change, hosted), call: flow(call, hosted), find_change: flow(findChange, hosted), adjust: flow(adjust, hosted), preflight: flow(preflight, hosted) }))),
             UxpPeer.Render.toLayer({ render: ({ target }) => hosted(UxpHost.renderFile((file) => render(target, file.nativePath))) }),
-            Typeset.Rpcs.toLayer({ runs: flow(runs, hosted), kerns: flow(kerns, hosted), typeset: flow(typeset, hosted), font: flow(font, hosted), fontSource: flow(fontSource, hosted) }),
             described.handlers,
         ),
         events: Stream.merge(documentEvents, described.pointer),

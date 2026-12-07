@@ -7,15 +7,13 @@ import { exportable, exportPng } from '#/export/png';
 import { inspectObject, readItems } from '#/inspection/readings';
 import { Inspection } from '#/inspection/records.shared';
 import { livePreflight, preflight as runPreflight } from '#/preflight/preflight';
-import { Adjust, Call, Change, type FindChange, type FontName, type FontSource, type Inspect, Kerns, type Preflight, type Runs, type Typeset, Value } from '#/requests/records.shared';
+import { Adjust, Call, Change, type FindChange, type Inspect, type Preflight, Value } from '#/requests/records.shared';
 import { InDesign } from '#/scripting/application';
 import { decode, type Failure, member, read, write } from '#/scripting/properties';
 import { locate, reference, resolve } from '#/scripting/specifiers';
 import { findChange as runFindChange } from '#/search/find-change';
-import { findFont, fontFile, fontRecord } from '#/text/fonts';
-import { adjust as adjustText, kern } from '#/text/kerning';
-import { runs as styleRuns, textOf, textRange } from '#/text/runs';
-import { TextSettings } from '#/text/settings';
+import { adjust as adjustText } from '#/text/kerning';
+import { textOf } from '#/text/runs';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,10 +28,6 @@ const native = (value: unknown): Effect.Effect<unknown, Failure, InDesign> =>
         Match.orElse(Effect.succeed),
     );
 const nativeFields = (values: Record.ReadonlyRecord<string, unknown>) => Effect.all(Record.map(values, native));
-const textTarget = Effect.fnUntraced(function* (path: string) {
-    const [{ app }, specifier] = yield* Effect.all([InDesign, Schema.decodeEffect(Specifier.FromString)(path)]);
-    return yield* specifier.root ? Effect.succeed(app.textDefaults) : Effect.flatMap(locate(specifier), textOf);
-});
 
 // --- [OBJECTS]
 
@@ -114,20 +108,12 @@ const render = Effect.fn('render')(function* (target: Specifier, path: string) {
 // --- [TYPESETTING]
 
 const adjust = Effect.fn('adjust')(function* ({ target, deltas }: Adjust) {
-    const text = yield* textTarget(target);
+    const [{ app }, specifier] = yield* Effect.all([InDesign, Schema.decodeEffect(Specifier.FromString)(target)]);
+    const text = yield* specifier.root ? Effect.succeed(app.textDefaults) : Effect.flatMap(locate(specifier), textOf);
     const written = yield* adjustText(text, deltas);
     return Adjust.Result.make({ ...(yield* reference(text)), written });
 });
-const kerns = Effect.fn('kerns')(function* ({ target, restore, kerns: rows }: Kerns) {
-    const text = yield* Effect.flatMap(textTarget(target), textRange);
-    const written = yield* kern(text, restore, rows);
-    return Kerns.Result.make({ ...(yield* reference(text)), written });
-});
-const runs = ({ target }: Runs) => Effect.flatMap(textTarget(target), styleRuns);
-const typeset = ({ target, settings }: Typeset) => Effect.flatMap(textTarget(target), (text) => Option.match(settings, { onNone: () => TextSettings.read(text), onSome: (requested) => TextSettings.change(text, requested) }));
-const font = ({ name }: FontName) => Effect.flatMap(findFont(name), fontRecord);
-const fontSource = ({ name, text, file }: FontSource) => Effect.flatMap(findFont(name), (face) => fontFile(face, text, file));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { adjust, call, change, findChange, font, fontSource, inspect, kerns, preflight, render, runs, typeset };
+export { adjust, call, change, findChange, inspect, preflight, render };

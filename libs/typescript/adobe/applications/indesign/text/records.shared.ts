@@ -1,5 +1,4 @@
 import { Specifier } from '@rasm/object-model/specifier';
-import { FontSource } from '@rasm/typography/font/source';
 import { TextStyle } from '@rasm/typography/style/text';
 import type indesign from 'adobe:indesign';
 import { Schema, Struct } from 'effect';
@@ -68,26 +67,9 @@ class Text extends Schema.TaggedClass<Text, { readonly brand: unique symbol }>()
     ),
     ...ParagraphAttributes,
 } satisfies Fields<indesign.Text, 'overrides' | 'runs'>) {}
-const StyleRuns = Specifier.Reference.mapFields(
-    Struct.assign({
-        start: Schema.Int,
-        length: Schema.Int,
-        runs: Schema.Array(
-            Schema.Struct({
-                text: Schema.String,
-                font: Schema.String,
-                axes: Schema.Array(Schema.Finite),
-                pointSize: Schema.Finite.check(Schema.isGreaterThan(0)),
-                settings: TextStyle,
-            }),
-        ),
-    }),
-);
 
 // --- [KERNING]
 
-const Run = Schema.Struct({ index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), length: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) });
-const KernRow = Run.mapFields(Struct.assign(Struct.Record(['kerning', 'baselineShift'], Schema.Finite)));
 const KerningDeltas = Schema.Struct({
     kerning: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to kerning of the gap after text, negative tightens' })),
     tracking: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to each style run, negative tightens' })),
@@ -117,8 +99,7 @@ class Font extends Schema.TaggedClass<Font, { readonly brand: unique symbol }>()
         } satisfies Fields<indesign.Font, 'uses' | 'installed'>),
     ),
 ) {}
-const FontFile = FontSource.mapFields(Struct.omit(['data'])).mapFields(Struct.assign({ file: Schema.String }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Font, FontFile, KerningDeltas, KernRow, ParagraphAttributes, Run, Story, StyleRuns, Text };
+export { Font, KerningDeltas, ParagraphAttributes, Story, Text };

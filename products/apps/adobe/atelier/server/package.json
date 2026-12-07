@@ -31,7 +31,6 @@
         "@rasm/rpc": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/telemetry": "workspace:*",
-        "@rasm/typography-tools": "workspace:*",
         "@rasm/uxp": "workspace:*",
         "effect": "catalog:",
         "es5-shim": "catalog:"

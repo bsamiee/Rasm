@@ -3,14 +3,11 @@ import { fileURLToPath } from 'node:url';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Target } from '@rasm/automation-tools/target';
 import { AutomationTools } from '@rasm/automation-tools/toolkit';
 import { Host } from '@rasm/darwin/host';
 import { Job } from '@rasm/darwin/launchd';
 import { UnifiedLog } from '@rasm/darwin/log';
 import { KernelStatistics } from '@rasm/darwin/statistics';
-import { FontName, Typeset } from '@rasm/indesign/requests/records';
-import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Cli } from '@rasm/mcp/cli';
@@ -20,9 +17,8 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { Peer } from '@rasm/rpc/peer';
 import { Unmatched } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/node';
-import { TypographyTools } from '@rasm/typography-tools';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Context, Duration, Effect, FileSystem, Function, Layer, Option, Predicate, Schema, Struct } from 'effect';
+import { Array, Duration, Effect, Function, Layer, Option, Predicate, Schema } from 'effect';
 import { Digest, SecureRandom } from 'effect/crypto';
 import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Applications } from '#/applications';
@@ -34,9 +30,9 @@ import { scripts } from '#/scripts';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const tools = Effect.fnUntraced(function* (identifier: string) {
-    const links = yield* Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(UxpPeer.Render, Typeset.Rpcs, InterfaceDescription.Rpcs, PeerTools.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
+    const links = yield* Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs, PeerTools.Rpcs)), UxpPeer.listener()).pipe(Effect.provide(RpcSerialization.layerJson));
     type Connected = Effect.Success<typeof links.peers>[number];
-    const [applications, files, built] = yield* Effect.all([Applications, FileSystem.FileSystem, Effect.map(Effect.context<AutomationClient | ApplicationCatalog>(), Context.pick(AutomationClient, ApplicationCatalog))]);
+    const applications = yield* Applications;
     const label = ({ identity: { application, plugin } }: Connected) => `${plugin} in ${Predicate.isString(application) ? application : parse(fileURLToPath(application)).name}`;
     yield* Upstream.serve([Upstream.fromPeers(links.changes, { label, events: ({ client }) => client.events() }), Native.upstreams], { route: applications.route });
     yield* Declarations.resources;
@@ -45,15 +41,6 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
         (peer: Connected) =>
             UxpPeer.runsIn(row)(peer.identity) && peer.serves(group);
     const pick = (holds: Predicate.Predicate<Connected>, subject: string) => links.peers.pipe(Effect.flatMap((peers) => Unmatched.single(peers.filter(holds), { subject, names: ({ key }) => [key] })));
-    const typesetter = Target.current.pipe(
-        Effect.flatMap(({ row }) => pick(matching(row, Typeset.Rpcs), `linked plugin of ${row.name} serving typesetting`)),
-        Effect.provide(built),
-    );
-    const readSource = Effect.fnUntraced(function* (client: Connected['client'], name: string, text: string) {
-        const file = yield* files.makeTempFileScoped({ suffix: '.otf' });
-        const found = yield* client.fontSource({ name, text, file });
-        return yield* Effect.transposeOption(found.pipe(Option.map(({ file: path, postscriptName }) => files.readFile(path).pipe(Effect.bindTo('data'), Effect.map(Struct.assign({ postscriptName }))))));
-    }, Effect.scoped);
     return Layer.merge(
         AutomationTools.layer({
             descriptions: {
@@ -78,16 +65,6 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
                     })),
                 ),
         }),
-        TypographyTools.layer({
-            available: Effect.map(links.peers, Array.some(Peer.serves(Typeset.Rpcs))),
-            typesetter: Effect.map(typesetter, ({ client }) => ({
-                runs: (target) => client.runs({ target }),
-                font: (name) => Effect.flatMap(client.font({ name }), Schema.encodeEffect(FontName.Result)),
-                source: (name, text) => readSource(client, name, text),
-                kern: client.kerns,
-                typeset: client.typeset,
-            })),
-        }),
     );
 }, Layer.unwrap);
 Effect.gen(function* () {
@@ -101,7 +78,7 @@ Effect.gen(function* () {
             Declarations.instruction,
             'Change document content through scripts, and drive the interface only where scripts cannot reach.',
             'An application comes forward to show a save dialog: save or close its documents through a script before closing it.',
-            'InDesign adds document and typography tools while its plugin is linked.',
+            'InDesign adds document tools while its plugin is linked.',
             Native.instruction,
         ],
         settings: [...AutomationTools.settings, Applications.Registry],
