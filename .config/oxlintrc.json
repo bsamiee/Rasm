@@ -278,8 +278,10 @@
         "unicorn/no-null": "off", // Host APIs take `null` (`combineOptionsForExecutor`)
         "unicorn/no-useless-undefined": ["error", { "checkArguments": false, "checkArrowFunctionBody": false }],
         "unicorn/number-literal-case": "off", // `oxfmt` writes hex literal case the other way
+        "unicorn/prefer-code-point": "off", // `charCodeAt` and `fromCharCode` read and write the UTF-16 code units binary formats store (ASE, ACO), where `codePointAt` returns code points past U+FFFF
         "unicorn/prefer-number-coercion": "off", // Fix reads CSS lengths (`80px`) through `Number`, which returns `NaN`
         "unicorn/prefer-query-selector": "off", // `getElementById` reads an id without `CSS.escape`
+        "unicorn/prefer-spread": "off", // Reads `.slice()` and `.concat()` receivers without types, rewriting `Uint8Array` and string copies into `number[]` and `string[]`
         "unicorn/prefer-ternary": "off", // Rewrites the `if`-`else` `rasm/no-else` reports
         "unicorn/text-encoding-identifier-case": ["error", { "withDash": true }],
         "unicorn/throw-new-error": "off" // Flags `Schema.TaggedError<X>()(...)` class heritage calls
@@ -319,9 +321,7 @@
                 "typescript/prefer-string-starts-ends-with": "off",
                 "unicorn/no-nested-ternary": "off",
                 "unicorn/prefer-at": "off",
-                "unicorn/prefer-code-point": "off",
                 "unicorn/prefer-number-properties": "off",
-                "unicorn/prefer-spread": "off", // Spread lowers to `Array.from` helpers ES3 lacks
                 "unicorn/prefer-string-replace-all": "off"
             }
         },
