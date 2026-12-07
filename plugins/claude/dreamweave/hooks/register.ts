@@ -76,10 +76,12 @@ function register(on: On) {
                             onNone: () => Effect.succeed(answer),
                             onSome: Effect.fnUntraced(function* (text) {
                                 const { skills } = yield* Memories;
-                                const saved = yield* Effect.all(Record.fromIterableWith(text.matchAll(CUT), ([, , name = '']) => [name, skills.get(name).pipe(Effect.catch((error) => Effect.as(Effect.logWarning('skill text unread, cut text kept', error).pipe(Effect.annotateLogs({ skill: name })), undefined)))]));
+                                const saved = yield* Effect.all(
+                                    Record.fromIterableWith(text.matchAll(CUT), ({ groups: { name = '' } = {} }) => [name, skills.get(name).pipe(Effect.catch((error) => Effect.as(Effect.logWarning('skill text unread, cut text kept', error).pipe(Effect.annotateLogs({ skill: name })), undefined)))]),
+                                );
                                 return {
                                     ...answer,
-                                    text: text.replace(
+                                    text: text.replaceAll(
                                         CUT,
                                         (_, head: string, name: string, prefix: string) =>
                                             `${head}${Option.fromUndefinedOr(saved[name]).pipe(
