@@ -1,6 +1,6 @@
-import { Array, ByteSize, Config, DateTime, Effect, Option, Predicate, Record, Stream, UndefinedOr } from 'effect';
+import { Array, ByteSize, Config, DateTime, Effect, Layer, Option, Predicate, Record, Stream, UndefinedOr } from 'effect';
 import { r2Store } from 'partial-content/r2';
-import { StorageError } from '#/error';
+import { StorageError } from '#/errors';
 import { ObjectStorage } from '#/storage';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -8,9 +8,8 @@ import { ObjectStorage } from '#/storage';
 interface R2Config {
     readonly bucket: R2Bucket;
     readonly name: string;
-    readonly signing?: Effect.Success<typeof ObjectStorage.awsEnvConfig> | undefined;
+    readonly signing?: Config.Success<typeof ObjectStorage.awsEnvConfig> | undefined;
 }
-type Backend = Effect.Success<Parameters<typeof ObjectStorage.layer>[0]>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -31,9 +30,9 @@ const toObjectInfo = (object: R2Object) => ({
 });
 const toHeaders = (fields: Record.ReadonlyRecord<string, unknown>) => new Headers(Record.filter(fields, Predicate.isString));
 const makeBackend = ({ bucket, name, signing }: R2Config) =>
-    ({
+    ObjectStorage.make({
         objects: r2Store({ bucket, reservedPrefix: '' }),
-        ...(signing === undefined ? {} : ObjectStorage.sigV4(name, signing)),
+        ...UndefinedOr.map(signing, (config) => ObjectStorage.sigV4(name, config)),
         head: (key) => Effect.tryPromise({ try: () => bucket.head(key), catch: fail('head', key) }).pipe(Effect.map((found) => Option.map(Option.fromNullOr(found), toObjectInfo))),
         get: Effect.fnUntraced(function* (key, { range, ifMatch }) {
             const conditions = toHeaders({ range: UndefinedOr.map(range, ({ start, end }) => `bytes=${start}-${end ?? ''}`), 'if-match': ifMatch });
@@ -44,7 +43,7 @@ const makeBackend = ({ bucket, name, signing }: R2Config) =>
                     () => StorageError.of({ _tag: 'PreconditionFailed' }, 'get', key)(),
                 ),
             );
-            const { info } = yield* ObjectStorage.resolveRead(key, toObjectInfo(object), { range }).pipe(Effect.onError(() => Effect.ignore(Effect.tryPromise({ try: () => object.body.cancel(), catch: fail('get', key) }))));
+            const { info } = yield* ObjectStorage.resolveRead(toObjectInfo(object), { range }).pipe(Effect.onError(() => Effect.ignore(Effect.tryPromise({ try: () => object.body.cancel(), catch: fail('get', key) }))));
             return { info, stream: Stream.fromReadableStream<Uint8Array, StorageError>({ evaluate: () => object.body, onError: fail('get', key) }) };
         }),
         put: (key, bytes, options) => {
@@ -60,16 +59,16 @@ const makeBackend = ({ bucket, name, signing }: R2Config) =>
                 Effect.tryPromise({
                     try: () => bucket.list({ include: ['httpMetadata', 'customMetadata'], limit: Math.min(limit, MAX_KEYS), ...Record.filter({ prefix, delimiter, cursor }, Predicate.isString) }),
                     catch: fail('list', prefix),
-                }).pipe(Effect.map((page) => [[...page.objects.map((object) => ({ _tag: 'Object' as const, info: toObjectInfo(object) })), ...page.delimitedPrefixes.map((entry) => ({ _tag: 'Prefix' as const, prefix: entry }))], page.truncated ? Option.some(page.cursor) : Option.none()] as const)),
+                }).pipe(Effect.map((page) => [[...page.objects.map(toObjectInfo), ...page.delimitedPrefixes], page.truncated ? Option.some(page.cursor) : Option.none()] as const)),
             ),
         abortUpload: (key, uploadId) => Effect.tryPromise({ try: () => bucket.resumeMultipartUpload(key, uploadId).abort(), catch: fail('abort', key) }).pipe(Effect.catchReason('StorageError', 'NotFound', () => Effect.void)),
-    }) satisfies Backend;
+    });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const R2 = {
-    layer: (config: R2Config) => ObjectStorage.layer(Effect.sync(() => makeBackend(config))),
-    layerConfig: (config: Config.Wrap<R2Config>) => ObjectStorage.layer(Config.unwrap(config).pipe(Effect.map(makeBackend))),
+    layer: (config: R2Config) => Layer.effect(ObjectStorage, makeBackend(config)),
+    layerConfig: (config: Config.Wrap<R2Config>) => Config.unwrap(config).pipe(Effect.flatMap(makeBackend), Layer.effect(ObjectStorage)),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 import { type FileMetadata, GaxiosError, Storage, type StorageOptions } from '@google-cloud/storage';
-import { ByteSize, Config, DateTime, Effect, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { ByteSize, Config, DateTime, Effect, Layer, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { gcsStore } from 'partial-content/gcs';
-import { StorageError } from '#/error';
+import { StorageError } from '#/errors';
 import { ObjectStorage } from '#/storage';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -12,23 +12,9 @@ interface GcsConfig {
     readonly options?: StorageOptions;
     readonly digestMetadataKey?: string;
 }
-type Backend = Effect.Success<Parameters<typeof ObjectStorage.layer>[0]>;
-type ListEntry = Stream.Success<ReturnType<Backend['list']>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const CopyResponse = Schema.Struct({
-    data: Schema.Struct({
-        resource: Schema.Struct({
-            size: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
-            contentType: Schema.optionalKey(Schema.String),
-            etag: Schema.optionalKey(Schema.String),
-            updated: Schema.optionalKey(Schema.String),
-            contentEncoding: Schema.optionalKey(Schema.String),
-            metadata: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.Null]))),
-        }),
-    }),
-});
 const ListResponse = Schema.Struct({ data: Schema.Struct({ prefixes: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))), nextPageToken: Schema.optionalKey(Schema.NonEmptyString) }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -50,7 +36,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
             metadata: custom,
         };
     };
-    return {
+    return yield* ObjectStorage.make({
         objects: gcsStore({
             storage: {
                 bucket: () => ({
@@ -75,7 +61,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
             ),
         get: Effect.fnUntraced(function* (key, options) {
             const [metadata] = yield* Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: fail('get', key) });
-            const { info, range } = yield* ObjectStorage.resolveRead(key, fileInfo(key, metadata), options);
+            const { info, range } = yield* ObjectStorage.resolveRead(fileInfo(key, metadata), options);
             return {
                 info,
                 stream: Stream.fromAsyncIterable<Uint8Array, StorageError>(bucket.file(key, Struct.pick(metadata, ['generation'])).createReadStream({ decompress: false, ...Option.getOrUndefined(range) }), (cause) => {
@@ -96,46 +82,42 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                 try: () =>
                     file.save(bytes, {
                         preconditionOpts: Option.match(current, {
-                            onNone: () => (options.ifNoneMatch === '*' ? { ifGenerationMatch: 0 } : {}),
+                            onNone: () => ({ ...UndefinedOr.map(options.ifNoneMatch, () => ({ ifGenerationMatch: 0 })) }),
                             onSome: (held) => Struct.renameKeys(Struct.pick(held, ['generation', 'metageneration']), { generation: 'ifGenerationMatch', metageneration: 'ifMetagenerationMatch' }),
                         }),
                         metadata: {
-                            ...(options.contentType === undefined ? {} : { contentType: options.contentType }),
-                            ...(options.contentEncoding === undefined ? {} : { contentEncoding: options.contentEncoding }),
-                            ...(options.cacheControl === undefined ? {} : { cacheControl: options.cacheControl }),
-                            ...(options.metadata === undefined ? {} : { metadata: { ...options.metadata } }),
+                            ...UndefinedOr.map(options.contentType, (contentType) => ({ contentType })),
+                            ...UndefinedOr.map(options.contentEncoding, (contentEncoding) => ({ contentEncoding })),
+                            ...UndefinedOr.map(options.cacheControl, (cacheControl) => ({ cacheControl })),
+                            ...UndefinedOr.map(options.metadata, (metadata) => ({ metadata: { ...metadata } })),
                         },
                     }),
                 catch: fail('put', key),
             });
             return fileInfo(key, file.metadata);
         }),
-        delete: (key) => Effect.tryPromise({ try: () => bucket.file(key).delete({ ignoreNotFound: true }), catch: fail('delete', key) }).pipe(Effect.asVoid),
+        delete: (key) => Effect.tryPromise({ try: () => bucket.file(key).delete({ ignoreNotFound: true }), catch: fail('delete', key) }),
         copy: (sourceKey, destinationKey, options) =>
             Effect.tryPromise({
                 try: () =>
                     bucket.file(sourceKey).copy(bucket.file(destinationKey), {
-                        ...(options.ifNoneMatch === '*' ? { preconditionOpts: { ifGenerationMatch: 0 } } : {}),
-                        ...(options.contentType === undefined ? {} : { contentType: options.contentType }),
-                        ...(options.metadata === undefined ? {} : { metadata: { ...options.metadata } }),
+                        ...UndefinedOr.map(options.ifNoneMatch, () => ({ preconditionOpts: { ifGenerationMatch: 0 } })),
+                        ...UndefinedOr.map(options.contentType, (contentType) => ({ contentType })),
+                        ...UndefinedOr.map(options.metadata, (metadata) => ({ metadata: { ...metadata } })),
                     }),
                 catch: fail('copy', destinationKey),
-            }).pipe(
-                Effect.flatMap(([, response]) => Schema.decodeUnknownEffect(CopyResponse)(response)),
-                Effect.catchTag('SchemaError', fail('copy', destinationKey)),
-                Effect.map(({ data }) => fileInfo(destinationKey, data.resource)),
-            ),
+            }),
         list: ({ prefix, delimiter, limit }) =>
-            Stream.paginate<string | undefined, ListEntry, StorageError>(
+            Stream.paginate(
                 undefined,
-                Effect.fnUntraced(function* (pageToken) {
+                Effect.fnUntraced(function* (pageToken: string | undefined) {
                     const [files, , response] = yield* Effect.tryPromise({ try: () => bucket.getFiles({ autoPaginate: false, maxResults: Math.min(limit, 1000), ...Record.filter({ prefix, delimiter, pageToken }, Predicate.isString) }), catch: fail('list', prefix) });
                     const { data } = yield* Schema.decodeUnknownEffect(ListResponse)(response).pipe(Effect.catchTag('SchemaError', fail('list', prefix)));
-                    return [[...files.map((file): ListEntry => ({ _tag: 'Object', info: fileInfo(file.name, file.metadata) })), ...data.prefixes.map((entry): ListEntry => ({ _tag: 'Prefix', prefix: entry }))], Option.fromUndefinedOr(data.nextPageToken)] as const;
+                    return [[...files.map((file) => fileInfo(file.name, file.metadata)), ...data.prefixes], Option.fromUndefinedOr(data.nextPageToken)] as const;
                 }),
             ),
         sign: Effect.fnUntraced(function* (target, options) {
-            const contentType = options.contentType === undefined ? {} : { contentType: options.contentType };
+            const contentType = { ...UndefinedOr.map(options.contentType, (value) => ({ contentType: value })) };
             const request = yield* ObjectStorage.Request.matchOrElse(
                 target,
                 {
@@ -144,7 +126,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                         Effect.succeed({
                             action: 'write' as const,
                             headers: { 'x-goog-if-generation-match': '0', ...Struct.renameKeys(contentType, { contentType: 'Content-Type' }) },
-                            config: { ...contentType, extensionHeaders: { 'x-goog-if-generation-match': '0', ...(options.size === undefined ? {} : { 'content-length': `${ByteSize.toBigInt(options.size)}` }) } },
+                            config: { ...contentType, extensionHeaders: { 'x-goog-if-generation-match': '0', ...UndefinedOr.map(options.size, (size) => ({ 'content-length': `${ByteSize.toBigInt(size)}` })) } },
                         }),
                 },
                 () => StorageError.of({ _tag: 'Unsupported' }, 'sign', target.key)(),
@@ -156,14 +138,14 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
             });
             return ObjectStorage.Signed.make({ url, headers: request.headers });
         }),
-    } satisfies Backend;
+    });
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Gcs = {
-    layer: (config: GcsConfig) => ObjectStorage.layer(makeBackend(config)),
-    layerConfig: (config: Config.Wrap<GcsConfig>) => ObjectStorage.layer(Config.unwrap(config).pipe(Effect.flatMap(makeBackend))),
+    layer: (config: GcsConfig) => Layer.effect(ObjectStorage, makeBackend(config)),
+    layerConfig: (config: Config.Wrap<GcsConfig>) => Config.unwrap(config).pipe(Effect.flatMap(makeBackend), Layer.effect(ObjectStorage)),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

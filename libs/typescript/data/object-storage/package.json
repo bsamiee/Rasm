@@ -18,7 +18,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./error": "./error.ts",
+        "./errors": "./errors.ts",
         "./storage": "./storage.ts",
         "./s3": "./providers/s3.ts",
         "./r2": "./providers/r2.ts",
@@ -33,7 +33,7 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./error": "./dist/error.js",
+            "./errors": "./dist/errors.js",
             "./storage": "./dist/storage.js",
             "./s3": "./dist/providers/s3.js",
             "./r2": "./dist/providers/r2.js",

@@ -26,12 +26,12 @@ layer(R2.layer({ bucket: env.BUCKET, name: 'objects' }), { excludeTestServices: 
         'passes the method, range, and precondition of a request to the store, and sets the caller headers',
         Effect.fnUntraced(function* () {
             const [key, size] = ['media/served', content.length];
-            const { httpEtag: etag } = yield* Effect.flatMap(stored(key, content), Effect.fromNullishOr);
+            const { httpEtag } = yield* Effect.flatMap(stored(key, content), Effect.fromNullishOr);
             const requests = {
                 whole: [{}, code.ok, [0, size], null],
                 head: [{ method: 'HEAD' }, code.ok, [0, 0], null],
                 bounded: [{ headers: { range: 'bytes=1-8' } }, code.partial, [1, 9], `bytes 1-8/${size}`],
-                unchanged: [{ headers: { 'if-none-match': etag } }, code.unchanged, [0, 0], null],
+                unchanged: [{ headers: { 'if-none-match': httpEtag } }, code.unchanged, [0, 0], null],
             } as const;
             const served = yield* Effect.all(
                 Record.map(requests, ([init]) => read(key, init)),
@@ -41,7 +41,7 @@ layer(R2.layer({ bucket: env.BUCKET, name: 'objects' }), { excludeTestServices: 
                 Record.map(requests, (_, name) => [served[name].status, served[name].headers.get('content-range'), Array.fromIterable(served[name].body)]),
                 Record.map(requests, ([, expected, [start, end], range]) => [expected, range, Array.fromIterable(content.subarray(start, end))]),
             );
-            assert.deepStrictEqual([Array.map(['content-type', 'content-disposition', 'x-content-type-options', 'accept-ranges', 'etag'], (name) => served.whole.headers.get(name)), (yield* read(`${key}/absent`)).status], [[media.mime, media.options.disposition, 'nosniff', 'bytes', etag], code.missing]);
+            assert.deepStrictEqual([Array.map(['content-type', 'content-disposition', 'x-content-type-options', 'accept-ranges', 'etag'], (name) => served.whole.headers.get(name)), (yield* read(`${key}/absent`)).status], [[media.mime, media.options.disposition, 'nosniff', 'bytes', httpEtag], code.missing]);
         }),
     );
 
