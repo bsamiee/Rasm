@@ -43,16 +43,8 @@ const bounded: Vite.Plugin = {
 };
 
 const suites = (root: string, { name, devDependencies = {}, peerDependencies = {} }: PackageJson): TestProjectInlineConfiguration[] => {
-    const test = {
-        name,
-        testTimeout: LIMIT,
-        hookTimeout: LIMIT,
-        restoreMocks: true,
-        unstubEnvs: true,
-        unstubGlobals: true,
-        execArgv: ['--disable-warning=ExperimentalWarning'],
-        env: { CI: 'false', ...(('nx' in devDependencies || '@nx/devkit' in devDependencies) && { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.nx/workspace-data' }) },
-    };
+    const env = { CI: 'false', ...(('nx' in devDependencies || '@nx/devkit' in devDependencies) && { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.nx/workspace-data' }) };
+    const test = { name, env };
     return 'vitest' in peerDependencies
         ? []
         : Match.value(devDependencies).pipe(
@@ -81,6 +73,13 @@ const patterns = buildPackageJsonPatterns(import.meta.dirname, (file: string) =>
 export default defineConfig({
     test: {
         allowOnly: false,
+        testTimeout: LIMIT,
+        hookTimeout: LIMIT,
+        restoreMocks: true,
+        restoreRandom: true,
+        unstubEnvs: true,
+        unstubGlobals: true,
+        execArgv: ['--disable-warning=ExperimentalWarning'],
         experimental: { traceTimeline: true },
         chaiConfig: { includeStack: true, truncateThreshold: 0 },
         attachmentsDir: join(ARTIFACTS, 'attachments'),

@@ -38,3 +38,16 @@ index 0000000..1111111
 +export declare function palette(a: Color, b: Color, size: number): Color[];
 +export declare function gradient(t: number, ...colors: readonly (readonly [Color, number])[]): Color;
 +
+diff --git a/spectral.js b/spectral.js
+index 1111111..2222222 100644
+--- a/spectral.js
++++ b/spectral.js
+@@ -145,7 +145,7 @@
+      * @return {boolean} True if in gamut; otherwise, false.
+      */
+     inGamut = ({ epsilon = 0 } = {}) => {
+-      return inGamut(this.lRGB, epsilon);
++      return inGamut(this.lRGB, { epsilon });
+     };
+ 
+     /**
