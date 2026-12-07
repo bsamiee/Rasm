@@ -21,7 +21,7 @@ Core TypeScript skills load for every target regardless of imports, and focused 
 
 ## [02]-[SOURCES]
 
-TypeScript targets read core packages, standard library declarations, and host SDKs every session at lockfile-resolved releases, whatever the target currently imports. Package reads, one command per step:
+TypeScript targets read core packages, standard library declarations, and host SDKs every session at lockfile-resolved releases, whatever the target imports. Package reads, one command per step:
 1. Version: exact package release resolved in the workspace lockfile and `node_modules/<pkg>/package.json`
 2. Exports: every public subpath and entry point in `node_modules/<pkg>/package.json`
 3. Core modules: full inventory of `node_modules/effect/dist/*.d.ts` and `effect/schema` before writing helpers by hand

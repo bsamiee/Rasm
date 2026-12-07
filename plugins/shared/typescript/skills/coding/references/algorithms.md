@@ -24,7 +24,6 @@ const dependents = Graph.predecessors(dependencies, 0);
 ```
 
 - Build graphs via `Graph.fromSnapshot({ type: 'directed', nodes, edges })` or batched edits in `Graph.directed`, `undirected`, and `mutate`
-- Use `Graph.successors` for outgoing edges and `Graph.predecessors` for incoming edges on directed graphs; omit deprecated `Graph.neighborsDirected`
 - Traverse via `Graph.dfs`, `bfs`, `dfsPostOrder`, and `topo`, reading lazy walkers via `Graph.values`, `indices`, or `entries`
 - Check cycles before `Graph.topo` via `Graph.isAcyclic` or `Graph.findCycle`, resolving cyclic layers via `Graph.stronglyConnectedComponents`
 - Compute paths via `Graph.dijkstra`, `astar`, `bellmanFord`, `floydWarshall`, `simplePaths`, and `allShortestPaths`
