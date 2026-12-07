@@ -252,7 +252,7 @@ const mention =
         const when = Element.Condition.match({
             value: ({ at: locator, value }) => Array.take(InterfaceIndex.locate(read, locator), 1).flatMap(({ name, element }) => (element._tag === 'control' && Option.isSome(name) ? [`when ${name.value} is ${InterfaceIndex.formatValue(element.kind)(value)}`] : [])),
             documents: ({ held }) => [held ? 'when a document is open' : 'when no document is open'],
-            modal: ({ at: locator }) => (locator === null ? ['when no dialog is open'] : Array.take(InterfaceIndex.locate(read, locator), 1).flatMap(({ name }) => Option.toArray(name).map((title) => `when ${title} is open`))),
+            modal: ({ at: locator }) => (locator === undefined ? ['when no dialog is open'] : Array.take(InterfaceIndex.locate(read, locator), 1).flatMap(({ name }) => Option.toArray(name).map((title) => `when ${title} is open`))),
         });
         const facts = Match.value(node).pipe(
             Match.when({ live: true }, Array.empty<string>),

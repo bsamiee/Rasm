@@ -81,10 +81,7 @@ const newDocument = Effect.forEach(
             at: instant(0),
             truncated: false,
             documents: [],
-            conditions: [
-                { _tag: 'documents', held: false },
-                { _tag: 'modal', at: null },
-            ],
+            conditions: [{ _tag: 'documents', held: false }, { _tag: 'modal' }],
             controls: { [NEW]: { kind: 'item', role: 'AXMenuItem', label: { text: 'New Document…' }, shortcut: { key: 'n', modifiers: ['command'] }, positional: false } },
             layout: {},
             values: {},
@@ -157,11 +154,7 @@ const app = ({ conditions, reads, owner, draft }: Truth) => {
             at: instant(read),
             truncated: complete === 0,
             documents: [`${home}/Briefs/${name}`, pathToFileURL(`${home}/Briefs/${name}`).href],
-            conditions: [
-                { _tag: 'value', at: TOGGLE, value: toggle },
-                { _tag: 'documents', held: true },
-                { _tag: 'modal', at: null },
-            ],
+            conditions: [{ _tag: 'value', at: TOGGLE, value: toggle }, { _tag: 'documents', held: true }, { _tag: 'modal' }],
             controls: {
                 [TOGGLE]: { kind: 'toggle', role: 'AXCheckBox', label: { text: 'Facing Pages' }, positional: false },
                 [NOTE]: { kind: 'text', role: 'AXTextField', label: { text: 'Note' }, positional: false },
@@ -188,10 +181,7 @@ const app = ({ conditions, reads, owner, draft }: Truth) => {
         at: instant(at),
         truncated: false,
         documents: [],
-        conditions: [
-            { _tag: 'documents', held: true },
-            { _tag: 'modal', at: null },
-        ],
+        conditions: [{ _tag: 'documents', held: true }, { _tag: 'modal' }],
         controls: {
             [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' }, ...(bit(read, 0) ? {} : { opens: SUBMENU }), positional: false },
             [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close' }, shortcut: { key: 'w', modifiers: ['command'] }, separated: true, positional: false },

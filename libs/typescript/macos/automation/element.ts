@@ -150,7 +150,7 @@ const Pointer = Schema.Struct({
 const Condition = Schema.TaggedUnion({
     value: { at: Locator, value: Value },
     documents: { held: Schema.Boolean },
-    modal: { at: Schema.NullOr(Locator) },
+    modal: { at: Schema.optionalKey(Locator) },
 });
 const Opener = Schema.Struct({ container: Locator, control: Locator });
 const ControlDescriptor = Schema.Struct({

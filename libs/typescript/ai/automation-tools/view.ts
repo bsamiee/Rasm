@@ -237,7 +237,8 @@ const View = {
                 Match.is('front', 'all'),
                 Effect.fnUntraced(function* (scope: 'front' | 'all') {
                     const { row, live } = yield* target;
-                    const numbers = scope === 'front' ? Option.toArray(front(live.state)) : windows(live.state).flatMap(({ number, kind, presented }) => (presented && kind !== 'menu' ? [number] : []));
+                    const presented = windows(live.state).filter(Struct.get('presented'));
+                    const numbers = scope === 'front' ? [...Option.toArray(front(live.state)), ...presented.filter(({ kind }) => kind === 'menu').map(Struct.get('number'))] : presented.map(Struct.get('number'));
                     if (Array.isReadonlyArrayNonEmpty(numbers)) {
                         return yield* capture(live, { _tag: 'windows', numbers }, mode);
                     }
