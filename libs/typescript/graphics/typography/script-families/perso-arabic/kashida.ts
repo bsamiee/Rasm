@@ -152,6 +152,7 @@ const elongate = (justification: Justification, elongation: Elongation, { cluste
 
 const KashidaJustification = {
     mechanism,
+    joins: (text: string) => Span.words(text).flatMap((word) => ArabicJoins.find(text, word)),
     isSupported: (face: Face, text: string) => {
         const families = Span.words(text).map((word) => ScriptFamily.of(word.slice(text)));
         return Option.isSome(tatweelAdvance(face)) || face.layout.substitutions.has(Layout.justificationAlternates) || (Array.isReadonlyArrayNonEmpty(families) && families.every((family) => Option.contains(family, 'latin')));

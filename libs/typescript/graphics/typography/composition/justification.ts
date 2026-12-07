@@ -1,8 +1,8 @@
-import { Array, Data, Function, Number, Option, Order, Record, Result, Struct } from 'effect';
+import { Array, Data, Function, Number, Option, Order, Predicate, Record, Result, Struct } from 'effect';
 import { Feature, type Font } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
-import { ScriptJustification } from '#/script-families/justification';
+import { KashidaJustification } from '#/script-families/perso-arabic/kashida';
 import { ScriptFamily } from '#/script-families/script-family';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Span } from '#/text/span';
@@ -19,11 +19,11 @@ interface Item {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WORD_SPACE_CODE_POINT = 0x20;
 const WORD_SPACE = /^[\u{20}\u{A0}]$/u;
 const SPACE_SEPARATOR = /^\p{Zs}$/u;
 const BY_SPAN_START = Order.mapInput(Order.Number, (span: Span) => span.start);
-const MECHANISMS = [...Struct.keys(TextStyle.fields.spacing.schema.fields), 'alternates', ...Array.getSomes(Record.values(ScriptJustification).map(Option.fromUndefinedOr)).map(Struct.get('mechanism'))];
+const SCRIPTS = { latin: undefined, 'perso-arabic': KashidaJustification } as const satisfies Record<ScriptFamily, unknown>;
+const MECHANISMS = [...Struct.keys(TextStyle.fields.spacing.schema.fields), 'alternates', ...Record.values(SCRIPTS).filter(Predicate.isNotUndefined).map(Struct.get('mechanism'))];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -48,14 +48,102 @@ class Justification extends Data.Class<
                 ])
                 .toSorted(Order.Number),
         );
-        const finished = Array.map(justified || width < lineWidth(unjustified) ? order.reduce<Array.NonEmptyReadonlyArray<Justification>>((line, rank) => distribute(line, rank, width), unjustified) : unjustified, finish);
-        return { runs: Array.map(finished, ({ shaped, ratios }) => ({ shaped, ratios })), addedWidths: Record.map(Struct.Record(MECHANISMS, 0), (_, mechanism) => Math.sumPrecise(finished.map(({ added }) => added[mechanism] ?? 0))) };
+        const finished = Array.map(
+            justified || width < lineWidth(unjustified)
+                ? order.reduce<Array.NonEmptyReadonlyArray<Justification>>((line, rank) => {
+                      const before = lineWidth(line);
+                      const slack = width - before;
+                      const stretching = slack >= 0;
+                      const group = line
+                          .flatMap((justification, index) => {
+                              const { base, settings, scriptFamily } = justification;
+                              const spacings = Record.collect(
+                                  {
+                                      word: { at: Option.match(scriptFamily, { onNone: () => settings.justification.word, onSome: (family) => settings.justification.words[family] ?? settings.justification.word }), range: settings.spacing.word, extent: base.word },
+                                      letter: { at: settings.justification.letter, range: settings.spacing.letter, extent: base.slots.size * base.space },
+                                      glyph: { at: settings.justification.glyph, range: settings.spacing.glyph, extent: base.glyph },
+                                  },
+                                  (key, row) => ({ key, ...row }),
+                              )
+                                  .filter(({ at }) => at === rank)
+                                  .map(({ key, range, extent }) => ({
+                                      capacity: extent * (stretching ? range.max - range.desired : range.desired - range.min),
+                                      continuous: true,
+                                      take: (item: Justification, amount: number) => item.adjustSpacing(key, stretching ? amount : -amount),
+                                  }));
+                              const alternates = Option.filter(alternate(settings), () => stretching && settings.justification.alternates === rank).pipe(
+                                  Option.map((value) => new Feature(Layout.justificationAlternates, value)),
+                                  Option.match({
+                                      onNone: Array.empty,
+                                      onSome: (feature) => [
+                                          {
+                                              capacity: Option.match(justification.applyFeature(feature, globalThis.Number.POSITIVE_INFINITY), { onNone: Function.constant(0), onSome: Struct.get('lineGain') }),
+                                              continuous: false,
+                                              take: (current: Justification, amount: number) => Option.match(current.applyFeature(feature, amount), { onNone: () => current, onSome: ({ next, gain }) => next.gain('alternates', gain) }),
+                                          },
+                                      ],
+                                  }),
+                              );
+                              const scripted = scriptJustification(scriptFamily).pipe(
+                                  Option.filter(() => stretching),
+                                  Option.match({ onNone: Array.empty, onSome: (rule) => rule.mechanisms(justification, rank) }),
+                              );
+                              return [...spacings, ...alternates, ...scripted].map((mechanism) => ({ ...mechanism, index }));
+                          })
+                          .filter((mechanism) => mechanism.capacity > 0);
+                      const total = Math.sumPrecise(group.map(Struct.get('capacity')));
+                      const target = Math.min(Math.abs(slack), total);
+                      const [continuous, discrete] = Array.partition(group, (mechanism) => (mechanism.continuous ? Result.succeed(mechanism) : Result.fail(mechanism)));
+                      const placed = discrete.reduce((current, { index, capacity, take }) => {
+                          const amount = (target * capacity) / total;
+                          const prior = Array.getUnsafe(current, index);
+                          const next = take(prior, amount);
+                          const [priorWidth, nextWidth] = [widthOf(prior), widthOf(next)];
+                          const gain = nextWidth - priorWidth;
+                          return gain > 0 && gain <= amount + globalThis.Number.EPSILON * (Math.abs(priorWidth) + Math.abs(nextWidth)) ? Array.map(current, (item, at) => (at === index ? next : item)) : current;
+                      }, line);
+                      const rest = Math.max(0, target - Math.abs(lineWidth(placed) - before));
+                      const shared = Math.sumPrecise(continuous.map(Struct.get('capacity')));
+                      return continuous.reduce((current, { index, capacity, take }) => Array.map(current, (item, at) => (at === index ? take(item, Math.min(capacity, (rest * capacity) / shared)) : item)), placed);
+                  }, unjustified)
+                : unjustified,
+            (justification) => {
+                const { spacing } = justification.settings;
+                const measured = widths(justification);
+                const widening = divideOr(measured.glyph, justification.base.glyph, spacing.glyph.desired);
+                const set = Array.findFirst(justification.face.axes, ({ tag }) => tag === 'wdth').pipe(
+                    Option.filter(() => widening !== 1),
+                    Option.match({ onNone: () => justification, onSome: ({ value }) => justification.reshape(justification.run, justification.scales, justification.face.instance({ wdth: value * widening })) }),
+                );
+                const { base, shaped } = set;
+                const scale = divideOr(measured.glyph, base.glyph, 1);
+                const wordRatio = divideOr(measured.word, base.word, spacing.word.desired);
+                const slot = divideOr(measured.letter, base.slots.size, 0);
+                const [, glyphs] = Array.mapAccum(shaped.glyphs, { cluster: 0, addedAdvance: 0 }, (previous, each, at) => {
+                    const scaled = rescaled(each, scale);
+                    const letter = isLetter(shaped.text, each);
+                    const ratio = letter ? scale : 1;
+                    const xAdvance = each.xAdvance * (!letter && isWordSpace(shaped.text, each.cluster) ? wordRatio : ratio) + (base.slots.has(at) ? slot : 0);
+                    return each.xAdvance === 0 || each.class === 'MARK'
+                        ? ([previous, { ...scaled, xOffset: scaled.xOffset - (each.cluster >= previous.cluster ? previous.addedAdvance : 0) }] as const)
+                        : ([
+                              { cluster: each.cluster, addedAdvance: xAdvance - each.xAdvance * scale },
+                              { ...scaled, xAdvance },
+                          ] as const);
+                });
+                const added: Record.ReadonlyRecord<string, number> = { ...justification.added, word: measured.word - justification.base.word, letter: measured.letter, glyph: measured.glyph - justification.base.glyph };
+                return { shaped: ShapedText.make({ text: shaped.text, glyphs, missing: shaped.missing }), ratios: { word: divideOr(measured.word, justification.base.word, spacing.word.desired), letter: divideOr(slot, base.space, spacing.letter.desired), glyph: widening }, added };
+            },
+        );
+        return {
+            runs: Array.map(finished, Struct.pick(['shaped', 'ratios'])),
+            addedWidths: Record.fromIterableWith(MECHANISMS, (mechanism) => [mechanism, Math.sumPrecise(finished.map(({ added }) => added[mechanism] ?? 0))]),
+        };
     };
 
     reshape(run: Item['run'], scales: ReadonlyMap<number, number> = this.scales, font: Font = this.face.font): Justification {
         const raw = ShapedText.of({ font, em: this.face.em }, run, this.settings);
-        const glyphs = scales.size === 0 ? raw.glyphs : raw.glyphs.map((glyph) => Option.match(Option.fromUndefinedOr(scales.get(glyph.cluster)), { onNone: () => glyph, onSome: (scale) => ({ ...rescaled(glyph, scale), xAdvance: glyph.xAdvance * scale }) }));
-        const shaped = scales.size === 0 ? raw : ShapedText.make({ text: raw.text, glyphs, missing: raw.missing });
+        const shaped = scales.size === 0 ? raw : ShapedText.make({ text: raw.text, glyphs: raw.glyphs.map((glyph) => Option.match(Option.fromUndefinedOr(scales.get(glyph.cluster)), { onNone: () => glyph, onSome: (scale) => ({ ...rescaled(glyph, scale), xAdvance: glyph.xAdvance * scale }) })), missing: raw.missing });
         return new Justification({ ...this, run, scales, shaped, base: bases({ face: this.face, scriptFamily: this.scriptFamily, run }, shaped) });
     }
     applyFeature(feature: Feature, limit: number) {
@@ -67,6 +155,9 @@ class Justification extends Data.Class<
     addedWidth(mechanism: string) {
         return this.added[mechanism] ?? 0;
     }
+    adjustSpacing(axis: keyof TextStyle['spacing'], amount: number) {
+        return new Justification({ ...this, amounts: { ...this.amounts, [axis]: this.amounts[axis] + amount } });
+    }
     gain(mechanism: string, width: number) {
         return new Justification({ ...this, added: { ...this.added, [mechanism]: this.addedWidth(mechanism) + width } });
     }
@@ -74,7 +165,7 @@ class Justification extends Data.Class<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const scriptJustification = (scriptFamily: Item['scriptFamily']) => Option.flatMapNullishOr(scriptFamily, (family) => ScriptJustification[family]);
+const scriptJustification = (scriptFamily: Item['scriptFamily']) => Option.flatMapNullishOr(scriptFamily, (family) => SCRIPTS[family]);
 const alternate = (settings: TextStyle) => Option.filter(Record.get(settings.features, Layout.justificationAlternates), Number.isGreaterThan(0));
 const rescaled = (glyph: ShapedText['glyphs'][number], ratio: number): ShapedText['glyphs'][number] => ({ ...glyph, xOffset: glyph.xOffset * ratio, scale: glyph.scale * ratio, extents: Option.map(glyph.extents, (box) => ({ ...box, xBearing: box.xBearing * ratio, width: box.width * ratio })) });
 const isWordSpace = (text: string, cluster: number) => WORD_SPACE.test(text.charAt(cluster));
@@ -98,7 +189,7 @@ const bases = ({ face, scriptFamily, run }: Pick<Item, 'face' | 'scriptFamily' |
     return {
         word: Math.sumPrecise(shaped.glyphs.filter(({ cluster }) => isWordSpace(text, cluster)).map(Struct.get('xAdvance'))),
         slots: new Set(Array.getSomes(slotIndices)),
-        space: Option.getOrElse(face.advance(WORD_SPACE_CODE_POINT), Function.constant(0)),
+        space: Option.getOrElse(face.advance(0x20), Function.constant(0)),
         glyph: Math.sumPrecise(placed.map(Struct.get('xAdvance'))),
     };
 };
@@ -109,84 +200,19 @@ const widthOf = (justification: Justification) => {
 };
 const lineWidth = (line: Array.NonEmptyReadonlyArray<Justification>) => Math.sumPrecise(line.map(widthOf));
 const prepare = (item: Item): Justification => {
-    const { run, settings } = item;
-    const formatted = ShapedText.formatDigits({ ...run, features: Option.isSome(alternate(settings)) ? [new Feature(Layout.justificationAlternates, 0), ...run.features] : run.features }, settings);
-    const resolved = Option.isSome(settings.numberingSystem) ? TextStyle.make({ ...settings, numberingSystem: Option.none() }) : settings;
-    const shaped = ShapedText.of(item.face, formatted, resolved);
-    const justification = new Justification({ ...item, run: formatted, settings: resolved, shaped, base: bases({ ...item, run: formatted }, shaped), scales: new Map(), added: {}, amounts: { word: 0, letter: 0, glyph: 0 } });
+    const run = {
+        ...item.run,
+        features: [
+            ...alternate(item.settings).pipe(
+                Option.map(() => new Feature(Layout.justificationAlternates, 0)),
+                Option.toArray,
+            ),
+            ...item.run.features,
+        ],
+    };
+    const shaped = ShapedText.of(item.face, run, item.settings);
+    const justification = new Justification({ ...item, run, shaped, base: bases({ ...item, run }, shaped), scales: new Map(), added: {}, amounts: { word: 0, letter: 0, glyph: 0 } });
     return item.scriptFamily.pipe(scriptJustification, Option.match({ onNone: () => justification, onSome: (rule) => rule.prepare(justification) }));
-};
-const alternates = (justification: Justification, rank: number) =>
-    Option.filter(alternate(justification.settings), () => justification.settings.justification.alternates === rank).pipe(
-        Option.match({
-            onNone: Array.empty,
-            onSome: (value) => {
-                const feature = new Feature(Layout.justificationAlternates, value);
-                return [
-                    {
-                        capacity: Option.match(justification.applyFeature(feature, globalThis.Number.POSITIVE_INFINITY), { onNone: Function.constant(0), onSome: Struct.get('lineGain') }),
-                        continuous: false,
-                        take: (current: Justification, amount: number) => Option.match(current.applyFeature(feature, amount), { onNone: () => current, onSome: ({ next, gain }) => next.gain('alternates', gain) }),
-                    },
-                ];
-            },
-        }),
-    );
-const spacings = ({ base, settings: { spacing, justification: ranked }, scriptFamily }: Justification, rank: number, stretching: boolean) => {
-    const sign = stretching ? 1 : -1;
-    const wordRank = Option.match(scriptFamily, { onNone: () => ranked.word, onSome: (family) => ranked.words[family] ?? ranked.word });
-    return Record.collect({ word: { at: wordRank, range: spacing.word, width: base.word }, letter: { at: ranked.letter, range: spacing.letter, width: base.slots.size * base.space }, glyph: { at: ranked.glyph, range: spacing.glyph, width: base.glyph } }, (key, row) => ({ key, ...row }))
-        .filter(({ at }) => at === rank)
-        .map(({ key, range, width }) => ({ capacity: width * (stretching ? range.max - range.desired : range.desired - range.min), continuous: true, take: (current: Justification, amount: number) => new Justification({ ...current, amounts: { ...current.amounts, [key]: current.amounts[key] + sign * amount } }) }));
-};
-const distribute = (line: Array.NonEmptyReadonlyArray<Justification>, rank: number, width: number) => {
-    const before = lineWidth(line);
-    const slack = width - before;
-    const stretching = slack >= 0;
-    const group = line
-        .flatMap((justification, index) =>
-            [...spacings(justification, rank, stretching), ...(stretching ? [...alternates(justification, rank), ...justification.scriptFamily.pipe(scriptJustification, Option.match({ onNone: Array.empty, onSome: (rule) => rule.mechanisms(justification, rank) }))] : [])].map((mechanism) => ({ ...mechanism, index })),
-        )
-        .filter((mechanism) => mechanism.capacity > 0);
-    const total = Math.sumPrecise(group.map(Struct.get('capacity')));
-    const target = Math.min(Math.abs(slack), total);
-    const [continuous, discrete] = Array.partition(group, (mechanism) => (mechanism.continuous ? Result.succeed(mechanism) : Result.fail(mechanism)));
-    const placed = discrete.reduce((current, { index, capacity, take }) => {
-        const amount = (target * capacity) / total;
-        const prior = Array.getUnsafe(current, index);
-        const next = take(prior, amount);
-        const [priorWidth, nextWidth] = [widthOf(prior), widthOf(next)];
-        const gain = nextWidth - priorWidth;
-        return gain > 0 && gain <= amount + globalThis.Number.EPSILON * (Math.abs(priorWidth) + Math.abs(nextWidth)) ? Array.map(current, (item, at) => (at === index ? next : item)) : current;
-    }, line);
-    const rest = Math.max(0, target - Math.abs(lineWidth(placed) - before));
-    const shared = Math.sumPrecise(continuous.map(Struct.get('capacity')));
-    return continuous.reduce((current, { index, capacity, take }) => Array.map(current, (item, at) => (at === index ? take(item, Math.min(capacity, (rest * capacity) / shared)) : item)), placed);
-};
-const finish = (justification: Justification) => {
-    const [original, spacing] = [justification.base, justification.settings.spacing];
-    const { word: spaces, letter: letterWidth, glyph: glyphWidth } = widths(justification);
-    const widening = divideOr(glyphWidth, original.glyph, spacing.glyph.desired);
-    const wdth = widening === 1 ? Option.none() : Array.findFirst(justification.face.axes, ({ tag }) => tag === 'wdth');
-    const set = Option.match(wdth, { onNone: () => justification, onSome: ({ value }) => justification.reshape(justification.run, justification.scales, justification.face.instance({ wdth: value * widening })) });
-    const { base } = set;
-    const [scale, wordRatio, slot] = [divideOr(glyphWidth, base.glyph, 1), divideOr(spaces, base.word, spacing.word.desired), divideOr(letterWidth, base.slots.size, 0)];
-    const { text } = set.shaped;
-    const [, glyphs] = Array.mapAccum(set.shaped.glyphs, { cluster: 0, addedAdvance: 0 }, (previous, each, at) => {
-        const scaled = rescaled(each, scale);
-        const letter = isLetter(text, each);
-        const ratio = letter ? scale : 1;
-        const adjusted = !letter && isWordSpace(text, each.cluster) ? wordRatio : ratio;
-        const xAdvance = each.xAdvance * adjusted + (base.slots.has(at) ? slot : 0);
-        return each.xAdvance === 0 || each.class === 'MARK'
-            ? ([previous, { ...scaled, xOffset: scaled.xOffset - (each.cluster >= previous.cluster ? previous.addedAdvance : 0) }] as const)
-            : ([
-                  { cluster: each.cluster, addedAdvance: xAdvance - each.xAdvance * scale },
-                  { ...scaled, xAdvance },
-              ] as const);
-    });
-    const added: Record.ReadonlyRecord<string, number> = { ...justification.added, word: spaces - original.word, letter: letterWidth, glyph: glyphWidth - original.glyph };
-    return { shaped: ShapedText.make({ text, glyphs, missing: set.shaped.missing }), ratios: { word: divideOr(spaces, original.word, spacing.word.desired), letter: divideOr(slot, base.space, spacing.letter.desired), glyph: widening }, added };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
