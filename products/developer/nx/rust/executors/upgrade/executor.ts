@@ -4,6 +4,7 @@ import { newest } from '@rasm/nx/newest';
 import { run } from '@rasm/process/run';
 import { Array, Console, Effect, FileSystem, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
+import { FetchHttpClient } from 'effect/http';
 import { readReleases } from '#/registry';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -37,7 +38,7 @@ const CatalogEntry = Schema.Union([
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const upgradeRust = executor(
     Schema.Struct({
         cwd: Schema.String.annotate({ description: 'Cargo workspace root, relative to the Nx workspace root', default: '.' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed('.'))),
         dylint: Schema.Boolean.annotate({ description: 'Runs cargo dylint upgrade --quiet before upgrading Cargo requirements when true', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
@@ -50,16 +51,15 @@ const execute = executor(
         const cwd = resolve(root, at);
         const words = dryRun ? ['--dry-run'] : [];
         const shell = { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
-        if (dylint) {
-            yield* dryRun ? Console.log('would run: cargo dylint upgrade --quiet') : run(['cargo', 'dylint', 'upgrade', '--quiet'], shell);
-        }
+        const dylintUpgrade = dryRun ? Console.log('would run: cargo dylint upgrade --quiet') : Effect.asVoid(run(['cargo', 'dylint', 'upgrade', '--quiet'], shell));
+        yield* dylint ? dylintUpgrade : Effect.void;
         yield* run(['cargo', 'upgrade', '--incompatible', 'allow', ...words], shell);
         const { workspace_root: workspaceRoot, packages } = yield* run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Metadata)));
         const { workspace } = yield* Toml.parse(yield* fs.readFileString(join(cwd, 'Cargo.toml'))).pipe(Effect.fromResult, Effect.flatMap(Schema.decodeUnknownEffect(Catalog)));
         const shared = Record.collect(Record.filter(workspace?.dependencies ?? {}, Schema.is(CatalogEntry)), (name, row) => (Predicate.isString(row) ? { name, req: row } : { name: row.package ?? name, req: row.version }));
         const required = Array.groupBy([...packages.flatMap(({ dependencies }) => dependencies.filter(({ source }) => source === 'registry+https://github.com/rust-lang/crates.io-index')), ...shared], Struct.get('name'));
         const names = Record.keys(Record.filter(required, (rows) => rows.every(({ req }) => !req.includes('-') && !req.startsWith('='))));
-        const releases = yield* Effect.forEach(names, (name) => readReleases(name, { cwd }), { concurrency: 16 });
+        const releases = yield* Effect.forEach(names, (name) => readReleases(name, { cwd }), { concurrency: 16 }).pipe(Effect.provide(FetchHttpClient.layer));
         const selected = Array.zip(names, releases).flatMap(([name, held]) => {
             const offered = held.filter(({ yanked }) => !yanked);
             const stable = Array.findFirst(offered, ({ version }) => !SemVer.isPrerelease(version));
@@ -75,4 +75,4 @@ const execute = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { upgradeRust };

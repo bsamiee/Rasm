@@ -1,6 +1,8 @@
+import rust from '@rasm/nx-rust';
 import { it, unportable } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { rust, toolchain } from '#/fixtures';
+import { toolchain } from '#/fixtures';
 
 vi.mock(import('node:path'), async (actual) => {
     const { windows } = await import('@rasm/testing/path');
@@ -29,7 +31,7 @@ describe('Windows path separators', () => {
     it('states roots, inputs, outputs, working folders, and the lock as workspace-relative posix paths', async ({ workspace }) => {
         const graph = await workspace.write(crates).graph(rust);
 
-        expect(Object.keys(graph.nodes).toSorted()).toStrictEqual(['api_checker_core', 'cli', 'core_kit', 'root']);
+        expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['api_checker_core', 'cli', 'core_kit', 'root']);
         expect(unportable(graph)).toStrictEqual([]);
         expect(graph.nodes['cli']?.data.release?.version?.versionActionsOptions).toStrictEqual({ workspace: 'rust/Cargo.toml', lock: 'rust/Cargo.lock' });
     });

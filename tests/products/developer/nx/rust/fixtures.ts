@@ -19,5 +19,4 @@ const shared = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { default as rust } from '@rasm/nx-rust';
 export { rustPackage, shared, toolchain };

@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { execute } from '@rasm/nx-rust/executors/cargo';
+import rust from '@rasm/nx-rust';
+import { cargo } from '@rasm/nx-rust/executors/cargo';
 import { it } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
-import { rust, rustPackage, toolchain } from '#/fixtures';
+import { rustPackage, toolchain } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -31,7 +32,7 @@ describe('test', () => {
             .graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile'], { cwd: join(workspace.root, 'rust') }));
 
-        const { success } = await workspace.execute(execute, graph, 'kit', 'test');
+        const { success } = await workspace.execute(cargo, graph, 'kit', 'test');
 
         expect([success, existsSync(join(workspace.root, 'rust/crates/kit/unit-ran')), existsSync(join(workspace.root, 'rust/crates/kit/doc-ran'))]).toStrictEqual([true, true, true]);
     });
@@ -48,7 +49,7 @@ describe('test', () => {
             .graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile'], { cwd: join(workspace.root, 'rust') }));
 
-        const { success } = await workspace.execute(execute, graph, 'kit', 'test');
+        const { success } = await workspace.execute(cargo, graph, 'kit', 'test');
 
         expect([success, existsSync(join(workspace.root, 'rust/crates/kit/doc-ran'))]).toStrictEqual([true, true]);
     });

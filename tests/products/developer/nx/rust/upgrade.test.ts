@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execute as upgrade } from '@rasm/nx-rust/executors/upgrade';
+import rust from '@rasm/nx-rust';
+import { upgradeRust } from '@rasm/nx-rust/executors/upgrade';
 import { it, prependPath, replacePath } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
-import { rust, rustPackage } from '#/fixtures';
+import { rustPackage } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -36,7 +37,7 @@ describe('upgrade executor', () => {
         const graph = await workspace.install(rustPackage).write(workspaceFiles).graph(rust);
         prependPath(join(workspace.root, '.bin'), { cargo: cargoStub, tombi: tombiStub });
 
-        const { success } = await workspace.execute(upgrade, graph, 'repo', 'upgrade--cargo');
+        const { success } = await workspace.execute(upgradeRust, graph, 'repo', 'upgrade--cargo');
         const calls = readFileSync(join(workspace.root, 'calls.txt'), 'utf-8').trim().split('\n');
 
         expect([success, calls[0], calls[1], calls[3]]).toStrictEqual([true, 'cargo dylint upgrade --quiet', 'cargo upgrade --incompatible allow', 'cargo update']);
@@ -47,7 +48,7 @@ describe('upgrade executor', () => {
         const graph = await workspace.install(rustPackage).write(workspaceFiles).graph(rust);
         replacePath(join(workspace.root, '.bin'), { cargo: cargoStub });
 
-        const { success } = await workspace.execute(upgrade, graph, 'repo', 'upgrade--cargo');
+        const { success } = await workspace.execute(upgradeRust, graph, 'repo', 'upgrade--cargo');
         const calls = readFileSync(join(workspace.root, 'calls.txt'), 'utf-8').trim().split('\n');
 
         expect([success, calls]).toStrictEqual([true, ['cargo dylint upgrade --quiet', 'cargo upgrade --incompatible allow', 'cargo update']]);
@@ -57,7 +58,7 @@ describe('upgrade executor', () => {
         const graph = await workspace.install(rustPackage).write(workspaceFiles).graph(rust);
         replacePath(join(workspace.root, '.bin'), { cargo: cargoStub, tombi: tombiStub });
 
-        const { success } = await upgrade({ cwd: '.', dylint: true, dryRun: true }, workspace.context(graph, 'repo', 'upgrade--cargo'));
+        const { success } = await upgradeRust({ cwd: '.', dylint: true, dryRun: true }, workspace.context(graph, 'repo', 'upgrade--cargo'));
         const calls = readFileSync(join(workspace.root, 'calls.txt'), 'utf-8').trim().split('\n');
 
         expect([success, calls]).toStrictEqual([true, ['cargo upgrade --incompatible allow --dry-run', 'cargo update --dry-run']]);

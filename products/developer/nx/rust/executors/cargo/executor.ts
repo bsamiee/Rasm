@@ -9,13 +9,22 @@ import { ChildProcess, CommandLine } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+interface cargo {
+    readonly cwd: string;
+    readonly commands: Array.NonEmptyReadonlyArray<{ readonly args: Array.NonEmptyReadonlyArray<string>; readonly passthroughArgs?: readonly string[]; readonly env?: Record.ReadonlyRecord<string, string>; readonly expectTestSuites?: boolean }>;
+    readonly packages?: Record.ReadonlyRecord<string, string>;
+    readonly batchGroup?: string;
+    readonly moduleFilesEnvPrefix?: string;
+    readonly outputs?: readonly string[];
+}
+
 interface PlannedTask {
     readonly id: string;
     readonly project: string;
     readonly at: string;
     readonly cwd: string;
     readonly commands: Array.NonEmptyReadonlyArray<CargoCommand>;
-    readonly packages: Readonly<Record<string, string>>;
+    readonly packages: Record.ReadonlyRecord<string, string>;
     readonly batchGroup?: string | undefined;
     readonly moduleFilesEnvPrefix?: string | undefined;
     readonly __unparsed__: readonly string[];
@@ -107,7 +116,7 @@ const cacheRustFiles = (projectGraph: ProjectGraph) =>
         Effect.cached,
     );
 
-const runBatchStep = (root: string, projectGraph: ProjectGraph, readRustFiles: Effect.Effect<Readonly<Record<string, readonly string[]>>, Cause.UnknownError>) =>
+const runBatchStep = (root: string, projectGraph: ProjectGraph, readRustFiles: Effect.Effect<Record.ReadonlyRecord<string, readonly string[]>, Cause.UnknownError>) =>
     Effect.fnUntraced(function* (planned: readonly PlannedTask[]) {
         const clock = yield* Clock.Clock;
         const first = yield* Effect.fromOption(Array.head(planned));
@@ -168,7 +177,7 @@ const runBatchStep = (root: string, projectGraph: ProjectGraph, readRustFiles: E
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor.batch(
+const cargo = executor.batch(
     Schema.Struct({
         cwd: Schema.String.annotate({ description: 'Cargo workspace root, relative to the Nx workspace root' }),
         commands: Schema.NonEmptyArray(CargoCommand).annotate({
@@ -197,4 +206,4 @@ const execute = executor.batch(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { cargo };

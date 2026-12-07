@@ -1,10 +1,11 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, join, relative } from 'node:path';
+import rust from '@rasm/nx-rust';
 import { refused } from '@rasm/testing/errors';
 import { it, outputs, replacePath } from '@rasm/testing/nx';
-import { Effect, Predicate, Schema, Struct } from 'effect';
+import { Effect, Predicate, Record, Schema, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { rust, shared, toolchain } from '#/fixtures';
+import { shared, toolchain } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -29,7 +30,7 @@ describe('inferred projects', () => {
         const { packages } = await Effect.runPromise(Schema.decodeEffect(Listed)(execFileSync(...workspace.spawned('cargo', ['metadata', '--no-deps', '--format-version', '1'], { encoding: 'utf-8' }))));
 
         expect(
-            Object.values(graph.nodes)
+            Record.values(graph.nodes)
                 .map(({ data }) => data.root)
                 .toSorted(),
         ).toStrictEqual(packages.map(({ manifest_path }) => relative(workspace.root, dirname(manifest_path)) || '.').toSorted());
@@ -134,7 +135,7 @@ describe('task hashes', () => {
         { case: 'workspace unification from the environment over a selected row', written: { '.cargo/config.toml': '[unstable]\nfeature-unification = true\n\n[resolver]\nfeature-unification = "selected"\n' }, stated: { CARGO_RESOLVER_FEATURE_UNIFICATION: 'workspace' }, unified: true },
         { case: 'a workspace row cargo ignores without its unstable gate', written: { '.cargo/config.toml': '[resolver]\nfeature-unification = "workspace"\n' }, stated: {}, unified: false },
     ])('changes the hash of a crate ($unified) when a member it never reaches drops a feature of their shared dependency, under $case', async ({ written, stated, unified }, { workspace }) => {
-        Object.entries(stated).forEach(([name, value]) => {
+        Record.toEntries(stated).forEach(([name, value]) => {
             vi.stubEnv(name, value);
         });
         const compiles = () => spawnSync(...workspace.spawned('cargo', ['check', '--package', 'a', '--quiet'])).status === 0;
@@ -154,7 +155,7 @@ describe('task hashes', () => {
         { case: 'a process variable over an [env] row', row: '{ value = ".config", relative = true }', stated: { CLIPPY_CONF_DIR: 'other' }, read: 'other/clippy.toml', skipped: '.config/clippy.toml' },
         { case: 'a forced [env] row over a process variable', row: '{ value = ".config", relative = true, force = true }', stated: { CLIPPY_CONF_DIR: 'other' }, read: '.config/clippy.toml', skipped: 'other/clippy.toml' },
     ])('changes the check hash of a crate after an edit to the clippy.toml clippy reads alone, under $case', async ({ row, stated, read, skipped }, { workspace }) => {
-        Object.entries(stated).forEach(([name, value]) => {
+        Record.toEntries(stated).forEach(([name, value]) => {
             vi.stubEnv(name, value);
         });
         const before = await workspace.hashed(await workspace.write({ ...crates, '.cargo/config.toml': `[env]\nCLIPPY_CONF_DIR = ${row}\n`, '.config/clippy.toml': 'too-many-arguments-threshold = 7\n', 'other/clippy.toml': 'too-many-arguments-threshold = 7\n' }).graph(rust), 'cli', 'check');
@@ -226,7 +227,7 @@ describe('stored readings', () => {
 
         const after = await workspace.graph(rust);
 
-        expect([before, after].map(({ nodes }) => [Object.hasOwn(nodes, 'core_kit'), target in (nodes['core_kit']?.data.targets ?? {})])).toStrictEqual(held.map((holds) => [true, holds]));
+        expect([before, after].map(({ nodes }) => [Record.has(nodes, 'core_kit'), target in (nodes['core_kit']?.data.targets ?? {})])).toStrictEqual(held.map((holds) => [true, holds]));
     });
 
     it('reads the workspace again once CARGO_TARGET_DIR names another target folder, no file changing', async ({ workspace }) => {

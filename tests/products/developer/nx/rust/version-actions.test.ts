@@ -4,11 +4,12 @@ import { join } from 'node:path';
 import { assert, effect } from '@effect/vitest';
 import { DependencyType, type NxJsonConfiguration, type ProjectGraph, type Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import rust from '@rasm/nx-rust';
 import RustVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-rust/version-actions';
 import { it, versionActions } from '@rasm/testing/nx';
-import { Arbitrary, Effect, Schema } from 'effect';
+import { Arbitrary, Effect, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
-import { rust, toolchain } from '#/fixtures';
+import { toolchain } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -24,7 +25,7 @@ const actioned = (tree: Tree, project = 'my-lib', versionConfig?: NonNullable<Nx
 
 const written = (files: Readonly<Record<string, string>>) => {
     const tree = createTreeWithEmptyWorkspace();
-    Object.entries(files).forEach(([file, text]) => tree.write(file, text));
+    Record.toEntries(files).forEach(([file, text]) => tree.write(file, text));
     return tree;
 };
 

@@ -1,6 +1,6 @@
 import { run } from '@rasm/process/run';
-import { Array, Effect, Function, flow, Schema, SemVer, String, Struct } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
+import { Array, Effect, Function, Match, flow, Schema, SemVer, String, Struct } from 'effect';
+import { HttpClient, HttpClientResponse } from 'effect/http';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,7 +18,14 @@ const readReleases = Effect.fnUntraced(function* (name: string, { registry, cwd 
     const index =
         registry === undefined ? 'sparse+https://index.crates.io/' : yield* run(['cargo', '-Zunstable-options', 'config', 'get', '--format', 'json-value', `registries.${registry}.index`], { cwd, env: { RUSTC_BOOTSTRAP: '1' } }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Index)));
     const lower = name.toLowerCase();
-    const shard = lower.length < 4 ? [lower.length, ...(lower.length === 3 ? [lower.slice(0, 1)] : [])] : [lower.slice(0, 2), lower.slice(2, 4)];
+    const shard = Match.value(lower.length).pipe(
+        Match.when(
+            (length) => length < 3,
+            (length) => [length],
+        ),
+        Match.when(3, () => [3, lower.slice(0, 1)]),
+        Match.orElse(() => [lower.slice(0, 2), lower.slice(2, 4)]),
+    );
     const base = index.replace('sparse+', '');
     const response = yield* HttpClient.get(new URL([...shard, lower].join('/'), base.endsWith('/') ? base : `${base}/`));
     const unlisted = Function.constant(Effect.succeed(''));
@@ -29,7 +36,7 @@ const readReleases = Effect.fnUntraced(function* (name: string, { registry, cwd 
         orElse: flow(HttpClientResponse.filterStatusOk, Effect.flatMap(Struct.get('text'))),
     });
     return Array.filterMap(String.split(text, '\n'), (row) => Schema.decodeResult(Release)(row)).toSorted(({ version: left }, { version: right }) => SemVer.Order(right, left));
-}, Effect.provide(FetchHttpClient.layer));
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

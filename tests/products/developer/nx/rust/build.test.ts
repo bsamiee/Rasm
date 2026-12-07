@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, globSync } from 'node:fs';
 import { join } from 'node:path';
-import { execute } from '@rasm/nx-rust/executors/cargo';
+import rust from '@rasm/nx-rust';
+import { cargo } from '@rasm/nx-rust/executors/cargo';
 import { it, outputs, targetOptions } from '@rasm/testing/nx';
 import { Array } from 'effect';
 import { describe, expect } from 'vitest';
-import { rust, rustPackage, toolchain } from '#/fixtures';
+import { rustPackage, toolchain } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -32,7 +33,7 @@ describe('build', () => {
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const before = globSync('**', { cwd: workspace.root });
 
-        const { success } = await workspace.execute(execute, graph, 'cli', 'build');
+        const { success } = await workspace.execute(cargo, graph, 'cli', 'build');
 
         expect(success).toBe(true);
         expect(outputs(graph, 'cli', 'build')).toStrictEqual([`${folder(host)}/cli`]);
@@ -46,8 +47,8 @@ describe('build', () => {
             .write({ ...crates, 'Cargo.toml': WITH_DIST })
             .graph(rust);
 
-        const cliRelease = await targetOptions(execute.options, graph, 'cli', 'build', 'release');
-        const libRelease = await targetOptions(execute.options, graph, 'core_kit', 'build', 'release');
+        const cliRelease = await targetOptions(cargo.options, graph, 'cli', 'build', 'release');
+        const libRelease = await targetOptions(cargo.options, graph, 'core_kit', 'build', 'release');
 
         expect(cliRelease.commands[0].args).toContain('dist');
         expect(outputs(graph, 'cli', 'build', 'release')).toStrictEqual(['target/dist/cli']);
