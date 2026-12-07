@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { Readable } from 'node:stream';
 import { BlobSASPermissions, BlobServiceClient, type ContainerClient, isRestError, StorageOAuthScopes, type StoragePipelineOptions, StorageSharedKeyCredential } from '@azure/storage-blob';
-import { ByteSize, Config, DateTime, Duration, Effect, Match, Option, Redacted, Stream } from 'effect';
+import { ByteSize, Config, DateTime, Duration, Effect, Match, Option, Predicate, type Record, Redacted, Stream } from 'effect';
 import { type AzureBlobDownloadResponse, azureStore } from 'partial-content/azure';
 import { StorageError } from '#/error';
 import { ObjectStorage } from '#/storage';
@@ -20,12 +20,12 @@ type ListEntry = Stream.Success<ReturnType<Backend['list']>>;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const azureError =
-    (operation: typeof StorageError.Operation.Type, key?: string) =>
+    (operation: StorageError['operation'], key?: string) =>
     (cause: unknown): StorageError => {
         const rest = isRestError(cause) ? cause : undefined;
         const status = rest?.statusCode;
         const code = rest?.code ?? rest?.response?.headers.get('x-ms-error-code');
-        const reason: typeof StorageError.Reason.Type = Match.value({ status, code }).pipe(
+        const reason: StorageError['reason'] = Match.value({ status, code }).pipe(
             Match.whenOr({ status: 404 }, { code: 'BlobNotFound' }, { code: 'ContainerNotFound' }, () => ({ _tag: 'NotFound' as const })),
             Match.whenOr({ status: 412 }, { code: 'ConditionNotMet' }, { code: 'BlobAlreadyExists' }, () => ({ _tag: 'PreconditionFailed' as const })),
             Match.whenOr({ status: 416 }, { code: 'InvalidRange' }, () => ({ _tag: 'Unsupported' as const, detail: 'range is unsatisfiable' })),
@@ -46,7 +46,7 @@ const blobInfo = (
         readonly etag?: string | undefined;
         readonly lastModified?: Date | undefined;
         readonly contentEncoding?: string | undefined;
-        readonly metadata?: Readonly<Record<string, string>> | undefined;
+        readonly metadata?: Record.ReadonlyRecord<string, string> | undefined;
     },
 ): Option.Option.Value<Effect.Success<ReturnType<Backend['head']>>> => {
     const lastModified = data.lastModified === undefined ? undefined : Option.getOrUndefined(DateTime.make(data.lastModified));
@@ -131,7 +131,7 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
                 readableStreamBody === undefined
                     ? Stream.empty
                     : Stream.fromAsyncIterable(readableStreamBody, azureError('get', key)).pipe(
-                          Stream.map((chunk) => (typeof chunk === 'string' ? Buffer.from(chunk) : chunk)),
+                          Stream.map((chunk) => (Predicate.isString(chunk) ? Buffer.from(chunk) : chunk)),
                           Stream.ensuring(
                               Effect.sync(() => {
                                   readableStreamBody.destroy();
@@ -174,7 +174,7 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
                       )
                     : sourceClient.url;
             const sourceAuthorization =
-                typeof credential === 'object' && 'getToken' in credential
+                'getToken' in credential
                     ? yield* Effect.tryPromise({
                           try: (abortSignal) => credential.getToken(StorageOAuthScopes, { abortSignal }),
                           catch: azureError('copy', sourceKey),

@@ -1,7 +1,8 @@
 import { createReadStream } from 'node:fs';
 import { constants, copyFile, mkdir, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, join, posix, relative, resolve, sep } from 'node:path';
-import { Array, ByteSize, Config, DateTime, Effect, Function, Option, Result, Stream } from 'effect';
+import { basename, dirname, extname, format, isAbsolute, join, normalize, parse, posix, relative, resolve, sep, toNamespacedPath } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Array, ByteSize, Config, DateTime, Effect, Function, Option, Path, PlatformError, Predicate, type Record, Result, Stream } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Mime } from 'effect/http';
 import { fsStore } from 'partial-content/fs';
@@ -19,8 +20,25 @@ type ListEntry = Stream.Success<ReturnType<ObjectStorage['Service']['list']>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const hostPath = Path.make({
+    sep,
+    basename,
+    dirname,
+    extname,
+    format,
+    isAbsolute,
+    join,
+    normalize,
+    parse,
+    relative,
+    resolve,
+    toNamespacedPath,
+    fromFileUrl: (url) => Effect.try({ try: () => fileURLToPath(url), catch: (cause) => new PlatformError.BadArgument({ module: 'Path', method: 'fromFileUrl', cause }) }),
+    toFileUrl: (path) => Effect.try({ try: () => pathToFileURL(path), catch: (cause) => new PlatformError.BadArgument({ module: 'Path', method: 'toFileUrl', cause }) }),
+});
+
 const TEMP_FILE = /^\.object-storage-tmp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
-const FS_REASON: Readonly<Record<string, typeof StorageError.Reason.Type>> = {
+const FS_REASON: Record.ReadonlyRecord<string, StorageError['reason']> = {
     ENOENT: { _tag: 'NotFound' },
     ENOTDIR: { _tag: 'NotFound' },
     ELOOP: { _tag: 'NotFound' },
@@ -34,73 +52,98 @@ const FS_REASON: Readonly<Record<string, typeof StorageError.Reason.Type>> = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const errnoCode = (cause: unknown): string | undefined => (Error.isError(cause) && 'code' in cause && typeof cause.code === 'string' ? cause.code : undefined);
+const errnoCode = (cause: unknown): string | undefined => (Error.isError(cause) && Predicate.hasProperty(cause, 'code') && Predicate.isString(cause.code) ? cause.code : undefined);
 const fsError =
-    (operation: typeof StorageError.Operation.Type, key?: string) =>
+    (operation: StorageError['operation'], key?: string) =>
     (cause: unknown): StorageError => {
         const code = errnoCode(cause);
         return StorageError.of({ reason: (code === undefined ? undefined : FS_REASON[code]) ?? { _tag: 'Unavailable' }, operation, ...(key === undefined ? {} : { key }), cause });
     };
-const isInside = (base: string, candidate: string, allowEqual: boolean): boolean => (candidate === base ? allowEqual : candidate.startsWith(base.endsWith(sep) ? base : `${base}${sep}`));
-const ancestorsOf = (root: string, target: string) => Array.unfold(target, (current) => (current === root || dirname(current) === current ? Option.none() : Option.some([current, dirname(current)] as const)));
-const resolveKey = Effect.fnUntraced(function* (root: string, key: string, operation: typeof StorageError.Operation.Type) {
-    if (key.includes('\0') || key.includes('\\') || key.split('/').some((segment) => segment.length === 0 || segment === '.' || segment === '..')) {
-        return yield* StorageError.of({ reason: { _tag: 'InvalidKey' }, operation, key });
-    }
-    const target = resolve(root, key);
-    if (!isInside(root, target, false)) {
-        return yield* StorageError.of({ reason: { _tag: 'InvalidKey' }, operation, key });
-    }
-    const base = yield* Effect.tryPromise({ try: () => realpath(root), catch: fsError(operation, key) }).pipe(Effect.catchReason('StorageError', 'NotFound', () => Effect.undefined));
-    if (base === undefined) {
-        return target;
-    }
+const isWithin = (base: string, candidate: string, allowEqual: boolean): boolean => hostPath.resolveWithin(base, hostPath.relative(base, candidate)).pipe(Option.exists((resolved) => allowEqual || resolved !== base));
+const ancestorsOf = (root: string, target: string) => Array.unfold(target, (current) => (current === root || hostPath.dirname(current) === current ? Option.none() : Option.some([current, hostPath.dirname(current)] as const)));
+const verifySymlinkContainment = Effect.fnUntraced(function* (root: string, target: string, base: string, key: string, operation: StorageError['operation']) {
     const found = yield* Effect.findFirstFilter(ancestorsOf(root, target), (candidate) =>
         Effect.tryPromise({ try: () => realpath(candidate), catch: fsError(operation, key) }).pipe(
             Effect.map((real) => Result.succeed({ candidate, real })),
             Effect.catchReason('StorageError', 'NotFound', () => Effect.succeed(Result.failVoid)),
         ),
     );
-    if (Option.exists(found, ({ candidate, real }) => !isInside(base, real, candidate !== target))) {
-        return yield* StorageError.of({ reason: { _tag: 'InvalidKey' }, operation, key });
-    }
-    return target;
+    return yield* Effect.succeed(target).pipe(
+        Effect.filterOrFail(
+            () => !Option.exists(found, ({ candidate, real }) => !isWithin(base, real, candidate !== target)),
+            () => StorageError.of({ reason: { _tag: 'InvalidKey' }, operation, key }),
+        ),
+    );
 });
-const statFile = (target: string, key: string, operation: typeof StorageError.Operation.Type): Effect.Effect<Option.Option<ObjectInfo>, StorageError> =>
-    Effect.tryPromise({ try: () => stat(target, { bigint: true }), catch: fsError(operation, key) }).pipe(
-        Effect.map((stats) => {
-            if (!stats.isFile()) {
-                return Option.none<ObjectInfo>();
-            }
-            const lastModified = Option.getOrUndefined(DateTime.make(Number(stats.mtimeMs)));
-            return Option.some({
-                key,
-                size: ByteSize.bytes(stats.size),
-                ...Option.match(Mime.getType(key), { onNone: () => ({}), onSome: (contentType) => ({ contentType }) }),
-                etag: `W/"${stats.size.toString(16)}-${stats.mtimeNs.toString(16)}"`,
-                ...(lastModified === undefined ? {} : { lastModified }),
-            });
-        }),
+const resolveKey = Effect.fnUntraced(function* (root: string, key: string, operation: StorageError['operation']) {
+    const validKey = !key.includes('\0') && !key.includes('\\') && key.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
+    yield* validKey ? Effect.void : StorageError.of({ reason: { _tag: 'InvalidKey' }, operation, key });
+    const target = yield* hostPath.resolveWithin(root, key).pipe(
+        Option.filter((candidate) => candidate !== root),
+        Effect.fromOption(() => StorageError.of({ reason: { _tag: 'InvalidKey' }, operation, key })),
+    );
+    const base = yield* Effect.tryPromise({ try: () => realpath(root), catch: fsError(operation, key) }).pipe(
+        Effect.asSome,
         Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
     );
-const ensureParent = (target: string, key: string, operation: typeof StorageError.Operation.Type) =>
+    return yield* Option.match(base, {
+        onNone: () => Effect.succeed(target),
+        onSome: (realBase) => verifySymlinkContainment(root, target, realBase, key, operation),
+    });
+});
+const statFile = (target: string, key: string, operation: StorageError['operation']): Effect.Effect<Option.Option<ObjectInfo>, StorageError> =>
+    Effect.tryPromise({ try: () => stat(target, { bigint: true }), catch: fsError(operation, key) }).pipe(
+        Effect.map((stats) =>
+            Option.liftPredicate(stats, (entry) => entry.isFile()).pipe(
+                Option.map((file) => {
+                    const lastModified = Option.getOrUndefined(DateTime.make(Number(file.mtimeMs)));
+                    return {
+                        key,
+                        size: ByteSize.bytes(file.size),
+                        ...Option.match(Mime.getType(key), { onNone: () => ({}), onSome: (contentType) => ({ contentType }) }),
+                        etag: `W/"${file.size.toString(16)}-${file.mtimeNs.toString(16)}"`,
+                        ...(lastModified === undefined ? {} : { lastModified }),
+                    };
+                }),
+            ),
+        ),
+        Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
+    );
+const ensureParent = (target: string, key: string, operation: StorageError['operation']) =>
     Effect.tryPromise({
-        try: () => mkdir(dirname(target), { recursive: true }),
+        try: () => mkdir(hostPath.dirname(target), { recursive: true }),
         catch: (cause) => {
             const code = errnoCode(cause);
             return code === 'EEXIST' || code === 'ENOTDIR' ? StorageError.of({ reason: { _tag: 'InvalidKey' }, operation, key, cause }) : fsError(operation, key)(cause);
         },
     });
-const writeAtomic = (target: string, key: string, operation: typeof StorageError.Operation.Type, write: (temporary: string, signal: AbortSignal) => Promise<void>) => {
-    const temporary = join(dirname(target), `.object-storage-tmp-${SecureRandom.uuidV7Unsafe()}`);
+const writeAtomic = (target: string, key: string, operation: StorageError['operation'], write: (temporary: string, signal: AbortSignal) => Promise<void>) => {
+    const temporary = hostPath.join(hostPath.dirname(target), `.object-storage-tmp-${SecureRandom.uuidV7Unsafe()}`);
     return Effect.tryPromise({ try: (signal) => write(temporary, signal), catch: fsError(operation, key) }).pipe(
         Effect.andThen(Effect.tryPromise({ try: () => rename(temporary, target), catch: fsError(operation, key) })),
         Effect.onError(() => Effect.ignore(Effect.tryPromise({ try: () => rm(temporary, { force: true }), catch: () => undefined }))),
     );
 };
+const readFileRange = (target: string, key: string, info: ObjectInfo, range: { readonly start: number; readonly end?: number }) =>
+    ObjectStorage.clampRange(key, range, info.size).pipe(
+        Effect.map(({ start, end, length }) =>
+            ObjectStorage.read(
+                { ...info, size: ByteSize.bytes(length) },
+                Stream.suspend(() => Stream.fromAsyncIterable<Uint8Array, StorageError>(createReadStream(target, { start, end }), fsError('get', key))),
+            ),
+        ),
+    );
+const assertIfMatch = (target: string, key: string, expectedEtag: string) =>
+    statFile(target, key, 'put').pipe(
+        Effect.filterOrFail(
+            (current) => Option.exists(current, ({ etag }) => expectedEtag === '*' || etag === expectedEtag),
+            () => StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key }),
+        ),
+        Effect.asVoid,
+    );
 const makeBackend = ({ root }: DirectoryConfig): Effect.Effect<Backend> =>
     Effect.sync(() => {
-        const resolvedRoot = resolve(root);
+        const resolvedRoot = hostPath.resolve(root);
         const deleteOne: Backend['delete'] = (key) =>
             resolveKey(resolvedRoot, key, 'delete').pipe(
                 Effect.flatMap((target) =>
@@ -118,29 +161,23 @@ const makeBackend = ({ root }: DirectoryConfig): Effect.Effect<Backend> =>
             get: Effect.fnUntraced(function* (key, options = {}) {
                 const target = yield* resolveKey(resolvedRoot, key, 'get');
                 const info = yield* statFile(target, key, 'get').pipe(Effect.flatMap(Effect.fromOption(() => StorageError.of({ reason: { _tag: 'NotFound' }, operation: 'get', key }))));
-                if (options.ifMatch !== undefined && options.ifMatch !== '*' && info.etag !== options.ifMatch) {
-                    return yield* StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key });
-                }
-                if (options.range === undefined) {
-                    return ObjectStorage.read(
-                        info,
-                        Stream.suspend(() => Stream.fromAsyncIterable<Uint8Array, StorageError>(createReadStream(target), fsError('get', key))),
-                    );
-                }
-                const { start, end, length } = yield* ObjectStorage.clampRange(key, options.range, info.size);
-                return ObjectStorage.read(
-                    { ...info, size: ByteSize.bytes(length) },
-                    Stream.suspend(() => Stream.fromAsyncIterable<Uint8Array, StorageError>(createReadStream(target, { start, end }), fsError('get', key))),
+                yield* options.ifMatch !== undefined && options.ifMatch !== '*' && info.etag !== options.ifMatch ? StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key }) : Effect.void;
+                return yield* Option.fromUndefinedOr(options.range).pipe(
+                    Option.match({
+                        onNone: () =>
+                            Effect.succeed(
+                                ObjectStorage.read(
+                                    info,
+                                    Stream.suspend(() => Stream.fromAsyncIterable<Uint8Array, StorageError>(createReadStream(target), fsError('get', key))),
+                                ),
+                            ),
+                        onSome: (range) => readFileRange(target, key, info, range),
+                    }),
                 );
             }),
             put: Effect.fnUntraced(function* (key, body, options = {}) {
                 const target = yield* resolveKey(resolvedRoot, key, 'put');
-                if (options.ifMatch !== undefined) {
-                    const current = yield* statFile(target, key, 'put');
-                    if (!Option.exists(current, ({ etag }) => options.ifMatch === '*' || etag === options.ifMatch)) {
-                        return yield* StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key });
-                    }
-                }
+                yield* options.ifMatch === undefined ? Effect.void : assertIfMatch(target, key, options.ifMatch);
                 const bytes = yield* ObjectStorage.toBytes(body);
                 yield* ensureParent(target, key, 'put');
                 yield* options.ifNoneMatch === '*' ? Effect.tryPromise({ try: (signal) => writeFile(target, bytes, { flag: 'wx', signal }), catch: fsError('put', key) }) : writeAtomic(target, key, 'put', (temporary, signal) => writeFile(temporary, bytes, { signal }));
@@ -160,8 +197,10 @@ const makeBackend = ({ root }: DirectoryConfig): Effect.Effect<Backend> =>
                     Effect.tryPromise({ try: () => readdir(resolvedRoot, { recursive: true, withFileTypes: true }), catch: fsError('list', options.prefix) }).pipe(
                         Effect.catchReason('StorageError', 'NotFound', () => Effect.succeed([])),
                         Effect.map((dirents) => {
-                            const symlinks = new Set(dirents.filter((entry) => entry.isSymbolicLink()).map((entry) => join(entry.parentPath, entry.name)));
-                            const keys = dirents.flatMap((entry) => (!entry.isFile() || TEMP_FILE.test(entry.name) || (symlinks.size > 0 && !symlinks.isDisjointFrom(new Set(ancestorsOf(resolvedRoot, entry.parentPath)))) ? [] : [relative(resolvedRoot, join(entry.parentPath, entry.name)).split(sep).join(posix.sep)]));
+                            const symlinks = new Set(dirents.filter((entry) => entry.isSymbolicLink()).map((entry) => hostPath.join(entry.parentPath, entry.name)));
+                            const keys = dirents.flatMap((entry) =>
+                                !entry.isFile() || TEMP_FILE.test(entry.name) || (symlinks.size > 0 && !symlinks.isDisjointFrom(new Set(ancestorsOf(resolvedRoot, entry.parentPath)))) ? [] : [hostPath.relative(resolvedRoot, hostPath.join(entry.parentPath, entry.name)).split(hostPath.sep).join(posix.sep)],
+                            );
                             return Stream.fromIterable(ObjectStorage.groupEntries(keys, Function.identity, options));
                         }),
                     ),
@@ -169,7 +208,7 @@ const makeBackend = ({ root }: DirectoryConfig): Effect.Effect<Backend> =>
                     Stream.filterMapEffect((entry) =>
                         entry._tag === 'Prefix'
                             ? Effect.succeed(Result.succeed<ListEntry>(entry))
-                            : statFile(resolve(resolvedRoot, entry.item), entry.item, 'list').pipe(Effect.map(Option.match({ onNone: () => Result.failVoid, onSome: (info: ObjectInfo): Result.Result<ListEntry, void> => Result.succeed({ _tag: 'Object', info }) }))),
+                            : statFile(hostPath.resolve(resolvedRoot, entry.item), entry.item, 'list').pipe(Effect.map(Option.match({ onNone: () => Result.failVoid, onSome: (info: ObjectInfo): Result.Result<ListEntry, void> => Result.succeed({ _tag: 'Object', info }) }))),
                     ),
                 ),
         };

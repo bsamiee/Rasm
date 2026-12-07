@@ -29,7 +29,7 @@ class StorageError extends Schema.TaggedError<StorageError, { readonly brand: un
 
     // --- [CONSTRUCTORS]
 
-    static readonly of = ({ reason, operation, key, cause }: { readonly reason: typeof Reason.Type; readonly operation: typeof Operation.Type; readonly key?: string | undefined; readonly cause?: unknown }) =>
+    static readonly of = ({ reason, operation, key, cause }: { readonly reason: StorageError['reason']; readonly operation: StorageError['operation']; readonly key?: string | undefined; readonly cause?: unknown }) =>
         StorageError.make({
             reason,
             operation,
@@ -63,7 +63,7 @@ class StorageError extends Schema.TaggedError<StorageError, { readonly brand: un
         Unsupported: 'Warn',
         AccessDenied: 'Error',
         Unavailable: 'Error',
-    } as const satisfies Record<(typeof Reason.Type)['_tag'], LogLevel.Severity>;
+    } as const satisfies Record<StorageError['reason']['_tag'], LogLevel.Severity>;
 
     override get [ErrorReporter.ignore]() {
         return Reason.isAnyOf(['NotFound', 'PreconditionFailed'])(this.reason);

@@ -1,4 +1,4 @@
-import { Array, ByteSize, Config, DateTime, Effect, Match, Option, Record, Stream } from 'effect';
+import { Array, ByteSize, Config, DateTime, Effect, Match, Option, Predicate, Record, Stream } from 'effect';
 import { r2Store } from 'partial-content/r2';
 import { StorageError } from '#/error';
 import { ObjectStorage } from '#/storage';
@@ -16,7 +16,7 @@ type Backend = Effect.Success<Parameters<typeof ObjectStorage.layer>[0]>;
 
 const MAX_KEYS = 1000;
 const ERROR_CODE = /\((?<code>\d+)\)$/u;
-const REASONS: Record.ReadonlyRecord<string, typeof StorageError.Reason.Type> = {
+const REASONS: Record.ReadonlyRecord<string, StorageError['reason']> = {
     '10007': { _tag: 'NotFound' },
     '10020': { _tag: 'InvalidKey' },
     '10024': { _tag: 'NotFound' },
@@ -28,9 +28,9 @@ const REASONS: Record.ReadonlyRecord<string, typeof StorageError.Reason.Type> = 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const toError =
-    (operation: typeof StorageError.Operation.Type, key?: string) =>
+    (operation: StorageError['operation'], key?: string) =>
     (cause: unknown): StorageError => {
-        const numeric = Error.isError(cause) && 'code' in cause && typeof cause.code === 'number' ? `${cause.code}` : undefined;
+        const numeric = Error.isError(cause) && Predicate.hasProperty(cause, 'code') && Predicate.isNumber(cause.code) ? `${cause.code}` : undefined;
         const code = numeric ?? (Error.isError(cause) ? ERROR_CODE.exec(cause.message)?.groups?.['code'] : undefined);
         return StorageError.of({ reason: (code === undefined ? undefined : REASONS[code]) ?? { _tag: 'Unavailable' }, operation, ...(key === undefined ? {} : { key }), cause });
     };
@@ -54,6 +54,7 @@ const toObjectInfo = (object: R2Object) => {
         ...(object.customMetadata === undefined || Record.isEmptyRecord(object.customMetadata) ? {} : { metadata: object.customMetadata }),
     };
 };
+const hasBody = (object: R2Object | R2ObjectBody): object is R2ObjectBody => 'body' in object;
 const makeBackend = ({ bucket, name, signing }: R2Config): Backend => {
     const get: Backend['get'] = Effect.fnUntraced(function* (key, options = {}) {
         const result = yield* Effect.tryPromise<R2Object | R2ObjectBody | null, StorageError>({
@@ -64,16 +65,15 @@ const makeBackend = ({ bucket, name, signing }: R2Config): Backend => {
                 }),
             catch: toError('get', key),
         });
-        if (result === null) {
-            return yield* StorageError.of({ reason: { _tag: 'NotFound' }, operation: 'get', key });
-        }
-        if (!('body' in result)) {
-            return yield* StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key });
-        }
-        if (options.range !== undefined) {
-            yield* ObjectStorage.clampRange(key, options.range, ByteSize.bytes(result.size)).pipe(Effect.onError(() => Effect.ignore(Effect.tryPromise({ try: () => result.body.cancel(), catch: toError('get', key) }))));
-        }
-        return ObjectStorage.read(toObjectInfo(result), Stream.fromReadableStream<Uint8Array, StorageError>({ evaluate: () => result.body, onError: toError('get', key) }));
+        const found = yield* Option.fromNullOr(result).pipe(Effect.fromOption(() => StorageError.of({ reason: { _tag: 'NotFound' }, operation: 'get', key })));
+        const withBody = yield* Option.liftPredicate(found, hasBody).pipe(Effect.fromOption(() => StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key })));
+        yield* Option.fromUndefinedOr(options.range).pipe(
+            Option.match({
+                onNone: () => Effect.void,
+                onSome: (range) => ObjectStorage.clampRange(key, range, ByteSize.bytes(withBody.size)).pipe(Effect.onError(() => Effect.ignore(Effect.tryPromise({ try: () => withBody.body.cancel(), catch: toError('get', key) })))),
+            }),
+        );
+        return ObjectStorage.read(toObjectInfo(withBody), Stream.fromReadableStream<Uint8Array, StorageError>({ evaluate: () => withBody.body, onError: toError('get', key) }));
     });
     const put: Backend['put'] = Effect.fnUntraced(function* (key, body, options = {}) {
         const bytes = yield* ObjectStorage.toBytes(body);
@@ -86,12 +86,14 @@ const makeBackend = ({ bucket, name, signing }: R2Config): Backend => {
             ...(options.ifNoneMatch === undefined ? {} : { etagDoesNotMatch: options.ifNoneMatch }),
             ...(options.ifMatch === undefined ? {} : { etagMatches: unquoteEtag(options.ifMatch) }),
         };
+        const hasHttpMetadata = options.contentType !== undefined || options.contentEncoding !== undefined || options.cacheControl !== undefined;
+        const hasOnlyIf = options.ifNoneMatch !== undefined || options.ifMatch !== undefined;
         const stored = yield* Effect.tryPromise<R2Object | null, StorageError>({
             try: () =>
                 bucket.put(key, bytes, {
-                    ...(Object.keys(httpMetadata).length === 0 ? {} : { httpMetadata }),
+                    ...(hasHttpMetadata ? { httpMetadata } : {}),
                     ...(options.metadata === undefined ? {} : { customMetadata: { ...options.metadata } }),
-                    ...(Object.keys(onlyIf).length === 0 ? {} : { onlyIf }),
+                    ...(hasOnlyIf ? { onlyIf } : {}),
                 }),
             catch: toError('put', key),
         });
