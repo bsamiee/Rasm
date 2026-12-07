@@ -125,12 +125,14 @@ withLayer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServi
                     andMaskTopRowBits: [0x80, 0x00],
                 },
             ]);
-            const [bmp32, bmp24] = yield* Ico.decode(bmpIco);
-            assert.notStrictEqual(bmp24, undefined);
-            const png32 = decodePngBytes(bmp32.png, { checkCrc: true });
-            const png24 = decodePngBytes(bmp24?.png ?? new Uint8Array(), { checkCrc: true });
-            assert.deepStrictEqual([...png32.data], [0x10, 0x20, 0x30, 0x80, 0x40, 0x50, 0x60, 0xff, 0x70, 0x80, 0x90, 0x40, 0xa0, 0xb0, 0xc0, 0xff]);
-            assert.deepStrictEqual([...png24.data], [0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0xff]);
+            const decoded = yield* Ico.decode(bmpIco);
+            assert.deepStrictEqual(
+                decoded.map(({ png }) => [...decodePngBytes(png, { checkCrc: true }).data]),
+                [
+                    [0x10, 0x20, 0x30, 0x80, 0x40, 0x50, 0x60, 0xff, 0x70, 0x80, 0x90, 0x40, 0xa0, 0xb0, 0xc0, 0xff],
+                    [0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0xff],
+                ],
+            );
 
             const overlapping = new Uint8Array(ico);
             new DataView(overlapping.buffer).setUint32(6 + 16 + 12, new DataView(ico.buffer).getUint32(6 + 12, true), true);
