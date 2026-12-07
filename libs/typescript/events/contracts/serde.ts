@@ -1,240 +1,126 @@
-import { Buffer } from 'node:buffer';
-import * as Confluent from '@confluentinc/schemaregistry';
-import { Cache, Duration, Effect, Exit, Match, Option, Predicate, Record, Redacted, Result, String } from 'effect';
+import { type Client, type Deserializer, type DeserializerConfig, type RuleRegistry, type SchemaInfo, SerdeType, type Serializer, type SerializerConfig, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
+import { Cache, Duration, Effect, Formatter, Match, Option, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { ContractError } from '#/error';
 import { SchemaRegistry } from '#/registry';
 import { RuleExecutors } from '#/rules';
-import type { WireFormat } from '#/wire';
+import { WireFormat } from '#/wire';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type WireHeaders = Record.ReadonlyRecord<string, Uint8Array>;
-type WireKind = 'key' | 'value';
-
-interface SerdeRegisterOptions extends Pick<Confluent.SchemaInfo, 'references' | 'metadata' | 'ruleSet'> {
-    readonly normalize?: boolean | undefined;
-}
-
-interface SerdeCodecOptions {
-    readonly kind?: WireKind | undefined;
-    readonly subjectNameStrategy?: Confluent.SubjectNameStrategyType | undefined;
-    readonly subjectNameStrategyConfig?: Record.ReadonlyRecord<string, string> | undefined;
-    readonly schemaIdPlacement?: 'prefix' | 'header' | undefined;
-    readonly deserializerSchemaIdPlacement?: 'dual' | 'prefix' | undefined;
-    readonly autoRegister?: boolean | undefined;
-    readonly useSchemaId?: number | undefined;
-    readonly useLatestVersion?: boolean | undefined;
-    readonly useLatestWithMetadata?: Record.ReadonlyRecord<string, string> | undefined;
-    readonly normalize?: boolean | undefined;
-    readonly ruleConfig?: Record.ReadonlyRecord<string, string | Redacted.Redacted<string>> | undefined;
-    readonly validationRulesExecution?: Confluent.ValidationRulesExecution | undefined;
-    readonly validationRulesFailFast?: boolean | undefined;
-    readonly cacheCapacity?: number | undefined;
-    readonly cacheLatestTtl?: Duration.Input | undefined;
-}
-
 interface ConfluentSerde {
-    readonly schemaInfo: Confluent.SchemaInfo;
-    readonly schemaMetadata: Confluent.SchemaMetadata;
-    readonly registerOptions: SerdeRegisterOptions;
-    readonly codecOptions: SerdeCodecOptions;
+    readonly registerOptions: Pick<SchemaInfo, 'references' | 'metadata' | 'ruleSet'> & Pick<SerializerConfig, 'normalizeSchemas'>;
+    readonly codecOptions: Pick<SerializerConfig, 'autoRegisterSchemas' | 'useSchemaId' | 'useLatestVersion' | 'useLatestWithMetadata' | 'normalizeSchemas' | 'schemaIdSerializer' | 'validationRulesExecution' | 'validationRulesFailFast' | 'cacheCapacity' | 'subjectNameStrategyType' | 'subjectNameStrategyConfig'> &
+        Pick<DeserializerConfig, 'schemaIdDeserializer'> & {
+            readonly serdeType?: SerdeType;
+            readonly cacheLatestTtl?: Duration.Input;
+            readonly ruleConfig?: typeof RuleExecutors.RuleConfig.Type;
+        };
 }
 
-interface RawSerializer {
-    readonly serialize: (topic: string, msg: unknown, headers?: Record<string, Buffer>) => Promise<Buffer>;
-    readonly subjectName: (topic: string, info?: Confluent.SchemaInfo) => Promise<string>;
-}
+// --- [MODELS] --------------------------------------------------------------------------
 
-interface RawDeserializer {
-    readonly deserialize: (topic: string, payload: Buffer, headers?: Record<string, Buffer>) => Promise<unknown>;
-}
-
-interface SerdeEnv<C> {
-    readonly client: Confluent.Client;
-    readonly serdeType: Confluent.SerdeType;
-    readonly config: C;
-    readonly ruleRegistry: Confluent.RuleRegistry | undefined;
-}
-
-interface CodecSpec<A, R = never> {
-    readonly subject: string;
-    readonly options: SerdeCodecOptions;
-    readonly recordName?: string | undefined;
-    readonly explicitSchema?: Confluent.SchemaInfo | undefined;
-    readonly createSerializer: (env: SerdeEnv<Confluent.SerializerConfig>) => RawSerializer;
-    readonly createDeserializer: (env: SerdeEnv<Confluent.DeserializerConfig>) => RawDeserializer;
-    readonly prepareEncode?: ((subject: string, value: A) => Effect.Effect<unknown, ContractError, R>) | undefined;
-    readonly finishDecode: (subject: string, raw: unknown) => Effect.Effect<A, ContractError, R>;
-}
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const utf8Encoder = new TextEncoder();
+const SchemaText = Schema.Union([Schema.String, Schema.fromJsonString(Schema.Unknown)]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toBuffer = (bytes: Uint8Array): Buffer => (Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+const tryTransform = <A, B>(run: (input: A) => B) =>
+    SchemaGetter.transformEffect<B, A>((input, parseOptions) => Effect.try({ try: () => run(input), catch: (cause) => (Schema.isSchemaError(cause) ? cause.issue : new SchemaIssue.InvalidValue({ message: Error.isError(cause) ? cause.message : Formatter.format(cause) }, input, parseOptions)) }));
 
-const fromBuffer = (bytes: Uint8Array): Uint8Array => (Buffer.isBuffer(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes);
-
-const toHeaderValue = (entry: unknown): Result.Result<Uint8Array, void> =>
-    Match.value(entry).pipe(
-        Match.when(Predicate.isUint8Array, (bytes) => Result.succeed(fromBuffer(bytes))),
-        Match.when(Predicate.isString, (text) => Result.succeed(utf8Encoder.encode(text))),
-        Match.orElse(() => Result.failVoid),
+const buildSchemaInfo = (schema: unknown, schemaType: string, options: ConfluentSerde['registerOptions'] = {}): Result.Result<SchemaInfo, ContractError> =>
+    Schema.encodeUnknownResult(SchemaText)(schema).pipe(
+        Result.map((text) => ({ schema: text, schemaType, ...Struct.pick(options, ['references', 'metadata', 'ruleSet']) })),
+        Result.mapError(ContractError.fromForeign(schemaType)),
     );
 
-const toConfluentHeaders = (headers: WireHeaders | undefined, allocateEmpty: boolean): Record<string, Buffer> | undefined =>
-    Option.match(Option.fromUndefinedOr(headers), {
-        onSome: (present) => Record.map(present, toBuffer),
-        onNone: () => (allocateEmpty ? {} : undefined),
-    });
-
-const fromConfluentHeaders = (headers: Record.ReadonlyRecord<string, Buffer>): WireHeaders => Record.filterMap(headers, toHeaderValue);
-
-const buildSchemaInfo = (schema: string, schemaType: string, options?: SerdeRegisterOptions): Confluent.SchemaInfo => ({
-    schema,
-    schemaType,
-    ...(options?.references === undefined ? {} : { references: options.references }),
-    ...(options?.metadata === undefined ? {} : { metadata: options.metadata }),
-    ...(options?.ruleSet === undefined ? {} : { ruleSet: options.ruleSet }),
+const register = Effect.fnUntraced(function* (subject: string, schemaInfo: () => Result.Result<SchemaInfo, ContractError>, options?: ConfluentSerde['registerOptions']) {
+    const { call } = yield* SchemaRegistry;
+    const info = yield* Effect.fromResult(schemaInfo());
+    return yield* call(subject, (client) => client.registerFullResponse(subject, info, options?.normalizeSchemas ?? false));
 });
 
-const register = (subject: string, computeInfo: () => Confluent.SchemaInfo, normalize?: boolean): Effect.Effect<Confluent.SchemaMetadata, ContractError, SchemaRegistry> =>
-    Effect.gen(function* () {
-        const registry = yield* SchemaRegistry;
-        const info = yield* Effect.try({
-            try: computeInfo,
-            catch: ContractError.fromForeign(subject),
-        });
-        return yield* registry.registerFullResponse(subject, info, normalize ?? false);
-    });
-
-const codec = Effect.fnUntraced(function* <A, R = never>(spec: CodecSpec<A, R>): Effect.fn.Return<WireFormat<A, ContractError, R>, ContractError, SchemaRegistry> {
-    const { subject: codecSubject, options, recordName, explicitSchema, createSerializer, createDeserializer, prepareEncode, finishDecode } = spec;
-    const registry = yield* SchemaRegistry;
-    const client = yield* Effect.fromOption(SchemaRegistry.clientOf(registry), () => ContractError.configuration(codecSubject, 'SchemaRegistry service has no underlying Confluent client')());
-    const executors = yield* Effect.serviceOption(RuleExecutors);
-    const ruleRegistry = executors.pipe(Option.flatMap(RuleExecutors.registryOf), Option.getOrUndefined);
-    const optionRuleConfig = options.ruleConfig === undefined ? {} : Record.map(options.ruleConfig, (value) => (Redacted.isRedacted(value) ? Redacted.value(value) : value));
-    const mergedRuleConfig: Record.ReadonlyRecord<string, string> = {
-        ...Option.match(executors, { onNone: () => ({}), onSome: (service) => service.ruleConfig }),
-        ...optionRuleConfig,
-    };
-    const serdeType = options.kind === 'key' ? Confluent.SerdeType.KEY : Confluent.SerdeType.VALUE;
-    const isHeaderPlacement = options.schemaIdPlacement === 'header';
-    const strategy = options.subjectNameStrategy ?? Confluent.SubjectNameStrategyType.TOPIC;
-    const subjectStrategy =
-        (strategy === Confluent.SubjectNameStrategyType.RECORD || strategy === Confluent.SubjectNameStrategyType.TOPIC_RECORD) && recordName !== undefined && String.isNonEmpty(recordName)
-            ? { subjectNameStrategy: (topic: string) => (strategy === Confluent.SubjectNameStrategyType.RECORD ? recordName : `${topic}-${recordName}`) }
-            : { subjectNameStrategyType: strategy };
-    const latestWithMetadata = options.useLatestWithMetadata !== undefined && !Record.isEmptyReadonlyRecord(options.useLatestWithMetadata) ? { ...options.useLatestWithMetadata } : undefined;
-    const baseSerdeConfig = {
-        ...subjectStrategy,
-        ...(options.subjectNameStrategyConfig === undefined ? {} : { subjectNameStrategyConfig: { ...options.subjectNameStrategyConfig } }),
-        ...(options.cacheCapacity === undefined ? {} : { cacheCapacity: options.cacheCapacity }),
+const codec = Effect.fnUntraced(function* <A, C extends object, R = never>({
+    options,
+    recordName,
+    schemaInfo,
+    Serializer,
+    Deserializer,
+    config,
+    toMessage = Effect.succeed,
+    fromMessage,
+}: {
+    readonly options: ConfluentSerde['codecOptions'];
+    readonly recordName?: string | undefined;
+    readonly schemaInfo?: SchemaInfo | undefined;
+    readonly Serializer: new (client: Client, serdeType: SerdeType, conf: SerializerConfig & C, ruleRegistry?: RuleRegistry) => Serializer;
+    readonly Deserializer: new (client: Client, serdeType: SerdeType, conf: DeserializerConfig & C, ruleRegistry?: RuleRegistry) => Deserializer;
+    readonly config: C;
+    readonly toMessage?: ((value: A, topic: string) => Effect.Effect<unknown, ContractError, R>) | undefined;
+    readonly fromMessage: (message: unknown, topic: string) => Effect.Effect<A, ContractError, R>;
+}): Effect.fn.Return<WireFormat<A, ContractError, R>, ContractError, SchemaRegistry> {
+    const { client, call } = yield* SchemaRegistry;
+    const executors = Option.getOrUndefined(yield* Effect.serviceOption(RuleExecutors));
+    const serdeType = options.serdeType ?? SerdeType.VALUE;
+    const strategy = options.subjectNameStrategyType ?? SubjectNameStrategyType.TOPIC;
+    const normalize = options.normalizeSchemas ?? false;
+    const ruleConfig = yield* Effect.orDie(Schema.encodeEffect(RuleExecutors.RuleConfig)({ ...executors?.ruleConfig, ...options.ruleConfig }));
+    const lookup = options.useSchemaId !== undefined || options.useLatestVersion === true || !Record.isEmptyReadonlyRecord(options.useLatestWithMetadata ?? {});
+    const shared = {
+        ...config,
+        ...Struct.pick(options, ['subjectNameStrategyConfig', 'cacheCapacity', 'useLatestWithMetadata']),
         ...(options.cacheLatestTtl === undefined ? {} : { cacheLatestTtlSecs: Duration.toSeconds(options.cacheLatestTtl) }),
-        ...(Record.isEmptyReadonlyRecord(mergedRuleConfig) ? {} : { ruleConfig: { ...mergedRuleConfig } }),
+        ruleConfig,
+        ...Match.value({ strategy, recordName }).pipe(
+            Match.when({ strategy: SubjectNameStrategyType.RECORD, recordName: Match.nonEmptyString }, (named) => ({ subjectNameStrategy: () => named.recordName })),
+            Match.when({ strategy: SubjectNameStrategyType.TOPIC_RECORD, recordName: Match.nonEmptyString }, (named) => ({ subjectNameStrategy: (topic: string) => `${topic}-${named.recordName}` })),
+            Match.orElse(() => ({ subjectNameStrategyType: strategy })),
+        ),
     };
-    const hasExplicitLookup = options.useSchemaId !== undefined || options.useLatestVersion === true || latestWithMetadata !== undefined;
-    const makeSerializerConfig = (overrideSchemaId?: number): Confluent.SerializerConfig => {
-        const explicitSchemaId = overrideSchemaId ?? options.useSchemaId;
-        const autoRegisterSchemas = explicitSchema === undefined ? options.autoRegister : false;
-        const shouldDefaultLatest = explicitSchemaId === undefined && !hasExplicitLookup && options.autoRegister !== true && options.useLatestVersion !== false;
-        const useLatestVersion = shouldDefaultLatest ? true : options.useLatestVersion;
-        return {
-            ...baseSerdeConfig,
-            schemaIdSerializer: isHeaderPlacement ? Confluent.HeaderSchemaIdSerializer : Confluent.PrefixSchemaIdSerializer,
-            ...(autoRegisterSchemas === undefined ? {} : { autoRegisterSchemas }),
-            ...(explicitSchemaId === undefined ? {} : { useSchemaId: explicitSchemaId }),
-            ...(latestWithMetadata === undefined ? {} : { useLatestWithMetadata: latestWithMetadata }),
-            ...(useLatestVersion === undefined ? {} : { useLatestVersion }),
-            ...(options.normalize === undefined ? {} : { normalizeSchemas: options.normalize }),
-            ...(options.validationRulesExecution === undefined ? {} : { validationRulesExecution: options.validationRulesExecution }),
-            ...(options.validationRulesFailFast === undefined ? {} : { validationRulesFailFast: options.validationRulesFailFast }),
-        };
-    };
-    const deserializerConfig: Confluent.DeserializerConfig = {
-        ...baseSerdeConfig,
-        schemaIdDeserializer: options.deserializerSchemaIdPlacement === 'prefix' ? Confluent.PrefixSchemaIdDeserializer : Confluent.DualSchemaIdDeserializer,
-        ...(options.useLatestVersion === undefined ? {} : { useLatestVersion: options.useLatestVersion }),
-        ...(latestWithMetadata === undefined ? {} : { useLatestWithMetadata: latestWithMetadata }),
-    };
-    const { baseSerializer, deserializer } = yield* Effect.try({
+    const serializerConfig = (useSchemaId = options.useSchemaId) => ({
+        ...shared,
+        ...Struct.pick(options, ['schemaIdSerializer', 'normalizeSchemas', 'validationRulesExecution', 'validationRulesFailFast']),
+        ...(schemaInfo === undefined ? Struct.pick(options, ['autoRegisterSchemas']) : { autoRegisterSchemas: false }),
+        ...(useSchemaId === undefined ? {} : { useSchemaId }),
+        useLatestVersion: options.useLatestVersion ?? (useSchemaId === undefined && !lookup && options.autoRegisterSchemas !== true),
+    });
+    const { serializer, deserializer } = yield* Effect.try({
         try: () => ({
-            baseSerializer: createSerializer({ client, serdeType, config: makeSerializerConfig(), ruleRegistry }),
-            deserializer: createDeserializer({ client, serdeType, config: deserializerConfig, ruleRegistry }),
+            serializer: new Serializer(client, serdeType, serializerConfig(), executors?.registry),
+            deserializer: new Deserializer(client, serdeType, { ...shared, ...Struct.pick(options, ['schemaIdDeserializer', 'useLatestVersion']) }, executors?.registry),
         }),
-        catch: ContractError.configuration(codecSubject, 'failed to initialize codec'),
+        catch: ContractError.of({ _tag: 'Configuration' }, Serializer.name),
     });
-    const explicitMode = Match.value({
-        hasExplicit: explicitSchema !== undefined,
-        hasExplicitLookup,
-        autoRegister: options.autoRegister,
-        useLatestVersion: options.useLatestVersion,
-    }).pipe(
-        Match.when({ hasExplicit: true, hasExplicitLookup: false, autoRegister: true }, () => 'register' as const),
-        Match.when({ hasExplicit: true, hasExplicitLookup: false, useLatestVersion: false }, () => 'lookup' as const),
-        Match.option,
-    );
-    const serializerCache = yield* Option.zipWith(explicitMode, Option.fromUndefinedOr(explicitSchema), (mode, schemaInfo) => ({ mode, schemaInfo })).pipe(
-        Option.match({
-            onNone: () => Effect.undefined,
-            onSome: ({ mode, schemaInfo }) =>
-                Cache.makeWith(
-                    Effect.fnUntraced(function* (topic: string) {
-                        const resolvedSubject = yield* Effect.tryPromise({
-                            try: () => baseSerializer.subjectName(topic, schemaInfo),
-                            catch: ContractError.fromForeign(topic),
-                        });
-                        const normalize = options.normalize ?? false;
-                        const schemaId = yield* mode === 'register' ? registry.register(resolvedSubject, schemaInfo, normalize) : registry.getId(resolvedSubject, schemaInfo, normalize);
-                        return yield* Effect.try({
-                            try: () => createSerializer({ client, serdeType, config: makeSerializerConfig(schemaId), ruleRegistry }),
-                            catch: ContractError.configuration(resolvedSubject, 'failed to initialize serializer'),
-                        });
-                    }),
-                    {
-                        capacity: options.cacheCapacity ?? 1000,
-                        timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-                    },
+    const explicit = Option.filter(Option.fromUndefinedOr(schemaInfo), () => !lookup && (options.autoRegisterSchemas === true || options.useLatestVersion === false));
+    const serializers = yield* Cache.makeWith((schemaId: number) => Effect.try({ try: () => new Serializer(client, serdeType, serializerConfig(schemaId), executors?.registry), catch: ContractError.of({ _tag: 'Configuration' }, Serializer.name) }), { capacity: options.cacheCapacity ?? 1000 });
+    const registered = Effect.fnUntraced(function* (topic: string, info: SchemaInfo) {
+        const subject = yield* call(topic, () => serializer.subjectName(topic, info));
+        return yield* Cache.get(serializers, yield* call(topic, (registryClient) => (options.autoRegisterSchemas === true ? registryClient.register(subject, info, normalize) : registryClient.getId(subject, info, normalize))));
+    });
+    return {
+        encode: Effect.fnUntraced(function* (topic, value, headers) {
+            const message = yield* toMessage(value, topic);
+            const selected = yield* Option.match(explicit, {
+                onNone: () => Effect.succeed(serializer),
+                onSome: (info) => registered(topic, info),
+            });
+            const written = Record.map(headers ?? {}, WireFormat.toBuffer);
+            const payload = yield* call(topic, () => selected.serialize(topic, message, written));
+            return { payload: WireFormat.fromBuffer(payload), headers: Record.map(written, WireFormat.fromBuffer) };
+        }),
+        decode: Effect.fnUntraced(function* (topic, payload, headers) {
+            const frame = yield* Effect.fromResult(
+                Result.liftPredicate(
+                    payload,
+                    (bytes) => bytes.byteLength > 0,
+                    () => ContractError.of({ _tag: 'WireFormat', part: 'frame', received: 0 }, topic)(),
                 ),
+            );
+            return yield* fromMessage(yield* call(topic, () => deserializer.deserialize(topic, WireFormat.toBuffer(frame), Record.map(headers ?? {}, WireFormat.toBuffer))), topic);
         }),
-    );
-
-    const encode: WireFormat<A, ContractError, R>['encode'] = Effect.fnUntraced(function* (subject, value, headers) {
-        const prepared: unknown = prepareEncode === undefined ? value : yield* prepareEncode(subject, value);
-        const serializer = serializerCache === undefined ? baseSerializer : yield* Cache.get(serializerCache, subject);
-        const mutableHeaders = toConfluentHeaders(headers, isHeaderPlacement);
-        const payloadBuffer = yield* Effect.tryPromise({
-            try: () => serializer.serialize(subject, prepared, mutableHeaders),
-            catch: ContractError.fromForeign(subject),
-        });
-        const payload = fromBuffer(payloadBuffer);
-        return Option.match(Option.fromUndefinedOr(mutableHeaders), {
-            onNone: () => ({ payload }),
-            onSome: (writtenHeaders) => {
-                const outHeaders = fromConfluentHeaders(writtenHeaders);
-                return Record.isEmptyReadonlyRecord(outHeaders) ? { payload } : { payload, headers: outHeaders };
-            },
-        });
-    });
-
-    const decode: WireFormat<A, ContractError, R>['decode'] = Effect.fnUntraced(function* (subject, payload, headers) {
-        yield* payload.byteLength === 0 ? ContractError.of({ _tag: 'WireFormat', detail: 'empty payload' }, subject)() : Effect.void;
-        const raw: unknown = yield* Effect.tryPromise({
-            try: () => deserializer.deserialize(subject, toBuffer(payload), toConfluentHeaders(headers, false)),
-            catch: ContractError.fromForeign(subject),
-        });
-        return yield* finishDecode(subject, raw);
-    });
-
-    return { encode, decode };
+    };
 });
 
 const ConfluentSerde = {
-    toBuffer,
-    fromBuffer,
+    tryTransform,
     buildSchemaInfo,
     register,
     codec,

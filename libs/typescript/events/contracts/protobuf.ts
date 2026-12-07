@@ -9,58 +9,53 @@ import {
     type FileRegistry,
     fromBinary,
     fromJson,
-    fromJsonString,
     isMessage,
     type JsonReadOptions,
-    type JsonValue,
     type JsonWriteOptions,
-    type JsonWriteStringOptions,
     type MessageShape,
     type MessageValidType,
+    type Registry,
     toBinary,
     toJson,
-    toJsonString,
 } from '@bufbuild/protobuf';
 import type { Path } from '@bufbuild/protobuf/reflect';
 import { FileDescriptorProtoSchema, FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
 import { createValidator, type Validator, type ValidatorOptions } from '@bufbuild/protovalidate';
-import { PROTOBUF_TYPE, ProtobufDeserializer, ProtobufSerializer } from '@confluentinc/schemaregistry';
-import { Array, Effect, Match, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, String } from 'effect';
+import { PROTOBUF_TYPE, ProtobufDeserializer, ProtobufSerializer, type SchemaInfo } from '@confluentinc/schemaregistry';
+import { Array, Effect, Match, Option, Predicate, Result, Schema, String } from 'effect';
 import { Base64 } from 'effect/encoding';
 import { ContractError } from '#/error';
-import type { SchemaRegistry } from '#/registry';
 import { ConfluentSerde } from '#/serde';
-import type { WireFormat } from '#/wire';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type RegistryInput = Parameters<typeof createMutableRegistry>[number];
-
-interface ProtobufValidationOptions {
-    readonly validate?: boolean | undefined;
-    readonly validator?: Validator | undefined;
-    readonly validatorOptions?: ValidatorOptions | undefined;
-    readonly registryInputs?: readonly RegistryInput[] | undefined;
-}
-
-type ProtobufCodecOptions = ProtobufValidationOptions & ConfluentSerde['codecOptions'];
+type ProtobufOptions = ConfluentSerde['registerOptions'] &
+    ConfluentSerde['codecOptions'] & {
+        readonly validate?: boolean;
+        readonly validator?: Validator;
+        readonly validatorOptions?: ValidatorOptions;
+        readonly registryInputs?: readonly Parameters<typeof createMutableRegistry>[number][];
+        readonly binaryReadOptions?: Partial<BinaryReadOptions>;
+        readonly binaryWriteOptions?: Partial<BinaryWriteOptions>;
+        readonly jsonReadOptions?: Partial<JsonReadOptions>;
+        readonly jsonWriteOptions?: Partial<JsonWriteOptions>;
+    };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const collectDescFiles = (pending: readonly DescFile[], visited: ReadonlySet<DescFile>, collected: readonly DescFile[]): readonly DescFile[] =>
-    Array.matchLeft(pending, {
-        onEmpty: () => collected,
-        onNonEmpty: (head, tail) => (visited.has(head) ? collectDescFiles(tail, visited, collected) : collectDescFiles([...head.dependencies, ...tail], visited.union(new Set([head])), [...collected, head])),
-    });
+const filesOf = (file: DescFile): readonly DescFile[] => [file, ...file.dependencies.flatMap(filesOf)];
 
-const buildRegistry = (descMessage: DescMessage, inputs?: readonly RegistryInput[], extra?: RegistryInput) => createMutableRegistry(...collectDescFiles([descMessage.file], new Set(), []), descMessage, ...(inputs ?? []), ...(extra === undefined ? [] : [extra]));
+const registryOf = (descMessage: DescMessage, { registryInputs = [] }: ProtobufOptions, extra?: Registry) => createMutableRegistry(...new Set(filesOf(descMessage.file)), ...registryInputs, ...Array.fromNullishOr(extra));
 
-const mergeJsonRegistry = (baseRegistry: ReturnType<typeof createMutableRegistry>, extra?: JsonReadOptions['registry']) => (extra === undefined ? baseRegistry : createMutableRegistry(baseRegistry, extra));
+const validatorOf = (descMessage: DescMessage, options: ProtobufOptions): Validator => options.validator ?? createValidator({ ...options.validatorOptions, registry: registryOf(descMessage, options, options.validatorOptions?.registry) });
 
-const resolveValidator = (descMessage: DescMessage, options: ProtobufValidationOptions = {}): Validator | undefined =>
-    options.validator ?? (options.validate === true ? createValidator({ ...options.validatorOptions, registry: buildRegistry(descMessage, options.registryInputs, options.validatorOptions?.registry) }) : undefined);
+const validatorWhen = (descMessage: DescMessage, options: ProtobufOptions): Option.Option<Validator> =>
+    Option.map(
+        Option.liftPredicate(options, ({ validate, validator }) => validate === true || validator !== undefined),
+        (enabled) => validatorOf(descMessage, enabled),
+    );
 
-const pathSegmentToKeys = Match.type<Path[number]>().pipe(
+const pathKeys = Match.type<Path[number]>().pipe(
     Match.discriminatorsExhaustive('kind')({
         field: (segment): readonly PropertyKey[] => (segment.oneof === undefined ? [segment.localName] : [segment.oneof.localName, 'value']),
         oneof: (segment): readonly PropertyKey[] => [segment.localName],
@@ -73,52 +68,18 @@ const pathSegmentToKeys = Match.type<Path[number]>().pipe(
 const validateWith = <Desc extends DescMessage>(validator: Validator, descMessage: Desc, value: MessageShape<Desc>, subject: string): Effect.Effect<MessageValidType<Desc>, ContractError> =>
     Match.value(validator.validate(descMessage, value)).pipe(
         Match.discriminatorsExhaustive('kind')({
-            valid: ({ message: validMessage }) => Effect.succeed(validMessage),
+            valid: ({ message }) => Effect.succeed(message),
             invalid: ({ error, violations }) => {
-                const ruleIds = new Set(violations.map((violation) => violation.ruleId).filter(String.isNonEmpty));
-                const [singleRule] = ruleIds;
-                const ruleName = ruleIds.size === 1 ? singleRule : undefined;
-                const detail = Array.isReadonlyArrayNonEmpty(violations) ? violations.map((violation) => violation.toString()).join('; ') : error.message;
-                return ContractError.of({ _tag: 'RuleViolation', ...(ruleName === undefined ? {} : { ruleName }), detail }, subject)(error);
+                const ruleIds = Array.dedupe(violations.map(({ ruleId }) => ruleId).filter(String.isNonEmpty));
+                return ContractError.of({ _tag: 'RuleViolation', ruleName: ruleIds.length === 1 ? ruleIds[0] : undefined }, subject)(error);
             },
-            error: ({ error }) => ContractError.of({ _tag: 'Configuration', detail: error.message }, subject)(error),
+            error: ({ error }) => ContractError.of({ _tag: 'Configuration' }, subject)(error),
         }),
     );
 
-const isJsonPrimitive = (candidate: Schema.Json): candidate is null | boolean | number | string => candidate === null || !Predicate.isObject(candidate);
-
-const toMutableJsonCollection = (nonPrimitive: Exclude<Schema.Json, null | boolean | number | string>): JsonValue => (Array.isArray<Schema.Json>(nonPrimitive) ? nonPrimitive.map(toMutableJsonValue) : Record.map(nonPrimitive, toMutableJsonValue));
-
-const toMutableJsonValue = (value: Schema.Json): JsonValue => (isJsonPrimitive(value) ? value : toMutableJsonCollection(value));
-
-const tryGetter = <A, B>(run: (input: A) => B, fallback: string) =>
-    SchemaGetter.transformEffect<B, A>((input, parseOptions) =>
-        Effect.try({
-            try: () => run(input),
-            catch: (cause) => new SchemaIssue.InvalidValue({ message: Error.isError(cause) ? cause.message : fallback }, input, parseOptions),
-        }),
-    );
-
-const toSchemaInfo = (descriptor: DescMessage | DescFile, options?: ConfluentSerde['registerOptions']): ConfluentSerde['schemaInfo'] => {
-    const file = descriptor.kind === 'file' ? descriptor : descriptor.file;
-    return ConfluentSerde.buildSchemaInfo(Base64.encode(toBinary(FileDescriptorProtoSchema, file.proto)), PROTOBUF_TYPE, options);
-};
-
-const register = (subject: string, descriptor: DescMessage | DescFile, options?: ConfluentSerde['registerOptions']): Effect.Effect<ConfluentSerde['schemaMetadata'], ContractError, SchemaRegistry> => ConfluentSerde.register(subject, () => toSchemaInfo(descriptor, options), options?.normalize);
-
-const validate = Effect.fnUntraced(function* <Desc extends DescMessage>(descMessage: Desc, value: MessageShape<Desc>, options: Omit<ProtobufValidationOptions, 'validate'> = {}) {
-    const validator =
-        options.validator ??
-        (yield* Effect.try({
-            try: () => createValidator({ ...options.validatorOptions, registry: buildRegistry(descMessage, options.registryInputs, options.validatorOptions?.registry) }),
-            catch: ContractError.configuration(descMessage.typeName, 'failed to initialize protovalidate validator'),
-        }));
-    return yield* validateWith(validator, descMessage, value, descMessage.typeName);
-});
-
-const message = <Desc extends DescMessage>(descMessage: Desc, options?: ProtobufValidationOptions): Schema.Codec<MessageShape<Desc>, MessageShape<Desc>> => {
-    const base = Schema.declare<MessageShape<Desc>>((u): u is MessageShape<Desc> => isMessage(u, descMessage), { identifier: descMessage.typeName });
-    return Option.match(Option.fromUndefinedOr(resolveValidator(descMessage, options)), {
+const message = <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}): Schema.Codec<MessageShape<Desc>> => {
+    const base = Schema.declare((value): value is MessageShape<Desc> => isMessage(value, descMessage), { identifier: descMessage.typeName });
+    return Option.match(validatorWhen(descMessage, options), {
         onNone: () => base,
         onSome: (validator) =>
             base.check(
@@ -126,14 +87,7 @@ const message = <Desc extends DescMessage>(descMessage: Desc, options?: Protobuf
                     Match.value(validator.validate(descMessage, value)).pipe(
                         Match.discriminatorsExhaustive('kind')({
                             valid: () => undefined,
-                            invalid: ({ error, violations }) =>
-                                Array.isReadonlyArrayNonEmpty(violations)
-                                    ? violations.map((violation): Schema.FilterIssue => {
-                                          const path = violation.field.flatMap(pathSegmentToKeys);
-                                          const detail = String.isNonEmpty(violation.ruleId) ? `${violation.message} [${violation.ruleId}]` : violation.message;
-                                          return Array.isReadonlyArrayNonEmpty(path) ? { path, issue: detail } : detail;
-                                      })
-                                    : error.message,
+                            invalid: ({ error, violations }) => (Array.isReadonlyArrayNonEmpty(violations) ? violations.map(({ field, message: text, ruleId }): Schema.FilterIssue => ({ path: field.flatMap(pathKeys), issue: String.isNonEmpty(ruleId) ? `${text} [${ruleId}]` : text })) : error.message),
                             error: ({ error }) => error.message,
                         }),
                     ),
@@ -142,96 +96,72 @@ const message = <Desc extends DescMessage>(descMessage: Desc, options?: Protobuf
     });
 };
 
-const schema = <Desc extends DescMessage>(
-    descMessage: Desc,
-    options?: ProtobufValidationOptions & {
-        readonly binaryReadOptions?: Partial<BinaryReadOptions> | undefined;
-        readonly binaryWriteOptions?: Partial<BinaryWriteOptions> | undefined;
-    },
-): Schema.Codec<MessageShape<Desc>, Uint8Array> =>
+const schema = <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}): Schema.Codec<MessageShape<Desc>, Uint8Array> =>
     Schema.Uint8Array.pipe(
         Schema.decodeTo(message(descMessage, options), {
-            decode: tryGetter((bytes) => fromBinary(descMessage, bytes, options?.binaryReadOptions), `failed to decode protobuf ${descMessage.typeName}`),
-            encode: tryGetter((value) => toBinary(descMessage, value, options?.binaryWriteOptions), `failed to encode protobuf ${descMessage.typeName}`),
+            decode: ConfluentSerde.tryTransform((bytes: Uint8Array) => fromBinary(descMessage, bytes, options.binaryReadOptions)),
+            encode: ConfluentSerde.tryTransform((value: MessageShape<Desc>) => toBinary(descMessage, value, options.binaryWriteOptions)),
         }),
     );
 
-const json = <Desc extends DescMessage>(
-    descMessage: Desc,
-    options?: ProtobufValidationOptions & {
-        readonly jsonReadOptions?: Partial<JsonReadOptions> | undefined;
-        readonly jsonWriteOptions?: Partial<JsonWriteOptions> | undefined;
-    },
-): Schema.Codec<MessageShape<Desc>, Schema.Json> => {
-    const baseRegistry = buildRegistry(descMessage, options?.registryInputs);
-    const readOptions: Partial<JsonReadOptions> = { ...options?.jsonReadOptions, registry: mergeJsonRegistry(baseRegistry, options?.jsonReadOptions?.registry) };
-    const writeOptions: Partial<JsonWriteOptions> = { ...options?.jsonWriteOptions, registry: mergeJsonRegistry(baseRegistry, options?.jsonWriteOptions?.registry) };
-    return Schema.Json.pipe(
+const json = <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}): Schema.Codec<MessageShape<Desc>, Schema.MutableJson> => {
+    const read = { ...options.jsonReadOptions, registry: registryOf(descMessage, options, options.jsonReadOptions?.registry) };
+    const write = { ...options.jsonWriteOptions, registry: registryOf(descMessage, options, options.jsonWriteOptions?.registry) };
+    return Schema.MutableJson.pipe(
         Schema.decodeTo(message(descMessage, options), {
-            decode: tryGetter((raw) => fromJson(descMessage, toMutableJsonValue(raw), readOptions), `failed to decode protobuf JSON ${descMessage.typeName}`),
-            encode: tryGetter((value): Schema.Json => toJson(descMessage, value, writeOptions), `failed to encode protobuf JSON ${descMessage.typeName}`),
-        }),
-    );
-};
-
-const jsonString = <Desc extends DescMessage>(
-    descMessage: Desc,
-    options?: ProtobufValidationOptions & {
-        readonly jsonReadOptions?: Partial<JsonReadOptions> | undefined;
-        readonly jsonWriteOptions?: Partial<JsonWriteStringOptions> | undefined;
-    },
-): Schema.Codec<MessageShape<Desc>, string> => {
-    const baseRegistry = buildRegistry(descMessage, options?.registryInputs);
-    const readOptions: Partial<JsonReadOptions> = { ...options?.jsonReadOptions, registry: mergeJsonRegistry(baseRegistry, options?.jsonReadOptions?.registry) };
-    const writeOptions: Partial<JsonWriteStringOptions> = { ...options?.jsonWriteOptions, registry: mergeJsonRegistry(baseRegistry, options?.jsonWriteOptions?.registry) };
-    return Schema.String.pipe(
-        Schema.decodeTo(message(descMessage, options), {
-            decode: tryGetter((raw) => fromJsonString(descMessage, raw, readOptions), `failed to decode protobuf JSON string ${descMessage.typeName}`),
-            encode: tryGetter((value) => toJsonString(descMessage, value, writeOptions), `failed to encode protobuf JSON string ${descMessage.typeName}`),
+            decode: ConfluentSerde.tryTransform((raw: Schema.MutableJson) => fromJson(descMessage, raw, read)),
+            encode: ConfluentSerde.tryTransform((value: MessageShape<Desc>): Schema.MutableJson => toJson(descMessage, value, write)),
         }),
     );
 };
 
 const fileRegistry: Schema.Codec<FileRegistry, Uint8Array> = Schema.Uint8Array.pipe(
     Schema.decodeTo(
-        Schema.declare<FileRegistry>((value): value is FileRegistry => Predicate.isObject(value) && Predicate.hasProperty(value, 'kind') && value.kind === 'registry' && Predicate.hasProperty(value, 'files') && Predicate.hasProperty(value, 'getFile') && Predicate.isFunction(value.getFile), {
-            identifier: 'FileRegistry',
-        }),
+        Schema.declare((value): value is FileRegistry => Predicate.hasProperty(value, 'files') && Predicate.hasProperty(value, 'getFile'), { identifier: 'FileRegistry' }),
         {
-            decode: tryGetter((bytes) => createFileRegistry(fromBinary(FileDescriptorSetSchema, bytes)), 'failed to decode FileDescriptorSet'),
-            encode: tryGetter(
-                (registry) =>
-                    toBinary(
-                        FileDescriptorSetSchema,
-                        create(FileDescriptorSetSchema, {
-                            file: Iterator.from(registry.files)
-                                .map((file) => file.proto)
-                                .toArray(),
-                        }),
-                    ),
-                'failed to encode FileDescriptorSet',
+            decode: ConfluentSerde.tryTransform((bytes: Uint8Array) => createFileRegistry(fromBinary(FileDescriptorSetSchema, bytes))),
+            encode: ConfluentSerde.tryTransform((registry: FileRegistry) =>
+                toBinary(
+                    FileDescriptorSetSchema,
+                    create(FileDescriptorSetSchema, {
+                        file: Iterator.from(registry.files)
+                            .map(({ proto }) => proto)
+                            .toArray(),
+                    }),
+                ),
             ),
         },
     ),
 );
 
-const codec = Effect.fnUntraced(function* <Desc extends DescMessage>(descMessage: Desc, options: ProtobufCodecOptions = {}): Effect.fn.Return<WireFormat<MessageShape<Desc>, ContractError>, ContractError, SchemaRegistry> {
-    const validator = yield* Effect.try({
-        try: () => resolveValidator(descMessage, options),
-        catch: ContractError.configuration(descMessage.typeName, 'failed to initialize protovalidate validator'),
-    });
-    const protoRegistry = buildRegistry(descMessage, options.registryInputs);
-    return yield* ConfluentSerde.codec<MessageShape<Desc>>({
-        subject: descMessage.typeName,
+const toSchemaInfo = (descriptor: DescMessage | DescFile, options?: ConfluentSerde['registerOptions']): Result.Result<SchemaInfo, ContractError> =>
+    ConfluentSerde.buildSchemaInfo(Base64.encode(toBinary(FileDescriptorProtoSchema, (descriptor.kind === 'file' ? descriptor : descriptor.file).proto)), PROTOBUF_TYPE, options);
+
+const register = (subject: string, descriptor: DescMessage | DescFile, options?: ConfluentSerde['registerOptions']) => ConfluentSerde.register(subject, () => toSchemaInfo(descriptor, options), options);
+
+const validate = Effect.fnUntraced(function* <Desc extends DescMessage>(descMessage: Desc, value: MessageShape<Desc>, options: ProtobufOptions = {}) {
+    const validator = yield* Effect.try({ try: () => validatorOf(descMessage, options), catch: ContractError.of({ _tag: 'Configuration' }, descMessage.typeName) });
+    return yield* validateWith(validator, descMessage, value, descMessage.typeName);
+});
+
+const codec = Effect.fnUntraced(function* <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}) {
+    const validator = yield* Effect.try({ try: () => validatorWhen(descMessage, options), catch: ContractError.of({ _tag: 'Configuration' }, descMessage.typeName) });
+    const check = (value: MessageShape<Desc>, topic: string) => Option.match(validator, { onNone: () => Effect.succeed(value), onSome: (enabled) => Effect.as(validateWith(enabled, descMessage, value, topic), value) });
+    return yield* ConfluentSerde.codec({
         options,
         recordName: descMessage.typeName,
-        createSerializer: ({ client, serdeType, config, ruleRegistry }) => new ProtobufSerializer(client, serdeType, { ...config, registry: protoRegistry }, ruleRegistry),
-        createDeserializer: ({ client, serdeType, config, ruleRegistry }) => new ProtobufDeserializer(client, serdeType, config, ruleRegistry),
-        prepareEncode: validator === undefined ? undefined : (subject, value) => validateWith(validator, descMessage, value, subject),
-        finishDecode: (subject, raw) =>
-            Option.liftPredicate(raw, (candidate) => isMessage(candidate, descMessage)).pipe(
-                Effect.fromOption(ContractError.of({ _tag: 'Serialization', detail: `expected protobuf message ${descMessage.typeName}` }, subject)),
-                Effect.tap((validMessage) => (validator === undefined ? Effect.void : validateWith(validator, descMessage, validMessage, subject))),
+        Serializer: ProtobufSerializer,
+        Deserializer: ProtobufDeserializer,
+        config: { registry: registryOf(descMessage, options) },
+        toMessage: check,
+        fromMessage: (decoded, topic) =>
+            Result.liftPredicate(
+                decoded,
+                (candidate) => isMessage(candidate, descMessage),
+                () => ContractError.of({ _tag: 'Serialization' }, topic)(),
+            ).pipe(
+                Effect.fromResult,
+                Effect.flatMap((valid) => check(valid, topic)),
             ),
     });
 });
@@ -241,7 +171,6 @@ const ProtobufContract = {
     message,
     schema,
     json,
-    jsonString,
     fileRegistry,
     toSchemaInfo,
     register,
