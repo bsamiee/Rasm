@@ -149,7 +149,7 @@ const describe = (held: Readonly<Record<string, Schema.Json>>, outer: boolean): 
             Match.when(Match.string, (text) => [`${key} ${ANSWER.token.exec(text)?.groups?.['word'] ?? FORMAT.count(text.length, { one: 'char', other: 'chars' })}`]),
             Match.when(globalThis.Array.isArray, (items) => [`${key} ${FORMAT.count(items.length, { one: 'item', other: 'items' })}`]),
             Match.when(Schema.is(Fields), (inner) => (outer ? describe(inner, false).map((field) => `${key}.${field}`) : [`${key} ${FORMAT.count(Record.size(inner), { one: 'key', other: 'keys' })}`])),
-            Match.orElse((scalar) => [`${key} ${JSON.stringify(scalar)}`]),
+            Match.orElse((scalar) => [`${key} ${String(scalar)}`]),
         ),
     ).flat();
 const summarize = (text: string): readonly string[] =>
