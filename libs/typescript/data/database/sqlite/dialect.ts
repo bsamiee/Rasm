@@ -108,8 +108,8 @@ const unpreservedTableColumns = Match.type<TableConstraint>().pipe(
         ForeignKeyTableConstraint: (constraint) => (unpreservedForeignKey(constraint) ? constraint.columns.map(({ colName }) => colName.text.toLowerCase()) : []),
     }),
 );
-const collectIdentities = (sqlText: string): ReadonlyMap<number, Reconciliation['matched'][number]['identity']> => {
-    const identities = new Map<number, Reconciliation['matched'][number]['identity']>();
+const collectIdentities = (sqlText: string): ReadonlyMap<number, typeof Reconciliation.Identity.Type> => {
+    const identities = new Map<number, typeof Reconciliation.Identity.Type>();
     Iterator.from(tokenize(sqlText, { emitTrivia: true })).reduce(
         (anchor, { type, text, span }) =>
             Match.value(tokenName(type)).pipe(
@@ -159,7 +159,7 @@ const inspectTable = ({ columns, ...table }: ObservedTable) => {
     const parsed = parseStmt(table.sql);
     return parsed.status === 'ok' && parsed.root.type === 'CreateTableStmt' && parsed.root.body.type === 'ColumnsAndConstraintsCreateTableBody'
         ? inspectCreateTable(table, columns, parsed.root.tblName.objName.span, parsed.root.body)
-        : { ...table, autoincrement: false, identity: Option.none<Reconciliation['matched'][number]['identity']>(), columns: columns.map((column) => ({ ...column, identity: Option.none<Reconciliation['matched'][number]['identity']>(), constrained: false })) };
+        : { ...table, autoincrement: false, identity: Option.none<typeof Reconciliation.Identity.Type>(), columns: columns.map((column) => ({ ...column, identity: Option.none<typeof Reconciliation.Identity.Type>(), constrained: false })) };
 };
 
 // --- [RECONCILIATION]
@@ -171,8 +171,8 @@ const planTable = (resolved: Reconciliation<InspectedTable>, entry: Reconciliati
         const parent = resolved.resolveTarget(reference.target);
         return { ...reference, target: parent.name, columns: Array.map(reference.columns, entry.renamed), to: reference.to.map(parent.renamed) };
     });
-    const declaredReferenceColumns = HashSet.fromIterable(entry.ddl.foreignKeys.map(Struct.get('columns')));
-    const wantedIndexes = entry.ddl.indexes.map((index) => ({ ...index, created: index.text([]), previousName: entry.previousIdentifier(index.parts) }));
+    const declaredReferenceColumns = HashSet.fromIterable(entry.foreignKeys.map(Struct.get('columns')));
+    const wantedIndexes = entry.indexes.map((index) => ({ ...index, created: index.text([]), previousName: entry.previousIdentifier(index.parts) }));
     const declaredIndexes = new Map(wantedIndexes.map((index) => [index.name, index]));
     const priorIndexNames = new Set(wantedIndexes.filter(({ name, previousName }) => previousName !== name).map(Struct.get('previousName')));
     const [dropped, retained] = Array.partition(
@@ -205,7 +205,7 @@ const planTable = (resolved: Reconciliation<InspectedTable>, entry: Reconciliati
         (!entry.live.strict ||
             entry.live.withoutRowid !== entry.declared.withoutRowid ||
             (Array.isReadonlyArrayNonEmpty(entry.required) && !populated.has(entry.live.name)) ||
-            entry.ddl.foreignKeys.some((link) => !HashSet.has(liveKeys, Struct.pick(link, ['target', 'columns', 'onDelete']))) ||
+            entry.foreignKeys.some((link) => !HashSet.has(liveKeys, Struct.pick(link, ['target', 'columns', 'onDelete']))) ||
             foreignKeys.some(({ columns }) => columns.some((name) => dropping.has(name))) ||
             (entry.live.name !== entry.declared.name && Option.isNone(entry.live.identity)) ||
             entry.fields.some(({ definition, found, recordedDigest }) =>
@@ -227,7 +227,7 @@ const planTable = (resolved: Reconciliation<InspectedTable>, entry: Reconciliati
     };
 };
 const planFulltext = (sql: SqlClient.SqlClient, virtualSql: ReadonlyMap<string, string>, entry: TablePlan, recreated: boolean) =>
-    Option.match(entry.ddl.virtual, {
+    Option.match(entry.virtual, {
         onNone: () => ({ recreate: false, dropped: Array.empty<Statement.Statement<object>>(), created: Array.empty<Statement.Statement<object>>() }),
         onSome: (virtual) => {
             const existing = virtualSql.get(virtual.name);
@@ -262,8 +262,8 @@ const planRebuild = (sql: SqlClient.SqlClient, entry: TablePlan, virtualSql: Rea
     return {
         ...entry,
         search: planFulltext(sql, virtualSql, entry, true),
-        create: entry.ddl.create({ target: Function.flow(stagingName, quoted), elements, autoincrement: entry.live.autoincrement, claimed: entry }),
-        copy: sql`WITH live(${observed}) AS (SELECT ${sql.literal(entry.live.withoutRowid ? '*' : '"rowid", *')} FROM ${entry.ddl.table}) INSERT INTO ${quoted(entry.ddl.staging)} (${copied}) SELECT ${copied} FROM live`,
+        create: entry.create({ target: Function.flow(stagingName, quoted), elements, autoincrement: entry.live.autoincrement, claimed: entry }),
+        copy: sql`WITH live(${observed}) AS (SELECT ${sql.literal(entry.live.withoutRowid ? '*' : '"rowid", *')} FROM ${entry.table}) INSERT INTO ${quoted(entry.staging)} (${copied}) SELECT ${copied} FROM live`,
     };
 };
 const reconcile = (snapshot: ObservedSchema, sql: SqlClient.SqlClient, resolved: Reconciliation<InspectedTable>, populated: readonly string[]) => {
@@ -288,17 +288,19 @@ const reconcile = (snapshot: ObservedSchema, sql: SqlClient.SqlClient, resolved:
         tables,
         Filter.fromPredicate((entry) => rebuiltSet.has(entry)),
     );
-    const stagingByName = new Map(rebuilds.map(({ declared, ddl }) => [declared.name, ddl.staging]));
+    const stagingByName = new Map(rebuilds.map(({ declared, staging }) => [declared.name, staging]));
     const stagingName = (name: string) => stagingByName.get(name) ?? name;
     const virtualSql = new Map(snapshot.virtual.map(({ name, sql: definition }) => [name, definition]));
     const rebuilding = rebuilds.map((entry) => planRebuild(sql, entry, virtualSql, stagingName));
     const altered = unbuilt.map((entry) => ({ ...entry, search: planFulltext(sql, virtualSql, entry, false) }));
     const sequences = Record.fromIterableWith(
         rebuilding.filter(({ live }) => live.autoincrement),
-        ({ declared: { name }, ddl }) => [name, ddl.staging],
+        ({ declared: { name }, staging }) => [name, staging],
     );
     const needsOptimize =
-        resolved.created.some(({ ddl }) => Array.isReadonlyArrayNonEmpty(ddl.indexes) || Option.isSome(ddl.virtual)) || altered.some(({ missing, search }) => Array.isReadonlyArrayNonEmpty(missing) || search.recreate) || rebuilding.some(({ indexes, search }) => Array.isReadonlyArrayNonEmpty(indexes) || search.recreate);
+        resolved.created.some(({ indexes, virtual }) => Array.isReadonlyArrayNonEmpty(indexes) || Option.isSome(virtual)) ||
+        altered.some(({ missing, search }) => Array.isReadonlyArrayNonEmpty(missing) || search.recreate) ||
+        rebuilding.some(({ indexes, search }) => Array.isReadonlyArrayNonEmpty(indexes) || search.recreate);
     return resolved.plan({
         findings: rebuilds.flatMap((entry) => ReconciliationError.unsupported(entry.declared.name, 'retained', entry.retained.filter(({ hidden, constrained }) => hidden !== 0 || constrained).map(Struct.get('name')))),
         replaced: rebuilds.map(({ live }) => live.name),
@@ -314,20 +316,20 @@ const reconcile = (snapshot: ObservedSchema, sql: SqlClient.SqlClient, resolved:
         opening: Array.isReadonlyArrayNonEmpty(rebuilds) || Array.isReadonlyArrayNonEmpty(resolved.removed) ? [sql`PRAGMA defer_foreign_keys = on`] : [],
         statements: [
             ...resolved.removed.flatMap((name) => (virtualSql.has(`${name}_fts`) ? [sql`DROP TABLE ${sql(`${name}_fts`)}`] : [])),
-            ...resolved.created.flatMap(({ ddl }) => [ddl.create(), ...ddl.indexes.map(({ text }) => text([])), ...Option.match(ddl.virtual, { onNone: Array.empty, onSome: ({ create, triggers }) => [create, ...triggers.map(Struct.get('create'))] })]),
+            ...resolved.created.flatMap(({ create, indexes, virtual }) => [create(), ...indexes.map(({ text }) => text([])), ...Option.match(virtual, { onNone: Array.empty, onSome: ({ create, triggers }) => [create, ...triggers.map(Struct.get('create'))] })]),
             ...altered.flatMap((entry) => [
                 ...entry.dropped.map(({ name }) => sql`DROP INDEX ${sql(name)}`),
                 ...entry.search.dropped,
-                ...entry.dropping.map(({ name }) => sql`ALTER TABLE ${entry.ddl.table} DROP COLUMN ${sql(name)}`),
-                ...entry.added.map(({ text }) => sql`ALTER TABLE ${entry.ddl.table} ADD COLUMN ${text}`),
+                ...entry.dropping.map(({ name }) => sql`ALTER TABLE ${entry.table} DROP COLUMN ${sql(name)}`),
+                ...entry.added.map(({ text }) => sql`ALTER TABLE ${entry.table} ADD COLUMN ${text}`),
                 ...entry.missing,
                 ...entry.search.created,
             ]),
             ...rebuilding.map(Struct.get('create')),
             ...(Record.isEmptyRecord(sequences) ? [] : [sql`INSERT INTO sqlite_sequence (name, seq) SELECT m.value, s.seq FROM sqlite_sequence s JOIN json_each(${Formatter.formatJson(sequences)}) m ON m.key = s.name`]),
             ...rebuilding.map(Struct.get('copy')),
-            ...rebuilding.map(({ ddl }) => sql`DROP TABLE ${ddl.table}`),
-            ...rebuilding.map(({ ddl }) => sql`ALTER TABLE ${quoted(ddl.staging)} RENAME TO ${ddl.table}`),
+            ...rebuilding.map(({ table }) => sql`DROP TABLE ${table}`),
+            ...rebuilding.map(({ staging, table }) => sql`ALTER TABLE ${quoted(staging)} RENAME TO ${table}`),
             ...rebuilding.flatMap((entry) => [
                 ...entry.indexes,
                 ...entry.undeclared.map(({ sql: definition }) => sql.unsafe(definition)),
@@ -528,7 +530,7 @@ const sqliteDialect = (
         names,
         plan: Effect.fnUntraced(function* (sql: SqlClient.SqlClient, catalog: Catalog) {
             const [{ observed: live }, compiled] = yield* Effect.all([observeSchema(reserved).pipe(Effect.provideService(SqlClient.SqlClient, sql)), Reconciliation.ddl(sql, ddl, catalog)], { concurrency: 'unbounded' });
-            const resolved = Reconciliation.diff(sql, ddl, catalog, compiled, live.tables.map(inspectTable));
+            const resolved = compiled.diff(live.tables.map(inspectTable));
             return yield* reconcile(live, sql, resolved, yield* resolved.populated);
         }),
     });

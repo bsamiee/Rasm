@@ -153,7 +153,7 @@ const expirySeconds = (after: Duration.Duration) => Math.ceil(Duration.toSeconds
 const formatTtl = (sql: SqlClient.SqlClient, { column, after }: Option.Option.Value<Table['mergeTree']['expires']>) => sql`TTL toDateTime(${sql(column)}) + INTERVAL ${sql.literal(expirySeconds(after).toString())} SECOND`;
 const casefoldColumn: Engine['Service']['casefold'] = (sql, name) => sql`lowerUTF8(${sql(name)})`;
 const alterStatement = (sql: SqlClient.SqlClient, target: Statement.Fragment, clauses: readonly Statement.Fragment[]) => (Array.isReadonlyArrayNonEmpty(clauses) ? [sql`ALTER TABLE ${target} ${sql.csv(clauses)}`] : []);
-const compileParts = Effect.fnUntraced(function* ({ declared: { columns }, ddl: { definitions, indexes } }: Effect.Success<ReturnType<typeof Reconciliation.ddl>>[number]) {
+const compileParts = Effect.fnUntraced(function* ({ declared: { columns }, definitions, indexes }: Pick<MatchedTable, 'declared' | 'definitions' | 'indexes'>) {
     const sql = yield* SqlClient.SqlClient;
     const maps = new Map(
         Record.values(columns)
@@ -179,7 +179,7 @@ const compileParts = Effect.fnUntraced(function* ({ declared: { columns }, ddl: 
     );
     return yield* Effect.forEach([...checks, ...indexParts], (part) => Effect.map(Reconciliation.digest(sql`${part.body}`.compile(true)[0]), (digest) => ({ ...part, digest })), { concurrency: 'unbounded' });
 });
-const buildTableMetadata = ({ key, mergeTree: { version, expires, codecs } }: Table, { origin, generation }: Reconciliation['matched'][number]['identity'], wanted: readonly CompiledPart[]): TableMetadata => ({
+const buildTableMetadata = ({ key, mergeTree: { version, expires, codecs } }: Table, { origin, generation }: typeof Reconciliation.Identity.Type, wanted: readonly CompiledPart[]): TableMetadata => ({
     origin,
     generation,
     mergeTree: { key, ...Record.getSomes({ version, partition: Option.map(expires, Struct.get('column')) }) },
@@ -195,12 +195,12 @@ const recodeColumns = (sql: SqlClient.SqlClient, { columns, mergeTree }: Table, 
 const buildTable = (
     sql: SqlClient.SqlClient,
     target: Statement.Fragment,
-    { declared, ddl }: Pick<MatchedTable, 'declared' | 'ddl'>,
+    { declared, create }: Pick<MatchedTable, 'declared' | 'create'>,
     wanted: readonly CompiledPart[],
     metadata: TableMetadata,
     retained?: { readonly fields: MatchedTable['fields']; readonly parts: ObservedTable['parts']; readonly elements: readonly Statement.Fragment[] },
 ) => [
-    ddl.create({
+    create({
         target: () => target,
         elements: [...(retained?.elements ?? []), ...wanted.map(({ kind, name, body }) => sql`${sql.literal(kind)} ${sql(name)} ${body}`), ...(retained?.parts ?? []).map(({ kind, name, definition }) => sql`${sql.literal(kind)} ${sql(name)} ${sql.literal(definition)}`)],
         claimed: { identity: metadata, fields: retained?.fields ?? [] },
@@ -227,14 +227,14 @@ const reconcileTable = (sql: SqlClient.SqlClient, entry: MatchedTable, wanted: r
     const undeclaredIndexes = undeclaredParts.filter(({ kind }) => tableParts[kind].stored).map(Struct.get('name'));
     const retyped = entry.fields.some(({ definition, found, recordedDigest }) => definition.column.retype && Option.isSome(found) && !Option.contains(recordedDigest, definition.digest));
     const rebuildMatched = () => {
-        const target = identifier(entry.ddl.staging);
+        const target = identifier(entry.staging);
         const elements = entry.retained.map(({ name, comment, definition, codec }) => sql.join(' ', false)([identifier(name), definition, 'COMMENT', escapeLiteral(comment), codec]));
         const copied = [
             ...Array.filterMap(entry.fields, ({ definition, found }) => (Option.isNone(definition.column.generated) ? Option.match(found, { onNone: () => Result.failVoid, onSome: ({ name }) => Result.succeed({ from: name, to: definition.column.name }) }) : Result.failVoid)),
             ...entry.retained.filter(Struct.get('copied')).map(({ name }) => ({ from: name, to: name })),
         ];
         const listed = (side: 'from' | 'to') => sql.csv(copied.map((pair) => identifier(pair[side])));
-        const rebuilt = [...buildTable(sql, target, entry, wanted, metadata, { fields: entry.fields, parts: undeclaredParts, elements }), sql`INSERT INTO ${target} (${listed('to')}) SELECT ${listed('from')} FROM ${entry.ddl.table}`, sql`EXCHANGE TABLES ${entry.ddl.table} AND ${target}`, sql`DROP TABLE ${target} SYNC`];
+        const rebuilt = [...buildTable(sql, target, entry, wanted, metadata, { fields: entry.fields, parts: undeclaredParts, elements }), sql`INSERT INTO ${target} (${listed('to')}) SELECT ${listed('from')} FROM ${entry.table}`, sql`EXCHANGE TABLES ${entry.table} AND ${target}`, sql`DROP TABLE ${target} SYNC`];
         return { replaced: [entry.live.name], opening: [], altered: [], rebuilt, undeclaredIndexes };
     };
     const alterMatched = () => {
@@ -253,7 +253,7 @@ const reconcileTable = (sql: SqlClient.SqlClient, entry: MatchedTable, wanted: r
         const stale = Iterator.from(droppedParts)
             .map(({ kind, name }) => sql`DROP ${sql.literal(kind)} ${sql(name)}`)
             .toArray();
-        return { replaced: [], opening: alterStatement(sql, identifier(entry.live.name), stale), altered: alterStatement(sql, entry.ddl.table, actions), rebuilt: [], undeclaredIndexes };
+        return { replaced: [], opening: alterStatement(sql, identifier(entry.live.name), stale), altered: alterStatement(sql, entry.table, actions), rebuilt: [], undeclaredIndexes };
     };
     return entry.owned && (retyped || !Option.exists(managed, ({ mergeTree }) => Equal.equals(mergeTree, metadata.mergeTree))) ? rebuildMatched() : alterMatched();
 };
@@ -305,12 +305,12 @@ const ddlDialect: Omit<Engine['Service'], 'names' | 'plan' | 'execute'> = {
 };
 const planReconciliation: Engine['Service']['plan'] = Effect.fnUntraced(
     function* (sql: SqlClient.SqlClient, catalog: Catalog) {
-        const ddl = yield* Reconciliation.ddl(sql, ddlDialect, catalog);
-        const live = yield* inspectCatalog(ddl.map(({ ddl: table }) => table.staging));
-        const resolved = Reconciliation.diff(sql, ddlDialect, catalog, ddl, live.tables.map(Struct.assign({ references: [] })));
+        const compiled = yield* Reconciliation.ddl(sql, ddlDialect, catalog);
+        const live = yield* inspectCatalog(compiled.tables.map(Struct.get('staging')));
+        const resolved = compiled.diff(live.tables.map(Struct.assign({ references: [] })));
         const [matchedParts, createdParts, populated] = yield* Effect.all([Effect.forEach(resolved.matched, compileParts, { concurrency: 'unbounded' }), Effect.forEach(resolved.created, compileParts, { concurrency: 'unbounded' }), resolved.populated], { concurrency: 'unbounded' });
         const matched = Array.zipWith(resolved.matched, matchedParts, (entry, parts) => reconcileTable(sql, entry, parts));
-        const created = Array.zipWith(resolved.created, createdParts, (entry, parts) => buildTable(sql, entry.ddl.table, entry, parts, buildTableMetadata(entry.declared, entry.ddl.identity, parts)));
+        const created = Array.zipWith(resolved.created, createdParts, (entry, parts) => buildTable(sql, entry.table, entry, parts, buildTableMetadata(entry.declared, entry.identity, parts)));
         return yield* resolved.plan({
             findings: [],
             replaced: matched.flatMap(Struct.get('replaced')),

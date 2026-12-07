@@ -95,11 +95,7 @@ interface Dialect {
         setting: string,
     ) => { readonly name: string; readonly parts: readonly string[]; readonly rule: Statement.Fragment; readonly text: (role: Statement.Fragment, target?: (name: string) => Statement.Fragment) => Statement.Statement<object> };
     readonly mergeTree?: true;
-    readonly comment: (
-        sql: SqlClient.SqlClient,
-        name: string,
-        identity: Reconciliation['matched'][number]['identity'],
-    ) => { readonly inline?: Statement.Fragment; readonly trailing?: readonly Statement.Fragment[]; readonly statements?: (table: Statement.Fragment, column: Option.Option<string>) => readonly Statement.Statement<object>[] };
+    readonly comment: (sql: SqlClient.SqlClient, name: string, identity: typeof Reconciliation.Identity.Type) => { readonly inline?: Statement.Fragment; readonly trailing?: readonly Statement.Fragment[]; readonly statements?: (table: Statement.Fragment, column: Option.Option<string>) => readonly Statement.Statement<object>[] };
     readonly refusals: (table: Table) => readonly ReconciliationError['findings'][number][];
     readonly role?: (sql: SqlClient.SqlClient) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError>;
     readonly open?: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError.SqlError>;

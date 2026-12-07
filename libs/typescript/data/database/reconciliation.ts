@@ -19,11 +19,9 @@ interface ObservedTable extends ObservedColumn {
 }
 type DdlEngine = Omit<Engine['Service'], 'names' | 'plan'>;
 type TableIndex = ReturnType<NonNullable<DdlEngine['fulltext']>>['indexes'][number] & { readonly declared: Option.Option<Table['indexes'][number]> };
-type CompiledTable = Effect.Success<ReturnType<typeof compileTable>>;
-type ColumnDefinition = CompiledTable['ddl']['definitions'][number];
-interface MatchedTable<L extends ObservedTable> {
-    readonly declared: Table;
-    readonly ddl: CompiledTable['ddl'];
+type CompiledTable = Effect.Success<ReturnType<typeof Reconciliation.ddl>>['tables'][number];
+type ColumnDefinition = CompiledTable['definitions'][number];
+type MatchedTable<L extends ObservedTable> = CompiledTable & {
     readonly live: L;
     readonly owned: boolean;
     readonly identity: Identity;
@@ -45,7 +43,7 @@ interface MatchedTable<L extends ObservedTable> {
     readonly required: readonly ColumnDefinition[];
     readonly previousIdentifier: (parts: readonly string[]) => string;
     readonly retiredIndexes: readonly string[];
-}
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -127,8 +125,174 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                 ];
             }),
         ]);
-    static readonly ddl = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog): Effect.Effect<readonly CompiledTable[]> => Effect.forEach(catalog.tables, (declared) => compileTable(sql, engine, catalog, declared), { concurrency: 'unbounded' });
-    static readonly diff = <T extends ObservedTable>(sql: SqlClient.SqlClient, engine: Pick<Engine['Service'], 'rename'>, catalog: Catalog, ddl: readonly CompiledTable[], observed: readonly T[]): Reconciliation<T> => new Reconciliation(sql, engine, catalog, ddl, observed);
+    static readonly ddl = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog) =>
+        Effect.map(
+            Effect.forEach(
+                catalog.tables,
+                (declared) => {
+                    const entries = Record.values(declared.columns);
+                    const quoted = (name: string): Statement.Fragment => sql`${sql(name)}`;
+                    const table = quoted(declared.name);
+                    const columnsByName = new Map(entries.map((entry) => [entry.name, entry]));
+                    const constant: NonNullable<DdlEngine['constant']> = engine.constant ?? (({ kind }, value) => (kind === 'integer' || kind === 'real' || kind === 'boolean' ? `${value}` : Reconciliation.literal(`${value}`)));
+                    const formatGenerated = (entry: Column): Option.Option<Statement.Fragment> => Option.map(entry.generated, Column.Generated.$match({ Path: (spec) => engine.generatedExpression(sql, entry, spec), Where: ({ where }) => sql.join(' AND ', false)(where.map(formatPredicate)) }));
+                    const resolveOperand = (name: string): Statement.Fragment =>
+                        Option.all([Option.fromUndefinedOr(engine.indexExpression), Option.fromUndefinedOr(columnsByName.get(name))]).pipe(
+                            Option.flatMap(([formatIndex, entry]) =>
+                                entry.pipe(
+                                    formatGenerated,
+                                    Option.map((fragment) => formatIndex(sql, fragment)),
+                                ),
+                            ),
+                            Option.getOrElse(() => quoted(name)),
+                        );
+                    const formatPredicate = ({ column, negated, values }: Table['indexes'][number]['where'][number]): Statement.Fragment => {
+                        const operand = resolveOperand(column);
+                        return Option.match(values, {
+                            onNone: () => sql.join(' ', false)([operand, negated ? 'IS NOT NULL' : 'IS NULL']),
+                            onSome: (allowed) => {
+                                const formatValue = UndefinedOr.match(columnsByName.get(column), { onUndefined: () => (value: string | number) => (Predicate.isNumber(value) ? `${value}` : Reconciliation.literal(value)), onDefined: (entry) => (value: string | number) => constant(entry, value) });
+                                const membership = sql`${operand} IN (${sql.literal(allowed.map(formatValue).join(', '))})`;
+                                return negated ? sql`(${membership}) IS NOT TRUE` : membership;
+                            },
+                        });
+                    };
+                    const buildCheck = (entry: Column, subject: Statement.Fragment) =>
+                        Option.match(entry.generated, {
+                            onSome: Option.none,
+                            onNone: () => {
+                                const clauses = [
+                                    ...(Array.isReadonlyArrayNonEmpty(entry.literals) ? [sql`${subject} IN (${sql.literal(entry.literals.map((value) => constant(entry, value)).join(', '))})`] : []),
+                                    ...(entry.kind === 'integer' && !entry.stringEncoded ? [sql`${subject} BETWEEN ${sql.literal(`${-Number.MAX_SAFE_INTEGER} AND ${Number.MAX_SAFE_INTEGER}`)}`] : []),
+                                    ...entry.bounds.map(
+                                        Column.Bound.$match({
+                                            Compare: (bound) => {
+                                                const target = bound.subject === 'codePoints' ? engine.codePoints(sql, subject) : subject;
+                                                return Predicate.isNumber(bound.value) ? sql.join(' ', false)([target, bound.op, `${bound.value}`]) : sql.join(' ', false)([target, bound.op, constant(entry, bound.value instanceof Date ? bound.value.toISOString() : bound.value.toString())]);
+                                            },
+                                            MultipleOf: ({ divisor }) => sql.join(' ', false)([subject, '%', `${divisor}`, '= 0']),
+                                            Cased: ({ case: casing }) => engine.cased(sql, subject, casing),
+                                        }),
+                                    ),
+                                    ...engine.domain(sql, subject, entry.kind),
+                                ];
+                                return Array.match(clauses, {
+                                    onEmpty: Option.none,
+                                    onNonEmpty: (nonEmpty) => {
+                                        const condition = sql.join(' AND ', false)(nonEmpty);
+                                        return Option.some({ condition, text: sql`CHECK (${condition})` });
+                                    },
+                                });
+                            },
+                        });
+                    const foreignKeysFor = (target: (name: string) => Statement.Fragment) =>
+                        declared.references.map((reference) => {
+                            const parts = [...reference.columns, 'fkey'];
+                            return {
+                                name: Reconciliation.identifier([declared.name, ...parts]),
+                                parts,
+                                columns: reference.columns,
+                                target: reference.target,
+                                onDelete: reference.onDelete,
+                                text: sql.join(' ', false)(['FOREIGN KEY', sql`(${sql.csv(reference.columns.map(quoted))})`, 'REFERENCES', target(reference.target), sql`(${sql.csv(reference.key.map(quoted))})`, `ON DELETE ${reference.onDelete}`]),
+                            };
+                        });
+                    const compileColumn = (entry: Column) => {
+                        const type = engine.type(entry);
+                        const defaultSql = Option.map(entry.default, (value) => constant(entry, value));
+                        const name = quoted(entry.name);
+                        const checkParts = [entry.name, 'check'];
+                        const checkName = { name: Reconciliation.identifier([declared.name, ...checkParts]), parts: checkParts };
+                        const check = buildCheck(entry, name);
+                        const parts = [type, ...entry.pipe(formatGenerated, Option.toArray).map((expression) => engine.generatedClause(sql, expression)), ...(entry.nullable ? [] : ['NOT NULL']), ...Option.toArray(defaultSql).map((value) => `DEFAULT ${value}`)];
+                        const identity: Identity = { origin: Option.getOrElse(entry.renamedFrom, () => entry.name), generation: entry.generation };
+                        const [digestInput] = sql`${sql.join(' ', false)([...parts, ...Option.toArray(buildCheck(entry, sql.literal('subject'))).map(Struct.get('text'))])}`.compile(true);
+                        const formatConstraint = engine.constraint;
+                        const constrained = formatConstraint === undefined ? [] : Option.toArray(check).map(({ text }) => formatConstraint(sql, checkName.name, text));
+                        const render = (marked: ReturnType<DdlEngine['comment']>) => sql.join(' ', false)([sql`${name}${marked.inline ?? sql.literal('')}`, ...parts, ...constrained, ...(marked.trailing ?? [])]);
+                        return Effect.map(Reconciliation.digest(digestInput), (hashed) => {
+                            const comment = engine.comment(sql, entry.name, { ...identity, digest: hashed });
+                            return {
+                                column: entry,
+                                type,
+                                check: Option.map(check, Struct.assign(checkName)),
+                                defaultSql,
+                                identity,
+                                digest: hashed,
+                                comment,
+                                written: (held: Identity) => render(engine.comment(sql, entry.name, { ...held, digest: hashed })),
+                                text: render(comment),
+                            };
+                        });
+                    };
+                    const builtIndexes: readonly TableIndex[] = declared.indexes
+                        .filter(({ method }) => engine.methods.includes(method))
+                        .map((index): TableIndex => {
+                            const { keys, unique, include, where, method, parts } = index;
+                            const name = Reconciliation.identifier([declared.name, ...parts]);
+                            const covering = engine.covering?.(sql, unique, include) ?? { keys: [], clause: [] };
+                            const columns = keys.map(({ column, casefold }) => {
+                                const entry = columnsByName.get(column);
+                                const opclass = (entry === undefined ? undefined : engine.opclass?.(method, entry.kind)) ?? Option.none();
+                                return {
+                                    text: sql.join(' ', false)([casefold ? engine.casefold(sql, column) : resolveOperand(column), ...Option.toArray(opclass).map(Struct.get('name'))]),
+                                    extensions: Option.toArray(opclass).flatMap(Struct.get('extensions')),
+                                };
+                            });
+                            const keyList = sql.csv([...columns.map(Struct.get('text')), ...covering.keys]);
+                            const filterClause = Array.isReadonlyArrayNonEmpty(where) ? [sql`WHERE ${sql.join(' AND ', false)(where.map(formatPredicate))}`] : [];
+                            const text = (modifiers: readonly string[], target?: (name: string) => Statement.Fragment) =>
+                                sql`${sql.join(' ', false)(['CREATE', ...(unique ? ['UNIQUE'] : []), 'INDEX', ...modifiers, quoted(name), 'ON', target === undefined ? table : target(declared.name), ...(method === 'btree' ? [] : ['USING', method]), sql`(${keyList})`, ...covering.clause, ...filterClause])}`;
+                            return { name, parts, extensions: Array.dedupe(columns.flatMap(Struct.get('extensions'))), configuration: Option.none(), text, declared: Option.some(index) };
+                        });
+                    const searched = Option.flatMapNullishOr(declared.search, (searchable) => engine.fulltext?.(sql, declared.name, searchable));
+                    const searchIndexes: readonly TableIndex[] = Option.match(searched, { onNone: Array.empty, onSome: ({ indexes }) => indexes.map((index) => ({ ...index, declared: Option.none() })) });
+                    const identity: Identity = { origin: Option.getOrElse(declared.renamedFrom, () => declared.name), generation: Array.countBy(catalog.retired, Equal.equals(declared.name)) };
+                    const foreignKeys = foreignKeysFor(quoted);
+                    const policy = Option.flatMapNullishOr(declared.tenant, ({ column, setting }) => engine.policy?.(sql, declared.name, column.name, engine.type(column), setting));
+                    return Effect.map(Effect.forEach(entries, compileColumn, { concurrency: 'unbounded' }), (definitions) => ({
+                        declared,
+                        table,
+                        staging: `${declared.name}__rebuild`,
+                        identity,
+                        definitions,
+                        foreignKeys,
+                        indexes: [...builtIndexes, ...searchIndexes],
+                        virtual: Option.flatMap(searched, Struct.get('virtual')),
+                        policy,
+                        comments: [...(engine.comment(sql, declared.name, identity).statements?.(table, Option.none()) ?? []), ...definitions.flatMap(({ column, comment }) => comment.statements?.(table, Option.some(column.name)) ?? [])],
+                        create: ({
+                            target = quoted,
+                            elements = [],
+                            autoincrement = false,
+                            inline = Function.constTrue,
+                            claimed = { identity, fields: [] },
+                        }: {
+                            readonly target?: (name: string) => Statement.Fragment;
+                            readonly elements?: readonly Statement.Fragment[];
+                            readonly autoincrement?: boolean;
+                            readonly inline?: (link: { readonly name: string }) => boolean;
+                            readonly claimed?: { readonly identity: Identity; readonly fields: readonly { readonly definition: { readonly column: { readonly name: string } }; readonly identity: Identity }[] };
+                        } = {}) => {
+                            const stamps = new Map(claimed.fields.map((field) => [field.definition.column.name, field.identity]));
+                            const columns = definitions.map((definition) => definition.written(stamps.get(definition.column.name) ?? definition.identity));
+                            const primary = sql`PRIMARY KEY (${sql.csv(declared.key.map(quoted))}${sql.literal(autoincrement ? ' AUTOINCREMENT' : '')})`;
+                            const formatConstraint = engine.constraint;
+                            const constraints =
+                                formatConstraint === undefined
+                                    ? []
+                                    : foreignKeysFor(target)
+                                          .filter(inline)
+                                          .map(({ name, text }) => formatConstraint(sql, name, text));
+                            const marked = engine.comment(sql, declared.name, claimed.identity);
+                            return sql`${sql.join(' ', false)([sql`CREATE TABLE ${target(declared.name)}${marked.inline ?? sql.literal('')} (${sql.csv([...columns, ...elements, primary, ...constraints])})${engine.suffix?.(sql, declared) ?? sql.literal('')}`, ...(marked.trailing ?? [])])}`;
+                        },
+                    }));
+                },
+                { concurrency: 'unbounded' },
+            ),
+            (tables) => ({ tables, diff: <T extends ObservedTable>(observed: readonly T[]): Reconciliation<T> => new Reconciliation({ sql, engine, catalog, tables }, observed) }),
+        );
 
     // --- [INSTANCE]
 
@@ -137,17 +301,17 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
     readonly removed: readonly string[];
     readonly populated: Effect.Effect<readonly string[], SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError>;
     readonly #sql: SqlClient.SqlClient;
-    readonly #engine: Pick<Engine['Service'], 'rename'>;
+    readonly #engine: DdlEngine;
     readonly #undeclaredTables: readonly L[];
     readonly #byLiveName: ReadonlyMap<string, MatchedTable<L>>;
 
-    private constructor(sql: SqlClient.SqlClient, engine: Pick<Engine['Service'], 'rename'>, catalog: Catalog, ddl: readonly CompiledTable[], observed: readonly L[]) {
+    private constructor({ sql, engine, catalog, tables }: { readonly sql: SqlClient.SqlClient; readonly engine: DdlEngine; readonly catalog: Catalog; readonly tables: readonly CompiledTable[] }, observed: readonly L[]) {
         this.#sql = sql;
         this.#engine = engine;
         const located = matchLive(
             observed,
             catalog.retired,
-            ddl.map((table) => ({ table, name: table.declared.name, renamedFrom: table.declared.renamedFrom, identity: table.ddl.identity })),
+            tables.map((table) => ({ table, name: table.declared.name, renamedFrom: table.declared.renamedFrom, identity: table.identity })),
         );
         const [matchedFound, createdFound] = Array.partition(located.found, (entry) => Option.match(entry.row, { onNone: () => Result.fail(entry.item.table), onSome: (live) => Result.succeed({ ...entry, live }) }));
         const matched = matchedFound.map(diffTable);
@@ -206,7 +370,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
             ...(removedSet.size === 0
                 ? []
                 : this.matched.flatMap((entry) => {
-                      const declaredLinks = HashSet.fromIterable(entry.ddl.foreignKeys.map(Struct.get('columns')));
+                      const declaredLinks = HashSet.fromIterable(entry.foreignKeys.map(Struct.get('columns')));
                       const droppingNames = new Set(entry.dropping.map(Struct.get('name')));
                       return entry.live.references.flatMap(({ columns, target }) => {
                           const retain = () => {
@@ -223,8 +387,8 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
             statements: [
                 ...parts.opening,
                 ...this.removed.map((name) => this.#sql`DROP TABLE ${this.#sql(name)}`),
-                ...this.matched.filter(({ live, declared }) => live.name !== declared.name).map(({ live, ddl: { table } }) => this.#engine.rename(this.#sql, live.name, table)),
-                ...this.matched.flatMap(({ live, ddl: { table }, renames }) => (replacedSet.has(live.name) ? [] : renames.map(({ from, to }) => this.#sql`ALTER TABLE ${table} RENAME COLUMN ${this.#sql(from)} TO ${this.#sql(to)}`))),
+                ...this.matched.filter(({ live, declared }) => live.name !== declared.name).map(({ live, table }) => this.#engine.rename(this.#sql, live.name, table)),
+                ...this.matched.flatMap(({ live, table, renames }) => (replacedSet.has(live.name) ? [] : renames.map(({ from, to }) => this.#sql`ALTER TABLE ${table} RENAME COLUMN ${this.#sql(from)} TO ${this.#sql(to)}`))),
                 ...parts.statements,
             ],
             concurrent: parts.concurrent,
@@ -240,171 +404,6 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [DDL]
-
-const compileTable = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog, declared: Table) => {
-    const entries = Record.values(declared.columns);
-    const quoted = (name: string): Statement.Fragment => sql`${sql(name)}`;
-    const table = quoted(declared.name);
-    const columnsByName = new Map(entries.map((entry) => [entry.name, entry]));
-    const constant: NonNullable<DdlEngine['constant']> = engine.constant ?? (({ kind }, value) => (kind === 'integer' || kind === 'real' || kind === 'boolean' ? `${value}` : Reconciliation.literal(`${value}`)));
-    const formatGenerated = (entry: Column): Option.Option<Statement.Fragment> => Option.map(entry.generated, Column.Generated.$match({ Path: (spec) => engine.generatedExpression(sql, entry, spec), Where: ({ where }) => sql.join(' AND ', false)(where.map(formatPredicate)) }));
-    const resolveOperand = (name: string): Statement.Fragment =>
-        Option.all([Option.fromUndefinedOr(engine.indexExpression), Option.fromUndefinedOr(columnsByName.get(name))]).pipe(
-            Option.flatMap(([formatIndex, entry]) =>
-                entry.pipe(
-                    formatGenerated,
-                    Option.map((fragment) => formatIndex(sql, fragment)),
-                ),
-            ),
-            Option.getOrElse(() => quoted(name)),
-        );
-    const formatPredicate = ({ column, negated, values }: Table['indexes'][number]['where'][number]): Statement.Fragment => {
-        const operand = resolveOperand(column);
-        return Option.match(values, {
-            onNone: () => sql.join(' ', false)([operand, negated ? 'IS NOT NULL' : 'IS NULL']),
-            onSome: (allowed) => {
-                const formatValue = UndefinedOr.match(columnsByName.get(column), { onUndefined: () => (value: string | number) => (Predicate.isNumber(value) ? `${value}` : Reconciliation.literal(value)), onDefined: (entry) => (value: string | number) => constant(entry, value) });
-                const membership = sql`${operand} IN (${sql.literal(allowed.map(formatValue).join(', '))})`;
-                return negated ? sql`(${membership}) IS NOT TRUE` : membership;
-            },
-        });
-    };
-    const buildCheck = (entry: Column, subject: Statement.Fragment) =>
-        Option.match(entry.generated, {
-            onSome: Option.none,
-            onNone: () => {
-                const clauses = [
-                    ...(Array.isReadonlyArrayNonEmpty(entry.literals) ? [sql`${subject} IN (${sql.literal(entry.literals.map((value) => constant(entry, value)).join(', '))})`] : []),
-                    ...(entry.kind === 'integer' && !entry.stringEncoded ? [sql`${subject} BETWEEN ${sql.literal(`${-Number.MAX_SAFE_INTEGER} AND ${Number.MAX_SAFE_INTEGER}`)}`] : []),
-                    ...entry.bounds.map(
-                        Column.Bound.$match({
-                            Compare: (bound) => {
-                                const target = bound.subject === 'codePoints' ? engine.codePoints(sql, subject) : subject;
-                                return Predicate.isNumber(bound.value) ? sql.join(' ', false)([target, bound.op, `${bound.value}`]) : sql.join(' ', false)([target, bound.op, constant(entry, bound.value instanceof Date ? bound.value.toISOString() : bound.value.toString())]);
-                            },
-                            MultipleOf: ({ divisor }) => sql.join(' ', false)([subject, '%', `${divisor}`, '= 0']),
-                            Cased: ({ case: casing }) => engine.cased(sql, subject, casing),
-                        }),
-                    ),
-                    ...engine.domain(sql, subject, entry.kind),
-                ];
-                return Array.match(clauses, {
-                    onEmpty: Option.none,
-                    onNonEmpty: (nonEmpty) => {
-                        const condition = sql.join(' AND ', false)(nonEmpty);
-                        return Option.some({ condition, text: sql`CHECK (${condition})` });
-                    },
-                });
-            },
-        });
-    const foreignKeysFor = (target: (name: string) => Statement.Fragment) =>
-        declared.references.map((reference) => {
-            const parts = [...reference.columns, 'fkey'];
-            return {
-                name: Reconciliation.identifier([declared.name, ...parts]),
-                parts,
-                columns: reference.columns,
-                target: reference.target,
-                onDelete: reference.onDelete,
-                text: sql.join(' ', false)(['FOREIGN KEY', sql`(${sql.csv(reference.columns.map(quoted))})`, 'REFERENCES', target(reference.target), sql`(${sql.csv(reference.key.map(quoted))})`, `ON DELETE ${reference.onDelete}`]),
-            };
-        });
-    const compileColumn = (entry: Column) => {
-        const type = engine.type(entry);
-        const defaultSql = Option.map(entry.default, (value) => constant(entry, value));
-        const name = quoted(entry.name);
-        const checkParts = [entry.name, 'check'];
-        const checkName = { name: Reconciliation.identifier([declared.name, ...checkParts]), parts: checkParts };
-        const check = buildCheck(entry, name);
-        const parts = [type, ...entry.pipe(formatGenerated, Option.toArray).map((expression) => engine.generatedClause(sql, expression)), ...(entry.nullable ? [] : ['NOT NULL']), ...Option.toArray(defaultSql).map((value) => `DEFAULT ${value}`)];
-        const identity: Identity = { origin: Option.getOrElse(entry.renamedFrom, () => entry.name), generation: entry.generation };
-        const [digestInput] = sql`${sql.join(' ', false)([...parts, ...Option.toArray(buildCheck(entry, sql.literal('subject'))).map(Struct.get('text'))])}`.compile(true);
-        const formatConstraint = engine.constraint;
-        const constrained = formatConstraint === undefined ? [] : Option.toArray(check).map(({ text }) => formatConstraint(sql, checkName.name, text));
-        const render = (marked: ReturnType<DdlEngine['comment']>) => sql.join(' ', false)([sql`${name}${marked.inline ?? sql.literal('')}`, ...parts, ...constrained, ...(marked.trailing ?? [])]);
-        return Effect.map(Reconciliation.digest(digestInput), (hashed) => {
-            const comment = engine.comment(sql, entry.name, { ...identity, digest: hashed });
-            return {
-                column: entry,
-                type,
-                check: Option.map(check, Struct.assign(checkName)),
-                defaultSql,
-                identity,
-                digest: hashed,
-                comment,
-                written: (held: Identity) => render(engine.comment(sql, entry.name, { ...held, digest: hashed })),
-                text: render(comment),
-            };
-        });
-    };
-    const builtIndexes: readonly TableIndex[] = declared.indexes
-        .filter(({ method }) => engine.methods.includes(method))
-        .map((index): TableIndex => {
-            const { keys, unique, include, where, method, parts } = index;
-            const name = Reconciliation.identifier([declared.name, ...parts]);
-            const covering = engine.covering?.(sql, unique, include) ?? { keys: [], clause: [] };
-            const columns = keys.map(({ column, casefold }) => {
-                const entry = columnsByName.get(column);
-                const opclass = (entry === undefined ? undefined : engine.opclass?.(method, entry.kind)) ?? Option.none();
-                return {
-                    text: sql.join(' ', false)([casefold ? engine.casefold(sql, column) : resolveOperand(column), ...Option.toArray(opclass).map(Struct.get('name'))]),
-                    extensions: Option.toArray(opclass).flatMap(Struct.get('extensions')),
-                };
-            });
-            const keyList = sql.csv([...columns.map(Struct.get('text')), ...covering.keys]);
-            const filterClause = Array.isReadonlyArrayNonEmpty(where) ? [sql`WHERE ${sql.join(' AND ', false)(where.map(formatPredicate))}`] : [];
-            const text = (modifiers: readonly string[], target?: (name: string) => Statement.Fragment) =>
-                sql`${sql.join(' ', false)(['CREATE', ...(unique ? ['UNIQUE'] : []), 'INDEX', ...modifiers, quoted(name), 'ON', target === undefined ? table : target(declared.name), ...(method === 'btree' ? [] : ['USING', method]), sql`(${keyList})`, ...covering.clause, ...filterClause])}`;
-            return { name, parts, extensions: Array.dedupe(columns.flatMap(Struct.get('extensions'))), configuration: Option.none(), text, declared: Option.some(index) };
-        });
-    const searched = Option.flatMapNullishOr(declared.search, (searchable) => engine.fulltext?.(sql, declared.name, searchable));
-    const searchIndexes: readonly TableIndex[] = Option.match(searched, { onNone: Array.empty, onSome: ({ indexes }) => indexes.map((index) => ({ ...index, declared: Option.none() })) });
-    const identity: Identity = { origin: Option.getOrElse(declared.renamedFrom, () => declared.name), generation: Array.countBy(catalog.retired, Equal.equals(declared.name)) };
-    const foreignKeys = foreignKeysFor(quoted);
-    const policy = Option.flatMapNullishOr(declared.tenant, ({ column, setting }) => engine.policy?.(sql, declared.name, column.name, engine.type(column), setting));
-    return Effect.map(Effect.forEach(entries, compileColumn, { concurrency: 'unbounded' }), (definitions) => ({
-        declared,
-        ddl: {
-            table,
-            staging: `${declared.name}__rebuild`,
-            identity,
-            definitions,
-            foreignKeys,
-            indexes: [...builtIndexes, ...searchIndexes],
-            virtual: Option.flatMap(searched, Struct.get('virtual')),
-            policy,
-            comments: [...(engine.comment(sql, declared.name, identity).statements?.(table, Option.none()) ?? []), ...definitions.flatMap(({ column, comment }) => comment.statements?.(table, Option.some(column.name)) ?? [])],
-            create: ({
-                target = quoted,
-                elements = [],
-                autoincrement = false,
-                inline = Function.constTrue,
-                claimed = { identity, fields: [] },
-            }: {
-                readonly target?: (name: string) => Statement.Fragment;
-                readonly elements?: readonly Statement.Fragment[];
-                readonly autoincrement?: boolean;
-                readonly inline?: (link: { readonly name: string }) => boolean;
-                readonly claimed?: { readonly identity: Identity; readonly fields: readonly { readonly definition: { readonly column: { readonly name: string } }; readonly identity: Identity }[] };
-            } = {}) => {
-                const stamps = new Map(claimed.fields.map((field) => [field.definition.column.name, field.identity]));
-                const columns = definitions.map((definition) => definition.written(stamps.get(definition.column.name) ?? definition.identity));
-                const primary = sql`PRIMARY KEY (${sql.csv(declared.key.map(quoted))}${sql.literal(autoincrement ? ' AUTOINCREMENT' : '')})`;
-                const formatConstraint = engine.constraint;
-                const constraints =
-                    formatConstraint === undefined
-                        ? []
-                        : foreignKeysFor(target)
-                              .filter(inline)
-                              .map(({ name, text }) => formatConstraint(sql, name, text));
-                const marked = engine.comment(sql, declared.name, claimed.identity);
-                return sql`${sql.join(' ', false)([sql`CREATE TABLE ${target(declared.name)}${marked.inline ?? sql.literal('')} (${sql.csv([...columns, ...elements, primary, ...constraints])})${engine.suffix?.(sql, declared) ?? sql.literal('')}`, ...(marked.trailing ?? [])])}`;
-            },
-        },
-    }));
-};
 
 // --- [DIFF]
 
@@ -450,7 +449,7 @@ const diffTable = <L extends ObservedTable>({ item: { table }, live, owned, iden
     const matchedColumns = matchLive(
         live.columns,
         table.declared.retired.columns,
-        table.ddl.definitions.map((definition) => ({ definition, name: definition.column.name, renamedFrom: definition.column.renamedFrom, identity: definition.identity })),
+        table.definitions.map((definition) => ({ definition, name: definition.column.name, renamedFrom: definition.column.renamedFrom, identity: definition.identity })),
     );
     const fields = matchedColumns.found.map((match) => ({
         definition: match.item.definition,
@@ -494,7 +493,7 @@ const orderCreated = (unordered: readonly CompiledTable[]) => {
     const nodes = unordered.map((data, index) => ({ index, data }));
     const edges = unordered
         .flatMap((entry, target) =>
-            Array.filterMap(entry.ddl.foreignKeys, (data) => {
+            Array.filterMap(entry.foreignKeys, (data) => {
                 const source = positions.get(data.target);
                 return source === undefined || source === target ? Result.failVoid : Result.succeed({ source, target, data });
             }),

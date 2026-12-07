@@ -7,7 +7,7 @@ import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
 import type { Engine } from '#/engine';
 import { ReconciliationError } from '#/errors';
-import { Identity, Reconciliation } from '#/reconciliation';
+import { Reconciliation } from '#/reconciliation';
 import { Table } from '#/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -70,7 +70,7 @@ const Environment = Schema.Struct({
 });
 class PgObject extends Schema.Class<PgObject, { readonly brand: unique symbol }>('PgObject')({ name: Schema.String, comment: Schema.OptionFromNullOr(Schema.String) }) {
     get identity() {
-        return Option.flatMap(this.comment, Identity.decode);
+        return Option.flatMap(this.comment, Reconciliation.Identity.decode);
     }
 }
 class PgAttribute extends PgObject.extend<PgAttribute>('PgAttribute')({
@@ -172,7 +172,7 @@ const formatComment = (sql: SqlClient.SqlClient, table: Statement.Fragment, colu
     const target = Option.match(column, { onNone: () => sql`TABLE ${table}`, onSome: (name) => sql`COLUMN ${table}.${sql(name)}` });
     return sql`COMMENT ON ${target} IS ${sql.literal(Option.match(text, { onNone: () => 'NULL', onSome: Reconciliation.literal }))}`;
 };
-const formatStamps = (sql: SqlClient.SqlClient, table: Statement.Fragment, column: Option.Option<string>, name: string, recorded: Option.Option<Identity>, identity: Identity) => {
+const formatStamps = (sql: SqlClient.SqlClient, table: Statement.Fragment, column: Option.Option<string>, name: string, recorded: Option.Option<typeof Reconciliation.Identity.Type>, identity: typeof Reconciliation.Identity.Type) => {
     const text = Equal.equals(identity, { origin: name, generation: 0 }) ? Option.none() : Option.some(Formatter.formatJson(identity));
     return Option.contains(recorded, identity) || (Option.isNone(text) && Option.isNone(recorded)) ? [] : [formatComment(sql, table, column, text)];
 };
