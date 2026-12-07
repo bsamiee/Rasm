@@ -13,16 +13,19 @@ postinstall = ["mise deps install"]
 [settings]
 enable_tools = [
     "carapace",
+    "claude",
     "conda:openssh",
     "conda:zsh",
     "gh",
     "github:docker/buildx",
     "github:harehare/mq",
     "http:docker-cli",
+    "http:emsdk",
     "jq",
     "jscpd",
     "node",
     "pnpm",
+    "pulumi",
     "rust",
     "sd",
     "uv",
@@ -32,5 +35,6 @@ enable_tools = [
 # --- [TOOLS] ----------------------------------------------------------------------------
 
 [tools]
+claude      = "latest"
 "conda:zsh" = { os = ["linux"], version = "latest" }
 rust        = { profile = "minimal", version = "{{ read_toml(path=config_root ~ '/rust-toolchain.toml')['toolchain']['channel'] }}" } # Nx graph's cargo metadata call needs the pinned nightly to parse bindeps manifests

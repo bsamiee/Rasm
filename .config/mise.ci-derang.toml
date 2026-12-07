@@ -3,6 +3,9 @@
 [deps]
 disable = ["ast-grep", "blender", "nx-swift", "playwright", "uv", "vcpkg"]
 
+[deps.python]
+run = '''uv python install --no-bin "{{ read_toml(path=config_root ~ '/pyproject.toml')['project']['requires-python'] }}"''' # Derang's Python cases debug the interpreter uv finds for the root requires-python, which the disabled uv provider installs in other environments
+
 # --- [SETTINGS] -------------------------------------------------------------------------
 
 [settings]

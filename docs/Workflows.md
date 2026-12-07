@@ -28,7 +28,7 @@ Rules every workflow follows:
 - Job `plan` resolves the comparison base through `.github/actions/resolve-base`, then runs `ci.jq` `plan` over files changed since it
 - `resolve-base` returns `HEAD^1` of a pull request merge ref, or the nearest first-parent ancestor with a green push run of the calling workflow
 - Empty bases fire trigger `all`, so every row runs full `nx run-many` and `hk check --all`
-- Rows select projects from `project-graph.json` metadata through `ci.jq` `members`, excluding Claude Code hook projects and their dependents
+- Rows select projects from `project-graph.json` metadata through `ci.jq` `members`
 - Job `unreal` runs on pushes and dispatches when selector `unreal` fires, one matrix entry per Unreal Engine version in tracked `.uproject` files
 - Job `gate`, named `CI`, is the required status check
 

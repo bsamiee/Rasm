@@ -14,6 +14,7 @@ postinstall = ["mise deps install"]
 enable_tools = [
     "gh",
     "hk",
+    "http:emsdk",
     "jq",
     "node",
     "pnpm",

@@ -139,13 +139,10 @@ def members($group; $affected):
     def suite($ecosystem): .data.root == "tests/products/developer/nx/\($ecosystem)";
     def browser: techs(["playwright", "webdriverio", "webdriver"]) or host == "browser";
     ($affected | INDEX(.)) as $in
-    | (reduce (.dependencies | to_entries[] | .key as $from | .value[].target | {$from, to: .}) as $edge ({}; .[$edge.to] += [$edge.from])) as $users
-    | ([.nodes[] | select(host == "claude-code" or tech("claude-code")) | .name] | INDEX(.)) as $seeds
-    | ($seeds | until(. as $set | all(keys[] | $users[.][]?; $set[.]); reduce (keys[] | $users[.][]?) as $name (.; .[$name] = $name))) as $claude
     | [.nodes[] | select($in[.name])] as $nodes
     | {
         list: [$nodes[] | select(.data.root != ".") | select(
-            if $group == "ts" then runs("linux") and ($claude[.name] | not) and (browser | not) and (suite("dotnet") or suite("cpp") or suite("python") or suite("rust") | not) and (host == null or host == "adobe") and techs(["typescript", "vite", "vitest", "chrome", "uxp", "pulumi", "docker", "cloudflare", "npm"]) and (techs(["rust", "python", "blender", "dotnet", "cpp", "unreal"]) | not)
+            if $group == "ts" then runs("linux") and (browser | not) and (suite("dotnet") or suite("cpp") or suite("python") or suite("rust") | not) and (host == null or host == "adobe") and techs(["typescript", "vite", "vitest", "chrome", "uxp", "pulumi", "docker", "cloudflare", "npm"]) and (techs(["rust", "python", "blender", "dotnet", "cpp", "unreal"]) | not)
             elif $group == "python" then runs("linux") and (tech("python") or tech("blender")) or suite("python")
             elif $group == "dotnet-linux" then runs("linux") and host == null and tech("dotnet") or suite("dotnet")
             elif $group == "dotnet-darwin" then only("darwin") and host == null and tech("dotnet")
@@ -156,7 +153,7 @@ def members($group; $affected):
             elif $group == "rust-win32" then runs("win32") and tech("rust")
             elif $group == "rust-darwin" then only("darwin") and tech("rust")
             elif $group == "browser" then browser
-            elif $group == "apple" then only("darwin") and ($claude[.name] | not) and host == null and techs(["swift", "xcode", "typescript", "vite", "vitest"])
+            elif $group == "apple" then only("darwin") and host == null and techs(["swift", "xcode", "typescript", "vite", "vitest"])
             elif $group == "unreal" then tech("unreal")
             else error("members: unknown group \($group)") end
         ) | .name] | join(","),

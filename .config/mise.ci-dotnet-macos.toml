@@ -14,6 +14,7 @@ postinstall = ["mise deps install"]
 enable_tools = [
     "cargo:svg_to_ico",
     "cmake",
+    "conda:clang-tools",
     "conda:clangxx",
     "dotnet",
     "dotnet:ClangSharpPInvokeGenerator",

@@ -150,7 +150,6 @@ Written compiler options:
 - UXP macro imports reference `tsconfig.node.json`, and files shared across Node and UXP use `.shared.ts` and `tsconfig.shared.json`
 - ExtendScript programs use `lib: ["es5"]` over ES3 with `es5-shim` and `es5-sham`; Vite and swc targets derive from `UxpManifest.engine`
 - Claude Code hook programs list generated `.artifacts/claude-code` declarations from `@rasm/claude-code:typegen` in `files`
-- CI excludes projects carrying or depending on `claude-code` host or technology metadata because runners lack local declarations
 - `@rasm/nx-typescript` infers `build` for emitting programs and `check` for `noEmit` programs
 - Multi-program packages run `tsc` in declared order so concurrent reference builds never truncate shared `.d.ts` files
 
