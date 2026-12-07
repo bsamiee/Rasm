@@ -1,5 +1,5 @@
 import { ATTR_ERROR_TYPE, ERROR_TYPE_VALUE_OTHER } from '@opentelemetry/semantic-conventions';
-import { Cause, Clock, Duration, Effect, Exit, Metric, Option, Predicate, Result, Stream, String } from 'effect';
+import { Array, Cause, Clock, Data, Duration, Effect, Exit, Metric, Option, Predicate, Result, Stream, String, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,52 +17,47 @@ interface OperationMetricsOptions {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class OperationMetrics<Count extends Metric.Counter<number> | undefined = undefined> {
+class OperationMetrics<Count extends Metric.Counter<number> | undefined = undefined> extends Data.Class<{
+    readonly duration: Metric.Histogram<Duration.Duration>;
+    readonly count: Count;
+    readonly attributes: Metric.Metric.AttributeSet;
+    readonly exitAttributes: (exit: Exit.Exit<unknown, unknown>) => Metric.Metric.AttributeSet;
+}> {
     // --- [CLASSIFICATION]
 
     static readonly errorType = (cause: Cause.Cause<unknown>): string => {
         const value = cause.pipe(Cause.findError, Result.orElse(Cause.findDefect), Result.getOrUndefined);
-        const tagged = Predicate.hasProperty(value, '_tag') && Predicate.isString(value._tag) && String.isNonEmpty(value._tag) ? Option.some(value._tag) : Option.none<string>();
-        const label = Option.getOrElse(tagged, () => (Error.isError(value) && String.isNonEmpty(value.name) ? value.name : ERROR_TYPE_VALUE_OTHER));
-        return Cause.hasInterruptsOnly(cause) ? 'cancelled' : label;
+        return Option.liftPredicate(cause, Cause.hasInterruptsOnly).pipe(
+            Option.as('cancelled'),
+            Option.orElse(() => Option.liftPredicate(value, Predicate.hasProperty('_tag')).pipe(Option.map(Struct.get('_tag')), Option.filter(Predicate.isString), Option.filter(String.isNonEmpty))),
+            Option.orElse(() => Option.liftPredicate(value, Error.isError).pipe(Option.map(Struct.get('name')), Option.filter(String.isNonEmpty))),
+            Option.getOrElse(() => ERROR_TYPE_VALUE_OTHER),
+        );
     };
 
-    static readonly failureAttributes = (exit: Exit.Exit<unknown, unknown>): Metric.Metric.AttributeSet => (Exit.isSuccess(exit) ? {} : { [ATTR_ERROR_TYPE]: OperationMetrics.errorType(exit.cause) });
+    static readonly failureAttributes = (exit: Exit.Exit<unknown, unknown>): Metric.Metric.AttributeSet => Exit.match(exit, { onSuccess: () => ({}), onFailure: (cause) => ({ [ATTR_ERROR_TYPE]: OperationMetrics.errorType(cause) }) });
 
     // --- [CONSTRUCTORS]
 
     static make(options: OperationMetricsOptions & { readonly count: MetricDescriptor }): OperationMetrics<Metric.Counter<number>>;
     static make(options: OperationMetricsOptions & { readonly count?: undefined }): OperationMetrics<undefined>;
     static make(options: OperationMetricsOptions): OperationMetrics<Metric.Counter<number> | undefined>;
-    static make(options: OperationMetricsOptions): OperationMetrics<Metric.Counter<number> | undefined> {
-        const duration = Metric.mapInput(
-            Metric.histogram(options.duration.name, {
-                description: options.duration.description,
-                boundaries: options.duration.boundaries,
-            }),
-            Duration.toSeconds,
-        );
-        return new OperationMetrics(duration, options.count === undefined ? undefined : Metric.counter(options.count.name, { description: options.count.description, incremental: true }), options.attributes ?? {}, options.exitAttributes ?? OperationMetrics.failureAttributes);
-    }
-
-    readonly duration: Metric.Histogram<Duration.Duration>;
-    readonly count: Count;
-    readonly #attributes: Metric.Metric.AttributeSet;
-    readonly #exitAttributes: (exit: Exit.Exit<unknown, unknown>) => Metric.Metric.AttributeSet;
-
-    private constructor(duration: Metric.Histogram<Duration.Duration>, count: Count, attributes: Metric.Metric.AttributeSet, exitAttributes: (exit: Exit.Exit<unknown, unknown>) => Metric.Metric.AttributeSet) {
-        this.duration = duration;
-        this.count = count;
-        this.#attributes = attributes;
-        this.#exitAttributes = exitAttributes;
+    static make({ duration, count, attributes = {}, exitAttributes = OperationMetrics.failureAttributes }: OperationMetricsOptions): OperationMetrics<Metric.Counter<number> | undefined> {
+        return new OperationMetrics({
+            duration: Metric.mapInput(Metric.histogram(duration.name, { description: duration.description, boundaries: duration.boundaries }), Duration.toSeconds),
+            count: Option.fromUndefinedOr(count).pipe(
+                Option.map((counter) => Metric.counter(counter.name, { description: counter.description, incremental: true })),
+                Option.getOrUndefined,
+            ),
+            attributes,
+            exitAttributes,
+        });
     }
 
     // --- [OPERATIONS]
 
     record(elapsed: Duration.Duration, exit: Exit.Exit<unknown, unknown>, attributes?: Metric.Metric.AttributeSet): Effect.Effect<void> {
-        const merged = { ...this.#attributes, ...attributes, ...this.#exitAttributes(exit) };
-        const update = this.count === undefined ? Metric.update(this.duration, elapsed) : this.count.pipe(Metric.update(1), Effect.andThen(Metric.update(this.duration, elapsed)));
-        return Effect.updateService(update, Metric.CurrentMetricAttributes, (current) => ({ ...current, ...merged }));
+        return Effect.all([...Array.fromNullishOr(this.count).map(Metric.update(1)), Metric.update(this.duration, elapsed)], { discard: true }).pipe(Effect.updateService(Metric.CurrentMetricAttributes, (current) => ({ ...current, ...this.attributes, ...attributes, ...this.exitAttributes(exit) })));
     }
 
     measure<A, E, R>(effect: Effect.Effect<A, E, R>, attributes?: Metric.Metric.AttributeSet): Effect.Effect<A, E, R> {
