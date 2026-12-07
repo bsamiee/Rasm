@@ -1,4 +1,3 @@
-import { homedir } from 'node:os';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { classifyErrno } from '@rasm/process/errno';
@@ -10,9 +9,9 @@ import { type ChildProcessSpawner, CommandLine } from 'effect/process';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MOD = {
-    '.claude-plugin/plugin.json': '{ "name": "typegen" }',
-    'hooks/hooks.json': '{ "modules": ["./register.js"] }',
-    'hooks/register.js': 'export function register() {}\n',
+    'mod/.claude-plugin/plugin.json': '{ "name": "typegen" }',
+    'mod/hooks/hooks.json': '{ "modules": ["./register.js"] }',
+    'mod/hooks/register.js': 'export function register() {}\n',
 } as const;
 const TERMINAL: Record.ReadonlyRecord<string, (argv: readonly [program: string, ...args: readonly string[]]) => Result.Result<readonly [program: string, ...args: readonly string[]], CommandLine.CommandLineError>> = {
     darwin: (argv) => Result.succeed(['script', '-e', '-q', '/dev/null', ...argv]),
@@ -21,7 +20,7 @@ const TERMINAL: Record.ReadonlyRecord<string, (argv: readonly [program: string, 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Trusted = (root: string) => Schema.fromJsonString(Schema.Struct({ projects: Schema.Struct({ [root]: Schema.Struct({ hasTrustDialogAccepted: Schema.Literal(true) }) }) }));
+const Trusted = (folder: string) => Schema.fromJsonString(Schema.Struct({ projects: Schema.Struct({ [folder]: Schema.Struct({ hasTrustDialogAccepted: Schema.Literal(true) }) }) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,21 +43,19 @@ const hangUp = Effect.fnUntraced(function* (session: ChildProcessSpawner.ChildPr
 if (import.meta.main) {
     runMain(
         Effect.gen(function* () {
-            const [fs, path, root, configDir] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.String('NX_WORKSPACE_ROOT'), Config.withDefault(Config.String('CLAUDE_CONFIG_DIR'), homedir())]);
+            const [fs, path, root] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.String('NX_WORKSPACE_ROOT')]);
             const terminal = yield* Effect.fromOption(Record.get(TERMINAL, process.platform), () => new Cause.NoSuchElementError(`unsupported platform: ${process.platform}`));
-            yield* fs.readFileString(path.join(configDir, '.claude.json')).pipe(
-                Effect.flatMap(Schema.decodeEffect(Trusted(root))),
-                Effect.mapError((cause) => new Cause.UnknownError(cause, `untrusted workspace: ${root}\nfix: run claude in ${root} and accept its trust dialog`)),
-            );
-            const mod = yield* fs.makeTempDirectoryScoped({ prefix: 'claude-code-typegen-' });
+            const folder = yield* fs.makeTempDirectoryScoped({ prefix: 'claude-code-typegen-' }).pipe(Effect.flatMap(fs.realPath));
+            const trusted = yield* Schema.encodeEffect(Trusted(folder))({ projects: { [folder]: { hasTrustDialogAccepted: true } } }).pipe(Effect.orDie);
             yield* Effect.forEach(
-                Record.toEntries(MOD),
+                Record.toEntries({ ...MOD, '.claude.json': trusted }),
                 ([file, text]) => {
-                    const at = path.join(mod, file);
+                    const at = path.join(folder, file);
                     return fs.makeDirectory(path.dirname(at), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(at, text)));
                 },
                 { discard: true },
             );
+            const mod = path.join(folder, 'mod');
             const manifest = path.join(mod, '.claude-plugin');
             const declarations = path.join('types', 'claude-code', 'index.d.ts');
             const watching = yield* Latch.make();
@@ -76,7 +73,7 @@ if (import.meta.main) {
                 );
             yield* watching.await;
             const argv = yield* Effect.fromResult(terminal(['claude', '--plugin-dir', mod, '--strict-mcp-config', '--setting-sources', '']));
-            const session = yield* Effect.acquireRelease(spawn(argv, { cwd: root, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: false }), (started) => Effect.orDie(hangUp(started)));
+            const session = yield* Effect.acquireRelease(spawn(argv, { cwd: folder, env: { CLAUDE_CONFIG_DIR: folder }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: false }), (started) => Effect.orDie(hangUp(started)));
             const written = yield* watcher.pipe(Fiber.join, Effect.raceFirst(Effect.as(session.exitStatus, Option.none())));
             yield* Effect.fromOption(written, () => new Cause.NoSuchElementError(`session ended before writing: ${declarations}`));
             const into = path.join(root, '.artifacts', 'claude-code', path.basename(declarations));
