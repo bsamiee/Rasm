@@ -14,7 +14,7 @@ import {
     type ServiceInputTypes,
     type ServiceOutputTypes,
 } from '@aws-sdk/client-s3';
-import { Array, Boolean, ByteSize, Config, DateTime, Effect, Match, Option, Record, Redacted, type Scope, Stream, UndefinedOr } from 'effect';
+import { Array, ByteSize, Config, DateTime, Effect, Match, Option, Record, Redacted, type Scope, Stream, UndefinedOr } from 'effect';
 import { isSha256Base64 } from 'partial-content';
 import { s3Store } from 'partial-content/s3';
 import { StorageError } from '#/error';
@@ -147,11 +147,7 @@ const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters
             const info = objectInfo(key, result.ContentRange === undefined ? result : { ...result, ChecksumSHA256: undefined });
             return yield* Option.fromUndefinedOr(result.Body).pipe(
                 Option.match({
-                    onNone: () =>
-                        Boolean.match((result.ContentLength ?? 0) > 0, {
-                            onTrue: () => StorageError.of({ reason: { _tag: 'Unavailable' }, operation: 'get', key }),
-                            onFalse: () => Effect.succeed(ObjectStorage.read(info, Stream.empty)),
-                        }),
+                    onNone: () => ((result.ContentLength ?? 0) > 0 ? StorageError.of({ reason: { _tag: 'Unavailable' }, operation: 'get', key }) : Effect.succeed(ObjectStorage.read(info, Stream.empty))),
                     onSome: (body) =>
                         Effect.succeed(
                             ObjectStorage.read(

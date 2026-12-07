@@ -1,4 +1,4 @@
-import { Boolean, ByteSize, Context, DateTime, Effect, Layer, Option, Record, Stream } from 'effect';
+import { ByteSize, Context, DateTime, Effect, Layer, Option, Record, Stream } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { type MemoryObject, memoryStore } from 'partial-content/memory';
@@ -73,10 +73,8 @@ const Memory = {
                     const [hash, now] = yield* Effect.all([digester.digest(Digest.sha256, bytes), DateTime.now]);
                     const existing = entries.get(key);
                     const preconditionFailed = (options.ifNoneMatch === '*' && existing !== undefined) || (options.ifMatch !== undefined && (existing === undefined || (options.ifMatch !== '*' && existing.info.etag !== options.ifMatch)));
-                    return yield* Boolean.match(preconditionFailed, {
-                        onTrue: () => StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key }),
-                        onFalse: () => Effect.succeed(store(key, bytes, Base64.encode(hash), now, options)),
-                    });
+                    yield* preconditionFailed ? StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key }) : Effect.void;
+                    return store(key, bytes, Base64.encode(hash), now, options);
                 });
                 yield* Effect.forEach(Record.toEntries(initial), ([key, value]) => put(key, value), { concurrency: 'unbounded', discard: true });
                 return {
@@ -84,10 +82,7 @@ const Memory = {
                     head: (key) => Effect.sync(() => Option.fromUndefinedOr(entries.get(key)?.info)),
                     get: Effect.fnUntraced(function* (key, options = {}) {
                         const entry = yield* Option.fromUndefinedOr(entries.get(key)).pipe(Effect.fromOption(() => StorageError.of({ reason: { _tag: 'NotFound' }, operation: 'get', key })));
-                        yield* Boolean.match(options.ifMatch !== undefined && options.ifMatch !== '*' && entry.info.etag !== options.ifMatch, {
-                            onTrue: () => StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key }),
-                            onFalse: () => Effect.void,
-                        });
+                        yield* options.ifMatch !== undefined && options.ifMatch !== '*' && entry.info.etag !== options.ifMatch ? StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key }) : Effect.void;
                         return yield* Option.fromUndefinedOr(options.range).pipe(
                             Option.match({
                                 onNone: () => Effect.succeed(ObjectStorage.read(entry.info, entry.bytes.byteLength === 0 ? Stream.empty : Stream.suspend(() => Stream.make(new Uint8Array(entry.bytes))))),
@@ -101,16 +96,11 @@ const Memory = {
                     copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options = {}) {
                         const source = yield* Option.fromUndefinedOr(entries.get(sourceKey)).pipe(Effect.fromOption(() => StorageError.of({ reason: { _tag: 'NotFound' }, operation: 'copy', key: sourceKey })));
                         const now = yield* DateTime.now;
-                        return yield* Boolean.match(options.ifNoneMatch === '*' && entries.has(destinationKey), {
-                            onTrue: () => StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'copy', key: destinationKey }),
-                            onFalse: () =>
-                                Effect.succeed(
-                                    store(destinationKey, source.bytes, source.info.digest, now, {
-                                        contentType: options.contentType ?? source.info.contentType,
-                                        contentEncoding: source.info.contentEncoding,
-                                        metadata: options.metadata ?? source.info.metadata,
-                                    }),
-                                ),
+                        yield* options.ifNoneMatch === '*' && entries.has(destinationKey) ? StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'copy', key: destinationKey }) : Effect.void;
+                        return store(destinationKey, source.bytes, source.info.digest, now, {
+                            contentType: options.contentType ?? source.info.contentType,
+                            contentEncoding: source.info.contentEncoding,
+                            metadata: options.metadata ?? source.info.metadata,
                         });
                     }),
                     list: (options = {}) => Stream.suspend(() => Stream.fromIterable(ObjectStorage.groupEntries(entries.values(), ({ info }) => info.key, options).map((entry) => (entry._tag === 'Prefix' ? entry : { _tag: 'Object' as const, info: entry.item.info })))),

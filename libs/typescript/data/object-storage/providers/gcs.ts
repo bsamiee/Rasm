@@ -1,5 +1,5 @@
 import { GaxiosError, type PreconditionOptions, Storage, type StorageOptions } from '@google-cloud/storage';
-import { Boolean, ByteSize, Config, DateTime, Effect, Match, Option, Predicate, Record, Schema, Stream } from 'effect';
+import { ByteSize, Config, DateTime, Effect, Match, Option, Predicate, Record, Schema, Stream } from 'effect';
 import { gcsStore } from 'partial-content/gcs';
 import { StorageError } from '#/error';
 import { ObjectStorage } from '#/storage';
@@ -114,10 +114,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
         get: Effect.fnUntraced(function* (key, options = {}) {
             const [metadata] = yield* Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: gcsError('get', key) });
             const info = fileInfo(key, metadata, config.digestMetadataKey);
-            yield* Boolean.match(options.ifMatch !== undefined && options.ifMatch !== '*' && info.etag !== options.ifMatch, {
-                onTrue: () => StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key }),
-                onFalse: () => Effect.void,
-            });
+            yield* options.ifMatch !== undefined && options.ifMatch !== '*' && info.etag !== options.ifMatch ? StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key }) : Effect.void;
             const range = options.range === undefined ? Option.none() : Option.some(yield* ObjectStorage.clampRange(key, options.range, info.size));
             const pinned = metadata.generation === undefined ? bucket.file(key) : bucket.file(key, { generation: metadata.generation });
             const readOptions = Option.match(range, { onNone: () => ({}), onSome: ({ start, end }) => ({ start, end }) });
@@ -131,10 +128,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
         put: Effect.fnUntraced(function* (key, body, options = {}) {
             const current =
                 options.ifMatch === undefined ? undefined : (yield* Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: gcsError('put', key) }).pipe(Effect.catchReason('StorageError', 'NotFound', () => StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key }))))[0];
-            yield* Boolean.match(options.ifMatch !== undefined && ((options.ifMatch !== '*' && current?.etag !== options.ifMatch) || current?.generation === undefined), {
-                onTrue: () => StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key }),
-                onFalse: () => Effect.void,
-            });
+            yield* options.ifMatch !== undefined && ((options.ifMatch !== '*' && current?.etag !== options.ifMatch) || current?.generation === undefined) ? StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key }) : Effect.void;
             const preconditionOpts: PreconditionOptions | undefined = Match.value({
                 generation: current?.generation,
                 metageneration: current?.metageneration,
@@ -162,10 +156,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                     }),
                 catch: gcsError('put', key),
             });
-            return yield* Boolean.match(file.metadata.etag !== undefined || file.metadata.size !== undefined, {
-                onTrue: () => Effect.succeed(fileInfo(key, file.metadata, config.digestMetadataKey)),
-                onFalse: () => head(key).pipe(Effect.flatMap(Effect.fromOption(() => StorageError.of({ reason: { _tag: 'Unavailable' }, operation: 'put', key })))),
-            });
+            return file.metadata.etag !== undefined || file.metadata.size !== undefined ? fileInfo(key, file.metadata, config.digestMetadataKey) : yield* head(key).pipe(Effect.flatMap(Effect.fromOption(() => StorageError.of({ reason: { _tag: 'Unavailable' }, operation: 'put', key }))));
         }),
         delete: deleteOne,
         deleteMany: (keys) => Effect.forEach(keys, deleteOne, { concurrency: 16, discard: true }),
@@ -218,10 +209,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                 }),
             ),
         sign: Effect.fnUntraced(function* (target, options = {}) {
-            yield* Boolean.match(target._tag === 'GetObject' || target._tag === 'PutObject', {
-                onTrue: () => Effect.void,
-                onFalse: () => StorageError.of({ reason: { _tag: 'Unsupported', detail: `GCS V4 signing does not support ${target._tag}` }, operation: 'sign', key: target.key }),
-            });
+            yield* target._tag === 'GetObject' || target._tag === 'PutObject' ? Effect.void : StorageError.of({ reason: { _tag: 'Unsupported', detail: `GCS V4 signing does not support ${target._tag}` }, operation: 'sign', key: target.key });
             const duration = yield* ObjectStorage.signExpiry(target.key, options.expiresIn);
             const now = yield* DateTime.now;
             const accessibleAt = DateTime.toDateUtc(now);

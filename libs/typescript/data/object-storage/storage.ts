@@ -1,5 +1,5 @@
 import { AwsClient } from 'aws4fetch';
-import { Array, Boolean, Bytes, ByteSize, Cause, Config, Context, type DateTime, Duration, Effect, Layer, Match, Option, Order, pipe, Predicate, type Record, Redacted, Result, Schema, type Scope, Stream } from 'effect';
+import { Array, Bytes, ByteSize, Cause, Config, Context, type DateTime, Duration, Effect, Layer, Match, Option, Order, pipe, Predicate, type Record, Redacted, Result, Schema, type Scope, Stream } from 'effect';
 import { Headers, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';
 import { type ObjectStore, parseRetryAfterSeconds } from 'partial-content';
 import { type ServeContext, type ServeObjectOptions, serveObjectRaw } from 'partial-content/web';
@@ -86,17 +86,15 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
             put: (key: string, body: ObjectBody, options?: Parameters<Backend['put']>[2]) => (options?.ifMatch !== undefined && options.ifNoneMatch === '*' ? StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key }) : put(key, body, options)),
             list: (options: Parameters<Backend['list']>[0] = {}) => {
                 const limit = options.limit === undefined || options.limit === Number.POSITIVE_INFINITY ? undefined : Math.floor(options.limit);
-                return Boolean.match(limit !== undefined && !(limit > 0), {
-                    onTrue: () => Stream.empty,
-                    onFalse: () => {
-                        const entries = list({
-                            ...(options.prefix !== undefined && options.prefix.length > 0 ? { prefix: options.prefix } : {}),
-                            ...(options.delimiter !== undefined && options.delimiter.length > 0 ? { delimiter: options.delimiter } : {}),
-                            ...(limit === undefined ? {} : { limit }),
-                        });
-                        return limit === undefined ? entries : Stream.take(entries, limit);
-                    },
-                });
+                const runList = () => {
+                    const entries = list({
+                        ...(options.prefix !== undefined && options.prefix.length > 0 ? { prefix: options.prefix } : {}),
+                        ...(options.delimiter !== undefined && options.delimiter.length > 0 ? { delimiter: options.delimiter } : {}),
+                        ...(limit === undefined ? {} : { limit }),
+                    });
+                    return limit === undefined ? entries : Stream.take(entries, limit);
+                };
+                return limit !== undefined && !(limit > 0) ? Stream.empty : runList();
             },
             endpoint: endpoint ?? StorageError.of({ reason: { _tag: 'Unsupported', detail: 'provider exposes no HTTP endpoint' }, operation: 'endpoint' }),
             abortUpload: abortUpload ?? ((key: string) => StorageError.of({ reason: { _tag: 'Unsupported', detail: 'provider does not support S3 multipart abort' }, operation: 'abort', key })),
@@ -161,25 +159,17 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
     static readonly retryAfter = (value: unknown): Option.Option<Duration.Duration> => Option.map(Option.fromUndefinedOr(parseRetryAfterSeconds(value, { allowHttpDate: true })), Duration.seconds);
     static readonly signExpiry = (key: string, expiresIn?: Duration.Input, maximum: Duration.Duration = SIGN_EXPIRY.maximum): Effect.Effect<Duration.Duration, StorageError> => {
         const duration = expiresIn === undefined ? SIGN_EXPIRY.default : Duration.fromInputUnsafe(expiresIn);
-        return Boolean.match(!Duration.isFinite(duration) || Duration.isGreaterThan(duration, maximum), {
-            onTrue: () => StorageError.of({ reason: { _tag: 'Unsupported', detail: Duration.isFinite(duration) ? `signed URL expiry exceeds ${Duration.format(maximum)}` : 'signed URL expiry must be finite' }, operation: 'sign', key }),
-            onFalse: () => duration.pipe(Duration.max(SIGN_EXPIRY.minimum), Effect.succeed),
-        });
+        return Duration.isFinite(duration) && !Duration.isGreaterThan(duration, maximum)
+            ? duration.pipe(Duration.max(SIGN_EXPIRY.minimum), Effect.succeed)
+            : StorageError.of({ reason: { _tag: 'Unsupported', detail: Duration.isFinite(duration) ? `signed URL expiry exceeds ${Duration.format(maximum)}` : 'signed URL expiry must be finite' }, operation: 'sign', key });
     };
-    static readonly clampRange = (key: string, range: { readonly start: number; readonly end?: number }, totalSize: ByteSize.ByteSize): Effect.Effect<{ readonly start: number; readonly end: number; readonly length: number }, StorageError> =>
-        Boolean.match(isValidRange(range), {
-            onFalse: () => StorageError.of({ reason: { _tag: 'Unsupported', detail: `invalid range ${range.start}-${range.end ?? ''}` }, operation: 'get', key }),
-            onTrue: () => {
-                const size = ByteSize.toNumberUnsafe(totalSize);
-                return Boolean.match(range.start >= size, {
-                    onTrue: () => StorageError.of({ reason: { _tag: 'Unsupported', detail: `range ${range.start}-${range.end ?? ''} is unsatisfiable for ${size} bytes` }, operation: 'get', key }),
-                    onFalse: () => {
-                        const end = Math.min(range.end ?? size - 1, size - 1);
-                        return Effect.succeed({ start: range.start, end, length: end - range.start + 1 });
-                    },
-                });
-            },
-        });
+    static readonly clampRange = Effect.fnUntraced(function* (key: string, range: { readonly start: number; readonly end?: number }, totalSize: ByteSize.ByteSize): Effect.fn.Return<{ readonly start: number; readonly end: number; readonly length: number }, StorageError> {
+        yield* isValidRange(range) ? Effect.void : StorageError.of({ reason: { _tag: 'Unsupported', detail: `invalid range ${range.start}-${range.end ?? ''}` }, operation: 'get', key });
+        const size = ByteSize.toNumberUnsafe(totalSize);
+        yield* range.start >= size ? StorageError.of({ reason: { _tag: 'Unsupported', detail: `range ${range.start}-${range.end ?? ''} is unsatisfiable for ${size} bytes` }, operation: 'get', key }) : Effect.void;
+        const end = Math.min(range.end ?? size - 1, size - 1);
+        return { start: range.start, end, length: end - range.start + 1 };
+    });
     static readonly groupEntries = <A>(items: Iterable<A>, keyOf: (item: A) => string, options: { readonly prefix?: string | undefined; readonly delimiter?: string | undefined } = {}): readonly ({ readonly _tag: 'Object'; readonly item: A } | { readonly _tag: 'Prefix'; readonly prefix: string })[] => {
         const prefix = options.prefix ?? '';
         const delimiter = options.delimiter !== undefined && options.delimiter.length > 0 ? options.delimiter : undefined;
