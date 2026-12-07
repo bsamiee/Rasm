@@ -151,13 +151,6 @@ const collectModuleStructSchemas = (program: ESTree.Program): { readonly structS
     return { structSchemas, staticStructSchemas };
 };
 
-const isExecutorCall = (callee: ESTree.Expression): boolean =>
-    Match.value(callee).pipe(
-        Match.when({ type: 'Identifier' }, (node) => node.name === 'executor'),
-        Match.when({ type: 'MemberExpression', computed: false }, (node) => node.object.type === 'Identifier' && node.object.name === 'executor' && node.property.type === 'Identifier' && node.property.name === 'batch'),
-        Match.orElse(() => false),
-    );
-
 const collectBindingNames = (pattern: ESTree.BindingPattern | ESTree.BindingRestElement): readonly string[] =>
     Match.value(pattern).pipe(
         Match.when({ type: 'Identifier' }, (node) => [node.name]),
@@ -197,13 +190,6 @@ const qualifiedNamePath = (name: ESTree.TSTypeName): Option.Option<string> =>
     Match.value(name).pipe(
         Match.when({ type: 'Identifier' }, (id) => Option.some(id.name)),
         Match.when({ type: 'TSQualifiedName' }, (qualified) => Option.map(qualifiedNamePath(qualified.left), (prefix) => `${prefix}.${qualified.right.name}`)),
-        Match.orElse(Option.none<string>),
-    );
-
-const memberExpressionPath = (node: ESTree.Expression | ESTree.Super): Option.Option<string> =>
-    Match.value(node).pipe(
-        Match.when({ type: 'Identifier' }, (id) => Option.some(id.name)),
-        Match.when({ type: 'MemberExpression', computed: false, property: { type: 'Identifier' } }, (member) => Option.map(memberExpressionPath(member.object), (prefix) => `${prefix}.${member.property.name}`)),
         Match.orElse(Option.none<string>),
     );
 
@@ -274,14 +260,9 @@ const preferSchemaOpaque = defineRule({
         },
     },
     createOnce: (context) => {
-        const fieldsRequired = new Set<string>();
         const pending: OpaquePendingEntry[] = [];
         let structSchemas: ReadonlySet<string> = new Set();
         let staticStructSchemas: ReadonlySet<string> = new Set();
-        const isKnownStruct = (name: string): boolean => structSchemas.has(name) || staticStructSchemas.has(name);
-        const requireFields = (name: string) => {
-            fieldsRequired.add(name);
-        };
         const queue = (entry: OpaquePendingEntry) => {
             pending.push(entry);
         };
@@ -289,22 +270,10 @@ const preferSchemaOpaque = defineRule({
             before: () => {
                 structSchemas = new Set();
                 staticStructSchemas = new Set();
-                fieldsRequired.clear();
                 pending.length = 0;
             },
             Program: (program) => {
                 ({ structSchemas, staticStructSchemas } = collectModuleStructSchemas(program));
-            },
-            MemberExpression: (node) => {
-                whenSome(!node.computed && node.property.type === 'Identifier' && node.property.name === 'fields' ? Option.filter(memberExpressionPath(node.object), isKnownStruct) : Option.none(), requireFields);
-            },
-            TSQualifiedName: (node) => {
-                whenSome(node.right.name === 'fields' ? Option.filter(qualifiedNamePath(node.left), isKnownStruct) : Option.none(), requireFields);
-            },
-            CallExpression: (node) => {
-                const [first] = node.arguments;
-                const target = first?.type === 'Identifier' && structSchemas.has(first.name) && isExecutorCall(node.callee) ? first.name : undefined;
-                whenSome(Option.fromUndefinedOr(target), requireFields);
             },
             TSTypeQuery: (node) => {
                 const isUnionMemberAlias = node.parent.type === 'TSUnionType' && node.parent.parent.type === 'TSTypeAliasDeclaration';
@@ -326,9 +295,7 @@ const preferSchemaOpaque = defineRule({
                 whenSome(Option.fromUndefinedOr(target), (name) => queue({ node: node.id, name, messageId: 'preferOpaque' }));
             },
             'Program:exit': () => {
-                pending
-                    .filter(({ name }) => !fieldsRequired.has(name))
-                    .forEach(({ node, name, messageId }) => {
+                pending.forEach(({ node, name, messageId }) => {
                         context.report({ node, messageId, data: { name } });
                     });
             },
