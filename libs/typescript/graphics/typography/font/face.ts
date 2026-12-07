@@ -10,7 +10,6 @@ import { Layout } from '#/font/layout';
 import { Member } from '#/font/member';
 import { Metrics } from '#/font/metrics';
 import { Names } from '#/font/names';
-import type { FontSource } from '#/font/source';
 import { Tables } from '#/font/tables';
 import { Tag } from '#/font/tag';
 
@@ -18,7 +17,7 @@ import { Tag } from '#/font/tag';
 
 interface Identity {
     readonly digest: string;
-    readonly selection: FontSource['postscriptName'];
+    readonly selection: Source['postscriptName'];
     readonly instance: Instance;
 }
 
@@ -26,6 +25,7 @@ interface Identity {
 
 const Outlines = Schema.Literals(['glyf', 'CFF ', 'CFF2']);
 const MemberFvars = Schema.Array(Tables.mapFields(Struct.pick(['fvar'])));
+class Source extends Schema.Opaque<Source>()(Schema.Struct({ data: Schema.Uint8Array, postscriptName: Schema.OptionFromOptionalKey(Schema.String) })) {}
 class Instance extends Schema.Opaque<Instance>()(
     Schema.Struct({
         coordinates: Schema.Array(Schema.Finite)
@@ -53,18 +53,19 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     font: Schema.instanceOf(Font).pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded face omits font data'), encode: SchemaGetter.omit() })),
 }) {
     static readonly Instance = Instance;
+    static readonly Source = Source;
     static readonly #opened = MutableHashMap.empty<Identity, WeakRef<Face>>();
     static readonly #loading = MutableHashMap.empty<Identity, Deferred.Deferred<Face, TypographyError | Unmatched | Schema.SchemaError>>();
     static readonly #released = new FinalizationRegistry<Identity>((identity) => {
         Option.match(Face.#held(identity), { onNone: () => MutableHashMap.remove(Face.#opened, identity), onSome: Function.constVoid });
     });
     static readonly #held = (identity: Identity) => MutableHashMap.get(Face.#opened, identity).pipe(Option.flatMapNullishOr((opened) => opened.deref()));
-    static readonly open = Effect.fn('Face.open')(function* (source: FontSource, instance: Instance = Instance.make({})) {
+    static readonly open = Effect.fn('Face.open')(function* (source: Source, instance: Instance = Instance.make({})) {
         const digest = yield* Digest.Digest;
         const identity: Identity = { digest: yield* digest.digestHex(Digest.sha256, source.data), selection: source.postscriptName, instance };
         return yield* Option.match(Face.#held(identity), { onSome: Effect.succeed, onNone: () => MutableHashMap.get(Face.#loading, identity).pipe(Option.match({ onSome: Deferred.await, onNone: () => Face.#load(identity, source, instance) })) });
     });
-    static readonly #load = (identity: Identity, source: FontSource, instance: Instance) =>
+    static readonly #load = (identity: Identity, source: Source, instance: Instance) =>
         Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
                 const deferred = Deferred.makeUnsafe<Face, TypographyError | Unmatched | Schema.SchemaError>();
@@ -82,7 +83,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
                 return yield* exit;
             }),
         );
-    static readonly #read = Effect.fnUntraced(function* (source: FontSource, instance: Instance) {
+    static readonly #read = Effect.fnUntraced(function* (source: Source, instance: Instance) {
         const subject = Option.getOrElse(source.postscriptName, () => 'default face');
         const raw = yield* Effect.try({ try: () => create(source.data), catch: TypographyError.unreadable(subject) });
         const container = yield* Tables.snapshot(raw, ['type', 'fonts'], subject).pipe(Effect.flatMap((snap) => Schema.decodeUnknownEffect(Tables.Container)(snap, { errors: 'all' })));

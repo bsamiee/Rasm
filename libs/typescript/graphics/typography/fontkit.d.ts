@@ -1,5 +1,3 @@
 declare module 'fontkit' {
-    import type { FontSource } from '#/font/source';
-
-    export function create(buffer: FontSource['data']): unknown;
+    export function create(buffer: Uint8Array): unknown;
 }
