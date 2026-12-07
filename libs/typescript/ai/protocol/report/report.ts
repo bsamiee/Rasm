@@ -22,11 +22,14 @@ const BUDGET = { page: 6000, pinned: 2 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const encodeJson = Schema.encodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
 class ToolCall extends Data.Class<{ readonly tool: string; readonly arguments: Schema.JsonObject }> {
     format(): string {
         return `${this.tool} ${formatArgument(this.arguments)}`;
     }
 }
+
 class Report extends Data.Class<{ readonly rows: readonly Row[]; readonly next?: ToolCall; readonly budget?: number }> {
     static readonly page: number = BUDGET.page;
     static readonly format = new Format({ locales: 'en', useGrouping: false, listType: 'unit', durationStyle: 'narrow' });
@@ -43,10 +46,7 @@ class Report extends Data.Class<{ readonly rows: readonly Row[]; readonly next?:
     render(): string {
         const budget = this.budget ?? BUDGET.page;
         const levels = Array.prepend(Array.sort(Array.dedupe(cutLevels(this.rows)), Number.Order).map(Number.increment), 0);
-        const fitted = Option.getOrElse(
-            Array.findFirst(levels, (level) => Option.liftPredicate(renderRows(this.rows, 0, level, globalThis.Number.POSITIVE_INFINITY, undefined, 0), ({ used }) => used <= budget)),
-            () => renderRows(this.rows, 0, Array.lastNonEmpty(levels), budget, undefined, 0),
-        ).lines;
+        const fitted = Array.findFirst(levels, (level) => Option.liftPredicate(renderRows(this.rows, 0, level, Infinity, undefined, 0), ({ used }) => used <= budget)).pipe(Option.getOrElse(() => renderRows(this.rows, 0, Array.lastNonEmpty(levels), budget, undefined, 0))).lines;
         return [...fitted, ...Array.fromNullishOr(this.next).map((call) => formatRow({ head: ['next'], value: call.format() }))].join('\n');
     }
 }
@@ -58,12 +58,10 @@ const formatArgument = (value: unknown): string =>
     Match.value(value).pipe(
         Match.when(isArray, (items) => `[${items.map(formatArgument).join(',')}]`),
         Match.when(Predicate.isObject, (held) => `{${Record.collect(Record.filter(held, Predicate.isNotUndefined), (key, each) => `${key}:${formatArgument(each)}`).join(', ')}}`),
-        Match.when(Match.undefined, () => 'null'),
-        Match.orElse((scalar) => JSON.stringify(scalar)),
+        Match.orElse((scalar) => Option.getOrElse(encodeJson(scalar), () => 'null')),
     );
 const formatRow = ({ head, value, facts = [], call }: Row) => {
-    const heading = [head.join(' '), ...Array.fromNullishOr(value)].filter(String.isNonEmpty).join(': ');
-    const line = [heading, ...facts].filter(String.isNonEmpty).join(', ');
+    const line = [[head.join(' '), ...Array.fromNullishOr(value)].filter(String.isNonEmpty).join(': '), ...facts].filter(String.isNonEmpty).join(', ');
     return call === undefined ? line : `${line} - ${call.format()}`;
 };
 const describe = (value: unknown, label: Option.Option<string>): readonly Row[] => {
@@ -82,16 +80,13 @@ const describe = (value: unknown, label: Option.Option<string>): readonly Row[] 
             return rows.every((each) => Array.isReadonlyArrayEmpty(each.head) && each.rows === undefined) ? Array.match(values, { onEmpty: Array.empty, onNonEmpty: (texts) => [{ head, value: Report.format.list(texts.map(Report.quoted)) }] }) : under(rows);
         }),
         Match.when(Predicate.isObject, (held) => under(Record.collect(held, (key, each) => describe(each, Option.some(String.noCase()(key)))).flat())),
-        Match.orElse((): readonly Row[] => []),
+        Match.orElse(Array.empty<Row>),
     );
 };
 const describeObject = (item: unknown): readonly Row[] => {
     const [flat, nested] = Array.partition(describe(item, Option.none()), (each) => (each.rows === undefined ? Result.succeed(each) : Result.fail(each)));
-    const named = flat.map(({ head, value }) => [...head, ...Array.fromNullishOr(value).map(Report.quoted)]);
-    return Array.match(named, {
-        onEmpty: () => nested,
-        onNonEmpty: (parts) => [{ head: Array.headNonEmpty(parts), facts: Array.tailNonEmpty(parts).map((part) => part.join(' ')), ...(Array.isReadonlyArrayEmpty(nested) ? {} : { rows: nested }) }],
-    });
+    const parts = flat.map(({ head, value }) => [...head, ...Array.fromNullishOr(value).map(Report.quoted)]);
+    return Array.isReadonlyArrayNonEmpty(parts) ? [{ head: Array.headNonEmpty(parts), facts: Array.tailNonEmpty(parts).map(Array.join(' ')), ...(Array.isReadonlyArrayEmpty(nested) ? {} : { rows: nested }) }] : nested;
 };
 const cutLevels = (rows: readonly Row[]): readonly number[] => rows.flatMap((each) => [...Array.fromNullishOr(each.cut), ...cutLevels(each.rows ?? [])]);
 const renderRows = (rows: readonly Row[], depth: number, level: number, budget: number, more: Row['more'], used: number): { readonly lines: readonly string[]; readonly used: number } => {
@@ -100,41 +95,30 @@ const renderRows = (rows: readonly Row[], depth: number, level: number, budget: 
         const [loose, tail] = Array.span(rest, ({ head }) => Array.isReadonlyArrayEmpty(head));
         return [[...loose, ...Array.take(tail, 1)], Array.drop(tail, 1)] as const;
     });
-    const pinned = Option.match(
-        Array.findLastIndex(rows, (each) => each.pinned === true),
-        { onNone: () => 0, onSome: Number.increment },
+    const pinned = Array.findLastIndex(rows, ({ pinned: keep }) => keep === true).pipe(
+        Option.map(Number.increment),
+        Option.getOrElse(() => 0),
     );
-    const cut = Option.getOrElse(
-        Array.findFirstIndex(rows, (each) => each.cut !== undefined && each.cut < level),
-        () => rows.length,
-    );
-    const wanted = Math.max(cut, pinned);
-    const measure = (each: Row) => {
-        const text = formatRow(each);
-        const line = text === '' ? undefined : `${indent}${text.replaceAll('\n', `\n${indent}${INDENT}`)}`;
-        return { each, lines: line === undefined ? [] : [line], cost: line === undefined ? 0 : line.length + 1 };
+    const wanted = Math.max(pinned, Array.findFirstIndex(rows, ({ cut }) => cut !== undefined && cut < level).pipe(Option.getOrElse(() => rows.length)));
+    const descend = (start: number, usedBefore: number, drawn: readonly { readonly each: Row; readonly lines: readonly string[]; readonly cost: number }[]) => {
+        const [total, lines] = Array.mapAccum(drawn, usedBefore, (sum, { each, lines: own, cost: ownCost }) => {
+            const inner = renderRows(each.rows ?? [], depth + own.length, level, budget, each.more, sum + ownCost);
+            return [inner.used, [...own, ...inner.lines]] as const;
+        });
+        return [{ start, used: total, cut: Option.none<number>() }, lines.flat()] as const;
     };
-    const descend = (sum: number, { each, lines, cost }: ReturnType<typeof measure>) => {
-        const inner = renderRows(each.rows ?? [], depth + lines.length, level, budget, each.more, sum + cost);
-        return [inner.used, [...lines, ...inner.lines]] as const;
-    };
-    const [state, chunks] = Array.mapAccum(groups, { start: 0, used, cut: Option.none<number>() }, (spent, group) => {
-        if (Option.isSome(spent.cut)) {
-            return [spent, Array.empty<string>()] as const;
-        }
-        const drawn = group.map(measure);
+    const step = (spent: { readonly start: number; readonly used: number; readonly cut: Option.Option<number> }, group: readonly Row[]) => {
+        const drawn = group.map((each) => {
+            const text = formatRow(each);
+            const lines = text === '' ? [] : [`${indent}${text.replaceAll('\n', `\n${indent}${INDENT}`)}`];
+            return { each, lines, cost: lines[0] === undefined ? 0 : lines[0].length + 1 };
+        });
         const cost = Number.sumAll(drawn.map(Struct.get('cost')));
         const fits = spent.start + group.length <= wanted && (spent.start === 0 || spent.used + cost <= budget || (spent.start < pinned && spent.used + cost <= budget * BUDGET.pinned));
-        if (!fits) {
-            return [{ ...spent, cut: Option.some(spent.start) }, Array.empty<string>()] as const;
-        }
-        const [total, lines] = Array.mapAccum(drawn, spent.used, descend);
-        return [{ start: spent.start + group.length, used: total, cut: spent.cut }, lines.flat()] as const;
-    });
-    const left = Option.map(state.cut, (at) => {
-        const cursor = Option.flatMap(Array.get(rows, at - 1), ({ head }) => Array.head(head));
-        return `${indent}${formatRow({ head: ['more'], value: Report.format.count(rows.length - at), ...(more === undefined ? {} : { call: more(cursor) }) })}`;
-    });
+        return fits ? descend(spent.start + group.length, spent.used, drawn) : ([{ ...spent, cut: Option.some(spent.start) }, Array.empty<string>()] as const);
+    };
+    const [state, chunks] = Array.mapAccum(groups, { start: 0, used, cut: Option.none<number>() }, (spent, group) => (Option.isSome(spent.cut) ? ([spent, Array.empty<string>()] as const) : step(spent, group)));
+    const left = Option.map(state.cut, (at) => `${indent}${formatRow({ head: ['more'], value: Report.format.count(rows.length - at), ...(more === undefined ? {} : { call: more(Option.flatMap(Array.get(rows, at - 1), ({ head }) => Array.head(head))) }) })}`);
     return { lines: [...chunks.flat(), ...Option.toArray(left)], used: state.used + Option.match(left, { onNone: () => 0, onSome: (line) => line.length + 1 }) };
 };
 
