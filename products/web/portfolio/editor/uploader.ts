@@ -110,6 +110,7 @@ const runUpload = ({ id, destination }: Command.ArgsOf<typeof uploadArgs>) =>
                     Effect.sync(() => {
                         const message = Match.valueTags(error, {
                             MediaError: ({ reason }) => describeMediaError(file.type)(reason),
+                            FileReadError: () => unreadableMessage(file.type),
                             SchemaError: ({ message: text }) => `${text}. Remove it and add new export`,
                             UploadRefused: ({ message: text }) => text,
                             HttpClientError: () => 'Upload could not reach storage. Retry',
