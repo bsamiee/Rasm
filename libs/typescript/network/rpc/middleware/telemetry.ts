@@ -4,6 +4,18 @@ import { Cause, Exit, Layer, Match, Record, Result, Schema } from 'effect';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/errors';
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const ReasonError = Schema.Struct({ reason: Schema.Struct({ _tag: Schema.NonEmptyString }) });
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Telemetry extends RpcMiddleware.Service<Telemetry>()('@rasm/rpc/middleware/telemetry/Telemetry') {
+    static readonly server = Layer.succeed(Telemetry, (effect, { rpc }) => metrics.server.measure(effect, { [ATTR_RPC_METHOD]: rpc._tag }));
+
+    static readonly client = RpcMiddleware.layerClient(Telemetry, ({ rpc, request, next }) => metrics.client.measure(next(request), { [ATTR_RPC_METHOD]: rpc._tag }));
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const metrics = Record.map(
@@ -21,20 +33,12 @@ const metrics = Record.map(
                     onFailure: (cause) =>
                         Match.value(cause.pipe(Cause.findError, Result.orElse(Cause.findDefect), Result.getOrUndefined)).pipe(
                             Match.when(Schema.is(RpcError), (error) => ({ [ATTR_ERROR_TYPE]: error.reason._tag, [ATTR_RPC_STATUS_CODE]: `${error.code}` })),
-                            Match.when(Schema.is(Schema.Struct({ reason: Schema.Struct({ _tag: Schema.NonEmptyString }) })), ({ reason }) => ({ [ATTR_ERROR_TYPE]: reason._tag })),
+                            Match.when(Schema.is(ReasonError), ({ reason }) => ({ [ATTR_ERROR_TYPE]: reason._tag })),
                             Match.orElse(() => OperationMetrics.failureAttributes(exit)),
                         ),
                 }),
         }),
 );
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Telemetry extends RpcMiddleware.Service<Telemetry>()('@rasm/rpc/middleware/telemetry/Telemetry') {
-    static readonly server = Layer.succeed(Telemetry, (effect, { rpc }) => metrics.server.measure(effect, { [ATTR_RPC_METHOD]: rpc._tag }));
-
-    static readonly client = RpcMiddleware.layerClient(Telemetry, ({ rpc, request, next }) => metrics.client.measure(next(request), { [ATTR_RPC_METHOD]: rpc._tag }));
-}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

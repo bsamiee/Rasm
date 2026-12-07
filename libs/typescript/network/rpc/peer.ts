@@ -38,8 +38,6 @@ interface Listener<Rpcs extends Rpc.Any, Identity, Flatten extends boolean> {
     };
 }
 type RouteRequirements<Rpcs extends Rpc.Any, RD = never, EI = never, RAuth = never> = HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | RD | RAuth | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | EI>;
-type PeerState<Rpcs extends Rpc.Any, Identity, Flatten extends boolean> = { readonly _tag: 'Pending' } | { readonly _tag: 'Connected'; readonly peer: Peer<Rpcs, Identity, Flatten> } | { readonly _tag: 'Disconnected' };
-type RedialStep = Effect.Success<ReturnType<typeof Schedule.toStep<unknown, Socket.SocketError, never, never>>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -59,21 +57,11 @@ const serves =
 
 const runPeerHook = <T, EHook>(name: string, hook: (value: T) => Effect.Effect<void, EHook>, value: T): Effect.Effect<void> => Effect.suspend(() => hook(value)).pipe(Effect.catchCauseIf(Cause.hasInterruptsOnly, Function.constant(Effect.void)), Effect.ignoreCause({ log: 'Unhandled', message: `Peer ${name} failed` }));
 
-const runRedialStep = (current: MutableRef.MutableRef<Option.Option<RedialStep>>, schedule: Schedule.Schedule<unknown, Socket.SocketError>, now: number, open: Socket.SocketError) =>
-    current.pipe(
-        MutableRef.get,
-        Option.match({
-            onSome: Effect.succeed,
-            onNone: () => Schedule.toStep(schedule).pipe(Effect.tap((next) => Effect.sync(() => MutableRef.set(current, Option.some(next))))),
-        }),
-        Effect.flatMap((step) => step(now, open)),
-    );
-
 const buildScheduleRedial = <X>(schedule: Schedule.Schedule<unknown, Socket.SocketError>) => ({
     label: 'per schedule after a refusal',
     schedule: Schedule.fromStep(
         Effect.sync(() => {
-            const current = MutableRef.make<Option.Option<RedialStep>>(Option.none());
+            const current = MutableRef.make<Option.Option<Effect.Success<ReturnType<typeof Schedule.toStep<unknown, Socket.SocketError, never, never>>>>>(Option.none());
             return (now: number, input: Exit.Exit<boolean, X | Socket.SocketError>): Effect.Effect<[unknown, Duration.Duration], Cause.Done<unknown>> =>
                 input.pipe(
                     Exit.findErrorOption,
@@ -83,7 +71,15 @@ const buildScheduleRedial = <X>(schedule: Schedule.Schedule<unknown, Socket.Sock
                             MutableRef.set(current, Option.none());
                             return Effect.succeed<[unknown, Duration.Duration]>([undefined, Duration.zero]);
                         },
-                        onSome: (open) => runRedialStep(current, schedule, now, open),
+                        onSome: (open) =>
+                            current.pipe(
+                                MutableRef.get,
+                                Option.match({
+                                    onSome: Effect.succeed,
+                                    onNone: () => Schedule.toStep(schedule).pipe(Effect.tap((next) => Effect.sync(() => MutableRef.set(current, Option.some(next))))),
+                                }),
+                                Effect.flatMap((step) => step(now, open)),
+                            ),
                     }),
                 );
         }),
@@ -171,101 +167,76 @@ const dial = <Rpcs extends Rpc.Any, E = never, R = never>(
     return RpcServer.layer(group, { disableFatalDefects, ...serverOptions }).pipe(Layer.provide(RpcServer.layerProtocolSocketServer), Layer.provide(Layer.effect(SocketServer.SocketServer)(server)));
 };
 
-const claimConnection = <Rpcs extends Rpc.Any, Identity, Flatten extends boolean>(state: TxRef.TxRef<PeerState<Rpcs, Identity, Flatten>>, links: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>, name: string, entry: Peer<Rpcs, Identity, Flatten>) =>
-    Effect.tx(
-        Effect.gen(function* () {
-            const current = yield* TxRef.get(state);
-            const claim = Effect.gen(function* () {
-                yield* TxRef.set(state, { _tag: 'Connected', peer: entry });
-                const held = yield* TxSubscriptionRef.get(links);
-                yield* TxSubscriptionRef.set(links, Record.set(held, name, entry));
-                return Option.some({ stale: Record.get(held, name) });
-            });
-            return current._tag === 'Pending' ? yield* claim : Option.none();
-        }),
-    );
-
-const releaseConnection = <Rpcs extends Rpc.Any, Identity, Flatten extends boolean>(state: TxRef.TxRef<PeerState<Rpcs, Identity, Flatten>>, links: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>, name: string) =>
-    Effect.tx(
-        Effect.gen(function* () {
-            const previous = yield* TxRef.get(state);
-            yield* TxRef.set(state, { _tag: 'Disconnected' });
-            const removeIfOwned =
-                previous._tag === 'Connected'
-                    ? TxSubscriptionRef.get(links).pipe(
-                          Effect.map(Option.liftPredicate((held) => Option.contains(Record.get(held, name), previous.peer))),
-                          Effect.flatMap(
-                              flow(
-                                  Option.map((held) => TxSubscriptionRef.set(links, Record.remove(held, name))),
-                                  Effect.transposeOption,
-                              ),
-                          ),
-                          Effect.as(Option.some(previous.peer)),
-                      )
-                    : Effect.succeedNone;
-            return yield* removeIfOwned;
-        }),
-    );
-
 const upgradePeer = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI, RD, EAuth, RAuth, EConnect, EDisconnect, const Flatten extends boolean>(
-    request: HttpServerRequest.HttpServerRequest,
     group: RpcGroup.RpcGroup<Rpcs>,
     options: ListenBase<Rpcs, Identity, Flatten, EAuth, RAuth, EConnect, EDisconnect>,
-    links: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>,
-    identify: Effect.Effect<{ readonly key: string; readonly identity: Identity }, EI, HttpServerRequest.ParsedSearchParams | RD>,
+    {
+        links,
+        identify,
+    }: {
+        readonly links: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>;
+        readonly identify: Effect.Effect<{ readonly key: string; readonly identity: Identity }, EI, HttpServerRequest.ParsedSearchParams | RD>;
+    },
 ) {
-    const [{ key, identity }, params, scope] = yield* Effect.all([identify, HttpServerRequest.ParsedSearchParams, Effect.scope]);
-    const [socket, made, state, ended] = yield* Effect.all([request.upgrade, Deferred.make<Peer<Rpcs, Identity, Flatten>>(), TxRef.make<PeerState<Rpcs, Identity, Flatten>>({ _tag: 'Pending' }), Latch.make()]);
+    const [request, { key, identity }, params, scope] = yield* Effect.all([HttpServerRequest.HttpServerRequest, identify, HttpServerRequest.ParsedSearchParams, Effect.scope]);
+    const [socket, made, state, ended] = yield* Effect.all([request.upgrade, Deferred.make<Peer<Rpcs, Identity, Flatten>>(), TxRef.make<{ readonly _tag: 'Pending' } | { readonly _tag: 'Connected'; readonly peer: Peer<Rpcs, Identity, Flatten> } | { readonly _tag: 'Disconnected' }>({ _tag: 'Pending' }), Latch.make()]);
     const { onConnect, onDisconnect } = options;
     const hookScope = onConnect === undefined ? Option.none() : Option.some(yield* Scope.fork(scope));
     const writer = yield* socket.writer;
     const requests: ReadonlySet<string> = new Set(Array.ensure(params[REQUESTS] ?? []));
-    const finishConnect = Effect.fnUntraced(function* (entry: Peer<Rpcs, Identity, Flatten>, stale: Option.Option<Peer<Rpcs, Identity, Flatten>>) {
-        yield* Effect.logInfo('peer connected');
-        yield* Option.all({ hook: Option.fromUndefinedOr(onConnect), ownedScope: hookScope }).pipe(
-            Option.map(({ hook, ownedScope }) => runPeerHook('onConnect', hook, entry).pipe(Effect.interruptible, Effect.forkIn(ownedScope, { startImmediately: true }))),
-            Effect.transposeOption,
-        );
-        yield* stale.pipe(
-            Option.map((previous) => previous.disconnect(SUPERSEDED)),
-            Effect.transposeOption,
-        );
-    });
-    const finishDisconnect = Effect.fnUntraced(function* (removed: Peer<Rpcs, Identity, Flatten>) {
-        yield* hookScope.pipe(
-            Option.map((ownedScope) => Scope.close(ownedScope, Exit.void)),
-            Effect.transposeOption,
-        );
-        yield* Effect.logInfo('peer disconnected');
-        yield* Option.fromUndefinedOr(onDisconnect).pipe(
-            Option.map((hook) => runPeerHook('onDisconnect', hook, removed)),
-            Effect.transposeOption,
-        );
-        yield* ended.open;
-    });
     const hooks = {
-        onConnect: Deferred.await(made).pipe(Effect.flatMap((entry) => claimConnection(state, links, key, entry).pipe(Effect.flatMap(Option.match({ onNone: Function.constant(Effect.void), onSome: ({ stale }) => finishConnect(entry, stale) }))))),
-        onDisconnect: releaseConnection(state, links, key).pipe(Effect.flatMap(Option.match({ onNone: () => ended.open, onSome: finishDisconnect }))),
+        onConnect: Effect.gen(function* () {
+            const entry = yield* Deferred.await(made);
+            const claimed = yield* Effect.tx(
+                Effect.gen(function* () {
+                    const pending = (yield* TxRef.get(state))._tag === 'Pending';
+                    const held = yield* TxSubscriptionRef.get(links);
+                    yield* TxRef.set(state, { _tag: 'Connected', peer: entry }).pipe(Effect.andThen(TxSubscriptionRef.set(links, Record.set(held, key, entry))), Effect.when(Effect.succeed(pending)));
+                    return pending ? Option.some(Record.get(held, key)) : Option.none();
+                }),
+            );
+            yield* Effect.logInfo('peer connected').pipe(
+                Effect.andThen(
+                    Option.all({ hook: Option.fromUndefinedOr(onConnect), ownedScope: hookScope }).pipe(
+                        Option.map(({ hook, ownedScope }) => runPeerHook('onConnect', hook, entry).pipe(Effect.interruptible, Effect.forkIn(ownedScope, { startImmediately: true }))),
+                        Effect.transposeOption,
+                    ),
+                ),
+                Effect.when(Effect.succeed(Option.isSome(claimed))),
+            );
+            yield* Option.flatten(claimed).pipe(
+                Option.map((previous) => previous.disconnect(SUPERSEDED)),
+                Effect.transposeOption,
+            );
+        }),
+        onDisconnect: Effect.gen(function* () {
+            const removed = yield* Effect.tx(
+                Effect.gen(function* () {
+                    const previous = yield* TxRef.get(state);
+                    const held = yield* TxSubscriptionRef.get(links);
+                    yield* TxRef.set(state, { _tag: 'Disconnected' });
+                    yield* TxSubscriptionRef.set(links, Record.remove(held, key)).pipe(Effect.when(Effect.succeed(previous._tag === 'Connected' && Option.getOrUndefined(Record.get(held, key)) === previous.peer)));
+                    return previous._tag === 'Connected' ? Option.some(previous.peer) : Option.none();
+                }),
+            );
+            yield* hookScope.pipe(
+                Option.map((ownedScope) => Scope.close(ownedScope, Exit.void)),
+                Effect.transposeOption,
+                Effect.andThen(Effect.logInfo('peer disconnected')),
+                Effect.when(Effect.succeed(Option.isSome(removed))),
+            );
+            yield* Option.all([removed, Option.fromUndefinedOr(onDisconnect)]).pipe(
+                Option.map(([peer, hook]) => runPeerHook('onDisconnect', hook, peer)),
+                Effect.transposeOption,
+            );
+            yield* ended.open;
+        }),
     };
     const { pingInterval = Duration.infinity, pingTimeout, onPingTimeout, flatten, spanPrefix, spanAttributes, generateRequestId, disableTracing } = options;
     const protocol = yield* RpcClient.makeProtocolSocket({ pingInterval, pingTimeout, onPingTimeout, retryPolicy: Schedule.recurs(0) }).pipe(Effect.provideService(RpcClient.ConnectionHooks, hooks), Effect.provideService(Socket.Socket, socket), Effect.annotateLogs(params));
     const client = yield* Effect.provideService(RpcClient.make(group, { flatten, spanPrefix, spanAttributes, generateRequestId, disableTracing }), RpcClient.Protocol, protocol);
     yield* Deferred.succeed(made, { key, identity, requests, client, serves: (sub) => serves(sub)({ requests }), disconnect: (close = CLOSED) => Effect.ignore(writer.write(close)) });
     return yield* Effect.as(ended.await, HttpServerResponse.empty());
-});
-
-const accept = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI, RD, EAuth, RAuth, EConnect, EDisconnect, const Flatten extends boolean>(
-    group: RpcGroup.RpcGroup<Rpcs>,
-    options: ListenBase<Rpcs, Identity, Flatten, EAuth, RAuth, EConnect, EDisconnect>,
-    links: TxSubscriptionRef.TxSubscriptionRef<Record.ReadonlyRecord<string, Peer<Rpcs, Identity, Flatten>>>,
-    identify: Effect.Effect<{ readonly key: string; readonly identity: Identity }, EI, HttpServerRequest.ParsedSearchParams | RD>,
-    isOriginAllowed: (headers: Headers.Headers) => boolean,
-) {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const proceed = () => upgradePeer(request, group, options, links, identify);
-    const { authorize } = options;
-    const authorized = authorize === undefined ? proceed() : authorize(request).pipe(Effect.result, Effect.flatMap(Result.match({ onFailure: (failure) => HttpServerRespondable.toResponseOrElse(failure, HttpServerResponse.empty({ status: 403 })), onSuccess: proceed })));
-    return yield* isOriginAllowed(request.headers) ? authorized : Effect.succeed(HttpServerResponse.empty({ status: 403 }));
 });
 
 const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI, RD, EAuth, RAuth, EConnect, EDisconnect, const Flatten extends boolean>(
@@ -284,7 +255,7 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
         Option.map((scope) => Scope.addFinalizer(scope, TxSubscriptionRef.get(links).pipe(Effect.map(Record.values), Effect.flatMap(Effect.forEach((entry) => entry.disconnect(GOING_AWAY), { discard: true, concurrency: 'unbounded' }))))),
         Effect.transposeOption,
     );
-    const { origin } = options;
+    const { origin, authorize } = options;
     const matchOrigin = Predicate.isString(origin) ? Option.contains(origin) : origin;
     const isOriginAllowed = matchOrigin === undefined ? Function.constTrue : (headers: Headers.Headers) => matchOrigin(Headers.get(headers, 'origin'));
     const nextId = counter.pipe(Ref.updateAndGet(Number.increment), Effect.map(String));
@@ -292,7 +263,12 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
     yield* router.add(
         'GET',
         options.path,
-        Effect.updateContext(accept(group, options, links, resolved, isOriginAllowed), (context: Context.Context<HttpRouter.Provided>) => Context.merge(services, context)),
+        Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const proceed = () => upgradePeer(group, options, { links, identify: resolved });
+            const authorized = authorize === undefined ? proceed() : authorize(request).pipe(Effect.result, Effect.flatMap(Result.match({ onFailure: (failure) => HttpServerRespondable.toResponseOrElse(failure, HttpServerResponse.empty({ status: 403 })), onSuccess: proceed })));
+            return yield* isOriginAllowed(request.headers) ? authorized : Effect.succeed(HttpServerResponse.empty({ status: 403 }));
+        }).pipe(Effect.updateContext((context: Context.Context<HttpRouter.Provided>) => Context.merge(services, context))),
     );
     const findMatch = (match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>) => TxSubscriptionRef.get(links).pipe(Effect.map(Record.values), Effect.map(Array.findFirst(match)));
     function waitFor(match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>): Effect.Effect<Peer<Rpcs, Identity, Flatten>>;
