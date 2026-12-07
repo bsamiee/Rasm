@@ -36,7 +36,7 @@ const nuqtaWidth = (face: Face) =>
         ).pipe(Option.map((widths) => face.em(Array.min(widths, Order.Number)))),
     );
 const elongationOf = (settings: Pick<TextStyle, 'kashida'>) => Option.liftPredicate(settings.kashida, TextStyle.fields.kashida.schema.elongated);
-const matchesGroups = (groups: Elongation['places'][number]['before']) => (group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => set.groups.includes(group) !== set.except });
+const matchesGroups = (groups: Elongation['places'][number]['before']) => (group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => set.groups.includes(group.value) !== set.except });
 const lengthen = (run: Justification['run'], chosen: readonly number[], tatweels: number) => {
     const shifted = (offset: number, precedes: (cluster: number, offset: number) => boolean) => offset + tatweels * chosen.filter((cluster) => precedes(cluster, offset)).length;
     const text = chosen.reduceRight((inserting, cluster) => `${inserting.slice(0, cluster)}${String.fromCodePoint(TATWEEL).repeat(tatweels)}${inserting.slice(cluster)}`, run.text);

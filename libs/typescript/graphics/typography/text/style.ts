@@ -1,8 +1,6 @@
 import { Digits } from '@rasm/format/digits';
 import { Array, Effect, flow, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
-import { JoiningGroup } from 'icu';
 import { Tag } from '#/font/tag';
-import { ArabicJoins } from '#/script-families/perso-arabic/joins';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Direction } from '#/text/direction';
 
@@ -51,10 +49,10 @@ const MarkOffsets = Schema.Struct({
     y: Schema.Finite.annotate({ description: 'Em away from base, down for marks below base' }).pipe(Schema.withConstructorDefault(Effect.succeed(0))),
 });
 const Groups = Schema.Struct({
-    groups: Schema.Array(ArabicJoins.Group),
+    groups: Schema.Array(Schema.String.annotate({ description: 'ICU joining group (Beh, FarsiYeh)' })),
     except: Schema.Boolean.annotate({ description: 'Every joining group outside listed groups' }).pipe(Schema.withConstructorDefault(Effect.succeed(false))),
 });
-const among = (...groups: readonly JoiningGroup[]) => Option.some(Groups.make({ groups }));
+const among = (...groups: readonly string[]) => Option.some(Groups.make({ groups }));
 const Next = Schema.TaggedUnion({ End: {}, Letter: { groups: Schema.OptionFromOptionalKey(Groups).pipe(Schema.withConstructorDefault(Effect.succeedNone)) } }).annotate({
     description: 'Letter following pair in the join, End when pair closes join',
 });
@@ -75,17 +73,17 @@ const Elongated = {
         .pipe(
             Schema.withConstructorDefault(
                 Effect.sync(() => {
-                    const notYeh = Option.some(Groups.make({ groups: [JoiningGroup.Yeh, JoiningGroup.FarsiYeh], except: true }));
+                    const notYeh = Option.some(Groups.make({ groups: ['Yeh', 'FarsiYeh'], except: true }));
                     const end = Option.some(Next.cases.End.make({}));
                     return [
-                        { rank: 2, after: among(JoiningGroup.NoJoiningGroup) },
-                        { rank: 3, before: among(JoiningGroup.Seen) },
-                        { rank: 3, before: among(JoiningGroup.Sad), after: notYeh },
-                        { rank: 3, before: among(JoiningGroup.Sad), next: Option.some(Next.cases.Letter.make({})) },
-                        { rank: 4, after: among(JoiningGroup.TehMarbuta, JoiningGroup.Heh, JoiningGroup.Dal), next: end },
-                        { rank: 5, after: among(JoiningGroup.Alef, JoiningGroup.Tah, JoiningGroup.Lam, JoiningGroup.Kaf, JoiningGroup.Gaf), next: end },
-                        { rank: 6, after: among(JoiningGroup.Beh), next: Option.some(Next.cases.Letter.make({ groups: among(JoiningGroup.Reh, JoiningGroup.Yeh, JoiningGroup.FarsiYeh) })) },
-                        { rank: 7, after: among(JoiningGroup.Waw, JoiningGroup.Ain, JoiningGroup.Qaf, JoiningGroup.Feh), next: end },
+                        { rank: 2, after: among('NoJoiningGroup') },
+                        { rank: 3, before: among('Seen') },
+                        { rank: 3, before: among('Sad'), after: notYeh },
+                        { rank: 3, before: among('Sad'), next: Option.some(Next.cases.Letter.make({})) },
+                        { rank: 4, after: among('TehMarbuta', 'Heh', 'Dal'), next: end },
+                        { rank: 5, after: among('Alef', 'Tah', 'Lam', 'Kaf', 'Gaf'), next: end },
+                        { rank: 6, after: among('Beh'), next: Option.some(Next.cases.Letter.make({ groups: among('Reh', 'Yeh', 'FarsiYeh') })) },
+                        { rank: 7, after: among('Waw', 'Ain', 'Qaf', 'Feh'), next: end },
                         { rank: 8, after: notYeh, next: end },
                     ].map((row) => Place.make(row));
                 }),
