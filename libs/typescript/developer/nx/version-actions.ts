@@ -1,4 +1,4 @@
-import type * as NodeServices from '@effect/platform-node/NodeServices';
+import type { NodeServices } from '@effect/platform-node/NodeServices';
 import { joinPathFragments, type ProjectGraph, type ProjectGraphDependency, type Tree } from '@nx/devkit';
 import { Cause, Effect, Match, Option, Predicate, type Record, Result, Schema, type Scope, SemVer, Struct } from 'effect';
 import { type ResolveVersionForDependency, VersionActions } from 'nx/release';
@@ -16,7 +16,7 @@ interface JsonFormatting {
     readonly eol: '\r\n' | '\n';
 }
 
-type ActionEffect<A> = Effect.Effect<A, Error | readonly Error[], NodeServices.NodeServices | Scope.Scope>;
+type ActionEffect<A> = Effect.Effect<A, Error | readonly Error[], NodeServices | Scope.Scope>;
 
 interface ActionsContext<Options> {
     readonly actions: VersionActions;

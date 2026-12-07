@@ -3,7 +3,7 @@ import { createRequire, isBuiltin } from 'node:module';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { env } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import type * as NodeServices from '@effect/platform-node/NodeServices';
+import type { NodeServices } from '@effect/platform-node/NodeServices';
 import {
     AggregateCreateNodesError,
     type CreateDependencies,
@@ -55,7 +55,7 @@ import { paths } from '#/paths';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type MaybeAsync<A> = A | Promise<A> | Effect.Effect<A, Error | readonly Error[], NodeServices.NodeServices | Scope.Scope>;
+type MaybeAsync<A> = A | Promise<A> | Effect.Effect<A, Error | readonly Error[], NodeServices | Scope.Scope>;
 
 type CleanCommand = Array.NonEmptyReadonlyArray<string> | { readonly command: Array.NonEmptyReadonlyArray<string>; readonly cwd?: string; readonly env?: Record.ReadonlyRecord<string, string> };
 

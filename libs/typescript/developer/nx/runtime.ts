@@ -1,5 +1,5 @@
-import * as NodeChildProcess from 'node:child_process';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import { ChildProcess } from 'node:child_process';
+import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { emitPluginWorkerLog, killChildOnHostExit } from '@nx/devkit/internal';
 import { spawn } from '@rasm/process/spawn';
 import { Array, Cause, ConfigProvider, Effect, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Match, Scope } from 'effect';
@@ -14,7 +14,7 @@ const trackedSpawner = Layer.effect(
         return ChildProcessSpawner.make(
             Effect.fnUntraced(function* (command) {
                 const handle = yield* node.spawn(command);
-                const tracked = Object.assign(new NodeChildProcess.ChildProcess(), { pid: handle.pid });
+                const tracked = Object.assign(new ChildProcess(), { pid: handle.pid });
                 yield* Scope.addFinalizer(
                     yield* Effect.scope,
                     Effect.sync(() => {
@@ -34,7 +34,7 @@ const logger = Logger.layer([
     }),
 ]);
 
-const services = spawn.layer.pipe(Layer.provideMerge(trackedSpawner), Layer.provideMerge(Layer.merge(NodeServices.layer, logger)));
+const services = spawn.layer.pipe(Layer.provideMerge(trackedSpawner), Layer.provideMerge(Layer.merge(layer, logger)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,7 +51,7 @@ const normalizeError = (error: unknown): Error =>
 
 const managed = ManagedRuntime.make(services);
 
-const runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices | Scope.Scope>) => managed.runPromise(effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()))), {
+const runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, NodeServices | Scope.Scope>) => managed.runPromise(effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()))), {
     layer: services,
     managed,
     normalizeError,

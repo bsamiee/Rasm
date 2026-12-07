@@ -1,4 +1,4 @@
-import type * as NodeServices from '@effect/platform-node/NodeServices';
+import type { NodeServices } from '@effect/platform-node/NodeServices';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId } from '@nx/devkit/internal';
 import { Cause, Config, ConfigProvider, Console, Effect, Pull, Record, Schema, type Scope, Stream, String } from 'effect';
@@ -34,7 +34,7 @@ const singleExecutor = <S extends ExecutorOptions>(
             readonly files: Effect.Effect<readonly string[], Error>;
             readonly outputs: (target: string) => Effect.Effect<readonly string[], Error>;
         },
-    ) => Effect.fn.Return<unknown, Error | readonly Error[] | Cause.Done<string>, NodeServices.NodeServices | Scope.Scope>,
+    ) => Effect.fn.Return<unknown, Error | readonly Error[] | Cause.Done<string>, NodeServices | Scope.Scope>,
 ) => {
     const [decode, operate] = [decodeOptions(options), Effect.fnUntraced(body)];
     const execute = (raw: unknown, context: ExecutorContext) =>
@@ -69,7 +69,7 @@ const singleExecutor = <S extends ExecutorOptions>(
     return Object.assign(execute, { options });
 };
 
-const batchExecutor = <S extends ExecutorOptions>(options: S, body: (tasks: readonly { readonly id: string; readonly options: S['Type'] & Run; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], NodeServices.NodeServices>) => {
+const batchExecutor = <S extends ExecutorOptions>(options: S, body: (tasks: readonly { readonly id: string; readonly options: S['Type'] & Run; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], NodeServices>) => {
     const decode = decodeOptions(options);
     const execute = (...call: readonly [raw: unknown, context: ExecutorContext] | readonly [graph: TaskGraph, raw: Record.ReadonlyRecord<string, unknown>, overrides: unknown, context: ExecutorContext]) => {
         const alone = call.length === 2;
