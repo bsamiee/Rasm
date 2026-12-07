@@ -43,9 +43,18 @@ const Listing = Schema.Struct({
 });
 const Pages = Listing.pipe(Schema.fromJsonString, Schema.Array);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const writeManifestMoves = Effect.fnUntraced(function* (manifestPath: string, moves: readonly { readonly path: readonly string[]; readonly edits: readonly (readonly [string | number, string])[] }[]) {
+    const fs = yield* FileSystem.FileSystem;
+    const text = yield* fs.readFileString(manifestPath);
+    const updatedText = moves.reduce((held, { path, edits: values }) => values.reduce((current, [key, value]) => applyEdits(current, modify(current, ['nx', 'metadata', 'pulumi', ...path, key], value, {})), held), text);
+    return yield* updatedText === text ? Effect.void : fs.writeFileString(manifestPath, updatedText);
+});
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Options, function* ({ dryRun }, { project, root }) {
+const upgradePulumi = executor(Options, function* ({ dryRun }, { project, root }) {
     const fs = yield* FileSystem.FileSystem;
     const file = posix.join(project.data.root, 'package.json');
     const initialText = yield* fs.readFileString(join(root, file));
@@ -93,18 +102,10 @@ const execute = executor(Options, function* ({ dryRun }, { project, root }) {
         return Array.fromOption(newest(current, releases)).map((to) => ({ path, subject, from, ...to }));
     });
     yield* Effect.forEach(moves, ({ path, subject, from, version, published }) => Console.log([path.join('.'), subject, from, '->', SemVer.format(version), ...Array.fromNullishOr(published).map((at) => `published ${DateTime.formatIso(at)}`), 'in', file].join(' ')), { discard: true });
-    if (!dryRun && moves.length > 0) {
-        const text = yield* fs.readFileString(join(root, file));
-        const updatedText = moves.reduce((held, { path, edits: values }) => values.reduce((current, [key, value]) => applyEdits(current, modify(current, ['nx', 'metadata', 'pulumi', ...path, key], value, {})), held), text);
-        if (updatedText !== text) {
-            yield* fs.writeFileString(join(root, file), updatedText);
-        }
-    }
-    if (!Record.isEmptyRecord(failures)) {
-        return yield* Effect.fail(Record.values(failures));
-    }
+    yield* !dryRun && moves.length > 0 ? writeManifestMoves(join(root, file), moves) : Effect.void;
+    return yield* Record.isEmptyRecord(failures) ? Effect.void : Effect.fail(Record.values(failures));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { upgradePulumi };

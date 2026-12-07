@@ -4,13 +4,31 @@ import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { createPlugin } from '@rasm/nx/plugin';
 import { evaluate } from '@rasm/nx/worker';
-import { Array, Cause, Effect, FileSystem, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Match, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type PluginContext = Parameters<NonNullable<Parameters<typeof createPlugin<Options, unknown>>[0]['nodes']>>[2];
-type ClosureInspection = Effect.Success<ReturnType<typeof inspectClosure>>;
-type ProgramInfo = Effect.Success<ReturnType<typeof analyzeProgram>>;
+interface ClosureInspection {
+    readonly closure: ClosureReply & { readonly loaded: readonly string[] };
+    readonly config: {
+        readonly inputs: readonly NonNullable<TargetConfiguration['inputs']>[number][];
+        readonly tsconfigs: readonly string[];
+    };
+    readonly installed: readonly string[];
+}
+
+interface ProgramInfo extends ClosureInspection {
+    readonly file: string;
+    readonly root: string;
+    readonly projectName: string;
+    readonly packageName: string;
+    readonly entry: string;
+    readonly packages: Record.ReadonlyRecord<string, PulumiPackage>;
+    readonly assets: Record.ReadonlyRecord<string, unknown>;
+    readonly hasCodegen: boolean;
+    readonly hosts: Hosts | undefined;
+    readonly compilers: readonly string[];
+}
 
 interface HostInfo extends ClosureInspection {
     readonly configFile: string;
@@ -30,11 +48,13 @@ const RUN_CONFIGURATIONS = { release: { args: '--production' }, converged: { arg
 
 class Options extends Schema.Opaque<Options>()(Schema.Struct(Struct.Record(['codegenTargetName', 'installTargetName', 'deployTargetName', 'dryRunTargetName', 'cleanTargetName', 'upgradeTargetName', 'upgradePulumiTargetName', 'buildTargetName'], Schema.optionalKey(Schema.NonEmptyString)))) {}
 
-const Package = Schema.Struct({
-    source: Schema.NonEmptyString,
-    version: Schema.NonEmptyString,
-    parameters: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
-});
+class PulumiPackage extends Schema.Opaque<PulumiPackage>()(
+    Schema.Struct({
+        source: Schema.NonEmptyString,
+        version: Schema.NonEmptyString,
+        parameters: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    }),
+) {}
 
 class Hosts extends Schema.Opaque<Hosts>()(
     Schema.Struct({
@@ -45,7 +65,7 @@ class Hosts extends Schema.Opaque<Hosts>()(
 
 const PulumiMetadata = Schema.Struct({
     hosts: Schema.optionalKey(Hosts),
-    packages: Schema.Record(Schema.NonEmptyString, Package).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    packages: Schema.Record(Schema.NonEmptyString, PulumiPackage).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     assets: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 
@@ -70,24 +90,23 @@ const PackageManifest = Schema.fromJsonString(
     }),
 );
 
-const ClosureReply = Schema.Struct({
-    exists: Schema.Boolean,
-    needsSelfBuild: Schema.Boolean,
-    needsDepBuild: Schema.Boolean,
-    packages: Schema.Array(Schema.String),
-});
+class ClosureReply extends Schema.Opaque<ClosureReply>()(
+    Schema.Struct({
+        exists: Schema.Boolean,
+        needsSelfBuild: Schema.Boolean,
+        needsDepBuild: Schema.Boolean,
+        packages: Schema.Array(Schema.String),
+    }),
+) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const resolveConditionTarget = (target: unknown): string | undefined => {
-    if (Predicate.isString(target)) {
-        return target;
-    }
-    if (!Predicate.isObject(target)) {
-        return undefined;
-    }
-    return EXPORT_CONDITIONS.map((condition) => (condition in target ? resolveConditionTarget(target[condition]) : undefined)).find(Predicate.isNotUndefined);
-};
+const resolveConditionTarget = (target: unknown): string | undefined =>
+    Match.value(target).pipe(
+        Match.when(Predicate.isString, (value) => value),
+        Match.when(Predicate.isObject, (record) => EXPORT_CONDITIONS.map((condition) => (condition in record ? resolveConditionTarget(record[condition]) : undefined)).find(Predicate.isNotUndefined)),
+        Match.orElse(() => undefined),
+    );
 
 const resolveExportEntry = (exportsField: unknown, mainField: string | undefined): string | undefined => resolveConditionTarget(Predicate.isObject(exportsField) && '.' in exportsField ? exportsField['.'] : exportsField) ?? mainField;
 
@@ -106,7 +125,7 @@ const inspectClosure = Effect.fnUntraced(function* ({
     readonly input: 'production' | 'default';
     readonly codegen: string;
     readonly seedPackages: readonly string[];
-    readonly task: Readonly<Record<string, unknown>>;
+    readonly task: Record.ReadonlyRecord<string, unknown>;
 }) {
     const closure = yield* evaluate(WORKER_PATH, workspaceRoot, entry, ClosureReply, task);
     const found = evaluate.findPackages(workspaceRoot, entry, seedPackages, closure.loaded);
@@ -115,7 +134,7 @@ const inspectClosure = Effect.fnUntraced(function* ({
     return { closure: { ...closure, packages }, config, installed: found.installed };
 });
 
-const readManifest = Effect.fnUntraced(function* (workspaceRoot: string, file: string, readJson: PluginContext['readJson'], readProjectName: PluginContext['readProjectName']) {
+const readManifest = Effect.fnUntraced(function* (workspaceRoot: string, file: string, readJson: createPlugin<Options>['readJson'], readProjectName: createPlugin<Options>['readProjectName']) {
     const fs = yield* FileSystem.FileSystem;
     const root = posix.dirname(file);
     const parsed = yield* fs.readFileString(join(workspaceRoot, file)).pipe(
@@ -138,7 +157,13 @@ const readManifest = Effect.fnUntraced(function* (workspaceRoot: string, file: s
     };
 });
 
-const analyzeProgram = Effect.fnUntraced(function* (manifest: Effect.Success<ReturnType<typeof readManifest>>, workspaceRoot: string, workspacePackages: Readonly<Record<string, { readonly root: string; readonly entry?: string | undefined }>>, codegenName: string, input: 'production' | 'default') {
+const analyzeProgram = Effect.fnUntraced(function* (
+    manifest: Effect.Success<ReturnType<typeof readManifest>>,
+    workspaceRoot: string,
+    workspacePackages: Record.ReadonlyRecord<string, { readonly root: string; readonly entry?: string | undefined }>,
+    codegenName: string,
+    input: 'production' | 'default',
+): Effect.fn.Return<ProgramInfo, Error> {
     const entry = posix.join(manifest.root, manifest.commands[0] ?? '');
     const inspected = yield* inspectClosure({
         workspaceRoot,
@@ -180,7 +205,7 @@ const programCommand = (cwd: string, program: ProgramInfo, args: readonly string
     metadata: { description: `Runs Pulumi program ${program.packageName}` },
 });
 
-const buildProgramNode = (program: ProgramInfo, context: Pick<PluginContext, 'exec' | 'executor' | 'targetName' | 'input'>) => {
+const buildProgramNode = (program: ProgramInfo, context: Pick<createPlugin<Options>, 'exec' | 'executor' | 'targetName' | 'input'>) => {
     const [codegenName, installName, deployName, buildName] = [context.targetName('codegen'), context.targetName('install'), context.targetName('deploy'), context.targetName('build')];
     const hasPackages = !Record.isEmptyRecord(program.packages);
     const hasAssets = !Record.isEmptyRecord(program.assets);
@@ -249,7 +274,7 @@ const buildProgramNode = (program: ProgramInfo, context: Pick<PluginContext, 'ex
     };
 };
 
-const buildHostedNode = (file: string, host: HostInfo, context: Pick<PluginContext, 'targetName' | 'input'>) => {
+const buildHostedNode = (file: string, host: HostInfo, context: Pick<createPlugin<Options>, 'targetName' | 'input'>) => {
     const root = posix.dirname(file);
     const { program, configFile, closure, config, installed } = host;
     const [codegenName, installName, deployName] = [context.targetName('codegen'), context.targetName('install'), context.targetName('deploy')];
@@ -282,7 +307,7 @@ const buildHostedNode = (file: string, host: HostInfo, context: Pick<PluginConte
     };
 };
 
-const preparePrograms = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>, { workspaceRoot, configFiles, isProject, input, targetName, readJson, readProjectName, multiGlob }: PluginContext) {
+const preparePrograms = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>, { workspaceRoot, configFiles, isProject, input, targetName, readJson, readProjectName, multiGlob }: createPlugin<Options>) {
     const codegenName = targetName('codegen');
     const projectManifests = configFiles.filter((file) => isProject(posix.dirname(file))).toSorted(Order.String);
     const manifests = yield* Effect.forEach(projectManifests, (file) => readManifest(workspaceRoot, file, readJson, readProjectName), { concurrency: 'unbounded' });
@@ -334,21 +359,16 @@ const plugin = createPlugin({
     prepare: (missed, _options, context) => preparePrograms(missed, context),
     nodes: (file, _options, context, prepared) => {
         const root = posix.dirname(file);
-        if (!context.isProject(root)) {
-            return context.unregistered(root);
-        }
-        const program = prepared.programsByFile.get(file);
-        if (program !== undefined) {
-            return buildProgramNode(program, context);
-        }
-        const host = prepared.hostsByFile.get(file);
-        if (host !== undefined) {
-            return buildHostedNode(file, host, context);
-        }
-        return {
-            sources: Array.dedupe([escapeGlob(file), escapeGlob(posix.join(root, 'project.json')), ...prepared.hostConfigNames.map((name) => escapeGlob(posix.join(root, name))), ...prepared.programManifests.map(escapeGlob)]),
-            listings: [MANIFEST_GLOB],
-        };
+        return context.isProject(root)
+            ? Option.fromUndefinedOr(prepared.programsByFile.get(file)).pipe(
+                  Option.map((program) => buildProgramNode(program, context)),
+                  Option.orElse(() => Option.map(Option.fromUndefinedOr(prepared.hostsByFile.get(file)), (host) => buildHostedNode(file, host, context))),
+                  Option.getOrElse(() => ({
+                      sources: Array.dedupe([escapeGlob(file), escapeGlob(posix.join(root, 'project.json')), ...prepared.hostConfigNames.map((name) => escapeGlob(posix.join(root, name))), ...prepared.programManifests.map(escapeGlob)]),
+                      listings: [MANIFEST_GLOB],
+                  })),
+              )
+            : context.unregistered(root);
     },
 });
 

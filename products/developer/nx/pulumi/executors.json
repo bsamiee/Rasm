@@ -1,7 +1,7 @@
 {
     "executors": {
         "upgrade": {
-            "implementation": "./dist/executors/upgrade/executor#execute",
+            "implementation": "./dist/executors/upgrade/executor#upgradePulumi",
             "schema": "./executors/upgrade/schema.json",
             "description": "Moves nx.metadata.pulumi package versions and asset URLs with digests to the newest GitHub release, and Terraform provider versions to the newest their registry lists, prereleases counting unless they name a commit build or predate the pinned release"
         }
