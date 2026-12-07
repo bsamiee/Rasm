@@ -5,7 +5,7 @@ import { getDocument, PasswordException, PDFDataRangeTransport, PDFWorker, Respo
 import type { PDFViewerOptions } from 'pdfjs-dist/types/web/pdf_viewer.js';
 import type { TextLayerMode } from 'pdfjs-dist/types/web/ui_utils.js';
 import { EventBus, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
-import { MediaError } from '#/error';
+import { MediaError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -86,16 +86,16 @@ const open = Effect.fn('Pdf.open')(function* (source: Source, subject: string) {
     return yield* Effect.tryPromise({
         try: () => task.promise,
         catch: Match.type<unknown>().pipe(
-            Match.when(Match.instanceOf(PasswordException), MediaError.of('Protected', subject)),
-            Match.when((cause: unknown) => cause instanceof ResponseException && cause.missing === true, MediaError.of('Missing', subject)),
-            Match.when(Match.instanceOf(ResponseException), MediaError.of('Unavailable', subject)),
-            Match.orElse(MediaError.of('Unreadable', subject)),
+            Match.when(Match.instanceOf(PasswordException), MediaError.of({ _tag: 'Protected' }, subject)),
+            Match.when((cause: unknown) => cause instanceof ResponseException && cause.missing === true, MediaError.of({ _tag: 'Missing' }, subject)),
+            Match.when(Match.instanceOf(ResponseException), MediaError.of({ _tag: 'Unavailable' }, subject)),
+            Match.orElse(MediaError.of({ _tag: 'Unreadable' }, subject)),
         ),
     });
 });
 
 const pages = Effect.fn('Pdf.pages')(function* (file: File, { concurrency }: { readonly concurrency: Types.Concurrency }) {
-    const unreadable = MediaError.of('Unreadable', file.name);
+    const unreadable = MediaError.of({ _tag: 'Unreadable' }, file.name);
     const fetches = yield* FiberSet.make<void, MediaError>();
     const fetchRange = yield* FiberSet.runtime(fetches)();
     const range: PDFDataRangeTransport = Object.assign(new PDFDataRangeTransport(file.size, null), {
@@ -132,7 +132,7 @@ const applyAction = (viewer: PDFViewer, panRef: Ref.Ref<boolean>, action: PdfAct
 const mount = Effect.fn('Pdf.mount')(function* (container: HTMLDivElement, options: MountOptions) {
     const updates = yield* Effect.acquireRelease(Queue.make<PdfEvent, Cause.Done>(), Queue.shutdown);
     const document = yield* open({ url: options.url, ...defined({ disableStream: options.disableStream, disableAutoFetch: options.disableAutoFetch }) }, options.url);
-    const rawLabels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: MediaError.of('Unreadable', 'PDF page labels') }).pipe(Effect.orElseSucceed(() => null));
+    const rawLabels = yield* Effect.tryPromise({ try: () => document.getPageLabels(), catch: MediaError.of({ _tag: 'Unreadable' }, 'PDF page labels') }).pipe(Effect.orElseSucceed(() => null));
     const pageLabels = Array.makeBy(document.numPages, (index) =>
         Array.get(rawLabels ?? [], index).pipe(
             Option.filter(String.isNonEmpty),
@@ -185,7 +185,7 @@ const mount = Effect.fn('Pdf.mount')(function* (container: HTMLDivElement, optio
         Object.assign(viewer, { currentScaleValue: options.initialScale ?? DEFAULT_SCALE, ...defined({ scrollMode: options.scrollMode, spreadMode: options.spreadMode, currentPageNumber: options.initialPage }) });
         resizeObserver.observe(container);
     };
-    eventBus.on('pagesinit', () => Result.match(Result.try({ try: initView, catch: MediaError.of('Unsupported', 'PDF viewer view') }), { onSuccess: () => publish(true), onFailure: ({ reason, message }) => offer(Event.Failed({ reason, message })) }), { signal });
+    eventBus.on('pagesinit', () => Result.match(Result.try({ try: initView, catch: MediaError.of({ _tag: 'Unsupported' }, 'PDF viewer view') }), { onSuccess: () => publish(true), onFailure: ({ reason, message }) => offer(Event.Failed({ reason, message })) }), { signal });
     ['pagechanging', 'scalechanging'].forEach((name) => eventBus.on(name, () => publish(false), { signal }));
     ['updatefindmatchescount', 'updatefindcontrolstate'].forEach((name) => eventBus.on(name, onFind, { signal }));
     eventBus.on('pagerendered', (payload: unknown) => whenSome(Schema.decodeUnknownOption(PageRenderedPayload)(payload), ({ pageNumber, error }) => offer(Event.PageRendered({ pageNumber, failed: !Predicate.isNullish(error) }))), { signal });

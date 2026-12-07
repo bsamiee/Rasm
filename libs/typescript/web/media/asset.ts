@@ -1,5 +1,5 @@
 import { Array, Data, Duration, Effect, Match, Option, Schema, type Scope, String, type Types } from 'effect';
-import { MediaError } from '#/error';
+import { MediaError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,10 +31,10 @@ const objectUrl = (blob: Blob): Effect.Effect<string, never, Scope.Scope> =>
     );
 
 const bitmap = (source: ImageBitmapSource, subject: string, options?: ImageBitmapOptions): Effect.Effect<ImageBitmap, MediaError, Scope.Scope> =>
-    Effect.acquireRelease(Effect.tryPromise({ try: () => createImageBitmap(source, options), catch: MediaError.of('Unreadable', subject) }), (opened) => Effect.sync(() => opened.close()));
+    Effect.acquireRelease(Effect.tryPromise({ try: () => createImageBitmap(source, options), catch: MediaError.of({ _tag: 'Unreadable' }, subject) }), (opened) => Effect.sync(() => opened.close()));
 
 const rendition = Effect.fn('MediaAsset.rendition')(function* (source: ImageBitmapSource, { width, subject, ...encoding }: Encoding) {
-    const unsupported = MediaError.of('Unsupported', subject);
+    const unsupported = MediaError.of({ _tag: 'Unsupported' }, subject);
     const resized = yield* bitmap(source, subject, { resizeWidth: width, resizeQuality: 'high' });
     const canvas = new OffscreenCanvas(resized.width, resized.height);
     const context = yield* Effect.mapError(Effect.fromNullishOr(canvas.getContext('bitmaprenderer')), unsupported);
@@ -45,7 +45,7 @@ const rendition = Effect.fn('MediaAsset.rendition')(function* (source: ImageBitm
 const probeMedia = <K extends 'audio' | 'video', A>(tag: K, file: File, read: (element: HTMLElementTagNameMap[K]) => Option.Option<A>): Effect.Effect<A, MediaError> =>
     Effect.scoped(
         Effect.gen(function* () {
-            const unreadable = MediaError.of('Unreadable', file.name);
+            const unreadable = MediaError.of({ _tag: 'Unreadable' }, file.name);
             const url = yield* objectUrl(file);
             const element = yield* Effect.acquireRelease(
                 Effect.sync(() => {
@@ -76,7 +76,7 @@ const probeImage = Effect.fnUntraced(function* (file: File, { scaling, concurren
 }, Effect.scoped);
 
 const probePdf = Effect.fnUntraced(function* (file: File, options: ProbeOptions) {
-    const { Pdf } = yield* Effect.tryPromise({ try: () => import('#/pdf'), catch: MediaError.of('Unavailable', file.name) });
+    const { Pdf } = yield* Effect.tryPromise({ try: () => import('#/pdf'), catch: MediaError.of({ _tag: 'Unavailable' }, file.name) });
     return Cases.Pdf({ pages: yield* Pdf.pages(file, options) });
 });
 
@@ -89,7 +89,7 @@ const probe = Effect.fn('MediaAsset.probe')((file: File, options: ProbeOptions) 
         Match.when(String.startsWith('video/'), () => probeMedia('video', file, readVideo)),
         Match.when(String.startsWith('audio/'), () => probeMedia('audio', file, readAudio)),
         Match.when('application/pdf', () => probePdf(file, options)),
-        Match.orElse(() => MediaError.of('Unsupported', file.name)()),
+        Match.orElse(() => MediaError.of({ _tag: 'Unsupported' }, file.name)()),
     ),
 );
 

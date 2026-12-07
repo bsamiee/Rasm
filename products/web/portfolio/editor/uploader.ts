@@ -1,4 +1,4 @@
-import { MediaError } from '@rasm/media/error';
+import { MediaError } from '@rasm/media/errors';
 import { MediaUpload } from '@rasm/media/upload';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Array, type Cause, Effect, Match, Queue, Schema, Stream, Struct } from 'effect';
@@ -73,7 +73,7 @@ const runUpload = ({ id, destination }: Command.ArgsOf<typeof uploadArgs>) =>
             }
             const task = Effect.gen(function* () {
                 Queue.offerUnsafe(events, { _tag: 'Reading', id });
-                const { inspectFile } = yield* Effect.tryPromise({ try: () => import('#/editor/inspect-file'), catch: MediaError.of('Unavailable', file.name) });
+                const { inspectFile } = yield* Effect.tryPromise({ try: () => import('#/editor/inspect-file'), catch: MediaError.of({ _tag: 'Unavailable' }, file.name) });
                 const [random, api, http] = yield* Effect.all([SecureRandom.SecureRandom, HttpApiClient.make(Api), HttpClient.HttpClient]);
                 const { asset, renditions } = yield* inspectFile(file, yield* random.uuidV7());
                 const { attempt, objects } = yield* api.assets.begin({ payload: asset });
@@ -81,7 +81,7 @@ const runUpload = ({ id, destination }: Command.ArgsOf<typeof uploadArgs>) =>
                     Array.zip(objects, renditions),
                     Effect.fnUntraced(function* ([{ key }, rendition]) {
                         const { url, headers } = yield* api.assets.sign({ payload: ObjectStorage.UploadRequest.cases.PutObject.make({ key }) });
-                        const body = yield* Effect.tryPromise({ try: () => rendition.bytes(), catch: MediaError.of('Unreadable', `${file.name} rendition ${rendition.name}`) });
+                        const body = yield* Effect.tryPromise({ try: () => rendition.bytes(), catch: MediaError.of({ _tag: 'Unreadable' }, `${file.name} rendition ${rendition.name}`) });
                         yield* Effect.flatMap(http.execute(HttpClientRequest.put(url, { headers }).pipe(HttpClientRequest.bodyUint8Array(body, rendition.type))), HttpClientResponse.filterStatusOk).pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false));
                     }),
                     { concurrency: 'unbounded', discard: true },

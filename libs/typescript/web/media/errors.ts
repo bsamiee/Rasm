@@ -1,4 +1,4 @@
-import { ErrorReporter, Match, Schema, String } from 'effect';
+import { ErrorReporter, Schema, String } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -8,12 +8,10 @@ class MediaError extends Schema.TaggedError<MediaError, { readonly brand: unique
     cause: Schema.optionalKey(Schema.Defect()),
     message: Schema.String,
 }) {
-    static readonly of = (_tag: MediaError['reason']['_tag'], subject: string) => (cause?: unknown) => MediaError.make({ reason: { _tag }, subject, ...(cause === undefined ? {} : { cause }), message: `${subject} ${String.toLowerCase(_tag)}` });
-
+    static readonly of = (reason: MediaError['reason'], subject: string) => (cause?: unknown) => MediaError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: `${subject} ${String.toLowerCase(reason._tag)}` });
     override get [ErrorReporter.severity]() {
-        return Match.valueTags(this.reason, { Missing: () => 'Warn' as const, Unavailable: () => 'Warn' as const, Protected: () => 'Info' as const, Unreadable: () => 'Info' as const, Unsupported: () => 'Info' as const });
+        return MediaError.fields.reason.isAnyOf(['Missing', 'Unavailable'])(this.reason) ? 'Warn' : 'Info';
     }
-
     override get [ErrorReporter.attributes]() {
         return { subject: this.subject, reason: this.reason._tag };
     }

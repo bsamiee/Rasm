@@ -19,7 +19,7 @@
     },
     "exports": {
         "./asset": "./asset.ts",
-        "./error": "./error.ts",
+        "./errors": "./errors.ts",
         "./pdf": "./pdf.ts",
         "./upload": "./upload.ts",
         "./viewport": "./viewport.ts",
@@ -32,7 +32,7 @@
         },
         "exports": {
             "./asset": "./dist/asset.js",
-            "./error": "./dist/error.js",
+            "./errors": "./dist/errors.js",
             "./pdf": "./dist/pdf.js",
             "./upload": "./dist/upload.js",
             "./viewport": "./dist/viewport.js",
