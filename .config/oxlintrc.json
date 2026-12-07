@@ -27,6 +27,7 @@
         "effecttsgo/api-stability-leak": "off", // Effect v4 marks core modules (`Path`, `SqlClient`) unstable, which public wrappers expose
         "effecttsgo/missing-concurrency-option": "off", // Sequential execution is the default `Effect.all` and `Effect.forEach` contract
         "effecttsgo/missing-pipeable-signature": "off", // Internal helpers take fixed arguments without dual pipeable overloads
+        "effecttsgo/new-schema-class": "off", // `make` returns a generic class at its default type arguments, where `new X<A>(...)` keeps them, and Effect documents `new` for a distinct instance
         "effecttsgo/node-builtin-import": "off", // Enabled as `error` on isomorphic library override below; Node boundary modules import `node:` built-ins directly
         "effecttsgo/prefer-effect-array": "off", // Native `Array` methods stay idiomatic for plain synchronous transforms
         "effecttsgo/prefer-effect-string": "off", // Native `String` methods stay idiomatic for plain string operations
