@@ -146,34 +146,18 @@ function register(on: On) {
     mount(on, {
         layer: Bindings.layer,
         hooks: {
-            'agent.report': (e, next) =>
-                Effect.andThen(
-                    Bindings.use((bindings) => bindings.report(e.agentId)),
-                    next(e),
-                ),
-            'tool.describe': (e, next) =>
-                Effect.andThen(
-                    Bindings.use((bindings) => bindings.describe(e.tool, Option.fromUndefinedOr(e.mcpServer))),
-                    next(e),
-                ),
+            'agent.report': (e, next) => Bindings.use((bindings) => bindings.report(e.agentId)).pipe(Effect.andThen(next(e))),
+            'tool.describe': (e, next) => Bindings.use((bindings) => bindings.describe(e.tool, Option.fromUndefinedOr(e.mcpServer))).pipe(Effect.andThen(next(e))),
             'tool.check': (e, next) =>
-                Effect.filterOrElse(
-                    next(e),
-                    (verdict) => (verdict.decision === 'deny' && verdict.rule !== undefined) || verdict.ceiling === 'deny',
-                    (verdict) =>
-                        Effect.map(
-                            Bindings.use((bindings) => bindings.local(e.tool)),
-                            (local) => (local ? { decision: 'allow' as const } : verdict),
-                        ),
+                next(e).pipe(
+                    Effect.filterOrElse(
+                        (verdict) => (verdict.decision === 'deny' && verdict.rule !== undefined) || verdict.ceiling === 'deny',
+                        (verdict) => Bindings.use((bindings) => bindings.local(e.tool)).pipe(Effect.map((local) => (local ? { decision: 'allow' as const } : verdict))),
+                    ),
                 ),
             'tool.call': (e, next) =>
                 Match.value(e).pipe(
-                    Match.when(Schema.is(McpCall), (called) =>
-                        Effect.flatMap(
-                            Bindings.use((bindings) => bindings.bind(called.tool, Option.fromUndefinedOr(called.agentId))),
-                            Option.match({ onNone: () => next(called), onSome: (handle) => next({ ...called, handle }) }),
-                        ),
-                    ),
+                    Match.when(Schema.is(McpCall), (called) => Bindings.use((bindings) => bindings.bind(called.tool, Option.fromUndefinedOr(called.agentId))).pipe(Effect.flatMap(Option.match({ onNone: () => next(called), onSome: (handle) => next({ ...called, handle }) })))),
                     Match.orElse(next),
                 ),
         },
