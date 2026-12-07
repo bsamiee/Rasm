@@ -1,0 +1,73 @@
+{
+    "name": "@rasm/tui",
+    "version": "0.1.0",
+    "description": "Terminal UI application host, adaptive theme tokens, reusable multi-pane patterns, and zero-FFI deterministic test harness over Effect UI and OpenTUI",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/system/tui"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./error": "./error.ts",
+        "./patterns/command-palette": "./patterns/command-palette.ts",
+        "./patterns/list": "./patterns/list.ts",
+        "./patterns/shell": "./patterns/shell.ts",
+        "./patterns/status-bar": "./patterns/status-bar.ts",
+        "./runtime/host": "./runtime/host.ts",
+        "./testing/harness": "./testing/harness.ts",
+        "./theme/tokens": "./theme/tokens.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./error": "./dist/error.js",
+            "./patterns/command-palette": "./dist/patterns/command-palette.js",
+            "./patterns/list": "./dist/patterns/list.js",
+            "./patterns/shell": "./dist/patterns/shell.js",
+            "./patterns/status-bar": "./dist/patterns/status-bar.js",
+            "./runtime/host": "./dist/runtime/host.js",
+            "./testing/harness": "./dist/testing/harness.js",
+            "./theme/tokens": "./dist/theme/tokens.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@rasm/search": "workspace:*",
+        "@rasm/telemetry": "workspace:*"
+    },
+    "devDependencies": {
+        "@effect/ui-devtools": "catalog:",
+        "@effect/ui-opentui": "catalog:",
+        "@opentui/core": "catalog:",
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "@effect/ui-devtools": "catalog:peers",
+        "@effect/ui-opentui": "catalog:peers",
+        "@opentui/core": "catalog:peers",
+        "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@effect/ui-devtools": {
+            "optional": true
+        }
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    }
+}
