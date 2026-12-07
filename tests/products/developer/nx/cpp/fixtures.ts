@@ -1,6 +1,6 @@
 import type { ProjectGraph } from '@nx/devkit';
 import cpp from '@rasm/nx-cpp';
-import { execute } from '@rasm/nx-cpp/executors/cmake';
+import { cmake } from '@rasm/nx-cpp/executors/cmake';
 import type { Workspace } from '@rasm/testing/nx';
 import { Record } from 'effect';
 
@@ -30,9 +30,9 @@ const presets = (configurations: Readonly<Record<string, Readonly<Record<string,
         ...extra,
     });
 
-const ran = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, configuration?: string) => workspace.execute(execute, graph, project, target, configuration);
+const ran = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, configuration?: string) => workspace.execute(cmake, graph, project, target, configuration);
 
-const configureTrees = (workspace: Workspace, graph: ProjectGraph, target = 'configure') => Promise.all(Record.keys(Record.filter(graph.nodes, ({ data }) => data.targets?.[target] !== undefined)).map((project) => workspace.execute(execute, graph, project, target)));
+const configureTrees = (workspace: Workspace, graph: ProjectGraph, target = 'configure') => Promise.all(Record.keys(Record.filter(graph.nodes, ({ data }) => data.targets?.[target] !== undefined)).map((project) => workspace.execute(cmake, graph, project, target)));
 
 const configuredGraph = (workspace: Workspace, options?: Readonly<Record<string, unknown>>, configureTarget = 'configure') =>
     workspace

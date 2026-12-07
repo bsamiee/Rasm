@@ -1,13 +1,22 @@
 import { createRequire } from 'node:module';
-import { type as system } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
+import * as NodeOs from 'node:os';
+import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path';
 import { env } from 'node:process';
 import { parseArgs } from 'node:util';
-import { hashArray, normalizePath, type ProjectGraphProjectNode } from '@nx/devkit';
+import { hashArray, type ProjectGraphProjectNode } from '@nx/devkit';
+import { paths } from '@rasm/nx/paths';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Effect, FileSystem, Option, type PlatformError, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Match, Option, type PlatformError, Predicate, Record, Schema, String, Struct } from 'effect';
 import type { ChildProcess, CommandLine } from 'effect/process';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface PresetFile {
+    readonly file: string;
+    readonly text: string;
+    readonly presets: PresetsData;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -29,22 +38,17 @@ const Preset = Schema.StructWithRest(
     [Schema.Record(Schema.String, Schema.Unknown)],
 );
 
-const Presets = Schema.fromJsonString(
+class PresetsData extends Schema.Opaque<PresetsData>()(
     Schema.Struct({
         include: Schema.String.pipe(Schema.Array, Schema.optionalKey),
         ...Struct.Record(['configurePresets', 'buildPresets', 'testPresets', 'packagePresets'], Preset.pipe(Schema.Array, Schema.optionalKey)),
         workflowPresets: Schema.Struct({ name: Schema.String, steps: Schema.NonEmptyArray(Schema.Struct({ type: Schema.Literals(['configure', 'build', 'test', 'package']), name: Schema.String })) }).pipe(Schema.Array, Schema.optionalKey),
     }),
-);
+) {}
 
-const RecordFile = Schema.fromJsonString(
-    Schema.Struct({
-        preset: Schema.String,
-        folder: Schema.String,
-        index: Schema.optionalKey(Schema.String),
-        failed: Schema.optionalKey(Schema.String),
-    }),
-);
+const Presets = Schema.fromJsonString(PresetsData);
+
+const RecordFile = Schema.fromJsonString(Schema.Struct({ preset: Schema.String, folder: Schema.String, index: Schema.optionalKey(Schema.String), failed: Schema.optionalKey(Schema.String) }));
 
 const Index = Schema.fromJsonString(Schema.Struct({ reply: Schema.Struct({ [CLIENT]: Schema.optionalKey(Schema.Struct(Struct.Record(['codemodel-v2', 'cmakeFiles-v1', 'toolchains-v1', 'cache-v2'], Schema.Struct({ jsonFile: Schema.String })))) }) }));
 
@@ -62,10 +66,12 @@ const Codemodel = Schema.fromJsonString(
     }),
 );
 
-const BacktraceGraph = Schema.Struct({
-    nodes: Schema.Array(Schema.Struct({ file: Schema.Int, command: Schema.optionalKey(Schema.Int), parent: Schema.optionalKey(Schema.Int) })),
-    files: Schema.Array(Schema.String),
-});
+class BacktraceGraph extends Schema.Opaque<BacktraceGraph>()(
+    Schema.Struct({
+        nodes: Schema.Array(Schema.Struct({ file: Schema.Int, command: Schema.optionalKey(Schema.Int), parent: Schema.optionalKey(Schema.Int) })),
+        files: Schema.Array(Schema.String),
+    }),
+) {}
 
 const Target = Schema.fromJsonString(
     Schema.Struct({
@@ -106,12 +112,18 @@ const decode =
     (text: string) =>
         Effect.mapError(Schema.decodeEffect(schema)(text), (cause) => new Cause.UnknownError(cause, `${subject} does not decode`));
 
-const collectStrings = (value: unknown): readonly string[] => {
-    if (Predicate.isString(value)) {
-        return [value];
-    }
-    return Predicate.isObjectOrArray(value) ? Object.values(value).flatMap(collectStrings) : [];
+const findListFile = ({ nodes, files }: BacktraceGraph, at: number | undefined) => {
+    const frames = Array.unfold(at, (index) => Option.map(Option.fromUndefinedOr(nodes[index ?? -1]), ({ file, parent }) => [file, parent] as const));
+    return frames.slice(-1).flatMap((file) => Array.fromNullishOr(files[file]));
 };
+
+const collectStrings = (value: unknown): readonly string[] =>
+    Match.value(value).pipe(
+        Match.when(Predicate.isString, (text) => [text]),
+        Match.when(globalThis.Array.isArray, (items) => items.flatMap(collectStrings)),
+        Match.when(Predicate.isObject, (record) => Record.values(record).flatMap(collectStrings)),
+        Match.orElse(() => Array.empty<string>()),
+    );
 
 const recordDir = (workspaceRoot: string, tree: string) => join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'cpp', hashArray([tree]));
 
@@ -127,20 +139,19 @@ const locateRecord = (workspaceRoot: string, tree: string, preset: string, varia
         ])}.json`,
     );
 
-const includePresets = (workspaceRoot: string, tree: string, file: string, seen: ReadonlySet<string> = new Set()): Effect.Effect<readonly { readonly file: string; readonly text: string; readonly presets: typeof Presets.Type }[], PlatformError.PlatformError | Cause.UnknownError, FileSystem.FileSystem> =>
-    Effect.gen(function* () {
-        if (seen.has(file)) {
-            return [];
-        }
-        const nextSeen = new Set(seen).add(file);
-        const text = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, file)));
-        const presets = yield* decode(Presets, file)(text);
-        const [source, folder] = [join(workspaceRoot, tree), join(workspaceRoot, posix.dirname(file))];
-        const macros: Readonly<Record<string, string>> = { sourceDir: source, sourceParentDir: dirname(source), sourceDirName: basename(source), fileDir: folder, hostSystemName: system().replace(/^Windows_NT$/u, 'Windows'), pathListSep: delimiter, dollar: '$' };
-        const named = (presets.include ?? []).map((at) => at.replaceAll(MACRO, (macro, penv: string | undefined, name: string) => (penv === undefined ? (macros[name] ?? macro) : (env[name] ?? ''))));
-        const nested = yield* Effect.forEach(named, (at) => includePresets(workspaceRoot, tree, normalizePath(relative(workspaceRoot, resolve(folder, at))), nextSeen));
-        return [{ file, text, presets }, ...nested.flat()];
-    });
+const includePresets = (workspaceRoot: string, tree: string, file: string, seen: ReadonlySet<string> = new Set()): Effect.Effect<readonly PresetFile[], PlatformError.PlatformError | Cause.UnknownError, FileSystem.FileSystem> =>
+    seen.has(file)
+        ? Effect.succeed([])
+        : Effect.gen(function* () {
+              const nextSeen = new Set(seen).add(file);
+              const text = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, file)));
+              const presets = yield* decode(Presets, file)(text);
+              const [source, folder] = [join(workspaceRoot, tree), join(workspaceRoot, posix.dirname(file))];
+              const macros: Record.ReadonlyRecord<string, string> = { sourceDir: source, sourceParentDir: dirname(source), sourceDirName: basename(source), fileDir: folder, hostSystemName: NodeOs.type().replace(/^Windows_NT$/u, 'Windows'), pathListSep: delimiter, dollar: '$' };
+              const named = (presets.include ?? []).map((at) => at.replaceAll(MACRO, (macro, penv: string | undefined, name: string) => (penv === undefined ? (macros[name] ?? macro) : (env[name] ?? ''))));
+              const nested = yield* Effect.forEach(named, (at) => includePresets(workspaceRoot, tree, paths.relativize(workspaceRoot, resolve(folder, at)), nextSeen));
+              return [{ file, text, presets }, ...nested.flat()];
+          });
 
 const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, file: string) {
     const user = posix.join(tree, USER_PRESETS);
@@ -152,13 +163,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
     const declared = read.flatMap(({ presets }) => presets.configurePresets ?? []);
     const byName = Record.fromIterableWith(declared, (preset) => [preset.name, preset] as const);
     const parents = Record.fromIterableWith(declared, ({ name, inherits = [] }) => [name, Array.ensure(inherits)] as const);
-    const lineage = (name: string, visited: ReadonlySet<string> = new Set()): readonly string[] => {
-        if (visited.has(name)) {
-            return [];
-        }
-        const next = new Set(visited).add(name);
-        return Array.dedupe([name, ...(parents[name] ?? []).flatMap((parent) => lineage(parent, next))]);
-    };
+    const lineage = (name: string, visited: ReadonlySet<string> = new Set()): readonly string[] => (visited.has(name) ? [] : Array.dedupe([name, ...(parents[name] ?? []).flatMap((parent) => lineage(parent, new Set(visited).add(name)))]));
     const includeEntries = read.flatMap(({ presets }) => presets.include ?? []);
     const includeVariables = Array.dedupe(includeEntries.flatMap((entry) => [...entry.matchAll(ENV_REF)]).flatMap(({ groups }) => (groups?.['kind'] === 'penv' && groups['name'] !== undefined ? [groups['name']] : [])));
     const presetVariables = (name: string): readonly string[] => {
@@ -186,15 +191,16 @@ const findReply = Effect.fnUntraced(
     Effect.catchReason('PlatformError', 'NotFound', (_, cause) => new Cause.NoSuchElementError(cause.message)),
 );
 
-const stampRecord = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, preset: string, variables: readonly string[]) {
-    const fs = yield* FileSystem.FileSystem;
-    const found = yield* Effect.catchNoSuchElement(findReply(workspaceRoot, tree, preset, variables));
-    if (Option.isSome(found)) {
-        const { record, folder, index, failed } = found.value;
-        const encoded = yield* Schema.encodeEffect(RecordFile)({ preset, folder, index, ...(failed !== undefined && { failed }) }).pipe(Effect.orDie);
-        yield* fs.writeFileString(record, encoded);
-    }
-});
+const stampRecord = (workspaceRoot: string, tree: string, preset: string, variables: readonly string[]) =>
+    findReply(workspaceRoot, tree, preset, variables).pipe(
+        Effect.flatMap(({ record, folder, index, failed }) =>
+            Schema.encodeEffect(RecordFile)({ preset, folder, index, ...(failed !== undefined && { failed }) }).pipe(
+                Effect.orDie,
+                Effect.flatMap((encoded) => FileSystem.FileSystem.use((fs) => fs.writeFileString(record, encoded))),
+            ),
+        ),
+        Effect.catchIf(Cause.isNoSuchElementError, () => Effect.void),
+    );
 
 const pruneRecords = Effect.fnUntraced(function* (workspaceRoot: string, tree: string, declared: ReadonlySet<string>) {
     const fs = yield* FileSystem.FileSystem;
@@ -209,9 +215,7 @@ const pruneRecords = Effect.fnUntraced(function* (workspaceRoot: string, tree: s
                 Effect.map(({ preset }) => declared.has(preset)),
                 Effect.orElseSucceed(() => false),
             );
-            if (!keep) {
-                yield* fs.remove(at, { force: true });
-            }
+            yield* keep ? Effect.void : fs.remove(at, { force: true });
         }),
         { concurrency: 'unbounded', discard: true },
     );
@@ -223,9 +227,9 @@ const readReply = Effect.fnUntraced(function* (workspaceRoot: string, tree: stri
     const read = <S extends Schema.Decoder<unknown>>(schema: S, { jsonFile }: { readonly jsonFile: string }) => Effect.flatMap(fs.readFileString(join(reply, jsonFile)), decode(schema, join(reply, jsonFile)));
     const { reply: replies } = yield* read(Index, { jsonFile: index });
     const kinds = yield* Effect.fromNullishOr(replies[CLIENT]);
-    const [{ paths, configurations }, files, { toolchains }, { entries }] = yield* Effect.all([read(Codemodel, kinds['codemodel-v2']), read(CMakeFiles, kinds['cmakeFiles-v1']), read(Toolchains, kinds['toolchains-v1']), read(Cache, kinds['cache-v2'])], { concurrency: 'unbounded' });
-    const locate = (base: string) => (at: string) => normalizePath(relative(workspaceRoot, resolve(base, at))) || '.';
-    const [source, built] = [locate(paths.source), locate(paths.build)];
+    const [{ paths: modelPaths, configurations }, files, { toolchains }, { entries }] = yield* Effect.all([read(Codemodel, kinds['codemodel-v2']), read(CMakeFiles, kinds['cmakeFiles-v1']), read(Toolchains, kinds['toolchains-v1']), read(Cache, kinds['cache-v2'])], { concurrency: 'unbounded' });
+    const locate = (base: string) => (at: string) => paths.relativize(workspaceRoot, resolve(base, at));
+    const [source, built] = [locate(modelPaths.source), locate(modelPaths.build)];
     const directories = configurations[0].directories.map((directory) => ({ root: source(directory.source), directory: built(directory.build), install: directory.hasInstallRule === true }));
     const projects = configurations[0].projects.flatMap(({ name, directoryIndexes }) => {
         const held = directoryIndexes.flatMap((at) => Array.fromNullishOr(directories[at]));
@@ -267,7 +271,7 @@ const configure = Effect.fnUntraced(function* ({ root, project }: { readonly roo
     const own = targets.filter((target) => target.root === project.data.root && target.abstract !== true);
     const built = Array.dedupe(own.map(Struct.get('name')));
     const languages = new Set(own.flatMap(({ compileGroups = [] }) => compileGroups.map(Struct.get('language'))));
-    const memberDirectories = Array.dedupe([...own.flatMap(({ paths }) => Array.fromNullishOr(paths?.build)).map((at) => resolve(folder, at)), ...projects.filter((each) => each.root === project.data.root).map(({ directory }) => resolve(root, directory))]);
+    const memberDirectories = Array.dedupe([...own.flatMap(({ paths: targetPaths }) => Array.fromNullishOr(targetPaths?.build)).map((at) => resolve(folder, at)), ...projects.filter((each) => each.root === project.data.root).map(({ directory }) => resolve(root, directory))]);
     const fixesDirs = Array.dedupe(tidy.filter(({ fixesDir, language }) => fixesDir !== undefined && (languages.size === 0 || languages.has(language))).flatMap(({ fixesDir = '' }) => (isAbsolute(fixesDir) ? [fixesDir] : memberDirectories.map((dir) => resolve(dir, fixesDir)))));
     return {
         folder,
@@ -279,7 +283,7 @@ const configure = Effect.fnUntraced(function* ({ root, project }: { readonly roo
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const fileApi = Object.assign(readReply, { BacktraceGraph, configure, decode, locateRecord, pruneRecords, readPresets, run: runCommand });
+const fileApi = Object.assign(readReply, { BacktraceGraph, configure, decode, findListFile, locateRecord, pruneRecords, readPresets, run: runCommand });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

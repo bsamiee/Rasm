@@ -2,6 +2,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import cpp from '@rasm/nx-cpp';
 import { it, outputs, taskGraph } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { configuredGraph, presets, ran, tree } from '#/fixtures';
 
@@ -40,7 +41,7 @@ describe('release of a packaged project', () => {
 
         const { tasks } = taskGraph(graph, ['fixture_tool'], ['attach']);
 
-        expect([graph.nodes['fixture_tool']?.data.tags, graph.nodes['fixture_tool']?.data.release, Object.keys(tasks).toSorted(), 'pack' in (graph.nodes['fixture_core']?.data.targets ?? {}), graph.nodes['fixture_tool']?.data.targets?.['pack']?.metadata?.description]).toStrictEqual([
+        expect([graph.nodes['fixture_tool']?.data.tags, graph.nodes['fixture_tool']?.data.release, Record.keys(tasks).toSorted(), 'pack' in (graph.nodes['fixture_core']?.data.targets ?? {}), graph.nodes['fixture_tool']?.data.targets?.['pack']?.metadata?.description]).toStrictEqual([
             ['release'],
             { version: { versionActions: '@rasm/nx-cpp/version-actions' } },
             ['fixture_tool:attach', 'fixture_tool:pack:default'],

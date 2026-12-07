@@ -4,7 +4,7 @@ import { cmakeLists } from '#/cmake-lists';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const CppVersionActions: ReturnType<typeof versionActions> = versionActions({
+const CppVersionActions = versionActions({
     manifests: [cmakeLists.filename],
     readVersion: (text, file) => cmakeLists.findVersion(text, file).pipe(Effect.map(({ value }) => value)),
     writeVersion: Effect.fnUntraced(function* (text, newVersion, file) {

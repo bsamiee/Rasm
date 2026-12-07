@@ -1,5 +1,6 @@
 import { refused } from '@rasm/testing/errors';
-import { it as nx, taskGraph } from '@rasm/testing/nx';
+import * as NxTesting from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { configuredGraph, presets, ran } from '#/fixtures';
 
@@ -17,16 +18,16 @@ const tree = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('ready', { scope: 'file' }, async ({ fileWorkspace }) => ({
+const it = NxTesting.it.extend('ready', { scope: 'file' }, async ({ fileWorkspace }) => ({
     workspace: fileWorkspace,
     graph: await configuredGraph(fileWorkspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }) })),
 }));
 
 describe('test', () => {
     it('runs for each project holding tests after that project builds, building no other project', ({ ready: { graph } }) => {
-        const { tasks } = taskGraph(graph, ['passing'], ['test']);
+        const { tasks } = NxTesting.taskGraph(graph, ['passing'], ['test']);
 
-        expect([Object.keys(tasks).toSorted(), Object.keys(graph.nodes).filter((name) => 'test' in (graph.nodes[name]?.data.targets ?? {}))].map((names) => names.toSorted())).toStrictEqual([
+        expect([Record.keys(tasks).toSorted(), Record.keys(graph.nodes).filter((name) => 'test' in (graph.nodes[name]?.data.targets ?? {}))].map((names) => names.toSorted())).toStrictEqual([
             ['passing:build:default', 'passing:test:default'],
             ['failing', 'passing'],
         ]);
