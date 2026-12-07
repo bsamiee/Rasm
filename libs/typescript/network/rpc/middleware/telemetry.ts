@@ -2,7 +2,7 @@ import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM
 import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
 import { Cause, type Effect, Exit, Layer, Match, type Metric, Predicate, Record, Result, Schema, String } from 'effect';
 import { RpcMiddleware } from 'effect/rpc';
-import { RpcError } from '#/error';
+import { RpcError } from '#/errors';
 import { ClientProxy } from '#/middleware/client-proxy';
 
 // --- [SERVICES] ------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 import { Duration, Effect, Layer } from 'effect';
 import { RateLimiter } from 'effect/persistence';
 import { RpcMiddleware } from 'effect/rpc';
-import { RpcError } from '#/error';
+import { RpcError } from '#/errors';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

@@ -20,7 +20,7 @@
     "exports": {
         "./duplex": "./duplex.ts",
         "./endpoint": "./endpoint.ts",
-        "./error": "./error.ts",
+        "./errors": "./errors.ts",
         "./middleware/auth": "./middleware/auth.ts",
         "./middleware/circuit-breaker": "./middleware/circuit-breaker.ts",
         "./middleware/deadline": "./middleware/deadline.ts",
@@ -39,7 +39,7 @@
         "exports": {
             "./duplex": "./dist/duplex.js",
             "./endpoint": "./dist/endpoint.js",
-            "./error": "./dist/error.js",
+            "./errors": "./dist/errors.js",
             "./middleware/auth": "./dist/middleware/auth.js",
             "./middleware/circuit-breaker": "./dist/middleware/circuit-breaker.js",
             "./middleware/deadline": "./dist/middleware/deadline.js",

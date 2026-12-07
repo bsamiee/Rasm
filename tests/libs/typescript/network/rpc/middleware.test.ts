@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { RpcError } from '@rasm/rpc/error';
+import { RpcError } from '@rasm/rpc/errors';
 import { makeAuth } from '@rasm/rpc/middleware/auth';
 import { withCircuitBreaker } from '@rasm/rpc/middleware/circuit-breaker';
 import { Deadline } from '@rasm/rpc/middleware/deadline';

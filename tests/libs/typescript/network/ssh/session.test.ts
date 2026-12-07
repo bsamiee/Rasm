@@ -4,7 +4,7 @@ import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { Duplex } from '@rasm/rpc/duplex';
 import { Endpoint } from '@rasm/rpc/endpoint';
-import { RpcError } from '@rasm/rpc/error';
+import { RpcError } from '@rasm/rpc/errors';
 import { Ssh } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
 import { Forward } from '@rasm/ssh/forward';

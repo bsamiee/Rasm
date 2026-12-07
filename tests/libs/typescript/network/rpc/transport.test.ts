@@ -3,7 +3,7 @@ import { createServer, request } from 'node:http';
 import { layer as served } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
-import { RpcError } from '@rasm/rpc/error';
+import { RpcError } from '@rasm/rpc/errors';
 import { Peer } from '@rasm/rpc/peer';
 import { Subprocess } from '@rasm/rpc/subprocess';
 import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Function, flow, Layer, MutableRef, Number, Option, Predicate, Queue, Ref, Result, Schedule, Schema, Scope, Sink, Stdio, Stream, Struct } from 'effect';

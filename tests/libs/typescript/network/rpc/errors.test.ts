@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { RpcError } from '@rasm/rpc/error';
+import { RpcError } from '@rasm/rpc/errors';
 import { Duration, Effect, ErrorReporter, Schema } from 'effect';
 import { HttpServerRespondable } from 'effect/http';
 
@@ -19,16 +19,20 @@ describe(RpcError, () => {
                 { reason: { _tag: 'Unavailable', detail: 'circuit open', retryAfter: Duration.seconds(3) } as const, code: -32_053, status: 503, ignore: false, severity: 'Error' },
             ] as const;
 
-            for (const entry of cases) {
-                const error = RpcError.of(entry.reason, 'rpc.call');
-                const response = yield* HttpServerRespondable.toResponse(error);
-                assert.strictEqual(error.code, entry.code);
-                assert.strictEqual(error.status, entry.status);
-                assert.strictEqual(error[ErrorReporter.ignore], entry.ignore);
-                assert.strictEqual(error[ErrorReporter.severity], entry.severity);
-                assert.strictEqual(response.status, entry.status);
-                assert.strictEqual(response.headers['content-type'], 'application/problem+json');
-            }
+            yield* Effect.forEach(
+                cases,
+                Effect.fnUntraced(function* (entry) {
+                    const error = RpcError.of(entry.reason, 'rpc.call');
+                    const response = yield* HttpServerRespondable.toResponse(error);
+                    assert.strictEqual(error.code, entry.code);
+                    assert.strictEqual(error.status, entry.status);
+                    assert.strictEqual(error[ErrorReporter.ignore], entry.ignore);
+                    assert.strictEqual(error[ErrorReporter.severity], entry.severity);
+                    assert.strictEqual(response.status, entry.status);
+                    assert.strictEqual(response.headers['content-type'], 'application/problem+json');
+                }),
+                { discard: true },
+            );
         }),
     );
 

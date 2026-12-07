@@ -3,7 +3,7 @@ import { Headers, HttpRouter, type HttpServerError, HttpServerRequest, HttpServe
 import { NetAddress } from 'effect/net';
 import { type Rpc, RpcClient, type RpcClientError, type RpcGroup, type RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
-import { RpcError } from '#/error';
+import { RpcError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

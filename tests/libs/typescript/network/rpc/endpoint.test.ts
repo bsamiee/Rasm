@@ -4,7 +4,7 @@ import { layer as served } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { Endpoint } from '@rasm/rpc/endpoint';
-import { RpcError } from '@rasm/rpc/error';
+import { RpcError } from '@rasm/rpc/errors';
 import { Serialization } from '@rasm/rpc/serialization';
 import { Context, Effect, Layer, Metric, Schema, Stream } from 'effect';
 import { HttpBody, HttpClient, HttpIncomingMessage, HttpRouter, HttpServer } from 'effect/http';

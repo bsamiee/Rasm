@@ -1,7 +1,7 @@
 import { Context, Effect, Function, Layer, Option, Predicate, Scope } from 'effect';
 import { Headers } from 'effect/http';
 import { RpcMiddleware } from 'effect/rpc';
-import { RpcError } from '#/error';
+import { RpcError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

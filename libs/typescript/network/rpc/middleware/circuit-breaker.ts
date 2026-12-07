@@ -1,7 +1,7 @@
 import { Cause, Effect, Exit, Function, Match, Option, Pull, Schema, Stream } from 'effect';
 import { CircuitBreaker } from 'effect/persistence';
 import { RpcClientError } from 'effect/rpc';
-import { RpcError } from '#/error';
+import { RpcError } from '#/errors';
 import { ClientProxy } from '#/middleware/client-proxy';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

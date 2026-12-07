@@ -1,7 +1,7 @@
 import { Duration, Effect, Layer, Option, Result, Schema, SchemaTransformation, Stream, UndefinedOr } from 'effect';
 import { Headers } from 'effect/http';
 import { RpcClient, RpcMiddleware } from 'effect/rpc';
-import { RpcError } from '#/error';
+import { RpcError } from '#/errors';
 import { ClientProxy } from '#/middleware/client-proxy';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

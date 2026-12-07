@@ -2,7 +2,7 @@ import { Cause, Context, Effect, Function, Layer, Logger, Match, Option, Predica
 import { HttpRouter, HttpServerResponse } from 'effect/http';
 import { OpenRpc, Rpc, RpcClient, RpcGroup, type RpcMessage, RpcSerialization, RpcServer, RpcTest } from 'effect/rpc';
 import { Socket } from 'effect/socket';
-import { RpcError } from '#/error';
+import { RpcError } from '#/errors';
 import { Telemetry } from '#/middleware/telemetry';
 import { Subprocess } from '#/subprocess';
 
