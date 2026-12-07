@@ -2,17 +2,13 @@ import { Gesture } from '@use-gesture/vanilla';
 import { Effect, Function, Number, Option, Queue, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type ViewportAction = typeof Action.Type;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 class State extends Schema.Opaque<State>()(Schema.Struct({ scale: Schema.Finite, x: Schema.Finite, y: Schema.Finite })) {}
 class Bounds extends Schema.Opaque<Bounds>()(Schema.Struct({ minScale: Schema.Finite, maxScale: Schema.Finite })) {}
 const Action = UiSchema.TaggedEnum({ Pan: { dx: Schema.Finite, dy: Schema.Finite }, Scale: { factor: Schema.Finite }, Reset: {} });
-const INITIAL = State.make({ scale: 1, x: 0, y: 0 });
-const DEFAULT_BOUNDS = Bounds.make({ minScale: 1, maxScale: 4 });
+const initial = State.make({ scale: 1, x: 0, y: 0 });
+const defaultBounds = Bounds.make({ minScale: 1, maxScale: 4 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,11 +20,11 @@ const offerWhen = <A>(queue: Queue.Enqueue<A>, condition: boolean, make: () => A
         },
     });
 
-const reduce = (state: State, action: ViewportAction, bounds: Bounds = DEFAULT_BOUNDS): State =>
+const reduce = (state: State, action: typeof Action.Type, bounds: Bounds = defaultBounds): State =>
     Action.match(action, {
         Pan: ({ dx, dy }) => State.make({ scale: state.scale, x: state.x + dx, y: state.y + dy }),
         Scale: ({ factor }) => State.make({ ...state, scale: Number.clamp(state.scale * factor, { minimum: bounds.minScale, maximum: bounds.maxScale }) }),
-        Reset: () => INITIAL,
+        Reset: () => initial,
     });
 
 const style = (state: State, options: { readonly reducedMotion?: boolean | undefined } = {}) => ({
@@ -37,8 +33,8 @@ const style = (state: State, options: { readonly reducedMotion?: boolean | undef
     ...(options.reducedMotion === true ? {} : { transition: 'transform 120ms ease-out' }),
 });
 
-const gestures = (node: HTMLElement): Stream.Stream<ViewportAction> =>
-    Stream.callback<ViewportAction>((queue) =>
+const gestures = (node: HTMLElement): Stream.Stream<typeof Action.Type> =>
+    Stream.callback<typeof Action.Type>((queue) =>
         Effect.acquireRelease(
             Effect.sync(
                 () =>
@@ -64,7 +60,7 @@ const MountGestures = Mount.makeStream('MediaViewport', {}, gestures);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const MediaViewport = { State, Bounds, Action, initial: INITIAL, defaultBounds: DEFAULT_BOUNDS, reduce, style, gestures, Mount: MountGestures } as const;
+const MediaViewport = { State, Bounds, Action, initial, defaultBounds, reduce, style, gestures, Mount: MountGestures } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
