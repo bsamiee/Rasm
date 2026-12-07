@@ -14,6 +14,9 @@ interface ViewOptions<T, Msg, R = never> {
     readonly keyOf: (item: T) => string;
     readonly labelOf: (item: T) => string;
     readonly moveLabel: string;
+    readonly selectLabel?: ((label: string) => string) | undefined;
+    readonly reorderLabel?: ((label: string) => string) | undefined;
+    readonly formatAnnouncement?: ((announcement: SortableListAnnouncement | undefined) => string) | undefined;
     readonly disabled?: boolean | undefined;
     readonly orientation?: 'horizontal' | 'vertical' | undefined;
     readonly onToggle: (id: string, checked: boolean) => Msg;
@@ -76,7 +79,23 @@ const formatAnnouncement = <T>(items: readonly T[], keyOf: (item: T) => string, 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const view = <T, Msg, R = never>(h: Html.H<Msg>, options: ViewOptions<T, Msg, R>) => {
-    const { items, selected, keyOf, labelOf, moveLabel, disabled, orientation, onToggle, onReorder, onMove, renderBulkActions, renderItem } = options;
+    const {
+        items,
+        selected,
+        keyOf,
+        labelOf,
+        moveLabel,
+        selectLabel = (label) => `Select ${label}`,
+        reorderLabel = (label) => `Reorder ${label}`,
+        formatAnnouncement: announce = (event) => formatAnnouncement(items, keyOf, labelOf, event),
+        disabled,
+        orientation,
+        onToggle,
+        onReorder,
+        onMove,
+        renderBulkActions,
+        renderItem,
+    } = options;
     const selectedSet = new Set(pruneSelection(selected, items, keyOf));
     const activeSelected = [...selectedSet];
     return h.div.attr('data-reorderable', '').children(
@@ -97,11 +116,11 @@ const view = <T, Msg, R = never>(h: Html.H<Msg>, options: ViewOptions<T, Msg, R>
                                     key: `select-${id}`,
                                     props: { checked: isSelected, disabled },
                                     onEmit: { Toggled: ({ checked }) => onToggle(id, checked) },
-                                    view: (cb) => cb.root(h.button.attrs({ 'data-reorderable-checkbox': '', 'aria-label': `Select ${label}` })).children(cb.indicator(h.span.attr('data-reorderable-checkbox-indicator', ''))),
+                                    view: (cb) => cb.root(h.button.attrs({ 'data-reorderable-checkbox': '', 'aria-label': selectLabel(label) })).children(cb.indicator(h.span.attr('data-reorderable-checkbox-indicator', ''))),
                                 }),
                                 sortable
                                     .handle({ element: h.button.attr('data-reorderable-handle', ''), id })
-                                    .attr('aria-label', `Reorder ${label}`)
+                                    .attr('aria-label', reorderLabel(label))
                                     .children(Icon.lucide(h, GripVertical, { size: 16 })),
                                 ActionMenu(h, {
                                     key: `move-${id}`,
@@ -112,7 +131,7 @@ const view = <T, Msg, R = never>(h: Html.H<Msg>, options: ViewOptions<T, Msg, R>
                             );
                         }),
                     ),
-                    sortable.status(h.div.attr('data-reorderable-status', '')).children(formatAnnouncement(items, keyOf, labelOf, sortable.announcement)),
+                    sortable.status(h.div.attr('data-reorderable-status', '')).children(announce(sortable.announcement)),
                 ),
         }),
     );

@@ -125,10 +125,19 @@ const open = <K extends keyof HTMLElementTagNameMap>({ tag, surface, mode, css, 
     return element;
 };
 
+const close = (element: HTMLElement): void => {
+    const root = element.getRootNode();
+    whenSome(
+        Option.liftPredicate(element, (node) => node.isConnected && node.matches(':popover-open')),
+        (node) => node.hidePopover(),
+    );
+    whenSome(Option.liftPredicate(root, (node): node is ShadowRoot => node instanceof ShadowRoot && !element.matches(':popover-open')).pipe(Option.flatMap((shadow) => Option.fromUndefinedOr(controllers.get(shadow.host)))), (controller) => controller.abort());
+};
+
 const mount = <K extends keyof HTMLElementTagNameMap>(options: Options<K>): Effect.Effect<HTMLElementTagNameMap[K], never, Scope.Scope> =>
     Effect.acquireRelease(
         Effect.sync(() => open(options)),
-        (element) => Effect.sync(() => element.hidePopover()),
+        (element) => Effect.sync(() => close(element)),
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
