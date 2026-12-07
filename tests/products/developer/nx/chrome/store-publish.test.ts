@@ -75,12 +75,9 @@ const it = workspaced
         });
         return createStore();
     })
-    .extend('credentials', { scope: 'file', auto: true }, ({}, { onCleanup }) => {
+    .extend('credentials', { auto: true }, ({}) => {
         vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
         vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');
-        onCleanup(() => {
-            vi.unstubAllEnvs();
-        });
     });
 
 describe('@rasm/nx-chrome publish to Chrome Web Store', () => {

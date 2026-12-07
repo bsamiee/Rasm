@@ -1,6 +1,6 @@
 import { execFileSync, type SpawnSyncOptions, type SpawnSyncOptionsWithBufferEncoding } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempDisposableSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempDisposableSync, readdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type RequestListener } from 'node:http';
 import { url } from 'node:inspector';
 import { devNull, tmpdir } from 'node:os';
@@ -73,7 +73,7 @@ function limitToTest(file: string, args: readonly string[], options: SpawnSyncOp
     const current = TestRunner.getCurrentTest<RunnerTestCase | undefined>();
     const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
     const left = current === undefined ? FILE_HOOK_TIMEOUT : Math.max(1, (current.result?.startTime ?? now) + current.timeout - now);
-    return [file, file === execPath && url() === undefined ? [`--process-timeout=${Math.max(1, left - Duration.toMillis(REPORTING))}ms`, ...args] : args, { ...options, timeout: left }];
+    return [file, file === execPath && url() === undefined ? [`--process-timeout=${Math.max(1, left - Duration.toMillis(REPORTING))}ms`, '--process-timeout-worker-stacks', ...args] : args, { ...options, timeout: left }];
 }
 
 const refusalCases = (tool: string) => {
@@ -88,9 +88,6 @@ const writeScripts = (folder: string, scripts: Record.ReadonlyRecord<string, str
     mkdirSync(folder, { recursive: true });
     Record.toEntries(scripts).forEach(([name, body]) => writeFileSync(join(folder, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 }));
     vi.stubEnv('PATH', path);
-    onTestFinished(() => {
-        vi.unstubAllEnvs();
-    });
 };
 
 const replacePath = (folder: string, scripts: Record.ReadonlyRecord<string, string>) => writeScripts(folder, scripts, folder);
@@ -213,12 +210,14 @@ const unportable = (graph: ProjectGraph) => {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Workspace {
-    readonly root = realpathSync(mkdtempSync(join(TEMP_ROOT, 'nx-workspace-')));
+    readonly #temp = mkdtempDisposableSync(join(TEMP_ROOT, 'nx-workspace-'));
+    readonly root = realpathSync(this.#temp.path);
 
-    static readonly scoped = Effect.acquireRelease(
-        Effect.sync(() => enterWorkspace()),
-        ({ close }) => Effect.sync(close),
-    ).pipe(Effect.map(({ workspace }) => workspace));
+    static readonly scoped = Effect.acquireDisposable(Effect.sync(() => enterWorkspace())).pipe(Effect.map(({ workspace }) => workspace));
+
+    [Symbol.dispose]() {
+        this.#temp[Symbol.dispose]();
+    }
 
     // --- [FILES]
 
@@ -373,7 +372,7 @@ const enterWorkspace = (shared = false) => {
     }
     return {
         workspace,
-        close: () => {
+        [Symbol.dispose]: () => {
             const index = workspaces.active.indexOf(workspace);
             if (index !== -1) {
                 workspaces.active.splice(index, 1);
@@ -388,16 +387,16 @@ const enterWorkspace = (shared = false) => {
                 Object.assign(env, workspaces.origin.pixi);
                 workspaces.origin = undefined;
             }
-            rmSync(workspace.root, { recursive: true, force: true, maxRetries: 5 });
+            workspace[Symbol.dispose]();
             resetWorkspaceContext();
         },
     };
 };
 
 const openWorkspace = (finished: (close: () => void) => void, shared = false) => {
-    const { workspace, close } = enterWorkspace(shared);
-    finished(close);
-    return workspace;
+    const entered = enterWorkspace(shared);
+    finished(() => entered[Symbol.dispose]());
+    return entered.workspace;
 };
 
 const it = test

@@ -38,7 +38,7 @@ const bounded: Vite.Plugin = {
         project,
     }) => {
         if (inspector.enabled !== true && !inspector.openInMainProcess) {
-            project.config.execArgv.push(`--process-timeout=${2 * LIMIT}ms`);
+            project.config.execArgv.push(`--process-timeout=${2 * LIMIT}ms`, '--process-timeout-worker-stacks');
         }
     },
 };
@@ -49,6 +49,7 @@ const suites = (root: string, { name, devDependencies = {}, peerDependencies = {
         testTimeout: LIMIT,
         hookTimeout: LIMIT,
         restoreMocks: true,
+        unstubEnvs: true,
         unstubGlobals: true,
         execArgv: ['--disable-warning=ExperimentalWarning'],
         env: { CI: 'false', ...(('nx' in devDependencies || '@nx/devkit' in devDependencies) && { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.nx/workspace-data' }) },
@@ -75,6 +76,8 @@ const patterns = buildPackageJsonPatterns(import.meta.dirname, (file: string) =>
 
 export default defineConfig({
     test: {
+        allowOnly: false,
+        experimental: { traceTimeline: true },
         chaiConfig: { includeStack: true, truncateThreshold: 0 },
         attachmentsDir: join(ARTIFACTS, 'attachments'),
         silent: 'passed-only',

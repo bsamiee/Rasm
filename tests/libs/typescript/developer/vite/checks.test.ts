@@ -1,5 +1,6 @@
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtempDisposableSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { createServer as createSocketServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -131,44 +132,39 @@ describe('rolldown warnings the checks refuse', () => {
         expect(firstChunk(emitted)?.map?.sourcesContent).toBeUndefined();
     });
 
-    it('resolves package subpath imports with query strings ahead of wildcard #/* patterns', async ({ onTestFinished }) => {
-        const folder = await mkdtemp(join(tmpdir(), 'rasm-vite-checks-'));
-        onTestFinished(() => rm(folder, { recursive: true, force: true }));
+    it('resolves package subpath imports with query strings ahead of wildcard #/* patterns', async () => {
+        using folder = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-checks-'));
         await Promise.all([
-            writeFile(join(folder, 'package.json'), JSON.stringify({ type: 'module', imports: { '#/*': './*.ts', '#/*.css': './*.css' } })),
-            writeFile(join(folder, 'style.css'), '.mark { color: red; }\n'),
-            writeFile(join(folder, 'entry.ts'), "import css from '#/style.css?inline';\nconsole.log(css);\n"),
+            writeFile(join(folder.path, 'package.json'), JSON.stringify({ type: 'module', imports: { '#/*': './*.ts', '#/*.css': './*.css' } })),
+            writeFile(join(folder.path, 'style.css'), '.mark { color: red; }\n'),
+            writeFile(join(folder.path, 'entry.ts'), "import css from '#/style.css?inline';\nconsole.log(css);\n"),
         ]);
-        const output = await build({ configFile: false, root: folder, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [checks()], build: { write: false, rolldownOptions: { input: join(folder, 'entry.ts') } } });
+        const output = await build({ configFile: false, root: folder.path, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [checks()], build: { write: false, rolldownOptions: { input: join(folder.path, 'entry.ts') } } });
 
         expect(firstChunk(output)?.code).toContain('.mark');
     });
 });
 
 describe(readySignal, () => {
-    it('starts cleanly without emitting when NX_READY_SIGNAL_SOCKET is unset', async ({ onTestFinished }) => {
-        const folder = await mkdtemp(join(tmpdir(), 'rasm-vite-ready-noop-'));
-        onTestFinished(() => rm(folder, { recursive: true, force: true }));
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
+    it('starts cleanly without emitting when NX_READY_SIGNAL_SOCKET is unset', async () => {
+        await using stack = new AsyncDisposableStack();
+        const folder = stack.use(mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-ready-noop-'))).path;
         vi.stubEnv('NX_READY_SIGNAL_SOCKET', undefined);
         vi.stubEnv('NX_READY_SIGNAL_TASK', undefined);
         const plugin = readySignal();
         const server = await createServer({ configFile: false, root: folder, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [plugin], server: { host: '127.0.0.1', port: 0 } });
-        onTestFinished(() => server.close());
+        stack.defer(() => server.close());
         await server.listen();
 
         expect({ sharedDuringBuild: plugin.sharedDuringBuild, listening: server.httpServer?.listening }).toStrictEqual({ sharedDuringBuild: true, listening: true });
     });
 
-    it('emits an Nx ready signal with the bound server URL when NX_READY_SIGNAL_SOCKET and NX_READY_SIGNAL_TASK are set', async ({ onTestFinished }) => {
-        const folder = await mkdtemp(join(tmpdir(), 'rasm-vite-ready-'));
+    it('emits an Nx ready signal with the bound server URL when NX_READY_SIGNAL_SOCKET and NX_READY_SIGNAL_TASK are set', async () => {
+        await using stack = new AsyncDisposableStack();
+        const folder = stack.use(mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-ready-'))).path;
         const socketPath = join(folder, 'ready.sock');
         const ipc = createSocketServer();
-        onTestFinished(() => rm(folder, { recursive: true, force: true }));
-        onTestFinished(async () => {
-            vi.unstubAllEnvs();
+        stack.defer(async () => {
             const closed = once(ipc, 'close');
             ipc.close();
             await closed;
@@ -180,7 +176,7 @@ describe(readySignal, () => {
         vi.stubEnv('NX_READY_SIGNAL_SOCKET', socketPath);
         vi.stubEnv('NX_READY_SIGNAL_TASK', 'demo:serve');
         const server = await createServer({ configFile: false, root: folder, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [readySignal()], server: { host: '127.0.0.1', port: 0 } });
-        onTestFinished(() => server.close());
+        stack.defer(() => server.close());
         await server.listen();
         const payload = await message.promise;
 
