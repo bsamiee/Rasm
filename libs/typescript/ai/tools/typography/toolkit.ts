@@ -172,10 +172,10 @@ const TypographyTools = {
                                     { head: [specifier] },
                                     ...faces
                                         .flatMap(({ face, font }) => Array.cartesian([font], calibrated.get(face) ?? []))
-                                        .map(([font, { scriptFamily, pairs, residual }]) => ({ head: [font], facts: [scriptFamily, pairs === 0 ? 'prior' : Report.format.count(pairs, { one: 'stated pair', other: 'stated pairs' }), `residual ${Report.format.count(residual)} em`] })),
+                                        .map(([font, { scriptFamily, pairs, residual }]) => ({ head: [font], facts: [scriptFamily, pairs === 0 ? 'prior' : Report.format.count(pairs, { one: 'stated pair', other: 'stated pairs' }), `residual ${Report.format.number(residual)} em`] })),
                                     { head: ['across levels'], value: Report.format.count(Number.sumAll(groups.map(Struct.get('across'))), { one: 'pair unkerned, no point opening its gap', other: 'pairs unkerned, no point opening their gaps' }) },
                                     ...Option.toArray(restore).map(({ length }) => ({ head: ['restored'], value: `metrics kerning across ${Report.format.count(length, { one: 'character', other: 'characters' })}` })),
-                                    { head: ['written'], value: `${Report.format.count(written)} of ${Report.format.count(kerns.length, { one: 'kerning row', other: 'kerning rows' })}` },
+                                    { head: ['written'], value: `${Report.format.number(written)} of ${Report.format.count(kerns.length, { one: 'kerning row', other: 'kerning rows' })}` },
                                 ],
                             });
                         }, Effect.scoped),

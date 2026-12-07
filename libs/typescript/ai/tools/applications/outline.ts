@@ -45,7 +45,7 @@ const inspect = (given: Tool.ParametersEncoded<typeof Tools.inspect>) => (after:
 const label = (held: Readonly<Record<string, string | number | boolean | undefined>>) =>
     Record.collect(
         Record.filter(held, (value): value is string | number | true => value !== undefined && value !== false && value !== ''),
-        (key, value) => (value === true ? String.noCase()(key) : `${String.noCase()(key)}: ${Predicate.isNumber(value) ? Report.format.count(value) : value}`),
+        (key, value) => (value === true ? String.noCase()(key) : `${String.noCase()(key)}: ${Predicate.isNumber(value) ? Report.format.number(value) : value}`),
     );
 const shortcut = ({ key, modifiers }: typeof Element.Shortcut.Type) => [...modifiers.map(String.capitalize), key].join('-');
 const help = (text: string | undefined, name: string | undefined, whole: boolean) => (text !== undefined && text !== name && (whole || name === undefined || !NAMING.test(name)) ? Report.quoted(text) : undefined);
@@ -67,7 +67,7 @@ const members = Function.memoize((read: InterfaceIndex) => Map.groupBy(Interface
 const scroll = ({ vertical = 0, horizontal = 0, rows, showing }: NonNullable<Result.Result.Success<(typeof Action.Outcome.Type)['outcomes'][number]>['scrolled']>, wheel: boolean): readonly string[] => {
     const moved = Record.collect(
         Record.filter({ down: vertical, across: horizontal }, (at) => at !== 0),
-        (way, at) => `scrolled ${Report.format.percent(at)} ${way}`,
+        (way, at) => `scrolled ${Report.format.number(at, { style: 'percent' })} ${way}`,
     );
     const listed = Array.match(showing, {
         onEmpty: Array.empty<string>,
@@ -90,7 +90,7 @@ const nest = (marks: Marks, within: Option.Option<Container>, children: readonly
     const common = rows.length > 1 ? Array.drop(rows, 1).reduce((kept, { facts = [] }) => kept.intersection(new Set(facts)), new Set(rows[0]?.facts)) : new Set<string>();
     const groupNoun = noun(Array.findFirst(['option', 'row', 'item'] as const, (kind) => shown.every((child) => (child._tag === 'option' ? child._tag : child.kind) === kind)).pipe(Option.getOrElse(() => 'control' as const))).other;
     return {
-        facts: [...Array.fromIterable(common).map((fact) => `all ${groupNoun} ${fact}`), ...(Array.isReadonlyArrayEmpty(bare) ? [] : [`${Report.format.count(bare.length)} unnamed disabled`])],
+        facts: [...Array.fromIterable(common).map((fact) => `all ${groupNoun} ${fact}`), ...(Array.isReadonlyArrayEmpty(bare) ? [] : [`${Report.format.number(bare.length)} unnamed disabled`])],
         rows: rows.map((each) => ({ ...each, facts: (each.facts ?? []).filter((fact) => !common.has(fact)) })),
     };
 };
@@ -117,7 +117,7 @@ const container = (marks: Marks, held: Container): ReportRow => {
             ...label({
                 ...Struct.pick(held, ['focused', 'modal', 'prompting', 'edited', 'fullScreen', 'minimized', 'closed']),
                 loading: held.loaded === false,
-                loaded: UndefinedOr.map(held.loadingProgress, (done) => (done < 1 ? Report.format.percent(done) : undefined)),
+                loaded: UndefinedOr.map(held.loadingProgress, (done) => (done < 1 ? Report.format.number(done, { style: 'percent' }) : undefined)),
                 close: link(read, held.close),
                 document: held.document,
                 help: help(held.help, held.title, false),

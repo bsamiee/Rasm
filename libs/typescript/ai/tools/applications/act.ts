@@ -46,7 +46,7 @@ const Step = Tools.act.parametersSchema.fields.steps.value;
 const formatJson = (value: Schema.Json): string =>
     Match.value(value).pipe(
         Match.when(Match.string, Report.quoted),
-        Match.when(Match.number, (amount) => Report.format.count(amount)),
+        Match.when(Match.number, (amount) => Report.format.number(amount)),
         Match.when(
             (held: Schema.Json): held is Schema.JsonArray => Array.isArray(held),
             (held) => held.map(formatJson).join(held.some((each) => Array.isArray(each)) ? ' ' : ','),
@@ -224,7 +224,7 @@ const reportUsage = ({ usage, powerAssertions, load }: NonNullable<(typeof Actio
                     Match.value(held).pipe(
                         Match.when(Duration.isDuration, (time) => time.pipe(Option.liftPredicate(Predicate.not(Duration.isZero)), Option.map(Report.format.duration))),
                         Match.when(ByteSize.isByteSize, (size) => Option.map(Option.liftPredicate(size, Predicate.not(ByteSize.isZero)), Report.format.bytes)),
-                        Match.orElse((amount) => Option.map(Option.liftPredicate(amount, Number.isGreaterThan(0)), (each) => Report.format.count(each))),
+                        Match.orElse((amount) => Option.map(Option.liftPredicate(amount, Number.isGreaterThan(0)), (each) => Report.format.number(each))),
                     ),
                 ),
             );
@@ -235,9 +235,15 @@ const reportUsage = ({ usage, powerAssertions, load }: NonNullable<(typeof Actio
                 facts: [
                     Report.format.duration(duration),
                     ...Record.collect(shown, (key, text) => `${String.noCase()(key)}: ${text}`),
-                    ...(cycles > 0 && instructions > 0 ? [`instructions per cycle: ${Report.format.count(instructions / cycles)}`, `performance core instructions: ${Report.format.percent(performanceInstructions / instructions)}`, `performance core cycles: ${Report.format.percent(performanceCycles / cycles)}`] : []),
-                    ...(energy > 0 ? [`energy: ${Report.format.count(energy / 1e9)} J`, `performance core energy: ${Report.format.percent(performanceEnergy / energy)}`] : []),
-                    ...Record.collect(Record.filter({ billedEnergy, servicedEnergy }, Number.isGreaterThan(0)), (key, nanojoules) => `${String.noCase()(key)}: ${Report.format.count(nanojoules / 1e9)} J`),
+                    ...(cycles > 0 && instructions > 0
+                        ? [
+                              `instructions per cycle: ${Report.format.number(instructions / cycles)}`,
+                              `performance core instructions: ${Report.format.number(performanceInstructions / instructions, { style: 'percent' })}`,
+                              `performance core cycles: ${Report.format.number(performanceCycles / cycles, { style: 'percent' })}`,
+                          ]
+                        : []),
+                    ...(energy > 0 ? [`energy: ${Report.format.number(energy / 1e9)} J`, `performance core energy: ${Report.format.number(performanceEnergy / energy, { style: 'percent' })}`] : []),
+                    ...Record.collect(Record.filter({ billedEnergy, servicedEnergy }, Number.isGreaterThan(0)), (key, nanojoules) => `${String.noCase()(key)}: ${Report.format.number(nanojoules / 1e9)} J`),
                     ...(Array.isReadonlyArrayEmpty(asserted) ? [] : [`power assertions: ${Report.format.list(asserted)}`]),
                 ],
             };
@@ -247,7 +253,7 @@ const reportUsage = ({ usage, powerAssertions, load }: NonNullable<(typeof Actio
         onFailure: unread('load'),
         onSuccess: ({ processorIdle, vmStatistics: { swapins = 0, swapouts = 0 } }) => ({
             head: ['load'],
-            facts: [...Array.fromNullishOr(processorIdle).map((idle) => `processor idle: ${Report.format.percent(idle)}`), ...Record.collect(Record.filter({ swapins, swapouts }, Number.isGreaterThan(0)), (key, pages) => `${key}: ${Report.format.count(pages)}`)],
+            facts: [...Array.fromNullishOr(processorIdle).map((idle) => `processor idle: ${Report.format.number(idle, { style: 'percent' })}`), ...Record.collect(Record.filter({ swapins, swapouts }, Number.isGreaterThan(0)), (key, pages) => `${key}: ${Report.format.number(pages)}`)],
         }),
     }),
 ];

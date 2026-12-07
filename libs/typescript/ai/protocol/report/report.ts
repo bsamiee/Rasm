@@ -69,7 +69,7 @@ const describe = (value: unknown, label: Option.Option<string>): readonly Row[] 
     const under = (rows: readonly Row[]) => (Array.isReadonlyArrayEmpty(rows) ? [] : Option.match(label, { onNone: () => rows, onSome: (name) => [{ head: [`${name}:`], rows }] }));
     return Match.value(value).pipe(
         Match.when(true, () => [{ head }]),
-        Match.when(Match.number, (amount) => (amount === 0 ? [] : [{ head, value: Report.format.count(amount) }])),
+        Match.when(Match.number, (amount) => (amount === 0 ? [] : [{ head, value: Report.format.number(amount) }])),
         Match.when(Match.string, (text) => {
             const lines = text.split('\n').filter(String.isNonEmpty);
             return Predicate.isTupleOf(lines, 1) ? [{ head, value: lines[0] }] : under(lines.map((line) => ({ head: [line] })));
@@ -118,7 +118,7 @@ const renderRows = (rows: readonly Row[], depth: number, level: number, budget: 
         return fits ? descend(spent.start + group.length, spent.used, drawn) : ([{ ...spent, cut: Option.some(spent.start) }, Array.empty<string>()] as const);
     };
     const [state, chunks] = Array.mapAccum(groups, { start: 0, used, cut: Option.none<number>() }, (spent, group) => (Option.isSome(spent.cut) ? ([spent, Array.empty<string>()] as const) : step(spent, group)));
-    const left = Option.map(state.cut, (at) => `${indent}${formatRow({ head: ['more'], value: Report.format.count(rows.length - at), ...(more === undefined ? {} : { call: more(Option.flatMap(Array.get(rows, at - 1), ({ head }) => Array.head(head))) }) })}`);
+    const left = Option.map(state.cut, (at) => `${indent}${formatRow({ head: ['more'], value: Report.format.number(rows.length - at), ...(more === undefined ? {} : { call: more(Option.flatMap(Array.get(rows, at - 1), ({ head }) => Array.head(head))) }) })}`);
     return { lines: [...chunks.flat(), ...Option.toArray(left)], used: state.used + Option.match(left, { onNone: () => 0, onSome: (line) => line.length + 1 }) };
 };
 

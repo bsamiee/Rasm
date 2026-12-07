@@ -92,7 +92,7 @@ const Diagnostics = {
             ),
             ...logged.map((stated) => ({ head: ['unified log'], ...stated })),
         ];
-        return new Report({ rows: Array.isReadonlyArrayEmpty(lines) ? [{ head: [Outline.noun('match').other], value: Report.format.count(lines.length) }] : lines });
+        return new Report({ rows: Array.isReadonlyArrayEmpty(lines) ? [{ head: [Outline.noun('match').other], value: Report.format.number(lines.length) }] : lines });
     }),
 };
 

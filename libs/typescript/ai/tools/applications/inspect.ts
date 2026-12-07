@@ -98,7 +98,7 @@ const Inspect = {
                 const under = Option.map(at, (node) => (node.live ? Array.drop(descend(shown, node.element.ref), 1) : InterfaceIndex.recall(merged, node.element.locator)));
                 const among = unopened ? merged.map.coverage.openers.flatMap(({ control }) => InterfaceIndex.locate(merged, control)) : Option.getOrUndefined(under);
                 const found = InterfaceIndex.find(merged, query ?? '', Option.fromUndefinedOr(kind), among);
-                const none: readonly Report['rows'][number][] = Array.isReadonlyArrayEmpty(found) ? [{ head: [Outline.noun('match').other], value: Report.format.count(found.length) }] : [];
+                const none: readonly Report['rows'][number][] = Array.isReadonlyArrayEmpty(found) ? [{ head: [Outline.noun('match').other], value: Report.format.number(found.length) }] : [];
                 return Result.map(Outline.hits(merged, found, { ...given, ...UndefinedOr.map(within, (held) => ({ in: held })) }, resume), Array.appendAll([...none, ...unread]));
             },
         }).pipe(Effect.fromResult);
@@ -124,7 +124,7 @@ const Inspect = {
             const [rows, token] = [list(collection), InterfaceIndex.refer(collection.kind, collection.ref)];
             const last = yield* Array.last(rows);
             const left = UndefinedOr.map(collection.total, (total) => total - asked.from - rows.length);
-            return yield* Option.liftPredicate({ head: ['more'], ...UndefinedOr.map(left, (count) => ({ value: Report.format.count(count) })), call: Report.toolCall(Tools.inspect, { ...Option.getOrUndefined(searched), in: token, after: InterfaceIndex.refer(last.kind, last.ref) }), pinned: true }, () =>
+            return yield* Option.liftPredicate({ head: ['more'], ...UndefinedOr.map(left, (count) => ({ value: Report.format.number(count) })), call: Report.toolCall(Tools.inspect, { ...Option.getOrUndefined(searched), in: token, after: InterfaceIndex.refer(last.kind, last.ref) }), pinned: true }, () =>
                 UndefinedOr.match(left, { onUndefined: () => rows.length >= asked.count, onDefined: (count) => count > 0 }),
             );
         });

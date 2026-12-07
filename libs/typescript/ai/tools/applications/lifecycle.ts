@@ -57,7 +57,7 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
     );
     const shown = new Set([...own, ...driven].map(({ row }) => row.url.href));
     const top = entries.filter(({ url }) => !Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const))).some((href) => Record.has(bundles, href)));
-    const rest = installed ? { head: ['installed'], value: Report.format.list(top.filter(({ url }) => !shown.has(url.href)).map(name)) } : { head: ['installed'], value: Report.format.count(top.length), call: Report.toolCall(Tools.applications, { installed: true }) };
+    const rest = installed ? { head: ['installed'], value: Report.format.list(top.filter(({ url }) => !shown.has(url.href)).map(name)) } : { head: ['installed'], value: Report.format.number(top.length), call: Report.toolCall(Tools.applications, { installed: true }) };
     if (Array.isReadonlyArrayNonEmpty(documents) && shown.size === 0) {
         return yield* new Cause.NoSuchElementError(new Report({ rows: [{ head: ['documents'], value: Report.format.list(documents.map((document) => Report.quoted(Target.path(document)))), facts: ['no listed opener'] }] }).render());
     }

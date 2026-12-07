@@ -61,7 +61,7 @@ const label = (text: string | undefined) =>
     );
 const trace = (above: readonly string[], name: Option.Option<string>) => ({ above, name, path: Option.map(Option.liftPredicate([...above, ...Option.toArray(name)], Array.isReadonlyArrayNonEmpty), Array.join(SEPARATOR)) });
 const parse = (at: string) => Option.fromNullishOr(REFERENCE.exec(at)?.groups?.['ref']).pipe(Option.map(Number), Option.filter(Number.isSafeInteger));
-const measure = (values: readonly number[], by: string) => values.map((each) => Report.format.count(each)).join(by);
+const measure = (values: readonly number[], by: string) => values.map((each) => Report.format.number(each)).join(by);
 const refer = (kind: string, ref: typeof Element.Ref.Type) => `@${kind.charAt(0)}${ref}`;
 const formatValue =
     (kind: (typeof Element.cases.control.Type)['kind']) =>
@@ -73,7 +73,7 @@ const formatValue =
             Match.tagsExhaustive({
                 bool: (entry) => (entry.value ? 'on' : 'off'),
                 integer: (entry) => (kind === 'toggle' ? ((['off', 'on', 'mixed'] as const)[entry.value] ?? `${entry.value}`) : `${entry.value}`),
-                real: (entry) => Report.format.count(entry.value),
+                real: (entry) => Report.format.number(entry.value),
                 text: (entry) => `"${entry.value}"`,
                 date: (entry) => entry.value,
                 url: (entry) => entry.value,
