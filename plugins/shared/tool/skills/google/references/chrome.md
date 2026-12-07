@@ -51,8 +51,7 @@ Step 4 navigates the tab to `chrome://<page>`, then evaluates `<expression>` in 
 
 ```js
 async () => {
-    const SDK = await import("./core/sdk/sdk.js");
-    const target = SDK.TargetManager.TargetManager.instance().primaryPageTarget();
+    const target = (await import("./core/sdk/sdk.js")).TargetManager.TargetManager.instance().primaryPageTarget();
     await target.pageAgent().invoke_navigate({ url: "chrome://<page>" });
     const { result, exceptionDetails } = await target.runtimeAgent().invoke_evaluate({ expression: "<expression>", returnByValue: true, awaitPromise: true });
     return exceptionDetails ?? result.value;
