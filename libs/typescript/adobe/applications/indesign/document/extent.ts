@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import type { Page, PageItem } from 'adobe:indesign';
 import { Array, Effect, Number, Struct } from 'effect';
 import { Extent } from '#/document/records.shared';

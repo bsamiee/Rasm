@@ -1,82 +1,64 @@
 import type { Schema } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Host {
-    readonly describe?: (value: object) => Schema.Json | undefined;
-    readonly replace?: (value: object) => unknown;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = (value: object, key: string): unknown => {
+const attempt = <A>(run: () => A, fallback: A): A => {
     try {
-        return (value as Readonly<Record<string, unknown>>)[key];
+        return run();
     } catch {
-        return undefined;
+        return fallback;
     }
 };
-const walk = (value: unknown, host: Host, seen: readonly object[], key: string): Schema.Json | undefined => {
-    if (value === null || typeof value === 'string' || typeof value === 'boolean') {
-        return value;
-    }
-    if (typeof value === 'number') {
-        return isFinite(value) ? value : null;
-    }
-    if (typeof value === 'bigint' || typeof value === 'symbol') {
-        return String(value);
-    }
-    if (typeof value !== 'object' && typeof value !== 'function') {
-        return undefined;
-    }
-    if (seen.some((ancestor) => ancestor === value)) {
-        throw new TypeError('Converting circular structure to JSON');
-    }
-    const next = seen.concat([value]);
-    const described = host.describe?.(value);
-    if (described !== undefined) {
-        return described;
-    }
-    const replaced = host.replace === undefined ? value : host.replace(value);
-    const serializer = replaced === value ? read(value, 'toJSON') : undefined;
-    const transformed: unknown = typeof serializer === 'function' ? serializer.call(value, key) : replaced;
-    if (transformed !== value) {
-        return walk(transformed, host, next, key);
-    }
-    let tag = '[object]';
-    let list: readonly unknown[] | null = null;
-    let keys: readonly string[] | null = null;
-    try {
-        if (Array.isArray(value)) {
-            list = value;
-        } else {
-            tag = Object.prototype.toString.call(value);
-            const prototype: unknown = tag === '[object Object]' ? Object.getPrototypeOf(value) : false;
-            keys = (prototype ?? Object.prototype) === Object.prototype || (typeof prototype === 'object' && Object.getPrototypeOf(prototype) === null) ? Object.keys(value) : null;
+const encode = (value: unknown, host: { readonly describe?: (value: object) => Schema.Json | undefined; readonly replace?: (value: object) => unknown } = {}): Schema.Json | undefined => {
+    const walk = (current: unknown, seen: readonly object[], key: string): Schema.Json | undefined => {
+        if (current === null || typeof current === 'string' || typeof current === 'boolean') {
+            return current;
         }
-    } catch {
-        keys = null;
-    }
-    if (list !== null) {
-        const elements: Schema.Json[] = [];
-        for (let index = 0; index < list.length; index += 1) {
-            elements.push(walk(list[index], host, next, String(index)) ?? null);
+        if (typeof current === 'number') {
+            return isFinite(current) ? current : null;
         }
-        return elements;
-    }
-    if (keys !== null) {
-        return keys.reduce<Record<string, Schema.Json>>((record, property) => {
-            const field = walk(read(value, property), host, next, property);
-            return field === undefined ? record : Object.defineProperty(record, property, { value: field, enumerable: true, writable: true, configurable: true });
-        }, {});
-    }
-    try {
-        return String(value);
-    } catch {
-        return tag;
-    }
+        if (typeof current !== 'object' && typeof current !== 'function') {
+            return current === undefined ? undefined : String(current);
+        }
+        if (seen.some((ancestor) => ancestor === current)) {
+            throw new TypeError('Converting circular structure to JSON');
+        }
+        const next = seen.concat([current]);
+        const described = host.describe?.(current);
+        if (described !== undefined) {
+            return described;
+        }
+        const replaced = host.replace === undefined ? current : host.replace(current);
+        const serializer: unknown = replaced === current ? attempt(() => (current as Readonly<Record<string, unknown>>)['toJSON'], undefined) : undefined;
+        const transformed: unknown = typeof serializer === 'function' ? serializer.call(current, key) : replaced;
+        if (transformed !== current) {
+            return walk(transformed, next, key);
+        }
+        const list = attempt((): readonly unknown[] | undefined => (Array.isArray(current) ? current : undefined), undefined);
+        if (list !== undefined) {
+            return Array.prototype.join
+                .call({ length: list.length + 1 }, ' ')
+                .split('')
+                .map((_hole, index) => walk(list[index], next, String(index)) ?? null);
+        }
+        const tag = attempt(() => Object.prototype.toString.call(current), '[object]');
+        const keys = attempt(() => {
+            const prototype: unknown = tag === '[object Object]' ? Object.getPrototypeOf(current) : false;
+            return (prototype ?? Object.prototype) === Object.prototype || (typeof prototype === 'object' && Object.getPrototypeOf(prototype) === null) ? Object.keys(current) : undefined;
+        }, undefined);
+        return keys === undefined
+            ? attempt(() => String(current), tag)
+            : keys.reduce<Record<string, Schema.Json>>((record, property) => {
+                  const field = walk(
+                      attempt(() => (current as Readonly<Record<string, unknown>>)[property], undefined),
+                      next,
+                      property,
+                  );
+                  return field === undefined ? record : Object.defineProperty(record, property, { value: field, enumerable: true, writable: true, configurable: true });
+              }, {});
+    };
+    return walk(value, [], '');
 };
-const encode = (value: unknown, host: Host = {}): Schema.Json | undefined => walk(value, host, [], '');
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

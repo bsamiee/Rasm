@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
 import { Peer } from '@rasm/rpc/peer';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';

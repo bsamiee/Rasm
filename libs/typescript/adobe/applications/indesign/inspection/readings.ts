@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import { Unmatched } from '@rasm/search/errors';
 import type { Application, Document, InDesignDOMObject, MasterSpread, Spread, Text, TextFrame, TextPath, TextStyleRange } from 'adobe:indesign';
 import { Array, Effect, Function, Match, Option, Predicate, Record, Result, Struct } from 'effect';

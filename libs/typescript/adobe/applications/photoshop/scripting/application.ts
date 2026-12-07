@@ -1,5 +1,5 @@
 import { Containment } from '@rasm/object-model/containment';
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import { action, app, constants, core } from 'adobe:photoshop';
 import { Array, Context, Effect, Exit, Layer, Option, Record, Schema, Struct } from 'effect';

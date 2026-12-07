@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import type { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';

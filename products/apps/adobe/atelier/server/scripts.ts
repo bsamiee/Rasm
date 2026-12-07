@@ -10,7 +10,7 @@ import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import type { Peer } from '@rasm/rpc/peer';
 import { Unmatched } from '@rasm/search/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';

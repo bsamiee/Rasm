@@ -5,7 +5,7 @@ import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Containment } from '@rasm/object-model/containment';
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import { Peer } from '@rasm/rpc/peer';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';

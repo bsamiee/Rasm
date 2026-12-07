@@ -1,7 +1,7 @@
 import 'core-js/modules/web.url.can-parse.js';
 import type { Containment } from '@rasm/object-model/containment';
 import { encode } from '@rasm/object-model/encoding';
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
 import type fs from 'adobe:fs';

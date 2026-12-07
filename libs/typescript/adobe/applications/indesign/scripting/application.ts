@@ -1,5 +1,5 @@
 import { Declaration } from '@rasm/object-model/declaration';
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import { Unmatched } from '@rasm/search/errors';
 import indesign, {
     type AnySwatch,

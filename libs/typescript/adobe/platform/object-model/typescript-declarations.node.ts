@@ -1,7 +1,7 @@
 import { dirname, resolve } from 'node:path';
 import { getTouchingPropertyName, isParameterDeclaration, isPropertyAccessExpression, isSetAccessorDeclaration, isTypeAliasDeclaration } from '@typescript/native/ast';
 import { type CreateFileSystemWithLibOptions, createFileSystemLayer, createFileSystemWithLib, serverFS } from '@typescript/native/fs';
-import { API, type Checker, DiagnosticCategory, ModuleKind, ModuleResolutionKind, SymbolFlags, type Symbol as TypeScriptSymbol, type Type, TypeFlags, TypeFormatFlags } from '@typescript/native/sync';
+import { API, type Checker, DiagnosticCategory, ModuleKind, ModuleResolutionKind, SymbolFlags, type Symbol, type Type, TypeFlags, TypeFormatFlags } from '@typescript/native/sync';
 import { Array, Effect, Filter, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Declaration } from '#/declaration';
 
@@ -17,13 +17,13 @@ const Range = Schema.TemplateLiteralParser([Schema.String, '(Range: ', Schema.Fi
 
 class DeclarationReader {
     readonly #checker: Checker;
-    readonly #classes: Record.ReadonlyRecord<string, TypeScriptSymbol>;
-    readonly #enumerations: Record.ReadonlyRecord<string, TypeScriptSymbol>;
+    readonly #classes: Record.ReadonlyRecord<string, Symbol>;
+    readonly #enumerations: Record.ReadonlyRecord<string, Symbol>;
     readonly #baseNames: ReadonlySet<string>;
 
     constructor(checker: Checker, files: readonly string[], base: Option.Option<string>) {
         this.#checker = checker;
-        const walkExports = (symbol: TypeScriptSymbol): readonly TypeScriptSymbol[] =>
+        const walkExports = (symbol: Symbol): readonly Symbol[] =>
             checker.getExportsOfModule(symbol).flatMap((each) => (hasFlag(each, SymbolFlags.Alias) ? [checker.getAliasedSymbol(each)] : [each, ...(hasFlag(each, SymbolFlags.Module) && !hasFlag(each, SymbolFlags.Variable | SymbolFlags.Class | SymbolFlags.Function | SymbolFlags.Enum) ? walkExports(each) : [])]));
         const table = Record.fromIterableBy((Array.isReadonlyArrayNonEmpty(files) ? checker.getSymbolOfSourceFile(files) : []).values().filter(Predicate.isNotUndefined).flatMap(walkExports), Struct.get('name'));
         const enumeration = Option.flatMap(base, (name) => Record.get(table, name)).pipe(Option.map((symbol) => checker.getTypeOfSymbol(symbol)));
@@ -32,13 +32,12 @@ class DeclarationReader {
             Filter.fromPredicate((symbol) => hasFlag(symbol, SymbolFlags.Enum) || (hasFlag(symbol, SymbolFlags.Variable) && Option.exists(enumeration, (type) => checker.isTypeAssignableTo(checker.getTypeOfSymbol(symbol), type)))),
         );
         this.#enumerations = enumerations;
-        this.#classes = Record.filter(others, (symbol) => {
-            if (!hasFlag(symbol, SymbolFlags.Class | SymbolFlags.Interface | SymbolFlags.TypeAlias)) {
-                return false;
-            }
-            const declared = checker.getDeclaredTypeOfSymbol(symbol);
-            return Array.isReadonlyArrayNonEmpty(declared.getProperties()) && (Record.isEmptyReadonlyRecord(enumerations) || (declared.getBaseTypes() ?? []).every((parent) => !Record.has(enumerations, parent.getSymbol()?.name ?? '')));
-        });
+        this.#classes = Record.filter(others, (symbol) =>
+            Option.liftPredicate(symbol, (candidate) => hasFlag(candidate, SymbolFlags.Class | SymbolFlags.Interface | SymbolFlags.TypeAlias)).pipe(
+                Option.map((candidate) => checker.getDeclaredTypeOfSymbol(candidate)),
+                Option.exists((declared) => Array.isReadonlyArrayNonEmpty(declared.getProperties()) && (Record.isEmptyReadonlyRecord(enumerations) || (declared.getBaseTypes() ?? []).every((parent) => !Record.has(enumerations, parent.getSymbol()?.name ?? '')))),
+            ),
+        );
         this.#baseNames = new Set(Option.match(enumeration, { onNone: () => [], onSome: (type) => type.getProperties().values().map(Struct.get('name')) }));
     }
 
@@ -75,38 +74,43 @@ class DeclarationReader {
         return {
             classes: Record.map(this.#classes, (symbol) => {
                 const properties = this.#checker.getDeclaredTypeOfSymbol(symbol).getProperties();
-                const [fields, methods] = Array.partition(Array.zip(properties, this.#checker.getTypeOfSymbol(properties)), ([property, type]) => {
-                    if (hasFlag(property, SymbolFlags.Method)) {
-                        const overloads = type.getCallSignatures().map((signature) => {
-                            const params = signature.getParameters();
-                            return Array.isReadonlyArrayNonEmpty(params) ? this.#checker.getTypeOfSymbol(params) : [];
-                        });
-                        return Result.fail([
+                const [fields, methods] = Array.partition(
+                    Array.zip(properties, this.#checker.getTypeOfSymbol(properties)),
+                    Filter.fromPredicate(([property]) => !hasFlag(property, SymbolFlags.Method)),
+                );
+                return {
+                    fields: Record.fromIterableWith(fields, ([property, type]) => {
+                        const settable = !this.#checker.isReadonlySymbol(property);
+                        const setter = Option.fromUndefinedOr(
+                            property.declarations
+                                .values()
+                                .map((handle) => handle.resolve())
+                                .filter(Predicate.isNotUndefined)
+                                .find(isSetAccessorDeclaration)?.parameters[0]?.type,
+                        );
+                        return [
                             property.name,
-                            Iterator.zip(overloads, { mode: 'longest' })
-                                .map((column) => this.#listClasses(column.values().filter(Predicate.isNotUndefined)))
-                                .toArray(),
-                        ] as const);
-                    }
-                    const settable = !this.#checker.isReadonlySymbol(property);
-                    const setter = settable
-                        ? property.declarations
-                              .values()
-                              .map((handle) => handle.resolve())
-                              .filter(Predicate.isNotUndefined)
-                              .find(isSetAccessorDeclaration)?.parameters[0]?.type
-                        : undefined;
-                    return Result.succeed([
+                            {
+                                settable,
+                                collection: Option.flatMap(Option.fromUndefinedOr(type.getSymbol()), (owner) => this.#tag(owner, 'collection')),
+                                array: type.isTypeReference() && this.#checker.isArrayType(type) ? Option.flatMapNullishOr(Array.head(this.#checker.getTypeArguments(type)), (argument) => this.#findOwner(argument)) : Option.none(),
+                                classes: settable ? this.#listClasses([Option.match(setter, { onNone: () => type, onSome: (node) => this.#checker.getTypeFromTypeNode(node) })]) : [],
+                            },
+                        ];
+                    }),
+                    methods: Record.fromIterableWith(methods, ([property, type]) => [
                         property.name,
-                        {
-                            settable,
-                            collection: Option.flatMap(Option.fromUndefinedOr(type.getSymbol()), (owner) => this.#tag(owner, 'collection')),
-                            array: type.isTypeReference() && this.#checker.isArrayType(type) ? Option.flatMapNullishOr(Array.head(this.#checker.getTypeArguments(type)), (argument) => this.#findOwner(argument)) : Option.none(),
-                            classes: settable ? this.#listClasses([setter === undefined ? type : this.#checker.getTypeFromTypeNode(setter)]) : [],
-                        },
-                    ] as const);
-                });
-                return { fields: Record.fromEntries(fields), methods: Record.fromEntries(methods) };
+                        Iterator.zip(
+                            type.getCallSignatures().map((signature) => {
+                                const params = signature.getParameters();
+                                return Array.isReadonlyArrayNonEmpty(params) ? this.#checker.getTypeOfSymbol(params) : [];
+                            }),
+                            { mode: 'longest' },
+                        )
+                            .map((column) => this.#listClasses(column.values().filter(Predicate.isNotUndefined)))
+                            .toArray(),
+                    ]),
+                };
             }),
             enumerations: Record.map(this.#enumerations, (symbol) => this.#enumerators(symbol).map(Struct.get('name'))),
         };
@@ -120,19 +124,19 @@ class DeclarationReader {
         return (this.#checker.getAwaitedType(type)?.id ?? type.id) !== type.id;
     }
 
-    #description(symbol: TypeScriptSymbol) {
+    #description(symbol: Symbol) {
         return Option.liftPredicate(symbol.getDocumentationComment(this.#checker), String.isNonEmpty);
     }
 
-    #tag(symbol: TypeScriptSymbol, ...names: readonly string[]) {
+    #tag(symbol: Symbol, ...names: readonly string[]) {
         return Array.findFirst(symbol.getJsDocTags(this.#checker), ({ name, text }) => (names.includes(name) ? Option.filter(Option.fromUndefinedOr(text), String.isNonEmpty) : Option.none()));
     }
 
-    #tags(symbol: TypeScriptSymbol) {
+    #tags(symbol: Symbol) {
         return { name: symbol.name, description: this.#description(symbol), version: this.#tag(symbol, 'minVersion', 'since') };
     }
 
-    #enumerators(symbol: TypeScriptSymbol) {
+    #enumerators(symbol: Symbol) {
         return hasFlag(symbol, SymbolFlags.Namespace)
             ? this.#checker.getExportsOfModule(symbol)
             : this.#checker
@@ -272,7 +276,7 @@ class TypeScriptDeclarations {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const formatScript = (preamble: string, program: string) => `${preamble}\n${program}\nexport {};\n`;
-const hasFlag = (symbol: TypeScriptSymbol, flags: SymbolFlags) => (symbol.flags & flags) !== 0;
+const hasFlag = (symbol: Symbol, flags: SymbolFlags) => (symbol.flags & flags) !== 0;
 const readBounds = (description: Option.Option<string>) => {
     const range = Option.flatMap(description, Schema.decodeUnknownOption(Range));
     return { minimum: Option.map(range, (parsed) => parsed[2]), maximum: Option.map(range, (parsed) => parsed[4]) };

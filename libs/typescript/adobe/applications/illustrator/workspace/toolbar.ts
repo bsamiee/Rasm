@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import { Effect, Schema } from 'effect';
 import { Illustrator } from '#/scripting/application';
 

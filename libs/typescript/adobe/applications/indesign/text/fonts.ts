@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import { Query } from '@rasm/search/query';
 import type { FindChangeTextOption, FindTextPreference, Font } from 'adobe:indesign';
 import { Array, Effect, Option, Predicate, Result, Struct } from 'effect';

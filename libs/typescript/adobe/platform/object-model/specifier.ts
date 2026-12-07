@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Predicate, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
+import { Array, Effect, Match, Option, Predicate, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -26,7 +26,22 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
     static readonly Reference = Schema.Struct({ type: Schema.String, specifier: Schema.String, name: Schema.OptionFromOptionalKey(Schema.String), valid: Schema.Boolean });
     static readonly FromString: Schema.Codec<Specifier, string> = Schema.String.annotate({ description: 'Object specifier, / for application' }).pipe(
         Schema.decodeTo(Specifier, {
-            decode: SchemaGetter.transformEffect((text: string, options) => Effect.fromOption(parse(text), () => new SchemaIssue.InvalidValue({ expected: 'object specifier' }, text, options))),
+            decode: SchemaGetter.transformEffect((text: string, options) =>
+                Match.value(text).pipe(
+                    Match.when('/', () => Option.some({ steps: [] })),
+                    Match.when(Predicate.and(String.startsWith('('), String.endsWith(')')), (range) =>
+                        Option.gen(function* () {
+                            const start = yield* parseSteps(range.slice(1, -1));
+                            const end = yield* parseSteps((yield* Option.liftPredicate(start.rest, String.startsWith(RANGE))).slice(RANGE.length));
+                            yield* Option.liftPredicate(end.rest, String.isEmpty);
+                            return { steps: start.steps, end: end.steps };
+                        }),
+                    ),
+                    Match.orElse((path) => Option.flatMap(parseSteps(path), ({ steps, rest }) => Option.as(Option.liftPredicate(rest, String.isEmpty), { steps }))),
+                    Effect.fromOption,
+                    Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: 'object specifier' }, text, options)),
+                ),
+            ),
             encode: SchemaGetter.transform((specifier) => format(specifier)),
         }),
     );
@@ -61,44 +76,24 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
 
 const formatSelector = Selector.match({
     Index: ({ index }) => `[${index}]`,
-    Key: ({ key, value }) => `[@${key}=${Predicate.isNumber(value) ? value : `"${value.replaceAll(QUOTE, String.raw`\$&`)}"`}]`,
+    Key: ({ key, value }) => `[@${key}=${Predicate.isNumber(value) ? value : `"${value.replaceAll(QUOTE, globalThis.String.raw`\$&`)}"`}]`,
 });
 const formatStep = ({ kind, selector }: Step): string => (selector === undefined ? kind : `${kind}${formatSelector(selector)}`);
 const formatSteps = (steps: readonly Step[]): string => (Array.isReadonlyArrayEmpty(steps) ? '/' : Array.map(steps, (step) => `${step.separator}${formatStep(step)}`).join(''));
 const format = ({ steps, end }: typeof Specifier.Encoded): string => (end === undefined ? formatSteps(steps) : `(${formatSteps(steps)}${RANGE}${formatSteps(end)})`);
-const parseSteps = (text: string) => {
-    const matches = [...text.matchAll(STEP)];
-    if (!Array.isReadonlyArrayNonEmpty(matches)) {
-        return Option.none();
-    }
-    const last = Array.lastNonEmpty(matches);
-    const steps = Array.map(matches, ({ groups }): typeof Step.Encoded => {
-        const { separator, kind = '', index, key, number, value = '' } = groups ?? {};
-        const keyed =
-            key === undefined
-                ? undefined
-                : ({
-                      _tag: 'Key',
-                      key,
-                      value: number === undefined ? value.replaceAll(ESCAPE, (_match, code: string | undefined, character: string | undefined) => (code === undefined ? (character ?? '') : String.fromCodePoint(Number.parseInt(code, 16)))) : Number(number) + 0,
-                  } as const);
-        const selector = index === undefined ? keyed : ({ _tag: 'Index', index: Number(index) + 0 } as const);
-        return { separator: separator === '//' ? '//' : '/', kind, ...(selector === undefined ? {} : { selector }) };
-    });
-    return Option.some({ steps, rest: text.slice(last.index + last[0].length) });
-};
-const parse = (text: string): Option.Option<typeof Specifier.Encoded> =>
-    text === '/'
-        ? Option.some({ steps: [] })
-        : Option.gen(function* () {
-              if (text.startsWith('(') && text.endsWith(')')) {
-                  const start = yield* parseSteps(text.slice(1, -1));
-                  const end = yield* start.rest.startsWith(RANGE) ? parseSteps(start.rest.slice(RANGE.length)) : Option.none();
-                  return end.rest === '' ? { steps: start.steps, end: end.steps } : yield* Option.none();
-              }
-              const { steps, rest } = yield* parseSteps(text);
-              return rest === '' ? { steps } : yield* Option.none();
-          });
+const parseSteps = (text: string) =>
+    Option.map(Option.liftPredicate(Array.fromIterable(text.matchAll(STEP)), Array.isReadonlyArrayNonEmpty), (matches) => ({
+        steps: Array.map(matches, ({ groups = {} }): typeof Step.Encoded => {
+            const { separator, kind = '', index, key, number, value = '' } = groups;
+            const keyed =
+                key === undefined
+                    ? undefined
+                    : ({ _tag: 'Key', key, value: number === undefined ? value.replaceAll(ESCAPE, (_match, code: string | undefined, character: string | undefined) => (code === undefined ? (character ?? '') : globalThis.String.fromCodePoint(Number.parseInt(code, 16)))) : Number(number) + 0 } as const);
+            const selector = index === undefined ? keyed : ({ _tag: 'Index', index: Number(index) + 0 } as const);
+            return { separator: separator === '//' ? '//' : '/', kind, ...(selector === undefined ? {} : { selector }) };
+        }),
+        rest: text.slice(Array.reduce(matches, 0, (length, [step]) => length + step.length)),
+    }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

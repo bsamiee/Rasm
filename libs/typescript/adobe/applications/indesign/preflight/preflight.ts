@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import { Unmatched } from '@rasm/search/errors';
 import type { Document, PreflightAggregatedError, PreflightProcess } from 'adobe:indesign';
 import { Array, Effect, flow, Option, Predicate, Record, Result, String, Struct } from 'effect';

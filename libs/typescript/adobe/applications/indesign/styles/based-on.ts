@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import type { Application, CellStyle, CharacterStyle, InDesignDOMObject, ObjectStyle, ParagraphStyle, TableStyle, Text } from 'adobe:indesign';
 import { Array, Effect, Option, Predicate, Record, Result, Schema, Struct } from 'effect';

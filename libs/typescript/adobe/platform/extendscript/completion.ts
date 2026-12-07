@@ -1,4 +1,4 @@
-import { HostError } from '@rasm/object-model/host-error';
+import { HostError } from '@rasm/object-model/errors';
 import { Unmatched } from '@rasm/search/errors';
 import { Cause, type Effect, flow, Option, Schema, String, Struct } from 'effect';
 
