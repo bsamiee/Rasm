@@ -45,11 +45,7 @@ const OrderGroup = GraphQLGroup.make(FindOrder);
 class OrderClient extends Context.Service<OrderClient>()('@scope/orders/OrderClient', {
     make: Effect.gen(function* () {
         const client = yield* GraphQLClient.make(OrderGroup);
-        return {
-            find: Effect.fnUntraced(function* (id: string) {
-                return yield* client.FindOrder({ id });
-            }),
-        };
+        return { find: (id: string) => client.FindOrder({ id }) };
     }),
 }) {
     static readonly layer = Layer.effect(OrderClient, OrderClient.make);

@@ -31,7 +31,7 @@ const records = (file: string) => Stream.unwrap(FileSystem.FileSystem.useSync((f
 |  [03]   | TOML, JSONC, JSON5      | `Toml.parse`, `Jsonc.parse`, `Json5.parse`  | None (parse-only)                        | `Result`           |
 |  [04]   | INI                     | `Ini.parse`                                 | None (parse-only)                        | Total record       |
 |  [05]   | NDJSON, CSV, JSON array | `Ndjson`, `Csv`, `JsonArray` `decodeSchema` | `Ndjson`, `Csv` `encodeSchema`           | Record channel     |
-|  [06]   | Server-sent events      | `Sse.decodeSchema`, `Sse.decodeDataSchema`  | `Sse.encode`, `Sse.encodeString`         | Event channel      |
+|  [06]   | Server-sent events      | `Sse.decodeSchema`, `Sse.decodeDataSchema`  | `Sse.encode`, `Sse.encodeSchema`         | Event channel      |
 |  [07]   | XML                     | `Xml.decode`, `decodeString`, `elements`    | `Xml.encode`, `encodeString`, `toEvents` | Event/tree channel |
 |  [08]   | Tar, Zip                | `Tar.decode`, `Zip.decode`                  | `Tar.encode`, `Zip.encode`               | Entry channel      |
 |  [09]   | Schema binary           | `SchemaBinary.toCodec(S)`, `parser`         | `SchemaBinary.toCodec(S)`                | `Schema.Codec`     |

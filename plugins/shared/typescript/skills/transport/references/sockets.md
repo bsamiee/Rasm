@@ -23,15 +23,8 @@ Bidirectional byte and text sockets, socket servers, Cloudflare Workers WebSocke
 import { Boolean, Effect } from 'effect';
 import { Socket } from 'effect/socket';
 
-const isWebSocketUpgrade = (request: Request): boolean => request.headers.get('upgrade')?.toLowerCase() === 'websocket';
-
-const handleFetch = (
-    request: Request,
-    context: ExecutionContext,
-    httpHandler: (request: Request) => Promise<Response>,
-    onSocket: (socket: Socket.Socket) => Effect.Effect<void>,
-): Promise<Response> =>
-    Boolean.match(isWebSocketUpgrade(request), {
+const handleFetch = (request: Request, context: ExecutionContext, { httpHandler, onSocket }: { readonly httpHandler: (request: Request) => Promise<Response>; readonly onSocket: (socket: Socket.Socket) => Effect.Effect<void> }): Promise<Response> =>
+    Boolean.match(request.headers.get('upgrade')?.toLowerCase() === 'websocket', {
         onFalse: () => httpHandler(request),
         onTrue: () => {
             const { 0: client, 1: server } = new WebSocketPair();

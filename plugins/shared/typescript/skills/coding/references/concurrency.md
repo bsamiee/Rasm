@@ -70,25 +70,19 @@ import { Effect, Option, TxHashMap, TxRef } from 'effect';
 const transfer = Effect.fn('Ledger.transfer')(function* (
     balances: TxHashMap.TxHashMap<string, number>,
     auditCount: TxRef.TxRef<number>,
-    from: string,
-    to: string,
-    amount: number,
+    { from, to, amount }: { readonly from: string; readonly to: string; readonly amount: number },
 ) {
-    return yield* Effect.tx(
-        Effect.gen(function* () {
-            const available = yield* Effect.filterOrElse(
-                Effect.map(TxHashMap.get(balances, from), Option.getOrElse(() => 0)),
-                (balance) => balance >= amount,
-                () => Effect.txRetry,
-            );
-            const currentTarget = Option.getOrElse(yield* TxHashMap.get(balances, to), () => 0);
-            yield* TxHashMap.set(balances, from, available - amount);
-            yield* TxHashMap.set(balances, to, currentTarget + amount);
-            yield* TxRef.update(auditCount, (n) => n + 1);
-            return available - amount;
-        }),
+    const available = yield* Effect.filterOrElse(
+        Effect.map(TxHashMap.get(balances, from), Option.getOrElse(() => 0)),
+        (balance) => balance >= amount,
+        () => Effect.txRetry,
     );
-});
+    const currentTarget = Option.getOrElse(yield* TxHashMap.get(balances, to), () => 0);
+    yield* TxHashMap.set(balances, from, available - amount);
+    yield* TxHashMap.set(balances, to, currentTarget + amount);
+    yield* TxRef.update(auditCount, (n) => n + 1);
+    return available - amount;
+}, Effect.tx);
 ```
 
 Select the transactional structure matching shared state shape:

@@ -5,7 +5,7 @@
 Declare validated domain types as classes (`Schema.Opaque`, `Schema.Class`, `Schema.TaggedClass`) in place of loose `Schema.Struct` constants, giving runtime schema and static type one identifier:
 
 ```ts
-import { Schema } from 'effect';
+import { Number, Schema } from 'effect';
 
 class Item extends Schema.Opaque<Item>()(
     Schema.Struct({
@@ -20,7 +20,7 @@ class Invoice extends Schema.TaggedClass<Invoice>()('Invoice', {
     items: Schema.NonEmptyArray(Item),
 }) {
     get totalQuantity(): number {
-        return this.items.reduce((sum, item) => sum + item.quantity, 0);
+        return Number.sumAll(this.items.map((item) => item.quantity));
     }
 }
 ```
@@ -74,15 +74,12 @@ const Event = Schema.TaggedUnion({
     Archived: { id: Schema.NonEmptyString },
 });
 
-interface Node {
-    readonly name: string;
-    readonly children: readonly Node[];
-}
-
-const Node = Schema.Struct({
-    name: Schema.NonEmptyString,
-    children: Schema.Array(Schema.suspend((): Schema.Codec<Node> => Node)),
-});
+class Node extends Schema.Opaque<Node>()(
+    Schema.Struct({
+        name: Schema.NonEmptyString,
+        children: Schema.Array(Schema.suspend((): Schema.Codec<Node> => Node)),
+    }),
+) {}
 ```
 
 `Schema.TaggedUnion` exposes `.cases`, `.guards`, `.isAnyOf`, `.match`, and `.matchOrElse`, supports O(1) tag dispatch, and rejects duplicate tags:

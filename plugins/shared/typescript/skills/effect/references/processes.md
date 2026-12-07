@@ -95,9 +95,7 @@ runMain(serve);
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 
-const setting = <const Name extends string, A>(name: Name, schema: Schema.Codec<A, string>, fallback: A) =>
-    GlobalFlag.Setting(name)({ flag: Flag.String(name).pipe(Flag.withSchema(schema), Flag.withFallbackConfig(Config.schema(schema, name.split('-'))), Flag.withDefault(fallback)) });
-const Retention = setting('retention', Schema.DurationFromString, Duration.hours(1));
+const Retention = GlobalFlag.Setting('retention')({ flag: Flag.String('retention').pipe(Flag.withSchema(Schema.DurationFromString), Flag.withFallbackConfig(Config.schema(Schema.DurationFromString, 'retention')), Flag.withDefault(Duration.hours(1))) });
 
 const call = Command.make('call', { target: Argument.String('target'), input: Argument.String('json').pipe(Argument.withSchema(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))), Argument.withDefault({})) }, ({ target, input }) => invoke(target, input));
 

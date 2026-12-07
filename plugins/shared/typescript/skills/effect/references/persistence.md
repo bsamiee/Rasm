@@ -29,7 +29,7 @@ const makeWriter = Effect.fn('makeWriter')(function* (write: (rows: Record.Reado
     const pending = yield* Ref.make(Record.empty<string, Item>());
     const flush = Effect.gen(function* () {
         const written = yield* Ref.get(pending);
-        yield* Record.isEmptyRecord(written) ? Effect.void : write(written);
+        yield* Effect.when(write(written), Effect.succeed(!Record.isEmptyRecord(written)));
         yield* Ref.update(pending, Record.filter((item, key) => written[key] !== item));
     }).pipe(Effect.catch((error) => Effect.logWarning('Flush failed', error)));
     yield* Effect.addFinalizer(() => flush);

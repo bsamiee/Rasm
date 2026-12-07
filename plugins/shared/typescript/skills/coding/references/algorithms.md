@@ -66,17 +66,11 @@ import { Codegen, Option, Schema, SchemaRepresentation } from 'effect';
 const module = new Codegen.Module();
 const representation = SchemaRepresentation.toRepresentation(Schema.NonEmptyString.ast);
 const schemas = module.addSchemas({ Title: representation.representation }, { references: representation.references });
-const titleBinding = Option.fromUndefinedOr(schemas.get('Title'));
-const helper = Codegen.importNamed('effect', 'Option');
 const entry = module.declare('parseTitle');
 
-const source = Option.match(titleBinding, {
-    onNone: () => '',
-    onSome: (binding) =>
-        module
-            .define(entry, [Codegen.code`export const ${entry} = (value: unknown) => ${helper}.some(${binding})`], [binding])
-            .print(),
-});
+const source = Option.fromUndefinedOr(schemas.get('Title')).pipe(
+    Option.map((binding) => module.define(entry, [Codegen.code`export const ${entry} = (value: unknown) => ${Codegen.importNamed('effect', 'Option')}.some(${binding})`], [binding]).print()),
+);
 ```
 
 - Allocate declarations via `module.declare(preferredName)` and nested scopes via `module.scope(parent)` for deterministic disambiguation
@@ -97,13 +91,7 @@ interface SyntaxNode {
     readonly children: readonly SyntaxNode[];
 }
 
-interface NodeLink {
-    readonly node: SyntaxNode;
-    readonly parent: Option.Option<SyntaxNode>;
-    readonly index: number;
-}
-
-const collectLinks = (node: SyntaxNode, parent: Option.Option<SyntaxNode> = Option.none(), index = 0): readonly NodeLink[] => [
+const collectLinks = (node: SyntaxNode, parent: Option.Option<SyntaxNode> = Option.none(), index = 0): readonly { readonly node: SyntaxNode; readonly parent: Option.Option<SyntaxNode>; readonly index: number }[] => [
     { node: Equal.byReferenceUnsafe(node), parent, index },
     ...Array.flatMap(node.children, (child, childIndex) => collectLinks(child, Option.some(node), childIndex)),
 ];
@@ -136,23 +124,16 @@ Run iterative convergence loops with `Stream.paginate` (zero stack growth) and v
 ```ts
 import { Array, Effect, Equal, Number, Option, Order, Result, Stream } from 'effect';
 
-interface SpanEdit {
-    readonly start: number;
-    readonly end: number;
-    readonly replacement: string;
-}
-
 const converge = <S>(initial: S, step: (state: S) => S) =>
     Stream.paginate(initial, (current) => {
         const next = step(current);
         return Effect.succeed([[next], Option.liftPredicate(next, (candidate) => !Equal.equals(candidate, current))] as const);
     }).pipe(Stream.runLast);
 
-const applySpans = (source: string, edits: readonly SpanEdit[]): Result.Result<string, number> =>
+const applySpans = (source: string, edits: readonly { readonly start: number; readonly end: number; readonly replacement: string }[]): Result.Result<string, number> =>
     Result.gen(function* () {
         const sorted = Array.sortWith(edits, (edit) => [edit.start, edit.end] as const, Order.Tuple([Number.Order, Number.Order]));
-        const overlap = Array.findFirst(Array.window(sorted, 2), ([left, right]) => right.start < left.end);
-        yield* Option.match(overlap, { onNone: () => Result.void, onSome: ([, right]) => Result.fail(right.start) });
+        yield* Result.transposeMapOption(Array.findFirst(Array.window(sorted, 2), ([left, right]) => right.start < left.end), ([, right]) => Result.fail(right.start));
         const [cursor, chunks] = Array.mapAccum(sorted, 0, (at, { start, end, replacement }) => [end, `${source.slice(at, start)}${replacement}`]);
         return `${chunks.join('')}${source.slice(cursor)}`;
     });

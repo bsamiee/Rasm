@@ -6,7 +6,7 @@
 
 - Every `@effect/platform-node/<Module>` exports flat identifiers (`layer`, `make`, `runMain`), never a self-named namespace object
 - Root barrel `@effect/platform-node` omits `Undici` and eagerly evaluates every service under unbundled Node ESM
-- Never import from the root `@effect/platform-node` barrel and never alias flat exports (`import { layer as fsLayer }`)
+- Never import from the root `@effect/platform-node` barrel
 
 ## [02]-[RUNTIME_AND_SERVICES]
 
@@ -71,12 +71,8 @@
 import { layerUndici } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeHttpServer';
 import { runMain } from '@effect/platform-node/NodeRuntime';
-import { Effect, Layer } from 'effect';
+import { Layer } from 'effect';
 import { createServer } from 'node:http';
 
-const ServerLive = Layer.mergeAll(layerUndici, layer(createServer, { port: 3000 }));
-
-const main = Effect.never.pipe(Effect.provide(ServerLive));
-
-runMain(main);
+runMain(Layer.launch(Layer.mergeAll(layerUndici, layer(createServer, { port: 3000 }))));
 ```

@@ -7,13 +7,8 @@ Write state transitions taking inputs first and returning `(state) => next`, mat
 ```ts
 import { HashMap, HashSet, Option } from 'effect';
 
-interface Entry {
-    readonly value: string;
-    readonly sources: HashSet.HashSet<string>;
-}
-
 const recordRead = (key: string, source: string, value: string) =>
-    HashMap.modifyAt(key, (held: Option.Option<Entry>) =>
+    HashMap.modifyAt(key, (held: Option.Option<{ readonly value: string; readonly sources: HashSet.HashSet<string> }>) =>
         Option.some({
             value,
             sources: Option.match(held, {
@@ -41,7 +36,7 @@ Compose `Optic` paths once to read, validate, and rebuild immutable nested struc
 import { Newtype, Optic, Schema } from 'effect';
 
 interface Price extends Newtype.Newtype<'Price', number> {}
-const PriceIso = Newtype.makeIso<Price>();
+const Price = Newtype.makeIso<Price>();
 
 class LineItem extends Schema.Opaque<LineItem>()(
     Schema.Struct({
@@ -56,7 +51,7 @@ const discount = Optic.id<LineItem>().optionalKey('discount');
 const raisePrice = Optic.modify(positivePrice, (amount) => amount + 5);
 const tryPrice = Optic.replaceResult(positivePrice, -1);
 const removeDiscount = Optic.replace(discount, undefined);
-const updatedPrice: Price = PriceIso.set(42);
+const updatedPrice: Price = Price.set(42);
 ```
 
 - Chain `.key`, `.optionalKey` (deleting keys set to `undefined`), and partial focuses `.tag`, `.refine`, and `.check`

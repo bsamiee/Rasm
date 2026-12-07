@@ -36,7 +36,7 @@ Strict compiler flags (`erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptio
 |  [01]   | `if`/`else` and nested ternaries         | `Match`, `Option.match`, `Result.match`, `Filter`, or handler table        |
 |  [02]   | `typeof X.Type` and `X.cases.Y.Type`     | `Schema.Opaque`, `Schema.Class`, `Data.TaggedEnum.Value`, `S['Service']`   |
 |  [03]   | `import` or `export { X as Y }` aliasing | Direct names                                                               |
-|  [04]   | Multi-export utility modules             | Single primary export per file, helpers as statics or namespace members    |
+|  [04]   | Multi-export utility modules             | One export per file naming one concept, its operations as members          |
 |  [05]   | `Effect.acquireUseRelease`               | `Effect.acquireRelease` or `Effect.acquireDisposable` with `Effect.scoped` |
 |  [06]   | `Effect.runSync` inside libraries        | Return `Effect` values and execute once at composition roots               |
 |  [07]   | `Option.isSome(x)` then `x.value`        | `Option.match`, `Option.map`, `Option.flatMap`, or `Option.getOrElse`      |

@@ -37,8 +37,8 @@ Distinguish values sharing a runtime representation (`string`, `number`, `bigint
 import { Brand, Newtype, Schema } from 'effect';
 
 interface AccountId extends Newtype.Newtype<'AccountId', string> {}
-const AccountIdIso = Newtype.makeIso<AccountId>();
-const accountId = AccountIdIso.set('acct-1');
+const AccountId = Newtype.makeIso<AccountId>();
+const accountId = AccountId.set('acct-1');
 const rawAccountId: string = Newtype.value(accountId);
 
 type PositiveAmount = Brand.Branded<number, 'PositiveAmount'>;

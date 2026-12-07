@@ -5,18 +5,13 @@
 Keep optional values in `Option<A>` and synchronous fallible results in `Result<A, E>`, never reading `.value` after an `isSome` or `isSuccess` guard:
 
 ```ts
-import { Option, Result, String } from 'effect';
+import { Result, Schema } from 'effect';
 
-const parsePort = (raw: string): Result.Result<number, string> =>
-    Option.liftPredicate(raw.trim(), String.isNonEmpty).pipe(
-        Option.map(Number),
-        Option.filter((n) => Number.isInteger(n) && n >= 1 && n <= 65535),
-        Result.fromOption(() => `Invalid port: ${raw}`),
-    );
+const parsePort = Schema.decodeUnknownResult(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 65535 })));
 
 const formatPort = (raw: string): string =>
     Result.match(parsePort(raw), {
-        onFailure: (message) => message,
+        onFailure: (error) => error.message,
         onSuccess: (port) => `:${port}`,
     });
 ```
@@ -33,27 +28,12 @@ Model expected failures as one domain `Schema.TaggedError` holding a typed `reas
 ```ts
 import { ErrorReporter, Match, Schema } from 'effect';
 
-class NotFoundReason extends Schema.TaggedError<NotFoundReason>()('NotFound', {
-    id: Schema.NonEmptyString,
-}) {}
-
-class RateLimitedReason extends Schema.TaggedError<RateLimitedReason>()('RateLimited', {
-    retryAfterSeconds: Schema.Int,
-}) {}
-
-const CatalogReason = Schema.Union([NotFoundReason, RateLimitedReason]);
-
 class CatalogError extends Schema.TaggedError<CatalogError>()('CatalogError', {
-    reason: CatalogReason,
+    reason: Schema.TaggedUnion({ NotFound: { id: Schema.NonEmptyString }, RateLimited: { retryAfterSeconds: Schema.Int } }),
     operation: Schema.NonEmptyString,
 }) {
     override get [ErrorReporter.severity]() {
-        return Match.value(this.reason).pipe(
-            Match.tagsExhaustive({
-                NotFound: () => 'Info' as const,
-                RateLimited: () => 'Warn' as const,
-            }),
-        );
+        return Match.valueTags(this.reason, { NotFound: () => 'Info' as const, RateLimited: () => 'Warn' as const });
     }
 
     override get [ErrorReporter.attributes]() {
@@ -72,17 +52,17 @@ class CatalogError extends Schema.TaggedError<CatalogError>()('CatalogError', {
 Handle typed errors structurally by tag, nested reason, or composable `Filter`, shrinking the error union at every recovery site:
 
 ```ts
-import { Effect } from 'effect';
+import { Duration, Effect } from 'effect';
 
 const fetchAllHandled = (load: Effect.Effect<string, CatalogError>): Effect.Effect<string> =>
     load.pipe(
         Effect.catchReasons('CatalogError', {
             NotFound: () => Effect.succeed('empty'),
-            RateLimited: ({ retryAfterSeconds }) => Effect.sleep(`${retryAfterSeconds} seconds`).pipe(Effect.as('retried')),
+            RateLimited: ({ retryAfterSeconds }) => Effect.sleep(Duration.seconds(retryAfterSeconds)).pipe(Effect.as('retried')),
         }),
     );
 
-const recoverNotFoundOnly = (load: Effect.Effect<string, CatalogError>): Effect.Effect<string, RateLimitedReason> =>
+const recoverNotFoundOnly = (load: Effect.Effect<string, CatalogError>) =>
     load.pipe(
         Effect.unwrapReason('CatalogError'),
         Effect.catchTag('NotFound', () => Effect.succeed('missing')),

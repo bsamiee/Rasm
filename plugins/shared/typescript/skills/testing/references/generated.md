@@ -7,14 +7,9 @@
 `it.prop` and `it.effect.prop` accept a title, schema or arbitrary inputs, a callback, and Vitest options containing `arbitrary: CheckOptions`:
 
 ```ts
-const Inputs = {
-    events: Schema.Array(OrderEvent).check(Schema.isMinLength(1), Schema.isMaxLength(10)),
-    customer: Customer,
-};
-
 it.effect.prop(
     'omits customer name from serialized ledger',
-    Inputs,
+    { events: Schema.Array(OrderEvent).check(Schema.isMinLength(1), Schema.isMaxLength(10)), customer: Customer },
     Effect.fnUntraced(function* ({ events, customer }) {
         const ledger = events.reduce((state, event) => Ledger.apply(state, event, customer), Ledger.empty);
         const json = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(ledger);

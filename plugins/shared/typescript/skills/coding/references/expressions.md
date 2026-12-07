@@ -21,7 +21,7 @@ const sample = pipe([' Alpha ', '', 'alpha', 'Beta'], normalizeTags, Array.head,
 - Prefer `flow` when its first step fixes input type (`flow(String.trim, String.toLowerCase)`); opening `flow` with `Array.map` widens to `any`
 - Use `Function.dual(arity, body)` or predicate `Function.dual(isDataFirst, body)` for operations called standalone and inside `pipe`
 - Partially apply data-last combinators (`Array.map(f)`, `Record.get(key)`, `Struct.get('id')`) instead of writing forwarding lambdas `(x) => x.id`
-- Keep every function body a single expression or linear generator; avoid `let` reassignment, early-return cascades, and nested ternaries
+- Keep every function body a single expression or linear generator; avoid `let`, early-return cascades, and nested ternaries
 
 ## [02]-[PATTERN_MATCHING]
 
@@ -67,26 +67,17 @@ Model validation, narrowing, and partitioning as composable `Filter` and `Predic
 ```ts
 import { Array, Filter, Predicate, pipe } from 'effect';
 
-interface Task {
-    readonly _tag: 'Task';
-    readonly priority: number;
-    readonly label: string;
-}
+type Entry = { readonly _tag: 'Task'; readonly priority: number; readonly label: string } | { readonly _tag: 'Note'; readonly body: string };
 
-type Entry = Task | { readonly _tag: 'Note'; readonly body: string };
-
-const isUrgentTask = Predicate.Struct({
-    priority: (n: number) => n >= 8,
-    label: Predicate.isString,
-});
-
-const parseHighPriorityLabel = pipe(
-    Filter.tagged<Entry>()('Task'),
-    Filter.compose(Filter.fromPredicate(isUrgentTask)),
-    Filter.map((task) => task.label),
-);
-
-const selectLabels = (inputs: readonly Entry[]) => Array.filterMap(inputs, parseHighPriorityLabel);
+const selectLabels = (inputs: readonly Entry[]) =>
+    Array.filterMap(
+        inputs,
+        pipe(
+            Filter.tagged<Entry>()('Task'),
+            Filter.compose(Filter.fromPredicate(Predicate.Struct({ priority: (n: number) => n >= 8, label: Predicate.isString }))),
+            Filter.map((task) => task.label),
+        ),
+    );
 ```
 
 - Combine `Predicate` guards with `and`, `or`, `not`, `compose`, `mapInput`, `Predicate.Struct`, and `Predicate.Tuple`
@@ -116,11 +107,7 @@ const Rules: readonly (readonly [(n: number) => boolean, string])[] = [
     [(n) => n < 100, 'medium'],
 ];
 
-const classifyCount = (count: number): string =>
-    Option.getOrElse(
-        Array.findFirst(Rules, ([matches]) => matches(count)).pipe(Option.map(([, label]) => label)),
-        () => 'large',
-    );
+const classifyCount = (count: number): string => Array.findFirst(Rules, ([matches]) => matches(count)).pipe(Option.map(([, label]) => label), Option.getOrElse(() => 'large'));
 ```
 
 - Key dispatch records by exact union members with `satisfies Record<Key, Handler>`, failing compilation whenever a new variant lacks an entry
@@ -132,19 +119,19 @@ const classifyCount = (count: number): string =>
 Wrap effectful functions with `Effect.fn`, `Effect.fnUntraced`, or `Effect.fnUntracedEager`, attaching post-processing combinators as trailing arguments:
 
 ```ts
-import { Effect } from 'effect';
+import { Clock, Effect } from 'effect';
 
 const loadItem = Effect.fn('Catalog.loadItem')(
     function* (id: string) {
-        const normalized = yield* Effect.succeed(id.trim());
-        return { id: normalized };
+        yield* Effect.logDebug('loading');
+        return { id: id.trim() };
     },
     (effect, id) => Effect.annotateLogs(effect, { itemId: id }),
 );
 
-const computeFast = Effect.fnUntracedEager(function* (value: number) {
-    const doubled = yield* Effect.succeed(value * 2);
-    return doubled + 1;
+const elapsed = Effect.fnUntracedEager(function* (start: number) {
+    const now = yield* Clock.currentTimeMillis;
+    return now - start;
 });
 ```
 

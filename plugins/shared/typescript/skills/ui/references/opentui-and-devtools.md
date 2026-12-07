@@ -49,7 +49,5 @@ const App = OpenTui.component({
     view: (h) => h.text('Ready'),
 });
 
-const main = OpenTuiHost.run(App, {}).pipe(Effect.provide(layer()));
-
-runMain(main);
+OpenTuiHost.run(App, {}).pipe(Effect.provide(layer()), runMain);
 ```

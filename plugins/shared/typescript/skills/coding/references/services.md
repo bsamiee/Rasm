@@ -14,9 +14,7 @@ const ClockLimit = Context.Reference<number>('@app/ClockLimit', {
 class DocumentStore extends Context.Service<DocumentStore>()('@app/DocumentStore', {
     make: Effect.fnUntraced(function* (options: { readonly namespace: string }) {
         const limit = yield* ClockLimit;
-        const read = Effect.fn('DocumentStore.read')(function* (id: string) {
-            return { key: `${options.namespace}:${id}`, timeoutMs: limit };
-        });
+        const read = Effect.fn('DocumentStore.read')((id: string) => Effect.succeed({ key: `${options.namespace}:${id}`, timeoutMs: limit }));
         return { read };
     }),
 }) {
@@ -39,7 +37,7 @@ type DocumentStoreShape = DocumentStore['Service'];
 Decode environment and external settings once during layer construction with `Config`, failing startup on missing or invalid values with `ConfigError`:
 
 ```ts
-import { ByteSize, Config, ConfigProvider, Effect, Layer, Redacted } from 'effect';
+import { ByteSize, Config, ConfigProvider, Effect, Layer } from 'effect';
 
 const StorageConfig = Config.all({
     endpoint: Config.URL('endpoint'),
@@ -55,12 +53,11 @@ const provider = ConfigProvider.fromEnv().pipe(
     ConfigProvider.orElse(ConfigProvider.fromEnv()),
 );
 
-const StorageLayer = Layer.unwrap(
-    Effect.map(StorageConfig, (config) =>
-        Layer.succeed(DocumentStore, {
-            read: (id) => Effect.succeed({ key: `${config.endpoint.origin}/${id}:${Redacted.value(config.token).length}`, timeoutMs: config.port }),
-        }),
-    ),
+const StorageLayer = Layer.effect(
+    DocumentStore,
+    Effect.map(StorageConfig, (config) => ({
+        read: (id: string) => Effect.succeed({ key: `${config.endpoint.origin}/${id}`, timeoutMs: config.port }),
+    })),
 );
 ```
 
