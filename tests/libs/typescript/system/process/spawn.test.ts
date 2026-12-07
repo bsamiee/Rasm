@@ -164,26 +164,14 @@ describe(spawn, () => {
             const pipeline = ChildProcess.make('left').pipe(ChildProcess.pipeTo(ChildProcess.make('isolated', [], { env: { ISOLATED: '1' } }), { from: 'stderr' }), ChildProcess.pipeTo(ChildProcess.make('extending', [], { env: { KEEP: '1' }, extendEnv: true })));
             yield* pipeline.pipe(spawn, Effect.scoped, Effect.provideService(Tracer.ParentSpan, EXTERNAL), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, captureSpawner(captured)));
             yield* Effect.scoped(pipeline).pipe(Effect.provideService(Tracer.ParentSpan, EXTERNAL), Effect.provide(Layer.provide(spawn.layer, captured.pipe(captureSpawner, Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)))));
-            const commands = yield* Ref.get(captured);
-            assert.strictEqual(commands.length, 2);
-            for (const cmd of commands) {
-                assertTrue(ChildProcess.isPipedCommand(cmd));
-                assertTrue(ChildProcess.isPipedCommand(cmd.left));
-                assert.strictEqual(cmd.left.options.from, 'stderr');
-                const {
-                    left: { left, right: middle },
-                    right,
-                } = cmd;
-                assertTrue(ChildProcess.isStandardCommand(left));
-                assertTrue(ChildProcess.isStandardCommand(middle));
-                assertTrue(ChildProcess.isStandardCommand(right));
-                assert.deepStrictEqual(left.options.env, { TRACEPARENT: EXPECTED_TRACEPARENT });
-                assert.strictEqual(left.options.extendEnv, true);
-                assert.deepStrictEqual(middle.options.env, { ISOLATED: '1' });
-                assert.isUndefined(middle.options.extendEnv);
-                assert.deepStrictEqual(right.options.env, { TRACEPARENT: EXPECTED_TRACEPARENT, KEEP: '1' });
-                assert.strictEqual(right.options.extendEnv, true);
-            }
+            assert.deepStrictEqual<unknown>(
+                (yield* Ref.get(captured)).map((command) =>
+                    ChildProcess.isPipedCommand(command) && ChildProcess.isPipedCommand(command.left) && ChildProcess.isStandardCommand(command.left.left) && ChildProcess.isStandardCommand(command.left.right) && ChildProcess.isStandardCommand(command.right)
+                        ? { from: command.left.options.from, env: [command.left.left.options.env, command.left.right.options.env, command.right.options.env], extendEnv: [command.left.left.options.extendEnv, command.left.right.options.extendEnv, command.right.options.extendEnv] }
+                        : command,
+                ),
+                Array.replicate({ from: 'stderr', env: [{ TRACEPARENT: EXPECTED_TRACEPARENT }, { ISOLATED: '1' }, { TRACEPARENT: EXPECTED_TRACEPARENT, KEEP: '1' }], extendEnv: [true, undefined, true] }, 2),
+            );
         }),
     );
 });
