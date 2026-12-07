@@ -98,7 +98,8 @@ class Editor {
             ),
         );
         const raw = contents.map(Result.match({ onFailure: () => '', onSuccess: Content.$match({ Words: ({ words }) => words.map(reveal).join(' '), Source: ({ fragment }) => fragment.source }) }));
-        const literal = (word: Word) => Option.map(Expansion.text(Expansion.expand(word, at.dialect).expansion), (written) => written.replaceAll(pattern, (_, order: string) => raw[Number.Number(order)] ?? ''));
+        const fill = (text: string, by: readonly string[]) => text.replaceAll(pattern, (_, order: string) => by[Number.Number(order)] ?? '');
+        const literal = (word: Word) => Option.map(Expansion.text(Expansion.expand(word, at.dialect).expansion), (written) => fill(written, raw));
         const marks = tree.links
             .keys()
             .flatMap((leaf) => (leaf.type === 'Lit' || leaf.type === 'SglQuoted' ? leaf.value.matchAll(pattern).map(([found, order = '']) => ({ order: Number.Number(order), found, leaf })) : []))
@@ -108,33 +109,7 @@ class Editor {
             Effect.fnUntraced(function* ({ order, found, leaf }) {
                 const path = tree.path(leaf);
                 const quoting = quotingAt({ tree, dialect: at.dialect }, leaf, { shape: (word) => shapeOf(word).replace(found, hole), preceding: strings[order] ?? '' });
-                const evaluated = yield* Effect.findFirst(
-                    Array.window(path, 2).flatMap(([outer, inner], depth) => {
-                        const target = Array.findFirst(path.slice(depth + 1), ({ node }) => (node.type === 'Word' ? Option.some(node) : Option.none()));
-                        const words =
-                            inner.prop === 'args'
-                                ? Match.value(outer.node).pipe(
-                                      Match.withReturnType<readonly Arguments['code'][number][]>(),
-                                      Match.discriminators('type')({
-                                          CallExpr: ({ args }) => args.map((word) => spell(literal(word), Option.some(word))),
-                                          DeclClause: ({ variant, args }) => [
-                                              spell(Option.fromNullishOr(variant?.value), Option.none()),
-                                              ...args.map(({ name, value }, index) =>
-                                                  spell(Option.fromNullOr(value).pipe(Option.flatMap(literal), Option.match({ onNone: Option.none, onSome: (text) => Option.some(name === null ? text : `${name.value}=${text}`) })), index === inner.index ? target : Option.fromNullOr(value)),
-                                              ),
-                                          ],
-                                      }),
-                                      Match.orElse(() => []),
-                                  )
-                                : [];
-                        return target.pipe(
-                            Option.filter(() => Array.isReadonlyArrayNonEmpty(words)),
-                            Option.map((word) => ({ words, target: word })),
-                            Option.toArray,
-                        );
-                    }),
-                    ({ words, target }) => evaluates(at.programs, words, target),
-                );
+                const evaluated = yield* Effect.findFirst(commandsAt(path, literal), ({ words, target }) => evaluates(at.programs, words, target));
                 const words = path.flatMap(({ node }) => (node.type === 'Word' ? [{ order, word: node }] : []));
                 return { order, quoting: Option.filter(quoting, () => Option.isNone(evaluated)), words };
             }),
@@ -273,7 +248,8 @@ class Editor {
     #place(stmt: Stmt, at: readonly number[], changes: Array.NonEmptyReadonlyArray<Change>): Edit {
         const { tree } = this.script;
         const joined = Option.isSome(tree.siblings(stmt)) || Option.exists(tree.parent(stmt), ({ type }) => type === 'BinaryCmd');
-        return refuse(tree.start(stmt))(joined && !(changes.some(({ fragment }) => fragment.source.includes('\n')) && at.some((point) => tree.heredocs.some(({ start, hdoc }) => tree.located(start) < point && hdoc !== null && tree.start(hdoc) > point))) ? Result.succeed(changes) : Result.fail(positionError()));
+        const pending = (point: number) => tree.heredocs.some(({ start, hdoc }) => tree.located(start) < point && hdoc !== null && tree.start(hdoc) > point);
+        return refuse(tree.start(stmt))(joined && !(changes.some(({ fragment }) => fragment.source.includes('\n')) && at.some(pending)) ? Result.succeed(changes) : Result.fail(positionError()));
     }
 
     #excise(target: Word | readonly [Word, Word] | Redirect | Assign): Edit {
@@ -372,24 +348,18 @@ class Editor {
                 Match.orElse(() => [Option.none()]),
             ),
         );
-        return Option.all(
-            containers.map(
-                Option.flatMap((container) =>
-                    Option.map(quotingAt(this.script, container, { shape: () => '', preceding: '' }), (quoting) => {
-                        const origin = tree.start(container) + (container.type === 'SglQuoted' ? 1 : 0);
-                        return container.value
-                            .matchAll(grammarOf(quoting))
-                            .map((found) => ({ start: origin + found.index, end: origin + found.index + found[0].length, container, text: found.groups?.['escaped'] ?? found.groups?.['plain'] ?? '' }))
-                            .toArray();
-                    }),
-                ),
-            ),
-        ).pipe(
-            Option.map((found) => {
-                const [, kept] = Array.mapAccum(found.flat(), true, (opening, unit) => (strips && opening && unit.text === '\t' ? [true, { ...unit, text: '' }] : [source[unit.end - 1] === '\n', unit]));
-                return kept.flatMap((unit) => Array.makeBy(unit.text.length, (at) => ({ ...unit, text: unit.text.charAt(at) })));
-            }),
-        );
+        const read = (container: Lit | SglQuoted) =>
+            Option.map(quotingAt(this.script, container, { shape: () => '', preceding: '' }), (quoting) => {
+                const origin = tree.start(container) + (container.type === 'SglQuoted' ? 1 : 0);
+                return container.value
+                    .matchAll(grammarOf(quoting))
+                    .map((found) => ({ start: origin + found.index, end: origin + found.index + found[0].length, container, text: found.groups?.['escaped'] ?? found.groups?.['plain'] ?? '' }))
+                    .toArray();
+            });
+        return Option.map(Option.all(containers.map(Option.flatMap(read))), (found) => {
+            const [, kept] = Array.mapAccum(found.flat(), true, (opening, unit) => (strips && opening && unit.text === '\t' ? [true, { ...unit, text: '' }] : [source[unit.end - 1] === '\n', unit]));
+            return kept.flatMap((unit) => Array.makeBy(unit.text.length, (at) => ({ ...unit, text: unit.text.charAt(at) })));
+        });
     }
 
     #requote(word: Word, units: readonly Unit[], change: Change): Result.Result<readonly Change[], Refused> {
@@ -604,6 +574,26 @@ const evaluates = Effect.fnUntraced(function* (programs: (program: string) => Ef
     return code.some(holds) || attached || Option.isSome(yield* Effect.findFirst(commands.filter(Array.some(holds)), (list) => evaluates(programs, list, target)));
 });
 const spell = (text: Option.Option<string>, node: Option.Option<Word>) => Arguments.word({ field: Option.match(text, { onNone: () => Field.unknown(Origin.Unsupported()), onSome: Field.known }), exact: true, node });
+const commandsAt = (path: ReturnType<Tree['path']>, literal: (word: Word) => Option.Option<string>) =>
+    Array.window(path, 2).flatMap(([outer, inner], depth) => {
+        const target = Array.findFirst(path.slice(depth + 1), ({ node }) => (node.type === 'Word' ? Option.some(node) : Option.none()));
+        const words =
+            inner.prop === 'args'
+                ? Match.value(outer.node).pipe(
+                      Match.withReturnType<readonly Arguments['code'][number][]>(),
+                      Match.when({ type: 'CallExpr' }, ({ args }) => args.map((word) => spell(literal(word), Option.some(word)))),
+                      Match.when({ type: 'DeclClause' }, ({ variant, args }) => [
+                          spell(Option.fromNullishOr(variant?.value), Option.none()),
+                          ...args.map(({ name, value }, at) => spell(Option.fromNullOr(value).pipe(Option.flatMap(literal), Option.match({ onNone: Option.none, onSome: (text) => Option.some(name === null ? text : `${name.value}=${text}`) })), at === inner.index ? target : Option.fromNullOr(value))),
+                      ]),
+                      Match.orElse(() => []),
+                  )
+                : [];
+        return target.pipe(
+            Option.flatMap((found) => Option.liftPredicate({ words, target: found }, () => Array.isReadonlyArrayNonEmpty(words))),
+            Option.toArray,
+        );
+    });
 const marker = (strings: readonly string[], base = 'hole'): string => (strings.some((part) => part.includes(base)) ? marker(strings, `${base}_`) : base);
 
 // --- [EDITS]

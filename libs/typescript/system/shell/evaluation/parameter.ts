@@ -150,7 +150,8 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
     replace(pattern: Field, mark: Option.Option<string>, put: Change): Parameter {
         return this.map((text) => {
             const starts = Option.contains(mark, '#') ? [0] : Array.range(0, text.length);
-            const longest = Option.all(starts.map((at) => first(Option.contains(mark, '%') ? [text.length] : Array.range(at, text.length).toReversed(), (end) => pattern.matches(text.slice(at, end)))));
+            const ends = (at: number) => (Option.contains(mark, '%') ? [text.length] : Array.range(at, text.length).toReversed());
+            const longest = Option.all(starts.map((at) => first(ends(at), (end) => pattern.matches(text.slice(at, end)))));
             const found = Array.zip(starts, Option.getOrElse(longest, Array.empty<Option.Option<number>>));
             const matches = found.flatMap(([at, end]) => Option.toArray(end).flatMap((to) => (to > at || (Option.isSome(mark) && !Option.contains(mark, '/')) ? [[at, to] as const] : [])));
             const spans = Array.unfold(0, (from) =>

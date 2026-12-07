@@ -147,6 +147,10 @@ const evaluate = (expression: ArithmExpr | null, scope: Scope, at: { readonly di
                             const [end, result] = (value !== 0n) === needs ? right(after) : [after, wrap(!needs)];
                             return [end, lift([result], (y) => y !== 0n)];
                         });
+                    const ternary = (): Outcome => {
+                        const colon = node.y;
+                        return colon?.type === 'BinaryArithm' && colon.op === BinAritOperator.TernColon ? choose([colon.x, colon.y], (value) => evaluate(value === 0n ? colon.y : colon.x, after, at)) : [after, Integer.Unknown()];
+                    };
                     return Match.value(node.op).pipe(
                         Match.when(BinAritOperator.Assgn, () => store(name(node.x), right(scope))),
                         Match.when(BinAritOperator.Comma, () => choose([node.y], () => right(after))),
@@ -154,10 +158,7 @@ const evaluate = (expression: ArithmExpr | null, scope: Scope, at: { readonly di
                         Match.when(BinAritOperator.OrArit, () => short(false)),
                         Match.when(BinAritOperator.AndBoolAssgn, () => store(name(node.x), short(true))),
                         Match.when(BinAritOperator.OrBoolAssgn, () => store(name(node.x), short(false))),
-                        Match.when(BinAritOperator.TernQuest, (): Outcome => {
-                            const colon = node.y;
-                            return colon?.type === 'BinaryArithm' && colon.op === BinAritOperator.TernColon ? choose([colon.x, colon.y], (value) => evaluate(value === 0n ? colon.y : colon.x, after, at)) : [after, Integer.Unknown()];
-                        }),
+                        Match.when(BinAritOperator.TernQuest, ternary),
                         Match.when(BinAritOperator.TernColon, () => [after, Integer.Unknown()] as const),
                         Match.orElse((kind): Outcome =>
                             Option.match(Option.fromUndefinedOr(operators.get(kind)), {

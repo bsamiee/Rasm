@@ -139,6 +139,10 @@ class State extends Data.Class<{
             Known: ({ value }) => thresholds.has(value),
             Listed: ({ items }) => items.length <= 16 && items.every((item) => thresholds.has(item)),
         });
+        const settled = (held: Variable, name: string) => {
+            const prior = this.variables.get(name);
+            return name === status || Equal.equals(held.values, prior.values) || held.values.pipe(HashSet.difference(prior.values), HashSet.every(finite));
+        };
         const functions = new Total({
             ...next.functions,
             listed: HashMap.map(next.functions.listed, (callees, name) => {
@@ -154,14 +158,7 @@ class State extends Data.Class<{
         });
         return new State({
             ...next,
-            variables: new Total({
-                ...next.variables,
-                listed: HashMap.map(next.variables.listed, (held, name) => {
-                    const prior = this.variables.get(name);
-                    const settled = name === status || Equal.equals(held.values, prior.values) || held.values.pipe(HashSet.difference(prior.values), HashSet.every(finite));
-                    return settled ? held : Variable.of(HashSet.make(Binding.Unknown({ origins: flatten(held.origins) })), held.exported);
-                }),
-            }),
+            variables: new Total({ ...next.variables, listed: HashMap.map(next.variables.listed, (held, name) => (settled(held, name) ? held : Variable.of(HashSet.make(Binding.Unknown({ origins: flatten(held.origins) })), held.exported))) }),
             functions,
             positional: Option.filter(next.positional, () => Equal.equals(next.positional, this.positional)),
         });
