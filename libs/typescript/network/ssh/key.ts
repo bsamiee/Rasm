@@ -1,6 +1,6 @@
 import { AlgorithmRegistry, getCrypto, parsePublicKey, SSH, SshCertificate, type SshCertificateType, type SshDigestAlgorithm, SshPrivateKey, SshPublicKey, SshReader } from '@peculiar/ssh';
 import { run } from '@rasm/process/run';
-import { Array, DateTime, Duration, Effect, flow, Match, Option, Order, pipe, Record, Redacted, Result, Schema, String } from 'effect';
+import { Array, DateTime, Duration, Effect, flow, Match, Option, Order, pipe, Predicate, Record, Redacted, Result, Schema, String } from 'effect';
 import { Digest, Mac, SecureRandom } from 'effect/crypto';
 import { Host } from 'effect/net';
 import { SshError } from '#/errors';
@@ -14,10 +14,6 @@ const digestAlgorithms = {
     sha256: Digest.sha256,
     sha512: Digest.sha512,
 } as const satisfies Record<SshDigestAlgorithm, Digest.Algorithm>;
-const webCryptoAlgorithms = {
-    sha256: 'SHA-256',
-    sha512: 'SHA-512',
-} as const satisfies Record<SshDigestAlgorithm, string>;
 const defaultUserExtensions: Record.ReadonlyRecord<string, string> = {
     'permit-X11-forwarding': '',
     'permit-agent-forwarding': '',
@@ -53,52 +49,9 @@ const validOption = (value: string, name: string) => printableToken.test(name) &
 
 const sortOptions = (options: Record.ReadonlyRecord<string, string>): Record<string, string> => Record.fromEntries(Array.sortWith(Record.toEntries(options), ([name]) => name, Order.String));
 
-const thumbprintWithoutDigest = (publicKey: string, keyData: Uint8Array, algorithm: SshDigestAlgorithm, isCert: boolean, knownKey: boolean) => {
-    const keyThumbprint = knownKey
-        ? tryKey('invalid public key', () => SshPublicKey.fromSSH(publicKey, getCrypto()).then((key) => SSH.thumbprint(algorithm, key, 'ssh', getCrypto()))).pipe(Effect.map(stripBase64Padding))
-        : tryKey('key fingerprint', () => getCrypto().subtle.digest(webCryptoAlgorithms[algorithm], new Uint8Array(keyData))).pipe(Effect.map((buffer) => formatDigest(algorithm, new Uint8Array(buffer))));
-    return isCert ? tryKey('invalid certificate', () => SshCertificate.fromSSH(publicKey).then((cert) => SSH.thumbprint(algorithm, cert, 'ssh', getCrypto()))).pipe(Effect.map(stripBase64Padding)) : keyThumbprint;
-};
-
-const resolveValidBefore = Effect.fnUntraced(function* (afterInstant: DateTime.DateTime, afterSec: bigint, validBefore: DateTime.DateTime.Input | undefined, validFor: Duration.Input | undefined) {
-    return yield* Option.fromUndefinedOr(validBefore).pipe(
-        Option.match({
-            onSome: Effect.fnUntraced(function* (beforeInput) {
-                const beforeInstant = yield* Effect.fromOption(DateTime.make(beforeInput), keyError('invalid validBefore'));
-                const beforeSec = BigInt(DateTime.toEpochSeconds(beforeInstant));
-                return beforeSec > afterSec ? beforeSec : yield* keyError('validBefore must exceed validAfter within uint64 range')();
-            }),
-            onNone: Effect.fnUntraced(function* () {
-                const span = yield* Effect.fromOption(Duration.fromInput(validFor ?? Duration.hours(8)), keyError('invalid validFor'));
-                return yield* Match.value(span).pipe(
-                    Match.when(
-                        (value) => !Duration.isPositive(value),
-                        () => keyError('validFor must be positive')(),
-                    ),
-                    Match.when(
-                        (value) => !Duration.isFinite(value),
-                        () => Effect.succeed(maxUint64),
-                    ),
-                    Match.orElse((finite) => {
-                        const beforeSec = BigInt(afterInstant.pipe(DateTime.addDuration(finite), DateTime.toEpochSeconds));
-                        return beforeSec > afterSec ? Effect.succeed(beforeSec) : keyError('validity window must span at least one second')();
-                    }),
-                );
-            }),
-        }),
-    );
-});
-
 const decodeCertDate = (date: Date): Effect.Effect<Option.Option<DateTime.Utc>, SshError> => (Number.isNaN(date.getTime()) ? Effect.succeedNone : Effect.fromOption(DateTime.make(date), keyError('certificate timestamp out of range')).pipe(Effect.asSome));
 
 const toEpochSecondsBigInt = (date: Date): Option.Option<bigint> => Option.liftPredicate(date.getTime(), Number.isFinite).pipe(Option.map((millis) => BigInt(Math.floor(millis / 1000))));
-
-const readKeyscanLine = (line: string): Result.Result<string, void> => {
-    const trimmed = line.trim();
-    const parts = String.isNonEmpty(trimmed) && !trimmed.startsWith('#') ? trimmed.split(/\s+/u) : [];
-    const candidate = parts.length >= 3 ? parts.slice(1).join(' ') : undefined;
-    return candidate !== undefined && Result.isSuccess(parseValidPublicKey(candidate)) ? Result.succeed(candidate) : Result.failVoid;
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -106,10 +59,8 @@ const SshKey = {
     PublicKey,
     fingerprint: Effect.fn('SshKey.fingerprint')(function* (publicKey: string, algorithm: SshDigestAlgorithm = 'sha256') {
         const parsed = yield* Effect.fromResult(parseValidPublicKey(publicKey));
-        const digestService = yield* Effect.serviceOption(Digest.Digest);
         const isCert = AlgorithmRegistry.certTypeToKeyType(parsed.type) !== undefined;
-        const knownKey = Result.isSuccess(Result.try(() => AlgorithmRegistry.get(parsed.type)));
-        return yield* Option.match(digestService, {
+        return yield* Option.match(yield* Effect.serviceOption(Digest.Digest), {
             onSome: (service) => {
                 const keyBytes = isCert ? tryKey('invalid certificate', () => SshCertificate.fromSSH(publicKey)).pipe(Effect.map((cert) => cert.publicKey.getBlob().keyData)) : Effect.succeed(parsed.keyData);
                 return keyBytes.pipe(
@@ -117,7 +68,12 @@ const SshKey = {
                     Effect.map((bytes) => formatDigest(algorithm, bytes)),
                 );
             },
-            onNone: () => thumbprintWithoutDigest(publicKey, parsed.keyData, algorithm, isCert, knownKey),
+            onNone: () =>
+                Match.value({ isCert, knownKey: Result.isSuccess(Result.try(() => AlgorithmRegistry.get(parsed.type))) }).pipe(
+                    Match.when({ isCert: true }, () => tryKey('invalid certificate', () => SshCertificate.fromSSH(publicKey).then((cert) => SSH.thumbprint(algorithm, cert, 'ssh', getCrypto()))).pipe(Effect.map(stripBase64Padding))),
+                    Match.when({ knownKey: true }, () => tryKey('invalid public key', () => SshPublicKey.fromSSH(publicKey, getCrypto()).then((key) => SSH.thumbprint(algorithm, key, 'ssh', getCrypto()))).pipe(Effect.map(stripBase64Padding))),
+                    Match.orElse(() => tryKey('key fingerprint', () => getCrypto().subtle.digest(digestAlgorithms[algorithm].name, new Uint8Array(parsed.keyData))).pipe(Effect.map((buffer) => formatDigest(algorithm, new Uint8Array(buffer))))),
+                ),
         });
     }),
     generate: Effect.fn('SshKey.generate')(function* (algorithm: 'ed25519' | 'ecdsa-p256' | 'ecdsa-p384' | 'ecdsa-p521' | { readonly name: 'rsa'; readonly modulusLength?: 2048 | 3072 | 4096 } = 'ed25519') {
@@ -150,17 +106,42 @@ const SshKey = {
         const certType = options.type ?? 'user';
         const criticalOptions = options.criticalOptions ?? {};
         const extensions = options.extensions ?? (certType === 'user' ? defaultUserExtensions : {});
-        yield* Effect.filterOrFail(Effect.succeed(options.keyId), (id) => printableToken.test(id), keyError('invalid keyId'));
-        yield* Effect.filterOrFail(Effect.succeed(options.principals), (list) => list.every((principal) => printableToken.test(principal)), keyError('invalid principal'));
-        yield* Effect.filterOrFail(Effect.succeed([criticalOptions, extensions] as const), ([crit, ext]) => Record.every(crit, validOption) && Record.every(ext, validOption), keyError('invalid certificate option'));
-        yield* Effect.filterOrFail(Effect.succeed(options), ({ validBefore, validFor }) => validBefore === undefined || validFor === undefined, keyError('validBefore and validFor are mutually exclusive'));
+        yield* Effect.when(keyError('invalid keyId')(), Effect.succeed(!printableToken.test(options.keyId)));
+        yield* Effect.when(keyError('invalid principal')(), Effect.succeed(!options.principals.every((principal) => printableToken.test(principal))));
+        yield* Effect.when(keyError('invalid certificate option')(), Effect.succeed(!Record.every(criticalOptions, validOption) || !Record.every(extensions, validOption)));
+        yield* Effect.when(keyError('validBefore and validFor are mutually exclusive')(), Effect.succeed(options.validBefore !== undefined && options.validFor !== undefined));
         const afterInstant = options.validAfter === undefined ? yield* DateTime.now : yield* Effect.fromOption(DateTime.make(options.validAfter), keyError('invalid validAfter'));
         const afterSec = BigInt(DateTime.toEpochSeconds(afterInstant));
-        yield* Effect.filterOrFail(Effect.succeed(afterSec), (sec) => sec >= 0n, keyError('validAfter out of uint64 range'));
-        const beforeSec = yield* resolveValidBefore(afterInstant, afterSec, options.validBefore, options.validFor);
-        const random = yield* Effect.serviceOption(SecureRandom.SecureRandom);
-        const serial = options.serial ?? new SshReader(yield* Option.match(random, { onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(8)), onSome: (service) => service.randomBytes(8) })).readUint64();
-        yield* Effect.filterOrFail(Effect.succeed(serial), (value) => value >= 0n && value <= maxUint64, keyError('serial out of uint64 range'));
+        yield* Effect.when(keyError('validAfter out of uint64 range')(), Effect.succeed(afterSec < 0n));
+        const beforeSec = yield* Option.match(Option.fromUndefinedOr(options.validBefore), {
+            onSome: (input) =>
+                Effect.fromOption(DateTime.make(input), keyError('invalid validBefore')).pipe(
+                    Effect.map((instant) => BigInt(DateTime.toEpochSeconds(instant))),
+                    Effect.filterOrFail(
+                        (sec) => sec > afterSec,
+                        () => keyError('validBefore must exceed validAfter within uint64 range')(),
+                    ),
+                ),
+            onNone: () =>
+                Effect.fromOption(Duration.fromInput(options.validFor ?? Duration.hours(8)), keyError('invalid validFor')).pipe(
+                    Effect.flatMap(
+                        Match.type<Duration.Duration>().pipe(
+                            Match.when(Predicate.not(Duration.isPositive), () => keyError('validFor must be positive')()),
+                            Match.when(Predicate.not(Duration.isFinite), () => Effect.succeed(maxUint64)),
+                            Match.orElse((span) =>
+                                Effect.succeed(BigInt(afterInstant.pipe(DateTime.addDuration(span), DateTime.toEpochSeconds))).pipe(
+                                    Effect.filterOrFail(
+                                        (sec) => sec > afterSec,
+                                        () => keyError('validity window must span at least one second')(),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+        });
+        const serial = options.serial ?? new SshReader(yield* Option.match(yield* Effect.serviceOption(SecureRandom.SecureRandom), { onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(8)), onSome: (service) => service.randomBytes(8) })).readUint64();
+        yield* Effect.when(keyError('serial out of uint64 range')(), Effect.succeed(serial < 0n || serial > maxUint64));
         const [subjectPub, caPrivate] = yield* Effect.all([tryKey('invalid subject public key', () => SshPublicKey.fromSSH(options.publicKey)), tryKey('invalid CA private key', () => SshPrivateKey.fromSSH(Redacted.value(options.caPrivateKey)))], { concurrency: 'unbounded' });
         const caPublic = yield* tryKey('CA public key derivation', () => caPrivate.getPublicKey());
         const builder = SSH.createCertificate(subjectPub)
@@ -214,7 +195,10 @@ const SshKey = {
                 TimeoutError: SshError.of({ _tag: 'Unreachable' }, host),
             }),
         );
-        const keys = Array.filterMap(String.linesIterator(stdout), readKeyscanLine);
+        const keys = Array.fromIterable(String.linesIterator(stdout))
+            .filter((line) => !line.trimStart().startsWith('#'))
+            .map((line) => line.trim().split(/\s+/u).slice(1).join(' '))
+            .filter((candidate) => Result.isSuccess(parseValidPublicKey(candidate)));
         return Array.isArrayNonEmpty(keys) ? keys : yield* SshError.of({ _tag: 'Unreachable', output: String.hasNonWhitespace(stderr) ? stderr : 'no host keys returned' }, host)();
     }),
 };
