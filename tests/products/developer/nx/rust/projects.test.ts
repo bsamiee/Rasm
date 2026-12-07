@@ -64,6 +64,21 @@ describe('inferred projects', () => {
         expect([before, after].map(({ projectGraph }) => projectGraph.dependencies['cli']?.map(Struct.get('target')).toSorted())).toStrictEqual([['core_kit'], ['replacement']]);
     });
 
+    it.for([
+        { case: 'infers it', written: { 'crates/cli/fixture/project.json': '{ "name": "Cli.Fixture" }' }, targets: ['Cli.Fixture', 'core_kit'] },
+        { case: 'infers none', written: {}, targets: ['core_kit'] },
+    ])('links a crate to an implicit dependency no Cargo package could name while another plugin $case', async ({ written, targets }, { workspace }) => {
+        const graph = await workspace.write({ ...crates, 'crates/cli/Cargo.toml': `${crates['crates/cli/Cargo.toml']}\n[package.metadata.nx]\nimplicitDependencies = ["Cli.Fixture"]\n`, ...written }).graph(rust);
+
+        expect(graph.dependencies['cli']?.map(Struct.get('target')).toSorted()).toStrictEqual(targets);
+    });
+
+    it('refuses an implicit dependency a Cargo package could name when no project carries it', async ({ workspace }) => {
+        const pending = workspace.write({ ...crates, 'crates/cli/Cargo.toml': `${crates['crates/cli/Cargo.toml']}\n[package.metadata.nx]\nimplicitDependencies = ["core_kti"]\n` }).graph(rust);
+
+        await expect(pending).rejects.toSatisfy(refused(/non-existent project\(s\):\s+cli\s+core_kti/u));
+    });
+
     it('emits zero technology:* or os:* tags, maps platforms to metadata.platforms, emits bare release only when versioned, and honors *TargetName overrides', async ({ workspace }) => {
         const graph = await workspace
             .write({

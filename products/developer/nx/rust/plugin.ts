@@ -1,6 +1,6 @@
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import process from 'node:process';
-import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
+import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, mergeTargetConfigurations, quoteShellArg } from '@nx/devkit/internal';
 import { createPlugin } from '@rasm/nx/plugin';
 import type { run as runProcess } from '@rasm/process/run';
@@ -26,6 +26,8 @@ interface Prepared {
 const MANIFEST = 'Cargo.toml';
 const COMPILER_FLAGS = ['--locked', '--keep-going', '--message-format', 'json-diagnostic-rendered-ansi'] as const;
 const SOURCES = ['default', '^default'];
+const CARGO_PACKAGE_NAME = /^[\p{XID_Start}_][\p{XID_Continue}-]*$/u;
+const NX_PROJECT_PATTERN = /^!|[*|{}()[:]/u;
 const LAYOUT_PATTERNS = ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'] as const;
 const ENVIRONMENT_VARS = {
     target: 'CARGO_BUILD_TARGET',
@@ -155,6 +157,8 @@ const Environment = Config.all(Record.map(ENVIRONMENT_VARS, (name) => Config.opt
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const workspacePath = (at: string) => posix.join('{workspaceRoot}', escapeGlob(at));
+
+const isForeignProject = (entry: string) => !CARGO_PACKAGE_NAME.test(entry) && !NX_PROJECT_PATTERN.test(entry);
 
 const workspaceGlob = (dir: string, pattern: string) => (dir === '.' ? posix.join('{workspaceRoot}', pattern) : posix.join('{workspaceRoot}', escapeGlob(dir), pattern));
 
@@ -537,7 +541,7 @@ const crateProject = (workspace: CargoWorkspace, crate: CargoWorkspace['members'
         namedInputs: {
             default: [...(stated ?? (folders.includes(root) ? ['{projectRoot}/**/*'] : [posix.join('{projectRoot}', MANIFEST), ...read])), ...workspace.inputs.map(workspacePath), { runtime: 'rustc -vV' }, ...workspace.compiler.map((env) => ({ env }))],
         },
-        implicitDependencies: [...implicitDependencies, ...Array.dedupe(crate.dependencies.flatMap(({ path = [] }) => path).filter((at) => roots.has(at))).map((at) => `directory:${escapeGlob(at)}`)],
+        implicitDependencies: [...implicitDependencies.filter(Predicate.not(isForeignProject)), ...Array.dedupe(crate.dependencies.flatMap(({ path = [] }) => path).filter((at) => roots.has(at))).map((at) => `directory:${escapeGlob(at)}`)],
         ...(versioned && { release: { version: { versionActionsOptions: { workspace: posix.join(cwd, MANIFEST), lock, ...(registry !== undefined && { registry }) } } } }),
         ...(tags !== undefined && tags.length > 0 && { tags: [...tags] }),
         clean:
@@ -586,6 +590,8 @@ const readProjects = (cargo: CargoWorkspace, context: PluginContextArg, memberRo
         ...crates,
     };
 };
+
+const foreignEdges = ({ members }: CargoWorkspace): readonly RawProjectGraphDependency[] => members.flatMap(({ root, metadata }) => (metadata?.nx?.implicitDependencies ?? []).filter(isForeignProject).map((target) => ({ source: root, target, type: DependencyType.implicit })));
 
 const prepareWorkspaces = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>, _options: Options, context: PluginContextArg) {
     const { run } = yield* Effect.tryPromise({
@@ -640,6 +646,7 @@ const plugin = createPlugin({
     options: Options,
     technology: 'rust',
     versionActions: true,
+    dependencies: true,
     prepare: prepareWorkspaces,
     nodes: (file, _options, context, prepared) => {
         const rootReading = prepared.byRoot.get(file);
@@ -649,6 +656,7 @@ const plugin = createPlugin({
             }
             return {
                 projects: readProjects(rootReading.success, context, prepared.memberRoots),
+                edges: foreignEdges(rootReading.success),
                 sources: workspaceSources(rootReading.success, context),
                 environment: CONFIG_ENV_VARS,
             };
