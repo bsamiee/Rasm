@@ -1,12 +1,12 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-vite';
-import { it as nx } from '@rasm/testing/nx';
+import * as NxTesting from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
+const it = NxTesting.it.extend('modules', { auto: true }, ({ workspace }) => {
     workspace.install(import.meta.resolve('vite/package.json'));
     workspace.write({ 'package.json': '{"name":"repo","type":"module","workspaces":["apps/*"]}', 'package-lock.json': '{}', 'apps/web/package.json': '{"name":"web","type":"module"}', 'apps/web/index.ts': 'export const value = 1;\n' });
 });

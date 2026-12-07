@@ -1,5 +1,5 @@
 import plugin from '@rasm/nx-vite';
-import { it as nx, unportable } from '@rasm/testing/nx';
+import * as NxTesting from '@rasm/testing/nx';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -14,7 +14,7 @@ const Planned = Schema.Struct({ command: Schema.String });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
+const it = NxTesting.it.extend('modules', { auto: true }, ({ workspace }) => {
     workspace.install(import.meta.resolve('vite/package.json'));
     workspace.write({
         'package.json': '{"name":"repo","type":"module","workspaces":["apps/*"]}',
@@ -38,7 +38,7 @@ describe('@rasm/nx-vite under Windows path separators', () => {
         const { command: built } = await Schema.decodeUnknownPromise(Planned)(graph.nodes['web']?.data.targets?.['build']?.options);
         const { command: previewed } = await Schema.decodeUnknownPromise(Planned)(graph.nodes['web']?.data.targets?.['preview']?.options);
 
-        expect(unportable(graph)).toStrictEqual([]);
+        expect(NxTesting.unportable(graph)).toStrictEqual([]);
         expect([built, previewed].filter((command) => command.includes('\\'))).toStrictEqual([]);
     });
 });

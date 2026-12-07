@@ -4,21 +4,23 @@ import { env } from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vite';
 import { refused } from '@rasm/testing/errors';
-import { it as nx, taskGraph, type Workspace } from '@rasm/testing/nx';
+import * as NxTesting from '@rasm/testing/nx';
+import { Option, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INSTALLED = { vite: '8.0.0', dep: '1.0.0', forwarded: '1.0.0', unread: '1.0.0' } as const;
+const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = (workspace: Workspace, graph: ProjectGraph, versions: Readonly<Record<string, string>> = INSTALLED, variables: Readonly<Record<string, string>> = {}) =>
-    workspace.hashed({ ...graph, externalNodes: Object.fromEntries(Object.entries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, 'web', 'build', undefined, { ...env, ...variables });
+const hashed = (workspace: NxTesting.Workspace, graph: ProjectGraph, versions: Record.ReadonlyRecord<string, string> = INSTALLED, variables: Record.ReadonlyRecord<string, string> = {}) =>
+    workspace.hashed({ ...graph, externalNodes: Record.fromEntries(Record.toEntries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, 'web', 'build', undefined, { ...env, ...variables });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
+const it = NxTesting.it.extend('modules', { auto: true }, ({ workspace }) => {
     workspace.install(import.meta.resolve('vite/package.json'));
     workspace.write({
         'package.json': '{"name":"repo","type":"module","workspaces":["apps/*","libs/*"]}',
@@ -147,7 +149,7 @@ describe('what build hashes', () => {
             })
             .graph(plugin);
 
-        const { dependencies } = taskGraph(graph, ['web'], ['build']);
+        const { dependencies } = NxTesting.taskGraph(graph, ['web'], ['build']);
 
         expect(dependencies['web:build']?.map(({ id }) => id).toSorted()).toStrictEqual(['shared:build']);
     });
@@ -180,7 +182,7 @@ describe('resolving the config across graph passes', () => {
         const counter = `${workspace.root}.loads`;
         onTestFinished(() => rmSync(counter, { force: true }));
         const loads = () => (existsSync(counter) ? readFileSync(counter, 'utf-8').length : 0);
-        await workspace.write({ 'apps/web/vite.config.ts': `import { appendFileSync } from 'node:fs';\nimport { outDir } from '../../tools/vite/base.ts';\n\nappendFileSync(${JSON.stringify(counter)}, 'x');\n\nexport default { build: { outDir } };\n` }).graph(plugin);
+        await workspace.write({ 'apps/web/vite.config.ts': `import { appendFileSync } from 'node:fs';\nimport { outDir } from '../../tools/vite/base.ts';\n\nappendFileSync(${Option.getOrElse(Schema.encodeOption(Json)(counter), () => '')}, 'x');\n\nexport default { build: { outDir } };\n` }).graph(plugin);
 
         await workspace.write({ 'docs/guide.md': '# Guide\n\nMore.\n', 'apps/web/main.ts': 'export const changed = 1;\n' }).graph(plugin);
         const reused = loads();

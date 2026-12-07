@@ -1,6 +1,6 @@
 import plugin from '@rasm/nx-vite';
-import { execute } from '@rasm/nx/executors/clean';
-import { it as nx, taskGraph } from '@rasm/testing/nx';
+import { clean } from '@rasm/nx/executors/clean';
+import * as NxTesting from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
@@ -10,7 +10,7 @@ const LIB = "lib: { entry: 'index.ts', name: 'lib' }";
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
+const it = NxTesting.it.extend('modules', { auto: true }, ({ workspace }) => {
     workspace.install(import.meta.resolve('vite/package.json'));
     workspace.write({ 'package.json': '{"name":"repo","type":"module","workspaces":["apps/*"]}', 'package-lock.json': '{}' });
 });
@@ -122,7 +122,7 @@ describe('projects the Vite targets join', () => {
             })
             .graph(plugin);
 
-        const { dependencies, continuousDependencies } = taskGraph(graph, ['web'], ['preview']);
+        const { dependencies, continuousDependencies } = NxTesting.taskGraph(graph, ['web'], ['preview']);
 
         expect([dependencies['web:preview']?.map(({ id }) => id).toSorted(), continuousDependencies['web:preview'], dependencies['web:build']?.map(({ id }) => id).toSorted()]).toStrictEqual([['web:build', 'web:codegen'], [], ['ui:build', 'web:codegen']]);
     });
@@ -138,7 +138,7 @@ describe('projects the Vite targets join', () => {
         const before = workspace.files('node_modules', 'tmp');
         await workspace.run(graph, 'web', 'build');
         const built = workspace.files('node_modules', 'tmp').difference(before);
-        await workspace.execute(execute, graph, 'web', 'clean');
+        await workspace.execute(clean, graph, 'web', 'clean');
 
         expect({ built: built.size > 0, left: [...workspace.files('node_modules', 'tmp').symmetricDifference(before)] }).toStrictEqual({ built: true, left: [] });
     });
@@ -154,7 +154,7 @@ describe('projects the Vite targets join', () => {
         const targets = graph.nodes['web']?.data.targets ?? {};
 
         expect({
-            names: Object.keys(targets).toSorted(),
+            names: Record.keys(targets).toSorted(),
             bundleDependsOn: targets['bundle']?.dependsOn,
             viewDependsOn: targets['view']?.dependsOn,
         }).toStrictEqual({
