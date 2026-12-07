@@ -2,15 +2,11 @@ import type { Element } from '@rasm/claude-harness/element';
 import { mount } from '@rasm/claude-harness/mount';
 import { Ui } from '@rasm/claude-harness/ui';
 import type { On } from 'claude-code';
-import { Context, Duration, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from 'effect';
+import { Context, Duration, Effect, Layer, Option, Stream, SubscriptionRef } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const WAIT = Duration.minutes(2);
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Fetch = Schema.Struct({ url: Schema.String });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -55,14 +51,13 @@ function register(on: On) {
         layer: Asking.layer,
         hooks: {
             'tool.call': (e, next) =>
-                Option.match(e.tool === 'WebFetch' ? Schema.decodeUnknownOption(Fetch)(e) : Option.none(), {
-                    onNone: () => next(e),
-                    onSome: Effect.fnUntraced(function* ({ url }) {
-                        yield* held(Option.some(url));
-                        const refused = yield* decide(url);
-                        return Option.isNone(refused) ? yield* next(e) : { deny: `WebFetch ${url}: refused, ${refused.value}` };
-                    }),
-                }),
+                e.tool === 'WebFetch'
+                    ? Effect.gen(function* () {
+                          yield* held(Option.some(e.url));
+                          const refused = yield* decide(e.url);
+                          return yield* Option.match(refused, { onNone: () => next(e), onSome: (reason) => Effect.succeed({ deny: `WebFetch ${e.url}: refused, ${reason}` }) });
+                      })
+                    : next(e),
         },
         render: {
             state: Stream.unwrap(Asking.use((asking) => Effect.succeed(asking.url.pipe(SubscriptionRef.changes)))),
