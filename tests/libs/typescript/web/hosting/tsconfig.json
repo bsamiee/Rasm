@@ -7,6 +7,9 @@
     "references": [
         {
             "path": "../../../../../libs/typescript/web/hosting"
+        },
+        {
+            "path": "../../../../../libs/typescript/web/ui"
         }
     ]
 }

@@ -1,16 +1,15 @@
 {
     "name": "@rasm/test-web-hosting",
     "private": true,
-    "description": "@rasm/web-hosting suites over streamed server rendering, head tags, request data, and script nonces",
+    "description": "@rasm/web-hosting suites over effect/ui HTML server rendering, head tags, serialized state, CSP nonces, and HTML validation",
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@rasm/web-hosting": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
-        "@types/react": "catalog:",
         "effect": "catalog:",
-        "react": "catalog:",
-        "react-dom": "catalog:",
+        "html-validate": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     }
