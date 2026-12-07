@@ -177,9 +177,7 @@ const compileParts = Effect.fnUntraced(function* ({ declared: { columns }, ddl: 
             },
         }),
     );
-    const all = [...checks, ...indexParts];
-    const digests = yield* Reconciliation.digestAll(all, ({ body }) => sql`${body}`.compile(true)[0]);
-    return Array.zipWith(all, digests, (part, digest) => ({ ...part, digest }));
+    return yield* Effect.forEach([...checks, ...indexParts], (part) => Effect.map(Reconciliation.digest(sql`${part.body}`.compile(true)[0]), (digest) => ({ ...part, digest })), { concurrency: 'unbounded' });
 });
 const buildTableMetadata = ({ key, mergeTree: { version, expires, codecs } }: Table, { origin, generation }: Reconciliation['matched'][number]['identity'], wanted: readonly CompiledPart[]): TableMetadata => ({
     origin,

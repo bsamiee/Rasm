@@ -1,4 +1,4 @@
-import { Array, type Cause, Context, Duration, Effect, Equal, Filter, Function, Graph, HashSet, Layer, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, type Cause, Duration, Effect, Equal, Filter, Function, Graph, HashSet, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { Digest } from 'effect/crypto';
 import { SqlClient, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
@@ -54,8 +54,6 @@ const identifier = { maxBytes: 63, radix: 36, base: 257, modulus: 2_147_483_647 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const digestService = Layer.build(Digest.layerWebCrypto).pipe(Effect.scoped, Effect.map(Context.get(Digest.Digest)));
-
 class Identity extends Schema.Opaque<Identity>()(Schema.Struct({ origin: Schema.String, generation: Schema.Int, digest: Schema.optionalKey(Schema.String.pipe(Schema.catchDecoding(() => Effect.succeedNone))) })) {
     static readonly json = Schema.fromJsonString(Identity);
     static readonly decode = Schema.decodeOption(Identity.json);
@@ -63,7 +61,6 @@ class Identity extends Schema.Opaque<Identity>()(Schema.Struct({ origin: Schema.
 class Reconciliation<L extends ObservedTable = ObservedTable> {
     // --- [CONSTRUCTORS]
 
-    static readonly #withDigest = <A>(run: (hash: (text: string) => Effect.Effect<string>) => Effect.Effect<A>): Effect.Effect<A> => Effect.flatMap(digestService, (service) => run((text) => service.digestHex(Digest.sha256, encoder.encode(text))));
     static readonly #isPopulated = SqlSchema.findOne({
         Request: Schema.String,
         Result: Schema.Struct({ populated: Schema.BooleanFromBit }),
@@ -80,11 +77,10 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
         };
         return encoded.length <= identifier.maxBytes ? name : truncate();
     };
-    static readonly digest = (text: string): Effect.Effect<string> => Reconciliation.#withDigest((hash) => hash(text));
-    static readonly digestAll = <A>(items: readonly A[], serialize: (item: A) => string): Effect.Effect<readonly string[]> => Reconciliation.#withDigest((hash) => Effect.forEach(items, Function.flow(serialize, hash), { concurrency: 'unbounded' }));
+    static readonly digest = (text: string): Effect.Effect<string> => Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, encoder.encode(text))).pipe(Effect.provide(Digest.layerWebCrypto));
     static readonly validate = (engine: Pick<Engine['Service'], 'policy' | 'fulltext' | 'mergeTree' | 'refusals'>, catalog: Catalog) =>
         ReconciliationError.raise([...duplicateGroups(catalog.tables, Struct.get('name')).flatMap(([name, group]) => ReconciliationError.unsupported(name, 'duplicateTable', group.flatMap(Struct.get('key')))), ...catalog.tables.flatMap((table) => validateTable(engine, table))]);
-    static readonly ddl = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog): Effect.Effect<readonly CompiledTable[]> => Reconciliation.#withDigest((hash) => Effect.forEach(catalog.tables, (declared) => compileTable(sql, engine, catalog, declared, hash), { concurrency: 'unbounded' }));
+    static readonly ddl = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog): Effect.Effect<readonly CompiledTable[]> => Effect.forEach(catalog.tables, (declared) => compileTable(sql, engine, catalog, declared), { concurrency: 'unbounded' });
     static readonly diff = <T extends ObservedTable>(sql: SqlClient.SqlClient, engine: Pick<Engine['Service'], 'rename'>, catalog: Catalog, ddl: readonly CompiledTable[], observed: readonly T[]): Reconciliation<T> => new Reconciliation(sql, engine, catalog, ddl, observed);
 
     // --- [INSTANCE]
@@ -249,7 +245,7 @@ const validateTable = (engine: Pick<Engine['Service'], 'policy' | 'fulltext' | '
 
 // --- [DDL]
 
-const compileTable = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog, declared: Table, hash: (text: string) => Effect.Effect<string>) => {
+const compileTable = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog, declared: Table) => {
     const { name: tableName, search, tenant, indexes } = declared;
     const entries = Record.values(declared.columns);
     const quoted = (name: string): Statement.Fragment => sql`${sql(name)}`;
@@ -324,7 +320,7 @@ const compileTable = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Cata
         const formatConstraint = engine.constraint;
         const constrained = formatConstraint === undefined ? [] : Option.toArray(check).map(({ text }) => formatConstraint(sql, checkName.name, text));
         const render = (marked: ReturnType<DdlEngine['comment']>) => sql.join(' ', false)([sql`${name}${marked.inline ?? sql.literal('')}`, ...parts, ...constrained, ...(marked.trailing ?? [])]);
-        return Effect.map(hash(digestInput), (hashed) => {
+        return Effect.map(Reconciliation.digest(digestInput), (hashed) => {
             const comment = engine.comment(sql, entry.name, { ...identity, digest: hashed });
             return {
                 column: entry,
@@ -471,8 +467,7 @@ const diffTable = <L extends ObservedTable>({ item: { table }, live, owned, iden
     const original = new Map(renames.map(({ from, to }) => [to, from]));
     const dropping = owned ? matchedColumns.retiring : [];
     const accounted = new Set(Iterator.concat(dropping.map(Struct.get('name')), matchedColumns.matched.map(Struct.get('name'))));
-    const missing = Array.filterMap(fields, ({ definition, found }) => (Option.isNone(found) ? Result.succeed(definition) : Result.failVoid));
-    const added = Array.sortWith(missing, ({ column }) => Option.exists(column.generated, Column.Generated.$is('Where')), Order.Boolean);
+    const added = Array.sortWith(fields.filter(({ found }) => Option.isNone(found)).map(Struct.get('definition')), ({ column }) => Option.exists(column.generated, Column.Generated.$is('Where')), Order.Boolean);
     return {
         ...table,
         live,

@@ -1,4 +1,4 @@
-import { Array, type Cause, Data, Duration, Effect, Equal, Filter, Function, HashMap, HashSet, Option, Predicate, Record, type RequestResolver, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, type Cause, Data, Duration, Effect, Equal, Filter, Formatter, Function, HashMap, HashSet, Option, Predicate, Record, type RequestResolver, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { SqlClient, type SqlConnection, type SqlError, SqlResolver, SqlSchema } from 'effect/sql';
 import { Column } from '#/column';
@@ -63,11 +63,6 @@ type Selection<F extends Fields> = {
         | { readonly gt?: Exclude<F[K]['Type'], null>; readonly gte?: Exclude<F[K]['Type'], null>; readonly lt?: Exclude<F[K]['Type'], null>; readonly lte?: Exclude<F[K]['Type'], null>; readonly between?: readonly [Exclude<F[K]['Type'], null>, Exclude<F[K]['Type'], null>] };
 };
 type SelectParams<F extends Fields> = { readonly order?: readonly ((keyof F & string) | { readonly descending: keyof F & string })[] } & ({ readonly limit?: number; readonly offset?: number; readonly per?: never } | { readonly limit: number; readonly offset?: number; readonly per: keyof F & string });
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const encodeJsonResult = Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
-const encodeJsonString = (value: unknown): string => Result.getOrThrow(encodeJsonResult(value));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -194,7 +189,7 @@ const define = <F extends Fields>(fields: F, options: TableOptions<F>, rename: (
         .filter(({ columns: linked }) => !orders.some((order) => Equal.equals(Array.take(order, linked.length), linked)))
         .map(({ columns: linked }): Table['indexes'][number] => ({ keys: Array.map(linked, (column) => ({ column, casefold: false })), unique: false, include: [], where: [], method: 'btree', parts: linked }));
     const toGenerated = (spec: { readonly from: keyof F & string; readonly path: Array.NonEmptyReadonlyArray<string> } | { readonly where: Where<F> }) =>
-        'where' in spec ? Column.Generated.Where({ where: parseConditions(spec.where, rename) }) : Column.Generated.Path({ ...spec, from: rename(spec.from), jsonPath: ['$', ...spec.path.map(encodeJsonString)].join('.') });
+        'where' in spec ? Column.Generated.Where({ where: parseConditions(spec.where, rename) }) : Column.Generated.Path({ ...spec, from: rename(spec.from), jsonPath: ['$', ...spec.path.map((segment) => Formatter.formatJson(segment))].join('.') });
     const columns = Record.map<keyof F & string, F[keyof F & string], Column>(fields, (schema, field) => {
         const renamed = rename(field);
         const rawGenerated = options.generated?.[field];
@@ -301,7 +296,7 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
                   });
               }),
           );
-    const keyWhere = (values: readonly Record.ReadonlyRecord<string, unknown>[]) => Record.fromIterableWith(table.key, (column) => [column, encodeJsonString(Array.dedupe(values.map(Struct.get(column))))]);
+    const keyWhere = (values: readonly Record.ReadonlyRecord<string, unknown>[]) => Record.fromIterableWith(table.key, (column) => [column, Formatter.formatJson(Array.dedupe(values.map(Struct.get(column))))]);
     const buildSelect = (parts: Effect.Success<typeof fragments>, { where, order = [], limit, offset, per }: (typeof SelectRequest)['Encoded']) =>
         parts.select({
             where,
@@ -364,7 +359,7 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
     });
     return {
         pickKey,
-        insert: SqlSchema.findNonEmpty({ Request: Batch, Result: table.schema, execute: (encoded) => Effect.flatMap(fragments, (parts) => parts.insert(encodeJsonString(encoded), encoded)) }),
+        insert: SqlSchema.findNonEmpty({ Request: Batch, Result: table.schema, execute: (encoded) => Effect.flatMap(fragments, (parts) => parts.insert(Formatter.formatJson(encoded), encoded)) }),
         ensure: SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: table.schema, execute: (body) => Effect.flatMap(fragments, (parts) => parts.ensure(body)) }),
         upsert,
         get: Option.isNone(upgrader) ? SqlSchema.findOneOption({ Request: Key, Result: table.schema, execute: executeGet }) : Function.flow(queryAll(Key, executeGet, true), Effect.map(Array.head)),
