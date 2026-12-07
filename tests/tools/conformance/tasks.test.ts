@@ -14,6 +14,8 @@ const cleaned = (name: string, targets: Readonly<Record<string, TargetConfigurat
 
 const tool = (data: Omit<ProjectConfiguration, 'root'> = {}) => project('tool', { metadata: { js: { packageName: '@rasm/tool' } }, ...data }, ['executor.ts']);
 
+const aggregate = (name: string): TargetConfiguration => ({ executor: 'nx:noop', dependsOn: [{ target: `${name}--*`, params: 'forward' }] });
+
 const owned = (inputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({ ...run({ cache: true, inputs, outputs: ['{workspaceRoot}/.artifacts/tool/{projectName}'] }), executor: '@rasm/tool:run' });
 
 const checked = (...projects: readonly ProjectNodesWithFiles[]) => violations(rule, undefined, { projects, files: { '.gitignore': '.artifacts/\ndist/\n', '.nxignore': 'generated/\n' } });
@@ -126,6 +128,22 @@ describe('tasks', () => {
         const used = tool({ namedInputs: { scratch: [`${tmpdir()}/**`], environment: [{ env: 'RASM_CONFORMANCE_MODE' }] }, targets: { serve: run({ options: { command: `node ${homedir()}/serve.js` } }) } });
 
         expect(reported(await checked(lib, used), rows)).toStrictEqual(rows);
+    });
+
+    it('reports a task depending on a task that forwards the parameters of the run to its tool targets, by name or across projects lacking the target, without flagging tasks of non-forwarding targets', async () => {
+        const rows = ['lib | lib:build depends on peer:build,', 'lib | lib:check depends on app:codegen,', 'indirect | indirect:build depends on peer:build,'];
+        const root = project('root', { root: '.', targets: { check: aggregate('check'), 'check--cpp': run() } });
+        const app = project('app', { targets: { codegen: aggregate('codegen'), 'codegen--cf': run() } });
+        const leaf = project('leaf', { targets: { check: run() } });
+        const peer = project('peer', { targets: { build: aggregate('build'), 'build--tsc': run() } });
+        const bridge = project('bridge', { targets: { check: run() } }, ['project.json'], ['peer']);
+        const shield = project('shield', { targets: { build: run() } }, ['project.json'], ['peer']);
+        const lib = project('lib', { targets: { build: run({ dependsOn: ['^build'] }), check: run({ dependsOn: ['app:codegen', 'leaf:check'] }) } }, ['project.json'], ['peer']);
+        const indirect = project('indirect', { targets: { build: run({ dependsOn: ['^build'] }) } }, ['project.json'], ['bridge']);
+        const shielded = project('shielded', { targets: { build: run({ dependsOn: ['^build'] }) } }, ['project.json'], ['shield']);
+        const consumer = project('consumer', { targets: { check: run({ dependsOn: ['^check'] }) } }, ['project.json'], ['leaf']);
+
+        expect(reported(await checked(root, app, leaf, peer, bridge, shield, lib, indirect, shielded, consumer), rows)).toStrictEqual(rows);
     });
 
     it('reports Windows drive and UNC paths, per-command cwd outside the workspace, and cached tasks hashing files inside their own outputs', async () => {

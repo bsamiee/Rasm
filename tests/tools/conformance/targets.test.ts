@@ -69,21 +69,6 @@ describe('targets', () => {
         expect(reported(await checked(app, lib), rows)).toStrictEqual(rows);
     });
 
-    it('reports a target depending on a target that forwards the parameters of the run to its tool targets, by name or across graph edges, without flagging non-forwarding bare member targets', async () => {
-        const rows = ['lib | lib:build depends on build,', 'lib | lib:check depends on codegen,', 'indirect | indirect:build depends on build,'];
-        const root = project('root', { root: '.', targets: { check: aggregate('check'), 'check--cpp': run() } });
-        const leaf = project('leaf', { targets: { check: run() } });
-        const peer = project('peer', { targets: { build: aggregate('build'), 'build--tsc': run() } });
-        const bridge = project('bridge', { targets: { check: run() } }, ['project.json'], ['peer']);
-        const shield = project('shield', { targets: { build: run() } }, ['project.json'], ['peer']);
-        const lib = project('lib', { targets: { build: run({ dependsOn: ['^build'] }), check: run({ dependsOn: ['app:codegen', 'leaf:check'] }) } }, ['project.json'], ['peer']);
-        const indirect = project('indirect', { targets: { build: run({ dependsOn: ['^build'] }) } }, ['project.json'], ['bridge']);
-        const shielded = project('shielded', { targets: { build: run({ dependsOn: ['^build'] }) } }, ['project.json'], ['shield']);
-        const consumer = project('consumer', { targets: { check: run({ dependsOn: ['^check'] }) } }, ['project.json'], ['leaf']);
-
-        expect(reported(await checked(root, app, leaf, peer, bridge, shield, lib, indirect, shielded, consumer), rows)).toStrictEqual(rows);
-    });
-
     it('reports an edge to a deleted project and cached nx-release-publish targets', async () => {
         const rows = ['lib | lib depends on deleted, which no project or external node in the workspace graph provides', 'lib | lib:nx-release-publish is cached, drop cache on a release publish target'];
         const valid = project('valid', { targets: { 'nx-release-publish': run() } });

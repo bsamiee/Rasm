@@ -1,9 +1,9 @@
 import { createRequire } from 'node:module';
 import { createConformanceRule } from '@nx/conformance';
 import { escapeGlob, type ExecutorContext, type ProjectGraph, readNxJson, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
-import { createTaskId, expandDependencyConfigSyntaxSugar, findMatchingTargetNames, normalizeDependencyConfigDefinition } from '@nx/devkit/internal';
+import { createTaskId, expandDependencyConfigSyntaxSugar, normalizeDependencyConfigDefinition } from '@nx/devkit/internal';
 import { Ajv } from 'ajv';
-import { Array, Boolean, Formatter, Option, pipe, Record, Result, Schema, Struct } from 'effect';
+import { Array, Formatter, Record, Result, Schema, Struct } from 'effect';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -15,25 +15,6 @@ const VALIDATE_PROJECT = PROJECT_VALIDATOR.compile(Result.getOrThrow(Schema.deco
 const isGlob = (pattern: string) => escapeGlob(pattern) !== pattern;
 
 const formatCause = (cause: unknown) => (Error.isError(cause) ? cause.message : Formatter.format(cause));
-
-const resolveTransitiveOwners = (start: string, depended: string, projectGraph: ProjectGraph): readonly string[] => {
-    const visited = new Set([start]);
-    const visitNeighbor = (neighbor: string): readonly string[] => {
-        visited.add(neighbor);
-        return Option.match(Option.fromUndefinedOr(projectGraph.nodes[neighbor]), {
-            onNone: Array.empty<string>,
-            onSome: (node) => (depended in (node.data.targets ?? {}) ? [neighbor] : walk(neighbor)),
-        });
-    };
-    const walk = (project: string): readonly string[] =>
-        (projectGraph.dependencies[project] ?? []).flatMap(({ target: neighbor }) =>
-            Boolean.match(visited.has(neighbor), {
-                onTrue: Array.empty<string>,
-                onFalse: () => visitNeighbor(neighbor),
-            }),
-        );
-    return walk(start);
-};
 
 const brokenGraphEdges = ({ nodes, dependencies, externalNodes = {} }: ProjectGraph) =>
     Record.toEntries(dependencies).flatMap(([source, edges]) =>
@@ -50,7 +31,7 @@ const brokenGraphEdges = ({ nodes, dependencies, externalNodes = {} }: ProjectGr
 const rule = createConformanceRule({
     name: 'targets',
     category: 'consistency',
-    description: 'Validates project schemas, executor options, dependsOn targets, parameter-forwarding aggregates, graph edges, and release publish caching.',
+    description: 'Validates project schemas, executor options, dependsOn targets, graph edges, and release publish caching.',
     implementation: ({ tree, projectGraph }) => {
         const executorContext: ExecutorContext = {
             root: tree.root,
@@ -69,15 +50,6 @@ const rule = createConformanceRule({
                 return { name, target, entry, stated, expanded: normalizeDependencyConfigDefinition(stated, name, projectGraph, targetNames) };
             }),
         );
-        const forwardingAggregates = pipe(
-            dependsOnEntries,
-            Array.filterMap(({ name: owner, target, stated }) => (stated.params === 'forward' && stated.projects === undefined && stated.dependencies !== true && isGlob(stated.target) ? Result.succeed({ owner, aggregate: target, pattern: stated.target }) : Result.failVoid)),
-            Array.dedupeWith((left, right) => left.owner === right.owner && left.aggregate === right.aggregate && left.pattern === right.pattern),
-            Array.map(({ owner, aggregate, pattern }) => ({ owner, aggregate, pattern, tools: new Set(findMatchingTargetNames(pattern, Record.keys(projectGraph.nodes[owner]?.data.targets ?? {}))) })),
-        );
-        const activeForwarding = forwardingAggregates.filter(({ owner, aggregate }) => !forwardingAggregates.some((other) => other.owner === owner && other.aggregate !== aggregate && other.tools.has(aggregate)));
-        const forwardingNames = new Set(activeForwarding.map(Struct.get('aggregate')));
-        const forwardingByKey = Array.groupBy(activeForwarding, ({ owner, aggregate }) => `${owner}\0${aggregate}`);
         const violations = [
             ...Array.filterMap(nodes, ({ name, data }) => (VALIDATE_PROJECT(data) ? Result.failVoid : Result.succeed({ sourceProject: name, message: `${name} ${PROJECT_VALIDATOR.errorsText(VALIDATE_PROJECT.errors)}` }))),
             ...targets.flatMap(({ name, target, configuration }) =>
@@ -91,19 +63,6 @@ const rule = createConformanceRule({
             ...dependsOnEntries
                 .filter(({ stated, expanded }) => !expanded.some((selected) => selected.dependencies === true || (stated.projects === undefined && isGlob(stated.target)) || selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))))
                 .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target, name an existing one or drop it` })),
-            ...Array.dedupeWith(
-                dependsOnEntries
-                    .flatMap(({ name, target, expanded }) => expanded.filter(({ target: depended }) => forwardingNames.has(depended)).map(({ target: depended, projects: owners, dependencies }) => ({ name, target, depended, owners, dependencies })))
-                    .flatMap(({ name, target, depended, owners, dependencies }) =>
-                        (dependencies === true ? resolveTransitiveOwners(name, depended, projectGraph) : owners).flatMap((owner) =>
-                            (forwardingByKey[`${owner}\0${depended}`] ?? []).map(({ pattern }) => ({
-                                sourceProject: name,
-                                message: `${createTaskId(name, target, undefined)} depends on ${depended}, which forwards run parameters to its tool targets, depend on ${pattern}`,
-                            })),
-                        ),
-                    ),
-                (left, right) => left.sourceProject === right.sourceProject && left.message === right.message,
-            ),
             ...brokenGraphEdges(projectGraph),
             ...targets.filter(({ target, configuration }) => target === 'nx-release-publish' && configuration.cache === true).map(({ name, target }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} is cached, drop cache on a release publish target` })),
         ];
