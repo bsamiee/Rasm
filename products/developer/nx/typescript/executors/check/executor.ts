@@ -4,12 +4,13 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { env } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
-import { type ExecutorContext, type ProjectGraphProjectNode, readJsonFile, type TaskGraph } from '@nx/devkit';
+import { detectPackageManager, type ExecutorContext, type ProjectGraphProjectNode, readJsonFile, type TaskGraph } from '@nx/devkit';
 import type { BatchExecutorTaskResult } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Clock, Effect, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Clock, Effect, FileSystem, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
+import { packCommand } from '#/pack';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,6 +55,10 @@ const TscOptions = Schema.Struct({
     cwd: Schema.optionalKey(Schema.String),
 });
 
+const AttwOptions = Schema.Struct({
+    profile: Schema.optionalKey(Schema.Literals(['strict', 'node16', 'esm-only'])),
+});
+
 const KnipOptions = Schema.Struct({
     config: Schema.optionalKey(Schema.String),
     workspaces: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
@@ -63,9 +68,10 @@ const CheckOptions = Schema.Struct({
     oxlint: OxlintOptions.pipe(Schema.optionalKey).annotate({ description: 'Oxlint options forwarded to @nx/oxlint in one batched process across all tasks' }),
     tsc: TscOptions.pipe(Schema.optionalKey).annotate({ description: 'TypeScript noEmit type-checking commands run for projects without a build target' }),
     publint: Schema.Boolean.annotate({ description: 'Lints the packed tarball against package.json with publint --strict', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+    attw: AttwOptions.pipe(Schema.optionalKey).annotate({ description: 'Checks the packed tarball TypeScript declaration resolution with @arethetypeswrong/cli' }),
     knip: KnipOptions.pipe(Schema.optionalKey).annotate({ description: 'Workspace-wide unused files, exports, and dependencies check via knip' }),
 }).annotate({
-    description: 'Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, and knip workspace checks',
+    description: 'Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint and attw tarball checks, and knip workspace checks',
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -138,12 +144,27 @@ const runOxlintBatch = Effect.fnUntraced(function* (tasks: readonly CheckTask[],
     return new Map(results.map(({ task, result }) => [task, result] as const));
 });
 
+const runAttw = Effect.fnUntraced(function* (projectDir: string, workspaceRoot: string, attw: typeof AttwOptions.Type, passthrough: readonly string[]) {
+    const fs = yield* FileSystem.FileSystem;
+    const tempDir = yield* fs.makeTempDirectoryScoped();
+    const packed = yield* runCaptured(packCommand(detectPackageManager(workspaceRoot), tempDir), projectDir, workspaceRoot);
+    if (!packed.success) {
+        return packed;
+    }
+    const [tarball] = yield* fs.glob(['*.tgz'], { root: tempDir });
+    if (tarball === undefined) {
+        return { success: false, output: `${projectDir}: package manager wrote no tarball` } satisfies SubcheckOutcome;
+    }
+    const args: Array.NonEmptyReadonlyArray<string> = ['attw', join(tempDir, tarball), ...(attw.profile === undefined ? [] : ['--profile', attw.profile])];
+    return yield* runCaptured(Array.appendAll(args, passthrough), projectDir, workspaceRoot);
+}, Effect.scoped);
+
 const runTaskSubchecks = Effect.fnUntraced(function* ({ options, project }: CheckTask, workspaceRoot: string) {
     const projectDir = resolve(workspaceRoot, project.data.root);
     const startTime = yield* Clock.currentTimeMillis;
-    const activeCount = Number(options.oxlint !== undefined) + Number(options.tsc !== undefined) + Number(options.publint) + Number(options.knip !== undefined);
+    const activeCount = Number(options.oxlint !== undefined) + Number(options.tsc !== undefined) + Number(options.publint) + Number(options.attw !== undefined) + Number(options.knip !== undefined);
     const passthrough = activeCount === 1 ? options.__unparsed__ : [];
-    const checks: readonly Effect.Effect<readonly SubcheckOutcome[], Cause.UnknownError | Error, Effect.Services<ReturnType<typeof runCaptured>>>[] = [
+    const checks: readonly Effect.Effect<readonly SubcheckOutcome[], Cause.UnknownError | Error, Effect.Services<ReturnType<typeof runCaptured>> | FileSystem.FileSystem>[] = [
         ...(options.tsc === undefined
             ? []
             : [
@@ -153,6 +174,7 @@ const runTaskSubchecks = Effect.fnUntraced(function* ({ options, project }: Chec
                   }),
               ]),
         ...(options.publint ? [Effect.map(runCaptured(Array.appendAll(['publint', '--strict'] as const, passthrough), projectDir, workspaceRoot), Array.of)] : []),
+        ...(options.attw === undefined ? [] : [Effect.map(runAttw(projectDir, workspaceRoot, options.attw, passthrough), Array.of)]),
         ...(options.knip === undefined
             ? []
             : [Effect.map(runCaptured(Array.appendAll(['knip', ...(options.knip.config === undefined ? [] : ['--config', options.knip.config]), ...options.knip.workspaces.flatMap((workspace) => ['--workspace', workspace])] as const, passthrough), workspaceRoot, workspaceRoot), Array.of)]),
@@ -181,7 +203,7 @@ const combineResult = (id: string, lint: BatchExecutorTaskResult['result'] | und
 const execute = executor.batch(CheckOptions, (tasks, context) =>
     Stream.unwrap(
         Effect.gen(function* () {
-            const hasSubchecks = tasks.some(({ options }) => options.tsc !== undefined || options.publint || options.knip !== undefined);
+            const hasSubchecks = tasks.some(({ options }) => options.tsc !== undefined || options.publint || options.attw !== undefined || options.knip !== undefined);
             const subcheckEntries = Effect.forEach(
                 tasks,
                 Effect.fnUntraced(function* (task) {

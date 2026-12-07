@@ -19,6 +19,10 @@ type PackageManifest = Partial<PackageJson> & {
     readonly jscpd?: unknown;
 };
 
+interface AttwCheckOptions {
+    readonly profile?: 'strict' | 'node16' | 'esm-only';
+}
+
 type PluginContextArg = Parameters<NonNullable<Parameters<typeof createPlugin<typeof Options.Type, Prepared>>[0]['prepare']>>[2];
 
 interface ProgramInfo {
@@ -58,6 +62,7 @@ interface Prepared {
     readonly synced: Pick<TargetConfiguration, 'syncGenerators'>;
     readonly upstreamManifest: string;
     readonly publintAt: (file: string) => string | undefined;
+    readonly attwAt: (file: string) => string | undefined;
     readonly cfAt: (file: string) => boolean;
 }
 
@@ -434,36 +439,50 @@ const readOxlint = Effect.fnUntraced(function* ({ workspaceRoot, exec, ancestors
     return { forProject, unowned, installed: [oxlintManifest], help };
 });
 
-const makePublintTarget = ({ executor, targetName, exec }: PluginContextArg, packInputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({
+const attwOptionsFor = (manifest: PackageManifest | undefined): AttwCheckOptions => (manifest?.type === 'module' ? { profile: 'esm-only' } : {});
+
+const makePackageCheckTarget = (hasPublint: boolean, attwOptions: AttwCheckOptions | undefined, { executor, targetName, exec }: PluginContextArg, packInputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({
     executor: executor('check'),
-    options: { publint: true },
+    options: { ...(hasPublint && { publint: true }), ...(attwOptions !== undefined && { attw: attwOptions }) },
     dependsOn: ['codegen{,--*}', `${targetName('build')}{,--*}`],
     cache: true,
-    inputs: dedupeInputs([...packInputs, { externalDependencies: ['publint'] }]),
+    inputs: dedupeInputs([...packInputs, { externalDependencies: [...(hasPublint ? ['publint'] : []), ...(attwOptions === undefined ? [] : ['@arethetypeswrong/cli'])] }]),
     metadata: {
-        description: 'Lints the tarball npm publish packs against its package.json, failing on a warning',
-        help: { command: `${exec} publint run --help`, example: { args: ['--level', 'warning'] } },
+        technologies: [...(hasPublint ? ['publint'] : []), ...(attwOptions === undefined ? [] : ['attw'])],
+        description: 'Checks the packed tarball against package.json and TypeScript declaration resolution',
+        help: hasPublint ? { command: `${exec} publint run --help`, example: { args: ['--level', 'warning'] } } : { command: `${exec} attw --help`, example: { args: ['--profile', 'esm-only'] } },
     },
 });
 
-const makeMemberCheckTarget = (root: string, program: ProgramInfo, isEmitting: boolean, hasPublint: boolean, oxlintData: OxlintTaskData | undefined, inputs: NonNullable<TargetConfiguration['inputs']>, context: PluginContextArg, prepared: Prepared): TargetConfiguration => ({
-    executor: context.executor('check'),
-    options: {
-        ...(oxlintData !== undefined && { oxlint: oxlintData.options }),
-        ...(!isEmitting && { tsc: { commands: program.commands, cwd: root } }),
-        ...(hasPublint && { publint: true }),
-    },
-    dependsOn: [...typedDependsOn(context), ...(hasPublint ? [`${context.targetName('build')}{,--*}`] : [])],
-    cache: true,
-    inputs: dedupeInputs([...inputs, ...(isEmitting ? [] : [{ externalDependencies: [...prepared.compilerDeps] }]), ...(oxlintData === undefined ? [] : oxlintData.inputs), ...(hasPublint ? [...prepared.packInputs, { externalDependencies: ['publint'] }] : [])]),
-    ...(!isEmitting && program.informed.length > 0 && { outputs: program.informed.map((at) => posix.join('{workspaceRoot}', at)) }),
-    ...(isEmitting ? {} : prepared.synced),
-    metadata: {
-        technologies: Array.dedupe(['typescript', ...(oxlintData === undefined ? [] : ['oxlint']), ...(hasPublint ? ['publint'] : [])]),
-        description: 'Checks TypeScript types, Oxlint rules, and publishable package tarballs',
-        help: prepared.oxlint === undefined || oxlintData === undefined ? { command: `${context.exec} tsc --help`, example: { args: ['--extendedDiagnostics'] } } : prepared.oxlint.help,
-    },
-});
+const makeMemberCheckTarget = (root: string, program: ProgramInfo, isEmitting: boolean, hasPublint: boolean, attwOptions: AttwCheckOptions | undefined, oxlintData: OxlintTaskData | undefined, inputs: NonNullable<TargetConfiguration['inputs']>, context: PluginContextArg, prepared: Prepared): TargetConfiguration => {
+    const hasPackageCheck = hasPublint || attwOptions !== undefined;
+    return {
+        executor: context.executor('check'),
+        options: {
+            ...(oxlintData !== undefined && { oxlint: oxlintData.options }),
+            ...(!isEmitting && { tsc: { commands: program.commands, cwd: root } }),
+            ...(hasPublint && { publint: true }),
+            ...(attwOptions !== undefined && { attw: attwOptions }),
+        },
+        dependsOn: [...typedDependsOn(context), ...(hasPackageCheck ? [`${context.targetName('build')}{,--*}`] : [])],
+        cache: true,
+        inputs: dedupeInputs([
+            ...inputs,
+            ...(isEmitting ? [] : [{ externalDependencies: [...prepared.compilerDeps] }]),
+            ...(oxlintData === undefined ? [] : oxlintData.inputs),
+            ...(hasPackageCheck ? prepared.packInputs : []),
+            ...(hasPublint ? [{ externalDependencies: ['publint'] }] : []),
+            ...(attwOptions === undefined ? [] : [{ externalDependencies: ['@arethetypeswrong/cli'] }]),
+        ]),
+        ...(!isEmitting && program.informed.length > 0 && { outputs: program.informed.map((at) => posix.join('{workspaceRoot}', at)) }),
+        ...(isEmitting ? {} : prepared.synced),
+        metadata: {
+            technologies: Array.dedupe(['typescript', ...(oxlintData === undefined ? [] : ['oxlint']), ...(hasPublint ? ['publint'] : []), ...(attwOptions === undefined ? [] : ['attw'])]),
+            description: 'Checks TypeScript types, Oxlint rules, and publishable package tarballs',
+            help: prepared.oxlint === undefined || oxlintData === undefined ? { command: `${context.exec} tsc --help`, example: { args: ['--extendedDiagnostics'] } } : prepared.oxlint.help,
+        },
+    };
+};
 
 const buildTsconfigNode = Effect.fnUntraced(function* (file: string, root: string, context: PluginContextArg, prepared: Prepared) {
     const readResult = prepared.programs[file];
@@ -474,14 +493,25 @@ const buildTsconfigNode = Effect.fnUntraced(function* (file: string, root: strin
     const program = yield* Effect.fromResult(readResult);
     const isEmitting = program.outputs.length > 0;
     const baseSources = Array.dedupe([...program.sources, ...program.included, posix.join(escapeGlob(root), `**/{${MANIFEST},${TSCONFIG},project.json}`)]);
-    const publintManifest = root !== '.' && isPublishable(prepared.manifests.get(root)) ? prepared.publintAt(posix.join(root, MANIFEST)) : undefined;
+    const manifest = prepared.manifests.get(root);
+    const manifestPath = posix.join(root, MANIFEST);
+    const publishable = root !== '.' && isPublishable(manifest);
+    const publintManifest = publishable ? prepared.publintAt(manifestPath) : undefined;
+    const attwManifest = publishable ? prepared.attwAt(manifestPath) : undefined;
+    const hasPublint = publintManifest !== undefined;
+    const attwOptions = attwManifest === undefined ? undefined : attwOptionsFor(manifest);
     if (program.commands.length === 0) {
-        return publintManifest === undefined
+        return !hasPublint && attwOptions === undefined
             ? { sources: baseSources, installed: program.installed }
             : {
-                  projects: { [root]: { ...(!prepared.manifestRoots.has(root) && { metadata: { technologies: ['typescript'] } }), targets: [{ verb: 'check', technology: 'publint', target: makePublintTarget(context, prepared.packInputs) }] } },
+                  projects: {
+                      [root]: {
+                          ...(!prepared.manifestRoots.has(root) && { metadata: { technologies: ['typescript'] } }),
+                          targets: [{ verb: 'check', target: makePackageCheckTarget(hasPublint, attwOptions, context, prepared.packInputs) }],
+                      },
+                  },
                   sources: baseSources,
-                  installed: Array.dedupe([...program.installed, publintManifest]),
+                  installed: Array.dedupe([...program.installed, ...Array.fromNullishOr(publintManifest), ...Array.fromNullishOr(attwManifest)]),
               };
     }
     const depends = typedDependsOn(context);
@@ -508,12 +538,11 @@ const buildTsconfigNode = Effect.fnUntraced(function* (file: string, root: strin
             ? { projects: { '.': { ...(!prepared.manifestRoots.has('.') && { metadata: { technologies: ['typescript'] } }), targets: [{ verb: 'build', technology: 'typescript', target: buildTarget }] } }, sources: baseSources, installed: program.installed }
             : { sources: baseSources, installed: program.installed };
     }
-    const hasPublint = publintManifest !== undefined;
     const { oxlint } = prepared;
     const oxlintData = oxlint?.forProject(root);
     const targets = [
         ...(isEmitting ? [{ verb: 'build', technology: 'typescript', target: buildTarget }] : []),
-        ...(!isEmitting || oxlintData !== undefined || hasPublint ? [{ verb: 'check', target: makeMemberCheckTarget(root, program, isEmitting, hasPublint, oxlintData, inputs, context, prepared) }] : []),
+        ...(!isEmitting || oxlintData !== undefined || hasPublint || attwOptions !== undefined ? [{ verb: 'check', target: makeMemberCheckTarget(root, program, isEmitting, hasPublint, attwOptions, oxlintData, inputs, context, prepared) }] : []),
         ...(oxlint !== undefined && oxlintData !== undefined
             ? [
                   {
@@ -533,7 +562,7 @@ const buildTsconfigNode = Effect.fnUntraced(function* (file: string, root: strin
     return {
         projects: { [root]: { ...(!prepared.manifestRoots.has(root) && { metadata: { technologies: ['typescript'] } }), targets } },
         sources: Array.dedupe([...baseSources, ...(oxlintData?.configFiles ?? []), ...(options.oxlintConfig === undefined && oxlint !== undefined ? [OXLINT_GLOB] : [])]),
-        installed: Array.dedupe([...program.installed, ...(oxlintData?.installed ?? []), ...Array.fromNullishOr(publintManifest)]),
+        installed: Array.dedupe([...program.installed, ...(oxlintData?.installed ?? []), ...Array.fromNullishOr(publintManifest), ...Array.fromNullishOr(attwManifest)]),
     };
 });
 
@@ -544,6 +573,9 @@ const buildMemberPackageNode = Effect.fnUntraced(function* (file: string, root: 
     const platforms = (manifest.os ?? []).filter((system) => !system.startsWith('!'));
     const hasTs = prepared.tsRoots.has(root);
     const publintManifest = publishable && !hasTs ? prepared.publintAt(file) : undefined;
+    const attwManifest = publishable && !hasTs ? prepared.attwAt(file) : undefined;
+    const hasPublint = publintManifest !== undefined;
+    const attwOptions = attwManifest === undefined ? undefined : attwOptionsFor(manifest);
     const worker = yield* readCloudflareTarget(file, root, context, prepared);
     const targets = [
         ...(publishable
@@ -564,7 +596,7 @@ const buildMemberPackageNode = Effect.fnUntraced(function* (file: string, root: 
                   },
               ]
             : []),
-        ...(publintManifest === undefined ? [] : [{ verb: 'check', technology: 'publint', target: makePublintTarget(context, prepared.packInputs) }]),
+        ...(hasPublint || attwOptions !== undefined ? [{ verb: 'check', target: makePackageCheckTarget(hasPublint, attwOptions, context, prepared.packInputs) }] : []),
         ...(worker === undefined ? [] : [{ verb: 'typegen', technology: 'cloudflare', target: worker.target }]),
     ];
     const technologies = Array.dedupe([...(hasTs ? ['typescript'] : []), ...(publishable ? ['npm'] : []), ...(worker === undefined ? [] : ['cloudflare'])]);
@@ -582,7 +614,7 @@ const buildMemberPackageNode = Effect.fnUntraced(function* (file: string, root: 
             },
         },
         sources: Array.dedupe([escapeGlob(file), escapeGlob(posix.join(root, TSCONFIG)), escapeGlob(posix.join(root, CLOUDFLARE)), ...(worker?.sources ?? []).map(escapeGlob)]),
-        installed: Array.dedupe([...(worker?.installed ?? []), ...Array.fromNullishOr(publintManifest)]),
+        installed: Array.dedupe([...(worker?.installed ?? []), ...Array.fromNullishOr(publintManifest), ...Array.fromNullishOr(attwManifest)]),
     };
 });
 
@@ -752,6 +784,7 @@ const plugin = createPlugin({
             synced: findManifest('@nx/js', base) === undefined ? {} : { syncGenerators: ['@nx/js:typescript-sync'] },
             upstreamManifest,
             publintAt: (file) => findManifest('publint', join(workspaceRoot, file)),
+            attwAt: (file) => findManifest('@arethetypeswrong/cli', join(workspaceRoot, file)),
             cfAt: (file) => findManifest('cf', join(workspaceRoot, file)) !== undefined,
         } satisfies Prepared;
     }),

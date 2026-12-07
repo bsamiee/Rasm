@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-typescript",
     "version": "0.1.0",
-    "description": "Nx plugin inferring TypeScript builds, batched Oxlint/tsc/publint/knip checks, fixes, package tarballs, Cloudflare Worker types, and workspace upgrades",
+    "description": "Nx plugin inferring TypeScript builds, batched Oxlint/tsc/publint/attw/knip checks, fixes, package tarballs, Cloudflare Worker types, and workspace upgrades",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -16,6 +16,9 @@
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
         ".": "./plugin.ts",
         "./executors.json": "./executors.json",
@@ -23,6 +26,9 @@
         "./package.json": "./package.json"
     },
     "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
         "exports": {
             ".": "./dist/plugin.js",
             "./executors.json": "./executors.json",
