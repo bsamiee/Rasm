@@ -1,4 +1,4 @@
-import { Option, Result } from 'effect';
+import { Array, Option, Result } from 'effect';
 import Flatbush from 'flatbush';
 import { Box } from '#/box';
 import { VectorError } from '#/error';
@@ -17,17 +17,18 @@ class SpatialIndex {
 
     static readonly empty = new SpatialIndex(undefined);
 
-    static readonly of = (boxes: readonly Box[], options?: { readonly nodeSize?: number }): SpatialIndex => {
-        if (boxes.length === 0) {
-            return SpatialIndex.empty;
-        }
-        const tree = new Flatbush(boxes.length, options?.nodeSize);
-        for (const { minX, minY, maxX, maxY } of boxes) {
-            tree.add(minX, minY, maxX, maxY);
-        }
-        tree.finish();
-        return new SpatialIndex(tree);
-    };
+    static readonly of = (boxes: readonly Box[], options?: { readonly nodeSize?: number }): SpatialIndex =>
+        Array.match(boxes, {
+            onEmpty: () => SpatialIndex.empty,
+            onNonEmpty: (items) => {
+                const tree = new Flatbush(items.length, options?.nodeSize);
+                items.forEach(({ minX, minY, maxX, maxY }) => {
+                    tree.add(minX, minY, maxX, maxY);
+                });
+                tree.finish();
+                return new SpatialIndex(tree);
+            },
+        });
 
     static readonly fromBuffer = (buffer: ArrayBufferLike, byteOffset = 0): Result.Result<SpatialIndex, VectorError> =>
         buffer.byteLength === 0 && byteOffset === 0

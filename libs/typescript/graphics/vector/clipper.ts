@@ -1,5 +1,5 @@
 import { FillRule, JoinType } from 'clipper2-ts';
-import { Array, Filter, Option } from 'effect';
+import { Array, Filter, Number, Option } from 'effect';
 import { Box } from '#/box';
 import { Path } from '#/path';
 import type { Point } from '#/point';
@@ -29,7 +29,7 @@ const Clipper = {
                 const scaleRef = span > 0 ? span : maxCoord;
                 return {
                     precision: Math.max(0, Math.min(8, scaleRef === 0 ? 6 : Math.ceil(6 - Math.log10(scaleRef)), maxCoord <= 1 ? 8 : Math.floor(13 - Math.log10(maxCoord)))),
-                    tolerance: span > 0 ? Math.min(0.25, Math.max(1e-6, span * 1e-3)) : 0.25,
+                    tolerance: span > 0 ? Number.clamp(span * 1e-3, { minimum: 1e-6, maximum: 0.25 }) : 0.25,
                 };
             },
         }),

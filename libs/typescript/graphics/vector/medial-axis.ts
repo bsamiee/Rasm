@@ -1,4 +1,4 @@
-import { Array, Number as Num, Schema, Struct } from 'effect';
+import { Array, Boolean, Number, Schema, Struct } from 'effect';
 import { maxAbsCoordinate } from 'flo-bezier3';
 import { type Circle, type CpNode, findMats, getAllVertices, getBranches, getMatCurveToNext } from 'flo-mat';
 import { Path } from '#/path';
@@ -40,28 +40,32 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
         },
     ): MedialAxis => {
         const loops = path.toBeziers(true);
-        const maxCoord = loops.flat().reduce((max, curve) => Math.max(max, maxAbsCoordinate(curve)), 0);
-        if (loops.length === 0 || maxCoord === 0) {
-            return MedialAxis.empty;
-        }
-        const mats = findMats(loops, options);
-        if (mats.length === 0) {
-            return MedialAxis.empty;
-        }
-        const disks = new Set(mats.flatMap((mat) => getAllVertices(mat.cpNode)).map((vertex) => vertex.pointOnShape.circle)).values().map(circleToDisk).toArray();
-        const branches = mats
-            .flatMap((mat) => getBranches(mat.cpNode))
-            .map((branchNodes) => ({
-                path: Path.fromBeziers([branchNodes.flatMap(getMatCurveToNext)], false),
-                disks: [...branchNodes, ...Array.fromNullishOr(branchNodes.at(-1)?.next)].map(nodeToDisk),
-            }));
-        const radii = disks.map(Struct.get('radius'));
-        const stats = Array.isReadonlyArrayNonEmpty(radii) ? { minRadius: Array.min(radii, Num.Order), maxRadius: Array.max(radii, Num.Order), meanRadius: Math.sumPrecise(radii) / radii.length } : { minRadius: 0, maxRadius: 0, meanRadius: 0 };
-        return MedialAxis.make({
-            skeleton: Path.concat(...branches.map(Struct.get('path'))),
-            branches,
-            disks,
-            ...stats,
+        const maxCoordinate = loops.flat().reduce((max, curve) => Math.max(max, maxAbsCoordinate(curve)), 0);
+        return Boolean.match(loops.length === 0 || maxCoordinate === 0, {
+            onTrue: () => MedialAxis.empty,
+            onFalse: () => {
+                const mats = findMats(loops, options);
+                return Boolean.match(mats.length === 0, {
+                    onTrue: () => MedialAxis.empty,
+                    onFalse: () => {
+                        const disks = new Set(mats.flatMap((mat) => getAllVertices(mat.cpNode)).map((vertex) => vertex.pointOnShape.circle)).values().map(circleToDisk).toArray();
+                        const branches = mats
+                            .flatMap((mat) => getBranches(mat.cpNode))
+                            .map((branchNodes) => ({
+                                path: Path.fromBeziers([branchNodes.flatMap(getMatCurveToNext)], false),
+                                disks: [...branchNodes, ...Array.fromNullishOr(branchNodes.at(-1)?.next)].map(nodeToDisk),
+                            }));
+                        const radii = disks.map(Struct.get('radius'));
+                        const stats = Array.isReadonlyArrayNonEmpty(radii) ? { minRadius: Array.min(radii, Number.Order), maxRadius: Array.max(radii, Number.Order), meanRadius: Math.sumPrecise(radii) / radii.length } : { minRadius: 0, maxRadius: 0, meanRadius: 0 };
+                        return MedialAxis.make({
+                            skeleton: Path.concat(...branches.map(Struct.get('path'))),
+                            branches,
+                            disks,
+                            ...stats,
+                        });
+                    },
+                });
+            },
         });
     };
 
@@ -82,7 +86,7 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
 
 const circleToDisk = (circle: Circle): Disk => ({
     center: Point.fromTuple(circle.center),
-    radius: Number.isFinite(circle.radius) ? circle.radius : 0,
+    radius: Number.Number.isFinite(circle.radius) ? circle.radius : 0,
 });
 
 const nodeToDisk = (node: CpNode): Disk => circleToDisk(node.pointOnShape.circle);

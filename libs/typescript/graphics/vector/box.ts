@@ -1,4 +1,4 @@
-import { Number as Num, Option, Result, Schema, Struct } from 'effect';
+import { Boolean, Number, Option, Result, Schema, Struct } from 'effect';
 import { VectorError } from '#/error';
 import { Point } from '#/point';
 
@@ -7,10 +7,10 @@ import { Point } from '#/point';
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const SVG_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu;
 const EXTENTS_REDUCER = Struct.makeReducer({
-    minX: Num.ReducerMin,
-    minY: Num.ReducerMin,
-    maxX: Num.ReducerMax,
-    maxY: Num.ReducerMax,
+    minX: Number.ReducerMin,
+    minY: Number.ReducerMin,
+    maxX: Number.ReducerMax,
+    maxY: Number.ReducerMax,
 });
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -37,11 +37,13 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     static readonly parseViewBox = (text: string): Result.Result<Box, VectorError> => {
         const tokens = text.trim().split(/\s*,\s*|\s+/u);
         const fail = VectorError.of('InvalidViewBox', text);
-        if (tokens.length !== 4 || !tokens.every((token) => SVG_NUMBER.test(token))) {
-            return Result.fail(fail());
-        }
-        const [x, y, width, height] = tokens.map(globalThis.Number);
-        return Schema.decodeUnknownResult(Box)({ x, y, width, height }).pipe(Result.mapError(fail));
+        return Boolean.match(tokens.length === 4 && tokens.every((token) => SVG_NUMBER.test(token)), {
+            onFalse: () => Result.fail(fail()),
+            onTrue: () => {
+                const [x, y, width, height] = tokens.map(Number.Number);
+                return Schema.decodeUnknownResult(Box)({ x, y, width, height }).pipe(Result.mapError(fail));
+            },
+        });
     };
 
     // --- [BOUNDS]
@@ -74,7 +76,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     // --- [OPERATIONS]
 
     containsPoint(point: Point): boolean {
-        return Num.between(point.x, { minimum: this.minX, maximum: this.maxX }) && Num.between(point.y, { minimum: this.minY, maximum: this.maxY });
+        return Number.between(point.x, { minimum: this.minX, maximum: this.maxX }) && Number.between(point.y, { minimum: this.minY, maximum: this.maxY });
     }
     containsBox(other: Box): boolean {
         return other.minX >= this.minX && other.maxX <= this.maxX && other.minY >= this.minY && other.maxY <= this.maxY;
@@ -123,7 +125,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
 
 const extentsFrom = (items: Iterable<{ readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number }>): Option.Option<Box> => {
     const { minX, minY, maxX, maxY } = EXTENTS_REDUCER.combineAll(items);
-    return Number.isFinite(minX) ? Option.some(Box.fromBounds(minX, minY, maxX, maxY)) : Option.none();
+    return Number.Number.isFinite(minX) ? Option.some(Box.fromBounds(minX, minY, maxX, maxY)) : Option.none();
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

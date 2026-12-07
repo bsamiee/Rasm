@@ -1,4 +1,4 @@
-import { Function, Option, Result, Schema, Struct } from 'effect';
+import { Boolean, Function, Match, Option, Result, Schema, Struct } from 'effect';
 import { applyToPoint, applyToPoints, compose, decomposeTSR, flipOrigin, flipX, flipY, fromDefinition, fromTransformAttribute, fromTriangles, identity, inverse, rotate, rotateDEG, scale, shear, skew, toCSS, toSVG, translate } from 'transformation-matrix';
 import { Box } from '#/box';
 import { VectorError } from '#/error';
@@ -59,19 +59,23 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
     };
     static readonly viewport = (viewBox: Box, viewport: Box | typeof Box.Size.Type, preserveAspectRatio: typeof Transform.PreserveAspectRatio.Type = 'xMidYMid meet'): Transform => {
         const target = 'x' in viewport ? viewport : Box.of(0, 0, viewport.width, viewport.height);
-        if (viewBox.isEmpty) {
-            return Transform.translate(target.x - viewBox.x, target.y - viewBox.y);
-        }
-        const scaleX = target.width / viewBox.width;
-        const scaleY = target.height / viewBox.height;
-        if (preserveAspectRatio === 'none') {
-            return Transform.make({ a: scaleX, b: 0, c: 0, d: scaleY, e: target.x - viewBox.x * scaleX, f: target.y - viewBox.y * scaleY });
-        }
-        const [alignX, alignY, , mode] = Option.getOrElse(Schema.decodeOption(ParsedAspectRatio)(preserveAspectRatio), () => ['xMid', 'YMid', ' ', 'meet'] as const);
-        const uniform = SCALE_MODE[mode ?? 'meet'](scaleX, scaleY);
-        const offsetX = (target.width - viewBox.width * uniform) * ALIGN_X[alignX];
-        const offsetY = (target.height - viewBox.height * uniform) * ALIGN_Y[alignY];
-        return Transform.make({ a: uniform, b: 0, c: 0, d: uniform, e: target.x + offsetX - viewBox.x * uniform, f: target.y + offsetY - viewBox.y * uniform });
+        return Boolean.match(viewBox.isEmpty, {
+            onTrue: () => Transform.translate(target.x - viewBox.x, target.y - viewBox.y),
+            onFalse: () => {
+                const scaleX = target.width / viewBox.width;
+                const scaleY = target.height / viewBox.height;
+                return Match.value(preserveAspectRatio).pipe(
+                    Match.when('none', () => Transform.make({ a: scaleX, b: 0, c: 0, d: scaleY, e: target.x - viewBox.x * scaleX, f: target.y - viewBox.y * scaleY })),
+                    Match.orElse((ratio) => {
+                        const [alignX, alignY, , mode] = Option.getOrElse(Schema.decodeOption(ParsedAspectRatio)(ratio), () => ['xMid', 'YMid', ' ', 'meet'] as const);
+                        const uniform = SCALE_MODE[mode ?? 'meet'](scaleX, scaleY);
+                        const offsetX = (target.width - viewBox.width * uniform) * ALIGN_X[alignX];
+                        const offsetY = (target.height - viewBox.height * uniform) * ALIGN_Y[alignY];
+                        return Transform.make({ a: uniform, b: 0, c: 0, d: uniform, e: target.x + offsetX - viewBox.x * uniform, f: target.y + offsetY - viewBox.y * uniform });
+                    }),
+                );
+            },
+        });
     };
 
     // --- [PROPERTIES]

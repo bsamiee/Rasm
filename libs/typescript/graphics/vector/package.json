@@ -50,7 +50,6 @@
         "access": "public"
     },
     "dependencies": {
-        "@velipso/polybool": "catalog:",
         "clipper2-ts": "catalog:",
         "earcut": "catalog:",
         "flatbush": "catalog:",

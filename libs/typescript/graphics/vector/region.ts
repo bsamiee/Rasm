@@ -1,23 +1,29 @@
-import polybool, { GeometryEpsilon, PolyBool } from '@velipso/polybool';
 import { booleanOpD, ClipType, EndType, inflatePathsD, minkowskiDiffD, minkowskiSumD, rectClipD, rectClipLinesD } from 'clipper2-ts';
-import { Array, Function, Option, Predicate, Schema, Struct } from 'effect';
-import { maxAbsCoordinate, quadraticToCubic } from 'flo-bezier3';
-import { boolean as floBoolean, get2ndMomentOfInertia, getCentroidOfWeightedPoints, getPrincipalAxes, getProdMomentOfInertia, getShapeArea, getShapeCentroid, isLoopInLoop, reverseShapeOrientation, simplifyPaths } from 'flo-boolean';
+import { Array, Boolean, Match, Option, Schema, Struct } from 'effect';
+import { maxAbsCoordinate } from 'flo-bezier3';
+import * as FloBoolean from 'flo-boolean';
 import type { Box } from '#/box';
 import { Clipper } from '#/clipper';
 import { Path } from '#/path';
 import { Point } from '#/point';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Operation = typeof Operation.Type;
+type FillRule = typeof FillRule.Type;
+type Join = typeof Join.Type;
+type MinkowskiOperation = typeof MinkowskiOperation.Type;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const OPERATIONS = {
     union: { clipper: ClipType.Union, flo: 'OR' },
     intersection: { clipper: ClipType.Intersection, flo: 'AND' },
-    difference: { clipper: ClipType.Difference },
+    difference: { clipper: ClipType.Difference, flo: 'AND' },
     xor: { clipper: ClipType.Xor, flo: 'XOR' },
 } as const;
 
-const MINKOWSKI_OPS = {
+const MINKOWSKI_OPERATIONS = {
     sum: minkowskiSumD,
     difference: minkowskiDiffD,
 } as const;
@@ -25,55 +31,17 @@ const MINKOWSKI_OPS = {
 const Operation = Schema.Literals(Struct.keys(OPERATIONS));
 const FillRule = Schema.Literals(Struct.keys(Clipper.fillRules));
 const Join = Schema.Literals(Struct.keys(Clipper.joinTypes));
-const MinkowskiOperation = Schema.Literals(Struct.keys(MINKOWSKI_OPS));
+const MinkowskiOperation = Schema.Literals(Struct.keys(MINKOWSKI_OPERATIONS));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const maxLoopCoordinate = (loops: readonly number[][][][]): number => loops.flat().reduce((max, curve) => Math.max(max, maxAbsCoordinate(curve)), 0);
 
-const orientLoopsPositive = (loops: number[][][][]): number[][][][] => (loops.length > 0 && Math.sumPrecise(loops.map(getShapeArea)) < 0 ? loops.map(reverseShapeOrientation) : loops);
+const normalizeNegative = (loops: number[][][][]): number[][][][] => (loops.length === 0 || maxLoopCoordinate(loops) === 0 ? [] : FloBoolean.simplifyPaths(loops, { forceOrientationNegative: true }).flat().map(Struct.get('beziers')));
 
-const loopsToPolyBoolShape = (instance: PolyBool, loops: readonly number[][][][]) => {
-    const shape = instance.shape();
-    for (const loop of loops.filter((item) => item.length > 0)) {
-        const start = loop[0]?.[0] ?? [];
-        shape.beginPath().moveTo(start[0] ?? 0, start[1] ?? 0);
-        loop.forEach((curve) => {
-            const cubic = curve.length === 3 ? quadraticToCubic(curve) : curve;
-            if (Predicate.isTupleOf(4)(cubic)) {
-                shape.bezierCurveTo(cubic[1][0] ?? 0, cubic[1][1] ?? 0, cubic[2][0] ?? 0, cubic[2][1] ?? 0, cubic[3][0] ?? 0, cubic[3][1] ?? 0);
-            } else {
-                const end = cubic.at(-1) ?? [];
-                shape.lineTo(end[0] ?? 0, end[1] ?? 0);
-            }
-        });
-        shape.closePath();
-    }
-    return shape;
-};
+const normalizePositive = (loops: number[][][][]): number[][][][] => normalizeNegative(loops).map(FloBoolean.reverseShapeOrientation);
 
-const polyBoolDifference = (loopsA: readonly number[][][][], loopsB: readonly number[][][][], epsilon?: number): Path => {
-    const instance = epsilon === undefined ? polybool : new PolyBool(new GeometryEpsilon(epsilon));
-    const combined = loopsToPolyBoolShape(instance, loopsA).combine(loopsToPolyBoolShape(instance, loopsB)).difference();
-    const raw = Path.build((pen) => {
-        combined.output({
-            beginPath: Function.constVoid,
-            moveTo: (x, y) => {
-                pen.moveTo(x, y);
-            },
-            lineTo: (x, y) => {
-                pen.lineTo(x, y);
-            },
-            bezierCurveTo: (c1x, c1y, c2x, c2y, x, y) => {
-                pen.cubicTo(c1x, c1y, c2x, c2y, x, y);
-            },
-            closePath: () => {
-                pen.close();
-            },
-        });
-    });
-    return Path.make({ contours: raw.contours.filter((contour) => contour.segments.length > 0) });
-};
+const runFloBoolean = (operation: 'AND' | 'OR' | 'XOR', loops: number[][][][], options?: Pick<FloBoolean.SimplifyOptions, 'minLoopArea'>): Path => (loops.length === 0 || maxLoopCoordinate(loops) === 0 ? Path.empty : Path.fromBeziers(FloBoolean.boolean(operation, loops, options), true));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -87,46 +55,52 @@ const Region = {
         return loops.length === 0 || maxLoopCoordinate(loops) === 0
             ? Path.empty
             : Path.fromBeziers(
-                  simplifyPaths(loops, options).flatMap((group) => group.map(Struct.get('beziers'))),
+                  FloBoolean.simplifyPaths(loops, options).flatMap((group) => group.map(Struct.get('beziers'))),
                   true,
               );
     },
-    combineCurves: (operation: typeof Operation.Type, subject: Path, clip: Path, options?: { readonly epsilon?: number }): Path => {
+    combineCurves: (operation: Operation, subject: Path, clip: Path, options?: Pick<FloBoolean.SimplifyOptions, 'minLoopArea'>): Path => {
         const loopsA = subject.toBeziers(true);
         const loopsB = clip.toBeziers(true);
-        if (operation === 'difference' && loopsA.length === 0) {
-            return Path.empty;
-        }
-        if (operation === 'difference') {
-            return loopsB.length === 0 ? subject : polyBoolDifference(loopsA, loopsB, options?.epsilon);
-        }
-        if ((loopsA.length === 0 && loopsB.length === 0) || (operation === 'intersection' && (loopsA.length === 0 || loopsB.length === 0))) {
-            return Path.empty;
-        }
-        const combined = [...orientLoopsPositive(loopsA), ...orientLoopsPositive(loopsB)];
-        return maxLoopCoordinate(combined) === 0 ? Path.empty : Path.fromBeziers(floBoolean(OPERATIONS[operation].flo, combined), true);
+        return Match.value(operation).pipe(
+            Match.when('difference', () =>
+                Boolean.match(loopsA.length === 0, {
+                    onTrue: () => Path.empty,
+                    onFalse: () =>
+                        Boolean.match(loopsB.length === 0, {
+                            onTrue: () => subject,
+                            onFalse: () => {
+                                const positiveA = normalizePositive(loopsA);
+                                return runFloBoolean('AND', [...positiveA, ...positiveA, ...normalizeNegative(loopsB)], options);
+                            },
+                        }),
+                }),
+            ),
+            Match.when('intersection', () => (loopsA.length === 0 || loopsB.length === 0 ? Path.empty : runFloBoolean('AND', [...normalizePositive(loopsA), ...normalizePositive(loopsB)], options))),
+            Match.orElse((kind) => runFloBoolean(OPERATIONS[kind].flo, [...normalizePositive(loopsA), ...normalizePositive(loopsB)], options)),
+        );
     },
     combine: (
-        operation: typeof Operation.Type,
+        operation: Operation,
         subject: Path,
         clip: Path,
         options?: {
-            readonly fillRule?: typeof FillRule.Type;
+            readonly fillRule?: FillRule;
             readonly tolerance?: number;
             readonly precision?: number;
         },
     ): Path => {
         const metrics = Clipper.adaptiveMetrics([subject, clip]);
         const tolerance = options?.tolerance ?? metrics.tolerance;
-        const subjectPolys = Clipper.toPaths(subject, tolerance, true);
-        const clipPolys = Clipper.toPaths(clip, tolerance, true);
-        return subjectPolys.length === 0 && clipPolys.length === 0 ? Path.empty : Clipper.fromPaths(booleanOpD(OPERATIONS[operation].clipper, subjectPolys, clipPolys, Clipper.fillRules[options?.fillRule ?? 'nonzero'], options?.precision ?? metrics.precision), true);
+        const subjectPolygons = Clipper.toPaths(subject, tolerance, true);
+        const clipPolygons = Clipper.toPaths(clip, tolerance, true);
+        return subjectPolygons.length === 0 && clipPolygons.length === 0 ? Path.empty : Clipper.fromPaths(booleanOpD(OPERATIONS[operation].clipper, subjectPolygons, clipPolygons, Clipper.fillRules[options?.fillRule ?? 'nonzero'], options?.precision ?? metrics.precision), true);
     },
     offset: (
         path: Path,
         delta: number,
         options?: {
-            readonly join?: typeof Join.Type;
+            readonly join?: Join;
             readonly miterLimit?: number;
             readonly tolerance?: number;
             readonly precision?: number;
@@ -134,11 +108,11 @@ const Region = {
         },
     ): Path => {
         const metrics = Clipper.adaptiveMetrics([path]);
-        const polys = Clipper.toPaths(path, options?.tolerance ?? metrics.tolerance, true);
-        return polys.length === 0 ? Path.empty : Clipper.fromPaths(inflatePathsD(polys, delta, Clipper.joinTypes[options?.join ?? 'miter'], EndType.Polygon, options?.miterLimit, options?.precision ?? metrics.precision, options?.arcTolerance), true);
+        const polygons = Clipper.toPaths(path, options?.tolerance ?? metrics.tolerance, true);
+        return polygons.length === 0 ? Path.empty : Clipper.fromPaths(inflatePathsD(polygons, delta, Clipper.joinTypes[options?.join ?? 'miter'], EndType.Polygon, options?.miterLimit, options?.precision ?? metrics.precision, options?.arcTolerance), true);
     },
     minkowski: (
-        operation: typeof MinkowskiOperation.Type,
+        operation: MinkowskiOperation,
         pattern: Path,
         path: Path,
         options?: {
@@ -150,9 +124,9 @@ const Region = {
         const metrics = Clipper.adaptiveMetrics([pattern, path]);
         const tolerance = options?.tolerance ?? metrics.tolerance;
         const closed = options?.closed ?? true;
-        const [patternPoly] = Clipper.toPaths(pattern, tolerance, true);
-        const [targetPoly] = Clipper.toPaths(path, tolerance, closed);
-        return patternPoly === undefined || targetPoly === undefined ? Path.empty : Clipper.fromPaths(MINKOWSKI_OPS[operation](patternPoly, targetPoly, closed, options?.precision ?? metrics.precision), true);
+        const [patternPolygon] = Clipper.toPaths(pattern, tolerance, true);
+        const [targetPolygon] = Clipper.toPaths(path, tolerance, closed);
+        return patternPolygon === undefined || targetPolygon === undefined ? Path.empty : Clipper.fromPaths(MINKOWSKI_OPERATIONS[operation](patternPolygon, targetPolygon, closed, options?.precision ?? metrics.precision), true);
     },
     clipRect: (
         path: Path,
@@ -182,39 +156,38 @@ const Region = {
             readonly eigenValues: readonly [number, number];
             readonly eigenVectors: readonly [Point, Point];
         };
-    }> => {
-        const loops = path.toBeziers(true);
-        if (!Array.isReadonlyArrayNonEmpty(loops) || maxLoopCoordinate(loops) === 0) {
-            return Option.none();
-        }
-        const areas = loops.map(getShapeArea);
-        const totalArea = Math.sumPrecise(areas);
-        if (totalArea === 0 || !Number.isFinite(totalArea)) {
-            return Option.none();
-        }
-        const secondMoments = loops.map(get2ndMomentOfInertia);
-        const axes = getPrincipalAxes(Array.headNonEmpty(loops));
-        return Option.some({
-            area: totalArea,
-            centroid: Point.fromTuple(getCentroidOfWeightedPoints(loops.map(getShapeCentroid), areas)),
-            ixx: Math.sumPrecise(secondMoments.map(([ixx = 0]) => ixx)),
-            iyy: Math.sumPrecise(secondMoments.map(([, iyy = 0]) => iyy)),
-            ixy: Math.sumPrecise(loops.map(getProdMomentOfInertia)),
-            principalAxes: {
-                eigenValues: [axes.eigenValues[0] ?? 0, axes.eigenValues[1] ?? 0],
-                eigenVectors: [Point.fromTuple(axes.eigenVectors[0] ?? [1, 0]), Point.fromTuple(axes.eigenVectors[1] ?? [0, 1])],
+    }> =>
+        Option.liftPredicate(path.toBeziers(true), (loops): loops is Array.NonEmptyArray<number[][][]> => Array.isArrayNonEmpty(loops) && maxLoopCoordinate(loops) > 0).pipe(
+            Option.flatMap((loops) => {
+                const areas = loops.map(FloBoolean.getShapeArea);
+                const totalArea = Math.sumPrecise(areas);
+                return Option.liftPredicate(totalArea, (area) => area !== 0 && Number.isFinite(area)).pipe(
+                    Option.map((area) => {
+                        const secondMoments = loops.map(FloBoolean.get2ndMomentOfInertia);
+                        const axes = FloBoolean.getPrincipalAxes(Array.headNonEmpty(loops));
+                        return {
+                            area,
+                            centroid: Point.fromTuple(FloBoolean.getCentroidOfWeightedPoints(loops.map(FloBoolean.getShapeCentroid), areas)),
+                            ixx: Math.sumPrecise(secondMoments.map(([ixx = 0]) => ixx)),
+                            iyy: Math.sumPrecise(secondMoments.map(([, iyy = 0]) => iyy)),
+                            ixy: Math.sumPrecise(loops.map(FloBoolean.getProdMomentOfInertia)),
+                            principalAxes: {
+                                eigenValues: [axes.eigenValues[0] ?? 0, axes.eigenValues[1] ?? 0] as const,
+                                eigenVectors: [Point.fromTuple(axes.eigenVectors[0] ?? [1, 0]), Point.fromTuple(axes.eigenVectors[1] ?? [0, 1])] as const,
+                            },
+                        };
+                    }),
+                );
+            }),
+        ),
+    containsLoop: (inner: Path, outer: Path): boolean =>
+        Option.match(Option.all([Array.head(inner.toBeziers(true)), Array.head(outer.toBeziers(true))]), {
+            onNone: () => false,
+            onSome: ([innerLoop, outerLoop]) => {
+                const maxCoordinate = maxLoopCoordinate([innerLoop, outerLoop]);
+                return maxCoordinate > 0 && FloBoolean.isLoopInLoop(Math.ceil(Math.log2(maxCoordinate)), innerLoop, outerLoop);
             },
-        });
-    },
-    containsLoop: (inner: Path, outer: Path): boolean => {
-        const [innerLoop] = inner.toBeziers(true);
-        const [outerLoop] = outer.toBeziers(true);
-        if (innerLoop === undefined || outerLoop === undefined) {
-            return false;
-        }
-        const maxCoord = maxLoopCoordinate([innerLoop, outerLoop]);
-        return maxCoord > 0 && isLoopInLoop(Math.ceil(Math.log2(maxCoord)), innerLoop, outerLoop);
-    },
+        }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
