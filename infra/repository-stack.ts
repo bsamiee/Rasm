@@ -2,19 +2,18 @@ import { hash } from 'node:crypto';
 import { workspaceRoot } from '@nx/devkit';
 import { AccountToken, getAccountApiTokenPermissionGroupsListOutput, getZeroTrustOrganizationOutput, getZoneOutput, R2Bucket, R2CustomDomain, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
 import { iam, projects, serviceaccount } from '@pulumi/gcp';
-import { ActionsEnvironmentVariable, IssueLabels, Repository, RepositoryEnvironment, RepositoryEnvironmentDeploymentPolicy, RepositoryVulnerabilityAlerts, WorkflowRepositoryPermissions } from '@pulumi/github';
+import { ActionsEnvironmentVariable, Repository, RepositoryEnvironment, RepositoryEnvironmentDeploymentPolicy, RepositoryVulnerabilityAlerts, WorkflowRepositoryPermissions } from '@pulumi/github';
 import { VpsPostInstallScript } from '@pulumi/hostinger';
 import { type Input, interpolate, type Output, jsonStringify, secret } from '@pulumi/pulumi';
 import { Acl, DnsPreferences, FederatedIdentity, TailnetSettings } from '@pulumi/tailscale';
 import { BranchConfig, Environment, Project, Secret, secretssync, Webhook } from '@pulumiverse/doppler';
 import { run } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Option, Path, Predicate, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
-import { Toml, Yaml } from 'effect/encoding';
+import { Toml } from 'effect/encoding';
 import { hosts } from '#/platform-stack';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const palette = { bug: 'd73a4a', enhancement: 'a2eeef' };
 const configs = ['dev', 'ci', 'release', 'deploy'] as const;
 const settings = {
     visibility: 'public',
@@ -38,13 +37,6 @@ const Manifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyStri
 const Uproject = Schema.fromJsonString(Schema.Struct({ EngineAssociation: Schema.optionalKey(Schema.Unknown) }));
 const Release = Schema.String.check(Schema.isPattern(/^[0-9.]+$/u));
 const Feed = Schema.TemplateLiteralParser(['SPARKLE_FEED_URL = ', Schema.URLFromString]);
-const Form = Schema.String.pipe(
-    Schema.decodeTo(Schema.Unknown, {
-        decode: SchemaGetter.transformEffect((text: string, options) => Effect.fromResult(Yaml.parse(text)).pipe(Effect.mapError((cause) => new SchemaIssue.InvalidValue({ expected: 'YAML', cause }, text, options)))),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
-    Schema.decodeTo(Schema.Struct({ description: Schema.NonEmptyString, labels: Schema.NonEmptyArray(Schema.Literals(Struct.keys(palette))) })),
-);
 const Runner = Schema.String.pipe(
     Schema.decodeTo(Schema.Unknown, {
         decode: SchemaGetter.transformEffect((text: string, options) => Effect.fromResult(Toml.parse(text)).pipe(Effect.mapError((cause) => new SchemaIssue.InvalidValue({ expected: 'TOML', cause }, text, options)))),
@@ -87,9 +79,7 @@ const repositoryStack = Effect.fnUntraced(function* (
     { repository: name, project, description, feed: updates }: Effect.Success<typeof identified>,
     { CLOUDFLARE_ACCOUNT_ID: accountId, GITHUB_TOKEN: token, TAILSCALE_ENROLMENT_OAUTH_SECRET: enrolling }: Readonly<Record<'CLOUDFLARE_ACCOUNT_ID' | 'GITHUB_TOKEN' | 'TAILSCALE_ENROLMENT_OAUTH_SECRET', string>>,
 ) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const listed = yield* fs.glob(['.github/ISSUE_TEMPLATE/*.yml', '!**/config.yml'], { root: workspaceRoot });
-    const forms = yield* Effect.forEach(listed, (form) => Effect.flatMap(fs.readFileString(path.join(workspaceRoot, form)), Schema.decodeEffect(Form)));
+    const path = yield* Path.Path;
     const [cloud, organization] = [[project, 'release' satisfies (typeof configs)[number]].join('-'), getZeroTrustOrganizationOutput({ accountId })];
     const { repository, fullName, repoId, alerts, workflowPermissions, doppler, held } = managed(name, { description, project, environments: configs });
     const environments = Record.map(identities, (_, environment) => {
@@ -141,10 +131,13 @@ const repositoryStack = Effect.fnUntraced(function* (
             ),
         };
     });
+    const forge = managed('Parametric_Forge', { description: 'My Nix based repo for nix-darwin configuration, dotfiles, and more', project: 'parametric-forge', secrets: 'macOS machine and Home Manager toolchain secrets', environments: ['dev', 'ci'], branches: { dev_machine: 'dev' } });
+    const pins = new RepositoryEnvironment('Parametric_Forge-pins', { repository: forge.repository, environment: 'pins', deploymentBranchPolicy: { protectedBranches: false, customBranchPolicies: true } });
+    const pinsBranch = new RepositoryEnvironmentDeploymentPolicy('Parametric_Forge-pins-main', { repository: forge.repository, environment: pins.environment, branchPattern: 'main' }).branchPattern;
     const owners = projects.getIamPolicyOutput({ project: cloud }, { dependsOn: apis }).policyData.apply(Schema.decodeUnknownPromise(Policy));
     return {
         repository: fullName,
-        adopted: managed('Parametric_Forge', { description: 'My Nix based repo for nix-darwin configuration, dotfiles, and more', project: 'parametric-forge', secrets: 'macOS machine and Home Manager toolchain secrets', environments: ['dev'], branches: { dev_machine: 'dev' } }),
+        adopted: { ...forge, configs: { pins: new secretssync.GithubActions('parametric-forge-ci', { ...synced, project: forge.doppler, repoName: forge.repository, config: forge.held.ci, environmentName: pins.environment }).config }, environments: { pins: pinsBranch } },
         configs: {
             ci: new secretssync.GithubActions(`${project}-ci`, { ...synced, config: held.ci }).config,
             release: new secretssync.GithubActions(`${project}-release`, { ...synced, config: held.release, environmentName: environments.release.environment }).config,
@@ -155,7 +148,6 @@ const repositoryStack = Effect.fnUntraced(function* (
         feedSecrets,
         alerts,
         workflowPermissions,
-        labels: new IssueLabels(`${name}-labels`, { repository, labels: forms.flatMap(({ description: stated, labels }) => labels.map((label) => ({ name: label, color: palette[label], description: stated }))) }).labels,
         tailnet: tailnet.id,
         updates: new TailnetSettings('tailnet', { devicesAutoUpdatesOn: true, httpsEnabled: true, usersApprovalOn: false, aclsExternallyManagedOn: true, aclsExternalLink: interpolate`https://github.com/${fullName}/blob/HEAD/${path.relative(workspaceRoot, import.meta.filename)}` }).devicesAutoUpdatesOn,
         magicDns: new DnsPreferences('tailnet', { magicDns: true }).magicDns,
