@@ -394,6 +394,9 @@
         },
         {
             "path": "./libs/typescript/web/ui"
+        },
+        {
+            "path": "./libs/typescript/documents/pdf"
         }
     ]
 }
