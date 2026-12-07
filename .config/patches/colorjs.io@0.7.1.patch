@@ -1,0 +1,15 @@
+diff --git a/types/src/ColorSpace.d.ts b/types/src/ColorSpace.d.ts
+index 7b603922cd8236af6ac31c20370f7c2e572272e4..cf16a22a0ba15fefe116de52e99f3c6ddca28a7e 100644
+--- a/types/src/ColorSpace.d.ts
++++ b/types/src/ColorSpace.d.ts
+@@ -135,6 +135,10 @@ export default class ColorSpace {
+ 
+ 	/** The ID used by CSS, such as `display-p3` or `--cam16-jmh` */
+ 	get cssId (): string;
++	/** The id of this space's hue coordinate, or null if the space is not polar */
++	get hueId (): string | null;
++	/** The index of this space's hue coordinate within its coords array, or -1 if the space is not polar */
++	get hueIndex (): number;
+ 	get isPolar (): boolean;
+ 	get isUnbounded (): boolean;
+ 

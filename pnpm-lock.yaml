@@ -648,7 +648,8 @@ overrides:
 patchedDependencies:
   '@leeoniya/ufuzzy@1.0.19': 0e3049ebb3beddbcb20a9da53f2ba459dbe663c8b9ca905f3a562d9d36d1a4c0
   '@types/node@26.6.11': 8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d
-  culori@4.0.2: cfd7b28f49e907b9fd6ea6874e36e705172883d12ad537d13bccdf1ba5f5cf97
+  colorjs.io@0.7.1: af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9
+  culori@4.0.2: 74ea287b757e8cd37431bba7d48476bda390097e764aea23570fc0a7970f62c4
   effect@4.2.1: a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2
   spectral.js@3.0.0: 01bfc3fa333f7e3016588bd3847bcffb96725d36597cf3ec72db84da657844ea
 
@@ -1586,10 +1587,10 @@ importers:
         version: 3.6.0
       colorjs.io:
         specifier: 'catalog:'
-        version: 0.7.1
+        version: 0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9)
       culori:
         specifier: 'catalog:'
-        version: 4.0.2(patch_hash=cfd7b28f49e907b9fd6ea6874e36e705172883d12ad537d13bccdf1ba5f5cf97)
+        version: 4.0.2(patch_hash=74ea287b757e8cd37431bba7d48476bda390097e764aea23570fc0a7970f62c4)
       jscolorengine:
         specifier: 'catalog:'
         version: 1.7.3
@@ -2065,9 +2066,6 @@ importers:
         specifier: 'catalog:'
         version: 10.3.1
     devDependencies:
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
@@ -16189,7 +16187,7 @@ snapshots:
 
   colord@2.14.0: {}
 
-  colorjs.io@0.7.1: {}
+  colorjs.io@0.7.1(patch_hash=af0a87fd03751c1baa6de18f630f0dcb23cfed884fe01dd2bff58b5f1ad5c8f9): {}
 
   columnify@1.6.0:
     dependencies:
@@ -16286,7 +16284,7 @@ snapshots:
     dependencies:
       css-tree: 2.2.1
 
-  culori@4.0.2(patch_hash=cfd7b28f49e907b9fd6ea6874e36e705172883d12ad537d13bccdf1ba5f5cf97): {}
+  culori@4.0.2(patch_hash=74ea287b757e8cd37431bba7d48476bda390097e764aea23570fc0a7970f62c4): {}
 
   data-uri-to-buffer@4.0.1: {}
 
