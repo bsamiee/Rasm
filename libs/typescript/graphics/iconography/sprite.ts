@@ -71,14 +71,20 @@ class Sprite extends Schema.Class<Sprite, { readonly brand: unique symbol }>('Sp
     }
 
     ref(name: string): Option.Option<{ readonly id: string; readonly href: string; readonly viewBox: string }> {
-        return Option.map(Record.get(this.symbols, name), (box) => {
-            const symbolId = `${this.prefix}${name}`;
-            return { id: symbolId, href: `#${symbolId}`, viewBox: box.toViewBox() };
-        });
+        return Option.map(Record.get(this.symbols, name), (box) => makeRef(this.prefix, name, box));
+    }
+
+    refs(): Record.ReadonlyRecord<string, { readonly id: string; readonly href: string; readonly viewBox: string }> {
+        return Record.map(this.symbols, (box, name) => makeRef(this.prefix, name, box));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const makeRef = (prefix: string, name: string, box: Box) => {
+    const id = `${prefix}${name}`;
+    return { id, href: `#${id}`, viewBox: box.toViewBox() } as const;
+};
 
 const validateSymbolEntry = (name: string, master: Master, prefix: string) => {
     if (Option.isNone(decodeSymbolName(name))) {

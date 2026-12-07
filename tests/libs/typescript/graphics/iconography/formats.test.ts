@@ -184,6 +184,8 @@ describe(Sprite, () => {
             const sprite = yield* Sprite.build({ a, 'a-b': ab, 'v1.2': dotted, ns: prefixed }, { prefix: 'ic-', optimize: true });
             assert.strictEqual(Option.getOrUndefined(sprite.id('a')), 'ic-a');
             assert.strictEqual(Option.getOrUndefined(sprite.href('v1.2')), '#ic-v1.2');
+            assert.deepStrictEqual(Option.getOrUndefined(sprite.ref('a')), { id: 'ic-a', href: '#ic-a', viewBox: '0 0 24 24' });
+            assert.deepStrictEqual(sprite.refs()['v1.2'], { id: 'ic-v1.2', href: '#ic-v1.2', viewBox: '0 0 16 16' });
             assert.deepStrictEqual(sprite.symbols['a'], Box.of(0, 0, 24, 24));
             assert.strictEqual(sprite.svg.includes('<svg:') || sprite.svg.includes('display:none'), false);
             assert.strictEqual(sprite.svg.includes('aria-hidden="true"'), true);
