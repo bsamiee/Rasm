@@ -31,7 +31,7 @@ import type {
     UiScrollArgs,
     UiSelectArgument,
 } from 'claude-code';
-import { Array, Data, Duration, Effect, Formatter, Function, Layer, Match, MutableRef, Option, PlatformError, Predicate, PubSub, Record, Ref, Result, Schema, Semaphore, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
+import { Array, Data, Effect, Formatter, Function, Layer, Match, MutableRef, Option, PlatformError, Predicate, PubSub, Record, Ref, Result, Schema, Semaphore, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
 import { Element } from '#/element';
 import { call } from '#/host/call';
 
@@ -86,7 +86,6 @@ interface makeUi<S = never, R = never> {
 
 const PARTS = /(?<=^|, )(?:"(?:[^"\\]|\\.)*"(?=, |$)|(?:(?!, )[^])*)/gu;
 const PAINT_RETRIES = 8;
-const SETTLE_TIMEOUT = Duration.seconds(2);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -241,7 +240,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
             ? open
             : Effect.gen(function* () {
                   const placed = Array.some(yield* listPanes, ({ id, isPlaced }) => id === pane.id && isPlaced);
-                  const settled = PubSub.take(yield* PubSub.subscribe(drawn)).pipe(Effect.repeat({ until: (id) => id === pane.id }), Effect.timeoutOption(SETTLE_TIMEOUT));
+                  const settled = PubSub.take(yield* PubSub.subscribe(drawn)).pipe(Effect.repeat({ until: (id) => id === pane.id }));
                   const settleFirst = placed ? Effect.void : settled.pipe(Effect.andThen(invalidateRender), Effect.andThen(settled));
                   const opened = yield* open;
                   yield* opened.isPlaced && opened.origin === undefined ? settleFirst.pipe(Effect.andThen(call('ui.scroll', pane.id, () => $.ui.scroll({ ...reveal, in: pane.id }), Struct.get('deny')))) : Effect.void;
