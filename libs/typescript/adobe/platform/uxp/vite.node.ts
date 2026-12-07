@@ -73,7 +73,6 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
         build: {
             ssr: 'main.ts',
             sourcemap: true,
-            minify: true,
             target: Record.collect(UxpManifest.engine, (browser, version) => `${browser}${version}`),
             rolldownOptions: {
                 platform: 'neutral',
