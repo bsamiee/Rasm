@@ -6,11 +6,11 @@ import { MediaEncoder } from '#/scripting/application';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Emitter = HostObject({ subscribeToEvent: HostObject.Callable, addEventListener: HostObject.Callable, removeEventListener: HostObject.Callable });
-const Payload = Schema.Struct({ jobId: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Int), isOkToMoveFile: Schema.optionalKey(Schema.Boolean) });
+class Payload extends Schema.Opaque<Payload>()(Schema.Struct({ jobId: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Int), isOkToMoveFile: Schema.optionalKey(Schema.Boolean) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toEvent = ({ containment, RenderQueue }: MediaEncoder['Service'], name: string, { jobId, ...detail }: typeof Payload.Type) => ({
+const toEvent = ({ containment, RenderQueue }: MediaEncoder['Service'], name: string, { jobId, ...detail }: Payload) => ({
     name,
     target: Option.fromUndefinedOr(jobId).pipe(
         Option.flatMap(Option.liftThrowable((id: string): unknown => RenderQueue.getJob(id))),
