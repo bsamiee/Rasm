@@ -1,5 +1,5 @@
 import type { ElementChildren, ElementName, Elements, RasterProps, RenderChildren, RenderSurface } from 'claude-code';
-import { type Effect, Predicate } from 'effect';
+import { Array, type Effect, Predicate } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,20 +21,18 @@ const CELL_BYTES = 12;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Element = {
-    is: <T extends Child<unknown>>(value: T): value is Extract<T, Element<unknown>> => Predicate.hasProperty(value, '_tag') && Object.hasOwn(value, '_tag') && Predicate.isString(value._tag) && !Object.hasOwn(value, 'type'),
+    is: <T extends Child<unknown>>(value: T): value is Extract<T, Element<unknown>> => Predicate.isReadonlyObject(value) && Predicate.hasProperty(value, '_tag') && Predicate.isString(value._tag) && !Predicate.hasProperty(value, 'type'),
     paint: (props: Omit<RasterProps, 'cells'>, cell: (column: number, row: number) => { readonly glyph: string; readonly foreground?: number | undefined; readonly background?: number | undefined }): RasterProps => {
-        const columns = Math.max(0, Math.trunc(props.columns));
-        const rows = Math.max(0, Math.trunc(props.rows));
-        const total = columns * rows;
-        const bytes = new Uint8Array(total * CELL_BYTES);
+        const [columns, rows] = [Math.max(0, Math.trunc(props.columns)), Math.max(0, Math.trunc(props.rows))];
+        const bytes = new Uint8Array(columns * rows * CELL_BYTES);
         const view = new DataView(bytes.buffer);
-        for (let index = 0; index < total; index += 1) {
+        Array.makeBy(columns * rows, (index) => {
             const { glyph, foreground = UNSET, background = UNSET } = cell(index % columns, Math.trunc(index / columns));
             const offset = index * CELL_BYTES;
             view.setUint32(offset, glyph.codePointAt(0) ?? BLANK, true);
             view.setUint32(offset + 4, foreground, true);
             view.setUint32(offset + 8, background, true);
-        }
+        });
         return { ...props, columns, rows, cells: bytes.toBase64() };
     },
 } as const;

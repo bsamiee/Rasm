@@ -1,11 +1,11 @@
 import type { Action } from '@rasm/agent-policy/action';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { Frozen, ToolCallInput, ToolCallResult } from 'claude-code';
-import { Array, Context, Data, DateTime, Effect, Exit, HashMap, Layer, Match, Option, Schema, Struct, SubscriptionRef } from 'effect';
+import { Array, Context, Data, DateTime, Effect, HashMap, Layer, Match, Option, Ref, Schema, Struct, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Command = Pick<typeof Action.cases.Shell.Type, 'command' | 'run'>;
+type Command = Pick<Extract<Action, { readonly _tag: 'Shell' }>, 'command' | 'run'>;
 type Facts = Partial<Pick<Use, 'end' | 'ran' | 'rules' | 'commit' | 'programs' | 'changes'>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -62,36 +62,34 @@ const readResultFacts = (tool: string, answered: Option.Option<ToolCallResult>):
         Option.flatMap((result) => Schema.decodeUnknownOption(ToolAnswer)({ ...result, tool })),
         Option.match({
             onNone: () => ({}),
-            onSome: Match.type<typeof ToolAnswer.Type>().pipe(
-                Match.discriminator('tool')('Write', 'Edit', ({ result: { filePath, staged } }): Facts => (staged === true ? {} : { changes: [new Change({ path: filePath, removed: false })] })),
-                Match.discriminator('tool')('NotebookEdit', ({ result: { notebook_path: path, error } }): Facts => (error === undefined ? { changes: [new Change({ path, removed: false })] } : {})),
-                Match.discriminator('tool')('Bash', ({ result: { gitOperation } }): Facts => (gitOperation?.commit === undefined ? {} : { commit: Option.some(gitOperation.commit.sha) })),
-                Match.exhaustive,
-            ),
+            onSome: (decoded) =>
+                Match.value(decoded).pipe(
+                    Match.discriminator('tool')('Write', 'Edit', ({ result: { filePath, staged } }): Facts => (staged === true ? {} : { changes: [new Change({ path: filePath, removed: false })] })),
+                    Match.discriminator('tool')('NotebookEdit', ({ result: { notebook_path: path, error } }): Facts => (error === undefined ? { changes: [new Change({ path, removed: false })] } : {})),
+                    Match.discriminator('tool')('Bash', ({ result: { gitOperation } }): Facts => (gitOperation?.commit === undefined ? {} : { commit: Option.some(gitOperation.commit.sha) })),
+                    Match.exhaustive,
+                ),
         }),
     );
-const invocationProgram = (invocation: Invocation) => Option.map(invocation.name, (program) => new Program({ program, path: invocation.path, operands: Array.getSomes(invocation.operands.map(Struct.get('word')).map(Struct.get('text'))), cwd: invocation.cwd }));
-const invocationChanges = (invocation: Invocation): readonly Change[] => [...Array.getSomes(invocation.writes.map(Struct.get('text'))).map((path) => new Change({ path, removed: false })), ...Array.getSomes(invocation.deletes.map(Struct.get('text'))).map((path) => new Change({ path, removed: true }))];
 const parseInvocations = (invocations: readonly Invocation[]): Facts => ({
-    programs: Array.getSomes(invocations.map(invocationProgram)),
-    changes: invocations.flatMap(invocationChanges),
+    programs: Array.getSomes(invocations.map((invocation) => Option.map(invocation.name, (program) => new Program({ program, path: invocation.path, operands: Array.getSomes(invocation.operands.map(Struct.get('word')).map(Struct.get('text'))), cwd: invocation.cwd })))),
+    changes: invocations.flatMap((invocation) => [...Array.getSomes(invocation.writes.map(Struct.get('text'))).map((path) => new Change({ path, removed: false })), ...Array.getSomes(invocation.deletes.map(Struct.get('text'))).map((path) => new Change({ path, removed: true }))]),
 });
 const claimUse = Effect.fnUntraced(function* (uses: SubscriptionRef.SubscriptionRef<HashMap.HashMap<string, Use>>, e: Frozen<ToolCallInput>, asked: Option.Option<Command>) {
     const start = yield* DateTime.now;
     const use = new Use({ call: e.tool_use_id, agent: Option.fromUndefinedOr(e.agentId), tool: e.tool, asked, ran: asked, rules: [], start, end: Option.none(), commit: Option.none(), programs: [], changes: [] });
     return yield* SubscriptionRef.modify(uses, (held) => (HashMap.has(held, use.call) ? [Option.none<string>(), held] : [Option.some(use.call), HashMap.set(held, use.call, use)]));
 });
-const finishUse = Effect.fnUntraced(function* (uses: SubscriptionRef.SubscriptionRef<HashMap.HashMap<string, Use>>, tool: string, owned: Option.Option<string>, exit: Exit.Exit<ToolCallResult, unknown>) {
-    if (Option.isSome(owned)) {
-        yield* applyFacts(uses, owned.value, { ...readResultFacts(tool, Exit.getSuccess(exit)), end: Option.some(yield* DateTime.now) });
-    }
-});
-const trackUse = <E, R>(uses: SubscriptionRef.SubscriptionRef<HashMap.HashMap<string, Use>>, e: Frozen<ToolCallInput>, asked: Option.Option<Command>, run: Effect.Effect<ToolCallResult, E, R>) =>
-    Effect.acquireUseRelease(
-        claimUse(uses, e, asked),
-        () => run,
-        (owned, exit) => finishUse(uses, e.tool, owned, exit),
+const trackUse = Effect.fnUntraced(function* <E, R>(uses: SubscriptionRef.SubscriptionRef<HashMap.HashMap<string, Use>>, e: Frozen<ToolCallInput>, asked: Option.Option<Command>, run: Effect.Effect<ToolCallResult, E, R>) {
+    const captured = yield* Ref.make(Option.none<ToolCallResult>());
+    yield* Effect.acquireRelease(claimUse(uses, e, asked), (owned) =>
+        Option.match(owned, {
+            onNone: () => Effect.void,
+            onSome: (call) => Effect.all([DateTime.now, Ref.get(captured)]).pipe(Effect.flatMap(([now, result]) => applyFacts(uses, call, { ...readResultFacts(e.tool, result), end: Option.some(now) }))),
+        }),
     );
+    return yield* Effect.tap(run, (result) => Ref.set(captured, Option.some(result)));
+}, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -10,7 +10,6 @@ type Failure = Hooks['Failure'];
 type HookEventName = Hooks['HookEventName'];
 type Proceed<N extends HookEventName | 'tool.run'> = Hooks<N>['Proceed'];
 type Hook<N extends HookEventName, R> = Hooks<N, R>['Hook'];
-type TurnStepNext = Hooks['TurnStepNext'];
 type TurnStepHook<R> = Hooks<HookEventName, R>['TurnStepHook'];
 type HookTable<R> = Hooks<HookEventName, R>['ModHookTable'];
 type ToolsFor<A> = Hooks<HookEventName, A>['ToolsFor'];
@@ -28,10 +27,7 @@ interface Mod<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>> {
 }
 type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Hooks<HookEventName, A, Extra, S, T>['FirstMod'];
 type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Hooks<HookEventName, R, B, never, T>['ExtraMod'];
-type CombinedMod<A, S> = Omit<Mod<A, S>, 'layer' | 'hooks'> & {
-    readonly layer: Layer.Layer<A, Failure, Provided>;
-    readonly hooks: Required<HookTable<NoInfer<A> | Provided>>;
-};
+type CombinedMod<A, S> = Omit<Mod<A, S>, 'layer' | 'hooks'> & { readonly layer: Layer.Layer<A, Failure, Provided>; readonly hooks: Required<HookTable<NoInfer<A> | Provided>> };
 type LayerInput = Hooks['LayerInput'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -40,25 +36,33 @@ const toUnknownError = (error: Failure) => (Cause.isUnknownError(error) ? error 
 const chainHook =
     <N extends HookEventName, R>(name: N, outer: Hook<N, R>, inner: Hook<N, R>): Hook<N, R> =>
     (e, next) =>
-        Effect.contextWith((context: Context.Context<R>) => {
-            const onward: Proceed<N> = Hooks.attachNextMeta((input: Frozen<Args<N>>) => inner(input, next).pipe(Effect.provideContext(context), Effect.mapError(Hooks.toPlatformError(name))), next);
-            return outer(e, onward);
-        });
+        Effect.contextWith((context: Context.Context<R>) =>
+            outer(
+                e,
+                Hooks.attachNextMeta((input: Frozen<Args<N>>) => inner(input, next).pipe(Effect.provideContext(context), Effect.mapError(Hooks.toPlatformError(name))), next),
+            ),
+        );
 const chainTurnStep =
     <R>(outer: TurnStepHook<R>, inner: TurnStepHook<R>): TurnStepHook<R> =>
     (e, next) =>
-        Channel.contextWith((context: Context.Context<R>) => {
-            const onward: TurnStepNext = Object.assign(
-                Hooks.attachNextMeta((input: Frozen<Args<'turn.step'>>) => inner(input, next).pipe(Channel.provideContext(context), Channel.mapError(toUnknownError)), next),
-                { reply: next.reply },
-            );
-            return outer(e, onward);
-        });
+        Channel.contextWith((context: Context.Context<R>) =>
+            outer(
+                e,
+                Object.assign(
+                    Hooks.attachNextMeta((input: Frozen<Args<'turn.step'>>) => inner(input, next).pipe(Channel.provideContext(context), Channel.mapError(toUnknownError)), next),
+                    { reply: next.reply },
+                ),
+            ),
+        );
 const chainAll = <H>(hooks: readonly H[], chain: (outer: H, inner: H) => H) => (Array.isReadonlyArrayNonEmpty(hooks) ? hooks.reduce(chain) : undefined);
-const mergeEvent = <N extends HookEventName, R>(tables: readonly { readonly [K in N]?: Hook<K, R> | undefined }[], name: N) => {
-    const hooks: readonly Hook<N, R>[] = tables.map((table) => table[name]).filter(Predicate.isNotUndefined);
-    return chainAll(hooks, (outer, inner) => chainHook(name, outer, inner));
-};
+const mergeEvent = <N extends HookEventName, R>(tables: readonly { readonly [K in N]?: Hook<K, R> | undefined }[], name: N) =>
+    chainAll<Hook<N, R>>(
+        tables.flatMap((table) => {
+            const hook: Hook<N, R> | undefined = table[name];
+            return hook === undefined ? [] : [hook];
+        }),
+        (outer, inner) => chainHook(name, outer, inner),
+    );
 const mergeHooks = <R>(tables: readonly HookTable<R>[]): Required<HookTable<R>> => ({
     'session.start': mergeEvent(tables, 'session.start'),
     'session.end': mergeEvent(tables, 'session.end'),
