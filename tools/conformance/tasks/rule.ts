@@ -11,7 +11,7 @@ import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { createAncestorAwareIgnoreChecker, createIgnoreChainResolver } from 'nx/src/utils/ignore';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
-import { Support } from '#/support';
+import { ancestorDirectories } from '#/directories';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -52,7 +52,7 @@ const collectStrings = (value: unknown, at: string): readonly (readonly [at: str
         Match.orElse(() => []),
     );
 
-const literalFolder = (output: string) => Array.findFirst(Support.ancestorDirectories(posix.normalize(normalizePath(output))), (at) => escapeGlob(at) === at);
+const literalFolder = (output: string) => Array.findFirst(ancestorDirectories(posix.normalize(normalizePath(output))), (at) => escapeGlob(at) === at);
 
 const extractCwds = (merged: unknown): readonly string[] =>
     Schema.decodeUnknownOption(RunOptions)(merged).pipe(
@@ -190,7 +190,7 @@ const rule = createConformanceRule({
                 ...outputFolders
                     .filter(({ base }) => paths.isContained(base))
                     .flatMap((inner) =>
-                        Support.ancestorDirectories(inner.base)
+                        ancestorDirectories(inner.base)
                             .flatMap((folder) => writersByFolder[folder] ?? [])
                             .filter((outer) => outer.owner !== inner.owner)
                             .map((outer) => ({ sourceProject: outer.project, message: `${outer.label} writes ${outer.base}, which holds ${inner.base} of ${inner.label}` })),

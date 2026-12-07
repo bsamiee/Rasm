@@ -7,7 +7,7 @@ import { paths } from '@rasm/nx/paths';
 import { Ajv } from 'ajv';
 import { Array, Cause, Effect, Formatter, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
-import { Support } from '#/support';
+import { formatJson } from '#/diagnostic';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -17,6 +17,7 @@ const COLLECTION_FIELDS = ['executors', 'generators'] as const;
 const PRIVATE_PUBLISH_FIELDS = ['publishConfig', 'license', 'repository'] as const;
 const REMOVED_TS_OPTIONS = ['baseUrl', 'out', 'outFile', 'charset', 'downlevelIteration', 'importsNotUsedAsValues', 'keyofStringsOnly', 'noImplicitUseStrict', 'noStrictGenericChecks', 'preserveValueImports', 'suppressExcessPropertyErrors', 'suppressImplicitAnyIndexErrors'] as const;
 const TSCONFIG_FILE = /^tsconfig(?:\..+)?\.json$/u;
+const SOURCE_TS_EXPORT = /(?<!\.d)\.[cm]?tsx?$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -78,19 +79,22 @@ const METADATA_CHECKS = [
 
 const readJson = <A>(tree: Tree, file: string, schema: Schema.Decoder<A, never>): Option.Option<A> => Option.fromNullishOr(tree.read(file, 'utf-8')).pipe(Option.flatMap(Option.liftThrowable((text: string): unknown => parseJson(text))), Option.flatMap(Schema.decodeUnknownOption(schema)));
 
-const concreteExportTargets = (value: unknown): readonly string[] =>
+const exportTargetStrings = (value: unknown): readonly string[] =>
     Match.value(value).pipe(
-        Match.when(Predicate.isString, (entry) => {
-            const normalized = posix.normalize(normalizePath(entry));
-            return !normalized.includes('*') && normalized !== 'dist' && !normalized.startsWith('dist/') ? [entry] : [];
-        }),
-        Match.when(Predicate.isReadonlyObject, (record) => Record.values(record).flatMap(concreteExportTargets)),
+        Match.when(Predicate.isString, (entry) => [entry]),
+        Match.when(Predicate.isReadonlyObject, (record) => Record.values(record).flatMap(exportTargetStrings)),
         Match.orElse(Array.empty<string>),
     );
 
+const concreteExportTargets = (value: unknown): readonly string[] =>
+    exportTargetStrings(value).filter((entry) => {
+        const normalized = posix.normalize(normalizePath(entry));
+        return !normalized.includes('*') && normalized !== 'dist' && !normalized.startsWith('dist/');
+    });
+
 const subpathSymmetryViolations = (name: string, field: 'exports' | 'imports', source: Record.ReadonlyRecord<string, unknown>, published: Record.ReadonlyRecord<string, unknown>) => [
-    ...Array.difference(Record.keys(source), Record.keys(published)).map((key) => ({ sourceProject: name, message: `${name} publishConfig.${field} is missing subpath ${Support.formatJson(key)} declared in ${field}` })),
-    ...Array.difference(Record.keys(published), Record.keys(source)).map((key) => ({ sourceProject: name, message: `${name} publishConfig.${field} declares extra subpath ${Support.formatJson(key)} absent from ${field}` })),
+    ...Array.difference(Record.keys(source), Record.keys(published)).map((key) => ({ sourceProject: name, message: `${name} publishConfig.${field} is missing subpath ${formatJson(key)} declared in ${field}` })),
+    ...Array.difference(Record.keys(published), Record.keys(source)).map((key) => ({ sourceProject: name, message: `${name} publishConfig.${field} declares extra subpath ${formatJson(key)} absent from ${field}` })),
 ];
 
 const collectionViolations = (tree: Tree, name: string, root: string, manifest: PackageManifest) =>
@@ -106,7 +110,7 @@ const collectionViolations = (tree: Tree, name: string, root: string, manifest: 
                           onSome: (parsed) =>
                               Record.toEntries(parsed[field] ?? {}).flatMap(([entryName, entry]) => {
                                   const schemaPath = Predicate.isString(entry) || entry.schema === undefined ? undefined : joinPathFragments(collectionDirectory, entry.schema);
-                                  return schemaPath === undefined || tree.exists(schemaPath) ? [] : [{ sourceProject: name, message: `${name} ${field} entry ${Support.formatJson(entryName)} schema points to missing file ${schemaPath}` }];
+                                  return schemaPath === undefined || tree.exists(schemaPath) ? [] : [{ sourceProject: name, message: `${name} ${field} entry ${formatJson(entryName)} schema points to missing file ${schemaPath}` }];
                               }),
                       })
                     : [{ sourceProject: name, message: `${name} ${field} points to missing file ${collectionPath}` }];
@@ -121,7 +125,7 @@ const exportAndImportViolations = (tree: Tree, name: string, root: string, { exp
               concreteExportTargets(target)
                   .map((entry) => joinPathFragments(root, entry))
                   .filter((resolved) => !tree.exists(resolved))
-                  .map((resolved) => ({ sourceProject: name, message: `${name} exports[${Support.formatJson(subpath)}] points to missing file ${resolved}` })),
+                  .map((resolved) => ({ sourceProject: name, message: `${name} exports[${formatJson(subpath)}] points to missing file ${resolved}` })),
           )
         : []),
     ...(rawImports !== undefined && publishConfig?.exports !== undefined && publishConfig.imports === undefined ? [{ sourceProject: name, message: `${name} declares imports without publishConfig.imports on a package with publishConfig.exports` }] : []),
@@ -143,6 +147,7 @@ const publishDisciplineViolations = (tree: Tree, name: string, root: string, man
             ...(manifest.files === undefined || manifest.files.length === 0 ? [{ sourceProject: name, message: `${name} is publishable and omits files` }] : []),
             ...(manifest.publishConfig === undefined ? [{ sourceProject: name, message: `${name} is publishable and omits publishConfig` }] : []),
             ...(manifest.name?.startsWith('@') === true && manifest.publishConfig !== undefined && manifest.publishConfig.access === undefined ? [{ sourceProject: name, message: `${name} is a scoped publishable package and omits publishConfig.access` }] : []),
+            ...(exportTargetStrings(manifest.exports).some((entry) => SOURCE_TS_EXPORT.test(entry)) && manifest.publishConfig?.exports === undefined ? [{ sourceProject: name, message: `${name} is publishable and exports TypeScript source files without publishConfig.exports` }] : []),
         ]),
         Match.orElse(Array.empty<{ readonly sourceProject: string; readonly message: string }>),
     );
@@ -168,7 +173,7 @@ const tsconfigViolations = (tree: Tree, name: string, root: string) =>
                     ...(compilerOptions?.noEmit !== true && isRedundantDistExclude(exclude) ? [{ sourceProject: name, message: `${name} sets redundant single-element exclude ["dist"] in ${tsconfigPath}, TypeScript excludes outDir automatically` }] : []),
                     ...Struct.keys(RemovedTsOptions.fields)
                         .filter((option) => compilerOptions?.[option] !== undefined)
-                        .map((option) => ({ sourceProject: name, message: `${name} sets removed TypeScript 6 compilerOptions.${option} in ${tsconfigPath}` })),
+                        .map((option) => ({ sourceProject: name, message: `${name} sets removed TypeScript compilerOptions.${option} in ${tsconfigPath}` })),
                 ],
             });
         });
@@ -235,7 +240,7 @@ const rule = createConformanceRule({
                 ...nodes.flatMap(({ name, data: { metadata } }) =>
                     METADATA_CHECKS.flatMap(({ field, valid, hint }) => {
                         const value: unknown = metadata?.[field];
-                        return value === undefined || valid(value) ? [] : [{ sourceProject: name, message: `${name} states invalid metadata.${field} ${Support.formatJson(value)}, ${hint}` }];
+                        return value === undefined || valid(value) ? [] : [{ sourceProject: name, message: `${name} states invalid metadata.${field} ${formatJson(value)}, ${hint}` }];
                     }),
                 ),
                 ...packageViolations(tree, nodes),

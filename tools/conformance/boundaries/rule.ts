@@ -4,7 +4,7 @@ import type boundaries from '@nx/conformance/enforce-project-boundaries';
 import type { ProjectGraph, ProjectGraphProjectNode } from '@nx/devkit';
 import { paths } from '@rasm/nx/paths';
 import { Array, Option, Record } from 'effect';
-import { Support } from '#/support';
+import { ancestorDirectories } from '#/directories';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ const buildLayeredGraph = ({ nodes, dependencies, externalNodes }: ProjectGraph,
     const folders = new Set([...Record.keys(normalizedLayers), ...Record.values(normalizedLayers).flatMap(({ dependsOn }) => dependsOn)]);
     const projectRoots = new Set(Record.values(nodes).map(({ data }) => paths.normalizeRoot(data.root)));
     const classified = Record.map(nodes, (node) => {
-        const chain = Support.ancestorDirectories(node.data.root);
+        const chain = ancestorDirectories(node.data.root);
         const layer = chain.find((directory) => folders.has(directory));
         const constraint = Option.fromUndefinedOr(layer).pipe(
             Option.flatMap((found) => Option.fromUndefinedOr(normalizedLayers[found]).pipe(Option.map((row) => ({ found, row })))),
