@@ -1,5 +1,5 @@
 import { Signal } from '@rasm/process/signal';
-import type { Child, ChildSignal, EngineInterface, FsBytes, FsStat, FsStatOptions, HttpStreamChunk, ProcessSpawnResult } from 'claude-code';
+import type { ChildSignal, EngineInterface, FsBytes, FsStat, FsStatOptions, HttpStreamChunk, ProcessSpawnResult } from 'claude-code';
 import { Array, Boolean, Bytes, ByteSize, Cause, Clock, ConfigProvider, DateTime, Deferred, Duration, Effect, Exit, type Fiber, FileSystem, Function, Layer, Logger, Match, Option, Path, PlatformError, Predicate, Queue, Record, Redacted, Result, Scheduler, Sink, Stream, Struct } from 'effect';
 import { Headers, HttpClient, HttpClientError, HttpClientResponse } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
@@ -64,12 +64,10 @@ function makePlatform($: EngineInterface) {
     const stat = (path: string, options?: FsStatOptions) => call('fs.stat', path, () => $.fs.stat(path, options));
     const list = (path: string) => call('fs.list', path, () => $.fs.list(path));
     const readChunk = (path: string, range: { readonly offset?: number; readonly length?: number }) => call('fs.read', path, () => $.fs.read(path, { as: 'bytes', ...range })).pipe(Effect.map(decodeBytesPiece));
-    const signalChild = (token: Child, program: string, signal: ChildSignal['signal'], exit: Deferred.Deferred<ProcessSpawnResult, PlatformError.PlatformError>) =>
-        call('process.signal', program, () => $.process.signal({ token, signal, to: 'group' })).pipe(Effect.catch((error) => Effect.when(error, exit.pipe(Deferred.isDone, Effect.map(Boolean.not)))));
-    const storeCall = <A>(method: keyof EngineInterface['store'], kvMethod: string, key: string | undefined, run: () => PromiseLike<A>) =>
-        call(`store.${method}`, key ?? $.plugin.name, run).pipe(Effect.mapError((cause) => new KeyValueStore.KeyValueStoreError({ method: kvMethod, ...(key === undefined ? {} : { key }), message: cause.message, cause })));
-    const keys = storeCall('keys', 'keys', undefined, () => $.store.keys());
-    const removeKey = (key: string) => storeCall('delete', 'remove', key, () => $.store.delete(key));
+    const storeCall = <A>({ method, operation = method, key, run }: { readonly method: keyof EngineInterface['store']; readonly operation?: string; readonly key?: string; readonly run: () => PromiseLike<A> }) =>
+        call(`store.${method}`, key ?? $.plugin.name, run).pipe(Effect.mapError((cause) => new KeyValueStore.KeyValueStoreError({ method: operation, ...(key === undefined ? {} : { key }), message: cause.message, cause })));
+    const keys = storeCall({ method: 'keys', run: () => $.store.keys() });
+    const removeKey = (key: string) => storeCall({ method: 'delete', operation: 'remove', key, run: () => $.store.delete(key) });
     const walkDirectory = (folder: string, prefix: string): Effect.Effect<string[], PlatformError.PlatformError> =>
         Effect.flatMap(list(folder), (entries) =>
             Effect.forEach(entries, ({ name, kind, isLink }) => {
@@ -213,6 +211,8 @@ function makePlatform($: EngineInterface) {
             const endOnDone = Effect.when(Effect.ignore(endInput), Effect.succeed(direct || (options.stdin.endOnDone ?? true)));
             const readNext = call('process.read', program, () => $.process.read({ token, as: 'bytes' }));
             const exit = yield* Deferred.make<ProcessSpawnResult, PlatformError.PlatformError>();
+            const running = exit.pipe(Deferred.isDone, Effect.map(Boolean.not));
+            const signalChild = (signal: ChildSignal['signal']) => call('process.signal', program, () => $.process.signal({ token, signal, to: 'group' })).pipe(Effect.catch((error) => Effect.when(error, running)));
             const readPiece = Effect.flatMap(readNext, (piece) => ('exit' in piece ? exit.pipe(Deferred.succeed(piece.exit), Effect.as(true)) : Option.match(queues[piece.stream], { onNone: () => Effect.succeed(false), onSome: (queue) => Effect.as(Queue.offer(queue, decodeBytesPiece(piece)), false) })));
             yield* readPiece.pipe(
                 Effect.repeat({ until: (ended) => ended }),
@@ -243,14 +243,11 @@ function makePlatform($: EngineInterface) {
                 exitStatus: Effect.map(ended, ({ code, signal }): ChildProcessSpawner.ExitStatus =>
                     code === null ? { _tag: 'Signaled', signal: Option.fromNullOr(signal).pipe(Option.flatMap(Signal.parse), Option.getOrElse(Function.constant('SIGTERM' as const))) } : { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(code) },
                 ),
-                isRunning: exit.pipe(Deferred.isDone, Effect.map(Boolean.not)),
+                isRunning: running,
                 kill: (killOptions) =>
                     Match.value(killOptions?.killSignal ?? 'SIGTERM').pipe(
                         Match.when(Match.is('SIGTERM', 'SIGKILL', 'SIGINT', 'SIGHUP', 'SIGQUIT', 'SIGUSR1', 'SIGUSR2', 'SIGSTOP', 'SIGCONT', 'SIGWINCH'), (requested) =>
-                            Effect.andThen(signalChild(token, program, requested, exit), awaitExit.pipe(Effect.timeoutOrElse({ duration: killOptions?.forceKillAfter ?? Duration.infinity, orElse: () => Effect.andThen(signalChild(token, program, 'SIGKILL', exit), awaitExit) }))).pipe(
-                                Effect.when(exit.pipe(Deferred.isDone, Effect.map(Boolean.not))),
-                                Effect.asVoid,
-                            ),
+                            signalChild(requested).pipe(Effect.andThen(awaitExit.pipe(Effect.timeoutOrElse({ duration: killOptions?.forceKillAfter ?? Duration.infinity, orElse: () => Effect.andThen(signalChild('SIGKILL'), awaitExit) }))), Effect.when(running), Effect.asVoid),
                         ),
                         Match.orElse((requested) => unsupportedOption('ChildProcess', 'kill', `signal ${requested}`)),
                     ),
@@ -278,12 +275,8 @@ function makePlatform($: EngineInterface) {
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(spawner),
         Layer.succeed(KeyValueStore.KeyValueStore)(
             KeyValueStore.makeStringOnly({
-                get: (key) =>
-                    Effect.map(
-                        storeCall('get', 'get', key, () => $.store.get(key)),
-                        (value) => (Predicate.isString(value) ? value : undefined),
-                    ),
-                set: (key, value) => storeCall('set', 'set', key, () => $.store.set(key, value)),
+                get: (key) => Effect.map(storeCall({ method: 'get', key, run: () => $.store.get(key) }), (value) => (Predicate.isString(value) ? value : undefined)),
+                set: (key, value) => storeCall({ method: 'set', key, run: () => $.store.set(key, value) }),
                 remove: removeKey,
                 clear: Effect.flatMap(keys, Effect.forEach(removeKey, { discard: true })),
                 size: Effect.map(keys, Array.length),
