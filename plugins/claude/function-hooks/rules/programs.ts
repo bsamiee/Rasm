@@ -1,17 +1,10 @@
 import { Policy } from '@rasm/agent-policy/policy';
-import type { Invocation } from '@rasm/shell/invocation';
-import { Array, Effect, Option, Record, Schema } from 'effect';
+import { Array, Effect, Option, Schema } from 'effect';
 import { execute } from '#/rules/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SED_SUBSTITUTION = /^s(?<mark>[^\w\s\\]).*\k<mark>.*\k<mark>[gpiI\d]*$/su;
-const stringLiteral = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/gu;
-const languages = {
-    awk: { aliases: ['gawk', 'mawk'], effects: /\bprintf?\b[^;}\n]*\||\|\s*getline\b|\bsystem\s*\(/u },
-    python: { aliases: ['python3'], effects: /\bshutil\.rmtree\(|\bos\.(?:system|popen|remove|removedirs)\(|\.(?:unlink|rmdir)\(/u },
-    node: { aliases: [], effects: /\bchild_process\b|\b(?:unlink|rm|rmdir)(?:Sync)?\(/u },
-} as const;
 const homebrewInstall = {
     reason: 'installs outside Parametric_Forge, whose next switch uninstalls unlisted packages',
     values: {
@@ -29,21 +22,6 @@ const InfoPlist = Schema.fromJsonString(Schema.Struct({ CFBundlePackageType: Sch
 // --- [RULES] ---------------------------------------------------------------------------
 
 const programs = new Policy({
-    ...Record.fromEntries(
-        Record.collect(languages, (program, { aliases, effects }) => [
-            `code.${program}`,
-            {
-                program,
-                aliases,
-                decide: (invocation: Invocation) => {
-                    const inline = invocation.arguments.collect('code').flatMap(({ words }) => Array.take(words, 1).map(({ text }) => text));
-                    const fed = invocation.stdin._tag === 'Text' && Option.exists(invocation.arguments.input, ({ roles }) => roles.includes('code')) ? [invocation.stdin.text] : [];
-                    const written = Option.match(Option.all([...inline, ...fed]), { onNone: () => '', onSome: Array.join('\n') });
-                    return effects.test(written.replaceAll(stringLiteral, '""')) ? [Policy.Verdict.Deny({ subject: `${program} inline code`, reason: 'runs commands or deletes files, unjudged', values: { instead: 'run each as its own shell command' } })] : [];
-                },
-            },
-        ]),
-    ),
     'git.worktree.second': { program: 'git', path: ['worktree', 'add'], when: ['-f', '--force'], deny: 'overrides the refusal of a branch or path another worktree holds', values: { instead: 'drop it, or work in the worktree `git worktree list` shows' } },
     'git.reflog.delete': { program: 'git', path: ['reflog', ['delete', 'drop', 'expire']], deny: 'erases the record that recovers lost commits', values: { instead: 'run git gc, which expires entries past gc.reflogExpire' } },
     'sed.suffix': {
