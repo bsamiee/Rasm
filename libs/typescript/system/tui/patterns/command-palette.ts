@@ -1,6 +1,6 @@
 import { OpenTui, OpenTuiSubscription } from '@effect/ui-opentui';
 import { Query } from '@rasm/search/query';
-import { Array, Schema } from 'effect';
+import { Array, Match, Number, Option, Predicate, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { AppShell } from '#/patterns/shell';
 import { TuiTokens } from '#/theme/tokens';
@@ -10,38 +10,31 @@ import { TuiTokens } from '#/theme/tokens';
 class Command extends Schema.Opaque<Command>()(Schema.Struct({ id: Schema.String, title: Schema.String, category: Schema.optionalKey(Schema.String), keywords: Schema.String.pipe(Schema.Array, Schema.optionalKey), shortcut: Schema.optionalKey(Schema.String), disabled: Schema.optionalKey(Schema.Boolean) })) {}
 
 const State = Schema.Struct({ open: Schema.Boolean, query: Schema.String, cursor: Schema.Int });
-const Message = UiSchema.TaggedEnum({ Opened: {}, Closed: {}, QueryChanged: { value: Schema.String }, MovedNext: {}, MovedPrevious: {}, Confirmed: {}, ClickedItem: { id: Schema.String } });
+const Message = UiSchema.TaggedEnum({ Opened: {}, Closed: {}, QueryChanged: { value: Schema.String }, Moved: { offset: Schema.Int }, Confirmed: {}, ClickedItem: { id: Schema.String } });
 const Event = UiSchema.TaggedEnum({ Executed: { id: Schema.String }, Dismissed: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const clampCursor = (cursor: number, length: number): number => (length <= 0 ? 0 : Math.max(0, Math.min(length - 1, cursor)));
 
 const rank = (query: string, commands: readonly Command[]): readonly Command[] =>
     Query.default
         .index(
             commands.filter((command) => command.disabled !== true),
-            (command) => [command.title, ...(command.category === undefined ? [] : [command.category]), ...(command.keywords ?? [])],
+            (command) => [command.title, command.category, ...(command.keywords ?? [])].filter(Predicate.isNotUndefined),
         )
         .rank(query);
 
-const triggerShortcuts = <Msg>(onOpen: Msg, options?: { readonly colon?: boolean | undefined }): ReturnType<typeof AppShell.shortcuts<Msg>> => [
-    { key: 'k', mod: true, message: onOpen, label: 'commands', whileTyping: true },
-    ...(options?.colon === false ? [] : [{ key: ':', message: onOpen, label: 'commands', whileTyping: false }]),
-];
+const triggerShortcuts = <Msg>(onOpen: Msg, { colon = true }: { readonly colon?: boolean | undefined } = {}) => [{ key: 'k', mod: true, message: onOpen, label: 'commands', whileTyping: true }, ...(colon ? [{ key: ':', message: onOpen, label: 'commands', whileTyping: false }] : [])];
 
-const openShortcuts = <Msg>(handlers: { readonly close: Msg; readonly next: Msg; readonly previous: Msg; readonly confirm: Msg }): ReturnType<typeof AppShell.shortcuts<Msg>> => [
-    { key: 'escape', message: handlers.close, label: 'close', whileTyping: true },
-    { key: 'down', message: handlers.next, label: 'next', repeat: true, whileTyping: true },
-    { key: 'up', message: handlers.previous, label: 'prev', repeat: true, whileTyping: true },
-    { key: 'return', message: handlers.confirm, label: 'run', whileTyping: true },
+const openShortcuts = <Msg>(messages: { readonly close: Msg; readonly next: Msg; readonly previous: Msg; readonly confirm: Msg }) => [
+    { key: 'escape', message: messages.close, label: 'close', whileTyping: true },
+    { key: 'down', message: messages.next, label: 'next', repeat: true, whileTyping: true },
+    { key: 'up', message: messages.previous, label: 'prev', repeat: true, whileTyping: true },
+    { key: 'return', message: messages.confirm, label: 'run', whileTyping: true },
 ];
-
-const PALETTE_HINTS = AppShell.hintsFrom(openShortcuts({ close: 0, next: 0, previous: 0, confirm: 0 }));
 
 const render = <Msg>(
     h: OpenTui.H<Msg>,
-    options: (typeof State)['Type'] & {
+    options: Omit<(typeof State)['Type'], 'open'> & {
         readonly commands: readonly Command[];
         readonly placeholder?: string | undefined;
         readonly title?: string | undefined;
@@ -52,15 +45,12 @@ const render = <Msg>(
         readonly onSelectItem?: ((id: string) => Msg) | undefined;
     },
 ) => {
-    if (!options.open) {
-        return h.box.visible(false);
-    }
     const tokens = options.tokens ?? TuiTokens.dark;
     const maxVisible = options.maxVisible ?? 10;
     const visible = Array.take(rank(options.query, options.commands), maxVisible);
-    const active = clampCursor(options.cursor, visible.length);
+    const active = Number.clamp(options.cursor, { minimum: 0, maximum: Math.max(0, visible.length - 1) });
     return h.box
-        .style({ ...tokens.panelStyle({ focused: true, elevated: true }), position: 'absolute', top: 2, left: '15%', width: '70%', zIndex: 100, flexDirection: 'column', paddingX: 1, paddingY: 1, gap: 1, ...(tokens.surface.overlay === undefined ? undefined : { backgroundColor: tokens.surface.overlay }) })
+        .style({ ...tokens.panelStyle({ focused: true, surface: 'overlay' }), position: 'absolute', top: 2, left: '15%', width: '70%', zIndex: 100, flexDirection: 'column', paddingX: 1, paddingY: 1, gap: 1 })
         .title(options.title ?? 'Command Palette')
         .children(
             h.input
@@ -74,31 +64,24 @@ const render = <Msg>(
                 Array.isReadonlyArrayEmpty(visible)
                     ? h.text.style(tokens.textStyle('muted')).children('No matching commands')
                     : visible.map((command, index) => {
-                          const selected = index === active;
-                          const rowStyle = selected ? tokens.selectedRowStyle(true) : { box: {}, text: tokens.textStyle('primary') };
-                          const row = h.box
+                          const row = tokens.rowStyle({ selected: index === active, focused: true });
+                          const box = h.box
                               .key(command.id)
-                              .style({ ...rowStyle.box, flexDirection: 'row', justifyContent: 'space-between', width: '100%', paddingX: 1 })
+                              .style({ ...row.box, flexDirection: 'row', justifyContent: 'space-between', width: '100%', paddingX: 1 })
                               .children(
-                                  h.box
-                                      .style({ flexDirection: 'row', gap: 1 })
-                                      .children(
-                                          h.text.style(selected ? rowStyle.text : tokens.textStyle('muted')).children(selected ? tokens.chrome.selectionIndicator : ' '),
-                                          command.category !== undefined && h.text.style(tokens.textStyle('accent')).children(`[${command.category}]`),
-                                          h.text.style(rowStyle.text).children(command.title),
-                                      ),
+                                  h.box.style({ flexDirection: 'row', gap: 1 }).children(h.text.style(row.text).children(row.marker), command.category !== undefined && h.text.style(tokens.textStyle('accent')).children(`[${command.category}]`), h.text.style(row.text).children(command.title)),
                                   command.shortcut !== undefined && h.text.style(tokens.textStyle('muted')).children(command.shortcut),
                               );
-                          return options.onSelectItem === undefined ? row : row.on('mousedown', options.onSelectItem(command.id));
+                          return options.onSelectItem === undefined ? box : box.on('mousedown', options.onSelectItem(command.id));
                       }),
             ),
-            AppShell.hintBar(h, PALETTE_HINTS, tokens, 'palette-hint'),
+            AppShell.hintBar(h, AppShell.hintsFrom(openShortcuts({ close: 0, next: 0, previous: 0, confirm: 0 })), tokens),
         );
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const initialState = (open = false) => ({ open, query: '', cursor: 0 });
+const initial = (open: boolean) => ({ open, query: '', cursor: 0 });
 
 const component = OpenTui.component({
     name: 'CommandPalette',
@@ -115,33 +98,33 @@ const component = OpenTui.component({
     message: Message,
     events: Event,
 }).make({
-    init: ($) => initialState($.props.open === true),
-    onPropsChange: (props, previous) => {
-        if (props.open === previous.open || props.open === undefined) {
-            return;
-        }
-        return props.open ? Message.Opened() : Message.Closed();
-    },
+    init: ($) => initial($.props.open === true),
+    onPropsChange: ({ open }, previous) =>
+        Match.value({ open, changed: open !== previous.open }).pipe(
+            Match.when({ open: true, changed: true }, () => Message.Opened()),
+            Match.when({ open: false, changed: true }, () => Message.Closed()),
+            Match.orElse(() => undefined),
+        ),
     update: ($, message) => {
         const ranked = Array.take(rank($.model.query, $.props.commands), $.props.maxVisible ?? 10);
         return Message.match(message, {
-            Opened: () => initialState(true),
-            Closed: () => $.set(initialState(false)).emit(Event.Dismissed()),
+            Opened: () => initial(true),
+            Closed: () => $.set(initial(false)).emit(Event.Dismissed()),
             QueryChanged: ({ value }) => $.evolve({ query: value, cursor: 0 }),
-            MovedNext: () => $.evolve({ cursor: ranked.length === 0 ? 0 : ($.model.cursor + 1) % ranked.length }),
-            MovedPrevious: () => $.evolve({ cursor: ranked.length === 0 ? 0 : ($.model.cursor - 1 + ranked.length) % ranked.length }),
-            Confirmed: () => {
-                const chosen = ranked[clampCursor($.model.cursor, ranked.length)];
-                return chosen === undefined ? $.model : $.set(initialState(false)).emit(Event.Executed({ id: chosen.id }));
-            },
-            ClickedItem: ({ id }) => $.set(initialState(false)).emit(Event.Executed({ id })),
+            Moved: ({ offset }) => $.evolve({ cursor: Number.clamp(($.model.cursor + offset + ranked.length) % ranked.length, { minimum: 0, maximum: Math.max(0, ranked.length - 1) }) }),
+            Confirmed: () =>
+                Option.match(Array.get(ranked, Number.clamp($.model.cursor, { minimum: 0, maximum: Math.max(0, ranked.length - 1) })), {
+                    onNone: () => $.model,
+                    onSome: ({ id }) => $.set(initial(false)).emit(Event.Executed({ id })),
+                }),
+            ClickedItem: ({ id }) => $.set(initial(false)).emit(Event.Executed({ id })),
         });
     },
     subscriptions: ({ model, props }) => [
         !model.open && OpenTuiSubscription.shortcuts(triggerShortcuts(Message.Opened(), { colon: props.colonTrigger })),
-        model.open && OpenTuiSubscription.shortcuts(openShortcuts<(typeof Message)['Type']>({ close: Message.Closed(), next: Message.MovedNext(), previous: Message.MovedPrevious(), confirm: Message.Confirmed() })),
+        model.open && OpenTuiSubscription.shortcuts(openShortcuts<(typeof Message)['Type']>({ close: Message.Closed(), next: Message.Moved({ offset: 1 }), previous: Message.Moved({ offset: -1 }), confirm: Message.Confirmed() })),
     ],
-    view: (h, model) => render(h, { ...h.props, ...model, onQueryChange: (value) => Message.QueryChanged({ value }), onConfirm: Message.Confirmed(), onSelectItem: (id) => Message.ClickedItem({ id }) }),
+    view: (h, model) => (model.open ? render(h, { ...h.props, ...model, onQueryChange: (value) => Message.QueryChanged({ value }), onConfirm: Message.Confirmed(), onSelectItem: (id) => Message.ClickedItem({ id }) }) : h.box.visible(false)),
 });
 
 const CommandPalette = Object.assign(component, { Command, State, Message, Event, rank, triggerShortcuts, openShortcuts, render });

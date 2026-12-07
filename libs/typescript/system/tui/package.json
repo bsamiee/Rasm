@@ -18,10 +18,11 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./error": "./error.ts",
+        "./errors": "./errors.ts",
         "./patterns/command-palette": "./patterns/command-palette.ts",
         "./patterns/list": "./patterns/list.ts",
         "./patterns/shell": "./patterns/shell.ts",
+        "./runtime/capabilities": "./runtime/capabilities.ts",
         "./runtime/host": "./runtime/host.ts",
         "./testing/harness": "./testing/harness.ts",
         "./theme/tokens": "./theme/tokens.ts",
@@ -32,10 +33,11 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./error": "./dist/error.js",
+            "./errors": "./dist/errors.js",
             "./patterns/command-palette": "./dist/patterns/command-palette.js",
             "./patterns/list": "./dist/patterns/list.js",
             "./patterns/shell": "./dist/patterns/shell.js",
+            "./runtime/capabilities": "./dist/runtime/capabilities.js",
             "./runtime/host": "./dist/runtime/host.js",
             "./testing/harness": "./dist/testing/harness.js",
             "./theme/tokens": "./dist/theme/tokens.js",

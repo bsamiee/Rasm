@@ -113,9 +113,10 @@ DevTools configuration:
 |  [03]   | `@effect/ui-native`          | Root elements, `./kit`, `./node`, `./testing`, `./networking`, `./assets` (Fabric host) |
 
 `@rasm/tui` builds Rasm terminal apps over `@effect/ui-opentui` and `@effect/ui-devtools` (one export per module):
-- `./error` (`TuiError`): `Capability`, `Launch`, `Clipboard`, `DevTools` reasons with `ErrorReporter.severity`
-- `./theme/tokens` (`TuiTokens`): `fromScheme`, `derive`, `resolve` over `ColorScheme` and `TerminalColor.quantize`, with `NO_COLOR` monochrome
-- `./runtime/host` (`TuiHost`): capabilities, theme, `OpenTuiHost.run`, `RouterStack`, `NodeTelemetry`, signal teardown, `DevToolsHeadless`
+- `./errors` (`TuiError`): `Capability`, `Clipboard`, `DevTools` reasons with `ErrorReporter.severity`
+- `./theme/tokens` (`TuiTokens`): `of` fits `ColorScheme` roles to the terminal palette `ansi256IndexToRgb` reads, beside `dark`, `light`, `monochrome`
+- `./runtime/capabilities` (`TerminalCapabilities`): `detect` over Node `getColorDepth`, `COLORFGBG`, and the TTY size, `requireInteractive`
+- `./runtime/host` (`TuiHost`): capabilities and tokens service, `run` and `runStack` over `OpenTuiHost.run`, `NodeTelemetry`, `DevToolsHeadless`
 - `./patterns/shell` (`AppShell`): header, `RouterStack.Screens`, sidebar/inspector panels, status bar, `Tab`/`Shift+Tab` focus cycling
 - `./patterns/list` (`SelectableList`): scrollable list with vim/arrow keys, `AsyncResult` states, and `OpenTuiCommand.scrollTo`
 - `./patterns/command-palette` (`CommandPalette`): `Cmd+K`/`Ctrl+K`/`:` triggers, `@rasm/search/query` fuzzy ranking, `Esc`/`Enter`
