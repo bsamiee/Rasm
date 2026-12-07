@@ -163,7 +163,7 @@ const compileParts = Effect.fnUntraced(function* ({ declared: { columns }, defin
     const checks = Array.filterMap(definitions, ({ column, check }) =>
         Option.match(check, {
             onNone: () => Result.failVoid,
-            onSome: ({ parts, condition }) => Result.succeed({ kind: 'CONSTRAINT' as const, name: Reconciliation.identifier(parts), columns: [column.name], body: sql`CHECK ifNull(${condition}, 1)` }),
+            onSome: ({ parts, condition }) => Result.succeed({ kind: 'CONSTRAINT' as const, name: parts.join('_'), columns: [column.name], body: sql`CHECK ifNull(${condition}, 1)` }),
         }),
     );
     const indexParts = Array.filterMap(indexes, ({ parts: label, declared }) =>
@@ -171,7 +171,7 @@ const compileParts = Effect.fnUntraced(function* ({ declared: { columns }, defin
             onNone: () => Result.failVoid,
             onSome: ({ keys, include, method }) => {
                 const key = sql.csv(keys.map(({ column, casefold }) => (casefold ? casefoldColumn(sql, column) : (maps.get(column) ?? identifier(column)))));
-                const part = { name: Reconciliation.identifier(label), columns: [...keys.map(Struct.get('column')), ...include] };
+                const part = { name: label.join('_'), columns: [...keys.map(Struct.get('column')), ...include] };
                 const skip = skipIndexTypes[method];
                 return Result.succeed(skip === undefined ? { ...part, kind: 'PROJECTION' as const, body: sql`(SELECT ${sql.csv(['_part_offset', ...include.map(identifier)])} ORDER BY ${key})` } : { ...part, kind: 'INDEX' as const, body: sql`(${key}) TYPE ${sql.literal(skip)}` });
             },
@@ -218,7 +218,7 @@ const reconcileTable = (sql: SqlClient.SqlClient, entry: MatchedTable, wanted: r
         onSome: ({ parts: registered }) => {
             const current = HashSet.fromIterable(registered);
             const moved = new Set(Iterator.concat(entry.dropping.map(Struct.get('name')), entry.renames.map(Struct.get('from'))));
-            const retired = new Set(entry.declared.retired.indexes.map(Reconciliation.identifier));
+            const retired = new Set(entry.declared.retired.indexes.map(Array.join('_')));
             const stale = [...registered.filter(({ columns }) => !moved.isDisjointFrom(new Set(columns))), ...metadata.parts.filter((part) => !HashSet.has(current, part)), ...entry.live.parts.filter(({ kind, name }) => tableParts[kind].stored && retired.has(name))];
             return HashSet.intersection(present, HashSet.fromIterable(stale.map(partKey)));
         },

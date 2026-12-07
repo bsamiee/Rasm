@@ -429,9 +429,15 @@ catalogs:
     flo-boolean:
       specifier: 6.0.5
       version: 6.0.5
+    flo-graham-scan:
+      specifier: 4.0.2
+      version: 4.0.2
     flo-mat:
       specifier: 5.0.7
       version: 5.0.7
+    flo-vector2d:
+      specifier: 4.0.6
+      version: 4.0.6
     fontkit:
       specifier: 3.0.0
       version: 3.0.0
@@ -1729,9 +1735,15 @@ importers:
       flo-boolean:
         specifier: 'catalog:'
         version: 6.0.5
+      flo-graham-scan:
+        specifier: 'catalog:'
+        version: 4.0.2
       flo-mat:
         specifier: 'catalog:'
         version: 5.0.7
+      flo-vector2d:
+        specifier: 'catalog:'
+        version: 4.0.6
       svg-path-commander:
         specifier: 'catalog:'
         version: 2.4.3
@@ -3752,9 +3764,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
-      transformation-matrix:
-        specifier: 'catalog:'
-        version: 3.1.0
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.1(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(@vitest/browser-playwright@5.2.0-beta.1)(@vitest/ui@5.2.0-beta.1)(vite@8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))

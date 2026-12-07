@@ -1,6 +1,6 @@
 import { traverse } from '@pgsql/traverse';
 import type { Node } from '@pgsql/types';
-import { Array, type Cause, Duration, Effect, Equal, Equivalence, Exit, Filter, Formatter, Function, HashSet, Match, Option, Predicate, Record, Result, Schedule, Schema, Struct } from 'effect';
+import { Array, type Cause, Duration, Effect, Equal, Equivalence, Exit, Filter, Formatter, Function, Hash, HashSet, Match, Option, Predicate, Record, Result, Schedule, Schema, Struct } from 'effect';
 import { SqlClient, type SqlConnection, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import { deparseSync, loadModule, parseSync } from 'pgsql-parser';
 import type { Catalog } from '#/catalog';
@@ -139,9 +139,19 @@ const ObservedPg = Schema.Struct({ observed: Schema.fromJsonString(Schema.Struct
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [IDENTIFIERS]
+
+const identifier = (parts: readonly string[]) => {
+    const name = parts.join('_');
+    const suffix = `_${(Hash.string(name) >>> 0).toString(36)}`;
+    const encoder = new TextEncoder();
+    const buffer = new Uint8Array(63);
+    return encoder.encodeInto(name, buffer).read === name.length ? name : `${name.slice(0, encoder.encodeInto(name, buffer.subarray(suffix.length)).read)}${suffix}`;
+};
+
 // --- [SEARCH]
 
-const textSearchConfig = ({ configuration, filters }: { readonly configuration: string; readonly filters: readonly string[] }) => Reconciliation.identifier([configuration, ...filters]);
+const textSearchConfig = ({ configuration, filters }: { readonly configuration: string; readonly filters: readonly string[] }) => identifier([configuration, ...filters]);
 const textSearchDocument = (sql: SqlClient.SqlClient, { columns, tokenizer }: Option.Option.Value<Table['search']>): Statement.Fragment => {
     const joined = sql.join(` || ' ' || `, false)(columns.map(({ name }) => sql`coalesce(${sql(name)}, '')`));
     return Table.Tokenizer.$is('Words')(tokenizer) ? sql`to_tsvector(${sql.literal(Reconciliation.literal(textSearchConfig(tokenizer)))}, ${joined})` : joined;
@@ -311,7 +321,7 @@ const planRetyped = (sql: SqlClient.SqlClient, { declared, table, live, renamed 
             const unmatched = Array.differenceWith(Equivalence.mapInput(Equivalence.String, ({ definition }: PgTable['checks'][number]) => definition));
             const obsolete = unmatched(had, needs);
             const missing = unmatched(needs, had);
-            const tightened = columnsToRetype.filter(({ wants, now }) => wants.required && !now.required).map(({ definition }) => ({ column: definition.column.name, name: Reconciliation.identifier([declared.name, definition.column.name, 'not', 'null']) }));
+            const tightened = columnsToRetype.filter(({ wants, now }) => wants.required && !now.required).map(({ definition }) => ({ column: definition.column.name, name: identifier([declared.name, definition.column.name, 'not', 'null']) }));
             const changes = columnsToRetype.flatMap(({ definition, wants, now }) => {
                 const column = sql(definition.column.name);
                 return [
@@ -495,6 +505,7 @@ const searchPg = (extension: Effect.Effect<string, SqlError.SqlError | Schema.Sc
         return yield* sql`SELECT ${projection()}, ${score} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${plan.source} WHERE ${plan.filter} ORDER BY ${aliases.rank} DESC, ${keys(prefix)} LIMIT ${count}`;
     });
 const pgDdl: Omit<Engine['Service'], 'names' | 'plan'> = {
+    identifier,
     type: ({ kind }) => columnStorage[kind].type,
     constant: ({ kind }, value) =>
         Match.value(kind).pipe(
@@ -515,7 +526,7 @@ const pgDdl: Omit<Engine['Service'], 'names' | 'plan'> = {
     covering: (sql, _, include) => ({ keys: [], clause: Array.isReadonlyArrayNonEmpty(include) ? [sql`INCLUDE (${sql.csv(include.map((name) => sql`${sql(name)}`))})`] : [] }),
     rename: (sql, from, to) => sql`ALTER TABLE ${sql(from)} RENAME TO ${to}`,
     fulltext: (sql, tableName, search) => {
-        const name = Reconciliation.identifier([tableName, 'search']);
+        const name = identifier([tableName, 'search']);
         const body = textSearchDocument(sql, search);
         const { key, extensions, configuration } = Table.Tokenizer.$match(search.tokenizer, {
             Trigram: () => ({ key: sql`(${body}) ${sql.literal(trigram.classes.gin)}`, extensions: [trigram.extension], configuration: Option.none() }),
@@ -531,7 +542,7 @@ const pgDdl: Omit<Engine['Service'], 'names' | 'plan'> = {
         };
     },
     policy: (sql, tableName, name, type, setting) => {
-        const policy = Reconciliation.identifier([tableName, 'tenant']);
+        const policy = identifier([tableName, 'tenant']);
         const rule = sql`${sql(name)} = nullif(current_setting(${sql.literal(Reconciliation.literal(setting))}, true), '')::${sql.literal(type)}`;
         return { name: policy, parts: ['tenant'], rule, text: (role, target) => sql`CREATE POLICY ${sql(policy)} ON ${target === undefined ? sql`${sql(tableName)}` : target(tableName)} TO ${role} USING (${rule}) WITH CHECK (${rule})` };
     },
@@ -596,7 +607,7 @@ const planPg: Engine['Service']['plan'] = Effect.fnUntraced(function* (sql: SqlC
     const unsecured = { grants: {}, rls: false, force: false, policies: [] };
     const createdStatements = resolved.created.flatMap((created) => {
         const deferredNames = new Set(created.deferred.map(Struct.get('name')));
-        return [created.create({ inline: ({ name }) => !deferredNames.has(name) }), ...created.comments, ...created.indexes.map(({ text }) => text([])), ...alignAccessControl(planning, created, unsecured, [], (labels) => Reconciliation.identifier([created.declared.name, ...labels]))];
+        return [created.create({ inline: ({ name }) => !deferredNames.has(name) }), ...created.comments, ...created.indexes.map(({ text }) => text([])), ...alignAccessControl(planning, created, unsecured, [], (labels) => identifier([created.declared.name, ...labels]))];
     });
     const session = [...timeouts, { name: 'search_path', value: environment.path }];
     return yield* resolved.plan({

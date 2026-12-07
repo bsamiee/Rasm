@@ -45,11 +45,6 @@ type MatchedTable<L extends ObservedTable> = CompiledTable & {
     readonly retiredIndexes: readonly string[];
 };
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const encoder = new TextEncoder();
-const identifier = { maxBytes: 63, radix: 36, base: 257, modulus: 2_147_483_647 } as const;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Identity extends Schema.Opaque<Identity>()(Schema.Struct({ origin: Schema.String, generation: Schema.Int, digest: Schema.optionalKey(Schema.String.pipe(Schema.catchDecoding(() => Effect.succeedNone))) })) {
@@ -65,16 +60,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
     });
     static readonly Identity = Identity;
     static readonly literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
-    static readonly identifier = (parts: readonly string[]) => {
-        const name = parts.join('_');
-        const encoded = encoder.encode(name);
-        const truncate = () => {
-            const suffix = `_${encoded.reduce((hash, byte) => (hash * identifier.base + byte) % identifier.modulus, 0).toString(identifier.radix)}`;
-            return `${name.slice(0, encoder.encodeInto(name, new Uint8Array(identifier.maxBytes - suffix.length)).read)}${suffix}`;
-        };
-        return encoded.length <= identifier.maxBytes ? name : truncate();
-    };
-    static readonly digest = (text: string): Effect.Effect<string> => Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, encoder.encode(text))).pipe(Effect.provide(Digest.layerWebCrypto));
+    static readonly digest = (text: string): Effect.Effect<string> => Digest.Digest.use((digest) => digest.digestHex(Digest.sha256, new TextEncoder().encode(text))).pipe(Effect.provide(Digest.layerWebCrypto));
     static readonly validate = (engine: Pick<Engine['Service'], 'policy' | 'fulltext' | 'mergeTree' | 'refusals'>, catalog: Catalog) =>
         ReconciliationError.raise([
             ...Record.collect(Record.filter(Array.groupBy(catalog.tables, Struct.get('name')), Predicate.isTupleOfAtLeast(2)), (name, group) => ReconciliationError.unsupported(name, 'duplicateTable', group.flatMap(Struct.get('key')))).flat(),
@@ -97,7 +83,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                                 .filter((group) => group.length > 1)
                                 .flat()
                                 .map(Struct.get('name')),
-                            duplicateIndex: Record.values(Array.groupBy(table.indexes, ({ parts }) => Reconciliation.identifier([table.name, ...parts])))
+                            duplicateIndex: Record.values(Array.groupBy(table.indexes, ({ parts }) => [table.name, ...parts].join('_')))
                                 .filter(Predicate.isTupleOfAtLeast(2))
                                 .flat()
                                 .flatMap(Struct.get('keys'))
@@ -125,8 +111,9 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                 ];
             }),
         ]);
-    static readonly ddl = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog) =>
-        Effect.map(
+    static readonly ddl = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Catalog) => {
+        const identifier = engine.identifier ?? Array.join('_');
+        return Effect.map(
             Effect.forEach(
                 catalog.tables,
                 (declared) => {
@@ -189,7 +176,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                         declared.references.map((reference) => {
                             const parts = [...reference.columns, 'fkey'];
                             return {
-                                name: Reconciliation.identifier([declared.name, ...parts]),
+                                name: identifier([declared.name, ...parts]),
                                 parts,
                                 columns: reference.columns,
                                 target: reference.target,
@@ -202,7 +189,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                         const defaultSql = Option.map(entry.default, (value) => constant(entry, value));
                         const name = quoted(entry.name);
                         const checkParts = [entry.name, 'check'];
-                        const checkName = { name: Reconciliation.identifier([declared.name, ...checkParts]), parts: checkParts };
+                        const checkName = { name: identifier([declared.name, ...checkParts]), parts: checkParts };
                         const check = buildCheck(entry, name);
                         const parts = [type, ...entry.pipe(formatGenerated, Option.toArray).map((expression) => engine.generatedClause(sql, expression)), ...(entry.nullable ? [] : ['NOT NULL']), ...Option.toArray(defaultSql).map((value) => `DEFAULT ${value}`)];
                         const identity: Identity = { origin: Option.getOrElse(entry.renamedFrom, () => entry.name), generation: entry.generation };
@@ -229,7 +216,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                         .filter(({ method }) => engine.methods.includes(method))
                         .map((index): TableIndex => {
                             const { keys, unique, include, where, method, parts } = index;
-                            const name = Reconciliation.identifier([declared.name, ...parts]);
+                            const name = identifier([declared.name, ...parts]);
                             const covering = engine.covering?.(sql, unique, include) ?? { keys: [], clause: [] };
                             const columns = keys.map(({ column, casefold }) => {
                                 const entry = columnsByName.get(column);
@@ -291,8 +278,9 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                 },
                 { concurrency: 'unbounded' },
             ),
-            (tables) => ({ tables, diff: <T extends ObservedTable>(observed: readonly T[]): Reconciliation<T> => new Reconciliation({ sql, engine, catalog, tables }, observed) }),
+            (tables) => ({ tables, diff: <T extends ObservedTable>(observed: readonly T[]): Reconciliation<T> => new Reconciliation({ sql, engine, catalog, tables, identifier }, observed) }),
         );
+    };
 
     // --- [INSTANCE]
 
@@ -305,7 +293,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
     readonly #undeclaredTables: readonly L[];
     readonly #byLiveName: ReadonlyMap<string, MatchedTable<L>>;
 
-    private constructor({ sql, engine, catalog, tables }: { readonly sql: SqlClient.SqlClient; readonly engine: DdlEngine; readonly catalog: Catalog; readonly tables: readonly CompiledTable[] }, observed: readonly L[]) {
+    private constructor({ sql, engine, catalog, tables, identifier }: { readonly sql: SqlClient.SqlClient; readonly engine: DdlEngine; readonly catalog: Catalog; readonly tables: readonly CompiledTable[]; readonly identifier: (parts: readonly string[]) => string }, observed: readonly L[]) {
         this.#sql = sql;
         this.#engine = engine;
         const located = matchLive(
@@ -314,7 +302,49 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
             tables.map((table) => ({ table, name: table.declared.name, renamedFrom: table.declared.renamedFrom, identity: table.identity })),
         );
         const [matchedFound, createdFound] = Array.partition(located.found, (entry) => Option.match(entry.row, { onNone: () => Result.fail(entry.item.table), onSome: (live) => Result.succeed({ ...entry, live }) }));
-        const matched = matchedFound.map(diffTable);
+        const matched = matchedFound.map(({ item: { table }, live, owned, identity, recorded }): MatchedTable<L> => {
+            const matchedColumns = matchLive(
+                live.columns,
+                table.declared.retired.columns,
+                table.definitions.map((definition) => ({ definition, name: definition.column.name, renamedFrom: definition.column.renamedFrom, identity: definition.identity })),
+            );
+            const fields = matchedColumns.found.map((match) => ({
+                definition: match.item.definition,
+                found: match.row,
+                owned: match.owned,
+                identity: match.identity,
+                recorded: match.recorded,
+                metadata: { ...match.identity, digest: match.item.definition.digest },
+                recordedDigest: Option.flatMapNullishOr(match.recorded, Struct.get('digest')),
+            }));
+            const renames = Array.filterMap(fields, ({ definition, found }) =>
+                Option.match(found, {
+                    onNone: () => Result.failVoid,
+                    onSome: ({ name }) => (name === definition.column.name ? Result.failVoid : Result.succeed({ from: name, to: definition.column.name })),
+                }),
+            );
+            const renamed = new Map(renames.map(({ from, to }) => [from, to]));
+            const original = new Map(renames.map(({ from, to }) => [to, from]));
+            const dropping = owned ? matchedColumns.retiring : [];
+            const accounted = new Set(Iterator.concat(dropping.map(Struct.get('name')), matchedColumns.matched.map(Struct.get('name'))));
+            const added = Array.sortWith(fields.filter(({ found }) => Option.isNone(found)).map(Struct.get('definition')), ({ column }) => Option.exists(column.generated, Column.Generated.$is('Where')), Order.Boolean);
+            return {
+                ...table,
+                live,
+                owned,
+                identity,
+                recorded,
+                fields,
+                dropping,
+                retained: live.columns.filter(({ name }) => !accounted.has(name)),
+                renames,
+                renamed: (name: string) => renamed.get(name) ?? name,
+                added,
+                required: added.filter(({ column }) => !column.nullable && Option.isNone(column.default) && Option.isNone(column.generated)),
+                previousIdentifier: (parts) => identifier([live.name, ...parts.map((name) => original.get(name) ?? name)]),
+                retiredIndexes: table.declared.retired.indexes.map((parts) => identifier([live.name, ...parts])),
+            };
+        });
         const removed = located.retiring.map(Struct.get('name'));
         const accountedTables = new Set(Iterator.concat(removed, located.matched.map(Struct.get('name'))));
         this.created = orderCreated(createdFound);
@@ -444,49 +474,6 @@ const matchLive = <R extends ObservedColumn, D extends { readonly name: string; 
         recorded: Option.flatMap(choice, ({ row }) => row.identity),
     }));
     return { found, retiring, matched: Array.filterMap(found, Filter.fromPredicateOption(Struct.get('row'))) };
-};
-const diffTable = <L extends ObservedTable>({ item: { table }, live, owned, identity, recorded }: { readonly item: { readonly table: CompiledTable }; readonly live: L; readonly owned: boolean; readonly identity: Identity; readonly recorded: Option.Option<Identity> }): MatchedTable<L> => {
-    const matchedColumns = matchLive(
-        live.columns,
-        table.declared.retired.columns,
-        table.definitions.map((definition) => ({ definition, name: definition.column.name, renamedFrom: definition.column.renamedFrom, identity: definition.identity })),
-    );
-    const fields = matchedColumns.found.map((match) => ({
-        definition: match.item.definition,
-        found: match.row,
-        owned: match.owned,
-        identity: match.identity,
-        recorded: match.recorded,
-        metadata: { ...match.identity, digest: match.item.definition.digest },
-        recordedDigest: Option.flatMapNullishOr(match.recorded, Struct.get('digest')),
-    }));
-    const renames = Array.filterMap(fields, ({ definition, found }) =>
-        Option.match(found, {
-            onNone: () => Result.failVoid,
-            onSome: ({ name }) => (name === definition.column.name ? Result.failVoid : Result.succeed({ from: name, to: definition.column.name })),
-        }),
-    );
-    const renamed = new Map(renames.map(({ from, to }) => [from, to]));
-    const original = new Map(renames.map(({ from, to }) => [to, from]));
-    const dropping = owned ? matchedColumns.retiring : [];
-    const accounted = new Set(Iterator.concat(dropping.map(Struct.get('name')), matchedColumns.matched.map(Struct.get('name'))));
-    const added = Array.sortWith(fields.filter(({ found }) => Option.isNone(found)).map(Struct.get('definition')), ({ column }) => Option.exists(column.generated, Column.Generated.$is('Where')), Order.Boolean);
-    return {
-        ...table,
-        live,
-        owned,
-        identity,
-        recorded,
-        fields,
-        dropping,
-        retained: live.columns.filter(({ name }) => !accounted.has(name)),
-        renames,
-        renamed: (name: string) => renamed.get(name) ?? name,
-        added,
-        required: added.filter(({ column }) => !column.nullable && Option.isNone(column.default) && Option.isNone(column.generated)),
-        previousIdentifier: (parts) => Reconciliation.identifier([live.name, ...parts.map((name) => original.get(name) ?? name)]),
-        retiredIndexes: table.declared.retired.indexes.map((parts) => Reconciliation.identifier([live.name, ...parts])),
-    };
 };
 const orderCreated = (unordered: readonly CompiledTable[]) => {
     const positions = new Map(unordered.map(({ declared }, index) => [declared.name, index]));
