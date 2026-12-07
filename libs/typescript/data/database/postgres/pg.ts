@@ -1,5 +1,5 @@
 import { PgClient, PgTypes } from '@effect/sql-pg';
-import { type Config, DateTime, Effect, Option, Result } from 'effect';
+import { Boolean, type Config, DateTime, Effect, Option, Predicate, Result } from 'effect';
 import { Engine } from '#/engine';
 import { postgresDialect } from '#/postgres/dialect';
 
@@ -16,15 +16,16 @@ const jsonbWireVersion = 1;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readInt32 = (bytes: Uint8Array, offset: number) => ((bytes[offset] ?? 0) << 24) | ((bytes[offset + 1] ?? 0) << 16) | ((bytes[offset + 2] ?? 0) << 8) | (bytes[offset + 3] ?? 0);
-const readInt64 = (name: string, bytes: Uint8Array, offset: number, size: number): Result.Result<number | bigint, PgTypes.CodecError> => {
-    if (size !== 8 || offset < 0 || offset + 8 > bytes.byteLength) {
-        return Result.fail(new PgTypes.CodecError({ message: `${name} expects 8 bytes, received ${size}` }));
-    }
-    const high = readInt32(bytes, offset);
-    const low = readInt32(bytes, offset + 4) >>> 0;
-    const value = high * 4_294_967_296 + low;
-    return Result.succeed(Number.isSafeInteger(value) ? value : (BigInt(high) << 32n) | BigInt(low));
-};
+const readInt64 = (name: string, bytes: Uint8Array, offset: number, size: number): Result.Result<number | bigint, PgTypes.CodecError> =>
+    Boolean.match(size === 8 && offset >= 0 && offset + 8 <= bytes.byteLength, {
+        onFalse: () => Result.fail(new PgTypes.CodecError({ message: `${name} expects 8 bytes, received ${size}` })),
+        onTrue: () => {
+            const high = readInt32(bytes, offset);
+            const low = readInt32(bytes, offset + 4) >>> 0;
+            const value = high * 4_294_967_296 + low;
+            return Result.succeed(Number.isSafeInteger(value) ? value : (BigInt(high) << 32n) | BigInt(low));
+        },
+    });
 const pgClientConfig = (names: Engine['Service']['names']) => {
     const { OID, ParameterTypeId, decode, encode, writeParameter } = PgTypes;
     const types = PgTypes.makeRegistry();
@@ -38,20 +39,19 @@ const pgClientConfig = (names: Engine['Service']['names']) => {
     register(OID.int8, (bytes, offset, size) => readInt64('int8', bytes, offset, size));
     register(OID.timestamptz, (bytes, offset, size) =>
         Result.flatMap(readInt64('timestamptz', bytes, offset, size), (micros) =>
-            Option.match(DateTime.make((typeof micros === 'number' ? Math.trunc(micros / 1000) : Number(micros / 1000n)) + pgEpochMs), {
+            Option.match(DateTime.make((Predicate.isNumber(micros) ? Math.trunc(micros / 1000) : Number(micros / 1000n)) + pgEpochMs), {
                 onNone: () => Result.fail(new PgTypes.CodecError({ message: `Unsupported timestamptz value: ${micros}` })),
                 onSome: (instant) => instant.pipe(DateTime.formatIso, Result.succeed),
             }),
         ),
     );
     register(OID.jsonb, (bytes, offset, size) => (size > 1 && offset >= 0 && offset + size <= bytes.byteLength && bytes[offset] === jsonbWireVersion ? decode(bytes.subarray(offset + 1, offset + size), OID.text, 1) : Result.fail(new PgTypes.CodecError({ message: 'Invalid jsonb wire format' }))));
-    register(OID.bool, (bytes, offset, size) => {
-        const byte = size === 1 && offset >= 0 && offset < bytes.byteLength ? bytes[offset] : undefined;
-        if (byte === undefined) {
-            return Result.fail(new PgTypes.CodecError({ message: `bool expects 1 byte, received ${size}` }));
-        }
-        return byte === 0 || byte === 1 ? Result.succeed(byte) : Result.fail(new PgTypes.CodecError({ message: `Invalid bool wire value: ${byte}` }));
-    });
+    register(OID.bool, (bytes, offset, size) =>
+        Option.fromUndefinedOr(size === 1 && offset >= 0 && offset < bytes.byteLength ? bytes[offset] : undefined).pipe(
+            Result.fromOption(() => new PgTypes.CodecError({ message: `bool expects 1 byte, received ${size}` })),
+            Result.flatMap((byte) => (byte === 0 || byte === 1 ? Result.succeed(byte) : Result.fail(new PgTypes.CodecError({ message: `Invalid bool wire value: ${byte}` })))),
+        ),
+    );
     return { ...names, transformJson: false, types };
 };
 const dialect = (names: Engine['Service']['names']) => (client: PgClient.PgClient) => Effect.flatMap(client.poolStats, ({ max }) => postgresDialect(names, { singleConnection: max === 1 }));

@@ -1,4 +1,4 @@
-import { Array, Data, Filter, Function, Match, Option, Predicate, pipe, Record, Schema, SchemaAST, SchemaGetter, SchemaRepresentation, Struct, Tuple } from 'effect';
+import { Array, Boolean, Data, Filter, Function, Match, Option, Predicate, pipe, Record, Schema, SchemaAST, SchemaGetter, SchemaRepresentation, Struct, Tuple } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,10 +12,10 @@ type Collection = Data.TaggedEnum<{
     Scalar: { readonly kind: Kind };
     Array: { readonly element: Collection };
     Map: { readonly value: Collection };
-    Structs: { readonly members: Readonly<Record<string, Collection>> };
+    Structs: { readonly members: Record.ReadonlyRecord<string, Collection> };
 }>;
 type Limit = number | bigint | Date;
-type RangePayload = Readonly<Partial<Record<'minimum' | 'maximum' | 'minCodePoints' | 'maxCodePoints' | 'minLength' | 'maxLength', Limit | undefined>>> & Readonly<Partial<Record<'exclusiveMinimum' | 'exclusiveMaximum', Limit | true | undefined>>>;
+type RangePayload = Partial<Record.ReadonlyRecord<'minimum' | 'maximum' | 'minCodePoints' | 'maxCodePoints' | 'minLength' | 'maxLength', Limit | undefined>> & Partial<Record.ReadonlyRecord<'exclusiveMinimum' | 'exclusiveMaximum', Limit | true | undefined>>;
 type CheckMap = ReadonlyMap<string, readonly SchemaRepresentation.RepresentationAnnotation[]>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -60,13 +60,11 @@ class Column extends Data.Class<{
     readonly generation: number;
     readonly retype: boolean;
 }> {
+    // --- [CONSTRUCTORS]
+
     static readonly Generated = Data.taggedEnum<Generated>();
     static readonly Collection = Data.taggedEnum<Collection>();
     static readonly Bound = Data.taggedEnum<Column['bounds'][number]>();
-    static readonly Bytes = Schema.Union([Schema.Uint8Array, Schema.instanceOf(ArrayBuffer, { expected: 'ArrayBuffer' }), Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xff })))]).pipe(
-        Schema.decodeTo(Schema.Uint8Array, { decode: SchemaGetter.transform((bytes) => (Predicate.isUint8Array(bytes) ? bytes : new Uint8Array(bytes))), encode: SchemaGetter.passthroughSubtype() }),
-    );
-    static readonly Uuid = Schema.String.check(Schema.isUUID(7), Schema.isLowercased());
     static readonly make = (
         name: string,
         schema: ColumnSchema,
@@ -91,6 +89,13 @@ class Column extends Data.Class<{
             retype: options.retype ?? false,
         });
     };
+
+    // --- [SCHEMAS]
+
+    static readonly Bytes = Schema.Union([Schema.Uint8Array, Schema.instanceOf(ArrayBuffer, { expected: 'ArrayBuffer' }), Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xff })))]).pipe(
+        Schema.decodeTo(Schema.Uint8Array, { decode: SchemaGetter.transform((bytes) => (Predicate.isUint8Array(bytes) ? bytes : new Uint8Array(bytes))), encode: SchemaGetter.passthroughSubtype() }),
+    );
+    static readonly Uuid = Schema.String.check(Schema.isUUID(7), Schema.isLowercased());
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -133,10 +138,19 @@ const boundsFromRanges = (subject: 'value' | 'codePoints', ranges: readonly Rang
         const upper = exclusiveMaximum === undefined || exclusiveMaximum === true ? (maximum ?? maxCodePoints ?? maxLength) : exclusiveMaximum;
         return [...(lower === undefined ? [] : [Column.Bound.Compare({ op: exclusiveMinimum === undefined ? '>=' : '>', value: lower, subject })]), ...(upper === undefined ? [] : [Column.Bound.Compare({ op: exclusiveMaximum === undefined ? '<=' : '<', value: upper, subject })])];
     });
+const literalKind = (value: unknown): string =>
+    Match.value(value).pipe(
+        Match.when(Predicate.isString, () => 'string'),
+        Match.when(Predicate.isNumber, () => 'number'),
+        Match.when(Predicate.isBoolean, () => 'boolean'),
+        Match.when(Predicate.isBigInt, () => 'bigint'),
+        Match.when(Predicate.isSymbol, () => 'symbol'),
+        Match.orElse(() => 'object'),
+    );
 const classifyEncoding = Match.type<SchemaRepresentation.Representation>().pipe(
     Match.withReturnType<readonly string[]>(),
-    Match.tag('Literal', ({ literal }) => [typeof literal]),
-    Match.tag('Enum', ({ enums }) => enums.map(([, member]) => typeof member)),
+    Match.tag('Literal', ({ literal }) => [literalKind(literal)]),
+    Match.tag('Enum', ({ enums }) => enums.map(([, member]) => literalKind(member))),
     Match.tag('String', 'TemplateLiteral', () => ['string']),
     Match.tag('Number', () => ['number']),
     Match.when(isBlobNode, () => ['blob']),
@@ -147,6 +161,26 @@ const readLiteralMembers = Match.type<SchemaRepresentation.Representation>().pip
     Match.tag('Enum', ({ enums }) => enums.map(Tuple.get(1))),
     Match.option,
 );
+const inspectArrayCollection = (elements: readonly unknown[], rest: readonly SchemaRepresentation.Representation[]): Option.Option<Collection> =>
+    Boolean.match(Array.isReadonlyArrayEmpty(elements) && Predicate.isTupleOf(rest, 1), {
+        onFalse: Option.none,
+        onTrue: () =>
+            Option.fromUndefinedOr(rest[0]).pipe(
+                Option.flatMap((item) =>
+                    Boolean.match(item._tag === 'Objects' && Array.isReadonlyArrayEmpty(item.indexSignatures), {
+                        onFalse: () => Option.map(inspectCollection(item), (element) => Column.Collection.Array({ element })),
+                        onTrue: () =>
+                            item._tag === 'Objects' && Array.isReadonlyArrayNonEmpty(item.propertySignatures)
+                                ? pipe(
+                                      item.propertySignatures.map(({ isOptional, name, type }) => (Predicate.isString(name) && !isOptional ? Option.map(inspectCollection(type), (value) => [name, value] as const) : Option.none())),
+                                      Option.all,
+                                      Option.map((entries) => Column.Collection.Structs({ members: Record.fromEntries(entries) })),
+                                  )
+                                : Option.none(),
+                    }),
+                ),
+            ),
+    });
 const inspectCollection: (node: SchemaRepresentation.Representation) => Option.Option<Collection> = Match.type<SchemaRepresentation.Representation>().pipe(
     Match.withReturnType<Option.Option<Collection>>(),
     Match.tag('String', (leaf) => Option.some(Column.Collection.Scalar({ kind: nodeChecks(leaf).has(SchemaRepresentation.isUUIDReviver.id) ? 'uuid' : 'text' }))),
@@ -155,23 +189,7 @@ const inspectCollection: (node: SchemaRepresentation.Representation) => Option.O
     Match.tag('Number', (leaf) => Option.some(Column.Collection.Scalar({ kind: nodeChecks(leaf).has(SchemaRepresentation.isIntReviver.id) ? 'integer' : 'real' }))),
     Match.when(instant, () => Option.some(Column.Collection.Scalar({ kind: 'instant' }))),
     Match.when(decimal, () => Option.some(Column.Collection.Scalar({ kind: 'decimal' }))),
-    Match.tag('Arrays', ({ elements, rest }) => {
-        if (!Array.isReadonlyArrayEmpty(elements) || !Predicate.isTupleOf(rest, 1)) {
-            return Option.none();
-        }
-        const [item] = rest;
-        if (item._tag !== 'Objects' || Array.isReadonlyArrayNonEmpty(item.indexSignatures)) {
-            return Option.map(inspectCollection(item), (element) => Column.Collection.Array({ element }));
-        }
-        if (Array.isReadonlyArrayEmpty(item.propertySignatures)) {
-            return Option.none();
-        }
-        return pipe(
-            item.propertySignatures.map(({ isOptional, name, type }) => (Predicate.isString(name) && !isOptional ? Option.map(inspectCollection(type), (value) => [name, value] as const) : Option.none())),
-            Option.all,
-            Option.map((entries) => Column.Collection.Structs({ members: Record.fromEntries(entries) })),
-        );
-    }),
+    Match.tag('Arrays', ({ elements, rest }) => inspectArrayCollection(elements, rest)),
     Match.tag('Objects', ({ propertySignatures, indexSignatures }) =>
         Array.isReadonlyArrayEmpty(propertySignatures) && Predicate.isTupleOf(indexSignatures, 1) && indexSignatures[0].parameter._tag === 'String' ? Option.map(inspectCollection(indexSignatures[0].type), (value) => Column.Collection.Map({ value })) : Option.none(),
     ),
@@ -200,19 +218,16 @@ const extractBounds = (encodedChecks: CheckMap, decodedChecks: CheckMap, stringE
     );
     return Array.dedupe([...kindBounds, ...(encodedChecks.has(SchemaRepresentation.isLowercasedReviver.id) ? [Column.Bound.Cased({ case: 'lower' })] : []), ...(encodedChecks.has(SchemaRepresentation.isUppercasedReviver.id) ? [Column.Bound.Cased({ case: 'upper' })] : [])]);
 };
-const unwrapDecoded = (ast: SchemaAST.AST, nullable: boolean) => {
+const unwrapDecoded = (ast: SchemaAST.AST, nullable: boolean): readonly SchemaRepresentation.Representation[] => {
     const raw = represent(SchemaAST.toType(ast));
-    if (!nullable) {
-        return raw;
-    }
-    const [nulls, values] = Array.partition(raw, isNull);
-    if (Array.isReadonlyArrayEmpty(nulls) && Predicate.isTupleOf(values, 1)) {
-        const [first] = values;
-        if (first._tag === 'Declaration' && first.representation?.id === SchemaRepresentation.OptionReviver.id && Predicate.isTupleOf(first.typeParameters, 1)) {
-            return flattenUnion(first.typeParameters[0]);
-        }
-    }
-    return values;
+    return Boolean.match(nullable, {
+        onFalse: () => raw,
+        onTrue: () => {
+            const [nulls, values] = Array.partition(raw, isNull);
+            const optionInner = Array.isReadonlyArrayEmpty(nulls) && Predicate.isTupleOf(values, 1) && values[0]._tag === 'Declaration' && values[0].representation?.id === SchemaRepresentation.OptionReviver.id && Predicate.isTupleOf(values[0].typeParameters, 1) ? values[0].typeParameters[0] : undefined;
+            return optionInner === undefined ? values : flattenUnion(optionInner);
+        },
+    });
 };
 const inspectSchema = (ast: SchemaAST.AST) => {
     const [nulls, values] = Array.partition(represent(ast), isNull);

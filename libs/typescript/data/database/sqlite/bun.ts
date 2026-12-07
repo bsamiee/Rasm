@@ -1,6 +1,6 @@
 import { dirname } from 'node:path';
 import { SqliteClient } from '@effect/sql-sqlite-bun';
-import { type Config, Effect, FileSystem } from 'effect';
+import { Boolean, type Config, Effect, FileSystem } from 'effect';
 import { SqlError } from 'effect/sql';
 import { Engine } from '#/engine';
 import { sqliteDialect } from '#/sqlite/dialect';
@@ -19,25 +19,32 @@ const acquire = ({ extensions, ...config }: SqliteBunConfig, names: Engine['Serv
         Effect.tap((opened) => Effect.forEach(extensions ?? [], opened.loadExtension, { discard: true })),
     );
     const target = config.filename.trim();
-    if (target === '' || target === ':memory:' || target.startsWith('file:') || config.readonly === true || config.readwrite === false || config.create === false) {
-        return client;
-    }
-    const folder = dirname(target);
-    return FileSystem.FileSystem.use((files) => files.makeDirectory(folder, { recursive: true })).pipe(
-        Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Failed to create directory ${folder}`, operation: 'connect' }) })),
-        Effect.andThen(client),
-    );
+    const skipDir = target === '' || target === ':memory:' || target.startsWith('file:') || config.readonly === true || config.readwrite === false || config.create === false;
+    return Boolean.match(skipDir, {
+        onTrue: () => client,
+        onFalse: () => {
+            const folder = dirname(target);
+            return FileSystem.FileSystem.use((files) => files.makeDirectory(folder, { recursive: true })).pipe(
+                Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Failed to create directory ${folder}`, operation: 'connect' }) })),
+                Effect.andThen(client),
+            );
+        },
+    });
 };
 const dialect =
     (names: Engine['Service']['names']) =>
     ({ config: { filename, readonly, readwrite } }: SqliteClient.SqliteClient) => {
         const target = filename.trim();
-        if (readonly === true || readwrite === false || target === '' || target === ':memory:') {
-            return sqliteDialect(names);
-        }
-        const url = target.startsWith('file:') ? URL.parse(target) : undefined;
-        return sqliteDialect(names, {
-            open: url === undefined || (url !== null && url.pathname !== '/' && url.pathname !== '/:memory:' && url.searchParams.get('mode') !== 'ro' && url.searchParams.get('mode') !== 'memory' && url.searchParams.get('vfs') !== 'memdb' && !/^(?:[1-9]|true$|yes$|on$)/iu.test(url.searchParams.get('immutable') ?? '')),
+        return Boolean.match(readonly === true || readwrite === false || target === '' || target === ':memory:', {
+            onTrue: () => sqliteDialect(names),
+            onFalse: () => {
+                const url = target.startsWith('file:') ? URL.parse(target) : undefined;
+                return sqliteDialect(names, {
+                    open:
+                        url === undefined ||
+                        (url !== null && url.pathname !== '/' && url.pathname !== '/:memory:' && url.searchParams.get('mode') !== 'ro' && url.searchParams.get('mode') !== 'memory' && url.searchParams.get('vfs') !== 'memdb' && !/^(?:[1-9]|true$|yes$|on$)/iu.test(url.searchParams.get('immutable') ?? '')),
+                });
+            },
         });
     };
 

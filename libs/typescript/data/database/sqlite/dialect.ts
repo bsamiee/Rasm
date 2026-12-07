@@ -1,4 +1,4 @@
-import { Array, Effect, Equal, Filter, Formatter, Function, Graph, HashSet, Match, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Boolean, Effect, Equal, Filter, Formatter, Function, Graph, HashSet, Match, Option, Record, Result, Schema, Struct } from 'effect';
 import { SqlClient, SqlSchema, type Statement } from 'effect/sql';
 import { type ColumnConstraint, type ForeignKeyTableConstraint, parseStmt, type TableConstraint, tokenize, tokenName, traverse } from 'sqlite3-parser';
 import type { Catalog } from '#/catalog';
@@ -15,7 +15,7 @@ type TablePlan = ReturnType<typeof planTable>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const columnTypes = { text: 'TEXT', uuid: 'TEXT', json: 'TEXT', instant: 'TEXT', integer: 'INTEGER', decimal: 'TEXT', real: 'REAL', boolean: 'INTEGER', blob: 'BLOB' } as const satisfies Readonly<Record<Column['kind'], string>>;
+const columnTypes = { text: 'TEXT', uuid: 'TEXT', json: 'TEXT', instant: 'TEXT', integer: 'INTEGER', decimal: 'TEXT', real: 'REAL', boolean: 'INTEGER', blob: 'BLOB' } as const satisfies Record.ReadonlyRecord<Column['kind'], string>;
 const rowidAliases: ReadonlySet<string> = new Set(['rowid', 'oid', '_rowid_']);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -107,42 +107,53 @@ const unpreservedTableColumns = Match.type<TableConstraint>().pipe(
         ForeignKeyTableConstraint: (constraint) => (unpreservedForeignKey(constraint) ? constraint.columns.map(({ colName }) => colName.text.toLowerCase()) : []),
     }),
 );
+const collectIdentities = (sqlText: string): ReadonlyMap<number, Reconciliation['matched'][number]['identity']> => {
+    const identities = new Map<number, Reconciliation['matched'][number]['identity']>();
+    Iterator.from(tokenize(sqlText, { emitTrivia: true })).reduce(
+        (anchor, { type, text, span }) =>
+            Match.value(tokenName(type)).pipe(
+                Match.when('SPACE', () => anchor),
+                Match.when('COMMENT', () => {
+                    Option.match(text.startsWith('/*') ? Reconciliation.Identity.decode(text.slice(2, -2).trim()) : Option.none(), {
+                        onNone: Function.constVoid,
+                        onSome: (identity) => {
+                            identities.set(anchor, identity);
+                        },
+                    });
+                    return anchor;
+                }),
+                Match.orElse(() => span.offset + span.length),
+            ),
+        -1,
+    );
+    return identities;
+};
 const inspectTable = ({ columns, ...table }: ObservedTable) => {
     const parsed = parseStmt(table.sql);
-    if (parsed.status !== 'ok' || parsed.root.type !== 'CreateTableStmt' || parsed.root.body.type !== 'ColumnsAndConstraintsCreateTableBody') {
-        return { ...table, autoincrement: false, identity: Option.none<typeof Reconciliation.Identity.Type>(), columns: columns.map((column) => ({ ...column, identity: Option.none<typeof Reconciliation.Identity.Type>(), constrained: false })) };
-    }
-    const identities = new Map<number, typeof Reconciliation.Identity.Type>();
-    Iterator.from(tokenize(table.sql, { emitTrivia: true })).reduce((anchor, { type, text, span }) => {
-        const name = tokenName(type);
-        if (name === 'SPACE') {
-            return anchor;
-        }
-        if (name !== 'COMMENT') {
-            return span.offset + span.length;
-        }
-        const identity = text.startsWith('/*') ? Reconciliation.Identity.decode(text.slice(2, -2).trim()) : Option.none();
-        if (Option.isSome(identity)) {
-            identities.set(anchor, identity.value);
-        }
-        return anchor;
-    }, -1);
-    const { tblName, body } = parsed.root;
-    const identityAt = ({ offset, length }: { readonly offset: number; readonly length: number }) => Option.fromUndefinedOr(identities.get(offset + length));
-    const tableConstraints = body.constraints ?? [];
-    const tableConstrained = new Set(tableConstraints.flatMap(({ constraint }) => unpreservedTableColumns(constraint)));
-    const autoincrement = body.columns.some(({ constraints }) => constraints.some(({ constraint }) => constraint.type === 'PrimaryKeyColumnConstraint' && constraint.autoIncrement)) || tableConstraints.some(({ constraint }) => constraint.type === 'PrimaryKeyTableConstraint' && constraint.autoIncrement);
-    const parsedColumns = new Map(body.columns.map(({ colName, constraints }) => [colName.text.toLowerCase(), { identity: identityAt(colName.span), constrained: constraints.some(({ constraint }) => unpreservedColumnConstraint(constraint)) }]));
-    return {
-        ...table,
-        autoincrement,
-        identity: identityAt(tblName.objName.span),
-        columns: columns.map((column) => {
-            const normalized = column.name.toLowerCase();
-            const inspected = parsedColumns.get(normalized);
-            return { ...column, identity: inspected?.identity ?? Option.none(), constrained: (inspected?.constrained ?? false) || tableConstrained.has(normalized) };
-        }),
-    };
+    return Boolean.match(parsed.status === 'ok' && parsed.root.type === 'CreateTableStmt' && parsed.root.body.type === 'ColumnsAndConstraintsCreateTableBody', {
+        onFalse: () => ({ ...table, autoincrement: false, identity: Option.none<Reconciliation['matched'][number]['identity']>(), columns: columns.map((column) => ({ ...column, identity: Option.none<Reconciliation['matched'][number]['identity']>(), constrained: false })) }),
+        onTrue: () => {
+            const identities = collectIdentities(table.sql);
+            const createStmt = parsed.status === 'ok' && parsed.root.type === 'CreateTableStmt' && parsed.root.body.type === 'ColumnsAndConstraintsCreateTableBody' ? parsed.root : undefined;
+            const createBody = createStmt?.body.type === 'ColumnsAndConstraintsCreateTableBody' ? createStmt.body : undefined;
+            const identityAt = ({ offset, length }: { readonly offset: number; readonly length: number }) => Option.fromUndefinedOr(identities.get(offset + length));
+            const tableConstraints = createBody?.constraints ?? [];
+            const tableColumns = createBody?.columns ?? [];
+            const tableConstrained = new Set(tableConstraints.flatMap(({ constraint }) => unpreservedTableColumns(constraint)));
+            const autoincrement = tableColumns.some(({ constraints }) => constraints.some(({ constraint }) => constraint.type === 'PrimaryKeyColumnConstraint' && constraint.autoIncrement)) || tableConstraints.some(({ constraint }) => constraint.type === 'PrimaryKeyTableConstraint' && constraint.autoIncrement);
+            const parsedColumns = new Map(tableColumns.map(({ colName, constraints }) => [colName.text.toLowerCase(), { identity: identityAt(colName.span), constrained: constraints.some(({ constraint }) => unpreservedColumnConstraint(constraint)) }]));
+            return {
+                ...table,
+                autoincrement,
+                identity: createStmt === undefined ? Option.none<Reconciliation['matched'][number]['identity']>() : identityAt(createStmt.tblName.objName.span),
+                columns: columns.map((column) => {
+                    const normalized = column.name.toLowerCase();
+                    const inspected = parsedColumns.get(normalized);
+                    return { ...column, identity: inspected?.identity ?? Option.none(), constrained: (inspected?.constrained ?? false) || tableConstrained.has(normalized) };
+                }),
+            };
+        },
+    });
 };
 
 // --- [RECONCILIATION]
@@ -160,22 +171,26 @@ const planTable = (resolved: Reconciliation<InspectedTable>, entry: Reconciliati
     const priorIndexNames = new Set(wantedIndexes.filter(({ name, previousName }) => previousName !== name).map(Struct.get('previousName')));
     const [dropped, retained] = Array.partition(
         entry.live.indexes,
-        Filter.fromPredicate((row) => {
-            if (entry.retiredIndexes.includes(row.name) || priorIndexNames.has(row.name) || row.keys.some(({ name }) => name !== null && dropping.has(name))) {
-                return true;
-            }
-            const declared = declaredIndexes.get(row.name);
-            if (declared === undefined) {
-                return false;
-            }
-            if (Option.isNone(declared.declared)) {
-                return true;
-            }
-            const { keys, unique, include, where } = declared.declared.value;
-            const observedKeys = row.keys.map(({ name, collation, descending }) => ({ name: name === null ? name : entry.renamed(name), collation, descending }));
-            const declaredKeys = [...keys.map(({ column, casefold }) => ({ name: column, collation: casefold ? 'NOCASE' : 'BINARY', descending: false })), ...(unique ? [] : include).map((name) => ({ name, collation: 'BINARY', descending: false }))];
-            return row.unique !== unique || row.partial !== Array.isReadonlyArrayNonEmpty(where) || !Equal.equals(observedKeys, declaredKeys) || (row.partial && row.sql !== declared.created.compile(true)[0]);
-        }),
+        Filter.fromPredicate(
+            (row) =>
+                entry.retiredIndexes.includes(row.name) ||
+                priorIndexNames.has(row.name) ||
+                row.keys.some(({ name }) => name !== null && dropping.has(name)) ||
+                Option.fromUndefinedOr(declaredIndexes.get(row.name)).pipe(
+                    Option.match({
+                        onNone: Function.constFalse,
+                        onSome: (declared) =>
+                            Option.match(declared.declared, {
+                                onNone: Function.constTrue,
+                                onSome: ({ keys, unique, include, where }) => {
+                                    const observedKeys = row.keys.map(({ name, collation, descending }) => ({ name: name === null ? name : entry.renamed(name), collation, descending }));
+                                    const declaredKeys = [...keys.map(({ column, casefold }) => ({ name: column, collation: casefold ? 'NOCASE' : 'BINARY', descending: false })), ...(unique ? [] : include).map((name) => ({ name, collation: 'BINARY', descending: false }))];
+                                    return row.unique !== unique || row.partial !== Array.isReadonlyArrayNonEmpty(where) || !Equal.equals(observedKeys, declaredKeys) || (row.partial && row.sql !== declared.created.compile(true)[0]);
+                                },
+                            }),
+                    }),
+                ),
+        ),
     );
     const retainedIndexNames = new Set(retained.map(Struct.get('name')));
     const liveKeys = HashSet.fromIterable(foreignKeys.map(Struct.pick(['target', 'columns', 'onDelete'])));
@@ -205,24 +220,24 @@ const planTable = (resolved: Reconciliation<InspectedTable>, entry: Reconciliati
         undeclared: retained.filter((row) => !declaredIndexes.has(row.name)),
     };
 };
-const planFulltext = (sql: SqlClient.SqlClient, virtualSql: ReadonlyMap<string, string>, entry: TablePlan, recreated: boolean) => {
-    if (Option.isNone(entry.ddl.virtual)) {
-        return { recreate: false, dropped: Array.empty<Statement.Statement<object>>(), created: Array.empty<Statement.Statement<object>>() };
-    }
-    const virtual = entry.ddl.virtual.value;
-    const existing = virtualSql.get(virtual.name);
-    const recreate = existing !== virtual.create.compile(true)[0];
-    const previousVirtual = `${entry.live.name}_fts`;
-    const staleVirtual = [...(existing !== undefined && recreate ? [virtual.name] : []), ...(previousVirtual !== virtual.name && virtualSql.has(previousVirtual) ? [previousVirtual] : [])];
-    const triggers = recreated ? [] : entry.live.triggers.filter(({ name }) => name.startsWith(`${entry.live.name}_fts_`) || name.startsWith(`${virtual.name}_`));
-    const expected = new Map(virtual.triggers.map(({ name, create }) => [name, create.compile(true)[0]]));
-    const currentNames = new Set(triggers.filter((row) => expected.get(row.name) === row.sql).map(Struct.get('name')));
-    return {
-        recreate,
-        dropped: [...staleVirtual.map((name) => sql`DROP TABLE ${sql(name)}`), ...triggers.filter(({ name }) => !currentNames.has(name)).map(({ name }) => sql`DROP TRIGGER ${sql(name)}`)],
-        created: [...(recreate ? [virtual.create] : []), ...virtual.triggers.filter(({ name }) => !currentNames.has(name)).map(Struct.get('create')), ...(recreate ? [virtual.rebuild] : [])],
-    };
-};
+const planFulltext = (sql: SqlClient.SqlClient, virtualSql: ReadonlyMap<string, string>, entry: TablePlan, recreated: boolean) =>
+    Option.match(entry.ddl.virtual, {
+        onNone: () => ({ recreate: false, dropped: Array.empty<Statement.Statement<object>>(), created: Array.empty<Statement.Statement<object>>() }),
+        onSome: (virtual) => {
+            const existing = virtualSql.get(virtual.name);
+            const recreate = existing !== virtual.create.compile(true)[0];
+            const previousVirtual = `${entry.live.name}_fts`;
+            const staleVirtual = [...(existing !== undefined && recreate ? [virtual.name] : []), ...(previousVirtual !== virtual.name && virtualSql.has(previousVirtual) ? [previousVirtual] : [])];
+            const triggers = recreated ? [] : entry.live.triggers.filter(({ name }) => name.startsWith(`${entry.live.name}_fts_`) || name.startsWith(`${virtual.name}_`));
+            const expected = new Map(virtual.triggers.map(({ name, create }) => [name, create.compile(true)[0]]));
+            const currentNames = new Set(triggers.filter((row) => expected.get(row.name) === row.sql).map(Struct.get('name')));
+            return {
+                recreate,
+                dropped: [...staleVirtual.map((name) => sql`DROP TABLE ${sql(name)}`), ...triggers.filter(({ name }) => !currentNames.has(name)).map(({ name }) => sql`DROP TRIGGER ${sql(name)}`)],
+                created: [...(recreate ? [virtual.create] : []), ...virtual.triggers.filter(({ name }) => !currentNames.has(name)).map(Struct.get('create')), ...(recreate ? [virtual.rebuild] : [])],
+            };
+        },
+    });
 const planRebuild = (sql: SqlClient.SqlClient, entry: TablePlan, virtualSql: ReadonlyMap<string, string>, stagingName: (name: string) => string) => {
     const quoted = (name: string) => sql`${sql(name)}`;
     const kept = entry.retained.filter(({ hidden }) => hidden === 0);
@@ -290,7 +305,7 @@ const reconcile = (snapshot: ObservedSchema, sql: SqlClient.SqlClient, resolved:
             live.strict &&
             Option.exists(
                 found,
-                ({ type, required, default: stored }) => !Option.contains(type, definition.type) || required === definition.column.nullable || !Equal.equals(stored, definition.defaultSql) || (Option.isNone(definition.column.generated) && Option.isSome(recordedDigest) && recordedDigest.value !== definition.digest),
+                ({ type, required, default: stored }) => !Option.contains(type, definition.type) || required === definition.column.nullable || !Equal.equals(stored, definition.defaultSql) || (Option.isNone(definition.column.generated) && Option.exists(recordedDigest, (digest) => digest !== definition.digest)),
             ),
         preamble: [],
         opening: Array.isReadonlyArrayNonEmpty(rebuilds) || Array.isReadonlyArrayNonEmpty(resolved.removed) ? [sql`PRAGMA defer_foreign_keys = on`] : [],
@@ -346,34 +361,42 @@ const searchRows: NonNullable<NonNullable<Engine['Service']['rows']>['search']> 
     const rank = shortTrigram ? sql.literal('0') : sql`-${virtual}."rank"`;
     const order = shortTrigram ? keys(prefix) : sql`${virtual}."rank", ${keys(prefix)}`;
     const statement = sql`SELECT ${projection(prefix)}, ${rank} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${virtual} JOIN ${table} ON ${table}."rowid" = ${virtual}."rowid" WHERE ${filter} ORDER BY ${order} LIMIT ${count}`;
-    if (shortTrigram && Option.isSome(marks)) {
-        const { open, close } = marks.value;
-        const alias = aliases.highlight.value;
-        const matcher = new RegExp(RegExp.escape(text), 'giu');
-        const markValue = (value: string | null) => (value === null ? null : value.replaceAll(matcher, (match) => `${open}${match}${close}`));
-        return Effect.map(
-            statement,
-            Array.map((row) => {
-                const decoded = decodeHighlights(row[alias]);
-                return Option.isNone(decoded) ? row : { ...row, [alias]: Formatter.formatJson(Record.map(decoded.value, markValue)) };
-            }),
-        );
-    }
-    return statement;
+    return marks.pipe(
+        Option.filter(() => shortTrigram),
+        Option.match({
+            onNone: () => statement,
+            onSome: ({ open, close }) => {
+                const alias = aliases.highlight.value;
+                const matcher = new RegExp(RegExp.escape(text), 'giu');
+                const markValue = (value: string | null) => (value === null ? null : value.replaceAll(matcher, (match) => `${open}${match}${close}`));
+                return Effect.map(
+                    statement,
+                    Array.map((row) =>
+                        Option.match(decodeHighlights(row[alias]), {
+                            onNone: () => row,
+                            onSome: (decoded) => ({ ...row, [alias]: Formatter.formatJson(Record.map(decoded, markValue)) }),
+                        }),
+                    ),
+                );
+            },
+        }),
+    );
 };
 const rowDialect: NonNullable<Engine['Service']['rows']> = {
     jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(`$.${Formatter.formatJson(field)}`))}`,
     element: (sql, { kind }, text) => (kind === 'blob' ? sql`unhex(${text})` : text),
     valueSource: (sql, body) => sql`json_each(${body}) e`,
-    value: (sql, { kind, stringEncoded }, scalar) => {
-        if (scalar === null) {
-            return sql`${null}`;
-        }
-        if (kind === 'blob') {
-            return sql`unhex(${scalar})`;
-        }
-        return kind === 'integer' && stringEncoded ? sql`CAST(${scalar} AS INTEGER)` : sql`${scalar}`;
-    },
+    value: (sql, { kind, stringEncoded }, scalar) =>
+        Option.fromNullOr(scalar).pipe(
+            Option.match({
+                onNone: () => sql`${null}`,
+                onSome: (nonNull) =>
+                    Boolean.match(kind === 'blob', {
+                        onTrue: () => sql`unhex(${nonNull})`,
+                        onFalse: () => (kind === 'integer' && stringEncoded ? sql`CAST(${nonNull} AS INTEGER)` : sql`${nonNull}`),
+                    }),
+            }),
+        ),
     streaming: false,
     mutable: true,
     offset: (sql, offset) => sql`LIMIT -1 OFFSET ${offset}`,
@@ -381,12 +404,14 @@ const rowDialect: NonNullable<Engine['Service']['rows']> = {
     read: (sql, { name, stringEncoded }, scope) => (stringEncoded ? sql`CAST(${scope}${sql(name)} AS TEXT) AS ${sql(name)}` : sql`${scope}${sql(name)}`),
     upsert: ({ sql, atomic, table, prefix, order, onConflictDoNothing, element, keys, identity, insertInto, aliases }, body, set) => {
         const inserted = insertInto(body, sql`${identity}, ${sql.literal('1')} AS ${aliases.inserted}`, onConflictDoNothing);
-        if (Array.isReadonlyArrayEmpty(set)) {
-            return inserted;
-        }
-        const offered = sql.csv(set.map(element));
-        const update = sql`UPDATE ${table} SET (${sql.csv(set.map(({ name }) => sql`${sql(name)}`))}) = (${offered}) FROM ${rowDialect.valueSource(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(set.map(({ name }) => sql`${prefix}${sql(name)}`))}) IS DISTINCT FROM (${offered}) RETURNING ${identity}, ${sql.literal('0')} AS ${aliases.inserted}`;
-        return Effect.map(atomic([inserted, update]), Array.flatten);
+        return Array.match(set, {
+            onEmpty: () => inserted,
+            onNonEmpty: (updatable) => {
+                const offered = sql.csv(updatable.map(element));
+                const update = sql`UPDATE ${table} SET (${sql.csv(updatable.map(({ name }) => sql`${sql(name)}`))}) = (${offered}) FROM ${rowDialect.valueSource(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(updatable.map(({ name }) => sql`${prefix}${sql(name)}`))}) IS DISTINCT FROM (${offered}) RETURNING ${identity}, ${sql.literal('0')} AS ${aliases.inserted}`;
+                return Effect.map(atomic([inserted, update]), Array.flatten);
+            },
+        });
     },
     ensure: ({ sql, atomic, table, prefix, order, onConflictDoNothing, keys, projection, insertInto }, body) => {
         const found = sql`SELECT ${projection()} FROM ${table} WHERE (${keys()}) IN (SELECT ${order} FROM ${rowDialect.valueSource(sql, body)}) ORDER BY ${keys(prefix)}`;
@@ -416,7 +441,7 @@ const buildFulltext: NonNullable<Engine['Service']['fulltext']> = (sql, tableNam
         }),
     };
 };
-const domainChecks: Readonly<Partial<Record<Column['kind'], (sql: SqlClient.SqlClient, subject: Statement.Fragment) => readonly Statement.Fragment[]>>> = {
+const domainChecks: Partial<Record.ReadonlyRecord<Column['kind'], (sql: SqlClient.SqlClient, subject: Statement.Fragment) => readonly Statement.Fragment[]>> = {
     boolean: (sql, subject) => [sql`${subject} IN (0, 1)`],
     json: (sql, subject) => [sql`json_valid(${subject})`],
 };

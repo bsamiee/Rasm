@@ -37,6 +37,8 @@ class ReconciliationError extends Schema.TaggedError<ReconciliationError, { read
     findings: Schema.NonEmptyArray(Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), reason: Reason })),
     message: Schema.String,
 }) {
+    // --- [CONSTRUCTORS]
+
     static readonly unsupported = (table: string, refusal: keyof typeof refusals, columns: readonly string[]) => ReconciliationError.#finding(table, columns, { _tag: 'Unsupported', refusal });
     static readonly required = (table: string, columns: readonly string[]) => ReconciliationError.#finding(table, columns, { _tag: 'Required' });
     static readonly retype = (table: string, columns: readonly string[]) => ReconciliationError.#finding(table, columns, { _tag: 'Retype' });
@@ -49,7 +51,10 @@ class ReconciliationError extends Schema.TaggedError<ReconciliationError, { read
         Retype: () => 'stored definition differs; declare retype',
         RetainedReference: ({ target }) => `references dropped table ${target}`,
     });
-    static readonly #finding = (table: string, columns: readonly string[], reason: typeof Reason.Type): readonly ReconciliationError['findings'][number][] => (Array.isReadonlyArrayNonEmpty(columns) ? [{ table, columns: Array.dedupe(columns), reason }] : []);
+    static readonly #finding = (table: string, columns: readonly string[], reason: ReconciliationError['findings'][number]['reason']): readonly ReconciliationError['findings'][number][] => (Array.isReadonlyArrayNonEmpty(columns) ? [{ table, columns: Array.dedupe(columns), reason }] : []);
+
+    // --- [REPORTING]
+
     override readonly [ErrorReporter.severity] = 'Error';
     override get [ErrorReporter.attributes]() {
         return { findings: this.findings.length, tables: Array.dedupe(this.findings.map(Struct.get('table'))) };

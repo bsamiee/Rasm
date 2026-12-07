@@ -2,7 +2,7 @@ import { PgliteClient } from '@effect/sql-pglite';
 import { type QueryOptions, types } from '@electric-sql/pglite';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { unaccent } from '@electric-sql/pglite/contrib/unaccent';
-import { Config, DateTime, Effect, Function, Option, Predicate } from 'effect';
+import { Config, DateTime, Effect, Function, Number, Option, Predicate } from 'effect';
 import { Engine } from '#/engine';
 import { postgresDialect } from '#/postgres/dialect';
 
@@ -16,32 +16,40 @@ type PgliteConfig = PgliteCreateConfig | PgliteLiveConfig;
 
 const timestamptzPattern = /^(?<year>\d{4,})(?<date>-\d{2}-\d{2}) (?<time>\d{2}:\d{2}:\d{2}(?:\.\d+)?)(?<sign>[+-])(?<tzHour>\d{2})(?::(?<tzMinute>\d{2})(?::(?<tzSecond>\d{2}))?)?(?<bc> BC)?$/u;
 const dialectOptions = { batchAtomic: false, singleConnection: true } as const;
+const isoYearRange = { minimum: 0, maximum: 9999 } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const parseTimestampGroups = (groups: Record<string, string | undefined> | undefined): Option.Option<number> =>
+    Option.fromUndefinedOr(groups).pipe(
+        Option.flatMap(({ year: rawYear, date, time, sign, tzHour, tzMinute, tzSecond, bc }) =>
+            Option.all([Option.fromUndefinedOr(rawYear), Option.fromUndefinedOr(date), Option.fromUndefinedOr(time), Option.fromUndefinedOr(sign), Option.fromUndefinedOr(tzHour)]).pipe(
+                Option.flatMap(([yearText, datePart, timePart, signPart, tzHourPart]) => {
+                    const year = bc === undefined ? globalThis.Number(yearText) : 1 - globalThis.Number(yearText);
+                    const yearSign = year < 0 ? '-' : '+';
+                    const isoYear = Number.between(isoYearRange)(year) ? String(year).padStart(4, '0') : `${yearSign}${String(Math.abs(year)).padStart(6, '0')}`;
+                    const tzSign = signPart === '+' ? 1 : -1;
+                    const tzShift = tzSecond === undefined ? 0 : tzSign * globalThis.Number(tzSecond) * 1000;
+                    return Option.map(DateTime.make(`${isoYear}${datePart}T${timePart}${signPart}${tzHourPart}:${tzMinute ?? '00'}`), (base) => base.epochMilliseconds - tzShift);
+                }),
+            ),
+        ),
+    );
 
 const parsers = {
     [types.BOOL]: (value: string) => (value === 't' ? 1 : 0),
     [types.INT8]: types.types.bigint.parse,
     [types.TIMESTAMPTZ]: (value: string) =>
         Option.fromNullOr(timestamptzPattern.exec(value)).pipe(
-            Option.flatMap(({ groups }) => {
-                if (groups === undefined) {
-                    return Option.none();
-                }
-                const { year: rawYear, date, time, sign, tzHour, tzMinute, tzSecond, bc } = groups;
-                if (rawYear === undefined || date === undefined || time === undefined || sign === undefined || tzHour === undefined) {
-                    return Option.none();
-                }
-                const year = bc === undefined ? Number(rawYear) : 1 - Number(rawYear);
-                const yearSign = year < 0 ? '-' : '+';
-                const isoYear = year >= 0 && year <= 9999 ? String(year).padStart(4, '0') : `${yearSign}${String(Math.abs(year)).padStart(6, '0')}`;
-                const tzSign = sign === '+' ? 1 : -1;
-                const tzShift = tzSecond === undefined ? 0 : tzSign * Number(tzSecond) * 1000;
-                return Option.map(DateTime.make(`${isoYear}${date}T${time}${sign}${tzHour}:${tzMinute ?? '00'}`), (base) => base.epochMilliseconds - tzShift);
-            }),
+            Option.flatMap(({ groups }) => parseTimestampGroups(groups)),
             Option.flatMap(DateTime.make),
             Option.map(DateTime.formatIso),
-            Option.getOrThrowWith(() => new RangeError(`Unsupported timestamptz value: ${value}`)),
+            Option.match({
+                onSome: Function.identity,
+                onNone: () => {
+                    throw new RangeError(`Unsupported timestamptz value: ${value}`);
+                },
+            }),
         ),
     [types.JSONB]: Function.identity<string>,
 } as const;
@@ -53,11 +61,11 @@ const acquire = (config: PgliteConfig, names: Engine['Service']['names']) =>
               transformJson: false,
               liveClient: new Proxy(config.liveClient, {
                   get(target, property) {
-                      if (property === 'query') {
-                          return <T>(sql: string, params?: unknown[], options?: QueryOptions) => target.query<T>(sql, params, { ...options, parsers: { ...options?.parsers, ...parsers } });
-                      }
-                      const value: unknown = Reflect.get(target, property, target);
-                      return Predicate.isFunction(value) ? (...args: readonly unknown[]): unknown => Reflect.apply(value, target, args) : value;
+                      const bindMethod = () => {
+                          const value: unknown = Reflect.get(target, property, target);
+                          return Predicate.isFunction(value) ? (...args: readonly unknown[]): unknown => Reflect.apply(value, target, args) : value;
+                      };
+                      return property === 'query' ? <T>(sql: string, params?: unknown[], options?: QueryOptions) => target.query<T>(sql, params, { ...options, parsers: { ...options?.parsers, ...parsers } }) : bindMethod();
                   },
               }),
           })
@@ -69,12 +77,9 @@ const acquire = (config: PgliteConfig, names: Engine['Service']['names']) =>
               parsers: { ...config.parsers, ...parsers },
           });
 
-const unwrapConfig = (config: Config.Wrap<PgliteCreateConfig> | Config.Wrap<PgliteLiveConfig> | Config.Config<PgliteConfig>): Config.Config<PgliteConfig> => {
-    if (Config.isConfig(config)) {
-        return config;
-    }
-    return 'liveClient' in config ? Config.unwrap<PgliteLiveConfig>(config) : Config.unwrap<PgliteCreateConfig>(config);
-};
+const unwrapWrappedConfig = (config: Config.Wrap<PgliteCreateConfig> | Config.Wrap<PgliteLiveConfig>): Config.Config<PgliteConfig> => ('liveClient' in config ? Config.unwrap<PgliteLiveConfig>(config) : Config.unwrap<PgliteCreateConfig>(config));
+
+const unwrapConfig = (config: Config.Wrap<PgliteCreateConfig> | Config.Wrap<PgliteLiveConfig> | Config.Config<PgliteConfig>): Config.Config<PgliteConfig> => (Config.isConfig(config) ? config : unwrapWrappedConfig(config));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

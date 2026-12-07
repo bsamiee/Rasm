@@ -1,4 +1,4 @@
-import { Array, Cause, Context, Data, Duration, Effect, Formatter, Function, Layer, Option, Order, Record, Result, Struct, Tuple } from 'effect';
+import { Array, Boolean, Cause, Context, Data, Duration, Effect, Formatter, Function, Layer, Option, Order, Record, Result, Struct, Tuple } from 'effect';
 import { SqlClient, type SqlError, type Statement } from 'effect/sql';
 import { Column } from '#/column';
 import { Engine } from '#/engine';
@@ -18,14 +18,22 @@ class Catalog extends Data.Class<{
     readonly reader: Option.Option<string>;
     readonly timeouts: Option.Option<{ readonly lock: Duration.Duration; readonly transaction: Duration.Duration }>;
 }> {
+    // --- [CONSTRUCTORS]
+
     static readonly make = ({ tables, retired = [], reader, timeouts }: Pick<Catalog, 'tables'> & Partial<Pick<Catalog, 'retired'>> & { readonly reader?: string; readonly timeouts?: { readonly lock: Duration.Input; readonly transaction: Duration.Input } }) =>
         new Catalog({ tables, retired, reader: Option.fromUndefinedOr(reader), timeouts: Option.map(Option.fromUndefinedOr(timeouts), Struct.evolve({ lock: Duration.fromInputUnsafe, transaction: Duration.fromInputUnsafe })) });
+
+    // --- [OPERATIONS]
+
     static readonly digest = ({ tables, retired, reader }: Catalog): Effect.Effect<string> => Reconciliation.digest(Formatter.formatJson({ tables: Array.sort(tables.map(canonicalTable), canonicalOrder), retired: Array.sort(retired, Order.String), reader }));
     static readonly plan = Effect.fn('Catalog.plan')(
         (catalog: Catalog, runtime: Option.Option<string> = Option.none()) => converge(catalog, runtime, false),
         Effect.map(({ preamble, statements, concurrent, undeclared }) => ({ preamble: statementSql(preamble), statements: statementSql(statements), concurrent: statementSql(concurrent), undeclared }) as const),
     );
     static readonly reconcile = Effect.fn('Catalog.reconcile')((catalog: Catalog, runtime: Option.Option<string> = Option.none()) => converge(catalog, runtime, true), Effect.tap(Struct.get('concurrently')), Effect.map(Struct.get('undeclared')));
+
+    // --- [LAYERS]
+
     static readonly layer = <A, E, R, M = never, N = never>(catalog: Catalog, engine: Layer.Layer<A | Engine | SqlClient.SqlClient, E, R>, migrator?: Layer.Layer<SqlClient.SqlClient, M, N>) =>
         Layer.tap(
             engine,
@@ -34,7 +42,12 @@ class Catalog extends Data.Class<{
                 const client = Context.get(services, SqlClient.SqlClient);
                 const role = migrator === undefined ? Option.none<string>() : Option.some(yield* dialect.role?.(client.withoutTransforms()) ?? new Cause.IllegalArgumentError(`${client.driver}: no role to migrate as`));
                 const reconciled = Catalog.reconcile(catalog, role);
-                const undeclared = yield* migrator === undefined ? Effect.provide(reconciled, services) : reconciled.pipe(Effect.provideService(Engine, dialect), Effect.provide(migrator));
+                const undeclared = yield* migrator === undefined
+                    ? Effect.provideContext(reconciled, services)
+                    : Layer.build(migrator).pipe(
+                          Effect.flatMap((migratorServices) => Effect.provideContext(reconciled, Context.add(migratorServices, Engine, dialect))),
+                          Effect.scoped,
+                      );
                 yield* Record.values(undeclared).some(Array.isReadonlyArrayNonEmpty<unknown>) ? Effect.annotateLogs(Effect.logInfo('undeclared database objects'), undeclared) : Effect.void;
                 yield* dialect.open?.(client) ?? Effect.void;
             }),
@@ -67,23 +80,32 @@ const canonicalTable = ({ columns, indexes, references, search, tenant, mergeTre
     },
     retired: { columns: Array.sort(retired.columns, Order.String), indexes: Array.sort(retired.indexes, canonicalOrder) },
 });
-const retry = Effect.fnUntraced(function* (steps: Plan, apply: (planned: Planned) => Effect.Effect<unknown, SqlError.SqlError>, planned: Planned): Effect.fn.Return<Planned, Effect.Error<Plan>> {
-    const outcome = yield* Effect.result(apply(planned));
-    if (Result.isSuccess(outcome)) {
-        return planned;
-    }
+const retryFailure = Effect.fnUntraced(function* (steps: Plan, apply: (planned: Planned) => Effect.Effect<unknown, SqlError.SqlError>, planned: Planned, failure: SqlError.SqlError): Effect.fn.Return<Planned, Effect.Error<Plan>> {
     const next = yield* steps;
     const failed = statementSql(planned.statements);
     const remaining = statementSql(next.statements);
-    if (remaining.length >= failed.length) {
-        return yield* outcome.failure;
-    }
-    const counts = Map.groupBy(failed, Function.identity);
-    const shrank = Map.groupBy(remaining, Function.identity)
-        .entries()
-        .every(([sql, list]) => list.length <= (counts.get(sql)?.length ?? 0));
-    return yield* shrank ? retry(steps, apply, next) : outcome.failure;
+    const shrank =
+        remaining.length < failed.length &&
+        (() => {
+            const counts = Map.groupBy(failed, Function.identity);
+            return Map.groupBy(remaining, Function.identity)
+                .entries()
+                .every(([sql, list]) => list.length <= (counts.get(sql)?.length ?? 0));
+        })();
+    return yield* Boolean.match(shrank, {
+        onTrue: () => retry(steps, apply, next),
+        onFalse: () => failure,
+    });
 });
+const retry = (steps: Plan, apply: (planned: Planned) => Effect.Effect<unknown, SqlError.SqlError>, planned: Planned): Effect.Effect<Planned, Effect.Error<Plan>> =>
+    Effect.result(apply(planned)).pipe(
+        Effect.flatMap(
+            Result.match({
+                onSuccess: () => Effect.succeed(planned),
+                onFailure: (failure) => retryFailure(steps, apply, planned, failure),
+            }),
+        ),
+    );
 const converge = Effect.fnUntraced(function* (catalog: Catalog, runtime: Option.Option<string>, execute: boolean) {
     const [client, engine] = yield* Effect.all([SqlClient.SqlClient, Engine]);
     const rename = engine.names.transformQueryNames;

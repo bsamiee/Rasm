@@ -1,6 +1,6 @@
 import { traverse } from '@pgsql/traverse';
 import type { Node } from '@pgsql/types';
-import { Array, type Cause, Duration, Effect, Equal, Equivalence, Exit, Filter, Formatter, Function, HashSet, Match, Option, Predicate, Record, Result, Schedule, Schema, Struct } from 'effect';
+import { Array, Boolean, type Cause, Duration, Effect, Equal, Equivalence, Exit, Filter, Formatter, Function, HashSet, Match, Option, Predicate, Record, Result, Schedule, Schema, Struct } from 'effect';
 import { SqlClient, type SqlConnection, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import { deparseSync, loadModule, parseSync } from 'pgsql-parser';
 import type { Catalog } from '#/catalog';
@@ -30,7 +30,7 @@ type MatchedPgTable = Reconciliation<PgTable>['matched'][number];
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const trigram = { extension: 'pg_trgm', classes: { gin: 'gin_trgm_ops', gist: 'gist_trgm_ops' } } as const;
-const confdeltype = { 'NO ACTION': 'a', RESTRICT: 'r', CASCADE: 'c', 'SET NULL': 'n', 'SET DEFAULT': 'd' } as const satisfies Readonly<Record<Table['references'][number]['onDelete'], string>>;
+const confdeltype = { 'NO ACTION': 'a', RESTRICT: 'r', CASCADE: 'c', 'SET NULL': 'n', 'SET DEFAULT': 'd' } as const satisfies Record.ReadonlyRecord<Table['references'][number]['onDelete'], string>;
 const privileges = { runtime: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], reader: ['SELECT'] } as const;
 const columnPlaceholder: Node = { ColumnRef: { fields: [{ String: { sval: '$column' } }] } };
 const lockSchedule = Schedule.min([Schedule.exponential('10 millis'), Schedule.spaced('1 second')]).pipe(Schedule.jittered);
@@ -46,9 +46,9 @@ const columnStorage = {
     real: { ...stored('double precision'), domain: finiteCheck },
     boolean: stored('boolean'),
     blob: { ...stored('bytea'), element: (sql, text) => sql`decode(${text}, 'hex')` },
-} as const satisfies Readonly<Record<Column['kind'], ColumnStorage>>;
+} as const satisfies Record.ReadonlyRecord<Column['kind'], ColumnStorage>;
 const defaultOpclasses = Record.map(columnStorage, () => Option.none<{ readonly name: string; readonly extensions: readonly string[] }>());
-const opclasses: Readonly<Record<Table['indexes'][number]['method'], { readonly [K in Column['kind']]?: (typeof defaultOpclasses)[K] }>> = {
+const opclasses: Record.ReadonlyRecord<Table['indexes'][number]['method'], { readonly [K in Column['kind']]?: (typeof defaultOpclasses)[K] }> = {
     btree: defaultOpclasses,
     gin: { text: Option.some({ name: trigram.classes.gin, extensions: [trigram.extension] }), json: Option.some({ name: 'jsonb_path_ops', extensions: [] }) },
     gist: { text: Option.some({ name: trigram.classes.gist, extensions: [trigram.extension] }) },
@@ -88,9 +88,8 @@ class PgAttribute extends PgObject.extend<PgAttribute>('PgAttribute')({
         return this.type === wants.type && this.required === wants.required && Equal.equals(this.generated, wants.generated);
     }
     get definition() {
-        const expr = this.expression;
-        const generated = Option.isSome(this.generated) && Option.isSome(expr) ? [`GENERATED ALWAYS AS (${expr.value}) ${this.generated.value}`] : [];
-        const preset = Option.isNone(this.generated) && Option.isSome(expr) ? [`DEFAULT ${expr.value}`] : [];
+        const generated = Option.zipWith(this.expression, this.generated, (expr, kind) => `GENERATED ALWAYS AS (${expr}) ${kind}`).pipe(Option.toArray);
+        const preset = Option.isNone(this.generated) ? Option.map(this.expression, (expr) => `DEFAULT ${expr}`).pipe(Option.toArray) : [];
         return [this.type, ...generated, ...(this.required ? ['NOT NULL'] : []), ...preset].join(' ');
     }
 }
@@ -115,24 +114,24 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
     ),
     policies: Schema.Array(Schema.Struct({ name: Schema.String, using: Schema.NullOr(Schema.String), check: Schema.NullOr(Schema.String), roles: Schema.Array(Schema.String) })),
 }) {
-    static readonly #named = Function.memoize((table: PgTable): Readonly<Record<string, PgAttribute>> => Record.fromIterableBy(table.columns, Struct.get('name')));
-    get named(): Readonly<Record<string, PgAttribute>> {
+    static readonly #named = Function.memoize((table: PgTable): Record.ReadonlyRecord<string, PgAttribute> => Record.fromIterableBy(table.columns, Struct.get('name')));
+    get named(): Record.ReadonlyRecord<string, PgAttribute> {
         return PgTable.#named(this);
     }
     columnChecks(column: string) {
         return HashSet.fromIterable(this.checks.filter(({ columns }) => Predicate.isTupleOf(columns, 1) && columns[0] === column).map(({ definition }) => normalizeCheck(column, definition)));
     }
     hasColumnDrift(live: PgTable, now: PgAttribute, { definition, recordedDigest }: MatchedPgTable['fields'][number]) {
-        const wants = Record.get(this.named, definition.column.name);
-        if (Option.isNone(wants) || now.bothGenerated(wants.value)) {
-            return false;
-        }
-        if (!now.hasSameShape(wants.value) || !Equal.equals(now.expression, wants.value.expression)) {
-            return true;
-        }
-        return Option.match(recordedDigest, {
-            onSome: (digest) => digest !== definition.digest,
-            onNone: () => !Equal.equals(live.columnChecks(now.name), this.columnChecks(definition.column.name)),
+        return Option.match(Record.get(this.named, definition.column.name), {
+            onNone: Function.constFalse,
+            onSome: (wants) =>
+                !now.bothGenerated(wants) &&
+                (!now.hasSameShape(wants) ||
+                    !Equal.equals(now.expression, wants.expression) ||
+                    Option.match(recordedDigest, {
+                        onSome: (digest) => digest !== definition.digest,
+                        onNone: () => !Equal.equals(live.columnChecks(now.name), this.columnChecks(definition.column.name)),
+                    })),
         });
     }
 }
@@ -155,9 +154,13 @@ const normalizeCheck = (column: string, definition: string) => {
     const parsed = parseSync(`ALTER TABLE _ ADD ${definition}`);
     traverse(parsed, {
         ColumnRef: (ref) => {
-            if (Option.exists(decodeColumnRef(ref.node), ({ fields }) => Equal.equals(Array.lastNonEmpty(fields), { String: { sval: column } }))) {
-                ref.replaceWith(columnPlaceholder);
-            }
+            Boolean.match(
+                Option.exists(decodeColumnRef(ref.node), ({ fields }) => Equal.equals(Array.lastNonEmpty(fields), { String: { sval: column } })),
+                {
+                    onTrue: () => ref.replaceWith(columnPlaceholder),
+                    onFalse: Function.constVoid,
+                },
+            );
         },
     });
     return deparseSync(parsed);
@@ -172,7 +175,7 @@ const formatComment = (sql: SqlClient.SqlClient, table: Statement.Fragment, colu
     const target = Option.match(column, { onNone: () => sql`TABLE ${table}`, onSome: (name) => sql`COLUMN ${table}.${sql(name)}` });
     return sql`COMMENT ON ${target} IS ${sql.literal(Option.match(text, { onNone: () => 'NULL', onSome: Reconciliation.literal }))}`;
 };
-const formatStamps = (sql: SqlClient.SqlClient, table: Statement.Fragment, column: Option.Option<string>, name: string, recorded: Option.Option<typeof Reconciliation.Identity.Type>, identity: typeof Reconciliation.Identity.Type) => {
+const formatStamps = (sql: SqlClient.SqlClient, table: Statement.Fragment, column: Option.Option<string>, name: string, recorded: Option.Option<Reconciliation['matched'][number]['identity']>, identity: Reconciliation['matched'][number]['identity']) => {
     const text = Equal.equals(identity, { origin: name, generation: 0 }) ? Option.none() : Option.some(Formatter.formatJson(identity));
     return Option.contains(recorded, identity) || (Option.isNone(text) && Option.isNone(recorded)) ? [] : [formatComment(sql, table, column, text)];
 };
@@ -211,7 +214,14 @@ const alignConstraints = ({ sql, resolved }: PlanContext, { declared, ddl, live,
     const checks = Array.filterMap(ddl.definitions, Filter.fromPredicateOption(Struct.get('check')));
     const labels = alignNamed(checks, live.checks, previousIdentifier, Function.constTrue);
     const links = alignNamed(ddl.foreignKeys, live.references, previousIdentifier, (row, link) => Equal.equals({ columns: Array.map(row.columns, renamed), target: resolved.resolveTarget(row.target).name, onDelete: row.onDelete }, Struct.pick(link, ['columns', 'target', 'onDelete'])));
-    const renames = new Map(Iterator.concat(labels.placed, links.placed).flatMap(({ item, renamed: before }) => (Option.isSome(before) ? [[before.value, item.name] as const] : [])));
+    const renames = new Map(
+        Iterator.concat(labels.placed, links.placed).flatMap(({ item, renamed: before }) =>
+            before.pipe(
+                Option.map((from) => [from, item.name] as const),
+                Option.toArray,
+            ),
+        ),
+    );
     const relabeled = (constraint: string) => renames.get(constraint) ?? constraint;
     const declaredConstraints = new Set(Iterator.concat(checks, ddl.foreignKeys).map(Struct.get('name')));
     return {
@@ -268,12 +278,7 @@ const alignAccessControl = ({ sql, role, grantees }: PlanContext, { table, polic
     return [...granted, ...rls];
 };
 const alignColumns = ({ owned, fields, dropping, live }: MatchedPgTable, desired: PgTable) => {
-    const located = owned
-        ? Array.filterMap(fields, ({ definition, found }) => {
-              const wants = Record.get(desired.named, definition.column.name);
-              return Option.isSome(wants) && Option.isSome(found) ? Result.succeed({ definition, wants: wants.value, now: found.value }) : Result.failVoid;
-          })
-        : [];
+    const located = owned ? Array.filterMap(fields, ({ definition, found }) => Option.zipWith(Record.get(desired.named, definition.column.name), found, (wants, now) => ({ definition, wants, now })).pipe(Result.fromOption(Function.constVoid))) : [];
     const [derived, held] = Array.partition(
         located,
         Filter.fromPredicate(({ wants, now }) => now.bothGenerated(wants)),
@@ -288,53 +293,59 @@ const alignColumns = ({ owned, fields, dropping, live }: MatchedPgTable, desired
     return {
         retypedColumns,
         regenerated,
-        expressed: Array.filterMap(expressed, ({ definition, wants, now }) => (Option.isSome(wants.expression) && !Equal.equals(now.expression, wants.expression) ? Result.succeed({ name: definition.column.name, expression: wants.expression.value }) : Result.failVoid)),
+        expressed: Array.filterMap(expressed, ({ definition, wants, now }) =>
+            Option.filter(wants.expression, () => !Equal.equals(now.expression, wants.expression)).pipe(
+                Option.map((expression) => ({ name: definition.column.name, expression })),
+                Result.fromOption(Function.constVoid),
+            ),
+        ),
         dependents: moved.size === 0 ? [] : live.columns.filter((row) => Option.isSome(row.generated) && !excluded.has(row.name) && !moved.isDisjointFrom(new Set(row.sources))),
     };
 };
-const planRetyped = (sql: SqlClient.SqlClient, { declared, ddl: { table }, live, renamed }: MatchedPgTable, desired: PgTable, { retypedColumns, dependents }: Pick<ReturnType<typeof alignColumns>, 'retypedColumns' | 'dependents'>, relabeled: (constraint: string) => string) => {
-    if (Array.isReadonlyArrayEmpty(retypedColumns)) {
-        return { dropped: Array.empty<string>(), validated: Array.empty<string>(), statements: Array.empty<Statement.Statement<object>>() };
-    }
-    const retyping = new Set(retypedColumns.map(({ definition }) => definition.column.name));
-    const depending = new Set(dependents.map(Struct.get('name')));
-    const constrained = (rows: PgTable['checks']) => rows.filter(({ columns }) => Predicate.isTupleOf(columns, 1) && retyping.has(columns[0]));
-    const had = constrained(live.checks.map(Struct.evolve({ name: relabeled, columns: Array.map(renamed) })));
-    const needs = constrained(desired.checks);
-    const unmatched = Array.differenceWith(Equivalence.mapInput(Equivalence.String, ({ definition }: PgTable['checks'][number]) => definition));
-    const obsolete = unmatched(had, needs);
-    const missing = unmatched(needs, had);
-    const tightened = retypedColumns.filter(({ wants, now }) => wants.required && !now.required).map(({ definition }) => ({ column: definition.column.name, name: Reconciliation.identifier([declared.name, definition.column.name, 'not', 'null']) }));
-    const changes = retypedColumns.flatMap(({ definition, wants, now }) => {
-        const column = sql(definition.column.name);
-        return [
-            ...(now.type === wants.type ? [] : [sql`ALTER COLUMN ${column} TYPE ${sql.literal(wants.type)} USING ${column}::${sql.literal(wants.type)}`]),
-            ...(Equal.equals(now.expression, wants.expression) || Option.isSome(wants.generated) ? [] : [Option.match(wants.expression, { onNone: () => sql`ALTER COLUMN ${column} DROP DEFAULT`, onSome: (expression) => sql`ALTER COLUMN ${column} SET DEFAULT ${sql.literal(expression)}` })]),
-            ...(now.required && !wants.required ? [sql`ALTER COLUMN ${column} DROP NOT NULL`] : []),
-        ];
+const planRetyped = (sql: SqlClient.SqlClient, { declared, ddl: { table }, live, renamed }: MatchedPgTable, desired: PgTable, { retypedColumns, dependents }: Pick<ReturnType<typeof alignColumns>, 'retypedColumns' | 'dependents'>, relabeled: (constraint: string) => string) =>
+    Array.match(retypedColumns, {
+        onEmpty: () => ({ dropped: Array.empty<string>(), validated: Array.empty<string>(), statements: Array.empty<Statement.Statement<object>>() }),
+        onNonEmpty: (columnsToRetype) => {
+            const retyping = new Set(columnsToRetype.map(({ definition }) => definition.column.name));
+            const depending = new Set(dependents.map(Struct.get('name')));
+            const constrained = (rows: PgTable['checks']) => rows.filter(({ columns }) => Predicate.isTupleOf(columns, 1) && retyping.has(columns[0]));
+            const had = constrained(live.checks.map(Struct.evolve({ name: relabeled, columns: Array.map(renamed) })));
+            const needs = constrained(desired.checks);
+            const unmatched = Array.differenceWith(Equivalence.mapInput(Equivalence.String, ({ definition }: PgTable['checks'][number]) => definition));
+            const obsolete = unmatched(had, needs);
+            const missing = unmatched(needs, had);
+            const tightened = columnsToRetype.filter(({ wants, now }) => wants.required && !now.required).map(({ definition }) => ({ column: definition.column.name, name: Reconciliation.identifier([declared.name, definition.column.name, 'not', 'null']) }));
+            const changes = columnsToRetype.flatMap(({ definition, wants, now }) => {
+                const column = sql(definition.column.name);
+                return [
+                    ...(now.type === wants.type ? [] : [sql`ALTER COLUMN ${column} TYPE ${sql.literal(wants.type)} USING ${column}::${sql.literal(wants.type)}`]),
+                    ...(Equal.equals(now.expression, wants.expression) || Option.isSome(wants.generated) ? [] : [Option.match(wants.expression, { onNone: () => sql`ALTER COLUMN ${column} DROP DEFAULT`, onSome: (expression) => sql`ALTER COLUMN ${column} SET DEFAULT ${sql.literal(expression)}` })]),
+                    ...(now.required && !wants.required ? [sql`ALTER COLUMN ${column} DROP NOT NULL`] : []),
+                ];
+            });
+            const losslessCastGuards = columnsToRetype
+                .filter(({ wants, now }) => now.type !== wants.type && !now.textual)
+                .map(({ definition, wants, now }) =>
+                    anonymousBlock(sql, [
+                        sql`IF EXISTS (SELECT 1 FROM ${table} WHERE (${sql(definition.column.name)}::${sql.literal(wants.type)})::${sql.literal(now.type)} IS DISTINCT FROM ${sql(definition.column.name)}) THEN RAISE EXCEPTION 'ALTER COLUMN %.% TYPE % changes stored values', ${sql.literal([declared.name, definition.column.name, wants.type].map(Reconciliation.literal).join(', '))} USING ERRCODE = 'check_violation'; END IF`,
+                    ]),
+                );
+            return {
+                dropped: obsolete.map(Struct.get('name')),
+                validated: [...tightened, ...missing].map(Struct.get('name')),
+                statements: [
+                    ...obsolete.map(({ name }) => sql`ALTER TABLE ${table} DROP CONSTRAINT ${sql(name)}`),
+                    ...dependents.map(({ name }) => sql`ALTER TABLE ${table} DROP COLUMN ${sql(name)}`),
+                    ...losslessCastGuards,
+                    ...Array.match(changes, { onEmpty: () => [], onNonEmpty: (all) => [sql`ALTER TABLE ${table} ${sql.csv(all)}`] }),
+                    ...tightened.map(({ column, name }) => sql`ALTER TABLE ${table} ADD CONSTRAINT ${sql(name)} NOT NULL ${sql(column)} NOT VALID`),
+                    ...missing.map(({ name, definition }) => sql`ALTER TABLE ${table} ADD CONSTRAINT ${sql(name)} ${sql.literal(definition)} NOT VALID`),
+                    ...dependents.flatMap((row) => [sql`ALTER TABLE ${table} ADD COLUMN ${sql(row.name)} ${sql.literal(row.definition)}`, ...Option.toArray(row.comment).map((text) => formatComment(sql, table, Option.some(row.name), Option.some(text)))]),
+                    ...(depending.size === 0 ? [] : live.indexes.filter(({ columns }) => !depending.isDisjointFrom(new Set(columns))).map(({ definition }) => sql`${sql.literal(definition)}`)),
+                ],
+            };
+        },
     });
-    const losslessCastGuards = retypedColumns
-        .filter(({ wants, now }) => now.type !== wants.type && !now.textual)
-        .map(({ definition, wants, now }) =>
-            anonymousBlock(sql, [
-                sql`IF EXISTS (SELECT 1 FROM ${table} WHERE (${sql(definition.column.name)}::${sql.literal(wants.type)})::${sql.literal(now.type)} IS DISTINCT FROM ${sql(definition.column.name)}) THEN RAISE EXCEPTION 'ALTER COLUMN %.% TYPE % changes stored values', ${sql.literal([declared.name, definition.column.name, wants.type].map(Reconciliation.literal).join(', '))} USING ERRCODE = 'check_violation'; END IF`,
-            ]),
-        );
-    return {
-        dropped: obsolete.map(Struct.get('name')),
-        validated: [...tightened, ...missing].map(Struct.get('name')),
-        statements: [
-            ...obsolete.map(({ name }) => sql`ALTER TABLE ${table} DROP CONSTRAINT ${sql(name)}`),
-            ...dependents.map(({ name }) => sql`ALTER TABLE ${table} DROP COLUMN ${sql(name)}`),
-            ...losslessCastGuards,
-            ...Array.match(changes, { onEmpty: () => [], onNonEmpty: (all) => [sql`ALTER TABLE ${table} ${sql.csv(all)}`] }),
-            ...tightened.map(({ column, name }) => sql`ALTER TABLE ${table} ADD CONSTRAINT ${sql(name)} NOT NULL ${sql(column)} NOT VALID`),
-            ...missing.map(({ name, definition }) => sql`ALTER TABLE ${table} ADD CONSTRAINT ${sql(name)} ${sql.literal(definition)} NOT VALID`),
-            ...dependents.flatMap((row) => [sql`ALTER TABLE ${table} ADD COLUMN ${sql(row.name)} ${sql.literal(row.definition)}`, ...Option.toArray(row.comment).map((text) => formatComment(sql, table, Option.some(row.name), Option.some(text)))]),
-            ...(depending.size === 0 ? [] : live.indexes.filter(({ columns }) => !depending.isDisjointFrom(new Set(columns))).map(({ definition }) => sql`${sql.literal(definition)}`)),
-        ],
-    };
-};
 const planAltered = (planning: PlanContext, entry: MatchedPgTable, desired: PgTable) => {
     const { sql } = planning;
     const {
@@ -493,12 +504,11 @@ const searchPg = (extension: Effect.Effect<string, SqlError.SqlError | Schema.Sc
     });
 const pgDdl: Omit<Engine['Service'], 'names' | 'plan'> = {
     type: ({ kind }) => columnStorage[kind].type,
-    constant: ({ kind }, value) => {
-        if (kind === 'boolean') {
-            return `${value === 1}`;
-        }
-        return kind === 'integer' || kind === 'real' ? `${value}` : Reconciliation.literal(`${value}`);
-    },
+    constant: ({ kind }, value) =>
+        Boolean.match(kind === 'boolean', {
+            onTrue: () => `${value === 1}`,
+            onFalse: () => (kind === 'integer' || kind === 'real' ? `${value}` : Reconciliation.literal(`${value}`)),
+        }),
     codePoints: (sql, subject) => sql`char_length(${subject})`,
     cased: (sql, subject, casing) => sql`${sql.literal(casing)}(${subject}::text) = ${subject}::text`,
     domain: (sql, subject, kind) => columnStorage[kind].domain(sql, subject),
@@ -536,10 +546,13 @@ const pgDdl: Omit<Engine['Service'], 'names' | 'plan'> = {
     refusals: ({ name, columns, indexes }) => {
         const named = Record.fromIterableBy(Record.values(columns), Struct.get('name'));
         const refused = indexes.flatMap(({ keys, method }) =>
-            Array.filterMap(keys, ({ column, casefold }) => {
-                const entry = Record.get(named, column);
-                return Option.isSome(entry) && !Object.hasOwn(opclasses[method], casefold ? 'text' : entry.value.kind) ? Result.succeed(entry.value.name) : Result.failVoid;
-            }),
+            Array.filterMap(keys, ({ column, casefold }) =>
+                Record.get(named, column).pipe(
+                    Option.filter((entry) => opclasses[method][casefold ? 'text' : entry.kind] === undefined),
+                    Option.map(Struct.get('name')),
+                    Result.fromOption(Function.constVoid),
+                ),
+            ),
         );
         return ReconciliationError.unsupported(name, 'opclass', refused);
     },
@@ -574,9 +587,13 @@ const planPg: Engine['Service']['plan'] = Effect.fnUntraced(function* (sql: SqlC
     const { observed: live } = yield* Array.head(catalogRows).pipe(Effect.fromOption, Effect.flatMap(decodeObserved));
     const resolved = Reconciliation.diff(sql, pgDdl, catalog, ddl, live.tables);
     const populated = yield* resolved.populated;
-    if (resolved.matched.some(({ owned: tableOwned, fields }) => tableOwned && fields.some(({ owned: fieldOwned, definition, found, recordedDigest }) => fieldOwned && !definition.column.retype && Option.isSome(found) && Option.isNone(recordedDigest)))) {
-        yield* Effect.promise(() => loadModule());
-    }
+    yield* Boolean.match(
+        resolved.matched.some(({ owned: tableOwned, fields }) => tableOwned && fields.some(({ owned: fieldOwned, definition, found, recordedDigest }) => fieldOwned && !definition.column.retype && Option.isSome(found) && Option.isNone(recordedDigest))),
+        {
+            onTrue: () => Effect.promise(() => loadModule()),
+            onFalse: () => Effect.void,
+        },
+    );
     const grantees = [...Option.toArray(runtime).map((grantee) => ({ grantee, privileges: privileges.runtime })), ...Option.toArray(catalog.reader).map((grantee) => ({ grantee, privileges: privileges.reader }))].filter(({ grantee }) => grantee !== environment.migrator);
     const drifted = environment.configurations.filter(({ drift }) => Array.isReadonlyArrayNonEmpty(drift)).map(Struct.get('name'));
     const planning: PlanContext = { sql, role, resolved, grantees, drifted };
@@ -599,15 +616,12 @@ const planPg: Engine['Service']['plan'] = Effect.fnUntraced(function* (sql: SqlC
         preamble,
         findings: [],
         replaced: [],
-        drifted: ({ declared, live: table }, field) => {
-            const target = Record.get(staged, declared.name);
-            return Option.isSome(target) && Option.isSome(field.found) && target.value.hasColumnDrift(table, field.found.value, field);
-        },
+        drifted: ({ declared, live: table }, field) => Option.zipWith(Record.get(staged, declared.name), field.found, (target, found) => target.hasColumnDrift(table, found, field)).pipe(Option.getOrElse(Function.constFalse)),
         opening: [
             ...environment.absent.map((extension) => sql`CREATE EXTENSION IF NOT EXISTS ${sql(extension)}`),
             ...environment.configurations.filter(({ configured }) => !configured).map(({ name, configuration }) => sql`CREATE TEXT SEARCH CONFIGURATION ${sql(name)} (COPY = ${sql.literal(configuration)})`),
             ...environment.configurations.flatMap(({ name, drift }) =>
-                drift.map(({ tokens, dictionaries }) => sql`ALTER TEXT SEARCH CONFIGURATION ${sql(name)} ${sql.literal(Option.isSome(dictionaries) ? `ALTER MAPPING FOR ${tokens.join(', ')} WITH ${dictionaries.value.join(', ')}` : `DROP MAPPING IF EXISTS FOR ${tokens.join(', ')}`)}`),
+                drift.map(({ tokens, dictionaries }) => sql`ALTER TEXT SEARCH CONFIGURATION ${sql(name)} ${sql.literal(Option.match(dictionaries, { onSome: (values) => `ALTER MAPPING FOR ${tokens.join(', ')} WITH ${values.join(', ')}`, onNone: () => `DROP MAPPING IF EXISTS FOR ${tokens.join(', ')}` }))}`),
             ),
         ],
         statements: [...altered.flatMap(Struct.get('renames')), ...createdStatements, ...resolved.created.flatMap(({ ddl: created, deferred }) => deferred.map((link) => sql`ALTER TABLE ${created.table} ADD ${formatConstraint(sql, link.name, link.text)}`)), ...altered.flatMap(Struct.get('statements'))],

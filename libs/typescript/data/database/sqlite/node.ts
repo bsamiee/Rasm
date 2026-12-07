@@ -1,6 +1,6 @@
 import { dirname } from 'node:path';
 import { SqliteClient } from '@effect/sql-sqlite-node';
-import { type Config, Effect, FileSystem } from 'effect';
+import { Boolean, type Config, Effect, FileSystem, Option } from 'effect';
 import { SqlError } from 'effect/sql';
 import { Engine } from '#/engine';
 import { sqliteDialect } from '#/sqlite/dialect';
@@ -16,14 +16,21 @@ const uriTrue = /^(?:[1-9]|true$|yes$|on$)/iu;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const acquire = Effect.fnUntraced(function* ({ extensions, ...config }: SqliteNodeConfig, names: Engine['Service']['names']) {
-    if (config.readonly !== true && config.filename !== ':memory:' && config.filename !== '' && !config.filename.startsWith('file:')) {
-        const folder = dirname(config.filename);
-        yield* FileSystem.FileSystem.use((files) => files.makeDirectory(folder, { recursive: true })).pipe(Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Failed to create directory ${folder}`, operation: 'connect' }) })));
-    }
+    const needsDir = config.readonly !== true && config.filename !== ':memory:' && config.filename !== '' && !config.filename.startsWith('file:');
+    yield* Boolean.match(needsDir, {
+        onFalse: () => Effect.void,
+        onTrue: () => {
+            const folder = dirname(config.filename);
+            return FileSystem.FileSystem.use((files) => files.makeDirectory(folder, { recursive: true })).pipe(Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Failed to create directory ${folder}`, operation: 'connect' }) })));
+        },
+    });
     const client = yield* SqliteClient.make({ ...config, ...names });
-    if (extensions !== undefined) {
-        yield* Effect.forEach(extensions, client.loadExtension, { discard: true });
-    }
+    yield* Option.fromUndefinedOr(extensions).pipe(
+        Option.match({
+            onNone: () => Effect.void,
+            onSome: (list) => Effect.forEach(list, client.loadExtension, { discard: true }),
+        }),
+    );
     return client;
 });
 const dialect =
