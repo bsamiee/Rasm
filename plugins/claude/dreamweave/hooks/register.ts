@@ -70,28 +70,26 @@ function register(on: On) {
                 }),
             'prompt.attachment': (e, next) =>
                 Effect.flatMap(next(e), (answer) =>
-                    Option.match(
-                        Option.filter(Option.fromNullOr(answer.text), () => e.type === 'invoked_skills'),
-                        {
+                    Option.fromNullOr(answer.text).pipe(
+                        Option.filter(() => e.type === 'invoked_skills'),
+                        Option.match({
                             onNone: () => Effect.succeed(answer),
-                            onSome: (text) =>
-                                Effect.map(
-                                    Memories.use(({ skills }) =>
-                                        Effect.all(Record.fromIterableWith(text.matchAll(CUT), ([, , name = '']) => [name, skills.get(name).pipe(Effect.catch((error) => Effect.as(Effect.logWarning('skill text unread, cut text kept', error).pipe(Effect.annotateLogs({ skill: name })), undefined)))])),
+                            onSome: Effect.fnUntraced(function* (text) {
+                                const { skills } = yield* Memories;
+                                const saved = yield* Effect.all(Record.fromIterableWith(text.matchAll(CUT), ([, , name = '']) => [name, skills.get(name).pipe(Effect.catch((error) => Effect.as(Effect.logWarning('skill text unread, cut text kept', error).pipe(Effect.annotateLogs({ skill: name })), undefined)))]));
+                                return {
+                                    ...answer,
+                                    text: text.replace(
+                                        CUT,
+                                        (_, head: string, name: string, prefix: string) =>
+                                            `${head}${Option.fromUndefinedOr(saved[name]).pipe(
+                                                Option.filter((full) => full.length > prefix.length && full.startsWith(prefix)),
+                                                Option.getOrElse(() => `${prefix}${MARKER}`),
+                                            )}`,
                                     ),
-                                    (saved) => ({
-                                        ...answer,
-                                        text: text.replace(
-                                            CUT,
-                                            (_, head: string, name: string, prefix: string) =>
-                                                `${head}${Option.getOrElse(
-                                                    Option.filter(Option.fromUndefinedOr(saved[name]), (full) => full.length > prefix.length && full.startsWith(prefix)),
-                                                    () => `${prefix}${MARKER}`,
-                                                )}`,
-                                        ),
-                                    }),
-                                ),
-                        },
+                                };
+                            }),
+                        }),
                     ),
                 ),
             'skill.prompt': (e, next) => Effect.tap(next(e), ({ text }) => Memories.use(({ skills }) => skills.set(e.skill, text)).pipe(Effect.catchCause((cause) => Effect.logWarning('skill text unrecorded', cause).pipe(Effect.annotateLogs({ skill: e.skill }))))),
@@ -102,38 +100,37 @@ function register(on: On) {
                             const [path, under] = yield* Effect.all([real(file_path), Memories.use(({ root }) => Ref.get(root))]);
                             const folder = Option.filter(under, (held) => path.startsWith(held) && path.endsWith('.md'));
                             const answer = yield* Option.exists(folder, (held) => path === `${held}${INDEX}`) ? Effect.succeed({ deny: `${INDEX}: generated from each memory file's description on every write, edit that description` }) : next(e);
-                            const indexed = yield* Effect.transposeOption(
-                                Option.map(
-                                    Option.filter(folder, () => answer.deny === undefined),
-                                    refresh,
-                                ),
+                            const indexed = yield* folder.pipe(
+                                Option.filter(() => answer.deny === undefined),
+                                Option.map(refresh),
+                                Effect.transposeOption,
                             );
-                            return answer.deny === undefined ? { ...answer, context: [...(answer.context ?? []), ...Option.toArray(Option.map(indexed, Struct.get('report')))] } : answer;
+                            return answer.deny === undefined ? { ...answer, context: [...(answer.context ?? []), ...indexed.pipe(Option.map(Struct.get('report')), Option.toArray)] } : answer;
                         }),
                     ),
                     Match.orElse(next),
                 ),
-            'turn.complete': (e, next) =>
-                Effect.tap(next(e), () =>
-                    Memories.use(({ root }) => Ref.get(root)).pipe(
-                        Effect.map(
-                            Option.map((folder) =>
-                                run(['git', '-C', folder, 'status', '--porcelain']).pipe(
-                                    Effect.map(({ stdout }) => stdout.trim() !== ''),
-                                    Effect.catchTag('ExitError', () => Effect.succeed(true)),
-                                    queued,
-                                    Effect.flatMap((dirty) =>
-                                        Effect.when(
-                                            Effect.flatMap(refresh(folder), ({ report }) => Engine.use((engine) => engine.deliver(Engine.Delivery.Note({ text: report, agent: Option.none() })))),
-                                            Effect.succeed(dirty),
-                                        ),
-                                    ),
+            'turn.complete': Effect.fnUntraced(function* (e, next) {
+                const answer = yield* next(e);
+                const [{ root }, engine] = yield* Effect.all([Memories, Engine]);
+                yield* (yield* Ref.get(root)).pipe(
+                    Option.map((folder) =>
+                        run(['git', '-C', folder, 'status', '--porcelain']).pipe(
+                            Effect.map(({ stdout }) => stdout.trim() !== ''),
+                            Effect.catchTag('ExitError', () => Effect.succeed(true)),
+                            queued,
+                            Effect.flatMap((dirty) =>
+                                refresh(folder).pipe(
+                                    Effect.flatMap(({ report }) => engine.deliver(Engine.Delivery.Note({ text: report, agent: Option.none() }))),
+                                    Effect.when(Effect.succeed(dirty)),
                                 ),
                             ),
                         ),
-                        Effect.flatMap(Effect.transposeOption),
                     ),
-                ),
+                    Effect.transposeOption,
+                );
+                return answer;
+            }),
         },
     });
 }
