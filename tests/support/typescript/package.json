@@ -9,8 +9,10 @@
         "#/*.json": "./*.json"
     },
     "exports": {
+        "./axe": "./axe.ts",
         "./containers": "./containers.ts",
         "./errors": "./errors.ts",
+        "./html-validate": "./html-validate.ts",
         "./nx": "./nx.ts",
         "./path": "./path.ts",
         "./playwright": "./playwright.ts",
@@ -20,7 +22,9 @@
         "@axe-core/playwright": "catalog:",
         "@effect/platform-node": "catalog:",
         "@fontsource-variable/google-sans-flex": "catalog:",
-        "@typescript/native": "catalog:"
+        "@typescript/native": "catalog:",
+        "axe-core": "catalog:",
+        "html-validate": "catalog:"
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",

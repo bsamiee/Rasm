@@ -5,11 +5,10 @@
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
+        "@rasm/testing": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
-        "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "html-validate": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     }

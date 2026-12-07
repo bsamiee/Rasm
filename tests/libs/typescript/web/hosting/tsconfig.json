@@ -9,7 +9,7 @@
             "path": "../../../../../libs/typescript/web/hosting"
         },
         {
-            "path": "../../../../../libs/typescript/web/ui"
+            "path": "../../../../support/typescript"
         }
     ]
 }

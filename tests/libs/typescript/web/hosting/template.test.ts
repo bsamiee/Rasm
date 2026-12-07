@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
+import { HtmlValidation } from '@rasm/testing/html-validate';
 import { Renderer } from '@rasm/web-hosting/html/renderer';
 import { Security } from '@rasm/web-hosting/http/security';
-import { HtmlValidation } from '@rasm/web-ui/testing/html-validate';
 import { Array, Effect, Option, pipe, Record, Schema, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpEffect, HttpServerResponse } from 'effect/http';
