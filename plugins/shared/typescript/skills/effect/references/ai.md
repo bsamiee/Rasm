@@ -39,8 +39,7 @@ Model execution rules:
 - `disableToolCallResolution: true` returns raw tool calls; `toolCallValidation: 'deferred'` leaves call parameters as `unknown`
 - `LanguageModel.generateObject({ prompt, schema, allowEmpty })` decodes `response.value` (`Option.none()` when `allowEmpty: true` on empty output)
 - Invalid structured output fails `AiError` with reason `StructuredOutputError`; `LanguageModel.streamText` emits `Response.StreamPart` unions
-- Import AI sessions via subpath `import * as AiChat from 'effect/ai/Chat'` when used beside `effect/chat`
-- `AiChat.empty` and `AiChat.fromPrompt` hold session history; `AiChat.layerPersisted({ storeId })` provides `Persistence` saved per turn
+- `Chat.empty` and `Chat.fromPrompt` hold session history; `Chat.layerPersisted({ storeId })` provides `Persistence` saved per turn
 - `chat.streamText({ maxSteps })` loops tool rounds until no tool call appears, execution stops incomplete, calls stay unresolved, or `maxSteps` ends
 - `Model.make(provider, name, layer)` wraps a provider model layer for `ExecutionPlan` fallback across providers
 - `error.isRetryable` and `error.retryAfter` are instance getters on `AiError` (`RateLimitError` is retryable)

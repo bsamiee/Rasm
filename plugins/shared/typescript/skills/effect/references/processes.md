@@ -64,12 +64,19 @@ const resolved = Effect.fn('resolved')(function* (path: string) {
 Long-lived worker pools run over `effect/workers` (`Worker`, `WorkerRunner`, `WorkerError`, `Transferable`, `SharedMemory`) and `effect/rpc`:
 
 ```ts
-class Resolver extends Context.Service<Resolver>()('@app/Resolver', { make: RpcClient.make(Items) }) {
-    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(RpcClient.layerProtocolWorker({ size: os.availableParallelism() })), Layer.provide(NodeWorker.layer(() => new Worker(WORKER))));
-}
+import { layer } from '@effect/platform-node/NodeWorker';
 
-const serve = RpcServer.layer(Items, { disableFatalDefects: true }).pipe(Layer.provide([ItemsLive, RpcServer.layerProtocolWorkerRunner]), Layer.provide(NodeWorkerRunner.layer), Layer.launch);
-NodeRuntime.runMain(serve);
+class Resolver extends Context.Service<Resolver>()('@app/Resolver', { make: RpcClient.make(Items) }) {
+    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(RpcClient.layerProtocolWorker({ size: os.availableParallelism() })), Layer.provide(layer(() => new Worker(WORKER))));
+}
+```
+
+```ts
+import { runMain } from '@effect/platform-node/NodeRuntime';
+import { layer } from '@effect/platform-node/NodeWorkerRunner';
+
+const serve = RpcServer.layer(Items, { disableFatalDefects: true }).pipe(Layer.provide([ItemsLive, RpcServer.layerProtocolWorkerRunner]), Layer.provide(layer), Layer.launch);
+runMain(serve);
 ```
 
 `Items` is the `RpcGroup`, `ItemsLive` its handler layer, and `WORKER` runs `serve`:
@@ -85,13 +92,16 @@ NodeRuntime.runMain(serve);
 `effect/cli` (`Command`, `CommandSpec`, `CliConfig`, `CliOutput`, `CliError`, `HelpDoc`, `Flag`, `GlobalFlag`, `Argument`, `Param`, `Primitive`, `Prompt`, `Completions`, `TerminalCapabilities`) derives typed handler input from flags and arguments via `Command.make(name, params, handler)`:
 
 ```ts
+import { runMain } from '@effect/platform-node/NodeRuntime';
+import { layer } from '@effect/platform-node/NodeServices';
+
 const setting = <const Name extends string, A>(name: Name, schema: Schema.Codec<A, string>, fallback: A) =>
     GlobalFlag.Setting(name)({ flag: Flag.String(name).pipe(Flag.withSchema(schema), Flag.withFallbackConfig(Config.schema(schema, name.split('-'))), Flag.withDefault(fallback)) });
 const Retention = setting('retention', Schema.DurationFromString, Duration.hours(1));
 
 const call = Command.make('call', { target: Argument.String('target'), input: Argument.String('json').pipe(Argument.withSchema(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))), Argument.withDefault({})) }, ({ target, input }) => invoke(target, input));
 
-Command.make(name, {}, () => Effect.flatMap(Retention, serve)).pipe(Command.withSubcommands([call]), Command.withGlobalFlags([Retention]), Command.run({ version }), Effect.provide(NodeServices.layer), NodeRuntime.runMain);
+Command.make(name, {}, () => Effect.flatMap(Retention, serve)).pipe(Command.withSubcommands([call]), Command.withGlobalFlags([Retention]), Command.run({ version }), Effect.provide(layer), runMain);
 ```
 
 `invoke` executes one call, `serve` starts with `retention`, and `name`/`version` come from package metadata. Fallback combinators apply in pipe order for missing inputs (`withFallbackConfig`, `withFallbackPrompt`, `withDefault`):

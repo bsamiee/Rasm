@@ -6,7 +6,6 @@
 
 - Every `@effect/platform-node/<Module>` exports flat identifiers (`layer`, `make`, `runMain`), never a self-named namespace object
 - Root barrel `@effect/platform-node` omits `Undici` and eagerly evaluates every service under unbundled Node ESM
-- Import every module via subpath namespace import (`import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem'`)
 - Never import from the root `@effect/platform-node` barrel and never alias flat exports (`import { layer as fsLayer }`)
 
 ## [02]-[RUNTIME_AND_SERVICES]
@@ -69,20 +68,15 @@
 |  [13]   | `NodeRedis`           | `layer`, `layerConfig`, `NodeRedis`                        | Redis client layer backed by `redis` peer    |
 
 ```ts
-import * as NodeCrypto from '@effect/platform-node/NodeCrypto';
-import * as NodeHttpClient from '@effect/platform-node/NodeHttpClient';
-import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
+import { layerUndici } from '@effect/platform-node/NodeHttpClient';
+import { layer } from '@effect/platform-node/NodeHttpServer';
+import { runMain } from '@effect/platform-node/NodeRuntime';
 import { Effect, Layer } from 'effect';
 import { createServer } from 'node:http';
 
-const ServerLive = Layer.mergeAll(
-    NodeCrypto.layer,
-    NodeHttpClient.layerUndici,
-    NodeHttpServer.layer(createServer, { port: 3000 }),
-);
+const ServerLive = Layer.mergeAll(layerUndici, layer(createServer, { port: 3000 }));
 
 const main = Effect.never.pipe(Effect.provide(ServerLive));
 
-NodeRuntime.runMain(main);
+runMain(main);
 ```

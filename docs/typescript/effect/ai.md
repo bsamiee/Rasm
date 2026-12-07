@@ -16,7 +16,6 @@ Language, embedding, transcription, and decision models, tools, MCP, AG-UI, skil
 |  [06]   | Governance    | `Skill`, `WorkloadIdentity`, `Telemetry`, `AiError`                                           |
 
 Module contracts:
-- Alias `Chat` from `effect/ai` as `AiChat` when importing alongside `effect/chat` (`import { Chat as AiChat } from "effect/ai"`)
 - `LanguageModel` runs text, structured object, and streaming (`Response.StreamPart`) generation; `Prompt` models turns and tool approvals
 - `Decision` and `DecisionModel` run schema-checked `Classify`, `Rate`, `Probability`, and `Locate` (`BoundingBox`) via `decide`/`decideSettled`
 - `Tool` and `Toolkit` declare schema-typed callable tools with handler layers, approval metadata, and structured output codecs

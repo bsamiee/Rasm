@@ -34,8 +34,8 @@ Terminal UI applications with `@effect/ui-opentui` and DevTools overlay, headles
 - Use `typescript:debugging` for live timeline inspection, time travel, and MCP troubleshooting workflows
 
 ```ts
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
-import * as DevToolsHeadless from '@effect/ui-devtools/DevToolsHeadless';
+import { runMain } from '@effect/platform-node/NodeRuntime';
+import { layer } from '@effect/ui-devtools/DevToolsHeadless';
 import { OpenTui, OpenTuiHost } from '@effect/ui-opentui';
 import { Effect, Schema } from 'effect';
 
@@ -49,7 +49,7 @@ const App = OpenTui.component({
     view: (h) => h.text('Ready'),
 });
 
-const main = OpenTuiHost.run(App, {}).pipe(Effect.provide(DevToolsHeadless.layer()));
+const main = OpenTuiHost.run(App, {}).pipe(Effect.provide(layer()));
 
-NodeRuntime.runMain(main);
+runMain(main);
 ```

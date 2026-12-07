@@ -35,7 +35,7 @@ Strict compiler flags (`erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptio
 | :-----: | :--------------------------------------- | :------------------------------------------------------------------------- |
 |  [01]   | `if`/`else` and nested ternaries         | `Match`, `Option.match`, `Result.match`, `Filter`, or handler table        |
 |  [02]   | `typeof X.Type` and `X.cases.Y.Type`     | `Schema.Opaque`, `Schema.Class`, `Data.TaggedEnum.Value`, `S['Service']`   |
-|  [03]   | `import` or `export { X as Y }` aliasing | Direct names, `effect` barrels, or non-barrel subpath namespaces           |
+|  [03]   | `import` or `export { X as Y }` aliasing | Direct names                                                               |
 |  [04]   | Multi-export utility modules             | Single primary export per file, helpers as statics or namespace members    |
 |  [05]   | `Effect.acquireUseRelease`               | `Effect.acquireRelease` or `Effect.acquireDisposable` with `Effect.scoped` |
 |  [06]   | `Effect.runSync` inside libraries        | Return `Effect` values and execute once at composition roots               |
@@ -75,7 +75,7 @@ Represent absence, failure, and termination in types in place of sentinel values
 
 Keep module boundaries flat, erasable, and side-effect free:
 - Modules export one primary symbol (class, service, schema, or namespace record); companion types share the value name
-- Omit `as` aliasing; import `effect` families from barrels and non-barrel subpaths as namespaces (`@effect/platform-node/NodeFileSystem`)
+- Modules import named members (`import { Effect } from 'effect'`) and hold no `import * as`, `import type * as`, `export *`, or `export * as`
 - Module evaluation executes pure declarations alone, excluding IO, runtime execution, or module-scope mutable caches
 - Declarations stay erasable (no `enum`, runtime `namespace`, or parameter properties) and use `import type` for type-only imports
 - Shared library modules stay free of product facts, schemas, or paths, exposing parameterized operations defaulting `E = never, R = never`

@@ -15,6 +15,8 @@ Vitest options control worker isolation, cleanup defaults, and runtime diagnosti
 Extend Vitest fixtures for Effect tests via `makeMethods(test.extend(...))`:
 
 ```ts
+import { layer } from '@effect/platform-node/NodeFileSystem';
+
 const it = makeMethods(test.extend('workspace', { scope: 'file' }, async ({}, { onCleanup }) => {
     const directory = mkdtempDisposableSync(path.join(os.tmpdir(), 'suite-'));
     onCleanup(() => directory[Symbol.dispose]());
@@ -25,7 +27,7 @@ it.effect('writes inside workspace', ({ workspace }) =>
     Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         assert.isTrue(yield* fs.exists(workspace));
-    }).pipe(Effect.provide(NodeFileSystem.layer)),
+    }).pipe(Effect.provide(layer)),
 );
 ```
 

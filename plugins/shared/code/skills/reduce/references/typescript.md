@@ -78,7 +78,7 @@ TypeScript states each domain concept once through algebraic classes, schemas, a
 [NAMES]:
 - Single export: export one primary class, service, schema, or namespace object per file, keeping companion helpers as statics
 - Companion types: share one identifier between value and type (`class X extends Schema.Opaque<X>()(…) {}`, `export { X }`)
-- Zero aliasing: omit `import`/`export { X as Y }`; use `effect` barrels and namespace imports for non-barrel subpaths (`@effect/platform-node/*`)
+- Zero aliasing: omit `import`/`export { X as Y }`
 - Literal ownership: define finite string unions once through `Schema.Literals`, reusing `.literals` for config and ordering
 
 [DERIVATION]:
