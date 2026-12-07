@@ -43,7 +43,9 @@ Type checking and linting split responsibilities with zero duplicate runs:
 - `guard-for-in`, `no-await-in-loop`, `no-loop-func`, `no-unreachable-loop`, and `typescript/prefer-for-of` stay off under `rasm/no-imperative`
 - `no-else-return`, `no-lonely-if`, and `unicorn/prefer-ternary` stay off, as `rasm/no-imperative` reports every `else`
 - `rasm/no-forwarded-member` passes keys an import or global binds, keys sibling holders share, field maps read whole, and nested chains
+- `rasm/no-aliased-binding` passes a field renamed from a key spelled outside camelCase, or away from a name its scope declares or reads
 - `rasm/no-single-use-declaration` counts a read inside an exported holder as its export, and passes generic functions and `this`-typed interfaces
+- `rasm/no-single-use-declaration` passes a generic alias whose inline copy loses distribution or a constraint at its one read
 - `unicorn/consistent-function-scoping` stays off, as `rasm/no-single-use-declaration` inlines an inner function read once and hoists the rest
 
 `tools/oxlint/plugin.ts` holds the `rasm` plugin and imports `@oxlint/plugins`, `effect`, and `@babel/helper-validator-identifier` alone:
