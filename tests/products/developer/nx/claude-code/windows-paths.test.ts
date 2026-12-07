@@ -1,6 +1,7 @@
 import plugin from '@rasm/nx-claude-code';
 import { generate } from '@rasm/nx-claude-code/generators/marketplaces';
 import { it, unportable } from '@rasm/testing/nx';
+import { Schema } from 'effect';
 import { FsTree } from 'nx/src/generators/tree';
 import { describe, expect, vi } from 'vitest';
 
@@ -25,7 +26,7 @@ describe('@rasm/nx-claude-code under Windows path separators', () => {
         await generate(tree);
 
         expect(unportable(graph)).toStrictEqual([]);
-        expect(JSON.parse(tree.read('.claude-plugin/marketplace.json', 'utf-8') ?? '{}')).toStrictEqual({
+        expect(Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(tree.read('.claude-plugin/marketplace.json', 'utf-8') ?? '{}')).toStrictEqual({
             name: 'rasm',
             plugins: [
                 { name: 'delegate', source: './plugins/claude/delegate' },

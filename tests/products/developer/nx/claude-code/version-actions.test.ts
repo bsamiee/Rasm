@@ -16,6 +16,10 @@ const GRAPH: ProjectGraph = { nodes: { delegate: { name: 'delegate', type: 'app'
 
 const manifestText = (version: string) => `{\n    "name": "delegate",\n    "version": "${version}",\n    "description": "Delegate"\n}\n`;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown, { space: 4 });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const openVersionActions = Effect.fnUntraced(function* (workspace: Workspace, files: Record.ReadonlyRecord<string, string>, project: string) {
@@ -126,7 +130,7 @@ describe('@rasm/nx-claude-code version actions', () => {
             'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
             'plugins/claude/delegate/package.json': '{ "name": "@rasm/delegate", "private": true }',
             [MANIFEST_FILE]: manifestText('0.1.0'),
-            'custom/marketplace.json': JSON.stringify({ name: 'custom', plugins: [{ name: 'delegate', source: { source: 'archive', url: 'https://github.com/acme/repo/releases/download/old/delegate.zip' } }] }, null, 4),
+            'custom/marketplace.json': Schema.encodeSync(Json)({ name: 'custom', plugins: [{ name: 'delegate', source: { source: 'archive', url: 'https://github.com/acme/repo/releases/download/old/delegate.zip' } }] }),
         });
         const git = workspace.committed();
         git('remote', 'add', 'origin', 'https://github.com/bsamiee/Rasm.git');
@@ -137,7 +141,7 @@ describe('@rasm/nx-claude-code version actions', () => {
         const logs = await actions.updateProjectVersion(tree, '0.3.0');
 
         expect(logs).toStrictEqual([`wrote: ${MANIFEST_FILE}`, 'wrote: custom/marketplace.json']);
-        expect(JSON.parse(tree.read('custom/marketplace.json', 'utf-8') ?? '{}')).toStrictEqual({
+        expect(Schema.decodeSync(Json)(tree.read('custom/marketplace.json', 'utf-8') ?? '{}')).toStrictEqual({
             name: 'custom',
             plugins: [{ name: 'delegate', source: { source: 'archive', url: 'https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.3.0/delegate.zip' } }],
         });
