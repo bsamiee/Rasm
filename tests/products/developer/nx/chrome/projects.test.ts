@@ -8,14 +8,6 @@ import { readNxJson } from 'nx/src/config/nx-json';
 import { createProjectFileMapUsingProjectGraph } from 'nx/src/project-graph/file-map-utils';
 import { describe, expect, vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const VALID_STORE = '{"category":"Tools","description":"Copies the current tab link","purpose":"Copy the current tab link","justifications":{},"data":["Web history"]}';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isFabricatedTag = (tag: string) => tag.startsWith('technology:') || tag.startsWith('os:') || tag.startsWith('host:');
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-chrome discovery', () => {
@@ -34,7 +26,7 @@ describe('@rasm/nx-chrome discovery', () => {
             .write({
                 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
                 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }',
-                'clipper/store.json': VALID_STORE,
+                'clipper/store.json': '{"category":"Tools","description":"Copies the current tab link","purpose":"Copy the current tab link","justifications":{},"data":["Web history"]}',
             })
             .graph(chrome);
 
@@ -45,7 +37,7 @@ describe('@rasm/nx-chrome discovery', () => {
             root: node?.root,
             technologies: node?.metadata?.technologies,
             released: (node?.tags ?? []).includes('release'),
-            fabricatedTags: (node?.tags ?? []).filter(isFabricatedTag),
+            fabricatedTags: (node?.tags ?? []).filter((tag) => /^(?:technology|os|host):/u.test(tag)),
             targets: Record.keys(node?.targets ?? {}).toSorted(),
             releaseProjects: Record.values(nxReleaseConfig?.groups ?? {})
                 .flatMap(({ projects }) => projects)
@@ -76,7 +68,7 @@ describe('@rasm/nx-chrome discovery', () => {
     it('refuses a malformed manifest.json or a store.json with excess properties', async ({ workspace }) => {
         const brokenManifest = workspace.write({ 'clipper/manifest.json': '{ "manifest_version": 3' }).graph(chrome);
 
-        await expect(brokenManifest).rejects.toSatisfy(refused(/^clipper\/manifest\.json does not decode/u));
+        await expect(brokenManifest).rejects.toSatisfy(refused(/^clipper\/manifest\.json undecodable/u));
 
         const badStore = workspace
             .write({
@@ -85,7 +77,7 @@ describe('@rasm/nx-chrome discovery', () => {
             })
             .graph(chrome);
 
-        await expect(badStore).rejects.toSatisfy(refused(/^clipper\/store\.json does not decode/u));
+        await expect(badStore).rejects.toSatisfy(refused(/^clipper\/store\.json undecodable/u));
     });
 
     it('supports custom target names, credential, and publisher options', async ({ workspace }) => {

@@ -5,7 +5,7 @@ import chrome from '@rasm/nx-chrome';
 import { installExtension } from '@rasm/nx-chrome/executors/install';
 import { attach } from '@rasm/nx/executors/attach';
 import { packageArchive } from '@rasm/nx/executors/package';
-import { it, prependPath, type Workspace } from '@rasm/testing/nx';
+import { it, prependPath } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -36,15 +36,6 @@ const DELIVERABLE = {
     '.artifacts/playwright/test-other/media/screenshot-other.png': 'image',
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const listed = (workspace: Workspace, archive: string) => {
-    const opened = ZipFile.openSync(join(workspace.root, archive));
-    const entries = [...opened.keys()].toSorted();
-    opened.closeSync();
-    return entries;
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-chrome packaging and delivery', () => {
@@ -66,7 +57,12 @@ describe('@rasm/nx-chrome packaging and delivery', () => {
         const files = readdirSync(join(workspace.root, '.artifacts/chrome/Clipper')).toSorted();
 
         expect(files).toStrictEqual(['clipper.zip', 'notes.txt']);
-        expect(globSync('.artifacts/chrome/Clipper/*.zip', { cwd: workspace.root }).flatMap((archive) => listed(workspace, archive))).toStrictEqual(['assets/worker.js', 'manifest.json', 'worker-loader.js']);
+        expect(
+            globSync('.artifacts/chrome/Clipper/*.zip', { cwd: workspace.root }).flatMap((archive) => {
+                using opened = ZipFile.openSync(join(workspace.root, archive));
+                return [...opened.keys()].toSorted();
+            }),
+        ).toStrictEqual(['assets/worker.js', 'manifest.json', 'worker-loader.js']);
     });
 
     it('uploads the packed zip with visible files from dependent media suites and excludes dotfiles', async ({ workspace }) => {
