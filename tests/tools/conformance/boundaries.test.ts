@@ -13,9 +13,9 @@ const LAYERS = { layers: { libs: { dependsOn: ['libs', 'tests/support'] }, produ
 describe('boundaries', () => {
     it('holds each dependency across all languages to the layers its deepest named folder lists using ephemeral in-memory tags', async () => {
         const rows = [
-            'core | A project tagged with "layer:libs" can only depend on projects with tags: "layer:libs", "layer:tests/support" (found "app")',
+            'core | libs/typescript/core/index.ts | A project tagged with "layer:libs" can only depend on projects with tags: "layer:libs", "layer:tests/support" (found "app")',
             'edge | A project tagged with "layer:libs" can only depend on projects with tags: "layer:libs", "layer:tests/support" (found "app")',
-            'other | A project tagged with "scope:products/apps/other" can only depend on projects with tags: "layer:libs", "layer:products/shared", "scope:products/apps/other" (found "app")',
+            'other | products/apps/other/index.ts | A project tagged with "scope:products/apps/other" can only depend on projects with tags: "layer:libs", "layer:products/shared", "scope:products/apps/other" (found "app")',
         ];
         const { data, error } = await resolveRule({ rule: './tools/conformance/boundaries/rule.ts', options: LAYERS });
         assert(data !== null, String(error));
@@ -43,8 +43,8 @@ describe('boundaries', () => {
 
     it('ignores pre-existing layer:* and scope:* tags so projects cannot spoof boundary membership', async () => {
         const rows = [
-            'core | A project tagged with "layer:libs" can only depend on projects with tags: "layer:libs", "layer:tests/support" (found "app")',
-            'other | A project tagged with "scope:products/apps/other" can only depend on projects with tags: "layer:libs", "layer:products/shared", "scope:products/apps/other" (found "app")',
+            'core | libs/typescript/core/index.ts | A project tagged with "layer:libs" can only depend on projects with tags: "layer:libs", "layer:tests/support" (found "app")',
+            'other | products/apps/other/index.ts | A project tagged with "scope:products/apps/other" can only depend on projects with tags: "layer:libs", "layer:products/shared", "scope:products/apps/other" (found "app")',
         ];
 
         const found = await violations(

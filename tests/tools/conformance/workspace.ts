@@ -2,7 +2,7 @@ import type { ConformanceRule, ConformanceViolation, WritableConformanceTree } f
 import { createReadOnlyTree, createStubbedProjectGraphAndFileMapCache, type ProjectNodesWithFiles } from '@nx/conformance/testing';
 import { joinPathFragments, type ProjectConfiguration, type ProjectGraphExternalNode } from '@nx/devkit';
 import { flushChanges, resetWorkspaceContext } from '@nx/devkit/internal';
-import { Array, Effect, Order } from 'effect';
+import { Array, Effect, Order, Predicate } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,7 +49,7 @@ const violations = <Options>(rule: ConformanceRule<Options>, ruleOptions: Option
 
 const reported = (found: readonly ConformanceViolation[], rows: readonly string[]) =>
     Array.sort(
-        found.map(({ sourceProject, file, message }) => `${sourceProject ?? file ?? 'workspace'} | ${message}`).map((text) => rows.find((row) => text.startsWith(row)) ?? text),
+        found.map(({ sourceProject, file, message }) => Array.filter([sourceProject, file, message], Predicate.isNotUndefined).join(' | ')).map((text) => rows.find((row) => text.startsWith(row)) ?? text),
         Order.mapInput(Order.Number, (text: string) => (rows.includes(text) ? rows.indexOf(text) : rows.length)),
     );
 

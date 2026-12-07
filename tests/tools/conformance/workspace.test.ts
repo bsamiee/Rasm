@@ -28,11 +28,11 @@ describe('workspace', () => {
 
     it('reports fabricated technology:*, os:*, and host:* tags and invalid metadata.platforms', async () => {
         const rows = [
-            'app | app carries fabricated tag technology:dotnet, move it to project metadata instead',
-            'app | app carries fabricated tag os:darwin, move it to project metadata instead',
-            'app | app carries fabricated tag host:rhino, move it to project metadata instead',
-            'app | app states invalid metadata, Expected "darwin" | "linux" | "win32"\n  at ["platforms"][0]',
-            'dup | dup states invalid metadata, Expected an array with unique items\n  at ["platforms"]',
+            'app | carries fabricated tag technology:dotnet, move it to project metadata instead',
+            'app | carries fabricated tag os:darwin, move it to project metadata instead',
+            'app | carries fabricated tag host:rhino, move it to project metadata instead',
+            'app | states invalid metadata, Expected "darwin" | "linux" | "win32"\n  at ["platforms"][0]',
+            'dup | states invalid metadata, Expected an array with unique items\n  at ["platforms"]',
         ];
 
         expect(
@@ -41,25 +41,25 @@ describe('workspace', () => {
     });
 
     it('reports settings outside the schema against nx.json and every version the migration group splits into', async () => {
-        const rows = ['nx.json | nx.json ', 'workspace | Installs nx and its migration group at 24.2.0 (nx, @nx/devkit); 24.0.6 (@nx/devkit); 23.0.0 (create-nx-workspace),'];
+        const rows = ['nx.json | nx.json/parallel ', 'Installs nx and its migration group at 24.2.0 (nx, @nx/devkit); 24.0.6 (@nx/devkit); 23.0.0 (create-nx-workspace),'];
 
         expect(reported(await checked({ parallel: 'many', release: { projects: ['lib'] } }, { nx: '24.2.0', '@nx/devkit': '24.2.0', '@nx/devkit@24.0.6': '24.0.6', 'create-nx-workspace': '23.0.0', '@nx/key': '5.0.0' }, project('lib', { release: {} })), rows)).toStrictEqual(rows);
     });
 
     it('reports release configuration outside the selection', async () => {
-        const rows = ['app | app holds release configuration outside nx.json release projects'];
+        const rows = ['app | holds release configuration outside nx.json release projects'];
 
         expect(reported(await checked({ release: { projects: ['tag:release'] } }, {}, project('lib', { tags: ['release'] }), project('app', { release: { version: {} } }), project('cli', { tags: ['release'], release: { version: {} } })), rows)).toStrictEqual(rows);
     });
 
     it('reports the error nx release raises where release names neither projects nor groups and no public library holds a package.json', async () => {
-        const rows = ['nx.json | nx.json release RELEASE_GROUP_MATCHES_NO_PROJECTS'];
+        const rows = ['nx.json | release RELEASE_GROUP_MATCHES_NO_PROJECTS'];
 
         expect(reported(await checked({ release: {} }, {}, project('lib', { release: {} }), project('app')), rows)).toStrictEqual(rows);
     });
 
     it('reports invalid metadata.technologies and metadata.host', async () => {
-        const rows = ['empty | empty states invalid metadata, Missing key\n  at ["technologies"][0]', 'dup | dup states invalid metadata, Expected an array with unique items\n  at ["technologies"]', 'blank | blank states invalid metadata, Expected a value with a length of at least 1\n  at ["host"]'];
+        const rows = ['empty | states invalid metadata, Missing key\n  at ["technologies"][0]', 'dup | states invalid metadata, Expected an array with unique items\n  at ["technologies"]', 'blank | states invalid metadata, Expected a value with a length of at least 1\n  at ["host"]'];
 
         expect(
             reported(
@@ -76,13 +76,13 @@ describe('workspace', () => {
         ).toStrictEqual(rows);
     });
 
-    it('reports dist/package.json emission, asymmetric publishConfig exports, and missing entry points or schemas', async () => {
+    it('reports a package.json inside an outDir, exports disagreeing with publishConfig.exports, and missing entry points or schemas', async () => {
         const rows = [
-            'bad | bad emits libs/bad/dist/package.json, which breaks Node ESM package resolution inside dist',
-            'bad | bad publishConfig.exports is missing subpath "./extra" declared in exports',
-            'bad | bad publishConfig.exports declares extra subpath "./stale" absent from exports',
-            'bad | bad exports["./extra"] points to missing file libs/bad/missing.ts',
-            'bad | bad executors entry "run" schema points to missing file libs/bad/executors/run/missing.json',
+            'bad | libs/bad/dist/package.json | sits in an outDir, where it breaks Node ESM package resolution',
+            'bad | libs/bad/package.json | exports and publishConfig.exports disagree on subpath "./extra"',
+            'bad | libs/bad/package.json | exports and publishConfig.exports disagree on subpath "./stale"',
+            'bad | libs/bad/package.json | exports names missing file libs/bad/missing.ts',
+            'bad | libs/bad/executors.json | entry "run" names missing schema libs/bad/executors/run/missing.json',
         ];
         const found = await violations(rule, undefined, {
             nxJson: { release: { projects: ['tag:release'] } },
@@ -105,6 +105,7 @@ describe('workspace', () => {
                     executors: './executors.json',
                 }),
                 'libs/bad/dist/package.json': '{}',
+                'libs/bad/tsconfig.json': JSON.stringify({ compilerOptions: { outDir: 'dist' } }),
                 'libs/bad/executors.json': JSON.stringify({ executors: { alias: './dist/executors/alias/executor#execute', run: { implementation: './dist/executors/run/executor#execute', schema: './executors/run/missing.json' } } }),
             },
         });

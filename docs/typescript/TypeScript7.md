@@ -17,7 +17,7 @@ Coupling and update constraints:
 - `@typescript/native` and `tsrs` stay pinned to releases `@effect/tsgo` supports, and root `prepare` runs `effect-tsgo patch`
 - `tsconfig.base.json` sets `"diagnostics": false` on `@effect/language-service`, keeping LSP inlays while Oxlint owns Effect lints
 - TypeScript 7 rejects removed options: `baseUrl`, `outFile`, `importsNotUsedAsValues`, `preserveValueImports`, `suppressImplicitAnyIndexErrors`
-- `@rasm/conformance` rejects a redundant single-element `exclude: ["dist"]` on emitting project configs
+- `@rasm/conformance` rejects a tsconfig `exclude` restating the `outDir` and `declarationDir` TypeScript excludes by default
 - Default `target` in TypeScript 7 is `es2026`, while workspace configs set `target: "esnext"` and `lib: ["esnext"]` to match Node 27
 
 ## [02]-[PARALLEL_FLAGS]
