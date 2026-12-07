@@ -17,14 +17,16 @@ type ListEntry = Stream.Success<ReturnType<ObjectStorage['Service']['list']>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ObjectMetadata = Schema.Struct({
-    size: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
-    contentType: Schema.optionalKey(Schema.String),
-    etag: Schema.optionalKey(Schema.String),
-    updated: Schema.optionalKey(Schema.String),
-    contentEncoding: Schema.optionalKey(Schema.String),
-    metadata: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.Null]))),
-});
+class ObjectMetadata extends Schema.Opaque<ObjectMetadata>()(
+    Schema.Struct({
+        size: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
+        contentType: Schema.optionalKey(Schema.String),
+        etag: Schema.optionalKey(Schema.String),
+        updated: Schema.optionalKey(Schema.String),
+        contentEncoding: Schema.optionalKey(Schema.String),
+        metadata: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.Null]))),
+    }),
+) {}
 const CopyResource = Schema.Union([Schema.Struct({ resource: ObjectMetadata }), Schema.Struct({ data: Schema.Struct({ resource: ObjectMetadata }) })]);
 const ListPrefixes = Schema.Union([Schema.Struct({ prefixes: Schema.Array(Schema.String) }), Schema.Struct({ data: Schema.Struct({ prefixes: Schema.Array(Schema.String) }) })]);
 const NextPageToken = Schema.Struct({ pageToken: Schema.NonEmptyString });
@@ -50,7 +52,7 @@ const gcsError =
         );
         return StorageError.of({ reason, operation, ...(key === undefined ? {} : { key }), cause });
     };
-const fileInfo = (key: string, metadata: typeof ObjectMetadata.Type, digestMetadataKey?: string) => {
+const fileInfo = (key: string, metadata: ObjectMetadata, digestMetadataKey?: string) => {
     const custom = metadata.metadata === undefined ? undefined : Record.filter(metadata.metadata, Predicate.isString);
     const digest = digestMetadataKey === undefined ? undefined : custom?.[digestMetadataKey];
     const lastModified = metadata.updated === undefined ? undefined : Option.getOrUndefined(DateTime.make(metadata.updated));
