@@ -7,7 +7,6 @@ type Instant = DateTime.DateTime | Intl.FormattableTemporalObject;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NUMBER_FORMAT = { maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision', signDisplay: 'negative' } as const satisfies Intl.NumberFormatOptions;
 const PLURAL_PERIOD = BigDecimal.fromBigInt(1_000_000n);
 const BYTE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'] as const;
 const RELATIVE_UNITS: Array.NonEmptyReadonlyArray<readonly [Intl.RelativeTimeFormatUnit, Duration.Duration]> = [
@@ -122,7 +121,7 @@ class Format extends Data.Class<{
     readonly displayName = (code: string, type: Intl.DisplayNamesType) => Result.try(() => FORMATTERS.displayNames(this.locales, { type, fallback: 'none' }).of(code)).pipe(Result.getOrUndefined, Option.fromUndefinedOr);
 
     #number(options: Intl.NumberFormatOptions) {
-        return FORMATTERS.number(this.locales, { ...NUMBER_FORMAT, ...this.numberFormat, ...options });
+        return FORMATTERS.number(this.locales, { maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision', signDisplay: 'negative', ...this.numberFormat, ...options });
     }
 }
 
