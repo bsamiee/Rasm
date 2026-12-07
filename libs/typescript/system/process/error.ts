@@ -26,7 +26,10 @@ class ExitError extends Schema.TaggedError<ExitError, { readonly brand: unique s
         });
 
     override get [ErrorReporter.attributes]() {
-        return { command: this.command, reason: this.reason._tag };
+        return ExitError.fields.reason.match(this.reason, {
+            Exited: ({ code }) => ({ command: this.command, reason: 'Exited', code }),
+            Signaled: ({ signal }) => ({ command: this.command, reason: 'Signaled', signal }),
+        });
     }
 }
 

@@ -1,4 +1,4 @@
-import { Array, Boolean, Data, DateTime, Duration, Effect, FileSystem, Filter, Function, Graph, Option, Order, pipe, Record, Result, String, Struct } from 'effect';
+import { Array, Boolean, Data, DateTime, Duration, Effect, FileSystem, Filter, flow, Function, Graph, Number, Option, Order, pipe, Record, Result, String, Struct } from 'effect';
 import { run } from '#/run';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -50,11 +50,13 @@ class ProcessTree extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const parseNonNegativeInt = (raw: string): Option.Option<number> => Number.parse(raw).pipe(Option.filter((value) => Number.Number.isSafeInteger(value) && value >= 0));
+
 const parseProcessRow = Filter.fromPredicateOption((line: string) =>
     Option.map(Option.fromUndefinedOr(PS_ROW.exec(line)?.groups), ({ pid = '', parent = '', days = '0', hours = '0', minutes = '', seconds = '', command = '' }) => ({
-        pid: Number(pid),
-        parent: Number(parent),
-        cpu: Duration.fromInputUnsafe({ days: Number(days), hours: Number(hours), minutes: Number(minutes), seconds: Number(seconds) }),
+        pid: Number.Number(pid),
+        parent: Number.Number(parent),
+        cpu: Duration.fromInputUnsafe({ days: Number.Number(days), hours: Number.Number(hours), minutes: Number.Number(minutes), seconds: Number.Number(seconds) }),
         command,
     })),
 );
@@ -82,7 +84,14 @@ const readOpenWrites = Option.match({
         const [, listed] = Array.mapAccum(stdout.split('\n').filter(String.isNonEmpty), Option.none<{ readonly pid: number; readonly parent: number }>(), (owner, line) => {
             const fields = parseLsofFields(line);
             return Boolean.match(line.startsWith('p'), {
-                onTrue: () => [Option.all({ pid: Record.get(fields, 'p'), parent: Record.get(fields, 'R') }).pipe(Option.map(({ pid, parent }) => ({ pid: Number(pid), parent: Number(parent) }))), Option.none<{ readonly pid: number; readonly parent: number; readonly path: string }>()] as const,
+                onTrue: () =>
+                    [
+                        Option.all({
+                            pid: Record.get(fields, 'p').pipe(Option.flatMap(parseNonNegativeInt)),
+                            parent: Record.get(fields, 'R').pipe(Option.flatMap(parseNonNegativeInt)),
+                        }),
+                        Option.none<{ readonly pid: number; readonly parent: number; readonly path: string }>(),
+                    ] as const,
                 onFalse: () => {
                     const writable = Option.exists(Record.get(fields, 'a'), (mode) => mode === 'w' || mode === 'u') && Option.contains(Record.get(fields, 't'), 'REG');
                     const path = Option.filter(Record.get(fields, 'n'), String.isNonEmpty);
@@ -96,7 +105,16 @@ const readOpenWrites = Option.match({
         const stated = yield* Effect.filterMapEffect(
             Array.dedupe(entries.map(Struct.get('path'))),
             (path) =>
-                fs.stat(path).pipe(Effect.map(Struct.get('mtime')), Effect.map(Option.match({ onNone: Function.constant(Result.failVoid), onSome: (date) => Result.succeed([path, DateTime.fromDateUnsafe(date)] as const) })), Effect.catchReasons('PlatformError', { NotFound: skipMissing, PermissionDenied: skipMissing })),
+                fs.stat(path).pipe(
+                    Effect.map(
+                        flow(
+                            Struct.get('mtime'),
+                            Option.map((date) => [path, DateTime.fromDateUnsafe(date)] as const),
+                            Result.fromOption(Function.constVoid),
+                        ),
+                    ),
+                    Effect.catchReasons('PlatformError', { NotFound: skipMissing, PermissionDenied: skipMissing }),
+                ),
             { concurrency: 'unbounded' },
         );
         const modifiedByPath = Record.fromEntries(stated);

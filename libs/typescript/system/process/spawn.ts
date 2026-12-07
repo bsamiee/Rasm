@@ -1,4 +1,4 @@
-import { Boolean, Context, Effect, Layer, Option, type PlatformError, Record, References, type Scope, String, Tracer } from 'effect';
+import { Context, Effect, Layer, Option, type PlatformError, Record, References, type Scope, String, Tracer } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 
@@ -14,17 +14,18 @@ interface Spawn {
 
 const hasExternalAncestor = (span: Tracer.AnySpan): boolean => span._tag === 'ExternalSpan' || Option.exists(span.parent, hasExternalAncestor);
 
-const traceEnv = Effect.fnUntraced(function* () {
-    const [tracer, enabled, disabled, parent, baggage] = yield* Effect.all([Tracer.Tracer, References.TracerEnabled, Tracer.DisablePropagation, Effect.serviceOption(Tracer.ParentSpan), HttpTraceContext.CurrentBaggage]);
-    return Boolean.match(enabled && !disabled, {
-        onFalse: () => Record.empty<string, string>(),
-        onTrue: () => {
-            const span = Option.filter(parent, (current) => !Context.get(current.annotations, Tracer.DisablePropagation) && (tracer !== Tracer.nativeTracer || hasExternalAncestor(current)));
-            return Record.getSomes({
-                TRACEPARENT: Option.map(span, ({ traceId, spanId, sampled }) => `00-${traceId.padStart(32, '0')}-${spanId}-${sampled ? '01' : '00'}`),
-                BAGGAGE: Option.liftPredicate(HttpTraceContext.baggageToHeader(baggage), String.isNonEmpty),
-            });
-        },
+const traceEnv = Effect.map(Effect.context<never>(), (context) => {
+    const enabled = Context.get(context, References.TracerEnabled) && !Context.get(context, Tracer.DisablePropagation);
+    const tracer = Context.get(context, Tracer.Tracer);
+    const span = Context.getOption(context, Tracer.ParentSpan).pipe(Option.filter((current) => enabled && !Context.get(current.annotations, Tracer.DisablePropagation) && (tracer !== Tracer.nativeTracer || hasExternalAncestor(current))));
+    const baggage = context.pipe(
+        Context.get(HttpTraceContext.CurrentBaggage),
+        HttpTraceContext.baggageToHeader,
+        Option.liftPredicate((header) => enabled && String.isNonEmpty(header)),
+    );
+    return Record.getSomes({
+        TRACEPARENT: Option.map(span, ({ traceId, spanId, sampled }) => `00-${traceId.padStart(32, '0')}-${spanId}-${sampled ? '01' : '00'}`),
+        BAGGAGE: baggage,
     });
 });
 
@@ -42,13 +43,13 @@ const injectTrace = (command: ChildProcess.Command, traced: Record.ReadonlyRecor
 
 const layer = Layer.effect(
     ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.ChildProcessSpawner.useSync((spawner) => ChildProcessSpawner.make((command) => Effect.flatMap(traceEnv(), (traced) => spawner.spawn(injectTrace(command, traced))))),
+    ChildProcessSpawner.ChildProcessSpawner.useSync((spawner) => ChildProcessSpawner.make((command) => Effect.flatMap(traceEnv, (traced) => spawner.spawn(injectTrace(command, traced))))),
 );
 
 const spawn: Spawn = Object.assign(
     Effect.fnUntraced(function* (target: readonly [program: string, ...args: readonly CommandLine.Word[]] | ChildProcess.Command, options?: ChildProcess.CommandOptions) {
         const command = ChildProcess.isCommand(target) ? target : ChildProcess.make(target[0], target.slice(1), { ...options, extendEnv: options?.extendEnv ?? true });
-        return yield* injectTrace(command, yield* traceEnv());
+        return yield* injectTrace(command, yield* traceEnv);
     }),
     { layer },
 );

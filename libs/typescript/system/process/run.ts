@@ -46,9 +46,16 @@ const makeRunner = <A>(spanName: string, readStdout: (stream: Stream.Stream<Uint
         const bounded = Duration.isLessThan(deadline, Duration.infinity);
         const base = ChildProcess.isCommand(target) ? target : ChildProcess.make(target[0], target.slice(1), { ...commandOptions, extendEnv: commandOptions.extendEnv ?? true });
         const command = formatCommand(base);
+        yield* Effect.annotateCurrentSpan('command', command);
         const handle = yield* spawn(applyDefaults(base, bounded, true));
         const collected = Effect.all([readStdout(handle.stdout), handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitStatus], { concurrency: 'unbounded' });
         const [stdout, stderr, status] = yield* bounded ? collected.pipe(Effect.timeoutOrElse({ duration: deadline, orElse: () => new Cause.TimeoutError(`${command} timed out after ${Duration.format(deadline)}`) })) : collected;
+        yield* Effect.annotateCurrentSpan(
+            Match.valueTags(status, {
+                Exited: ({ code }) => ({ 'process.exit.code': code }),
+                Signaled: ({ signal }) => ({ 'process.exit.signal': signal }),
+            }),
+        );
         return yield* Match.value(status).pipe(
             Match.when({ _tag: 'Exited', code: 0 }, () => Effect.succeed({ command, stdout, stderr })),
             Match.orElse((reason) => ExitError.of({ command, reason, stdout: toFailureStdout(stdout), stderr })),
