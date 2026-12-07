@@ -1,0 +1,99 @@
+{
+    "name": "@rasm/chat",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Operational chat runtime, multi-tenant routing, AI agent bridge, and platform machinery over effect/chat",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/messaging/chat"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./error": "./error.ts",
+        "./runtime/ingress": "./runtime/ingress.ts",
+        "./runtime/threads": "./runtime/threads.ts",
+        "./runtime/routing": "./runtime/routing.ts",
+        "./agent/bridge": "./agent/bridge.ts",
+        "./platforms/discord": "./platforms/discord.ts",
+        "./platforms/slack": "./platforms/slack.ts",
+        "./platforms/teams": "./platforms/teams.ts",
+        "./platforms/telegram": "./platforms/telegram.ts",
+        "./platforms/whatsapp": "./platforms/whatsapp.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./error": "./dist/error.js",
+            "./runtime/ingress": "./dist/runtime/ingress.js",
+            "./runtime/threads": "./dist/runtime/threads.js",
+            "./runtime/routing": "./dist/runtime/routing.js",
+            "./agent/bridge": "./dist/agent/bridge.js",
+            "./platforms/discord": "./dist/platforms/discord.js",
+            "./platforms/slack": "./dist/platforms/slack.js",
+            "./platforms/teams": "./dist/platforms/teams.js",
+            "./platforms/telegram": "./dist/platforms/telegram.js",
+            "./platforms/whatsapp": "./dist/platforms/whatsapp.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/telemetry": "workspace:*",
+        "@rasm/webhooks": "workspace:*"
+    },
+    "devDependencies": {
+        "@effect/chat-discord": "catalog:",
+        "@effect/chat-slack": "catalog:",
+        "@effect/chat-teams": "catalog:",
+        "@effect/chat-telegram": "catalog:",
+        "@effect/chat-whatsapp": "catalog:",
+        "dfx": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "@effect/chat-discord": "^4.2.1",
+        "@effect/chat-slack": "^4.2.1",
+        "@effect/chat-teams": "^4.2.1",
+        "@effect/chat-telegram": "^4.2.1",
+        "@effect/chat-whatsapp": "^4.2.1",
+        "dfx": "^1.1.2",
+        "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@effect/chat-discord": {
+            "optional": true
+        },
+        "@effect/chat-slack": {
+            "optional": true
+        },
+        "@effect/chat-teams": {
+            "optional": true
+        },
+        "@effect/chat-telegram": {
+            "optional": true
+        },
+        "@effect/chat-whatsapp": {
+            "optional": true
+        },
+        "dfx": {
+            "optional": true
+        }
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    }
+}
