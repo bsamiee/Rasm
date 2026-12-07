@@ -248,6 +248,7 @@
         "typescript/no-confusing-void-expression": ["error", { "ignoreArrowShorthand": true }],
         "typescript/no-deprecated": ["error", { "allow": [{ "from": "package", "package": "@opentelemetry/semantic-conventions", "name": ["ATTR_GEN_AI_OPERATION_NAME", "ATTR_GEN_AI_PROMPT_NAME", "ATTR_GEN_AI_TOOL_NAME", "ATTR_MCP_METHOD_NAME", "ATTR_MCP_RESOURCE_URI", "METRIC_MCP_SERVER_OPERATION_DURATION"] }] }], // GenAI and MCP names moved to a repository publishing no package, values unchanged
         "typescript/no-generated-empty-object-type": "off", // `Record<never, never>` is the empty case of `Data.TaggedEnum`
+        "typescript/no-inferrable-types": ["error", { "ignoreParameters": true }], // An initializer types a parameter only where no contextual type does, and `Effect.fn` generator parameters read `any` from `Args extends Array<any>`
         "typescript/no-invalid-void-type": "off", // Effect signatures take `void` type arguments (`Effect.callback<void>`)
         "typescript/no-misused-spread": "off", // Flags class spreads (`{ ...this }`, `{ ...Pg }`), `allow` lists each class by hand
         "typescript/no-unnecessary-type-arguments": "off", // Flags `Effect.context<never>()`, and omitting it widens `R` to `any` in `Effect.all`
