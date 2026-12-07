@@ -2,6 +2,7 @@ import { glob, readFile } from 'node:fs/promises';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Array, Cause, Effect, Order, Predicate, Record, Schema } from 'effect';
+import { Digest } from 'effect/crypto';
 import { build, normalizePath, type Plugin, type ResolvedBuildEnvironmentOptions, type UserConfig, type UserConfigFnPromise } from 'vite';
 import { checks } from '#/checks';
 
@@ -40,10 +41,10 @@ const renderIcons = Effect.fnUntraced(function* (directory: string, icons: NonNu
         return Array.empty<{ readonly fileName: string; readonly source: Uint8Array }>();
     }
     const [{ Frame }, { Icon }, { Renderer }, { Theme }, { layer: nodeServices }] = yield* Effect.tryPromise({
-        try: () => Promise.all([import('@rasm/iconography/frame'), import('@rasm/iconography/icon'), import('@rasm/iconography/renderer'), import('@rasm/iconography/theme'), import('@effect/platform-node/NodeServices')]),
+        try: () => Promise.all([import('@rasm/iconography/frame'), import('@rasm/iconography/icon'), import('@rasm/iconography/node/renderer'), import('@rasm/iconography/theme'), import('@effect/platform-node/NodeServices')]),
         catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography icon renderer'),
     });
-    const [icon, { config }] = yield* Effect.all([Icon.fromDirectory(join(directory, 'icons'), 'mark').pipe(Effect.provide(nodeServices)), readUtf8(join(directory, 'package.json')).pipe(Effect.flatMap(Schema.decodeEffect(PackageBrand)))], { concurrency: 'unbounded' });
+    const [icon, { config }] = yield* Effect.all([Icon.fromDirectory(join(directory, 'icons'), 'mark').pipe(Effect.provide([nodeServices, Digest.layerWebCrypto])), readUtf8(join(directory, 'package.json')).pipe(Effect.flatMap(Schema.decodeEffect(PackageBrand)))], { concurrency: 'unbounded' });
     const theme = yield* Schema.decodeEffect(Theme)({ color: config.brand });
     const renderer = yield* Effect.provide(Renderer, Renderer.layer);
     return yield* Effect.forEach(

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream } from '@exodus/bytes/encoding-lite.js';
 import { checks } from '@rasm/vite/checks';
 import { Array, Cause, Effect, FileSystem, Layer, Path, Record, Result, Schema, String, Struct } from 'effect';
+import { Digest } from 'effect/crypto';
 import { Url } from 'effect/http';
 import type { JSONPath } from 'jsonc-parser';
 import Macros from 'unplugin-macros/vite';
@@ -38,7 +39,7 @@ const loadBundleTools = () =>
         {
             frame: Effect.tryPromise({ try: () => import('@rasm/iconography/frame'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/frame') }),
             master: Effect.tryPromise({ try: () => import('@rasm/iconography/master'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/master') }),
-            renderer: Effect.tryPromise({ try: () => import('@rasm/iconography/renderer'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/renderer') }),
+            renderer: Effect.tryPromise({ try: () => import('@rasm/iconography/node/renderer'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/node/renderer') }),
             theme: Effect.tryPromise({ try: () => import('@rasm/iconography/theme'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @rasm/iconography/theme') }),
             jsonc: Effect.tryPromise({ try: () => import('jsonc-parser'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load jsonc-parser') }),
             node: Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: (cause) => new Cause.UnknownError(cause, 'failed to load @effect/platform-node/NodeServices') }),
@@ -105,7 +106,7 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/icons/mar
                 generateBundle(_, bundle) {
                     return Effect.gen({ self: this }, function* () {
                         const tools = yield* loadBundleTools();
-                        const services = Layer.provideMerge(tools.renderer.Renderer.layer, tools.node.layer);
+                        const services = Layer.provideMerge(tools.renderer.Renderer.layer, Layer.merge(tools.node.layer, Digest.layerWebCrypto));
                         yield* Effect.gen({ self: this }, function* () {
                             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
                             const { root } = this.environment.config;

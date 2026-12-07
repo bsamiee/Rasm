@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { basename, parse as parsePath, posix, resolve } from 'node:path';
 import type { Color } from '@rasm/color/color';
 import { Array, Cause, Duration, Effect, Exit, FileSystem, Function, Layer, ManagedRuntime, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Digest } from 'effect/crypto';
 import type { Declaration, MediaCondition, MediaQuery, Rule, Selector, StyleSheet, TokenOrValue, transformStyleAttribute } from 'lightningcss';
 import { type HtmlTagDescriptor, normalizePath, type Plugin, preprocessCSS, type ResolvedConfig, type ViteDevServer } from 'vite';
 import type { WebAppManifest } from 'web-app-manifest';
@@ -294,7 +295,7 @@ const buildSiteAssets = Effect.fnUntraced(function* (resolved: ResolvedConfig, o
         [
             resolveThemeColors(resolved, options),
             loadModule(() => import('@rasm/iconography/icon'), failed),
-            loadModule(() => import('@rasm/iconography/renderer'), failed),
+            loadModule(() => import('@rasm/iconography/node/renderer'), failed),
             loadModule(() => import('@rasm/iconography/theme'), failed),
             loadModule(() => import('@vite-pwa/assets-generator/api/instructions'), failed),
             loadModule(() => import('@vite-pwa/assets-generator/api/generate-manifest-icons-entry'), failed),
@@ -373,8 +374,8 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
     const iconSiblingPattern = new RegExp(globalThis.String.raw`^${RegExp.escape(iconStem)}(?:-\d+)?${RegExp.escape(iconExt)}$`, 'u');
     const runtimeFailed = HostingError.of({ _tag: 'SiteAssetFailed' }, icon);
     const runtimeLayer = Layer.unwrap(
-        Effect.all([loadModule(() => import('@rasm/iconography/renderer'), runtimeFailed), loadModule(() => import('@effect/platform-node/NodeFileSystem'), runtimeFailed), loadModule(() => import('@effect/platform-node/NodePath'), runtimeFailed)], { concurrency: 'unbounded' }).pipe(
-            Effect.map(([{ Renderer }, { layer: fsLayer }, { layer: pathLayer }]) => Layer.provideMerge(Renderer.layer, Layer.merge(fsLayer, pathLayer))),
+        Effect.all([loadModule(() => import('@rasm/iconography/node/renderer'), runtimeFailed), loadModule(() => import('@effect/platform-node/NodeFileSystem'), runtimeFailed), loadModule(() => import('@effect/platform-node/NodePath'), runtimeFailed)], { concurrency: 'unbounded' }).pipe(
+            Effect.map(([{ Renderer }, { layer: fsLayer }, { layer: pathLayer }]) => Layer.provideMerge(Renderer.layer, Layer.mergeAll(fsLayer, pathLayer, Digest.layerWebCrypto))),
         ),
     );
     const state: {
