@@ -14,7 +14,6 @@ import type {
     PromptFillArgs,
     PromptPainted,
     PromptSuggestArgs,
-    RenderChildren,
     RenderComponent,
     RenderElement,
     RenderInput,
@@ -31,15 +30,14 @@ import type {
     UiScrollArgs,
     UiSelectArgument,
 } from 'claude-code';
-import { Array, Data, Effect, Formatter, Function, Layer, Match, MutableRef, Option, PlatformError, Predicate, PubSub, Record, Ref, Result, Schema, Semaphore, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
+import { Array, Data, Effect, Formatter, Function, Layer, Match, MutableRef, Option, PlatformError, Predicate, PubSub, Record, Ref, Result, Schema, Semaphore, Stream, Struct, SubscriptionRef } from 'effect';
 import type { Element } from '#/element';
 import { call } from '#/host/call';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Failure = Error | { readonly _tag: string };
-type MakeElement = { make(props: object): RenderElement }['make'];
-type ElementMap = Partial<Record.ReadonlyRecord<ElementName, MakeElement>>;
+type ElementMap = Partial<Record.ReadonlyRecord<ElementName, { make(props: object): RenderElement }['make']>>;
 type RenderNext<C extends RenderComponent> = ((e: Frozen<RenderInput<C>>) => Promise<RenderElement>) & Pick<Next, 'signal'>;
 type Runner<R> = <X, Y>(effect: Effect.Effect<X, Y, R>) => Promise<X>;
 type Row<C extends RenderComponent, S, R> = (e: Frozen<RenderInput<C>>, state: S, next: (rewrite?: Partial<Frozen<RenderPropsOf[C]>>) => Effect.Effect<RenderElement, PlatformError.PlatformError>) => Effect.Effect<Element<R> | RenderElement, Failure, R>;
@@ -85,7 +83,6 @@ interface makeUi<S = never, R = never> {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PARTS = /(?<=^|, )(?:"(?:[^"\\]|\\.)*"(?=, |$)|(?:(?!, )[^])*)/gu;
-const PAINT_RETRIES = 8;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -103,12 +100,6 @@ const Quoted = Schema.fromJsonString(Schema.String);
 const isElement = <T>(value: T): value is Extract<T, Element<unknown>> => Predicate.isReadonlyObject(value) && Predicate.hasProperty(value, '_tag') && Predicate.isString(value._tag) && !Predicate.hasProperty(value, 'type');
 const runHandler = <R, E>(run: Runner<R>, e: UiPressArgument | UiInputArgument | UiSelectArgument, handled: Effect.Effect<unknown, E, R>) =>
     run(Effect.catchCause(handled, (cause) => Effect.logWarning('element handler failed', cause).pipe(Effect.annotateLogs(Struct.pick(e, ['element', 'component', 'requestId', 'surface'])))));
-const toRenderNode = (child: Exclude<RenderChildren, readonly RenderChildren[]>): readonly RenderNode[] =>
-    Match.value(child).pipe(
-        Match.when(Match.number, (n) => [`${n}`]),
-        Match.whenOr(Match.string, Predicate.isObject, (item): readonly RenderNode[] => [item]),
-        Match.orElse(Array.empty<RenderNode>),
-    );
 const lowerElement = <R>(table: ElementMap, run: Runner<R>, node: Element<R>): RenderElement => {
     const children = node.children === undefined ? undefined : Array.ensure(node.children).map((child) => (isElement(child) ? lowerElement(table, run, child) : child));
     const build = table[node._tag];
@@ -116,7 +107,15 @@ const lowerElement = <R>(table: ElementMap, run: Runner<R>, node: Element<R>): R
         runHandler(run, e, handled).catch(Function.constVoid);
     };
     return build === undefined
-        ? Fragment({ children: (children ?? []).flatMap(toRenderNode) })
+        ? Fragment({
+              children: (children ?? []).flatMap((child) =>
+                  Match.value(child).pipe(
+                      Match.when(Match.number, (n) => [`${n}`]),
+                      Match.whenOr(Match.string, Predicate.isObject, (item): readonly RenderNode[] => [item]),
+                      Match.orElse(Array.empty<RenderNode>),
+                  ),
+              ),
+          })
         : build({
               ...Struct.omit(node, ['_tag', 'children']),
               ...(children === undefined ? {} : { children }),
@@ -174,7 +173,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
     const invalidateRender = Effect.sync(() => $.ui.invalidate('ui.render'));
     const listPanes = call('ui.panes', plugin, () => $.ui.panes());
     const readPrompt = call('prompt.read', 'main', () => $.prompt.read());
-    const paintPrompt = (box: PromptBox, runs: (box: PromptBox) => PromptDecoration[], remaining = PAINT_RETRIES): Effect.Effect<PromptPainted, PlatformError.PlatformError> =>
+    const paintPrompt = (box: PromptBox, runs: (box: PromptBox) => PromptDecoration[], remaining = 8): Effect.Effect<PromptPainted, PlatformError.PlatformError> =>
         call('prompt.paint', 'main', () => $.prompt.paint({ text: box.text, decorations: runs(box) })).pipe(
             Effect.filterOrElse(
                 (painted) => painted.isPainted || painted.text === box.text || remaining <= 0,
@@ -187,72 +186,6 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
         return revision === local.revision ? local : yield* themeState.pipe(Ref.set(synced), Effect.as(synced));
     });
     const withTheme = <A>(runTheme: (synced: ThemeState) => Effect.Effect<readonly [A, ThemeState], PlatformError.PlatformError>) => Effect.flatMap(syncTheme(), (synced) => Effect.flatMap(runTheme(synced), ([result, next]) => themeState.pipe(Ref.set(next), Effect.as(result)))).pipe(Effect.uninterruptible, themeLock);
-    const setTheme = (attributes: ThemeSetArgs) =>
-        withTheme((synced) =>
-            Effect.map(
-                call('theme.set', plugin, () => $.theme.set(attributes)),
-                (result) => [result, { revision: synced.revision, over: Option.some({ plugin, attributes }), previews: [] }] as const,
-            ),
-        );
-    const clearTheme = withTheme((synced) =>
-        Effect.map(
-            call('theme.clear', plugin, () => $.theme.clear()),
-            (result) => [result, { revision: synced.revision, over: Option.none(), previews: [] }] as const,
-        ),
-    );
-    const acquirePreview = (attributes: ThemeSetArgs) =>
-        withTheme((synced) =>
-            synced.over.pipe(
-                Option.filter((held) => held.plugin !== plugin && held.attributes.backdrop?.scene !== undefined),
-                Option.match({
-                    onSome: (held) => PlatformError.badArgument({ module: 'Ui', method: 'theme.preview', description: `backdrop scene held by another plugin, scene ${held.attributes.backdrop?.scene}, plugin ${held.plugin}` }),
-                    onNone: () =>
-                        Effect.map(
-                            call('theme.set', plugin, () => $.theme.set(attributes)),
-                            (result) => {
-                                const entry: ThemeEntry = { plugin, attributes };
-                                return [[result, entry] as const, { ...synced, previews: Array.append(synced.previews, entry) }] as const;
-                            },
-                        ),
-                }),
-            ),
-        );
-    const releasePreview = Effect.fnUntraced(
-        function* ([, entry]: readonly [unknown, ThemeEntry]) {
-            const synced = yield* syncTheme();
-            const remaining = synced.previews.filter((open) => open !== entry);
-            const restore = Array.last(remaining).pipe(
-                Option.orElse(() => synced.over),
-                Option.match({ onNone: () => call('theme.clear', plugin, () => $.theme.clear()), onSome: ({ attributes }) => call('theme.set', plugin, () => $.theme.set(attributes)) }),
-            );
-            yield* Ref.set(themeState, { ...synced, previews: remaining }).pipe(Effect.andThen(Effect.when(restore, Effect.succeed(Array.last(synced.previews).pipe(Option.contains(entry))))), Effect.when(Effect.succeed(synced.previews.includes(entry))));
-        },
-        Effect.uninterruptible,
-        themeLock,
-        Effect.catchCause((cause) => Effect.logWarning('theme preview restore failed', cause)),
-    );
-    const openPane = Effect.fnUntraced(function* (pane: PaneOpenArgs, reveal?: Omit<UiScrollArgs, 'in'>) {
-        const row = yield* Effect.fromOption(
-            Option.flatMap(render, (held) => Option.fromNullishOr(held.Pane?.[pane.id])),
-            () => PlatformError.badArgument({ module: 'Ui', method: 'panes.open', description: `pane render row missing, pane ${pane.id}` }),
-        );
-        const open = call('ui.open', pane.id, () => $.ui.open({ ...Struct.omit(row, ['draw', 'closes']), ...pane }));
-        return yield* reveal === undefined
-            ? open
-            : Effect.gen(function* () {
-                  const placed = Array.some(yield* listPanes, ({ id, isPlaced }) => id === pane.id && isPlaced);
-                  const settled = PubSub.take(yield* PubSub.subscribe(drawn)).pipe(Effect.repeat({ until: (id) => id === pane.id }));
-                  const opened = yield* open;
-                  yield* settled.pipe(
-                      Effect.andThen(invalidateRender),
-                      Effect.andThen(settled),
-                      Effect.when(Effect.succeed(!placed)),
-                      Effect.andThen(call('ui.scroll', pane.id, { run: () => $.ui.scroll({ ...reveal, in: pane.id }), refusal: Struct.get('deny') })),
-                      Effect.when(Effect.succeed(opened.isPlaced && opened.origin === undefined)),
-                  );
-                  return opened;
-              });
-    }, Effect.scoped);
     const ask = Effect.fnUntraced(function* <const L extends string>(question: Question<L>) {
         const input = { questions: [{ ...question, multiSelect: question.multiSelect ?? false, options: question.options.map((choice) => ({ description: '', ...choice })) }] };
         const called = yield* call('agent.call', 'AskUserQuestion', (signal) => $.agent.call({ tool: 'AskUserQuestion', input }, { signal }));
@@ -266,73 +199,6 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
             Match.orElse(({ result }) => PlatformError.systemError({ ...refusal, _tag: 'InvalidData', pathOrDescriptor: question.question, description: 'no answer', cause: result })),
         );
     });
-    const draw = Effect.fnUntraced(function* (table: ElementMap, e: Frozen<RenderInput>, next: RenderNext<RenderComponent>) {
-        yield* Match.value(e).pipe(
-            Match.when({ component: 'Placed', props: { plugin } }, (placed) =>
-                updatePlacedRow(placed.props.id, placed.requestId, (row) => ({
-                    ...row,
-                    fullscreen: placed.surface === 'terminal' ? placed.viewport?.isFullscreen === true : row.fullscreen,
-                    onScreen: placed.props.onScreen === undefined ? Struct.omit(row.onScreen, [placed.surface]) : { ...row.onScreen, [placed.surface]: Option.fromNullOr(placed.props.onScreen) },
-                })),
-            ),
-            Match.option,
-            Effect.transposeOption,
-        );
-        const own = (e.component !== 'Placed' && e.component !== 'Backdrop') || e.props.plugin === plugin;
-        const active = Option.filter(Option.all([render, yield* Ref.get(latest)]), () => own);
-        const announcePane = PubSub.publish(drawn, e.requestId).pipe(Effect.when(Effect.succeed(e.component === 'Pane')));
-        return yield* Option.match(active, {
-            onNone: () => call('ui.render', e.requestId, () => next(e)),
-            onSome: ([held, state]) => {
-                const drawRow = <C extends RenderComponent>(row: { readonly [K in C]?: Row<K, S, R> }[C], drawing: Frozen<RenderInput<C>>, onward: RenderNext<C>): Effect.Effect<RenderElement, PlatformError.PlatformError, R> => {
-                    const redraw: Parameters<Row<C, S, R>>[2] = (rewrite) => call('ui.render', drawing.requestId, () => onward(rewrite === undefined ? drawing : { ...drawing, props: { ...drawing.props, ...rewrite } }));
-                    return row === undefined
-                        ? redraw()
-                        : row(drawing, state, redraw).pipe(
-                              Effect.map((tree) => (isElement(tree) ? lowerElement(table, run, tree) : tree)),
-                              Effect.catchCause((cause) => Effect.andThen(Effect.logWarning('component render failed', cause).pipe(Effect.annotateLogs({ component: drawing.component, request: drawing.requestId })), redraw())),
-                          );
-                };
-                return Match.value(e).pipe(
-                    Match.discriminators('component')({
-                        Backdrop: (drawing) => drawRow(held.Backdrop?.[drawing.props.scene]?.draw, drawing, next),
-                        Pane: (drawing) => drawRow(held.Pane?.[drawing.requestId]?.draw, drawing, next),
-                    }),
-                    Match.orElse((drawing) => drawRow(held[drawing.component], drawing, next)),
-                );
-            },
-        }).pipe(Effect.ensuring(announcePane));
-    });
-    const drawBand = Effect.fnUntraced(function* (table: ElementMap, e: Frozen<RenderInput<'AbovePrompt'>>, next: RenderNext<'AbovePrompt'>) {
-        const fallback = () => call('ui.render', e.requestId, () => next(e));
-        return yield* band === undefined || e.props.hasSurvey
-            ? fallback()
-            : band.rows.pipe(
-                  Ref.get,
-                  Effect.flatMap((held) =>
-                      Array.match(
-                          Record.toEntries(Record.fromEntries(Record.values(held).flatMap(Record.toEntries))).map(([key, label]): Element<R> => ({ _tag: 'Button', key, label, onPress: () => band.press(key) })),
-                          { onEmpty: fallback, onNonEmpty: (children) => Effect.succeed(lowerElement(table, run, { _tag: 'Box', flexDirection: 'column', children })) },
-                      ),
-                  ),
-              );
-    });
-    const pointer = Effect.fnUntraced(function* (e: Frozen<UiPointerInput>, next: Next<'ui.pointer'>) {
-        const heard = Option.flatMap(render, (held) => Option.fromUndefinedOr(held.Backdrop?.[e.scene]?.pointer));
-        yield* Option.all([heard, yield* Ref.get(latest)]).pipe(
-            Option.map(([handle, current]) => Effect.catchCause(handle(e, current), (cause) => Effect.logWarning('backdrop pointer handler failed', cause).pipe(Effect.annotateLogs({ scene: e.scene }))).pipe(Effect.andThen(invalidateRender))),
-            Effect.transposeOption,
-        );
-        return yield* call('ui.pointer', e.scene, () => next(e));
-    });
-    const closePane = Effect.fnUntraced(function* (e: Frozen<PaneCloseInput>, next: Next<'ui.close'>) {
-        const closes = Option.flatMap(render, (held) => Option.fromNullishOr(held.Pane?.[e.id]?.closes));
-        const passes = yield* Option.match(closes, {
-            onNone: () => Effect.succeed(true),
-            onSome: (check) => Effect.flatMap(listPanes, (panes) => (Array.some(panes, ({ id }) => id === e.id) ? Effect.catchCause(check, (cause) => Effect.as(Effect.logWarning('pane close handler failed', cause).pipe(Effect.annotateLogs({ pane: e.id })), true)) : Effect.succeed(true))),
-        });
-        return passes ? yield* call('ui.close', e.id, () => next(e)) : { value: undefined };
-    });
     return {
         service: {
             draft: {
@@ -341,7 +207,32 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
                 paint: (runs: (box: PromptBox) => PromptDecoration[]) => Effect.flatMap(readPrompt, (box) => paintPrompt(box, runs)),
                 suggest: (args: PromptSuggestArgs) => call('prompt.suggest', 'main', () => $.prompt.suggest(args)),
             },
-            panes: { open: openPane, close: (pane: PaneCloseArgs) => call('ui.close', pane.id, () => $.ui.close(pane)), list: listPanes },
+            panes: {
+                open: Effect.fnUntraced(function* (pane: PaneOpenArgs, reveal?: Omit<UiScrollArgs, 'in'>) {
+                    const row = yield* Effect.fromOption(
+                        Option.flatMap(render, (held) => Option.fromNullishOr(held.Pane?.[pane.id])),
+                        () => PlatformError.badArgument({ module: 'Ui', method: 'panes.open', description: `pane render row missing, pane ${pane.id}` }),
+                    );
+                    const open = call('ui.open', pane.id, () => $.ui.open({ ...Struct.omit(row, ['draw', 'closes']), ...pane }));
+                    return yield* reveal === undefined
+                        ? open
+                        : Effect.gen(function* () {
+                              const placed = Array.some(yield* listPanes, ({ id, isPlaced }) => id === pane.id && isPlaced);
+                              const settled = PubSub.take(yield* PubSub.subscribe(drawn)).pipe(Effect.repeat({ until: (id) => id === pane.id }));
+                              const opened = yield* open;
+                              yield* settled.pipe(
+                                  Effect.andThen(invalidateRender),
+                                  Effect.andThen(settled),
+                                  Effect.when(Effect.succeed(!placed)),
+                                  Effect.andThen(call('ui.scroll', pane.id, { run: () => $.ui.scroll({ ...reveal, in: pane.id }), refusal: Struct.get('deny') })),
+                                  Effect.when(Effect.succeed(opened.isPlaced && opened.origin === undefined)),
+                              );
+                              return opened;
+                          });
+                }, Effect.scoped),
+                close: (pane: PaneCloseArgs) => call('ui.close', pane.id, () => $.ui.close(pane)),
+                list: listPanes,
+            },
             placed: {
                 place: (id: string) =>
                     call('ui.place', id, () => $.ui.place({ id })).pipe(
@@ -355,7 +246,53 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
                 blit: (args: UiBlitArgs) => Effect.asVoid(call('ui.blit', args.key, { run: () => $.ui.blit(args), refusal: Struct.get('deny') })),
                 rows: SubscriptionRef.changes(placedRows).pipe(Stream.changes),
             },
-            theme: { set: setTheme, clear: clearTheme, preview: (attributes: ThemeSetArgs) => Effect.acquireRelease(acquirePreview(attributes), releasePreview).pipe(Effect.map(Tuple.get(0))) },
+            theme: {
+                set: (attributes: ThemeSetArgs) =>
+                    withTheme((synced) =>
+                        Effect.map(
+                            call('theme.set', plugin, () => $.theme.set(attributes)),
+                            (result) => [result, { revision: synced.revision, over: Option.some({ plugin, attributes }), previews: [] }] as const,
+                        ),
+                    ),
+                clear: withTheme((synced) =>
+                    Effect.map(
+                        call('theme.clear', plugin, () => $.theme.clear()),
+                        (result) => [result, { revision: synced.revision, over: Option.none(), previews: [] }] as const,
+                    ),
+                ),
+                preview: Effect.fnUntraced(function* (attributes: ThemeSetArgs) {
+                    const entry: ThemeEntry = { plugin, attributes };
+                    return yield* Effect.acquireRelease(
+                        withTheme((synced) =>
+                            synced.over.pipe(
+                                Option.filter((held) => held.plugin !== plugin && held.attributes.backdrop?.scene !== undefined),
+                                Option.match({
+                                    onSome: (held) => PlatformError.badArgument({ module: 'Ui', method: 'theme.preview', description: `backdrop scene held by another plugin, scene ${held.attributes.backdrop?.scene}, plugin ${held.plugin}` }),
+                                    onNone: () =>
+                                        Effect.map(
+                                            call('theme.set', plugin, () => $.theme.set(attributes)),
+                                            (result) => [result, { ...synced, previews: Array.append(synced.previews, entry) }] as const,
+                                        ),
+                                }),
+                            ),
+                        ),
+                        Effect.fnUntraced(
+                            function* () {
+                                const synced = yield* syncTheme();
+                                const remaining = synced.previews.filter((open) => open !== entry);
+                                const restore = Array.last(remaining).pipe(
+                                    Option.orElse(() => synced.over),
+                                    Option.match({ onNone: () => call('theme.clear', plugin, () => $.theme.clear()), onSome: (held) => call('theme.set', plugin, () => $.theme.set(held.attributes)) }),
+                                );
+                                yield* Ref.set(themeState, { ...synced, previews: remaining }).pipe(Effect.andThen(Effect.when(restore, Effect.succeed(Array.last(synced.previews).pipe(Option.contains(entry))))), Effect.when(Effect.succeed(synced.previews.includes(entry))));
+                            },
+                            Effect.uninterruptible,
+                            themeLock,
+                            Effect.catchCause((cause) => Effect.logWarning('theme preview restore failed', cause)),
+                        ),
+                    );
+                }),
+            },
             ask,
             focus: (args: UiFocusArgs) => Effect.asVoid(call('ui.focus', args.key, { run: () => $.ui.focus(args), refusal: Struct.get('deny') })),
             scroll: (args: UiScrollArgs) => Effect.asVoid(call('ui.scroll', args.in ?? Formatter.format(args.to), { run: () => $.ui.scroll(args), refusal: Struct.get('deny') })),
@@ -372,10 +309,73 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
                     Layer.effectDiscard,
                 ),
         }),
-        draw,
-        drawBand,
-        pointer,
-        closePane,
+        draw: Effect.fnUntraced(function* (table: ElementMap, e: Frozen<RenderInput>, next: RenderNext<RenderComponent>) {
+            yield* Match.value(e).pipe(
+                Match.when({ component: 'Placed', props: { plugin } }, (placed) =>
+                    updatePlacedRow(placed.props.id, placed.requestId, (row) => ({
+                        ...row,
+                        fullscreen: placed.surface === 'terminal' ? placed.viewport?.isFullscreen === true : row.fullscreen,
+                        onScreen: placed.props.onScreen === undefined ? Struct.omit(row.onScreen, [placed.surface]) : { ...row.onScreen, [placed.surface]: Option.fromNullOr(placed.props.onScreen) },
+                    })),
+                ),
+                Match.option,
+                Effect.transposeOption,
+            );
+            const own = (e.component !== 'Placed' && e.component !== 'Backdrop') || e.props.plugin === plugin;
+            const active = Option.filter(Option.all([render, yield* Ref.get(latest)]), () => own);
+            const announcePane = PubSub.publish(drawn, e.requestId).pipe(Effect.when(Effect.succeed(e.component === 'Pane')));
+            return yield* Option.match(active, {
+                onNone: () => call('ui.render', e.requestId, () => next(e)),
+                onSome: ([held, state]) => {
+                    const drawRow = <C extends RenderComponent>(row: { readonly [K in C]?: Row<K, S, R> }[C], drawing: Frozen<RenderInput<C>>, onward: RenderNext<C>): Effect.Effect<RenderElement, PlatformError.PlatformError, R> => {
+                        const redraw: Parameters<Row<C, S, R>>[2] = (rewrite) => call('ui.render', drawing.requestId, () => onward(rewrite === undefined ? drawing : { ...drawing, props: { ...drawing.props, ...rewrite } }));
+                        return row === undefined
+                            ? redraw()
+                            : row(drawing, state, redraw).pipe(
+                                  Effect.map((tree) => (isElement(tree) ? lowerElement(table, run, tree) : tree)),
+                                  Effect.catchCause((cause) => Effect.andThen(Effect.logWarning('component render failed', cause).pipe(Effect.annotateLogs({ component: drawing.component, request: drawing.requestId })), redraw())),
+                              );
+                    };
+                    return Match.value(e).pipe(
+                        Match.discriminators('component')({
+                            Backdrop: (drawing) => drawRow(held.Backdrop?.[drawing.props.scene]?.draw, drawing, next),
+                            Pane: (drawing) => drawRow(held.Pane?.[drawing.requestId]?.draw, drawing, next),
+                        }),
+                        Match.orElse((drawing) => drawRow(held[drawing.component], drawing, next)),
+                    );
+                },
+            }).pipe(Effect.ensuring(announcePane));
+        }),
+        drawBand: Effect.fnUntraced(function* (table: ElementMap, e: Frozen<RenderInput<'AbovePrompt'>>, next: RenderNext<'AbovePrompt'>) {
+            const fallback = () => call('ui.render', e.requestId, () => next(e));
+            return yield* band === undefined || e.props.hasSurvey
+                ? fallback()
+                : band.rows.pipe(
+                      Ref.get,
+                      Effect.flatMap((held) =>
+                          Array.match(
+                              Record.toEntries(Record.fromEntries(Record.values(held).flatMap(Record.toEntries))).map(([key, label]): Element<R> => ({ _tag: 'Button', key, label, onPress: () => band.press(key) })),
+                              { onEmpty: fallback, onNonEmpty: (children) => Effect.succeed(lowerElement(table, run, { _tag: 'Box', flexDirection: 'column', children })) },
+                          ),
+                      ),
+                  );
+        }),
+        pointer: Effect.fnUntraced(function* (e: Frozen<UiPointerInput>, next: Next<'ui.pointer'>) {
+            const heard = Option.flatMap(render, (held) => Option.fromUndefinedOr(held.Backdrop?.[e.scene]?.pointer));
+            yield* Option.all([heard, yield* Ref.get(latest)]).pipe(
+                Option.map(([handle, current]) => Effect.catchCause(handle(e, current), (cause) => Effect.logWarning('backdrop pointer handler failed', cause).pipe(Effect.annotateLogs({ scene: e.scene }))).pipe(Effect.andThen(invalidateRender))),
+                Effect.transposeOption,
+            );
+            return yield* call('ui.pointer', e.scene, () => next(e));
+        }),
+        closePane: Effect.fnUntraced(function* (e: Frozen<PaneCloseInput>, next: Next<'ui.close'>) {
+            const closes = Option.flatMap(render, (held) => Option.fromNullishOr(held.Pane?.[e.id]?.closes));
+            const passes = yield* Option.match(closes, {
+                onNone: () => Effect.succeed(true),
+                onSome: (check) => Effect.flatMap(listPanes, (panes) => (Array.some(panes, ({ id }) => id === e.id) ? Effect.catchCause(check, (cause) => Effect.as(Effect.logWarning('pane close handler failed', cause).pipe(Effect.annotateLogs({ pane: e.id })), true)) : Effect.succeed(true))),
+            });
+            return passes ? yield* call('ui.close', e.id, () => next(e)) : { value: undefined };
+        }),
         compact: SubscriptionRef.update(
             placedRows,
             Record.filter((row) => row.fullscreen || Struct.keys(row.onScreen).some((surface) => surface !== 'terminal')),
