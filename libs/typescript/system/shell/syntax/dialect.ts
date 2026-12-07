@@ -239,7 +239,12 @@ const listings: Record.ReadonlyRecord<string, (call: CallExpr, literal: (word: W
     variable: ({ assigns }) => assigns.flatMap(({ name }) => (name === null ? [] : [[name.value, '']])),
     alias: ({ args, assigns }, literal) => {
         const assigned = assigns.map(({ name, value }) => Option.map(literal(value), (written): Pair => [name?.value ?? '', written]));
-        const spelled = Option.map(literal(args[1]), (pair): Pair => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)]);
+        const spelled = Option.flatMap(literal(args[1]), (pair) =>
+            String.indexOf(pair, '=').pipe(
+                Option.filter((cut) => cut > 0),
+                Option.map((cut): Pair => [pair.slice(0, cut), pair.slice(cut + 1)]),
+            ),
+        );
         return Option.toArray(Option.firstSomeOf([...assigned, spelled])).filter(([name]) => identifier.test(name));
     },
 };

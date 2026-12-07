@@ -1,4 +1,4 @@
-import { Cache, Cause, Context, Effect, Equal, FileSystem, Match, Option, Record } from 'effect';
+import { Cache, Cause, Context, Duration, Effect, Equal, Exit, FileSystem, Match, Option, Record } from 'effect';
 import { ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { createSourceIndex, type DblQuoted, ErrorCode, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
@@ -48,13 +48,13 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                     ),
             });
         const detect = (at: Parameters<typeof Dialect.probe>[0]) => Effect.provideService(Dialect.probe(at, parse), ChildProcessSpawner.ChildProcessSpawner, spawner);
-        const dialects = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (at: { readonly shell: string; readonly environment: Record.ReadonlyRecord<string, string> }) => Effect.option(detect(at)) });
+        const dialects = yield* Cache.makeWith((at: { readonly shell: string; readonly environment: Record.ReadonlyRecord<string, string> }) => detect(at), { capacity: Number.POSITIVE_INFINITY, timeToLive: cacheOnSuccess });
         const locate = (dialect: Dialect, at: { readonly cwd?: string; readonly operands?: readonly string[] }) =>
             Option.match(Option.fromUndefinedOr(at.cwd), {
                 onNone: () => Effect.succeed(Scope.start({ dialect, operands: at.operands ?? [], pwd: Option.none() })),
                 onSome: Effect.fnUntraced(function* (cwd: string) {
                     const logical = Record.get(dialect.environment, 'PWD');
-                    const [physical, resolved] = yield* Effect.all([Effect.option(fs.realPath(cwd)), real(logical)]);
+                    const [physical, resolved] = yield* Effect.all([Effect.option(fs.realPath(cwd)), real(logical)], { concurrency: 'unbounded' });
                     const pwd = logical.pipe(
                         Option.filter(() => Option.isSome(physical) && Equal.equals(physical, resolved)),
                         Option.orElse(() => physical),
@@ -72,7 +72,10 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                 },
                 catch: ShellError.of({ _tag: 'Host' }, dialect.binary),
             });
-            const invocations = yield* Effect.cached(Effect.suspend(() => analyze(script, { parse: parseNested, programs, probe: (shell, environment) => Cache.get(dialects, { shell, environment }), read, directory })));
+            const invocations = yield* Effect.cachedWithTTL(
+                Effect.suspend(() => analyze(script, { parse: parseNested, programs, probe: (shell, environment) => Cache.get(dialects, { shell, environment }).pipe(Effect.option), read, directory })),
+                cacheOnSuccess,
+            );
             const script: Script = new Script({ source: text.source, redacted: text.redacted, dialect, scope, tree, braces, invocations });
             return script;
         });
@@ -96,6 +99,8 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
 }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const cacheOnSuccess = <A, E>(exit: Exit.Exit<A, E>): Duration.Input => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
 
 const split = (processor: Processor, node: Word | DblQuoted, word: Word): readonly (readonly [Word | DblQuoted, Word])[] =>
     Option.liftPredicate(word, ({ parts }) => parts.some((part) => part.type === 'Lit' && part.value.includes('{'))).pipe(

@@ -1,4 +1,4 @@
-import { Array, type Cause, Combiner, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Option, Predicate, Record, Ref, Stream, String, Struct } from 'effect';
+import { Array, type Cause, Combiner, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Number, Option, Predicate, Record, Ref, Stream, String, Struct } from 'effect';
 import { BinCmdOperator, type CallExpr, CaseOperator, type Command, type Lit, type Node, RedirOperator, type Stmt, walk, type Word } from 'sh-syntax';
 import { Arguments } from '#/analysis/arguments';
 import { Invocation } from '#/analysis/invocation';
@@ -677,7 +677,7 @@ const chdir: Transfer = (simple, invocation) => {
     );
 };
 const shift = ({ state, operands }: SimpleCommand) => {
-    const places = Option.map(operands, ([written = '1']) => Number(written)).pipe(Option.filter((count) => Number.isSafeInteger(count) && count >= 0));
+    const places = Option.flatMap(operands, ([written = '1']) => Option.liftPredicate(written, (value) => /^\d+$/u.test(value)).pipe(Option.flatMap(Number.parse), Option.filter(Number.Number.isSafeInteger)));
     return Option.some(state.position(Option.flatMap(state.positional, (held) => Option.map(places, (dropped) => held.slice(dropped)))));
 };
 const include: Transfer = Effect.fnUntraced(

@@ -1,4 +1,4 @@
-import { ErrorReporter, type LogLevel, Option, Schema, String } from 'effect';
+import { ErrorReporter, type LogLevel, Option, Record, Schema, String } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -39,6 +39,22 @@ class ShellError extends Schema.TaggedError<ShellError, { readonly brand: unique
         });
 
     override readonly [ErrorReporter.severity]: LogLevel.Severity = ShellError.fields.reason.guards.Host(this.reason) ? 'Warn' : 'Info';
+
+    override get [ErrorReporter.attributes]() {
+        return {
+            subject: this.subject,
+            reason: this.reason._tag,
+            ...ShellError.fields.reason.matchOrElse(
+                this.reason,
+                {
+                    Syntax: ({ offset, incomplete }) => ({ incomplete, ...Record.getSomes({ offset }) }),
+                    Construction: ({ hole, kind }) => ({ hole, kind }),
+                    Edit: ({ offset, kind }) => ({ offset, kind }),
+                },
+                () => ({}),
+            ),
+        };
+    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

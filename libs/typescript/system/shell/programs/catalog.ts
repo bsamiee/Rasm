@@ -1,4 +1,4 @@
-import { Array, Cache, Combiner, Effect, Equal, flow, Option, pipe, Record, Schema, Struct, Tuple } from 'effect';
+import { Array, Cache, Combiner, Duration, Effect, Equal, Exit, flow, Option, pipe, Record, Schema, Struct, Tuple } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import type { ShellError } from '#/error';
 import { Carapace } from '#/programs/carapace';
@@ -15,6 +15,7 @@ const Usages = Schema.Array(Usage);
 
 const merge = (base: Usage, over: Usage) => base.merge(over);
 const { combine } = Option.makeReducer(Combiner.make(merge));
+const cacheOnSuccess = <A, E>(exit: Exit.Exit<A, E>): Duration.Input => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
 
 const catalog: (rows?: readonly (typeof Usage.Encoded)[]) => Effect.Effect<(program: string) => Effect.Effect<Option.Option<Usage>, ShellError>, Schema.SchemaError, ChildProcessSpawner.ChildProcessSpawner> = Effect.fnUntraced(function* (rows = []) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -26,10 +27,9 @@ const catalog: (rows?: readonly (typeof Usage.Encoded)[]) => Effect.Effect<(prog
         Record.map(flow(Array.map(Tuple.get(1)), (group) => group.reduce(merge))),
     );
     const { version, groups } = Array.headNonEmpty(carried);
-    const live = yield* Carapace.release.pipe(Effect.map(Option.filter((installed: Pick<Carapace, 'version' | 'groups'>) => installed.version !== version || !Equal.equals(installed.groups, groups))), Effect.cached);
-    const usages = yield* Cache.make({
-        capacity: Number.POSITIVE_INFINITY,
-        lookup: Effect.fnUntraced(
+    const live = yield* Carapace.release.pipe(Effect.map(Option.filter((installed: Pick<Carapace, 'version' | 'groups'>) => installed.version !== version || !Equal.equals(installed.groups, groups))), Effect.cachedWithTTL(cacheOnSuccess));
+    const usages = yield* Cache.makeWith(
+        Effect.fnUntraced(
             function* (program: string) {
                 const exported = yield* Option.match(yield* live, {
                     onSome: ({ completers }) => (Record.has(completers, program) ? Carapace.describe(program) : Effect.succeedNone),
@@ -39,7 +39,8 @@ const catalog: (rows?: readonly (typeof Usage.Encoded)[]) => Effect.Effect<(prog
             },
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         ),
-    });
+        { capacity: Number.POSITIVE_INFINITY, timeToLive: cacheOnSuccess },
+    );
     return (program: string) => Cache.get(usages, program);
 });
 
