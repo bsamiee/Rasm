@@ -17,7 +17,7 @@ type Alternatives = Option.Option<readonly (readonly WordPart[])[]>;
 type Operator = (exp: ParamExp, carry: Carry, frame: Frame, plain: boolean) => Carry;
 type Splitting = { readonly fields: readonly Draft[]; readonly current: Draft; readonly started: boolean; readonly spaced: boolean; readonly after: boolean; readonly exact: boolean };
 type Site = { readonly braces: boolean; readonly split: boolean; readonly single: boolean; readonly sole: boolean; readonly tilde: boolean; readonly colons: boolean; readonly named: boolean; readonly heredoc: Option.Option<boolean>; readonly glob: Option.Option<Option.Option.Value<Field['matching']>['_tag']> };
-type Frame = { readonly dialect: Dialect; readonly zsh: boolean; readonly site: Site; readonly quoted: boolean; readonly result: boolean; readonly secret: (part: WordPart) => boolean };
+type Frame = { readonly dialect: Dialect; readonly site: Site; readonly quoted: boolean; readonly result: boolean; readonly secret: (part: WordPart) => boolean };
 type Carry = { readonly value: Parameter; readonly scope: Scope; readonly splice: Option.Option<readonly Chunk[]> };
 type Draft = { readonly segments: readonly Segment[]; readonly certain: boolean };
 type Braces = { readonly dialect: Dialect; readonly split: (node: Word | DblQuoted) => Option.Option<Word> };
@@ -90,18 +90,17 @@ const enumerate = (from: number, to: number, by: number, zsh: boolean): Option.O
 };
 const sequence = ({ elems }: BraceExp, dialect: Dialect): Option.Option<readonly string[]> =>
     Option.flatMap(Option.all(elems.map(({ parts }) => (parts.length === 1 && parts[0]?.type === 'Lit' ? Option.some(parts[0].value) : Option.none()))), ([start = '', end = '', step]) => {
-        const zsh = dialect.variant === LangVariant.LangZsh;
         const width = dialect.supports('padding') && [start, end].some((text) => /^[-+]?0\d/u.test(text)) ? Math.max(start.length, end.length) : 0;
         const kinds = [
             { fits: integral.test(start) && integral.test(end), read: Number, write: (value: number) => (value < 0 ? `-${`${-value}`.padStart(Math.max(width - 1, 0), '0')}` : `${value}`.padStart(width, '0')) },
-            { fits: [...start].length === 1 && [...end].length === 1 && (step === undefined || !zsh), read: (text: string) => text.codePointAt(0) ?? 0, write: (code: number) => (code === 0x5c && !zsh ? '' : String.fromCodePoint(code)) },
+            { fits: [...start].length === 1 && [...end].length === 1 && (step === undefined || !dialect.zsh), read: (text: string) => text.codePointAt(0) ?? 0, write: (code: number) => (code === 0x5c && !dialect.zsh ? '' : String.fromCodePoint(code)) },
         ];
         const by = step === undefined ? Option.some(1) : Option.liftPredicate(Number(step), () => integral.test(step) && dialect.supports('steps'));
         const written = Option.match(Option.all([Array.findFirst(kinds, ({ fits }) => fits), by]), {
             onNone: () => Option.some([`{${[start, end, ...Array.fromNullishOr(step)].join('..')}}`]),
-            onSome: ([{ read, write }, stride]) => Option.map(enumerate(read(start), read(end), stride, zsh), Array.map(write)),
+            onSome: ([{ read, write }, stride]) => Option.map(enumerate(read(start), read(end), stride, dialect.zsh), Array.map(write)),
         });
-        return Option.filter(written, () => !(zsh && step === '0' && dialect.supports('steps')));
+        return Option.filter(written, () => !(dialect.zsh && step === '0' && dialect.supports('steps')));
     });
 const choose = (part: WordPart, braces: Braces): Alternatives =>
     Match.value(part).pipe(
@@ -180,13 +179,13 @@ const look = (exp: ParamExp, scope: Scope, frame: Frame): readonly [Scope, Param
     );
     const written = exp.index?.type === 'Word' && exp.index.parts.length === 1 && exp.index.parts[0]?.type === 'Lit' ? exp.index.parts[0].value : '';
     return Option.match(Option.fromNullOr(exp.index), {
-        onNone: () => [scope, direct.named && !frame.zsh ? base.first() : base],
+        onNone: () => [scope, direct.named && !frame.dialect.zsh ? base.first() : base],
         onSome: (index) =>
             Option.match(Record.get(spreads, written), {
                 onSome: (spread) => [scope, base.spread(spread)],
                 onNone: () => {
                     const [next, position] = calculate(index, scope, frame);
-                    return [next, base.index(position, frame.zsh, frame.dialect.options.ksharrays ? 0 : 1)];
+                    return [next, base.index(position, frame.dialect.zsh, frame.dialect.options.ksharrays ? 0 : 1)];
                 },
             }),
     });
@@ -282,7 +281,7 @@ const replace =
                     Array.head(repl.orig?.parts ?? []),
                     Option.filter((part): part is Lit => part.type === 'Lit'),
                     Option.map(({ value }) => value.charAt(0)),
-                    Option.filter((mark) => (mark === '#' || mark === '%') && (frame.zsh || !repl.all)),
+                    Option.filter((mark) => (mark === '#' || mark === '%') && (frame.dialect.zsh || !repl.all)),
                 );
                 const bare = Option.map(Option.fromNullOr(repl.orig), (word) => ({ ...word, parts: word.parts.map((part, at) => (at === 0 && part.type === 'Lit' && Option.isSome(anchor) ? { ...part, value: part.value.slice(1) } : part)) }));
                 const [searched, pattern] = expandPattern(Option.getOrNull(bare), carry, frame);
@@ -341,14 +340,14 @@ const escapes: Record.ReadonlyRecord<string, string> = { a: '\u0007', b: '\b', e
 const unescape = (escapable: RegExp) => (text: string) => text.replaceAll(escapable, (_, held: string) => (held === '\n' ? '' : held));
 const byte = (value: number) => `%${value.toString(16).padStart(2, '0')}`;
 const control = (character: string) => byte(character === '?' ? 0x7f : (character.codePointAt(0) ?? 0) & 0x1f);
-const ansi: Record.ReadonlyRecord<string, (held: string, zsh: boolean, dialect: Dialect) => Option.Option<string>> = {
+const ansi: Record.ReadonlyRecord<string, (held: string, dialect: Dialect) => Option.Option<string>> = {
     plain: (held) => Option.some(encodeURIComponent(held)),
-    caret: (held, zsh) => Option.some(zsh ? encodeURIComponent(`c${held}`) : control(held)),
-    chord: (held, zsh) => Option.some(zsh ? control(held) : encodeURIComponent(`\\C-${held}`)),
-    meta: (held, zsh) => Option.some(zsh ? byte(0x80 + ((held.codePointAt(0) ?? 0) & 0x7f)) : encodeURIComponent(`\\M-${held}`)),
+    caret: (held, dialect) => Option.some(dialect.zsh ? encodeURIComponent(`c${held}`) : control(held)),
+    chord: (held, dialect) => Option.some(dialect.zsh ? control(held) : encodeURIComponent(`\\C-${held}`)),
+    meta: (held, dialect) => Option.some(dialect.zsh ? byte(0x80 + ((held.codePointAt(0) ?? 0) & 0x7f)) : encodeURIComponent(`\\M-${held}`)),
     hex: (held) => Option.some(byte(Number.parseInt(held, 16))),
     octal: (held) => Option.some(byte(Number.parseInt(held, 8) & 0xff)),
-    point: (held, zsh, dialect) => {
+    point: (held, dialect) => {
         const digits = held.slice(1, held.startsWith('u') ? 5 : 9);
         const code = Number.parseInt(digits, 16);
         const rest = encodeURIComponent(held.slice(1 + digits.length));
@@ -358,24 +357,24 @@ const ansi: Record.ReadonlyRecord<string, (held: string, zsh: boolean, dialect: 
         return Match.value({ known: dialect.supports('unicode'), converts: code <= 0x7f || dialect.supports('wide'), narrow: dialect.supports('narrow') }).pipe(
             Match.when({ known: false }, () => Option.some(encodeURIComponent(`\\${held}`))),
             Match.when({ converts: true }, () => Option.some(`${encoded}${rest}`)),
-            Match.when({ narrow: true }, () => Option.liftPredicate(`${escaped}${rest}`, () => !zsh)),
+            Match.when({ narrow: true }, () => Option.liftPredicate(`${escaped}${rest}`, () => !dialect.zsh)),
             Match.orElse(() => Option.some('%')),
         );
     },
-    other: (held, zsh) =>
+    other: (held, dialect) =>
         Record.get(escapes, held).pipe(
-            Option.getOrElse(() => (zsh ? held : `\\${held}`)),
+            Option.getOrElse(() => (dialect.zsh ? held : `\\${held}`)),
             encodeURIComponent,
             Option.some,
         ),
 };
-const decode = (raw: string, { dialect, zsh }: Frame, secret: boolean): Chunk => {
+const decode = (raw: string, { dialect }: Frame, secret: boolean): Chunk => {
     const found = raw.matchAll(/\\(?:c(?<caret>[\s\S])|C-(?<chord>[\s\S])|M-(?<meta>[\s\S])|x(?<hex>[\da-fA-F]{1,2})|(?<point>[uU][\da-fA-F]+)|(?<octal>[0-7]{1,3})|(?<other>[\s\S]))|(?<plain>[^\\]+)|\\$/gu);
-    const encode = ([form, held]: readonly [string, string | undefined]) => (held === undefined ? Option.none() : Option.map(Record.get(ansi, form), (write) => write(held, zsh, dialect)));
+    const encode = ([form, held]: readonly [string, string | undefined]) => (held === undefined ? Option.none() : Option.map(Record.get(ansi, form), (write) => write(held, dialect)));
     return pipe(
         Option.all(found.map(({ groups = {} }) => Option.getOrElse(Array.findFirst(Record.toEntries(groups), encode), () => Option.some('%5C')))),
         Option.map((parts) => parts.join('')),
-        Option.map((bytes) => Option.liftThrowable(decodeURIComponent)(zsh || !bytes.includes('%00') ? bytes : bytes.slice(0, bytes.indexOf('%00')))),
+        Option.map((bytes) => Option.liftThrowable(decodeURIComponent)(dialect.zsh || !bytes.includes('%00') ? bytes : bytes.slice(0, bytes.indexOf('%00')))),
         Option.match({
             onNone: () => Chunk.Refusal({ origin: Origin.Bytes(), certain: true }),
             onSome: Option.match({ onNone: () => Chunk.Unknown({ origin: Origin.Bytes(), certain: true, many: false }), onSome: (text) => quote(text, secret) }),
@@ -391,10 +390,10 @@ const scan = (text: string, frame: Frame, secret: boolean): readonly Chunk[] =>
             return plain === undefined ? kept : [Chunk.Text({ text: plain, quoted: false, split: frame.result && splits(frame), glob: Option.isSome(frame.site.glob), secret })];
         })
         .toArray();
-const expandTilde = (lit: Lit, next: Option.Option<WordPart>, scope: Scope, { zsh }: Frame, colons: boolean): readonly [readonly Chunk[], Lit] => {
+const expandTilde = (lit: Lit, next: Option.Option<WordPart>, scope: Scope, { dialect }: Frame, colons: boolean): readonly [readonly Chunk[], Lit] => {
     const { prefix = '', user = '' } = (colons ? /^(?<prefix>~(?<user>[^/\\:]*))/u : /^(?<prefix>~(?<user>[^/\\]*))/u).exec(lit.value)?.groups ?? {};
     const rest = { ...lit, value: lit.value.slice(prefix.length) };
-    const home = (of: Option.Option<string>) => [...(zsh && Option.isSome(of) ? [Chunk.Refusal({ origin: Origin.Home({ user: of }), certain: false })] : []), Chunk.Unknown({ origin: Origin.Home({ user: of }), certain: true, many: false })];
+    const home = (of: Option.Option<string>) => [...(dialect.zsh && Option.isSome(of) ? [Chunk.Refusal({ origin: Origin.Home({ user: of }), certain: false })] : []), Chunk.Unknown({ origin: Origin.Home({ user: of }), certain: true, many: false })];
     const stacked = (name: string) => {
         const unknown = (origins: HashSet.HashSet<Origin>) => [Chunk.Unknown({ origin: Origin.Variable({ name, origins }), certain: true, many: false })];
         return Binding.$match(scope.get(name), { Known: ({ value }) => [quote(value)], Unset: () => [quote(prefix)], Listed: () => unknown(HashSet.empty()), Unknown: ({ origins }) => unknown(origins) });
@@ -414,7 +413,7 @@ const expandTilde = (lit: Lit, next: Option.Option<WordPart>, scope: Scope, { zs
         ),
     );
     const slashed = Option.exists(opening, (text) => text.startsWith('/'));
-    const found = Match.value({ tilde: prefix !== '', open: rest.value === '' && Option.isSome(next), zsh, slashed, user }).pipe(
+    const found = Match.value({ tilde: prefix !== '', open: rest.value === '' && Option.isSome(next), zsh: dialect.zsh, slashed, user }).pipe(
         Match.when({ tilde: false }, () => Option.none()),
         Match.when({ open: true, zsh: false }, () => Option.none()),
         Match.when({ open: true, slashed: false }, () => Option.some(user).pipe(home, Option.some)),
@@ -468,13 +467,13 @@ const expandPart = (part: WordPart, trailing: readonly string[], scope: Scope, f
     );
 };
 const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame, start: boolean): Step => {
-    const { site, quoted, zsh } = frame;
+    const { site, quoted } = frame;
     const head = Option.filter(Array.head(parts), (part): part is Lit => start && !quoted && part.type === 'Lit');
     const colons = !quoted && (site.colons || (site.named && Option.exists(head, ({ value }) => assignment.test(value))));
     const items = colons ? parts.flatMap((part) => (part.type === 'Lit' ? part.value.split(/(?<=:|^[A-Za-z_]\w*=)(?=~)/u).map((value): WordPart => ({ ...part, value })) : [part])) : parts;
     const trails = items.map((part, at) => {
         const next = items[at + 1];
-        return zsh && part.type === 'ParamExp' && part.short && next?.type === 'Lit'
+        return frame.dialect.zsh && part.type === 'ParamExp' && part.short && next?.type === 'Lit'
             ? next.value
                   .matchAll(/:(?<letter>[aAcehlPqQrstu&])/guy)
                   .map(([, letter = '']) => letter)
@@ -647,10 +646,9 @@ const expand = (
     const braces = options?.braces ?? Option.none;
     const role = options?.role ?? 'Argument';
     const secret = options?.secret ?? Function.constFalse;
-    const zsh = dialect.variant === LangVariant.LangZsh;
     const site = place(role, dialect);
-    const frame: Frame = { dialect, zsh, site, quoted: Option.isSome(site.heredoc), result: false, secret };
-    const kept = zsh && Option.exists(braces(word), ({ parts }) => parts.some((part) => part.type === 'BraceExp'));
+    const frame: Frame = { dialect, site, quoted: Option.isSome(site.heredoc), result: false, secret };
+    const kept = dialect.zsh && Option.exists(braces(word), ({ parts }) => parts.some((part) => part.type === 'BraceExp'));
     const opaque = { fields: [Field.unknown(Origin.Braces())], exact: false };
     return Option.match(site.braces ? alternate(Option.getOrElse(braces(word), () => word).parts, { dialect, split: braces }, choose) : Option.some([word.parts]), {
         onNone: () => ({ expansion: Expansion.Expanded({ ...opaque, refusals: [] }), scope }),

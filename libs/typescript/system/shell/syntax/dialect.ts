@@ -82,6 +82,10 @@ class Dialect extends Data.Class<{
 }> {
     // --- [READING]
 
+    get zsh(): boolean {
+        return this.variant === LangVariant.LangZsh;
+    }
+
     supports(feature: Feature): boolean {
         return this.features.has(feature);
     }

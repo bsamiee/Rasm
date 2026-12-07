@@ -1,5 +1,5 @@
 import { Array, Data, Equal, HashMap, HashSet, Match, Number, Option, Predicate, String, Struct } from 'effect';
-import { type ArithmExpr, BinAritOperator, type BinaryArithm, LangVariant, UnAritOperator, type UnaryArithm, type Word } from 'sh-syntax';
+import { type ArithmExpr, BinAritOperator, type BinaryArithm, UnAritOperator, type UnaryArithm, type Word } from 'sh-syntax';
 import { Binding } from '#/evaluation/binding';
 import { Origin } from '#/evaluation/origin';
 import type { Scope } from '#/evaluation/scope';
@@ -70,8 +70,7 @@ const lift = (values: readonly Integer[], apply: (...operands: readonly bigint[]
         Match.when(Array.every(Integer.$is('Known')), (known) => wrap(apply(...known.map(Struct.get('value'))))),
         Match.orElse(() => Integer.Unknown()),
     );
-const parse = (text: string, { options, variant }: Dialect): Integer => {
-    const zsh = variant === LangVariant.LangZsh;
+const parse = (text: string, { options, zsh }: Dialect): Integer => {
     const numeral = /^(?<sign>[-+]?)(?:(?<hex>0[xX][\da-fA-F]+)|(?<binary>0[bB][01]+)|(?<octal>0[0-7]+)|(?<leading>0\d+)|(?<decimal>\d+)|(?<radix>\d+)#(?<places>[\w@]+))$/u;
     const { sign, hex, binary, octal, leading, decimal, radix, places = '' } = numeral.exec(text)?.groups ?? {};
     const magnitude = Match.value({ hex, binary, octal, leading, decimal, radix }).pipe(
@@ -100,7 +99,7 @@ const read = (text: string, scope: Scope, dialect: Dialect, visited: HashSet.Has
                     Unset: () => wrap(0n),
                     Unknown: () => Integer.Unknown(),
                     Known: ({ value }) => follow(value),
-                    Listed: ({ items }) => (dialect.variant === LangVariant.LangZsh ? Integer.Refused() : follow(items[0] ?? '')),
+                    Listed: ({ items }) => (dialect.zsh ? Integer.Refused() : follow(items[0] ?? '')),
                 }),
         ),
         Match.orElse((written) => parse(written, dialect)),
@@ -141,7 +140,6 @@ const step = (node: UnaryArithm, scope: Scope, at: Operands): Outcome => {
     return node.op === UnAritOperator.Inc || node.op === UnAritOperator.Dec ? [store(name(node.x), [next, result])[0], shown] : [next, result];
 };
 const combine = (node: BinaryArithm, scope: Scope, at: Operands): Outcome => {
-    const zsh = at.dialect.variant === LangVariant.LangZsh;
     const [after, left] = node.op === BinAritOperator.Assgn ? ([scope, wrap(0n)] as const) : evaluate(node.x, scope, at);
     const right = (from: Scope) => evaluate(node.y, from, at);
     const choose = (branches: readonly (ArithmExpr | null)[], taken: (value: bigint) => Outcome): Outcome =>
@@ -180,7 +178,7 @@ const combine = (node: BinaryArithm, scope: Scope, at: Operands): Outcome => {
                 onNone: () => [after, Integer.Unknown()],
                 onSome: ({ apply, stores }) => {
                     const [end, value] = right(after);
-                    const result = [end, lift([left, value], (x, y) => apply(x, y, zsh))] as const;
+                    const result = [end, lift([left, value], (x, y) => apply(x, y, at.dialect.zsh))] as const;
                     return stores ? store(name(node.x), result) : result;
                 },
             }),

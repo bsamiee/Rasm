@@ -1,5 +1,4 @@
 import { Array, Data, Equal, flow, Glob, HashSet, Match, Option, Predicate, pipe, Redacted, String, Struct } from 'effect';
-import { LangVariant } from 'sh-syntax';
 import { Origin } from '#/evaluation/origin';
 import type { Dialect } from '#/syntax/dialect';
 
@@ -141,8 +140,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         return new Field({ pieces: [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((piece) => piece._tag !== 'Text' || piece.text !== ''), matching: Option.none() });
     }
 
-    static fromSegments(segments: readonly SegmentInput[], { options, variant }: Dialect, glob: Option.Option<Matching['_tag']>): Field {
-        const zsh = variant === LangVariant.LangZsh;
+    static fromSegments(segments: readonly SegmentInput[], { options, zsh }: Dialect, glob: Option.Option<Matching['_tag']>): Field {
         const paths = Option.contains(glob, 'Paths');
         const active = segments.flatMap((segment) => (segment._tag === 'Text' && segment.glob ? [segment.text] : [])).join('');
         const globbed = Option.isSome(glob) && (!paths || options.glob) && (zsh ? /[*?(]|\[.+\]/su : /[*?]|\[.+\]/su).test(active);
