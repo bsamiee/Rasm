@@ -15,7 +15,7 @@
 Middleware wraps `MiddlewareMethod` operations (`tools/call`, `resources/read`, `prompts/get`, `completion/complete`, `skills/get`, `tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`, `skills/list`, `resources/directory/read`) and never `initialize`. On list requests it runs around `visibility` checks and `toolSource` `list` calls (`target: ''`, `payload: undefined` on `toolSource.list`, then per returned tool). It reads `{ method, target, payload, requestContext, headers, sessionId }` and sees an opaque `MiddlewareSuccess`:
 
 ```ts
-const operations: Partial<Record<McpServer.MiddlewareMethod, (target: string) => Readonly<Record<string, string>>>> = {
+const operations: { readonly [K in McpServer.MiddlewareMethod]?: (target: string) => Record.ReadonlyRecord<string, string> } = {
     'tools/call': (target) => ({ [ATTR_GEN_AI_TOOL_NAME]: target }),
     'resources/read': (target) => ({ [ATTR_MCP_RESOURCE_URI]: target }),
 };

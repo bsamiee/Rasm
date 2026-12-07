@@ -13,12 +13,14 @@ External services unavailable in process (PostgreSQL, ClickHouse, S3, SSH) run i
 Started containers implement `Symbol.asyncDispose` (`stop()`), integrating directly with `Effect.acquireDisposable`. Start one container per file in an outer `layer` and isolate each test with its own database in a nested `buildPerTest: true` layer:
 
 ```ts
-class Postgres extends Context.Service<Postgres, { readonly container: StartedPostgreSqlContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('test/Postgres') {
-    static readonly layer = Effect.gen(function* () {
+class Postgres extends Context.Service<Postgres>()('test/Postgres', {
+    make: Effect.gen(function* () {
         const container = yield* Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer('postgres:19-alpine').withCommand(['postgres', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }).start()));
         const admin = Context.get(yield* Layer.build(PgClient.layer({ url: Redacted.make(container.getConnectionUri()) })), SqlClient.SqlClient);
         return { container, admin, created: yield* Ref.make(0) };
-    }).pipe(Layer.effect(Postgres));
+    }),
+}) {
+    static readonly layer = Layer.effect(this, this.make);
     static readonly database = Layer.unwrap(
         Effect.gen(function* () {
             const { container, admin, created } = yield* Postgres;
@@ -67,7 +69,7 @@ export default defineConfig({ worker: defineWorker({ name: 'store', compatibilit
 - Invoke handlers directly with `createExecutionContext`, `createScheduledController`, and `createMessageBatch` from `cloudflare:test`:
 
 ```ts
-layer(D1Client.layer({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(reset)))), { buildPerTest: true, excludeTestServices: true })('d1', (it) => { ... });
+layer(D1Client.layer({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(reset)))), { buildPerTest: true, excludeTestServices: true })('d1', cases);
 ```
 
 - Configure `tsconfig.worker.json` with `@cloudflare/workers-types/experimental`, `@cloudflare/vitest-plugin/types`, and `.cloudflare/types`

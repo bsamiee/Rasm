@@ -16,13 +16,14 @@ Extend Vitest fixtures cleanly for Effect tests via `makeMethods(test.extend(...
 
 ```ts
 const it = makeMethods(test.extend('workspace', { scope: 'file' }, async ({}, { onCleanup }) => {
-    const dir = mkdtempDisposableSync(path.join(os.tmpdir(), 'suite-'));
-    onCleanup(() => dir[Symbol.dispose]());
-    return dir.path;
+    const directory = mkdtempDisposableSync(path.join(os.tmpdir(), 'suite-'));
+    onCleanup(() => directory[Symbol.dispose]());
+    return directory.path;
 }));
 
-it.effect('writes inside workspace', ({ workspace }) =>
-    Effect.gen(function* () {
+it.effect(
+    'writes inside workspace',
+    Effect.fnUntraced(function* ({ workspace }) {
         const fs = yield* FileSystem.FileSystem;
         assert.isTrue(yield* fs.exists(workspace));
     }),

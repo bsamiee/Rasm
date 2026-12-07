@@ -37,7 +37,7 @@ Evaluate these expressions at any stop inside a running fiber to inspect its ide
 
 ```js
 globalThis['~effect/Fiber/currentFiber'].id
-((walk) => walk(walk, globalThis['~effect/Fiber/currentFiber'].context.mapUnsafe.get('effect/Tracer/ParentSpan'), 10).join(' <- '))((self, span, left) => (!span || left === 0 ? [] : [`${span.name}:${span.status?._tag}`, ...self(self, span.parent && (span.parent.value ?? (span.parent._tag === 'None' ? undefined : span.parent)), left - 1)]))
+((walk) => walk(walk, globalThis['~effect/Fiber/currentFiber'].context.mapUnsafe.get('effect/Tracer/ParentSpan'), 10).join(' <- '))((self, span, left) => (!span || left === 0 ? [] : [`${span.name}:${span.status?._tag}`, ...self(self, span.parent && span.parent._tag !== 'None' && (span.parent.value ?? span.parent), left - 1)]))
 ```
 
 - Fiber instance fields include `id`, `context`, `cache`, `_parent`, `_children`, `_stack`, and `_exit`

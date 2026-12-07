@@ -23,7 +23,7 @@ Tests select package primitives before writing custom doubles or harnesses:
 | :-----: | :------------------------ | :----------------------------------------------------------------------------------------------------------- |
 |  [01]   | Runner and assertions     | `vitest`, `@effect/vitest`, `@effect/vitest/utils`                                                           |
 |  [02]   | Test services             | `TestClock`, `TestConsole`, `TestTerminal`, `TestSchema.Asserts` (`effect/testing`)                          |
-|  [03]   | Generated inputs          | `effect/Arbitrary` through `it.prop` and `it.effect.prop`                                                    |
+|  [03]   | Generated inputs          | `Arbitrary` (`effect`) through `it.prop` and `it.effect.prop`                                                |
 |  [04]   | Contract clients          | `HttpApiTest`, `McpTest`, `RpcTest`, `GraphQLClient.makeTest`, `ChatTest`, `NodeHttpServer.layerTest`        |
 |  [05]   | Cluster and workflow      | `Entity.makeTestClient`, `TestRunner.layer`, `WorkflowEngine.layerMemory`                                    |
 |  [06]   | Platform doubles          | `FileSystem.make`, `Stdio.layerTest`, `TestTerminal.layer`, `ChildProcessSpawner.make`                       |

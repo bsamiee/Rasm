@@ -94,17 +94,18 @@ const readDocument = Effect.fn('readDocument')(
 - Session advisory locks span transactions on a reserved `sql.reserve` connection through `connection.executeUnprepared`, avoiding long snapshots:
 
 ```ts
-const exclusive = <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>) =>
-    Effect.scoped(
-        Effect.flatMap(sql.reserve, (connection) => {
-            const run = (statement: Statement.Statement<object>) => connection.executeUnprepared(...statement.compile(true), undefined);
-            const lock = sql`SELECT 1 WHERE pg_try_advisory_lock(hashtextextended(current_schema(), 0))`;
-            const held = Effect.acquireRelease(Effect.repeat(run(lock), { until: Array.isReadonlyArrayNonEmpty, schedule: Schedule.exponential(Duration.millis(1)) }), () =>
-                Effect.orDie(run(sql`SELECT pg_advisory_unlock(hashtextextended(current_schema(), 0))`)),
-            );
-            return Effect.andThen(held, effect);
-        }),
-    );
+const exclusive = Effect.fnUntraced(
+    function* <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>) {
+        const connection = yield* sql.reserve;
+        const run = (statement: Statement.Statement<object>) => connection.executeUnprepared(...statement.compile(true), undefined);
+        const lock = sql`SELECT 1 WHERE pg_try_advisory_lock(hashtextextended(current_schema(), 0))`;
+        yield* Effect.acquireRelease(Effect.repeat(run(lock), { until: Array.isReadonlyArrayNonEmpty, schedule: Schedule.exponential(Duration.millis(1)) }), () =>
+            Effect.orDie(run(sql`SELECT pg_advisory_unlock(hashtextextended(current_schema(), 0))`)),
+        );
+        return yield* effect;
+    },
+    Effect.scoped,
+);
 ```
 
 Migrations run through `Migrator` (`effect/sql`) and driver migrators (`PgMigrator`, `SqliteMigrator`, `ClickhouseMigrator`):

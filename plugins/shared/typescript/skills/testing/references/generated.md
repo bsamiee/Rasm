@@ -1,6 +1,6 @@
 # [GENERATED]
 
-`effect/Arbitrary` derives shrinking generators from schemas, `@effect/vitest` registers property tests, and `TestSchema.Asserts` validates decoding, encoding, construction, AST equality, generation, and round trips.
+`Arbitrary` (`effect`) derives shrinking generators from schemas, `@effect/vitest` registers property tests, and `TestSchema.Asserts` validates decoding, encoding, construction, AST equality, generation, and round trips.
 
 ## [01]-[CHECKS]
 
@@ -49,7 +49,7 @@ it.effect.prop(
 
 ## [02]-[GENERATORS]
 
-`effect/Arbitrary` combinators compose shrinking generators:
+`Arbitrary` (`effect`) combinators compose shrinking generators:
 
 | [INDEX] | [MEMBER]                                | [DRAWS]                               | [SHRINKS]                              |
 | :-----: | :-------------------------------------- | :------------------------------------ | :------------------------------------- |

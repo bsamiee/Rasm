@@ -39,11 +39,11 @@ const records = (file: string) => Stream.unwrap(FileSystem.FileSystem.useSync((f
 Streaming channels connect via `Stream.pipeThroughChannel` (`decodeSchema` over bytes, `decodeSchemaString` over text). Map CSV column headers to schema fields through `Schema.encodeKeys`:
 
 ```ts
-const rows = (csv: string, headers: { readonly [K in keyof typeof ItemRow.fields]: string }) =>
+const rows = (csv: string, headers: { readonly [K in keyof ItemRow]: string }) =>
     Stream.make(csv).pipe(Stream.pipeThroughChannel(Csv.decodeSchemaString(ItemRow.pipe(Schema.encodeKeys(headers)))({ headers: true, ignoreEmptyLines: true })), Stream.runCollect);
 ```
 
-`ItemRow` is the target struct schema; empty cells for optional fields decode as missing keys:
+`ItemRow` is a `Schema.Class` row schema; empty cells for optional fields decode as missing keys:
 - `Yaml.parse` parses single YAML 1.2 documents with YAML 1.1 merge keys (`<<`) and fails streams; `Yaml.parseAll` handles `---` streams
 - `Toml.parse` normalizes minute-only TOML 1.1 times to `:00`; patch layout-preserving TOML/JSONC with `@decimalturn/toml-patch` or `jsonc-parser`
 - `Xml.decode` and `decodeString` reject external entities and DTD expansion; `namespaces: 'strict'` populates `Namespaces`, `namespace`, `localName`

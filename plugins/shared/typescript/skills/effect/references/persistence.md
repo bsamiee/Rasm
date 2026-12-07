@@ -25,7 +25,7 @@ Store rules:
 Write-behind batching buffers fast document edits in a `Ref` and flushes on an interval and scope finalizer:
 
 ```ts
-const makeWriter = Effect.fn('makeWriter')(function* (write: (rows: Readonly<Record<string, Item>>) => Effect.Effect<void, SqlError>, interval: Duration.Input) {
+const makeWriter = Effect.fn('makeWriter')(function* (write: (rows: Record.ReadonlyRecord<string, Item>) => Effect.Effect<void, SqlError>, interval: Duration.Input) {
     const pending = yield* Ref.make(Record.empty<string, Item>());
     const flush = Effect.gen(function* () {
         const written = yield* Ref.get(pending);

@@ -68,7 +68,8 @@ class Resolver extends Context.Service<Resolver>()('@app/Resolver', { make: RpcC
     static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(RpcClient.layerProtocolWorker({ size: os.availableParallelism() })), Layer.provide(NodeWorker.layer(() => new Worker(WORKER))));
 }
 
-const serve = RpcServer.layer(Items, { disableFatalDefects: true }).pipe(Layer.provide([ItemsLive, RpcServer.layerProtocolWorkerRunner]), Layer.provide(NodeWorkerRunner.layer), Layer.launch, NodeRuntime.runMain);
+const serve = RpcServer.layer(Items, { disableFatalDefects: true }).pipe(Layer.provide([ItemsLive, RpcServer.layerProtocolWorkerRunner]), Layer.provide(NodeWorkerRunner.layer), Layer.launch);
+NodeRuntime.runMain(serve);
 ```
 
 `Items` is the `RpcGroup`, `ItemsLive` its handler layer, and `WORKER` runs `serve`:
