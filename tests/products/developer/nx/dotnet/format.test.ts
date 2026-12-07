@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
-import { execute as runTarget } from '@rasm/nx/executors/run';
+import { runCommands } from '@rasm/nx/executors/run';
 import { describe, expect } from 'vitest';
 import { it } from '#/analyzer';
 
@@ -35,7 +35,7 @@ describe('format project', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(runTarget, graph, 'app', 'check')).rejects.toThrow(/exited 2/u);
+        await expect(workspace.execute(runCommands, graph, 'app', 'check')).rejects.toThrow(/exited 2/u);
 
         expect(readFileSync(join(workspace.root, 'nested/app/Values.cs'), 'utf-8')).toBe(source);
     });
@@ -45,12 +45,12 @@ describe('format project', () => {
         const formatted = 'namespace Shared;\n\ninternal static class Linked;\n';
         const graph = await workspace.write(linkedProject(unformatted)).graph(plugin, { formatTempDir: '.cache/dotnet-format' });
 
-        await expect(workspace.execute(runTarget, graph, 'a', 'check')).rejects.toThrow(/exited 2/u);
+        await expect(workspace.execute(runCommands, graph, 'a', 'check')).rejects.toThrow(/exited 2/u);
 
         const untouchedAfterCheck = readFileSync(join(workspace.root, 'shared/Linked.cs'), 'utf-8');
 
-        const fixed = await workspace.execute(runTarget, graph, 'a', 'fix');
-        const checkedAfterFix = await workspace.execute(runTarget, graph, 'a', 'check');
+        const fixed = await workspace.execute(runCommands, graph, 'a', 'fix');
+        const checkedAfterFix = await workspace.execute(runCommands, graph, 'a', 'check');
 
         expect({
             untouchedAfterCheck,
@@ -79,7 +79,7 @@ describe('format project', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(runTarget, graph, 'a', 'check')).rejects.toThrow(/exited 2/u);
-        await expect(runTarget({ commands: [['dotnet', 'format', 'style', '--verify-no-changes', 'a/a.csproj', '--framework', 'net10.0']] }, workspace.context(graph, 'a', 'check'))).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(runCommands, graph, 'a', 'check')).rejects.toThrow(/exited 2/u);
+        await expect(runCommands({ commands: [['dotnet', 'format', 'style', '--verify-no-changes', 'a/a.csproj', '--framework', 'net10.0']] }, workspace.context(graph, 'a', 'check'))).resolves.toStrictEqual({ success: true });
     });
 });

@@ -10,6 +10,16 @@ interface ResultRow {
     readonly dataRow: boolean;
 }
 
+interface TestRunRequest {
+    readonly project: string;
+    readonly projectFile: string;
+    readonly configuration: string;
+    readonly reports: string;
+    readonly orchestrator: readonly string[];
+    readonly forwarded: readonly string[];
+    readonly expected: Array.NonEmptyReadonlyArray<string>;
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TRX = 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010';
@@ -71,64 +81,61 @@ const incompleteResults = (root: Xml.Element, tests: readonly ResultRow[]) => {
     );
 };
 
-const invalidCounters = (counts: Xml.Element, tests: readonly ResultRow[]): string | undefined => {
-    const stated = PASS_COUNTS.map((count) => counts.attributes[count]);
-    if (!stated.every((count): count is string => count !== undefined && /^[0-9]+$/u.test(count) && Number.isSafeInteger(Number(count)))) {
-        return 'invalid total, executed or passed counter';
-    }
+const firstFailure = (checks: readonly (() => Option.Option<string>)[]): Option.Option<string> => Array.findFirst(checks, (check) => check());
+
+const checkCounters = (counts: Xml.Element, tests: readonly ResultRow[], stated: readonly string[]): Option.Option<string> => {
     const [total, executed, passed] = stated.map(Number);
-    if (executed === 0) {
-        return 'no tests executed';
-    }
     const extra = OTHER_COUNTS.find((name) => counts.attributes[name] !== '0');
-    if (total !== passed || executed !== passed || extra !== undefined) {
-        return `not all tests passed (${total} total, ${executed} executed, ${passed} passed${extra === undefined ? '' : `, ${extra}=${counts.attributes[extra] ?? 'missing'}`})`;
-    }
     const dataDriven = tests.filter(({ element }) => element.attributes['resultType'] === 'DataDrivenTest');
-    if (dataDriven.some(({ element }) => !elements(element, 'InnerResults').some((inner) => childElements(inner).length > 0))) {
-        return 'data-driven result has no rows';
-    }
-    return passed !== tests.length && passed !== tests.length - dataDriven.length ? `counters report ${passed} passed but the report contains ${tests.length} results` : undefined;
+    return firstFailure([
+        () => Option.liftPredicate('no tests executed', () => executed === 0),
+        () => Option.liftPredicate(`not all tests passed (${total} total, ${executed} executed, ${passed} passed${extra === undefined ? '' : `, ${extra}=${counts.attributes[extra] ?? 'missing'}`})`, () => total !== passed || executed !== passed || extra !== undefined),
+        () => Option.liftPredicate('data-driven result has no rows', () => dataDriven.some(({ element }) => !elements(element, 'InnerResults').some((inner) => childElements(inner).length > 0))),
+        () => Option.liftPredicate(`counters report ${passed} passed but the report contains ${tests.length} results`, () => passed !== tests.length && passed !== tests.length - dataDriven.length),
+    ]);
 };
 
-const invalidReport = (root: Xml.Element | undefined): string | undefined => {
-    if (root?.namespace !== TRX || root.localName !== 'TestRun' || !String.isNonEmpty(root.attributes['id'] ?? '')) {
-        return 'expected a TRX TestRun document';
-    }
-    const [summaries, results] = [elements(root, 'ResultSummary'), elements(root, 'Results')];
-    const [summary] = summaries;
-    const counters = elements(summary, 'Counters');
-    const [counts] = counters;
-    if (summary === undefined || summaries.length !== 1 || counts === undefined || counters.length !== 1 || results.length !== 1) {
-        return 'expected one Results element and one ResultSummary with Counters';
-    }
+const invalidCounters = (counts: Xml.Element, tests: readonly ResultRow[]): Option.Option<string> => {
+    const stated = PASS_COUNTS.map((count) => counts.attributes[count]);
+    return stated.every((count): count is string => count !== undefined && /^[0-9]+$/u.test(count) && Number.isSafeInteger(Number(count))) ? checkCounters(counts, tests, stated) : Option.some('invalid total, executed or passed counter');
+};
+
+const checkSummary = (doc: Xml.Element, summary: Xml.Element, counts: Xml.Element, resultsNode: Xml.Element | undefined): Option.Option<string> => {
     const warning = elements(summary, 'RunInfos')
         .flatMap((info) => elements(info, 'RunInfo'))
         .find(({ attributes }) => ['Error', 'Warning'].includes(attributes['outcome'] ?? ''));
-    if (warning !== undefined) {
-        return `${warning.attributes['outcome']}: ${textContent(warning).trim()}`;
-    }
     const { outcome } = summary.attributes;
-    if (outcome !== 'Completed' && outcome !== 'Passed') {
-        return `run outcome is ${outcome ?? 'missing'}`;
-    }
-    const tests = rows(results[0]);
-    if (tests.some(({ element: { namespace, localName = '' } }) => namespace !== TRX || !RESULT_TYPES.has(localName))) {
-        return 'unexpected element in test results';
-    }
+    const tests = rows(resultsNode);
     const nonpassing = tests.find(({ element }) => element.attributes['outcome'] !== 'Passed');
-    if (nonpassing !== undefined) {
-        return `${nonpassing.element.attributes['testName'] ?? 'test'} outcome is ${nonpassing.element.attributes['outcome'] ?? 'missing'}`;
-    }
-    return invalidCounters(counts, tests) ?? (incompleteResults(root, tests) ? 'test results do not match the TRX definitions and entries' : undefined);
+    return firstFailure([
+        () => Option.fromUndefinedOr(warning).pipe(Option.map((info) => `${info.attributes['outcome']}: ${textContent(info).trim()}`)),
+        () => Option.liftPredicate(`run outcome is ${outcome ?? 'missing'}`, () => outcome !== 'Completed' && outcome !== 'Passed'),
+        () => Option.liftPredicate('unexpected element in test results', () => tests.some(({ element: { namespace, localName = '' } }) => namespace !== TRX || !RESULT_TYPES.has(localName))),
+        () => Option.fromUndefinedOr(nonpassing).pipe(Option.map(({ element }) => `${element.attributes['testName'] ?? 'test'} outcome is ${element.attributes['outcome'] ?? 'missing'}`)),
+        () => invalidCounters(counts, tests),
+        () => Option.liftPredicate('test results do not match the TRX definitions and entries', () => incompleteResults(doc, tests)),
+    ]);
 };
+
+const invalidReport = (root: Xml.Element | undefined): Option.Option<string> =>
+    Option.fromUndefinedOr(root).pipe(
+        Option.filter((doc) => doc.namespace === TRX && doc.localName === 'TestRun' && String.isNonEmpty(doc.attributes['id'] ?? '')),
+        Option.match({
+            onNone: () => Option.some('expected a TRX TestRun document'),
+            onSome: (doc) => {
+                const [summaries, results] = [elements(doc, 'ResultSummary'), elements(doc, 'Results')];
+                const [summary] = summaries;
+                const counters = elements(summary, 'Counters');
+                const [counts] = counters;
+                return summary !== undefined && summaries.length === 1 && counts !== undefined && counters.length === 1 && results.length === 1 ? checkSummary(doc, summary, counts, results[0]) : Option.some('expected one Results element and one ResultSummary with Counters');
+            },
+        }),
+    );
 
 const validateReport = Effect.fnUntraced(function* (file: string) {
     const fs = yield* FileSystem.FileSystem;
     const stat = yield* fs.lstat(file);
-    if (stat.type !== 'File' || stat.size === 0n) {
-        return yield* new Cause.NoSuchElementError(`${file}: expected a nonempty TRX file`);
-    }
+    yield* stat.type !== 'File' || stat.size === 0n ? Effect.fail(new Cause.NoSuchElementError(`${file}: expected a nonempty TRX file`)) : Effect.void;
     const roots = yield* fs.stream(file).pipe(
         Stream.pipeThroughChannel(Xml.decode({ namespaces: 'strict' })),
         Stream.tap((event) => (event._tag === 'Doctype' ? Effect.fail(new Cause.UnknownError(event, `${file}: unexpected TRX document type declaration`)) : Effect.void)),
@@ -136,30 +143,57 @@ const validateReport = Effect.fnUntraced(function* (file: string) {
         Stream.runCollect,
         Effect.catchTag('XmlError', (error) => new Cause.UnknownError(error, `${file}: invalid TRX XML (${Formatter.format(error)})`)),
     );
-    const reason = invalidReport(roots[0]);
-    if (reason !== undefined) {
-        return yield* new Cause.UnknownError(reason, `${file}: ${reason}`);
-    }
+    return yield* Option.match(invalidReport(roots[0]), {
+        onNone: () => Effect.void,
+        onSome: (reason) => Effect.fail(new Cause.UnknownError(reason, `${file}: ${reason}`)),
+    });
 });
 
 const runTests = Effect.fnUntraced(function* (projectFile: string, configuration: string, directory: string, args: readonly string[], forwarded: readonly string[]) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const { stdout, stderr } = yield* run(['dotnet', 'test', ...args, '--no-build', '--configuration', configuration, '--results-directory', directory, '--', ...forwarded], { cwd: path.dirname(projectFile) });
     const output = [stdout, stderr].filter(String.isNonEmpty).join('\n');
-    if (String.isNonEmpty(output)) {
-        yield* Console.log(output);
-    }
+    yield* String.isNonEmpty(output) ? Console.log(output) : Effect.void;
     const candidates = yield* fs.glob(TRX_REPORTS, { root: directory });
-    if (Array.isReadonlyArrayEmpty(candidates)) {
-        return yield* new Cause.NoSuchElementError(`${projectFile} completed without a TRX report in ${directory}`);
-    }
-    yield* Effect.forEach(candidates, (file) => validateReport(path.join(directory, file)), { concurrency: 'unbounded', discard: true });
-    return candidates;
+    return yield* Array.match(candidates, {
+        onEmpty: () => Effect.fail(new Cause.NoSuchElementError(`${projectFile} completed without a TRX report in ${directory}`)),
+        onNonEmpty: (found) => Effect.forEach(found, (file) => validateReport(path.join(directory, file)), { concurrency: 'unbounded', discard: true }).pipe(Effect.as(found)),
+    });
+});
+
+const runMtpTests = Effect.fnUntraced(function* ({ project, projectFile, configuration, reports, orchestrator, forwarded, expected }: TestRunRequest) {
+    const path = yield* Path.Path;
+    const minimum = ['--minimum-expected-tests', '1'];
+    const candidates = yield* runTests(projectFile, configuration, reports, ['--project', projectFile, '--results-directory-layout', 'per-module', ...minimum, '--report-trx', ...orchestrator], [...minimum, ...forwarded]);
+    const owner = path.parse(projectFile).name.replace(/[. ]+$/u, '');
+    const pivots = candidates.flatMap((file) => {
+        const [projectName, pivot, artifact] = path.normalize(file).split(path.sep);
+        return projectName !== (owner === '' ? 'unknown' : owner) || pivot === undefined || artifact === undefined ? [] : [pivot.toLowerCase()];
+    });
+    const missing = expected.filter((framework) => framework !== '' && !pivots.some((pivot) => pivot.startsWith(`${framework.toLowerCase()}_`)));
+    return yield* Array.match(missing, {
+        onEmpty: () => Effect.void,
+        onNonEmpty: (absent) => Effect.fail(new Cause.NoSuchElementError(`${project} completed without TRX reports for ${absent.join(', ')} in ${reports}`)),
+    });
+});
+
+const runVsTests = Effect.fnUntraced(function* ({ project, projectFile, configuration, reports, orchestrator, forwarded, expected }: TestRunRequest) {
+    const fs = yield* FileSystem.FileSystem;
+    yield* Effect.forEach(
+        expected,
+        Effect.fnUntraced(function* (framework) {
+            const partition = expected.length === 1 ? reports : yield* fs.makeTempDirectory({ directory: reports, prefix: 'module-' });
+            const target = expected.length === 1 ? [] : ['--framework', framework];
+            const candidates = yield* runTests(projectFile, configuration, partition, [projectFile, ...orchestrator, ...target, '--logger', `trx;LogFileName=${VSTEST_REPORT}`], [...forwarded, 'RunConfiguration.TreatNoTestsAsError=true']);
+            return yield* candidates.includes(VSTEST_REPORT) ? Effect.void : Effect.fail(new Cause.NoSuchElementError(`${project} completed without its VSTest report for ${framework} in ${partition}`));
+        }),
+        { discard: true },
+    );
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const testDotnet = executor(
     Schema.Struct({
         project: Schema.String.annotate({ description: 'Project file, relative to the workspace root' }),
         configuration: Schema.String.annotate({ description: 'MSBuild configuration to test' }),
@@ -174,9 +208,13 @@ const execute = executor(
         const projectFile = path.resolve(root, project);
         const cwd = path.dirname(projectFile);
         const directory = path.resolve(root, resultsDirectory, configuration);
-        if (assetsFile !== undefined && String.isNonEmpty(assetsFile) && !(yield* fs.exists(path.resolve(root, assetsFile)))) {
-            yield* run(['dotnet', 'restore', projectFile, '--no-dependencies', `-p:Configuration=${configuration}`, '-warnAsError'], { cwd });
-        }
+        yield* Option.fromUndefinedOr(assetsFile).pipe(
+            Option.filter(String.isNonEmpty),
+            Option.match({
+                onNone: () => Effect.void,
+                onSome: (assets) => fs.exists(path.resolve(root, assets)).pipe(Effect.flatMap((present) => (present ? Effect.void : run(['dotnet', 'restore', projectFile, '--no-dependencies', `-p:Configuration=${configuration}`, '-warnAsError'], { cwd })))),
+            }),
+        );
         const runner = yield* Option.match(override.pipe(Option.map(flow(String.trim, String.toLowerCase)), Option.filter(Schema.is(Runner))), {
             onSome: Effect.succeed,
             onNone: Effect.fnUntraced(function* () {
@@ -210,39 +248,17 @@ const execute = executor(
         );
         const properties = Array.getSomes(orchestrator.map((argument) => Option.fromUndefinedOr(/^(?:[-/]p(?:roperty)?|--property)[=:](?:.*[;,])?TargetFramework=(?<framework>[^;,]+)(?:[;,]|$)/iu.exec(argument)?.groups?.['framework'])));
         const expected = Option.orElse(selected, () => Array.last(properties)).pipe(Option.match({ onNone: () => frameworks, onSome: (framework) => [framework] }));
-        if (Array.isReadonlyArrayEmpty(expected)) {
-            return yield* new Cause.NoSuchElementError(`${project} has no test frameworks for ${configuration}`);
-        }
         const forwarded = module.slice(1);
-        if (runner === 'microsoft.testing.platform') {
-            const minimum = ['--minimum-expected-tests', '1'];
-            const candidates = yield* runTests(projectFile, configuration, reports, ['--project', projectFile, '--results-directory-layout', 'per-module', ...minimum, '--report-trx', ...orchestrator], [...minimum, ...forwarded]);
-            const owner = path.parse(projectFile).name.replace(/[. ]+$/u, '');
-            const pivots = candidates.flatMap((file) => {
-                const [projectName, pivot, artifact] = path.normalize(file).split(path.sep);
-                return projectName !== (owner === '' ? 'unknown' : owner) || pivot === undefined || artifact === undefined ? [] : [pivot.toLowerCase()];
-            });
-            const missing = expected.filter((framework) => framework !== '' && !pivots.some((pivot) => pivot.startsWith(`${framework.toLowerCase()}_`)));
-            if (missing.length > 0) {
-                return yield* new Cause.NoSuchElementError(`${project} completed without TRX reports for ${missing.join(', ')} in ${reports}`);
-            }
-        } else {
-            yield* Effect.forEach(
-                expected,
-                Effect.fnUntraced(function* (framework) {
-                    const partition = expected.length === 1 ? reports : yield* fs.makeTempDirectory({ directory: reports, prefix: 'module-' });
-                    const target = expected.length === 1 ? [] : ['--framework', framework];
-                    const candidates = yield* runTests(projectFile, configuration, partition, [projectFile, ...orchestrator, ...target, '--logger', `trx;LogFileName=${VSTEST_REPORT}`], [...forwarded, 'RunConfiguration.TreatNoTestsAsError=true']);
-                    if (!candidates.includes(VSTEST_REPORT)) {
-                        return yield* new Cause.NoSuchElementError(`${project} completed without its VSTest report for ${framework} in ${partition}`);
-                    }
-                }),
-                { discard: true },
-            );
-        }
+        return yield* Array.match(expected, {
+            onEmpty: () => Effect.fail(new Cause.NoSuchElementError(`${project} has no test frameworks for ${configuration}`)),
+            onNonEmpty: (targetFrameworks) => {
+                const request: TestRunRequest = { project, projectFile, configuration, reports, orchestrator, forwarded, expected: targetFrameworks };
+                return runner === 'microsoft.testing.platform' ? runMtpTests(request) : runVsTests(request);
+            },
+        });
     },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { testDotnet };

@@ -9,7 +9,7 @@ const YAK_ARCHIVES = PathFilter.select('*.[yY][aA][kK]');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const packYak = executor(
     Schema.Struct({
         source: Schema.NonEmptyString.annotate({ description: 'Published project directory containing manifest.yml and plug-in outputs, relative to the workspace root' }),
         outputPath: Schema.NonEmptyString.annotate({ description: 'Directory receiving built .yak archives, relative to the workspace root, earlier .yak files removed first' }),
@@ -24,9 +24,7 @@ const execute = executor(
         const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
         const [sourceDir, destination] = [path.resolve(root, source), path.resolve(root, outputPath)];
         const hasManifest = yield* Effect.match(fs.stat(path.join(sourceDir, 'manifest.yml')), { onFailure: () => false, onSuccess: ({ type }) => type === 'File' });
-        if (!hasManifest) {
-            return yield* new Cause.NoSuchElementError(`${sourceDir}: manifest.yml missing in publish output`);
-        }
+        yield* hasManifest ? Effect.void : Effect.fail(new Cause.NoSuchElementError(`${sourceDir}: manifest.yml missing in publish output`));
         const stage = yield* fs.makeTempDirectoryScoped();
         yield* Effect.tryPromise({
             try: () => cp(sourceDir, stage, { recursive: true, dereference: true, filter: (at) => path.extname(at).toLowerCase() !== '.yak' }),
@@ -34,16 +32,18 @@ const execute = executor(
         });
         yield* run(['yak', 'build', ...(platform === 'any' ? [] : ['--platform', platform]), ...words], { cwd: stage });
         const archives = yield* fs.glob(YAK_ARCHIVES, { root: stage });
-        if (Array.isReadonlyArrayEmpty(archives)) {
-            return yield* new Cause.NoSuchElementError(`yak build wrote no .yak archive from ${source}`);
-        }
-        yield* fs.makeDirectory(destination, { recursive: true });
-        const earlier = yield* fs.glob(YAK_ARCHIVES, { root: destination });
-        yield* Effect.forEach(earlier, (file) => fs.remove(path.join(destination, file)), { concurrency: 'unbounded', discard: true });
-        yield* Effect.forEach(archives, (file) => fs.copyFile(path.join(stage, file), path.join(destination, file)), { concurrency: 'unbounded', discard: true });
+        return yield* Array.match(archives, {
+            onEmpty: () => Effect.fail(new Cause.NoSuchElementError(`yak build wrote no .yak archive from ${source}`)),
+            onNonEmpty: Effect.fnUntraced(function* (built) {
+                yield* fs.makeDirectory(destination, { recursive: true });
+                const earlier = yield* fs.glob(YAK_ARCHIVES, { root: destination });
+                yield* Effect.forEach(earlier, (file) => fs.remove(path.join(destination, file)), { concurrency: 'unbounded', discard: true });
+                yield* Effect.forEach(built, (file) => fs.copyFile(path.join(stage, file), path.join(destination, file)), { concurrency: 'unbounded', discard: true });
+            }),
+        });
     },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { packYak };

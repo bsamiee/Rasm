@@ -19,25 +19,30 @@ const ANALYZER = fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnaly
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const orderTasks = <T extends { readonly id: string }>(tasks: readonly T[], dependencies: Readonly<Record<string, readonly { readonly id: string }[]>> | undefined): readonly T[] => {
-    if (dependencies === undefined || tasks.length < 2) {
-        return tasks;
-    }
-    const byId = new Map(tasks.map((task) => [task.id, task] as const));
-    const visit = (state: { readonly seen: ReadonlySet<string>; readonly ordered: readonly T[] }, task: T): { readonly seen: ReadonlySet<string>; readonly ordered: readonly T[] } => {
-        if (state.seen.has(task.id)) {
-            return state;
-        }
-        const deps = Array.getSomes((dependencies[task.id] ?? []).map(({ id }) => Option.fromUndefinedOr(byId.get(id))));
-        const after = deps.reduce(visit, { seen: state.seen.union(new Set([task.id])), ordered: state.ordered });
-        return { seen: after.seen, ordered: [...after.ordered, task] };
+const orderTasks = <T extends { readonly id: string }>(tasks: readonly T[], dependencies: Record.ReadonlyRecord<string, readonly { readonly id: string }[]> | undefined): readonly T[] => {
+    const sort = (depMap: Record.ReadonlyRecord<string, readonly { readonly id: string }[]>) => {
+        const byId = new Map(tasks.map((task) => [task.id, task] as const));
+        const visitUnseen = (state: { readonly seen: ReadonlySet<string>; readonly ordered: readonly T[] }, task: T): { readonly seen: ReadonlySet<string>; readonly ordered: readonly T[] } => {
+            const after = Array.getSomes((depMap[task.id] ?? []).map(({ id }) => Option.fromUndefinedOr(byId.get(id)))).reduce(visit, { seen: state.seen.union(new Set([task.id])), ordered: state.ordered });
+            return { seen: after.seen, ordered: [...after.ordered, task] };
+        };
+        const visit = (state: { readonly seen: ReadonlySet<string>; readonly ordered: readonly T[] }, task: T): { readonly seen: ReadonlySet<string>; readonly ordered: readonly T[] } => (state.seen.has(task.id) ? state : visitUnseen(state, task));
+        return tasks.reduce<{ readonly seen: ReadonlySet<string>; readonly ordered: readonly T[] }>(visit, { seen: new Set(), ordered: [] }).ordered;
     };
-    return tasks.reduce<{ readonly seen: ReadonlySet<string>; readonly ordered: readonly T[] }>(visit, { seen: new Set(), ordered: [] }).ordered;
+    return dependencies === undefined || tasks.length < 2 ? tasks : sort(dependencies);
 };
+
+const groupTasks = <T extends { readonly id: string; readonly options: { readonly project: string; readonly outputs?: readonly string[] } }>(tasks: readonly T[], dependencies: Record.ReadonlyRecord<string, readonly { readonly id: string }[]> | undefined): readonly Array.NonEmptyReadonlyArray<T>[] =>
+    orderTasks(tasks, dependencies).reduce<readonly Array.NonEmptyReadonlyArray<T>[]>((ordered, task) => {
+        const required = Array.map(dependencies?.[task.id] ?? [], Struct.get('id'));
+        const after = ordered.findLastIndex((group) => Array.intersection(required, Array.map(group, Struct.get('id'))).length > 0);
+        const at = ordered.findIndex(([{ options }], index) => index >= after && Equal.equals(Struct.omit(options, ['project', 'outputs']), Struct.omit(task.options, ['project', 'outputs'])));
+        return Option.getOrElse(Array.modify(ordered, at, Array.append(task)), () => [...ordered, [task]]);
+    }, []);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor.batch(
+const buildDotnet = executor.batch(
     Schema.Struct({
         project: Schema.String.annotate({ description: 'Project file, relative to the workspace root' }),
         command: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Arguments of dotnet, its verb first' }),
@@ -48,14 +53,8 @@ const execute = executor.batch(
     }).annotate({
         description: 'Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run, each decided by the binary log',
     }),
-    (tasks, { root, taskGraph }) => {
-        const groups = orderTasks(tasks, taskGraph?.dependencies).reduce<readonly Array.NonEmptyReadonlyArray<(typeof tasks)[number]>[]>((ordered, task) => {
-            const required = Array.map(taskGraph?.dependencies[task.id] ?? [], Struct.get('id'));
-            const after = ordered.findLastIndex((group) => Array.intersection(required, Array.map(group, Struct.get('id'))).length > 0);
-            const at = ordered.findIndex(([{ options }], index) => index >= after && Equal.equals(Struct.omit(options, ['project', 'outputs']), Struct.omit(task.options, ['project', 'outputs'])));
-            return Option.getOrElse(Array.modify(ordered, at, Array.append(task)), () => [...ordered, [task]]);
-        }, []);
-        return Stream.fromIterable(groups).pipe(
+    (tasks, { root, taskGraph }) =>
+        Stream.fromIterable(groupTasks(tasks, taskGraph?.dependencies)).pipe(
             Stream.mapEffect(
                 Effect.fnUntraced(function* (group) {
                     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
@@ -66,10 +65,10 @@ const execute = executor.batch(
                     const [verb, ...switches] = command;
                     yield* fs.writeFileString(path.join(folder, 'projects'), projects.join('\n'));
                     const configurations = Record.collect(solution, (project, configuration) => ({ name: 'ProjectConfiguration', attributes: { Project: project, AbsolutePath: path.resolve(root, project) }, children: [configuration] }));
-                    if (configurations.length > 0) {
-                        const events = Stream.fromIterable(Xml.toEvents({ name: 'SolutionConfiguration', attributes: {}, children: configurations }));
-                        yield* events.pipe(Stream.pipeThroughChannel(Xml.encode()), Stream.run(fs.sink(path.join(folder, 'solution'))));
-                    }
+                    yield* Array.match(configurations, {
+                        onEmpty: () => Effect.void,
+                        onNonEmpty: (children) => Stream.fromIterable(Xml.toEvents({ name: 'SolutionConfiguration', attributes: {}, children })).pipe(Stream.pipeThroughChannel(Xml.encode()), Stream.run(fs.sink(path.join(folder, 'solution')))),
+                    });
                     const properties = configurations.length > 0 ? `CurrentSolutionConfigurationContents=$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)solution'))` : '';
                     yield* fs.writeFileString(
                         file,
@@ -101,10 +100,9 @@ const execute = executor.batch(
                 }, Effect.scoped),
             ),
             Stream.flattenIterable,
-        );
-    },
+        ),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { buildDotnet };

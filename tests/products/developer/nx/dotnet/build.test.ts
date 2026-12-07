@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import plugin from '@rasm/nx-dotnet';
-import { execute } from '@rasm/nx-dotnet/executors/build';
+import { buildDotnet } from '@rasm/nx-dotnet/executors/build';
 import { Array, Result } from 'effect';
 import { expect } from 'vitest';
 import { it } from '#/analyzer';
@@ -25,7 +25,7 @@ it('builds a project in a configuration its reference in a folder holding XML pu
     execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await workspace.execute(execute, graph, 'App', 'build', 'interface');
+    const { success } = await workspace.execute(buildDotnet, graph, 'App', 'build', 'interface');
 
     const declared = workspace.cached(graph, 'App', 'build', 'interface').union(workspace.cached(graph, 'Core', 'build'));
     const written = [...workspace.files().difference(before)];
@@ -50,7 +50,7 @@ it('builds a reference in the configuration it shares with a project whose defau
     execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await workspace.execute(execute, graph, 'App', 'build', 'staging');
+    const { success } = await workspace.execute(buildDotnet, graph, 'App', 'build', 'staging');
 
     const built = [...workspace.files().difference(before)].filter((file) => file.includes('/bin/')).map((file) => file.split('/').slice(0, 4).join('/'));
 
@@ -65,7 +65,7 @@ it.for([
     execFileSync(...workspace.spawned('dotnet', ['build', 'apps/Tool/Tool.csproj', '--configuration', 'Debug'], { stdio: 'ignore' }));
     const before = workspace.files();
 
-    const { success } = await workspace.execute(execute, graph, 'Tool', target);
+    const { success } = await workspace.execute(buildDotnet, graph, 'Tool', target);
 
     const produced = [...workspace.files().difference(before)].filter((file) => written.test(file));
 

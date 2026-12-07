@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
-import { execute } from '@rasm/nx-dotnet/executors/test';
+import { testDotnet } from '@rasm/nx-dotnet/executors/test';
 import { prependPath } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
@@ -97,10 +97,10 @@ cp '${sample}' "$2/application/net10.0_arm64/test.trx"
 cp '${sample}' "$2/application/net11.0_arm64/test.trx"`,
         });
 
-        await expect(trxWorkspace.execute(execute, STUB_GRAPH, 'application', 'test', 'release')).resolves.toStrictEqual({ success: true });
+        await expect(trxWorkspace.execute(testDotnet, STUB_GRAPH, 'application', 'test', 'release')).resolves.toStrictEqual({ success: true });
         expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(['test']);
 
-        await expect(trxWorkspace.execute(execute, STUB_GRAPH, 'application', 'test', 'release', { assetsFile: 'tests/application/obj/missing.assets.json' })).resolves.toStrictEqual({ success: true });
+        await expect(trxWorkspace.execute(testDotnet, STUB_GRAPH, 'application', 'test', 'release', { assetsFile: 'tests/application/obj/missing.assets.json' })).resolves.toStrictEqual({ success: true });
         expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(['test', 'restore', 'test']);
         expect(existsSync(join(trxWorkspace.root, 'tests/application/obj/missing.assets.json'))).toBe(false);
     });
@@ -142,7 +142,7 @@ if [ -f '${second}' ]; then
 fi`,
         });
 
-        await expect(trxWorkspace.execute(execute, STUB_GRAPH, 'application', 'test', 'release')).rejects.toThrow(error);
+        await expect(trxWorkspace.execute(testDotnet, STUB_GRAPH, 'application', 'test', 'release')).rejects.toThrow(error);
     });
 
     it('does not let a duplicate VSTest result replace another framework’s report', async ({ trxWorkspace }) => {
@@ -166,7 +166,7 @@ fi`,
         });
         vi.stubEnv('DOTNET_TEST_RUNNER', 'VSTest');
 
-        await expect(trxWorkspace.execute(execute, STUB_GRAPH, 'application', 'test', 'release')).rejects.toThrow(/without its VSTest report for net11\.0/u);
+        await expect(trxWorkspace.execute(testDotnet, STUB_GRAPH, 'application', 'test', 'release')).rejects.toThrow(/without its VSTest report for net11\.0/u);
     });
 });
 

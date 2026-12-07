@@ -3,7 +3,7 @@ import { joinPathFragments, type Tree } from '@nx/devkit';
 import { runtime } from '@rasm/nx/runtime';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Effect, flow, identity, Option, Predicate, Record, Result, Schema, SemVer, Stream, String } from 'effect';
+import { Array, Cause, Effect, flow, identity, Match, Option, Predicate, Record, Result, Schema, SemVer, Stream, String } from 'effect';
 import { Xml, Yaml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { VersionActions } from 'nx/release';
@@ -33,12 +33,14 @@ class ManifestOptions extends Schema.Opaque<ManifestOptions>()(
 
 const YakManifest = Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString });
 
-const YakRegistryVersions = Schema.Array(
+class YakRegistryVersion extends Schema.Opaque<YakRegistryVersion>()(
     Schema.Struct({
         version: Schema.String,
         distributions: Schema.Array(Schema.Struct({ filename: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     }),
-);
+) {}
+
+const YakRegistryVersions = Schema.Array(YakRegistryVersion);
 
 const Search = Schema.fromJsonString(Schema.Struct({ searchResult: Schema.Array(Schema.Struct({ packages: Schema.Array(Schema.Struct({ version: Schema.String })) })) }));
 
@@ -53,21 +55,20 @@ const findVersionElements = (events: readonly Xml.Event[]) =>
         readonly found: readonly { readonly line: number; readonly column: number; readonly text: string }[];
         readonly open: { readonly line: number; readonly column: number; readonly text: string } | undefined;
     }>(
-        (state, event) => {
-            if (event._tag === 'StartElement') {
-                const stack = Array.append(state.stack, event.name);
-                const open = stack.length === 3 && stack[1] === 'PropertyGroup' && event.name === 'Version' && event.line !== undefined && event.column !== undefined ? { line: event.line, column: event.column, text: '' } : state.open;
-                return { stack, found: state.found, open };
-            }
-            if (event._tag === 'Text' && state.open !== undefined && state.stack.length === 3) {
-                return { stack: state.stack, found: state.found, open: { line: state.open.line, column: state.open.column, text: `${state.open.text}${event.text}` } };
-            }
-            if (event._tag === 'EndElement') {
-                const found = state.open !== undefined && state.stack.length === 3 && String.isNonEmpty(state.open.text.trim()) ? Array.append(state.found, state.open) : state.found;
-                return { stack: state.stack.slice(0, -1), found, open: state.stack.length === 3 ? undefined : state.open };
-            }
-            return state;
-        },
+        (state, event) =>
+            Match.value(event).pipe(
+                Match.tag('StartElement', ({ name, line, column }) => {
+                    const stack = Array.append(state.stack, name);
+                    const open = stack.length === 3 && stack[1] === 'PropertyGroup' && name === 'Version' && line !== undefined && column !== undefined ? { line, column, text: '' } : state.open;
+                    return { stack, found: state.found, open };
+                }),
+                Match.tag('Text', ({ text }) => (state.open !== undefined && state.stack.length === 3 ? { stack: state.stack, found: state.found, open: { line: state.open.line, column: state.open.column, text: `${state.open.text}${text}` } } : state)),
+                Match.tag('EndElement', () => {
+                    const found = state.open !== undefined && state.stack.length === 3 && String.isNonEmpty(state.open.text.trim()) ? Array.append(state.found, state.open) : state.found;
+                    return { stack: state.stack.slice(0, -1), found, open: state.stack.length === 3 ? undefined : state.open };
+                }),
+                Match.orElse(() => state),
+            ),
         { stack: [], found: [], open: undefined },
     ).found;
 
@@ -91,23 +92,16 @@ const readYakVersion = (text: string, at: string) =>
         }),
     );
 
-const replaceYakVersion = (text: string, version: string): Option.Option<string> => {
-    const match = YAK_QUOTED_VERSION.exec(text) ?? YAK_PLAIN_VERSION.exec(text);
-    if (match?.groups === undefined) {
-        return Option.none();
-    }
-    const { bom = '', prefix = '', quote = '', suffix = '' } = match.groups;
-    return Option.some(`${text.slice(0, match.index)}${bom}${prefix}${quote}${version}${quote}${suffix}${text.slice(match.index + match[0].length)}`);
-};
+const replaceYakVersion = (text: string, version: string): Option.Option<string> =>
+    Option.fromNullishOr(YAK_QUOTED_VERSION.exec(text) ?? YAK_PLAIN_VERSION.exec(text)).pipe(
+        Option.flatMap((match) => Option.fromUndefinedOr(match.groups).pipe(Option.map(({ bom = '', prefix = '', quote = '', suffix = '' }) => `${text.slice(0, match.index)}${bom}${prefix}${quote}${version}${quote}${suffix}${text.slice(match.index + match[0].length)}`))),
+    );
 
 const writeYakVersion = Effect.fnUntraced(function* (text: string, version: string, at: string) {
     yield* readYakVersion(text, at);
     const updated = yield* Effect.fromOption(replaceYakVersion(text, version), () => new Cause.NoSuchElementError(`${at} states no version`));
     const reread = yield* readYakVersion(updated, at);
-    if (reread !== version) {
-        return yield* new Cause.UnknownError(reread, `${at} states version ${reread} once ${version} is written`);
-    }
-    return updated;
+    return yield* reread === version ? Effect.succeed(updated) : Effect.fail(new Cause.UnknownError(reread, `${at} states version ${reread} once ${version} is written`));
 });
 
 const moveRules = Effect.fnUntraced(function* (tree: Tree, release: string, { shipped, unshipped }: ManifestOptions['releases'][number]) {
@@ -131,21 +125,26 @@ const readYakRegistry = Effect.fnUntraced(function* (yakName: string, source: st
     const listed = yield* HttpClient.get(url).pipe(
         Effect.flatMap(
             HttpClientResponse.matchStatus({
-                404: () => Effect.succeed(Array.empty<(typeof YakRegistryVersions.Type)[number]>()),
+                404: () => Effect.succeed(Array.empty<YakRegistryVersion>()),
                 orElse: flow(HttpClientResponse.filterStatusOk, Effect.flatMap(HttpClientResponse.schemaBodyJson(YakRegistryVersions))),
             }),
         ),
         Effect.provide(FetchHttpClient.layer),
     );
-    if (file !== undefined) {
-        const archive = basename(file.replaceAll('\\', '/'));
-        const wanted = archive.toLowerCase();
-        const found = listed.find(({ distributions }) => distributions.some(({ filename }) => filename.toLowerCase() === wanted));
-        return found === undefined ? null : { currentVersion: found.version, logText: `${url} (${archive})` };
-    }
-    return latestSemver(
-        listed.map(({ version }) => version),
-        url,
+    return Option.fromUndefinedOr(file).pipe(
+        Option.match({
+            onSome: (filePath) => {
+                const archive = basename(filePath.replaceAll('\\', '/'));
+                const wanted = archive.toLowerCase();
+                const found = listed.find(({ distributions }) => distributions.some(({ filename }) => filename.toLowerCase() === wanted));
+                return found === undefined ? null : { currentVersion: found.version, logText: `${url} (${archive})` };
+            },
+            onNone: () =>
+                latestSemver(
+                    listed.map(({ version }) => version),
+                    url,
+                ),
+        }),
     );
 });
 
@@ -203,11 +202,8 @@ class DotnetVersionActions extends VersionActions {
                     targets,
                     Effect.fnUntraced(function* ({ manifestPath }) {
                         const text = yield* versionActions.readText(tree, manifestPath);
-                        if (basename(manifestPath) === 'manifest.yml') {
-                            return { [manifestPath]: yield* writeYakVersion(text, newVersion, manifestPath) };
-                        }
-                        const [before, , after] = yield* splitVersion(text, manifestPath);
-                        return { [manifestPath]: `${before}${newVersion}${after}` };
+                        const nextText = yield* basename(manifestPath) === 'manifest.yml' ? writeYakVersion(text, newVersion, manifestPath) : splitVersion(text, manifestPath).pipe(Effect.map(([before, , after]) => `${before}${newVersion}${after}`));
+                        return { [manifestPath]: nextText };
                     }),
                 );
                 const moves = yield* Effect.forEach(SemVer.isPrerelease(version) ? [] : releases, (files) => moveRules(tree, SemVer.format(version), files));

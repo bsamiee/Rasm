@@ -6,13 +6,11 @@ import { DependencyType, escapeGlob, normalizePath, type ProjectGraphExternalNod
 import { isCI, quoteShellArg } from '@nx/devkit/internal';
 import { createPlugin } from '@rasm/nx/plugin';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Graph, Option, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Graph, Match, Option, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Yaml } from 'effect/encoding';
 import which from 'which';
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-type PluginContext = Parameters<Parameters<typeof createPlugin<Options, unknown>>[0]['nodes']>[2];
 
 interface YakInfo {
     readonly name: string;
@@ -20,13 +18,35 @@ interface YakInfo {
     readonly derived: boolean;
 }
 
+interface AnalyzedSolution {
+    readonly members: readonly string[];
+    readonly inputs: readonly string[];
+    readonly upgrade: readonly string[];
+}
+
+interface AnalyzedWorkspace {
+    readonly nodesByFile: ReadonlyMap<string, { readonly node: Node; readonly index: number }>;
+    readonly rootsByName: ReadonlyMap<string, string>;
+    readonly solutions: Record.ReadonlyRecord<string, AnalyzedSolution>;
+    readonly yaks: ReadonlyMap<string, YakInfo>;
+    readonly references: Graph.DirectedGraph<Node, Node>;
+    readonly unreleased: Graph.DirectedGraph<Node, Node>;
+    readonly failures: ReadonlyMap<string, Cause.UnknownError>;
+    readonly replay: NonNullable<TargetConfiguration['inputs']>;
+    readonly evaluated: readonly string[];
+    readonly absentProbed: readonly string[];
+    readonly variables: readonly string[];
+    readonly installed: readonly string[];
+    readonly analyzerSources: readonly string[];
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROJECTS = ['.csproj', '.fsproj', '.vbproj'] as const;
 const PROJECT_EXTENSIONS: ReadonlySet<string> = new Set(PROJECTS);
-const PLATFORMS: Readonly<Record<string, NodeJS.Platform>> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux' };
+const PLATFORMS: Record.ReadonlyRecord<string, NodeJS.Platform> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux' };
 const ALL_PLATFORMS = new Set(Record.values(PLATFORMS)).size;
-const YAK_PLATFORMS: Readonly<Record<string, 'mac' | 'win'>> = { darwin: 'mac', win32: 'win' };
+const YAK_PLATFORMS: Record.ReadonlyRecord<string, 'mac' | 'win'> = { darwin: 'mac', win32: 'win' };
 const ENVIRONMENT = { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1', DOTNET_DbgEnableMiniDump: '1', DOTNET_DbgMiniDumpType: '1', DOTNET_EnableCrashReport: '1', DOTNET_EnableDiagnostics_IPC: '0' } as const;
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
 const CONFIG_GLOB = '**/{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}';
@@ -124,9 +144,6 @@ const YakManifest = Schema.Struct({
     description: Schema.String,
 });
 
-const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
-const PackageNxName = Schema.Struct({ nx: ProjectName });
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const ANALYZER = fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll'));
@@ -138,7 +155,7 @@ const CHECKSUM = format({ dir: dirname(ANALYZER), name: parse(ANALYZER).name, ex
 const isVersioned = (node: Node, yak: YakInfo | undefined): boolean => (node.versioned && (node.packable || node.publishable || yak !== undefined)) || (yak !== undefined && !yak.derived);
 const formatExternalName = ({ id, version }: Node['packages'][number]) => `nuget:${id}@${version}`;
 const formatArgv = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
-const describePublish = (context: PluginContext) => `${formatArgv(['dotnet', 'publish', context.relativize(SOURCE), '--output', context.relativize(dirname(ANALYZER))])} builds it`;
+const describePublish = (context: createPlugin<Options>) => `${formatArgv(['dotnet', 'publish', context.relativize(SOURCE), '--output', context.relativize(dirname(ANALYZER))])} builds it`;
 
 const findPlatforms = ({ platforms }: Node) =>
     Option.all(platforms.map((identifier) => Record.get(PLATFORMS, identifier.toLowerCase()))).pipe(
@@ -155,47 +172,33 @@ const yakPlatform = (platforms: Option.Option<readonly NodeJS.Platform[]>): 'mac
         },
     });
 
-const listAnalyzerSources = (fs: FileSystem.FileSystem, context: PluginContext, sourceDir: string, folder: string, insideWorkspace: boolean, editable: boolean) => {
-    if (!editable) {
-        return Effect.succeed(Array.empty<string>());
-    }
-    if (!insideWorkspace) {
-        return fs.glob('**/*.cs', { root: sourceDir }).pipe(
-            Effect.map((entries) => entries.map(normalizePath).filter((at) => !at.startsWith('obj/') && !at.startsWith('bin/'))),
-            Effect.orElseSucceed(Array.empty<string>),
-        );
-    }
-    return Effect.tryPromise({
-        try: () => context.multiGlob([posix.join(escapeGlob(folder), '**/*.cs')]),
-        catch: (cause) => new Cause.UnknownError(cause, `Failed to list analyzer sources under ${folder}`),
-    }).pipe(Effect.map(([matched = []]) => matched.map((at) => posix.relative(folder, at))));
-};
-
-const locateHost = Effect.fnUntraced(function* (context: PluginContext) {
-    const fs = yield* FileSystem.FileSystem;
-    const [host, published, editable] = yield* Effect.all(
-        [
+const listAnalyzerSources = (fs: FileSystem.FileSystem, context: createPlugin<Options>, sourceDir: string, folder: string, insideWorkspace: boolean, editable: boolean) =>
+    Match.value({ editable, insideWorkspace }).pipe(
+        Match.when({ editable: false }, () => Effect.succeed(Array.empty<string>())),
+        Match.when({ insideWorkspace: false }, () =>
+            fs.glob('**/*.cs', { root: sourceDir }).pipe(
+                Effect.map((entries) => entries.map(normalizePath).filter((at) => !at.startsWith('obj/') && !at.startsWith('bin/'))),
+                Effect.orElseSucceed(Array.empty<string>),
+            ),
+        ),
+        Match.orElse(() =>
             Effect.tryPromise({
-                try: () => which('dotnet', { nothrow: true }),
-                catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate dotnet on PATH'),
-            }),
-            fs.exists(ANALYZER),
-            fs.exists(SOURCE),
-        ],
-        { concurrency: 'unbounded' },
+                try: () => context.multiGlob([posix.join(escapeGlob(folder), '**/*.cs')]),
+                catch: (cause) => new Cause.UnknownError(cause, `Failed to list analyzer sources under ${folder}`),
+            }).pipe(Effect.map(([matched = []]) => matched.map((at) => posix.relative(folder, at)))),
+        ),
     );
-    if (host === null || !published) {
-        const reason = host === null ? 'dotnet absent' : `${context.relativize(ANALYZER)} absent, ${describePublish(context)}`;
-        if (context.configFiles.some((file) => PROJECT_EXTENSIONS.has(posix.extname(file).toLowerCase()))) {
-            const required = yield* Config.Boolean('NX_DOTNET_REQUIRE_PROJECT_GRAPH').pipe(Config.withDefault(false));
-            const message = `no MSBuild project: ${reason}`;
-            if (required) {
-                return yield* new Cause.UnknownError(reason, message);
-            }
-            yield* Effect.logWarning(message);
-        }
-        return Option.none<{ readonly installed: readonly string[]; readonly sources: readonly string[] }>();
-    }
+
+const reportMissingHost = Effect.fnUntraced(function* (context: createPlugin<Options>, reason: string) {
+    const hasProjects = context.configFiles.some((file) => PROJECT_EXTENSIONS.has(posix.extname(file).toLowerCase()));
+    const required = hasProjects ? yield* Config.Boolean('NX_DOTNET_REQUIRE_PROJECT_GRAPH').pipe(Config.withDefault(false)) : false;
+    const message = `no MSBuild project: ${reason}`;
+    const report = () => (required ? Effect.fail(new Cause.UnknownError(reason, message)) : Effect.logWarning(message));
+    yield* hasProjects ? report() : Effect.void;
+    return Option.none<{ readonly installed: readonly string[]; readonly sources: readonly string[] }>();
+});
+
+const verifyAnalyzerHost = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, context: createPlugin<Options>, host: string, editable: boolean) {
     const sourceDir = dirname(SOURCE);
     const folder = context.relativize(sourceDir);
     const insideWorkspace = context.isContained(folder);
@@ -208,13 +211,35 @@ const locateHost = Effect.fnUntraced(function* (context: PluginContext) {
     });
     const sources = editable ? Array.dedupe([basename(SOURCE), ...listed, ...compiled.map(normalizePath)]) : [];
     const changes = yield* Effect.filter(sources, (at) => Effect.match(fs.readFile(join(sourceDir, at)), { onFailure: Function.constTrue, onSuccess: (bytes) => !sumSet.has(`${hash('sha256', bytes).toUpperCase()}  ${at}`) }), { concurrency: 'unbounded' });
-    if (changes.length > 0) {
-        return yield* new Cause.UnknownError(changes, `${context.relativize(ANALYZER)} predates ${changes.map((at) => context.relativize(join(sourceDir, at))).join(', ')}, ${describePublish(context)}`);
-    }
-    return Option.some({
-        installed: Array.dedupe([ANALYZER, CHECKSUM, host, realHost, ...sources.map((at) => join(sourceDir, at))]),
-        sources: editable && insideWorkspace ? [posix.join(escapeGlob(folder), '**/*.cs')] : [],
+    return yield* Array.match(changes, {
+        onNonEmpty: (modified) => Effect.fail(new Cause.UnknownError(modified, `${context.relativize(ANALYZER)} predates ${modified.map((at) => context.relativize(join(sourceDir, at))).join(', ')}, ${describePublish(context)}`)),
+        onEmpty: () =>
+            Effect.succeedSome<{ readonly installed: readonly string[]; readonly sources: readonly string[] }>({
+                installed: Array.dedupe([ANALYZER, CHECKSUM, host, realHost, ...sources.map((at) => join(sourceDir, at))]),
+                sources: editable && insideWorkspace ? [posix.join(escapeGlob(folder), '**/*.cs')] : [],
+            }),
     });
+});
+
+const locateHost = Effect.fnUntraced(function* (context: createPlugin<Options>) {
+    const fs = yield* FileSystem.FileSystem;
+    const [host, published, editable] = yield* Effect.all(
+        [
+            Effect.tryPromise({
+                try: () => which('dotnet', { nothrow: true }),
+                catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate dotnet on PATH'),
+            }),
+            fs.exists(ANALYZER),
+            fs.exists(SOURCE),
+        ],
+        { concurrency: 'unbounded' },
+    );
+    return yield* Option.fromNullishOr(published ? host : null).pipe(
+        Option.match({
+            onNone: () => reportMissingHost(context, host === null ? 'dotnet absent' : `${context.relativize(ANALYZER)} absent, ${describePublish(context)}`),
+            onSome: (resolvedHost) => verifyAnalyzerHost(fs, context, resolvedHost, editable),
+        }),
+    );
 });
 
 const parseYakManifest = (text: string): Option.Option<YakInfo> =>
@@ -224,12 +249,8 @@ const parseYakManifest = (text: string): Option.Option<YakInfo> =>
         Option.map(({ name, version }): YakInfo => ({ name, version, derived: version.startsWith('$') })),
     );
 
-const analyze = Effect.fnUntraced(function* (context: PluginContext) {
+const evaluateAnalyzerReport = Effect.fnUntraced(function* (context: createPlugin<Options>, located: { readonly installed: readonly string[]; readonly sources: readonly string[] }) {
     const { workspaceRoot, configFiles, isContained } = context;
-    const located = yield* locateHost(context);
-    if (Option.isNone(located)) {
-        return Option.none();
-    }
     const argv = ['dotnet', ANALYZER, workspaceRoot] as const;
     const timeout = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
     const [fs, limit, dumps] = yield* Effect.all([FileSystem.FileSystem, timeout, Config.option(Config.String('DOTNET_DbgMiniDumpName'))]);
@@ -265,7 +286,7 @@ const analyze = Effect.fnUntraced(function* (context: PluginContext) {
         (file) => Effect.map(fs.readFileString(join(workspaceRoot, file)), (text) => [posix.dirname(file), parseYakManifest(text)] as const),
         { concurrency: 'unbounded' },
     );
-    const yaks = new Map(yakEntries.flatMap(([root, info]) => (Option.isSome(info) ? [[root, info.value] as const] : [])));
+    const yaks = new Map(yakEntries.flatMap(([root, info]) => Option.match(info, { onNone: () => [], onSome: (value) => [[root, value] as const] })));
     const solutions = Record.map(report.solutions, ({ members, inputs, upgrade }) => ({
         members: members.filter(isContained),
         inputs: track(inputs),
@@ -295,7 +316,7 @@ const analyze = Effect.fnUntraced(function* (context: PluginContext) {
         Graph.filterEdges(mutable, (each) => !isVersioned(each, yaks.get(posix.dirname(each.file))));
     });
     const failures = new Map(report.failures.map(({ file, message }) => [file, new Cause.UnknownError(file, message)] as const));
-    return Option.some({
+    return {
         nodesByFile,
         rootsByName,
         solutions,
@@ -307,10 +328,20 @@ const analyze = Effect.fnUntraced(function* (context: PluginContext) {
         evaluated: report.evaluated,
         absentProbed,
         variables: report.variables,
-        installed: located.value.installed,
-        analyzerSources: located.value.sources,
-    });
+        installed: located.installed,
+        analyzerSources: located.sources,
+    } satisfies AnalyzedWorkspace;
 });
+
+const analyze = (context: createPlugin<Options>) =>
+    locateHost(context).pipe(
+        Effect.flatMap(
+            Option.match({
+                onNone: () => Effect.succeedNone,
+                onSome: (located) => Effect.asSome(evaluateAnalyzerReport(context, located)),
+            }),
+        ),
+    );
 
 const reach = (graph: Graph.DirectedGraph<Node, Node>, index: number): readonly Node[] => graph.pipe(Graph.dfs({ start: [index] }), Graph.values, Array.fromIterable);
 
@@ -325,25 +356,9 @@ const buildNodeEdges = (node: Node, rootsByName: ReadonlyMap<string, string>): r
     ];
 };
 
-const inferTargets = ({
-    node,
-    closure,
-    yak,
-    platforms,
-    versioned,
-    replay,
-    options,
-    context,
-}: {
-    readonly node: Node;
-    readonly closure: readonly Node[];
-    readonly yak: YakInfo | undefined;
-    readonly platforms: Option.Option<readonly NodeJS.Platform[]>;
-    readonly versioned: boolean;
-    readonly replay: NonNullable<TargetConfiguration['inputs']>;
-    readonly options: Options;
-    readonly context: PluginContext;
-}) => {
+const inferTargets = (node: Node, closure: readonly Node[], yak: YakInfo | undefined, platforms: Option.Option<readonly NodeJS.Platform[]>, replay: NonNullable<TargetConfiguration['inputs']>, context: createPlugin<Options>) => {
+    const { options } = context;
+    const versioned = isVersioned(node, yak);
     const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
     const root = posix.dirname(node.file);
     const verb = node.publishable ? 'publish' : 'build';
@@ -379,7 +394,7 @@ const inferTargets = ({
     });
     const selections = node.frameworks.length > 1 ? node.frameworks.map((framework) => ['--framework', framework] as const) : [[] as const];
     const formatEnv = options.formatTempDir === undefined ? undefined : { TMPDIR: options.formatTempDir };
-    const formatPrep = options.formatTempDir === undefined ? [] : [{ command: Array.make('node', '-e', 'require("node:fs").mkdirSync(process.argv[1], { recursive: true })', options.formatTempDir), forwardAllArgs: false }];
+    const formatDirectories = options.formatTempDir === undefined ? undefined : [options.formatTempDir];
     const formatInputs = readInputs(inputs, 'default', '^default');
     const configuredYakDir = UndefinedOr.map(options.yakOutputPath, (at) => context.resolveOutput(at, root, node.name));
     const packDir = (mode: Node['evaluated']) => configuredYakDir ?? (mode.packed === '' ? root : mode.packed);
@@ -387,83 +402,82 @@ const inferTargets = ({
     const yakCredential = options.yakCredential ?? 'YAK_TOKEN';
     const yakPush = yakCredential === 'YAK_TOKEN' ? `yak push {args.file}${yakSource}` : `YAK_TOKEN="$${yakCredential}" yak push {args.file}${yakSource}`;
     const nugetCredential = options.nugetCredential ?? 'NUGET_API_KEY';
-    const packaging = () => {
-        if (yak !== undefined) {
-            return [
-                {
-                    verb: 'pack',
-                    technology: 'yak',
-                    release: versioned,
-                    target: {
-                        executor: context.executor('yak-pack'),
-                        ...configure((mode) => {
-                            const outputPath = packDir(mode);
-                            return { source: mode.published[0] ?? mode.outputs[0] ?? root, outputPath, platform: yakPlatform(platforms), outputs: [posix.join(escapeGlob(outputPath), '*.yak')] };
-                        }),
-                        cache: true,
-                        dependsOn: [buildName],
-                        inputs: readInputs(inputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, PLATFORM_INPUT, { runtime: 'yak version' }),
-                        metadata: { description: `Packs ${yak.name} into a Rhino Yak archive` },
-                    } satisfies TargetConfiguration,
-                },
-                {
-                    verb: 'install',
-                    technology: 'yak',
-                    target: {
-                        executor: context.executor('yak-install'),
-                        options: { name: yak.name },
-                        configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), {}] as const),
-                        dependsOn: [packName],
-                        inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }],
-                        metadata: { description: `Installs ${yak.name} into Rhino through yak install` },
-                    } satisfies TargetConfiguration,
-                },
-                ...(versioned
-                    ? [
-                          {
-                              name: 'nx-release-publish',
-                              technology: 'yak',
-                              target: {
-                                  executor: context.nxExecutor('release-publish'),
-                                  dependsOn: [packName],
-                                  inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }],
-                                  options: { commands: [yakPush], credentials: [yakCredential] },
-                                  metadata: { description: `Publishes ${yak.name} .yak archives to the Rhino Yak server` },
-                              } satisfies TargetConfiguration,
-                          },
-                      ]
-                    : []),
-            ];
-        }
-        if (node.packable) {
-            return [
-                {
-                    verb: 'pack',
-                    release: versioned,
-                    target: {
-                        ...compile('{projectRoot}/**/*', ({ configuration, packed }) => ({ command: ['pack', '--no-build', '-restore', '--configuration', configuration], outputs: [posix.join(escapeGlob(packed === '' ? root : packed), '*.nupkg')] })),
-                        dependsOn: [buildName],
-                        metadata: { description: `Packs ${node.name} into a NuGet package` },
-                    } satisfies TargetConfiguration,
-                },
-                ...(versioned
-                    ? [
-                          {
-                              name: 'nx-release-publish',
-                              target: {
-                                  executor: context.nxExecutor('release-publish'),
-                                  dependsOn: [packName],
-                                  inputs: [{ dependentTasksOutputFiles: '**/[!.]*.nupkg' }],
-                                  options: { commands: [`dotnet nuget push {args.file} --skip-duplicate --api-key "$${nugetCredential}"`], credentials: [nugetCredential] },
-                                  metadata: { description: `Publishes ${node.name} NuGet packages` },
-                              } satisfies TargetConfiguration,
-                          },
-                      ]
-                    : []),
-            ];
-        }
-        return [];
-    };
+    const nugetTargets = () => [
+        {
+            verb: 'pack',
+            release: versioned,
+            target: {
+                ...compile('{projectRoot}/**/*', ({ configuration, packed }) => ({ command: ['pack', '--no-build', '-restore', '--configuration', configuration], outputs: [posix.join(escapeGlob(packed === '' ? root : packed), '*.nupkg')] })),
+                dependsOn: [buildName],
+                metadata: { description: `Packs ${node.name} into a NuGet package` },
+            } satisfies TargetConfiguration,
+        },
+        ...(versioned
+            ? [
+                  {
+                      name: 'nx-release-publish',
+                      target: {
+                          executor: context.nxExecutor('release-publish'),
+                          dependsOn: [packName],
+                          inputs: [{ dependentTasksOutputFiles: '**/[!.]*.nupkg' }],
+                          options: { commands: [`dotnet nuget push {args.file} --skip-duplicate --api-key "$${nugetCredential}"`], credentials: [nugetCredential] },
+                          metadata: { description: `Publishes ${node.name} NuGet packages` },
+                      } satisfies TargetConfiguration,
+                  },
+              ]
+            : []),
+    ];
+    const packaging = () =>
+        Option.fromUndefinedOr(yak).pipe(
+            Option.match({
+                onSome: (yakManifest) => [
+                    {
+                        verb: 'pack',
+                        technology: 'yak',
+                        release: versioned,
+                        target: {
+                            executor: context.executor('yak-pack'),
+                            ...configure((mode) => {
+                                const outputPath = packDir(mode);
+                                return { source: mode.published[0] ?? mode.outputs[0] ?? root, outputPath, platform: yakPlatform(platforms), outputs: [posix.join(escapeGlob(outputPath), '*.yak')] };
+                            }),
+                            cache: true,
+                            dependsOn: [buildName],
+                            inputs: readInputs(inputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, PLATFORM_INPUT, { runtime: 'yak version' }),
+                            metadata: { description: `Packs ${yakManifest.name} into a Rhino Yak archive` },
+                        } satisfies TargetConfiguration,
+                    },
+                    {
+                        verb: 'install',
+                        technology: 'yak',
+                        target: {
+                            executor: context.executor('yak-install'),
+                            options: { name: yakManifest.name },
+                            configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), {}] as const),
+                            dependsOn: [packName],
+                            inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }],
+                            metadata: { description: `Installs ${yakManifest.name} into Rhino through yak install` },
+                        } satisfies TargetConfiguration,
+                    },
+                    ...(versioned
+                        ? [
+                              {
+                                  name: 'nx-release-publish',
+                                  technology: 'yak',
+                                  target: {
+                                      executor: context.nxExecutor('release-publish'),
+                                      dependsOn: [packName],
+                                      inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }],
+                                      options: { commands: [yakPush], credentials: [yakCredential] },
+                                      metadata: { description: `Publishes ${yakManifest.name} .yak archives to the Rhino Yak server` },
+                                  } satisfies TargetConfiguration,
+                              },
+                          ]
+                        : []),
+                ],
+                onNone: () => (node.packable ? nugetTargets() : []),
+            }),
+        );
 
     return [
         {
@@ -487,7 +501,8 @@ const inferTargets = ({
             target: {
                 executor: context.nxExecutor('run'),
                 options: {
-                    commands: [...formatPrep, ...selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', 'style', '--verify-no-changes', node.file, ...selection])],
+                    commands: selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', 'style', '--verify-no-changes', node.file, ...selection]),
+                    ...(formatDirectories !== undefined && { directories: formatDirectories }),
                     ...(formatEnv !== undefined && { env: formatEnv }),
                 },
                 cache: true,
@@ -502,15 +517,13 @@ const inferTargets = ({
             target: {
                 executor: context.nxExecutor('run'),
                 options: {
-                    commands: [
-                        ...formatPrep,
-                        ...(
-                            [
-                                ['format', 'style'],
-                                ['format', 'analyzers'],
-                            ] as const
-                        ).flatMap((command) => selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', ...command, node.file, ...selection])),
-                    ],
+                    commands: (
+                        [
+                            ['format', 'style'],
+                            ['format', 'analyzers'],
+                        ] as const
+                    ).flatMap((command) => selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', ...command, node.file, ...selection])),
+                    ...(formatDirectories !== undefined && { directories: formatDirectories }),
                     ...(formatEnv !== undefined && { env: formatEnv }),
                 },
                 dependsOn: [buildName],
@@ -568,6 +581,102 @@ const inferTargets = ({
     ];
 };
 
+const buildProjectNode = (file: string, { node, index }: { readonly node: Node; readonly index: number }, data: AnalyzedWorkspace, options: Options, context: createPlugin<Options>, environment: readonly string[]) => {
+    const { workspaceRoot } = context;
+    const root = posix.dirname(node.file);
+    const yak = data.yaks.get(root);
+    const platforms = findPlatforms(node);
+    const versioned = isVersioned(node, yak);
+    const manifests = [...(node.versioned ? [posix.basename(node.file)] : []), ...(yak !== undefined && !yak.derived ? ['manifest.yml'] : [])];
+    const cleanPatterns = Array.dedupe([...node.bases, ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
+    const closure = reach(data.references, index);
+    const releases = reach(data.unreleased, index).flatMap(({ releases: tracking }) => Array.fromNullishOr(tracking));
+    const targets = inferTargets(node, closure, yak, platforms, data.replay, context);
+    const externalNodes = Record.fromIterableWith(node.packages, (reference): readonly [string, ProjectGraphExternalNode] => [formatExternalName(reference), { type: 'nuget', name: formatExternalName(reference), data: { version: reference.version, packageName: reference.id, hash: reference.hash } }]);
+    const literalSources = [file, ...data.evaluated, ...node.locks, ...closure.flatMap((each) => [each.file, posix.join(posix.dirname(each.file), 'manifest.yml')]), ...data.absentProbed].map(escapeGlob);
+    const sources = Array.dedupe([CONFIG_GLOB, ...literalSources, ...data.analyzerSources]);
+    const trackedSources = new Set([...data.evaluated, ...node.locks]);
+    const listings = Array.dedupe([...closure.flatMap((each) => [...each.inputs, ...each.testInputs]).filter((at) => !trackedSources.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
+    const installed = Array.dedupe([...data.installed, ...node.restored.map((at) => resolve(workspaceRoot, at))]);
+    return {
+        projects: {
+            [root]: {
+                name: node.name,
+                projectType: node.projectType,
+                metadata: {
+                    technologies: ['dotnet', node.language, ...(yak === undefined ? [] : ['yak'])],
+                    ...Option.match(platforms, { onNone: () => ({}), onSome: (supported) => ({ platforms: [...supported] }) }),
+                    ...(node.testHost !== null && { host: node.testHost }),
+                },
+                ...(cleanPatterns.length > 0 && { clean: { patterns: cleanPatterns } }),
+                ...(versioned && {
+                    release: {
+                        version: {
+                            versionActionsOptions: {
+                                manifests,
+                                releases,
+                                ...(yak !== undefined && { yak: { name: yak.name, ...(options.yakSource !== undefined && { source: options.yakSource }) } }),
+                            },
+                        },
+                    },
+                }),
+                targets,
+            },
+        },
+        externalNodes,
+        edges: buildNodeEdges(node, data.rootsByName),
+        sources,
+        ...(listings.length > 0 && { listings }),
+        installed,
+        environment,
+    };
+};
+
+const buildSolutionNode = (file: string, { members, inputs, upgrade }: AnalyzedSolution, data: AnalyzedWorkspace, context: createPlugin<Options>, environment: readonly string[]) => {
+    const { workspaceRoot } = context;
+    const root = posix.dirname(file);
+    const solution = posix.basename(file);
+    const solutionName = context.readProjectName(root, posix.parse(file).name);
+    const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => posix.join('{workspaceRoot}', escapeGlob(at)));
+    const move = ['dotnet', normalizePath(relative(join(workspaceRoot, root), ANALYZER)), 'upgrade', solution] as const;
+    const restore = ['dotnet', 'restore', solution, '--force-evaluate', '-p:RestoreLockedMode=false'] as const;
+    const sources = Array.dedupe([CONFIG_GLOB, ...[file, posix.join(root, 'project.json'), posix.join(root, 'package.json'), ...members, ...inputs, ...upgrade, ...data.absentProbed].map(escapeGlob), ...data.analyzerSources]);
+    return {
+        projects: {
+            [root]: {
+                name: solutionName,
+                clean: { cacheCommands: [{ command: ['dotnet', 'nuget', 'locals', 'all', '--clear'] as const, cwd: root }] },
+                targets: [
+                    {
+                        verb: 'check',
+                        tool: 'dotnet',
+                        target: {
+                            executor: 'nx:run-commands',
+                            options: { command: ['dotnet', 'restore', solution, '--locked-mode'], cwd: root },
+                            cache: true,
+                            inputs: [...declared, { runtime: 'dotnet --version' }],
+                            metadata: { description: `Verifies locked NuGet restore for ${solution}` },
+                        },
+                    },
+                    {
+                        verb: 'upgrade',
+                        tool: 'dotnet',
+                        target: {
+                            executor: context.nxExecutor('upgrade'),
+                            options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: ENVIRONMENT }, { apply: restore }] },
+                            inputs: Array.dedupe([...declared, ...upgrade.map((at) => posix.join('{workspaceRoot}', escapeGlob(at)))]),
+                            metadata: { description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow, then updates lock files` },
+                        },
+                    },
+                ],
+            },
+        },
+        sources,
+        installed: data.installed,
+        environment,
+    };
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = createPlugin({
@@ -578,119 +687,24 @@ const plugin = createPlugin({
     versionActions: true,
     dependencies: true,
     prepare: (_missed, _options, context) => analyze(context),
-    nodes: (file, options, context, prepared) => {
-        if (Option.isNone(prepared)) {
-            return;
-        }
-        const { workspaceRoot } = context;
-        const data = prepared.value;
-        const failure = data.failures.get(file);
-        if (failure !== undefined) {
-            return Effect.fail(failure);
-        }
-        const environment = Array.dedupe([...HOST_ENV, ...data.variables]);
-        const entry = data.nodesByFile.get(file);
-        if (entry !== undefined) {
-            const { node, index } = entry;
-            const root = posix.dirname(node.file);
-            const yak = data.yaks.get(root);
-            const platforms = findPlatforms(node);
-            const versioned = isVersioned(node, yak);
-            const manifests = [...(node.versioned ? [posix.basename(node.file)] : []), ...(yak !== undefined && !yak.derived ? ['manifest.yml'] : [])];
-            const cleanPatterns = Array.dedupe([...node.bases, ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
-            const closure = reach(data.references, index);
-            const releases = reach(data.unreleased, index).flatMap(({ releases: tracking }) => Array.fromNullishOr(tracking));
-            const targets = inferTargets({ node, closure, yak, platforms, versioned, replay: data.replay, options, context });
-            const externalNodes = Record.fromIterableWith(node.packages, (reference): readonly [string, ProjectGraphExternalNode] => [formatExternalName(reference), { type: 'nuget', name: formatExternalName(reference), data: { version: reference.version, packageName: reference.id, hash: reference.hash } }]);
-            const literalSources = [file, ...data.evaluated, ...node.locks, ...closure.flatMap((each) => [each.file, posix.join(posix.dirname(each.file), 'manifest.yml')]), ...data.absentProbed].map(escapeGlob);
-            const sources = Array.dedupe([CONFIG_GLOB, ...literalSources, ...data.analyzerSources]);
-            const trackedSources = new Set([...data.evaluated, ...node.locks]);
-            const listings = Array.dedupe([...closure.flatMap((each) => [...each.inputs, ...each.testInputs]).filter((at) => !trackedSources.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
-            const installed = Array.dedupe([...data.installed, ...node.restored.map((at) => resolve(workspaceRoot, at))]);
-            return {
-                projects: {
-                    [root]: {
-                        name: node.name,
-                        projectType: node.projectType,
-                        metadata: {
-                            technologies: ['dotnet', node.language, ...(yak === undefined ? [] : ['yak'])],
-                            ...(Option.isSome(platforms) && { platforms: [...platforms.value] }),
-                            ...(node.testHost !== null && { host: node.testHost }),
+    nodes: (file, options, context, prepared: Option.Option<AnalyzedWorkspace>) =>
+        Option.match(prepared, {
+            onNone: () => undefined,
+            onSome: (data) =>
+                Option.fromUndefinedOr(data.failures.get(file)).pipe(
+                    Option.match({
+                        onSome: Effect.fail,
+                        onNone: () => {
+                            const environment = Array.dedupe([...HOST_ENV, ...data.variables]);
+                            return Option.fromUndefinedOr(data.nodesByFile.get(file)).pipe(
+                                Option.map((entry) => buildProjectNode(file, entry, data, options, context, environment)),
+                                Option.orElse(() => Option.map(Record.get(data.solutions, file), (solutionEntry) => buildSolutionNode(file, solutionEntry, data, context, environment))),
+                                Option.getOrUndefined,
+                            );
                         },
-                        ...(cleanPatterns.length > 0 && { clean: { patterns: cleanPatterns } }),
-                        ...(versioned && {
-                            release: {
-                                version: {
-                                    versionActionsOptions: {
-                                        manifests,
-                                        releases,
-                                        ...(yak !== undefined && { yak: { name: yak.name, ...(options.yakSource !== undefined && { source: options.yakSource }) } }),
-                                    },
-                                },
-                            },
-                        }),
-                        targets,
-                    },
-                },
-                externalNodes,
-                edges: buildNodeEdges(node, data.rootsByName),
-                sources,
-                ...(listings.length > 0 && { listings }),
-                installed,
-                environment,
-            };
-        }
-        const solutionEntry = data.solutions[file];
-        if (solutionEntry === undefined) {
-            return;
-        }
-        const { members, inputs, upgrade } = solutionEntry;
-        const root = posix.dirname(file);
-        const solution = posix.basename(file);
-        const solutionName = context.readJson(posix.join(root, 'project.json'), ProjectName).pipe(
-            Option.map(Struct.get('name')),
-            Option.orElse(() => context.readJson(posix.join(root, 'package.json'), Schema.Unknown).pipe(Option.flatMap((raw) => Option.orElse(Schema.decodeUnknownOption(PackageNxName)(raw).pipe(Option.map(({ nx }) => nx.name)), () => Schema.decodeUnknownOption(ProjectName)(raw).pipe(Option.map(Struct.get('name'))))))),
-            Option.getOrElse(() => posix.parse(file).name),
-        );
-        const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => posix.join('{workspaceRoot}', escapeGlob(at)));
-        const move = ['dotnet', normalizePath(relative(join(workspaceRoot, root), ANALYZER)), 'upgrade', solution] as const;
-        const restore = ['dotnet', 'restore', solution, '--force-evaluate', '-p:RestoreLockedMode=false'] as const;
-        const sources = Array.dedupe([CONFIG_GLOB, ...[file, posix.join(root, 'project.json'), posix.join(root, 'package.json'), ...members, ...inputs, ...upgrade, ...data.absentProbed].map(escapeGlob), ...data.analyzerSources]);
-        return {
-            projects: {
-                [root]: {
-                    name: solutionName,
-                    clean: { cacheCommands: [{ command: ['dotnet', 'nuget', 'locals', 'all', '--clear'], cwd: root }] },
-                    targets: [
-                        {
-                            verb: 'check',
-                            tool: 'dotnet',
-                            target: {
-                                executor: 'nx:run-commands',
-                                options: { command: ['dotnet', 'restore', solution, '--locked-mode'], cwd: root },
-                                cache: true,
-                                inputs: [...declared, { runtime: 'dotnet --version' }],
-                                metadata: { description: `Verifies locked NuGet restore for ${solution}` },
-                            },
-                        },
-                        {
-                            verb: 'upgrade',
-                            tool: 'dotnet',
-                            target: {
-                                executor: context.nxExecutor('upgrade'),
-                                options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: ENVIRONMENT }, { apply: restore }] },
-                                inputs: Array.dedupe([...declared, ...upgrade.map((at) => posix.join('{workspaceRoot}', escapeGlob(at)))]),
-                                metadata: { description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow, then updates lock files` },
-                            },
-                        },
-                    ],
-                },
-            },
-            sources,
-            installed: data.installed,
-            environment,
-        };
-    },
+                    }),
+                ),
+        }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

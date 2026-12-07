@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FsTree, flushChanges } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-dotnet';
-import { execute as yakInstall } from '@rasm/nx-dotnet/executors/yak-install';
-import { execute as yakPack } from '@rasm/nx-dotnet/executors/yak-pack';
+import { installYak } from '@rasm/nx-dotnet/executors/yak-install';
+import { packYak } from '@rasm/nx-dotnet/executors/yak-pack';
 import DotnetVersionActions from '@rasm/nx-dotnet/version-actions';
 import { refused } from '@rasm/testing/errors';
 import { listen, prependPath, versionActions } from '@rasm/testing/nx';
@@ -55,8 +55,8 @@ describe('Yak target inference', () => {
             })
             .graph(plugin);
         const target = graph.nodes['Arches']?.data.targets;
-        const packOptions = Option.getOrUndefined(Schema.decodeUnknownOption(yakPack.options)(target?.['pack']?.options));
-        const installOptions = Option.getOrUndefined(Schema.decodeUnknownOption(yakInstall.options)(target?.['install']?.options));
+        const packOptions = Option.getOrUndefined(Schema.decodeUnknownOption(packYak.options)(target?.['pack']?.options));
+        const installOptions = Option.getOrUndefined(Schema.decodeUnknownOption(installYak.options)(target?.['install']?.options));
         const publishOptions = Option.getOrUndefined(Schema.decodeUnknownOption(PublishOptions)(target?.['nx-release-publish']?.options));
         const declaredPlatforms: unknown = graph.nodes['Arches']?.data.metadata?.['platforms'];
 
@@ -106,7 +106,7 @@ describe('Yak target inference', () => {
                 yakSource: 'https://yak.example.test',
             });
         const targets = graph.nodes['Arches']?.data.targets ?? {};
-        const pack = Option.getOrUndefined(Schema.decodeUnknownOption(yakPack.options)(targets['bundle']?.options));
+        const pack = Option.getOrUndefined(Schema.decodeUnknownOption(packYak.options)(targets['bundle']?.options));
         const publish = Option.getOrUndefined(Schema.decodeUnknownOption(PublishOptions)(targets['nx-release-publish']?.options));
 
         expect({
@@ -167,7 +167,7 @@ describe('yak-pack and yak-install executors', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(yakPack, graph, 'Arches', 'pack')).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(packYak, graph, 'Arches', 'pack')).resolves.toStrictEqual({ success: true });
 
         expect({
             args: readFileSync(log, 'utf-8').trim().split('\n'),
@@ -197,7 +197,7 @@ describe('yak-pack and yak-install executors', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(yakPack, graph, 'Marker', 'pack')).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(packYak, graph, 'Marker', 'pack')).resolves.toStrictEqual({ success: true });
 
         expect({
             args: readFileSync(log, 'utf-8').trim().split('\n'),
@@ -223,12 +223,12 @@ describe('yak-pack and yak-install executors', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(yakInstall, graph, 'Arches', 'install')).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(installYak, graph, 'Arches', 'install')).resolves.toStrictEqual({ success: true });
         expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(['uninstall arches', `install ${join(workspace.root, 'out/package/arches-0.1.0-rh9_0-mac.yak')}`]);
 
         host.platform = 'linux';
 
-        await expect(workspace.execute(yakInstall, graph, 'Arches', 'install')).rejects.toThrow(/darwin or win32, not linux/u);
+        await expect(workspace.execute(installYak, graph, 'Arches', 'install')).rejects.toThrow(/darwin or win32, not linux/u);
     });
 });
 

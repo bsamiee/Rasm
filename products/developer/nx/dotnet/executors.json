@@ -1,24 +1,24 @@
 {
     "executors": {
         "build": {
-            "implementation": "./dist/executors/build/executor#execute",
-            "batchImplementation": "./dist/executors/build/executor#execute",
+            "implementation": "./dist/executors/build/executor#buildDotnet",
+            "batchImplementation": "./dist/executors/build/executor#buildDotnet",
             "preferBatch": true,
             "schema": "./executors/build/schema.json",
             "description": "Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run, each decided by the binary log"
         },
         "test": {
-            "implementation": "./dist/executors/test/executor#execute",
+            "implementation": "./dist/executors/test/executor#testDotnet",
             "schema": "./executors/test/schema.json",
             "description": "Runs the project's tests, validates every TRX report, and cleans passing run directories"
         },
         "yak-pack": {
-            "implementation": "./dist/executors/yak-pack/executor#execute",
+            "implementation": "./dist/executors/yak-pack/executor#packYak",
             "schema": "./executors/yak-pack/schema.json",
             "description": "Builds a Rhino Yak archive from the project's publish directory for its supported MSBuild platforms"
         },
         "yak-install": {
-            "implementation": "./dist/executors/yak-install/executor#execute",
+            "implementation": "./dist/executors/yak-install/executor#installYak",
             "schema": "./executors/yak-install/schema.json",
             "description": "Installs built Rhino Yak archives on macOS or Windows after uninstalling any earlier version"
         }
