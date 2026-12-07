@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire, findPackageJSON, isBuiltin, registerHooks, type ResolveFnOutput, type ResolveHookContext } from 'node:module';
 import { extname, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import * as NxWorker from '@rasm/nx/worker';
+import { paths } from '@rasm/nx/paths';
 import { isCallExpression, isExportDeclaration, isExternalModuleReference, isIdentifier, isImportDeclaration, isImportEqualsDeclaration, isNamedExports, isNamedImports, isStringLiteral, type Node, SyntaxKind } from '@typescript/native/ast';
 import { API } from '@typescript/native/sync';
 import { Array, Cause, Effect, Match, Option, type Record, Result, Schema, String, UndefinedOr } from 'effect';
@@ -59,7 +59,7 @@ registerHooks({
 const safeRealpath = UndefinedOr.liftThrowable((at: string) => realpathSync(at));
 const safeFindPackageJson = UndefinedOr.liftThrowable(findPackageJSON);
 const safeFileUrlToPath = UndefinedOr.liftThrowable(fileURLToPath);
-const isInsideFolder = (folder: string, target: string) => NxWorker.evaluate.isContained(relative(folder, target));
+const isInsideFolder = (folder: string, target: string) => paths.isContained(relative(folder, target));
 const addPackage = (state: ClosureState, pkgName: string): ClosureState => ({
     ...state,
     packages: new Set([...state.packages, pkgName]),
