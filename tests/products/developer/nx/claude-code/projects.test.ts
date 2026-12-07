@@ -1,6 +1,7 @@
 import plugin from '@rasm/nx-claude-code';
 import { refused } from '@rasm/testing/errors';
 import { it, unportable } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -20,11 +21,11 @@ describe('@rasm/nx-claude-code inference', () => {
             .graph(plugin, { outputPath: '.artifacts/claude-code/{projectName}' });
 
         expect({
-            names: Object.keys(graph.nodes).toSorted(),
-            delegateTargets: Object.keys(graph.nodes['@rasm/delegate']?.data.targets ?? {}).toSorted(),
+            names: Record.keys(graph.nodes).toSorted(),
+            delegateTargets: Record.keys(graph.nodes['@rasm/delegate']?.data.targets ?? {}).toSorted(),
             standaloneTags: graph.nodes['standalone']?.data.tags,
             draftTags: graph.nodes['@rasm/draft']?.data.tags,
-            draftTargets: Object.keys(graph.nodes['@rasm/draft']?.data.targets ?? {}).toSorted(),
+            draftTargets: Record.keys(graph.nodes['@rasm/draft']?.data.targets ?? {}).toSorted(),
             unportable: unportable(graph),
         }).toStrictEqual({
             names: ['@rasm/delegate', '@rasm/draft', 'standalone'],
@@ -62,7 +63,7 @@ describe('@rasm/nx-claude-code inference', () => {
     it('supports optional target name overrides', async ({ workspace }) => {
         const graph = await workspace.write({ 'plugins/claude/alpha/.claude-plugin/plugin.json': '{ "name": "alpha", "version": "1.0.0" }' }).graph(plugin, { packTargetName: 'bundle', installTargetName: 'setup', cleanTargetName: 'purge', attachTargetName: 'upload' });
 
-        expect(Object.keys(graph.nodes['alpha']?.data.targets ?? {}).toSorted()).toStrictEqual(['bundle', 'purge', 'setup', 'upload']);
+        expect(Record.keys(graph.nodes['alpha']?.data.targets ?? {}).toSorted()).toStrictEqual(['bundle', 'purge', 'setup', 'upload']);
         expect(graph.nodes['alpha']?.data.targets?.['upload']?.dependsOn).toStrictEqual(['bundle']);
     });
 

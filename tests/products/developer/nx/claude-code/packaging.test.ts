@@ -2,7 +2,7 @@ import { globSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-claude-code';
-import { execute as pack } from '@rasm/nx/executors/package';
+import { packageArchive } from '@rasm/nx/executors/package';
 import { it, type Workspace } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 
@@ -33,7 +33,7 @@ describe('@rasm/nx-claude-code packaging', () => {
             })
             .graph(plugin, { outputPath: '.artifacts/claude-code/{projectName}' });
 
-        await workspace.execute(pack, graph, '@rasm/delegate', 'pack');
+        await workspace.execute(packageArchive, graph, '@rasm/delegate', 'pack');
 
         const files = readdirSync(join(workspace.root, '.artifacts/claude-code/@rasm/delegate'));
 
@@ -51,7 +51,7 @@ describe('@rasm/nx-claude-code packaging', () => {
             })
             .graph(plugin, { outputPath: '.artifacts/claude-code/{projectName}' });
 
-        await workspace.execute(pack, graph, 'solo', 'pack');
+        await workspace.execute(packageArchive, graph, 'solo', 'pack');
 
         const archives = globSync('.artifacts/claude-code/solo/*.zip', { cwd: workspace.root });
 
@@ -67,7 +67,7 @@ describe('@rasm/nx-claude-code packaging', () => {
             })
             .graph(plugin);
 
-        await workspace.execute(pack, graph, 'solo', 'pack');
+        await workspace.execute(packageArchive, graph, 'solo', 'pack');
 
         expect({
             outputs: graph.nodes['solo']?.data.targets?.['pack']?.outputs,

@@ -11,13 +11,15 @@ const DEFAULT_PLUGINS_DIR = 'plugins';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({
-    marketplace: Schema.optionalKey(Schema.NonEmptyString),
-    pluginsDir: Schema.optionalKey(Schema.NonEmptyString),
-});
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        marketplace: Schema.optionalKey(Schema.NonEmptyString),
+        pluginsDir: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+) {}
 
 const PluginManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString }));
-const Row = Schema.StructWithRest(Schema.Struct({ name: Schema.String, source: Schema.Unknown }), [Schema.Record(Schema.String, Schema.Unknown)]);
+class Row extends Schema.Opaque<Row>()(Schema.StructWithRest(Schema.Struct({ name: Schema.String, source: Schema.Unknown }), [Schema.Record(Schema.String, Schema.Unknown)])) {}
 const Marketplace = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ name: Schema.String, plugins: Schema.Array(Row) }), [Schema.Record(Schema.String, Schema.Unknown)]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -25,15 +27,9 @@ const Marketplace = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ 
 const readJson = <A>(tree: Tree, file: string, schema: Schema.Decoder<A, never>) =>
     Effect.fromOption(Option.fromNullishOr(tree.read(file, 'utf-8')), () => new Cause.NoSuchElementError(`${file} is absent`)).pipe(Effect.flatMap((text) => Schema.decodeEffect(schema)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)))));
 
-const readPluginRow = Effect.fnUntraced(function* (tree: Tree, file: string, released: Readonly<Record<string, typeof Row.Type>>) {
-    const folder = posix.dirname(posix.dirname(file));
-    const { name } = yield* readJson(tree, file, PluginManifest);
-    return { folder, row: Option.getOrElse(Record.get(released, name), (): typeof Row.Type => ({ name, source: folder === '.' ? '.' : `./${folder}` })) };
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
+const generate = (tree: Tree, raw: Options = {}) =>
     runtime(
         Effect.gen(function* () {
             const options = yield* Schema.decodeEffect(Options)(raw);
@@ -49,20 +45,22 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
                 catch: (cause) => new Cause.UnknownError(cause, `Failed to locate plugin manifests under ${pluginsDir}`),
             });
             const uniqueByFolder = Array.dedupeWith(manifests.map(normalizePath).toSorted(Order.String), (left, right) => posix.dirname(posix.dirname(left)) === posix.dirname(posix.dirname(right)));
-            const discovered = yield* Effect.forEach(uniqueByFolder, (file) => readPluginRow(tree, file, released));
-            const duplicate = Record.toEntries(Array.groupBy(discovered, ({ row: { name } }) => name)).find(([, entries]) => entries.length > 1);
-            if (duplicate !== undefined) {
-                return yield* new Cause.IllegalArgumentError(`Duplicate plugin name "${duplicate[0]}" found in ${duplicate[1].map(Struct.get('folder')).join(', ')}`);
-            }
+            const discovered = yield* Effect.forEach(
+                uniqueByFolder,
+                Effect.fnUntraced(function* (file) {
+                    const folder = posix.dirname(posix.dirname(file));
+                    const { name } = yield* readJson(tree, file, PluginManifest);
+                    return { folder, row: Option.getOrElse(Record.get(released, name), (): Row => ({ name, source: folder === '.' ? '.' : `./${folder}` })) };
+                }),
+            );
+            const duplicate = Array.findFirst(Record.toEntries(Array.groupBy(discovered, ({ row: { name } }) => name)), ([, entries]) => entries.length > 1);
+            yield* Option.match(duplicate, {
+                onNone: () => Effect.void,
+                onSome: ([name, entries]) => Effect.fail(new Cause.IllegalArgumentError(`Duplicate plugin name "${name}" found in ${entries.map(Struct.get('folder')).join(', ')}`)),
+            });
             const document = { ...held, plugins: discovered.map(Struct.get('row')).toSorted(Order.mapInput(Order.String, Struct.get('name'))) };
             const changed = !Equal.equals(held, document);
-            if (changed) {
-                writeJson(tree, marketplacePath, document);
-                yield* Effect.tryPromise({
-                    try: () => formatFiles(tree),
-                    catch: (cause) => new Cause.UnknownError(cause, 'Failed to format marketplace files'),
-                });
-            }
+            yield* changed ? Effect.sync(() => writeJson(tree, marketplacePath, document)).pipe(Effect.andThen(Effect.tryPromise({ try: () => formatFiles(tree), catch: (cause) => new Cause.UnknownError(cause, 'Failed to format marketplace files') }))) : Effect.void;
             return {
                 outOfSyncMessage: `The marketplace lists other plugins than the plugin folders under ${pluginsDir}/`,
                 outOfSyncDetails: changed ? [marketplacePath] : [],

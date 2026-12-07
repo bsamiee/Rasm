@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { normalizePath, type Tree } from '@nx/devkit';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/run';
-import { Cause, Effect, Option, Predicate, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Option, Predicate, type Record, Schema, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -18,23 +18,14 @@ const MarketplaceManifest = Schema.fromJsonString(Schema.Struct({ plugins: Schem
 const ReleaseHost = Schema.Struct({ hostname: Schema.NonEmptyString });
 const NxConfig = Schema.fromJsonString(
     Schema.Struct({
-        release: Schema.optionalKey(
-            Schema.Struct({
-                changelog: Schema.optionalKey(
-                    Schema.Struct({
-                        projectChangelogs: Schema.optionalKey(Schema.Struct({ createRelease: Schema.optionalKey(Schema.Unknown) })),
-                    }),
-                ),
-            }),
-        ),
+        release: Schema.optionalKey(Schema.Struct({ changelog: Schema.optionalKey(Schema.Struct({ projectChangelogs: Schema.optionalKey(Schema.Struct({ createRelease: Schema.optionalKey(Schema.Unknown) })) })) })),
     }),
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeManifest = (text: string, manifestPath: string) => Schema.decodeEffect(PluginManifest)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${manifestPath} states no name and version`)));
-
-const isArchiveSource = (source: unknown): source is Readonly<Record<string, unknown>> => Predicate.isObject(source) && source['source'] === 'archive';
+const isArchiveSource = (source: unknown): source is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(source) && source['source'] === 'archive';
 
 const resolveHostname = (tree: Tree, fallback: string) =>
     Option.fromNullishOr(tree.read('nx.json', 'utf-8')).pipe(
@@ -70,35 +61,23 @@ const patchMarketplaceEntry = (text: string, index: number, url: string) => {
     return applyEdits(withoutSha, modify(withoutSha, ['plugins', index, 'version'], undefined, { formattingOptions }));
 };
 
-const planMarketplaceEdit = Effect.fnUntraced(function* ({
-    tree,
-    marketplacePath,
-    pluginName,
-    projectName,
-    releaseGroupName,
-    releaseTagPattern,
-    version,
-}: {
-    readonly tree: Tree;
-    readonly marketplacePath: string;
-    readonly pluginName: string | undefined;
-    readonly projectName: string;
-    readonly releaseGroupName: string;
-    readonly releaseTagPattern: string;
-    readonly version: string;
-}) {
-    const marketplaceText = tree.read(marketplacePath, 'utf-8');
-    if (marketplaceText === null || pluginName === undefined) {
-        return Option.none<{ readonly file: string; readonly updated: string }>();
-    }
-    const marketplace = yield* Schema.decodeEffect(MarketplaceManifest)(marketplaceText).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${marketplacePath} does not decode`)));
-    const entryIndex = marketplace.plugins.findIndex(({ name, source }) => name === pluginName && isArchiveSource(source));
-    if (entryIndex === -1) {
-        return Option.none<{ readonly file: string; readonly updated: string }>();
-    }
-    const url = yield* resolveArchiveUrl(tree, pluginName, projectName, releaseGroupName, releaseTagPattern, version);
-    return Option.some({ file: marketplacePath, updated: patchMarketplaceEntry(marketplaceText, entryIndex, url) });
-});
+const planMarketplaceEdit = (tree: Tree, marketplacePath: string, pluginName: string | undefined, release: { readonly projectName: string; readonly groupName: string; readonly tagPattern: string }, version: string) =>
+    Option.match(Option.all([Option.fromNullishOr(tree.read(marketplacePath, 'utf-8')), Option.fromUndefinedOr(pluginName)]), {
+        onNone: () => Effect.succeedNone,
+        onSome: Effect.fnUntraced(function* ([marketplaceText, resolvedPluginName]) {
+            const marketplace = yield* Schema.decodeEffect(MarketplaceManifest)(marketplaceText).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${marketplacePath} does not decode`)));
+            return yield* Option.match(
+                Array.findFirstIndex(marketplace.plugins, ({ name, source }) => name === resolvedPluginName && isArchiveSource(source)),
+                {
+                    onNone: () => Effect.succeedNone,
+                    onSome: Effect.fnUntraced(function* (index) {
+                        const url = yield* resolveArchiveUrl(tree, resolvedPluginName, release.projectName, release.groupName, release.tagPattern, version);
+                        return Option.some({ file: marketplacePath, updated: patchMarketplaceEntry(marketplaceText, index, url) });
+                    }),
+                },
+            );
+        }),
+    });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -115,14 +94,12 @@ const ClaudeCodeVersionActions = versionActions({
                 const { name } = yield* decodeManifest(text, file);
                 const updated = applyEdits(text, modify(text, ['version'], version, { formattingOptions: versionActions.detectJsonFormatting(text) }));
                 const { version: reread } = yield* decodeManifest(updated, file);
-                if (reread !== version) {
-                    return yield* new Cause.UnknownError(reread, `${file} states version ${reread} once ${version} is written`);
-                }
+                yield* reread === version ? Effect.void : Effect.fail(new Cause.UnknownError(reread, `${file} states version ${reread} once ${version} is written`));
                 return { file, name, updated };
             }),
         );
         const marketplacePath = posix.normalize(normalizePath(options.marketplace ?? DEFAULT_MARKETPLACE)).replaceAll(/^\/+|\/+$/gu, '');
-        const marketplaceEdit = yield* planMarketplaceEdit({ tree, marketplacePath, pluginName: edits[0]?.name, projectName: projectGraphNode.name, releaseGroupName: releaseGroup.name, releaseTagPattern: releaseGroup.releaseTag.pattern, version });
+        const marketplaceEdit = yield* planMarketplaceEdit(tree, marketplacePath, edits[0]?.name, { projectName: projectGraphNode.name, groupName: releaseGroup.name, tagPattern: releaseGroup.releaseTag.pattern }, version);
         return [...edits, ...Option.toArray(marketplaceEdit)].map(({ file, updated }) => {
             tree.write(file, updated);
             return `wrote: ${file}`;

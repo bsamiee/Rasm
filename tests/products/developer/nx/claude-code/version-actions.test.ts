@@ -4,7 +4,7 @@ import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import plugin from '@rasm/nx-claude-code';
 import ClaudeCodeVersionActions from '@rasm/nx-claude-code/version-actions';
 import { it, versionActions, type Workspace } from '@rasm/testing/nx';
-import { Effect, Schema } from 'effect';
+import { Effect, type Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';
 import { assert, describe, expect } from 'vitest';
@@ -18,7 +18,7 @@ const manifestText = (version: string) => `{\n    "name": "delegate",\n    "vers
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const openVersionActions = Effect.fnUntraced(function* (workspace: Workspace, files: Readonly<Record<string, string>>, project: string) {
+const openVersionActions = Effect.fnUntraced(function* (workspace: Workspace, files: Record.ReadonlyRecord<string, string>, project: string) {
     const graph = yield* Effect.promise(() =>
         workspace
             .write({
