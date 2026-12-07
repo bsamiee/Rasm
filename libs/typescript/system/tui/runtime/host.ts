@@ -1,6 +1,7 @@
 import process from 'node:process';
 import { type OpenTui, OpenTuiCommand, OpenTuiHost } from '@effect/ui-opentui';
 import type { ThemeMode } from '@opentui/core';
+import type { ColorScheme } from '@rasm/color/scheme';
 import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Config, Context, Effect, Layer, Match, Option, Predicate, Record, Result, Schema, String } from 'effect';
 import type { Socket } from 'effect/socket';
@@ -28,6 +29,7 @@ interface RunOptions<V extends View.Elements, RF = never, Events = unknown> exte
     readonly io?: TerminalIo | undefined;
     readonly allowNonTty?: boolean | undefined;
     readonly appearance?: (typeof TuiTokens.Appearance)['Type'] | undefined;
+    readonly scheme?: ColorScheme | undefined;
     readonly devTools?: DevToolsConfig | false | undefined;
     readonly telemetry?: (Omit<Parameters<typeof NodeTelemetry.layerFromConfig>[0], 'target'> & { readonly target?: 'file' | 'stderr' | undefined }) | false | undefined;
 }
@@ -79,7 +81,7 @@ class TerminalCapabilities extends Schema.Opaque<TerminalCapabilities>()(
             Match.orElse(() => Effect.succeed(capabilities)),
         );
 
-    static readonly tokens = (capabilities: TerminalCapabilities, preferred?: (typeof TuiTokens.Appearance)['Type']): TuiTokens => TuiTokens.resolve(capabilities, preferred);
+    static readonly tokens = (capabilities: TerminalCapabilities, preferred?: (typeof TuiTokens.Appearance)['Type'], scheme?: ColorScheme): TuiTokens => (scheme === undefined ? TuiTokens.resolve(capabilities, preferred) : TuiTokens.fromScheme(scheme, capabilities, preferred));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -170,21 +172,21 @@ const devToolsLayer = (options?: DevToolsConfig | false): Layer.Layer<never, Tui
     }).pipe(Layer.unwrap);
 };
 
-const layer = (capabilities: TerminalCapabilities, appearance?: (typeof TuiTokens.Appearance)['Type']) => Layer.merge(Layer.succeed(CapabilitiesService, capabilities), Layer.succeed(ThemeService, TuiTokens.resolve(capabilities, appearance)));
+const layer = (capabilities: TerminalCapabilities, appearance?: (typeof TuiTokens.Appearance)['Type'], scheme?: ColorScheme) => Layer.merge(Layer.succeed(CapabilitiesService, capabilities), Layer.succeed(ThemeService, TerminalCapabilities.tokens(capabilities, appearance, scheme)));
 
 const run = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L, RF = never, RP = never>(
     component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & OpenTuiHost.OpenTuiRoot<V>,
     props: Component.PropsInput<Props, never, RP>,
     options: RunOptions<V, RF, Events> = {},
 ) {
-    const { io, allowNonTty = false, appearance, devTools, telemetry, renderer, ...mountOptions } = options;
+    const { io, allowNonTty = false, appearance, scheme, devTools, telemetry, renderer, ...mountOptions } = options;
     const detected = yield* TerminalCapabilities.detect(io);
     const capabilities = allowNonTty ? detected : yield* TerminalCapabilities.requireInteractive(detected);
-    const tokens = TuiTokens.resolve(capabilities, appearance);
+    const tokens = TerminalCapabilities.tokens(capabilities, appearance, scheme);
     const telemetryLayer = telemetry === undefined || telemetry === false ? Layer.empty : NodeTelemetry.layerFromConfig({ ...telemetry, target: telemetry.target ?? 'file' });
     const rendererConfig: OpenTuiHost.LayerConfig = { exitOnCtrlC: true, exitSignals: ['SIGINT', 'SIGTERM', 'SIGHUP'], clearOnShutdown: true, ...(tokens.surface.canvas === undefined ? undefined : { backgroundColor: tokens.surface.canvas }), ...renderer };
     yield* OpenTuiHost.run(component, props, { ...mountOptions, renderer: rendererConfig }).pipe(
-        Effect.provide([layer(capabilities, appearance), telemetryLayer, devToolsLayer(devTools)]),
+        Effect.provide([layer(capabilities, appearance, scheme), telemetryLayer, devToolsLayer(devTools)]),
         Effect.withSpan('tui.run', { attributes: { 'tui.component': component.definition.name, 'tui.term': capabilities.term, 'tui.color_depth': capabilities.colorDepth, 'tui.appearance': tokens.appearance } }),
     );
 });

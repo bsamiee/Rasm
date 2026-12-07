@@ -1,32 +1,24 @@
 import type { OpenTui } from '@effect/ui-opentui';
 import { BorderChars, TextAttributes, type ThemeMode } from '@opentui/core';
-import { Color } from '@rasm/color/color';
-import { Contrast } from '@rasm/color/contrast';
-import { Gamut } from '@rasm/color/gamut';
-import { Mix } from '@rasm/color/mix';
-import { Scale } from '@rasm/color/scale';
-import { Option, Record, Schema, Struct } from 'effect';
+import { ColorScheme } from '@rasm/color/scheme';
+import { TerminalColor } from '@rasm/color/terminal';
+import { Option, Schema, Struct } from 'effect';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface CapabilitiesInput {
+    readonly noColor: boolean;
+    readonly colorDepth: (typeof TerminalColor.Depth)['Type'];
+    readonly appearance?: ThemeMode | undefined;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEFAULT_SEEDS = {
-    neutral: Color.of('oklch', [0.55, 0.014, 255]),
-    accent: Color.of('oklch', [0.62, 0.16, 250]),
-    success: Color.of('oklch', [0.64, 0.15, 148]),
-    warning: Color.of('oklch', [0.7, 0.14, 80]),
-    danger: Color.of('oklch', [0.6, 0.19, 25]),
-} as const;
-
-const NEUTRAL_STEPS = [50, 100, 150, 200, 300, 750, 800, 850, 900, 950] as const;
-
-const MODE_MAP = {
-    dark: { prefer: 'lighter', canvas: '950', panel: '900', elevated: '850', overlay: '800', subtle: '850', border: '750', mix: 0.28 },
-    light: { prefer: 'darker', canvas: '50', panel: '100', elevated: '150', overlay: '50', subtle: '200', border: '300', mix: 0.16 },
-} as const;
+const CHROME_COLOR = { style: 'rounded', focusedStyle: 'heavy', focusIndicator: '▸', selectionIndicator: '›', activeIndicator: '●' } as const;
+const CHROME_MONO = { style: 'single', focusedStyle: 'double', focusIndicator: '>', selectionIndicator: '>', activeIndicator: '*' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ColorDepth = Schema.Literals(['none', 'ansi16', 'ansi256', 'truecolor']);
 const Appearance = Schema.Literals(['dark', 'light', 'monochrome']);
 const BorderStyleSchema = Schema.Literals(Struct.keys(BorderChars));
 const OptionalColor = Schema.optionalKey(Schema.String);
@@ -40,40 +32,74 @@ class TuiTokens extends Schema.Class<TuiTokens, { readonly brand: unique symbol 
 }) {
     // --- [SCHEMAS]
 
-    static readonly ColorDepth = ColorDepth;
+    static readonly ColorDepth = TerminalColor.Depth;
     static readonly Appearance = Appearance;
-    static readonly defaultSeeds = DEFAULT_SEEDS;
 
     // --- [CONSTRUCTORS]
 
-    static readonly derive = (mode: ThemeMode, overrides?: Partial<typeof DEFAULT_SEEDS>): TuiTokens => {
-        const seeds = { ...DEFAULT_SEEDS, ...overrides };
-        const spec = MODE_MAP[mode];
-        const tones = Record.fromIterableWith(Scale.tonal(seeds.neutral, { steps: NEUTRAL_STEPS, minLightness: 0.17, maxLightness: 0.99 }).stops, (stop) => [stop.key, stop.color] as const);
-        const pick = (key: string): Color => Option.getOrElse(Record.get(tones, key), () => seeds.neutral);
-        const [canvas, panel, elevated, overlay] = [pick(spec.canvas), pick(spec.panel), pick(spec.elevated), pick(spec.overlay)];
-        const selected = Gamut.map(Mix.mix(panel, seeds.accent, { ratio: spec.mix }), { space: 'srgb', method: 'css' });
-        const solve = (seed: Color, target: number) => Option.getOrElse(Contrast.solve(seed, panel, { target, prefer: spec.prefer }), () => Gamut.map(seed, { space: 'srgb', method: 'css' })).toHex();
-        const [accent, danger] = [solve(seeds.accent, 4.6), solve(seeds.danger, 4.6)];
-        return TuiTokens.make({
-            appearance: mode,
-            surface: { canvas: canvas.toHex(), panel: panel.toHex(), elevated: elevated.toHex(), overlay: overlay.toHex(), selected: selected.toHex() },
-            text: { primary: solve(seeds.neutral, 9.1), secondary: solve(seeds.neutral, 6.6), muted: solve(seeds.neutral, 4.6), inverse: canvas.toHex(), accent, success: solve(seeds.success, 4.6), warning: solve(seeds.warning, 4.6), danger },
-            border: { subtle: pick(spec.subtle).toHex(), default: pick(spec.border).toHex(), focused: accent, accent, danger },
-            chrome: { style: 'rounded', focusedStyle: 'heavy', focusIndicator: '▸', selectionIndicator: '›', activeIndicator: '●' },
-        });
+    static readonly monochrome = TuiTokens.make({ appearance: 'monochrome', surface: {}, text: {}, border: {}, chrome: CHROME_MONO });
+
+    static readonly fromScheme = (scheme: ColorScheme, capabilities: CapabilitiesInput, preferred?: (typeof Appearance)['Type']): TuiTokens => {
+        const appearance = capabilities.noColor || preferred === 'monochrome' ? 'monochrome' : (preferred ?? capabilities.appearance ?? 'dark');
+        if (appearance === 'monochrome') {
+            return TuiTokens.monochrome;
+        }
+        const roles = scheme.forMode(appearance);
+        const { colorDepth: depth } = capabilities;
+        return Option.gen(function* () {
+            const panel = yield* TerminalColor.quantize(roles.panel, depth);
+            const textOnPanel = { background: panel.color, minContrast: 4.5 };
+            const borderOnPanel = { background: panel.color, minContrast: 3 };
+            const primary = yield* TerminalColor.quantize(roles.foreground, depth, textOnPanel);
+            const hex = (color: ColorScheme['light']['canvas'], options?: Parameters<typeof TerminalColor.quantize>[2]) => Option.map(TerminalColor.quantize(color, depth, options), ({ hex: value }) => value);
+            return TuiTokens.make({
+                appearance,
+                surface: {
+                    canvas: yield* hex(roles.canvas),
+                    panel: panel.hex,
+                    elevated: yield* hex(roles.elevated),
+                    overlay: yield* hex(roles.overlay),
+                    selected: yield* hex(roles.selected),
+                },
+                text: {
+                    primary: primary.hex,
+                    secondary: yield* hex(roles.secondary, textOnPanel),
+                    muted: yield* hex(roles.muted, textOnPanel),
+                    inverse: yield* hex(roles.inverse, { background: primary.color, minContrast: 4.5 }),
+                    accent: yield* hex(roles.accent, textOnPanel),
+                    success: yield* hex(roles.success, textOnPanel),
+                    warning: yield* hex(roles.warning, textOnPanel),
+                    danger: yield* hex(roles.danger, textOnPanel),
+                },
+                border: {
+                    subtle: yield* hex(roles.borderSubtle),
+                    default: yield* hex(roles.border),
+                    focused: yield* hex(roles.borderFocused, borderOnPanel),
+                    accent: yield* hex(roles.borderAccent, borderOnPanel),
+                    danger: yield* hex(roles.borderDanger, borderOnPanel),
+                },
+                chrome: CHROME_COLOR,
+            });
+        }).pipe(Option.getOrElse(() => TuiTokens.monochrome));
     };
 
-    static readonly dark = TuiTokens.derive('dark');
-    static readonly light = TuiTokens.derive('light');
-    static readonly monochrome = TuiTokens.make({ appearance: 'monochrome', surface: {}, text: {}, border: {}, chrome: { style: 'single', focusedStyle: 'double', focusIndicator: '>', selectionIndicator: '>', activeIndicator: '*' } });
+    static readonly resolve = (capabilities: CapabilitiesInput, preferred?: (typeof Appearance)['Type']): TuiTokens => TuiTokens.fromScheme(ColorScheme.default, capabilities, preferred);
 
-    static readonly #presets = { dark: TuiTokens.dark, light: TuiTokens.light, monochrome: TuiTokens.monochrome } as const;
+    static readonly derive = (mode: ThemeMode, seeds?: Parameters<typeof ColorScheme.derive>[0], colorDepth: (typeof TerminalColor.Depth)['Type'] = 'truecolor'): TuiTokens => TuiTokens.fromScheme(ColorScheme.derive(seeds), { noColor: colorDepth === 'none', colorDepth, appearance: mode }, mode);
 
-    static readonly forAppearance = (appearance: (typeof Appearance)['Type']): TuiTokens => TuiTokens.#presets[appearance];
+    static readonly #defaults = new Map<ThemeMode, TuiTokens>();
 
-    static readonly resolve = (capabilities: { readonly noColor: boolean; readonly colorDepth: (typeof ColorDepth)['Type']; readonly appearance?: ThemeMode | undefined }, preferred?: (typeof Appearance)['Type']): TuiTokens =>
-        capabilities.noColor || capabilities.colorDepth === 'none' ? TuiTokens.monochrome : TuiTokens.#presets[preferred ?? capabilities.appearance ?? 'dark'];
+    static readonly #defaultFor = (mode: ThemeMode): TuiTokens => TuiTokens.#defaults.getOrInsertComputed(mode, () => TuiTokens.resolve({ noColor: false, colorDepth: 'truecolor', appearance: mode }, mode));
+
+    static get dark(): TuiTokens {
+        return TuiTokens.#defaultFor('dark');
+    }
+
+    static get light(): TuiTokens {
+        return TuiTokens.#defaultFor('light');
+    }
+
+    static readonly forAppearance = (appearance: (typeof Appearance)['Type'], colorDepth: (typeof TerminalColor.Depth)['Type'] = 'truecolor'): TuiTokens => (appearance === 'monochrome' ? TuiTokens.monochrome : TuiTokens.resolve({ noColor: colorDepth === 'none', colorDepth, appearance }, appearance));
 
     // --- [DERIVATIONS]
 

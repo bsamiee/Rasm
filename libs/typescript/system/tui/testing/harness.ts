@@ -1,5 +1,6 @@
 import type { OpenTui, OpenTuiHost } from '@effect/ui-opentui';
 import { OpenTuiPlay, TestOpenTuiEvents } from '@effect/ui-opentui/testing';
+import type { ColorScheme } from '@rasm/color/scheme';
 import { Effect, Layer, Predicate } from 'effect';
 import { type Component, type Renderer, type Router, RouterStack, type View } from 'effect/ui';
 import { type Case, type Play, TestHost } from 'effect/ui/testing';
@@ -17,6 +18,7 @@ interface LayerOptions {
     readonly flush?: TestHost.Flush | undefined;
     readonly capabilities?: (typeof TuiHost.Capabilities)['Type'] | undefined;
     readonly appearance?: (typeof TuiTokens.Appearance)['Type'] | undefined;
+    readonly scheme?: ColorScheme | undefined;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -46,7 +48,8 @@ const fromCase = <C extends Case.AnyComponent, R>(testCase: Case.Case<C, R>) => 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const layer = (options: LayerOptions = {}): Layer.Layer<HarnessServices> => Layer.mergeAll(TestOpenTuiEvents.layer, TuiHost.layer(options.capabilities ?? DEFAULT_CAPABILITIES, options.appearance)).pipe(Layer.provideMerge(TestHost.layer({ budget: options.budget, logSize: options.logSize, flush: options.flush })));
+const layer = (options: LayerOptions = {}): Layer.Layer<HarnessServices> =>
+    Layer.mergeAll(TestOpenTuiEvents.layer, TuiHost.layer(options.capabilities ?? DEFAULT_CAPABILITIES, options.appearance, options.scheme)).pipe(Layer.provideMerge(TestHost.layer({ budget: options.budget, logSize: options.logSize, flush: options.flush })));
 
 const layerWithRouter = (options: LayerOptions & { readonly router: RouterStack.Options }): Layer.Layer<HarnessServices | Router.Services> => RouterStack.layer(options.router).pipe(Layer.provideMerge(layer(options)));
 
