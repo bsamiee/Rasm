@@ -6,7 +6,7 @@ import { type Algorithms, ColorSpace, type Methods, type MixOptions, type PlainC
 import adapt, { getWhite } from 'colorjs.io/src/adapt.js';
 import { CATs } from 'colorjs.io/src/CATs.js';
 import type { ToGamutOptions } from 'colorjs.io/src/toGamut.js';
-import { blend, filterDeficiencyDeuter, filterDeficiencyProt, fixupHueDecreasing, fixupHueIncreasing, fixupHueLonger, fixupHueShorter, interpolatorSplineMonotone } from 'culori/fn';
+import { blend, filterDeficiencyDeuter, filterDeficiencyProt, fixupHueDecreasing, fixupHueIncreasing, fixupHueLonger, fixupHueShorter, interpolatorSplineMonotone, modeRgb, useMode } from 'culori/fn';
 import { Array, Effect, Function, Number, Option, Order, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { ColorError } from '#/errors';
 import { Pigment } from '#/pigment';
@@ -80,14 +80,9 @@ const MAPPINGS = { lightness: MapToL, gray: MapToGray, cusp: MapToCuspL, 'adapti
 const MODELS = { okhsl: { from: OKHSLToOKLab, to: OKLabToOKHSL }, okhsv: { from: OKHSVToOKLab, to: OKLabToOKHSV } };
 
 const DEFICIENCIES = {
-    ...Record.map({ protanopia: filterDeficiencyProt, deuteranopia: filterDeficiencyDeuter }, (filter) => (linear: readonly number[], severity: number) => {
-        const [r = 0, g = 0, b = 0] = linear;
-        const row = Math.min(9, Math.floor(severity * 10));
-        const simulated = (step: number) => {
-            const matrix = filter(step / 10)({ mode: 'rgb', r, g, b });
-            return [matrix.r, matrix.g, matrix.b];
-        };
-        return interpolate(simulated(row), simulated(row + 1), severity * 10 - row);
+    ...Record.map({ protanopia: filterDeficiencyProt, deuteranopia: filterDeficiencyDeuter }, (filter) => ([r = 0, g = 0, b = 0]: readonly number[], severity: number) => {
+        const simulated = filter(severity)({ mode: 'rgb', r, g, b });
+        return [simulated.r, simulated.g, simulated.b];
     }),
     tritanopia: (linear: readonly number[], severity: number) => interpolate(linear, cvd('lrgb', linear, 'tritan'), severity),
     achromatopsia: (linear: readonly number[], severity: number, luminance: number) => interpolate(linear, [luminance, luminance, luminance], severity),
@@ -168,18 +163,18 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         stops: Array.NonEmptyReadonlyArray<Color>,
         { space = 'oklch', spline = interpolatorSplineMonotone, hue = 'shorter', premultiplied = true }: { readonly space?: Color['space']; readonly spline?: (values: number[]) => (t: number) => number; readonly hue?: NonNullable<RangeOptions['hue']>; readonly premultiplied?: boolean } = {},
     ): ((t: number) => Color) => {
-        const { isPolar, coords } = SPACES[space];
+        const { isPolar, coords, hueIndex } = SPACES[space];
         const converted = (Array.isReadonlyArrayNonEmpty(Array.tailNonEmpty(stops)) ? stops : [...stops, ...stops]).map((stop) => stop.to(space));
         const alphas = converted.map((stop) => stop.alpha ?? 1);
         const weights = premultiplied ? alphas : alphas.map(() => 1);
         const fixup = ({ shorter: fixupHueShorter, longer: fixupHueLonger, increasing: fixupHueIncreasing, decreasing: fixupHueDecreasing, raw: Function.identity<number[]> } satisfies Record<NonNullable<RangeOptions['hue']>, (hues: number[]) => number[]>)[hue];
         const opacity = spline(alphas);
-        const channels = Record.values(coords).map(({ type }, index) =>
+        const channels = Record.values(coords).map((_, index) =>
             Option.map(
                 Array.findFirst(converted, (stop) => Option.fromNullishOr(stop.coords[index])),
                 (seed) => {
                     const values = Array.tailNonEmpty(Array.scan(converted, seed, (previous, stop) => stop.coords[index] ?? previous));
-                    return { angle: type === 'angle', curve: spline(type === 'angle' ? fixup(values) : values.map((value, i) => value * (weights[i] ?? 1))) };
+                    return spline(index === hueIndex ? fixup(values) : values.map((value, i) => value * (weights[i] ?? 1)));
                 },
             ),
         );
@@ -187,28 +182,19 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
             const at = Color.clampUnit(t);
             const alpha = Color.clampUnit(opacity(at));
             const [floor, divisor] = [isPolar ? 0 : Number.Number.NEGATIVE_INFINITY, premultiplied && alpha > 0 ? alpha : 1];
-            const [first = null, second = null, third = null] = channels.map(Option.match({ onNone: () => null, onSome: ({ angle, curve }) => (angle ? constrainAngle(curve(at)) : Math.max(floor, curve(at) / divisor)) }));
+            const [first = null, second = null, third = null] = channels.map((channel, index) => Option.match(channel, { onNone: () => null, onSome: (curve) => (index === hueIndex ? constrainAngle(curve(at)) : Math.max(floor, curve(at) / divisor)) }));
             return Color.of(space, [first, second, third], alpha);
         };
     };
 
-    static readonly blend = (layers: Array.NonEmptyReadonlyArray<Color>, mode: Extract<Parameters<typeof blend>[1], string> = 'normal'): Color => {
+    static readonly blend = (layers: Array.NonEmptyReadonlyArray<Color>, mode?: Parameters<typeof blend>[1]): Color => {
+        useMode(modeRgb);
         const composite = blend(
-            layers.map((layer) => {
+            Array.map(layers, (layer) => {
                 const [r = 0, g = 0, b = 0] = layer.to('srgb').coords.map((channel) => Color.clampUnit(channel ?? 0));
                 return { mode: 'rgb', r, g, b, alpha: layer.alpha ?? 1 };
             }),
-            Option.getOrElse(
-                Record.get<string, (backdrop: number, source: number) => number>(
-                    {
-                        'hard-light': (backdrop, source) => (source < 0.5 ? 2 * backdrop * source : 1 - 2 * (1 - backdrop) * (1 - source)),
-                        overlay: (backdrop, source) => (backdrop < 0.5 ? 2 * backdrop * source : 1 - 2 * (1 - backdrop) * (1 - source)),
-                    },
-                    mode,
-                ),
-                () => mode,
-            ),
-            'rgb',
+            mode,
         );
         return Color.of('srgb', [composite.r, composite.g, composite.b], composite.alpha ?? 1);
     };
