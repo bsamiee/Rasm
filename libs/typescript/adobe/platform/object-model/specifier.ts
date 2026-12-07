@@ -13,7 +13,7 @@ const Selector = Schema.TaggedUnion({
     Index: { index: Schema.Int },
     Key: { key: Schema.String.check(Schema.isPattern(/^[^="\]]+$/u)), value: Schema.Union([Schema.Int, Schema.String]) },
 });
-const Step = Schema.Struct({ separator: Schema.Literals(['/', '//']), kind: Schema.String.check(Schema.isPattern(/^@?[A-Za-z][\w-]*$/u)), selector: Schema.optionalKey(Selector) });
+class Step extends Schema.Opaque<Step>()(Schema.Struct({ separator: Schema.Literals(['/', '//']), kind: Schema.String.check(Schema.isPattern(/^@?[A-Za-z][\w-]*$/u)), selector: Schema.optionalKey(Selector) })) {}
 
 class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol }>('Specifier')(
     Schema.Struct({ steps: Schema.Array(Step), end: Step.pipe(Schema.NonEmptyArray, Schema.optionalKey) }).check(
@@ -63,8 +63,8 @@ const formatSelector = Selector.match({
     Index: ({ index }) => `[${index}]`,
     Key: ({ key, value }) => `[@${key}=${Predicate.isNumber(value) ? value : `"${value.replaceAll(QUOTE, String.raw`\$&`)}"`}]`,
 });
-const formatStep = ({ kind, selector }: typeof Step.Type): string => (selector === undefined ? kind : `${kind}${formatSelector(selector)}`);
-const formatSteps = (steps: readonly (typeof Step.Type)[]): string => (Array.isReadonlyArrayEmpty(steps) ? '/' : Array.map(steps, (step) => `${step.separator}${formatStep(step)}`).join(''));
+const formatStep = ({ kind, selector }: Step): string => (selector === undefined ? kind : `${kind}${formatSelector(selector)}`);
+const formatSteps = (steps: readonly Step[]): string => (Array.isReadonlyArrayEmpty(steps) ? '/' : Array.map(steps, (step) => `${step.separator}${formatStep(step)}`).join(''));
 const format = ({ steps, end }: typeof Specifier.Encoded): string => (end === undefined ? formatSteps(steps) : `(${formatSteps(steps)}${RANGE}${formatSteps(end)})`);
 const parseSteps = (text: string) => {
     const matches = [...text.matchAll(STEP)];
