@@ -207,8 +207,8 @@ function makePlatform($: EngineInterface) {
                     (slice) => call('process.send', program, () => $.process.send({ token, base64: slice.toBase64() })),
                     { discard: true },
                 ).pipe(Effect.when(Effect.succeed(bytes.byteLength > 0)));
-            const endInput = call('process.end', program, () => $.process.end({ token }));
-            const endOnDone = Effect.when(Effect.ignore(endInput), Effect.succeed(direct || (options.stdin.endOnDone ?? true)));
+            const endInput = Effect.ignore(call('process.end', program, () => $.process.end({ token })));
+            const endOnDone = Effect.when(endInput, Effect.succeed(direct || (options.stdin.endOnDone ?? true)));
             const readNext = call('process.read', program, () => $.process.read({ token, as: 'bytes' }));
             const exit = yield* Deferred.make<ProcessSpawnResult, PlatformError.PlatformError>();
             const running = exit.pipe(Deferred.isDone, Effect.map(Boolean.not));
@@ -221,11 +221,11 @@ function makePlatform($: EngineInterface) {
                 Effect.forkScoped({ startImmediately: true }),
             );
             yield* Match.value(input).pipe(
-                Match.when('ignore', () => Effect.ignore(endInput)),
+                Match.when('ignore', () => endInput),
                 Match.when(Stream.isStream, (stream) =>
                     Stream.runForEach(stream, send).pipe(
                         Effect.ensuring(endOnDone),
-                        Effect.catchCause((cause) => Effect.when(Deferred.failCause(exit, cause), Effect.succeed(!Cause.hasInterruptsOnly(cause)))),
+                        Effect.catchCause((cause) => exit.pipe(Deferred.failCause(cause), Effect.when(Effect.succeed(!Cause.hasInterruptsOnly(cause))))),
                         Effect.forkScoped({ startImmediately: true }),
                     ),
                 ),
