@@ -1,0 +1,36 @@
+@layer reset, tokens, base;
+
+/* --- [TOKENS] ----------------------------------------------------------------------- */
+
+@layer tokens {
+    :root {
+        --color-surface: light-dark(oklch(98.5% 0.003 106.4deg), oklch(17.5% 0.006 260deg));
+        --color-surface-subtle: light-dark(oklch(95.4% 0.004 106.5deg), oklch(22.5% 0.008 260deg));
+        --color-surface-elevated: light-dark(oklch(100% 0 0deg), oklch(25.5% 0.009 260deg));
+        --color-foreground: light-dark(oklch(20.8% 0.004 106.7deg), oklch(93.5% 0.005 106deg));
+        --color-muted: light-dark(oklch(52% 0.006 106.6deg), oklch(68% 0.008 260deg));
+        --color-border: light-dark(oklch(87.8% 0.007 106.5deg), oklch(34% 0.01 260deg));
+        --color-control-border: light-dark(oklch(63.1% 0.012 106.7deg), oklch(52% 0.012 260deg));
+        --color-accent: light-dark(oklch(54.1% 0.184 31.6deg), oklch(71% 0.175 34deg));
+        --color-accent-foreground: light-dark(oklch(98.5% 0.003 106.4deg), oklch(16% 0.006 260deg));
+        --color-danger: light-dark(oklch(53% 0.21 25deg), oklch(69% 0.19 25deg));
+        --color-danger-surface: light-dark(oklch(96% 0.025 25deg), oklch(24% 0.055 25deg));
+        --color-highlight: light-dark(oklch(93% 0.015 260deg), oklch(32% 0.02 260deg));
+        --color-scrim: light-dark(oklch(18% 0.005 260deg / 0.5), oklch(8% 0.005 260deg / 0.68));
+        --color-shadow: light-dark(oklch(0% 0 0deg / 0.12), oklch(0% 0 0deg / 0.4));
+        --duration-fast: 120ms;
+        --duration-normal: 180ms;
+        --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+        --focus-ring-width: 2px;
+        --focus-ring-offset: 2px;
+        --radius-sm: 0.25rem;
+        --radius-md: 0.375rem;
+        --space-1: 0.25rem;
+        --space-2: 0.5rem;
+        --space-3: 0.75rem;
+        --space-4: 1rem;
+        --space-6: 1.5rem;
+
+        color-scheme: light dark;
+    }
+}

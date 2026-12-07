@@ -1,0 +1,100 @@
+@layer reset, tokens, base;
+
+/* --- [RESET] ------------------------------------------------------------------------ */
+
+@layer reset {
+    *,
+    ::before,
+    ::after,
+    ::backdrop,
+    ::file-selector-button {
+        box-sizing: border-box;
+        padding: 0;
+        margin: 0;
+        border: 0 solid;
+    }
+
+    html {
+        line-height: 1.5;
+        tab-size: 4;
+    }
+
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6 {
+        font-size: inherit;
+        font-weight: inherit;
+    }
+
+    a {
+        color: inherit;
+        text-decoration: inherit;
+        touch-action: manipulation;
+    }
+
+    ol,
+    ul,
+    menu {
+        list-style-type: '';
+    }
+
+    img,
+    svg,
+    video,
+    canvas,
+    audio,
+    iframe,
+    embed,
+    object {
+        display: block;
+    }
+
+    img,
+    video {
+        max-inline-size: 100%;
+        block-size: auto;
+    }
+
+    button,
+    input,
+    select,
+    optgroup,
+    textarea,
+    ::file-selector-button {
+        font: inherit;
+        font-variation-settings: inherit;
+        font-feature-settings: inherit;
+        color: inherit;
+        letter-spacing: inherit;
+        touch-action: manipulation;
+        background: transparent;
+        border-radius: 0;
+    }
+
+    button:enabled:not([aria-disabled='true']),
+    summary {
+        cursor: pointer;
+    }
+
+    textarea {
+        resize: block;
+    }
+
+    dialog,
+    [popover] {
+        max-inline-size: none;
+        max-block-size: none;
+        padding: 0;
+        margin: 0;
+        color: inherit;
+        background: transparent;
+        border: 0;
+    }
+
+    [hidden]:not([hidden='until-found']) {
+        display: none !important;
+    }
+}
