@@ -2,11 +2,7 @@ import type { Element } from '@rasm/claude-harness/element';
 import { Engine } from '@rasm/claude-harness/engine';
 import { mount } from '@rasm/claude-harness/mount';
 import type { AgentReportInput, On } from 'claude-code';
-import { Context, Effect, Layer, Option, Record, Schema, Stream, SubscriptionRef } from 'effect';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Stance = 'running' | AgentReportInput['status'];
+import { Context, Effect, Layer, Option, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,22 +17,10 @@ const Survey = Schema.Struct({ question: Schema.String });
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Runs extends Context.Service<Runs>()('@rasm/sazandeh/skills/mod-ui/templates/runner-tool/Runs', {
-    make: SubscriptionRef.make<Record.ReadonlyRecord<string, { readonly agent: string; readonly stance: Stance }>>({}),
+    make: SubscriptionRef.make<Record.ReadonlyRecord<string, { readonly agent: string; readonly stance: 'running' | AgentReportInput['status'] }>>({}),
 }) {
     static readonly layer = Layer.effect(Runs, Runs.make);
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const launch = Effect.fnUntraced(function* (question: string, call: string, loop: Option.Option<string>) {
-    const [engine, held] = yield* Effect.all([Engine, Runs]);
-    const agent = yield* Effect.fromOption(Record.get(engine.plugin.agents, NAMES.agent));
-    const called = yield* engine.callTool({ tool: 'Agent', input: { subagent_type: agent, description: question.slice(0, 40), prompt: question }, ...Option.match(loop, { onNone: () => ({}), onSome: (agentId) => ({ agentId }) }) });
-    return yield* Option.match(Schema.decodeUnknownOption(Launched)(called), {
-        onNone: () => Effect.succeed({ deny: `${NAMES.tool}: refused, ${called.deny ?? called.text ?? 'Agent tool started no agent'}` }),
-        onSome: ({ result: { agentId } }) => held.pipe(SubscriptionRef.update(Record.set(call, { agent: agentId, stance: 'running' as const })), Effect.as({ result: `started ${NAMES.agent}\n  agent: ${agentId}` })),
-    });
-});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -55,7 +39,19 @@ function register(on: On) {
                 input: Survey,
                 description: 'Starts a read-only agent that answers a question from files of the working directory, returns its agent id at once, and reports to this loop when it ends',
                 isDeferred: false,
-                run: ({ question }, e) => Effect.catchNoSuchElement(launch(question, e.tool_use_id, Option.fromUndefinedOr(e.agentId))).pipe(Effect.map(Option.getOrElse(() => ({ deny: `${NAMES.tool}: refused, agent type ${NAMES.agent} is not registered` })))),
+                run: Effect.fnUntraced(
+                    function* ({ question }, e) {
+                        const [engine, held] = yield* Effect.all([Engine, Runs]);
+                        const agent = yield* Effect.fromOption(Record.get(engine.plugin.agents, NAMES.agent));
+                        const called = yield* engine.callTool({ tool: 'Agent', input: { subagent_type: agent, description: question.slice(0, 40), prompt: question }, ...Struct.pick(e, ['agentId']) });
+                        return yield* Option.match(Schema.decodeUnknownOption(Launched)(called), {
+                            onNone: () => Effect.succeed({ deny: `${NAMES.tool}: refused, ${called.deny ?? called.text ?? 'Agent tool started no agent'}` }),
+                            onSome: ({ result: { agentId } }) => held.pipe(SubscriptionRef.update(Record.set(e.tool_use_id, { agent: agentId, stance: 'running' as const })), Effect.as({ result: `started ${NAMES.agent}\n  agent: ${agentId}` })),
+                        });
+                    },
+                    Effect.catchNoSuchElement,
+                    Effect.map(Option.getOrElse(() => ({ deny: `${NAMES.tool}: refused, agent type ${NAMES.agent} is not registered` }))),
+                ),
             },
         },
         agents: {

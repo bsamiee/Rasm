@@ -131,7 +131,7 @@ mount(on, {
 - Tree helpers state their return type (`(call: Call): Element<Calls> =>`), or `_tag` widens to `string` and the tree fails to compile
 - Branches of `next()` and an own tree inside `Service.use` or `Effect.flatMap` state the union (`Effect.Effect<Element | RenderElement, PlatformError.PlatformError>`) or move into `Effect.gen`
 - Service keys follow the deterministic form `<package>/<path>/<Name>`, `<package>` the mod's `package.json` `name`, which the Effect language service checks
-- Nested calls take the pipe form the language service asks for: `held.pipe(SubscriptionRef.changes)`, `held.pipe(form, Effect.succeed)`
+- Nested calls take the pipe form the language service asks for: `held.pipe(SubscriptionRef.changes)`
 - Log lines are a fixed subject and `Effect.annotateLogs` values (`Effect.logWarning('ask failed', cause).pipe(Effect.annotateLogs({ url }))`), never an interpolated subject
 
 ## [04]-[STEPS]

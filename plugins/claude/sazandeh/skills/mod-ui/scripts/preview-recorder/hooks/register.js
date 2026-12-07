@@ -1,34 +1,26 @@
 const drawn = new Map();
 const dispatch = { count: 0 };
 const CHUNK = 9000;
-const HELD = 60_000;
-
-function plain(key, value) {
-    return key === 'press' || key === 'part' || key === 'uuid' ? undefined : value;
-}
 
 function same(left, right) {
     return JSON.stringify(left) === JSON.stringify(right);
 }
 
-/**
- * @param {unknown} before
- * @param {unknown} after
- */
-function changed(before, after) {
-    const [held, made] = [before, after].map((value) => new Map(Object.entries(typeof value === 'object' && value !== null ? value : {})));
-    const keys = new Set([...held.keys(), ...made.keys()]);
-    return Object.fromEntries([...keys].filter((key) => !same(held.get(key), made.get(key))).map((key) => [key, made.get(key) ?? null]));
-}
-
 async function observed($, e, next) {
     dispatch.count += 1;
     const order = dispatch.count;
-    const answer = await next(next.event === 'ui.toast' ? { ...e, timeoutMs: HELD } : e);
+    const answer = await next(next.event === 'ui.toast' ? { ...e, timeoutMs: 60_000 } : e);
     const engine = next.trace.find((link) => link.plugin === 'engine');
     const links = next.trace.filter((link) => link.plugin !== 'engine').map(({ plugin, outcome, reason }) => ({ plugin, outcome, reason }));
     const isRender = next.event === 'ui.render';
-    const rewrote = isRender && engine !== undefined ? changed(e.props, engine.received.props) : {};
+    const rewrote =
+        isRender && engine !== undefined
+            ? Object.fromEntries(
+                  Object.keys({ ...e.props, ...engine.received.props })
+                      .filter((key) => !same(e.props[key], engine.received.props[key]))
+                      .map((key) => [key, engine.received.props[key] ?? null]),
+              )
+            : {};
     const isAnswered = engine === undefined || !same(engine.returned, answer);
     const isFailed = links.some((link) => link.outcome !== 'returned' && link.outcome !== 'passed');
     const isChanged = [isAnswered, isFailed, Object.keys(rewrote).length > 0].includes(true);
@@ -36,7 +28,7 @@ async function observed($, e, next) {
         return answer;
     }
     const site = isRender ? { component: e.component, plugin: e.plugin, requestId: e.requestId, viewport: e.viewport, props: e.props } : e;
-    const body = JSON.stringify({ event: next.event, origin: next.origin.plugin, args: site, answer: isAnswered ? answer : undefined, rewrote, links }, plain);
+    const body = JSON.stringify({ event: next.event, origin: next.origin.plugin, args: site, answer: isAnswered ? answer : undefined, rewrote, links }, (key, value) => (['press', 'part', 'uuid'].includes(key) ? undefined : value));
     if (isRender) {
         const key = `${e.component}\u0000${e.plugin ?? ''}\u0000${e.requestId}`;
         if (drawn.get(key) === body) {

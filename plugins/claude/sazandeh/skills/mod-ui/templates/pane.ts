@@ -1,7 +1,7 @@
 import type { Element } from '@rasm/claude-harness/element';
 import { mount } from '@rasm/claude-harness/mount';
 import { Ui } from '@rasm/claude-harness/ui';
-import type { On, RenderPropsOf } from 'claude-code';
+import type { On } from 'claude-code';
 import { Context, Data, Duration, Effect, Layer, Option, Predicate, Record, Stream, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,58 +35,8 @@ class Calls extends Context.Service<Calls, { readonly held: SubscriptionRef.Subs
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const change = (update: (held: Held) => Held) => Calls.use(({ held }) => SubscriptionRef.update(held, update));
-const open = (id: string) => Ui.use(({ panes }) => panes.open({ id }));
-const close = (id: string) => Ui.use(({ panes }) => panes.close({ id }));
+const close = Ui.use(({ panes }) => panes.close({ id: PANES.form }));
 const summary = (held: Held) => held.counts.map(([stance, calls]) => `${calls.length} ${stance}`).join(' · ');
-const band = (held: Held): Drawn => ({
-    _tag: 'Box',
-    flexDirection: 'row',
-    gap: 1,
-    children: [{ _tag: 'Text', dimColor: true, children: summary(held) }, ...Record.values(PANES).map((id): Drawn => ({ _tag: 'Button', key: id, label: id, onPress: () => open(id) }))],
-});
-const row = (call: Call): Drawn => ({
-    _tag: 'Box',
-    key: call.key,
-    flexDirection: 'row',
-    gap: 2,
-    children: [
-        { _tag: 'Text', children: call.tool },
-        { _tag: 'Text', dimColor: true, wrap: 'truncate-end', children: [Option.getOrElse(call.agent, () => 'main'), ...Option.toArray(call.took).map((took) => Duration.format(Duration.millis(Math.round(Duration.toMillis(took)))))].join(' · ') },
-    ],
-});
-const list = (held: Held, placement: RenderPropsOf['Pane']['placement']): Drawn =>
-    placement === 'widget' || held.calls.length === 0
-        ? { _tag: 'Text', dimColor: held.calls.length === 0, children: held.calls.length === 0 ? 'no tool call ran in this session yet' : summary(held) }
-        : { _tag: 'Box', flexDirection: 'column', children: [{ _tag: 'Text', dimColor: true, children: summary(held) }, ...held.counts.flatMap(([stance, calls]): readonly Drawn[] => [{ _tag: 'Text', weight: 'semibold', children: stance }, ...calls.map(row)])] };
-const form = (held: Held): Drawn => ({
-    _tag: 'Box',
-    flexDirection: 'column',
-    children: [
-        { _tag: 'Text', children: `forget ${held.forgets} calls of ${Option.getOrElse(held.tool, () => 'every tool')}` },
-        { _tag: 'Select', key: 'stance', label: 'Stance', value: held.forgets, options: STANCES.map((stance) => ({ value: stance })), onSelect: (value) => change((kept) => new Held({ ...kept, forgets: STANCES.find((stance) => stance === value) ?? kept.forgets })) },
-        { _tag: 'Input', key: 'tool', label: 'Tool', placeholder: 'every tool', onSubmit: (value) => change((kept) => new Held({ ...kept, tool: Option.liftPredicate(value.trim(), Predicate.isTruthy) })) },
-        { _tag: 'Progress', label: 'Forgets', value: held.doomed.length, max: Math.max(held.calls.length, 1), valueText: `${held.doomed.length} of ${held.calls.length}` },
-        {
-            _tag: 'Box',
-            flexDirection: 'row',
-            gap: 2,
-            children: [
-                {
-                    _tag: 'Button',
-                    key: 'forget',
-                    label: 'Forget',
-                    variant: 'primary',
-                    onPress: () =>
-                        Effect.andThen(
-                            change((kept) => new Held({ ...kept, calls: kept.calls.filter((call) => !kept.doomed.includes(call)) })),
-                            close(PANES.form),
-                        ),
-                },
-                { _tag: 'Button', key: 'cancel', label: 'Cancel', role: 'dismiss', onPress: () => close(PANES.form) },
-            ],
-        },
-    ],
-});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -105,10 +55,64 @@ function register(on: On) {
         },
         render: {
             state: Stream.unwrap(Calls.use(({ held }) => Effect.succeed(held.pipe(SubscriptionRef.changes)))),
-            AbovePrompt: (e, held, next) => (e.props.hasSurvey || held.calls.length === 0 ? next() : held.pipe(band, Effect.succeed)),
+            AbovePrompt: (e, held, next) =>
+                e.props.hasSurvey || held.calls.length === 0
+                    ? next()
+                    : Effect.succeed<Drawn>({ _tag: 'Box', flexDirection: 'row', gap: 1, children: [{ _tag: 'Text', dimColor: true, children: summary(held) }, ...Record.values(PANES).map((id): Drawn => ({ _tag: 'Button', key: id, label: id, onPress: () => Ui.use(({ panes }) => panes.open({ id })) }))] }),
             Pane: {
-                [PANES.list]: { title: 'Calls', columns: 48, rows: 12, closeOnEscape: true, draw: (e, held) => Effect.succeed(list(held, e.props.placement)) },
-                [PANES.form]: { title: 'Forget', rows: 8, closeOnEscape: true, holdToasts: true, draw: (_e, held) => held.pipe(form, Effect.succeed) },
+                [PANES.list]: {
+                    title: 'Calls',
+                    columns: 48,
+                    rows: 12,
+                    closeOnEscape: true,
+                    draw: (e, held) =>
+                        Effect.succeed<Drawn>({
+                            _tag: 'Box',
+                            flexDirection: 'column',
+                            children: [
+                                { _tag: 'Text', dimColor: held.calls.length === 0 || e.props.placement !== 'widget', children: held.calls.length === 0 ? 'no tool call ran in this session yet' : summary(held) },
+                                ...(e.props.placement === 'widget' ? [] : held.counts).flatMap(([stance, calls]): readonly Drawn[] => [
+                                    { _tag: 'Text', weight: 'semibold', children: stance },
+                                    ...calls.map((call): Drawn => ({
+                                        _tag: 'Box',
+                                        key: call.key,
+                                        flexDirection: 'row',
+                                        gap: 2,
+                                        children: [
+                                            { _tag: 'Text', children: call.tool },
+                                            { _tag: 'Text', dimColor: true, wrap: 'truncate-end', children: [Option.getOrElse(call.agent, () => 'main'), ...Option.toArray(call.took).map((took) => Duration.format(Duration.millis(Math.round(Duration.toMillis(took)))))].join(' · ') },
+                                        ],
+                                    })),
+                                ]),
+                            ],
+                        }),
+                },
+                [PANES.form]: {
+                    title: 'Forget',
+                    rows: 8,
+                    closeOnEscape: true,
+                    holdToasts: true,
+                    draw: (_e, held) =>
+                        Effect.succeed<Drawn>({
+                            _tag: 'Box',
+                            flexDirection: 'column',
+                            children: [
+                                { _tag: 'Text', children: `forget ${held.forgets} calls of ${Option.getOrElse(held.tool, () => 'every tool')}` },
+                                { _tag: 'Select', key: 'stance', label: 'Stance', value: held.forgets, options: STANCES.map((stance) => ({ value: stance })), onSelect: (value) => change((kept) => new Held({ ...kept, forgets: STANCES.find((stance) => stance === value) ?? kept.forgets })) },
+                                { _tag: 'Input', key: 'tool', label: 'Tool', placeholder: 'every tool', onSubmit: (value) => change((kept) => new Held({ ...kept, tool: Option.liftPredicate(value.trim(), Predicate.isTruthy) })) },
+                                { _tag: 'Progress', label: 'Forgets', value: held.doomed.length, max: Math.max(held.calls.length, 1), valueText: `${held.doomed.length} of ${held.calls.length}` },
+                                {
+                                    _tag: 'Box',
+                                    flexDirection: 'row',
+                                    gap: 2,
+                                    children: [
+                                        { _tag: 'Button', key: 'forget', label: 'Forget', variant: 'primary', onPress: () => change((kept) => new Held({ ...kept, calls: kept.calls.filter((call) => !kept.doomed.includes(call)) })).pipe(Effect.andThen(close)) },
+                                        { _tag: 'Button', key: 'cancel', label: 'Cancel', role: 'dismiss', onPress: () => close },
+                                    ],
+                                },
+                            ],
+                        }),
+                },
             },
         },
     });

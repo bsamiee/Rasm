@@ -17,32 +17,6 @@ class Asking extends Context.Service<Asking, { readonly url: SubscriptionRef.Sub
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const held = (url: Option.Option<string>) => Asking.use((asking) => SubscriptionRef.set(asking.url, url));
-const decide = (url: string) =>
-    Ui.use((ui) =>
-        ui.ask({
-            question: `Fetch ${url}?`,
-            header: 'Fetch',
-            options: [
-                { label: 'Fetch', description: 'Run the call as the model wrote it' },
-                { label: 'Skip', description: 'Refuse it, and the model reads the refusal' },
-            ],
-        }),
-    ).pipe(
-        Effect.timeoutOption(WAIT),
-        Effect.map(
-            Option.match({
-                onNone: () => Option.some(`no answer in ${Duration.format(WAIT)}`),
-                onSome: Ui.Answer.$match({
-                    Picked: ({ labels }) => (labels.includes('Fetch') ? Option.none() : Option.some('person skipped it')),
-                    Other: ({ text }) => Option.some(`person answered: ${text}`),
-                    Noted: ({ notes }) => Option.some(`person noted: ${notes}`),
-                    Declined: () => Option.some('person dismissed the question'),
-                }),
-            }),
-        ),
-        Effect.ensuring(held(Option.none())),
-        Effect.catch((error) => Effect.as(Effect.logWarning('ask failed', error).pipe(Effect.annotateLogs({ url })), Option.some('question not asked'))),
-    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -54,7 +28,31 @@ function register(on: On) {
                 e.tool === 'WebFetch'
                     ? Effect.gen(function* () {
                           yield* held(Option.some(e.url));
-                          const refused = yield* decide(e.url);
+                          const refused = yield* Ui.use((ui) =>
+                              ui.ask({
+                                  question: `Fetch ${e.url}?`,
+                                  header: 'Fetch',
+                                  options: [
+                                      { label: 'Fetch', description: 'Run the call as the model wrote it' },
+                                      { label: 'Skip', description: 'Refuse it, and the model reads the refusal' },
+                                  ],
+                              }),
+                          ).pipe(
+                              Effect.timeoutOption(WAIT),
+                              Effect.map(
+                                  Option.match({
+                                      onNone: () => Option.some(`no answer in ${Duration.format(WAIT)}`),
+                                      onSome: Ui.Answer.$match({
+                                          Picked: ({ labels }) => (labels.includes('Fetch') ? Option.none() : Option.some('person skipped it')),
+                                          Other: ({ text }) => Option.some(`person answered: ${text}`),
+                                          Noted: ({ notes }) => Option.some(`person noted: ${notes}`),
+                                          Declined: () => Option.some('person dismissed the question'),
+                                      }),
+                                  }),
+                              ),
+                              Effect.ensuring(held(Option.none())),
+                              Effect.catch((error) => Effect.as(Effect.logWarning('ask failed', error).pipe(Effect.annotateLogs({ url: e.url })), Option.some('question not asked'))),
+                          );
                           return yield* Option.match(refused, { onNone: () => next(e), onSome: (reason) => Effect.succeed({ deny: `WebFetch ${e.url}: refused, ${reason}` }) });
                       })
                     : next(e),
