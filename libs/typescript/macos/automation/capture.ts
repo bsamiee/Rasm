@@ -9,6 +9,7 @@ import { ApplicationFailure } from '#/failure';
 const RecognizedText = Schema.Struct({
     text: Schema.String,
     frame: Element.Frame,
+    imageFrame: Element.Frame,
     enabled: Schema.Boolean,
 });
 const RecognizedBarcode = Schema.Struct({

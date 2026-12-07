@@ -7,11 +7,12 @@ import Vision
 
 struct RecognizedText: Encodable, Hashable, Sendable {
     private enum CodingKeys: CodingKey {
-        case text, frame, enabled
+        case text, frame, imageFrame, enabled
     }
 
     let text: String
     let frame: CGRect
+    let imageFrame: CGRect
     let enabled: Bool
     let trailing: Bool
 }
@@ -72,6 +73,7 @@ extension Recognition {
 
     static func recognize(
         in image: CGImage,
+        delivered: CGSize? = nil,
         frame: CGRect,
         language: Locale.Language,
         labels: Set<String> = [],
@@ -120,6 +122,7 @@ extension Recognition {
             RecognizedText(
                 text: row.text,
                 frame: row.box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY),
+                imageFrame: row.box.toImageCoordinates(delivered ?? pixels, origin: .upperLeft),
                 enabled: contrast >= threshold,
                 trailing: row.trailing,
             )

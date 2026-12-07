@@ -444,13 +444,13 @@ extension ApplicationSession {
                 group.addTask {
                     let built = await Result { () async throws(ApplicationFailure) -> Capture in
                         let (raw, planned) = try entry.get()
+                        let sized: CGImage = if recognizeText, let longestSide { try raw.scaled(longestSide: longestSide) } else { raw }
                         let recognized: Recognition? =
                             if let targetLanguage {
-                                try await Recognition.recognize(in: raw, frame: planned.frame, language: targetLanguage)
+                                try await Recognition.recognize(in: raw, delivered: CGSize(width: sized.width, height: sized.height), frame: planned.frame, language: targetLanguage)
                             } else {
                                 nil
                             }
-                        let sized: CGImage = if recognizeText, let longestSide { try raw.scaled(longestSide: longestSide) } else { raw }
                         let marked: CGImage = try sized.draw(annotations, in: planned.frame)
                         return Capture(
                             image: marked,
