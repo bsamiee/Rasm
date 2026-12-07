@@ -52,8 +52,8 @@ Pull-based streaming and declarative recurrence:
 - `Stream<A, E, R>` models pull-based async sequences (`make`, `fromIterable`, `paginate`, `mapEffect`, `decodeText`, `interruptWhen`, `runLast`)
 - `Channel` provides the low-level bidirectional streaming primitive underneath `Stream` and `Sink`; `ChannelSchema` types serialized channels
 - `Sink` consumes stream chunks (`collectAll`, `fold`, `forEach`, `head`, `last`, `count`)
-- `Pull` exposes chunk-by-chunk pull evaluation (`Pull.isHaltCause`, `Pull.catchHalt`) for custom stream adapters
-- `Schedule` defines retry and repeat policies (`exponential`, `spaced`, `jittered`, `upTo`, `recurs`, `whileInput`, `cron`, `andThen`, `union`)
+- `Pull` exposes chunk-by-chunk pull evaluation (`Pull.isDoneCause`, `Pull.catchDone`) for custom stream adapters
+- `Schedule` defines retry and repeat policies (`exponential`, `spaced`, `jittered`, `upTo`, `recurs`, `while`, `cron`, `concat`, `min`, `max`)
 
 ## [05]-[CONCURRENCY_AND_STM]
 
@@ -67,7 +67,7 @@ Fiber coordination primitives and Software Transactional Memory (`Tx*`):
 |  [04]   | STM collections | `TxChunk`, `TxHashMap`, `TxHashSet`, `TxQueue`, `TxPriorityQueue`, `TxPubSub`               |
 |  [05]   | STM locks       | `TxSemaphore`, `TxReentrantLock`                                                            |
 
-- `Effect.atomic` runs a block of `Tx*` operations as one isolated ACID transaction, automatically retrying on conflict (`TxRef.retry`)
+- `Effect.tx` runs a block of `Tx*` operations as one isolated ACID transaction, automatically retrying on conflict (`Effect.txRetry`)
 - `Request` and `RequestResolver` batch and deduplicate concurrent lookups per fiber step
 
 ## [06]-[SCHEMAS_AND_COMPILERS]

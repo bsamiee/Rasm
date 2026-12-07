@@ -26,9 +26,9 @@ Registry and atom semantics:
 ## [02]-[UI_ATOM_BRIDGE]
 
 `UiAtom` in `effect/ui` connects `effect/reactivity` atoms to MVU components without ancestor providers:
-- `UiAtom.share(name, atom, schema?)` produces a `SharedKey` (`UiAtom.Shared` or `UiAtom.Writable`) listed in a component's `reads`
+- `UiAtom.share(atom, { name, schema? })` produces a `SharedKey` (`UiAtom.Shared` or `UiAtom.Writable`) listed in a component's `reads`
 - Readers resolve `AtomRegistry` from their own services; subtrees given distinct `AtomRegistry` layers stay isolated
 - `UiAtom.Writable.set(value)` and `UiAtom.Shared.refresh()` return silent `UiAtom.Write` commands (`${name}.set`, `${name}.refresh`)
-- `UiAtom.family(name, atomFamily)` shares a parameterized `Atom.family` as one key where each reader picks its member via `select(model, props)`
+- `UiAtom.family(family, { name, schema? })` shares a parameterized `Atom.family` as one key where readers pick members via `select(model, props)`
 - `Story` and `Scene` tests override shared atom values directly via `.shared(Key, value)`
 - `UiAtom` state does not SSR-dehydrate via `HtmlServer.serializeState`; pass bootstrap data as root `props` (`includeProps: true`)

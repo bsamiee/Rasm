@@ -6,18 +6,18 @@ Database query execution, schema decoding, migrations, batching, and 11 cataloge
 
 `effect/sql` exports 9 barrel modules and subpath `effect/sql/MigratorFileSystem`:
 
-| [INDEX] | [MODULE]             | [ROLE]                                                                                           |
-| :-----: | :------------------- | :----------------------------------------------------------------------------------------------- |
-|  [01]   | `SqlClient`          | Tagged template query service (`sql\`...\``, `withTransaction`, `batch`, `safe`, `reserve`)      |
-|  [02]   | `Statement`          | Parameterized SQL builder (`insert`, `update`, `in`, `and`, `or`, `csv`, `CurrentTransformer`)   |
-|  [03]   | `SqlConnection`      | Low-level driver connection contract (`execute`, `executeRaw`, `executeStream`, `executeValues`) |
-|  [04]   | `SqlError`           | Tagged SQL error carrying cause and driver-mapped reasons                                        |
-|  [05]   | `SqlSchema`          | Typed query wrappers (`findOne`, `findAll`, `single`, `void`) decoding rows via `Schema`         |
-|  [06]   | `SqlModel`           | CRUD repository generator (`makeRepository`, `makeDataLoaders`) over `Model.Class`               |
-|  [07]   | `SqlResolver`        | Batched `RequestResolver` helpers (`ordered`, `grouped`, `findById`, `void`) preventing N+1      |
-|  [08]   | `SqlStream`          | Cursor-backed streaming query execution over `Stream`                                            |
-|  [09]   | `Migrator`           | Ordered schema migration runner (`run`, `fromRecord`, `fromBabelGlob`, `MigrationError`)         |
-|  [10]   | `MigratorFileSystem` | Filesystem migration loader (`effect/sql/MigratorFileSystem`) over `FileSystem`                  |
+| [INDEX] | [MODULE]             | [ROLE]                                                                                                |
+| :-----: | :------------------- | :---------------------------------------------------------------------------------------------------- |
+|  [01]   | `SqlClient`          | Tagged template query service (`sql\`...\``, `insert`, `update`, `in`, `withTransaction`, `batch`)    |
+|  [02]   | `Statement`          | Parameterized SQL helpers (`and`, `or`, `csv`, `CurrentTransformer`, `recordInsertHelper`)            |
+|  [03]   | `SqlConnection`      | Low-level driver connection contract (`execute`, `executeRaw`, `executeStream`, `executeValues`)      |
+|  [04]   | `SqlError`           | Tagged SQL error carrying cause and driver-mapped reasons                                             |
+|  [05]   | `SqlSchema`          | Typed query wrappers (`findAll`, `findNonEmpty`, `findOne`, `findOneOption`) decoding via `Schema`    |
+|  [06]   | `SqlModel`           | CRUD repository and resolver generators (`makeRepository`, `makeResolvers`) over `Model.Class`        |
+|  [07]   | `SqlResolver`        | Batched `RequestResolver` helpers (`request`, `ordered`, `grouped`, `findById`) preventing N+1        |
+|  [08]   | `SqlStream`          | Cursor-backed streaming query execution over `Stream`                                                 |
+|  [09]   | `Migrator`           | Ordered schema migration runner (`make`, `fromGlob`, `fromBabelGlob`, `fromRecord`, `MigrationError`) |
+|  [10]   | `MigratorFileSystem` | Filesystem migration loader (`effect/sql/MigratorFileSystem`) over `FileSystem`                       |
 
 `SqlClient.batch` contract:
 - Executes an array of statements under one tracing span on the active transaction (empty batch returns `[]` without acquiring)

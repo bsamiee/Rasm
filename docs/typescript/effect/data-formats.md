@@ -45,16 +45,16 @@ Parser notes and workspace rules:
 
 ## [03]-[GRAPHQL]
 
-`effect/graphql` exports 7 modules for schema-typed GraphQL servers and clients, paired with `@effect/graphql-generator@4.2.1`:
+`effect/graphql` exports 7 modules for schema-typed GraphQL clients, paired with `@effect/graphql-generator@4.2.1`:
 
-| [INDEX] | [MODULE]             | [ROLE]                                                                    |
-| :-----: | :------------------- | :------------------------------------------------------------------------ |
-|  [01]   | `GraphQL`            | Operation definitions (`query`, `mutation`, `subscription`) over `Schema` |
-|  [02]   | `GraphQLGroup`       | Composes GraphQL operations with shared middleware and error unions       |
-|  [03]   | `GraphQLResolver`    | Implements field and operation resolvers inside Effect layers             |
-|  [04]   | `GraphQLMiddleware`  | Request-scoped auth, tracing, and context injection                       |
-|  [05]   | `GraphQLProtocol`    | HTTP and WebSocket subscription wire protocol handlers                    |
-|  [06]   | `GraphQLClient`      | Typed GraphQL client executing operations over `HttpClient`               |
-|  [07]   | `GraphQLClientError` | Typed GraphQL transport, HTTP, and operation errors                       |
+| [INDEX] | [MODULE]             | [ROLE]                                                                        |
+| :-----: | :------------------- | :---------------------------------------------------------------------------- |
+|  [01]   | `GraphQL`            | Operation definitions (`query`, `mutation`, `subscription`) over `Schema`     |
+|  [02]   | `GraphQLGroup`       | Composes GraphQL operations with shared middleware and error unions           |
+|  [03]   | `GraphQLResolver`    | Batches `GraphQLClient` calls via `RequestResolver` inside Effect layers      |
+|  [04]   | `GraphQLMiddleware`  | Request-scoped auth, tracing, and context injection                           |
+|  [05]   | `GraphQLProtocol`    | Client wire protocols (`layerHttp`, `layerWebSocket`) for queries and streams |
+|  [06]   | `GraphQLClient`      | Typed GraphQL client executing operations over `HttpClient`                   |
+|  [07]   | `GraphQLClientError` | Typed GraphQL transport, HTTP, and operation errors                           |
 
 `@effect/graphql-generator@4.2.1` provides CLI binary `graphqlgen` to emit typed `effect/graphql` operations and `Schema` models from `.graphql` documents.

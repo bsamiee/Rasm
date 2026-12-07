@@ -14,7 +14,7 @@ Typed RPC procedures, streaming serialization, NDJSON patch, and bidirectional s
 |  [04]   | `RpcMessage`       | Wire envelope schemas (`Request`, `Exit`, `Chunk`, `Interrupt`, `Ack`, `Pong`)                                     |
 |  [05]   | `RpcMiddleware`    | Typed client and server middleware injecting request context or enforcing auth                                     |
 |  [06]   | `RpcSerialization` | Wire codecs (`layerJson`, `layerNdjson`, `layerNdjsonWith`, `layerJsonRpc`, `layerNdJsonRpc`, `layerSchemaBinary`) |
-|  [07]   | `RpcServer`        | Serves `RpcGroup` handlers over HTTP (`layerProtocolHttp`), WebSocket (`layerProtocolSocket`), or worker           |
+|  [07]   | `RpcServer`        | Serves `RpcGroup` (`layerProtocolHttp`, `layerProtocolWebsocket`, `layerProtocolSocketServer`, stdio, worker)      |
 |  [08]   | `RpcClient`        | Typed client (`make`, `layerProtocolHttp`, `layerProtocolSocket`, `layerProtocolWorker`)                           |
 |  [09]   | `RpcClientError`   | Client transport, protocol, and decode error types                                                                 |
 |  [10]   | `RpcWorker`        | Worker protocol transport integrating `effect/workers` with `RpcClient` and `RpcServer`                            |
@@ -43,4 +43,4 @@ Socket lifecycle rules:
 - `Socket.readerBytes` and `Socket.readerString` return scoped chunk pullers yielding `NonEmptyReadonlyArray` batches
 - `Socket.WebSocketConstructor` decouples WebSocket consumers (`RpcClient`, `DevToolsHeadless.layerWebSocket`) from global `WebSocket`
 - `Socket.CloseEvent` separates normal close codes from `SocketError` transport failures
-- `DatagramSocket` models `Open`, `Read`, `Write`, `Closed`, and `Unsupported` reasons under `DatagramSocketError`
+- `DatagramSocketError` reason classes are `DatagramSocket{Open,Read,Write,Closed,Unsupported}Error`

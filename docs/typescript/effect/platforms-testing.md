@@ -23,14 +23,14 @@ Subpath-only import contract:
 
 `effect/testing` exports 4 deterministic test services, complemented by `effect/Random` and `effect/Arbitrary`:
 
-| [INDEX] | [MODULE]                      | [ROLE]                                                                                         |
-| :-----: | :---------------------------- | :--------------------------------------------------------------------------------------------- |
-|  [01]   | `effect/testing/TestClock`    | Virtual clock (`adjust`, `setTime`, `layer`) advancing timers and schedules without wall time  |
-|  [02]   | `effect/testing/TestConsole`  | In-memory console capture (`output`, `logLines`, `errorLines`, `layer`)                        |
-|  [03]   | `effect/testing/TestSchema`   | Schema codec round-trip and decode/encode failure assertion harness                            |
-|  [04]   | `effect/testing/TestTerminal` | Scriptable TTY input and output capture for `effect/cli` and terminal tests                    |
-|  [05]   | `effect/Random`               | Deterministic PRNG via `Random.withSeed(seed)` (replaces v3 `TestRandom`)                      |
-|  [06]   | `effect/Arbitrary`            | Native property-based testing (`schema`, `checkEffect`, `sampleEffect`, `Replay`, `Falsified`) |
+| [INDEX] | [MODULE]                      | [ROLE]                                                                                            |
+| :-----: | :---------------------------- | :------------------------------------------------------------------------------------------------ |
+|  [01]   | `effect/testing/TestClock`    | Virtual clock (`adjust`, `setTime`, `layer`) advancing timers and schedules without wall time     |
+|  [02]   | `effect/testing/TestConsole`  | Console (`logLines`, `errorLines`, `warnLines`, `infoLines`, `debugLines`, `traceLines`, `layer`) |
+|  [03]   | `effect/testing/TestSchema`   | Schema codec round-trip and decode/encode failure assertion harness                               |
+|  [04]   | `effect/testing/TestTerminal` | Scriptable TTY input and output capture for `effect/cli` and terminal tests                       |
+|  [05]   | `effect/Random`               | Deterministic PRNG via `Random.withSeed(seed)` (replaces v3 `TestRandom`)                         |
+|  [06]   | `effect/Arbitrary`            | Native property-based testing (`schema`, `checkEffect`, `sampleEffect`, `Replay`, `Falsified`)    |
 
 ## [03]-[VITEST_DOCTEST_DOCGEN]
 
@@ -46,4 +46,4 @@ Testing and documentation packages pinned at `4.2.1` in `pnpm-workspace.yaml`:
 - `it.effect` runs inside a `Scope` with `TestClock`; `it.live` uses the real system `Clock`
 - `layer(Layer)` shares one built layer across a `describe` block with scoped teardown
 - `it.prop` and `it.effect.prop` accept `Schema` or `Arbitrary` tuples and keyed records directly
-- `addEqualityTesters()` registers Effect `Equal.equals` structural equality with Vitest `expect`
+- `addEqualityTesters()` calls `expect.addEqualityTesters([])` in `@effect/vitest@4.2.1` and registers no testers; convert `Equal` values to arrays

@@ -6,31 +6,31 @@ Declarative MVU runtime, HTML host, SSR, hydration, DevTools, OpenTUI terminal h
 
 `effect/ui` exports 21 host-independent modules:
 
-| [INDEX] | [MODULE]           | [ROLE]                                                                                   |
-| :-----: | :----------------- | :--------------------------------------------------------------------------------------- |
-|  [01]   | `Component`        | MVU component constructors (`make`, `init`, `update`, `view`, `onPropsChange`, `shares`) |
-|  [02]   | `View`             | Element tree AST, keyed children, `View.Elements` host constraint                        |
-|  [03]   | `Command`          | Side-effect commands returned from `init` and `update`                                   |
-|  [04]   | `Subscription`     | Scoped event streams bound to component lifecycle                                        |
-|  [05]   | `Mount`            | Scoped host-element lifecycle (`Mount.make`, `Mount.makeStream`)                         |
-|  [06]   | `Feature`          | Composable logic slices merged into `Component.make`                                     |
-|  [07]   | `Head`             | Host-neutral document head metadata (title, meta, links)                                 |
-|  [08]   | `Renderer`         | Core diffing kernel and `Renderer.State` snapshot serialization                          |
-|  [09]   | `MessageLog`       | Wire-encoded update log (`WireHost`, `structural`) read by DevTools and tests            |
-|  [10]   | `Query`            | Effect-backed async queries with caching, invalidation, and stale tracking               |
-|  [11]   | `QueryPersistence` | Backing storage adapter for persisting `Query` caches                                    |
-|  [12]   | `Route`            | Typed route patterns, codecs, and URL builders                                           |
-|  [13]   | `Router`           | Route table, `Router.Routes`, navigation commands, and active route state                |
-|  [14]   | `RouterStack`      | Stack-based navigation (`Entry`, `Stack`, `Navigation`, `layer`, `props`, `Screens`)     |
-|  [15]   | `UiAtom`           | Bridge sharing `effect/reactivity` `Atom` values (`share`, `family`, `set`, `refresh`)   |
-|  [16]   | `UiHttpApi`        | Typed `Query` and `Command` bindings over `effect/http-api` clients                      |
-|  [17]   | `UiRpc`            | Typed `Query` and `Command` bindings over `effect/rpc` clients                           |
-|  [18]   | `UiSchema`         | Schema helpers for UI models and props codecs                                            |
-|  [19]   | `UiStruct`         | Structural equality and lens helpers for component models                                |
-|  [20]   | `Validation`       | Field and form validation rules, issues, and touched/dirty tracking                      |
-|  [21]   | `Virtualizer`      | Host-neutral virtualized window math for lists and grids                                 |
+| [INDEX] | [MODULE]           | [ROLE]                                                                                             |
+| :-----: | :----------------- | :------------------------------------------------------------------------------------------------- |
+|  [01]   | `Component`        | MVU constructors (`define(...).make(...)`, `init`, `update`, `view`, `onPropsChange`, `shares`)    |
+|  [02]   | `View`             | Element tree AST, keyed children, `View.Elements` host constraint                                  |
+|  [03]   | `Command`          | Side-effect commands returned from `init` and `update`                                             |
+|  [04]   | `Subscription`     | Scoped event streams bound to component lifecycle                                                  |
+|  [05]   | `Mount`            | Scoped host-element lifecycle (`Mount.make`, `Mount.makeStream`)                                   |
+|  [06]   | `Feature`          | Layer-swapped service-injected components (`Feature.Service`) rendered via `<Feature>.render(...)` |
+|  [07]   | `Head`             | Host-neutral document head metadata (title, meta, links)                                           |
+|  [08]   | `Renderer`         | Core diffing kernel and `Renderer.State` snapshot serialization                                    |
+|  [09]   | `MessageLog`       | Wire-encoded update log (`WireHost`, `structural`) read by DevTools and tests                      |
+|  [10]   | `Query`            | Effect-backed async queries with caching, invalidation, and stale tracking                         |
+|  [11]   | `QueryPersistence` | Backing storage adapter for persisting `Query` caches                                              |
+|  [12]   | `Route`            | Typed route patterns, codecs, and URL builders                                                     |
+|  [13]   | `Router`           | Route table, `Router.Routes`, navigation commands, and active route state                          |
+|  [14]   | `RouterStack`      | Stack-based navigation (`Entry`, `Stack`, `Navigation`, `layer`, `props`, `Screens`)               |
+|  [15]   | `UiAtom`           | Bridge sharing `effect/reactivity` `Atom` values (`share`, `family`, `set`, `refresh`)             |
+|  [16]   | `UiHttpApi`        | Typed `Query` and `Command` bindings over `effect/http-api` clients                                |
+|  [17]   | `UiRpc`            | Typed `Query` and `Command` bindings over `effect/rpc` clients                                     |
+|  [18]   | `UiSchema`         | Schema helpers for UI models and props codecs                                                      |
+|  [19]   | `UiStruct`         | Structural equality and lens helpers for component models                                          |
+|  [20]   | `Validation`       | Field and form validation rules, issues, and touched/dirty tracking                                |
+|  [21]   | `Virtualizer`      | Host-neutral virtualized window math for lists and grids                                           |
 
-`Component.make` lifecycle rules:
+`Component.define(...).make(...)` lifecycle rules:
 - `onPropsChange(props, previous)` returns `Msg | undefined` whenever parent props change, skipping equal props
 - Commands returned from `onPropsChange` defer until instance sync completes, and exceeding 100 chained prop updates throws
 - `shares` and `reads` propagate typed values down component trees; `UiAtom.share` reads `AtomRegistry` from services without an ancestor provider
@@ -68,6 +68,8 @@ SSR, hydration, and CSP3 rules in Rasm:
 - Replace Vite `noncePlaceholder` on template shells before interpolating `rendered.html` or `rendered.state` to block nonce exfiltration
 - `@rasm/web-hosting/http/security` scopes style nonces to `style-src-elem`, keeping `style-src-attr 'unsafe-inline'` for positioning
 - Keep `<html lang="...">` as single `lang` owner in shell templates; omit duplicate `HtmlHead.lang` calls
+- `@rasm/color/scheme` (`ColorScheme`) derives contrast-verified light/dark OKLCH palettes; `@rasm/color/terminal` (`TerminalColor`) quantizes them
+- `@rasm/web-ui/styles/theme` (`WebTheme`) emits `ColorScheme` CSS tokens and head styles; `@rasm/web-ui/icons/sprite` (`SpriteIcon`) draws sprites
 
 ## [03]-[TESTING]
 
@@ -113,7 +115,7 @@ DevTools configuration:
 
 `@rasm/tui` builds Rasm terminal apps over `@effect/ui-opentui` and `@effect/ui-devtools` (one export per module):
 - `./error` (`TuiError`): `Capability`, `Launch`, `Clipboard`, `DevTools` reasons with `ErrorReporter.severity`
-- `./theme/tokens` (`TuiTokens`): `NO_COLOR`-aware `dark`, `light`, `monochrome` presets, style builders, and color depth schemas
+- `./theme/tokens` (`TuiTokens`): `fromScheme`, `derive`, `resolve` over `ColorScheme` and `TerminalColor.quantize`, with `NO_COLOR` monochrome
 - `./runtime/host` (`TuiHost`): capabilities, theme, `OpenTuiHost.run`, `RouterStack`, `NodeTelemetry`, signal teardown, `DevToolsHeadless`
 - `./patterns/shell` (`AppShell`): header, `RouterStack.Screens`, sidebar/inspector panels, status bar, `Tab`/`Shift+Tab` focus cycling
 - `./patterns/list` (`SelectableList`): scrollable list with vim/arrow keys, `AsyncResult` states, and `OpenTuiCommand.scrollTo`
