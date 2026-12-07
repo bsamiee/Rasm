@@ -59,7 +59,7 @@ Sessions run one loop of small passes, notes kept in one session scratch folder:
 
 Passes start once the read ends, and large files reach their smaller form across many passes, each committing working code:
 - Order: internal declarations before exports, exports before structure, as exporting or moving junk spends a pass a later cut repeats
-- Easiest: forms one reread proves (alias read once, name pair, wrapper, unread field) before rebuilds needing a package read
+- Easiest: forms one reread proves (forwarded alias, name pair, wrapper, unread field) before rebuilds needing a package read
 - Owner: questions wait for the pass whose fork needs them, never a findings report or layout question before the first commit
 - Scope: findings of other categories wait in session notes with their site, and any finding one rebuild removes lands in that pass
 - Failure: cause read from its diagnostic before next edit, and same failure twice restores pass edits and records evidence new designs need
@@ -67,7 +67,7 @@ Passes start once the read ends, and large files reach their smaller form across
 ## [04]-[UNIT]
 
 Units hold one cause and every declaration, reader, and contract that must change to remove it, at sizes one whole read keeps in view and one check proves:
-- Size: one form of finding (aliases read once, name pairs, wrappers) across every target file, with every reader and like-work site
+- Size: one form of finding (forwarded aliases, name pairs, wrappers) across every target file, with every reader and like-work site
 - Upstream: causes upstream move their unit there, every consumer rebuilt in one pass before any downstream change
 - Products: like work in more than one product goes to one member of their field's library, never one product importing another
 - Forks: representations only capability, policy, or preference decides go to `sazandeh:ask` with each option's cost once their pass begins
@@ -142,9 +142,9 @@ Redundant code repeats another declaration, or states facts no sink receives (an
 ### [07.2]-[TYPES]
 
 Types follow states listed first, independent facts forming product types, exclusive states sum types, and behavior differing by parameter one parameterized type. Fewer, richer objects replace many weak ones, and passes rebuild consumers to their shape:
-- Type alias or interface read once, or read only to build another type (`Rows` read by `Render` alone) -> inlined into its reader
-- One concept under a name pair (`X` beside `Xs`, `x`, `makeX`, `XOf`) -> one declaration sharing type and value name, its builder a static
-- Pair a host or API keeps apart, proved by one compiler or validator run -> kept, its builder named by its verb and its type derived from it
+- Alias or interface forwarding an existing shape -> infer it or refer to its source at the reader
+- Names stating the same fact (`X` beside `Xs`, `x`, `makeX`, `XOf`) -> one owner, with derived forms where readers need them
+- Distinct type and value roles, or declarations required by a host or API -> kept without copying fields
 - Struct or interface per variant, or booleans encoding exclusive modes -> one tagged union over valid states, each case's data as its fields
 - Optional fields set together -> one optional record
 - Hand-written type restating value, builder, host, or package declaration -> type derived from its source, boundary decode where none exists
@@ -210,7 +210,7 @@ Exports state capability once, under one name per concept, at the narrowest visi
 - Operations exported one by one beside their concept's object -> members of the object, or file-private where one reader holds them
 - Exported constant or string constant -> derived at each reader from its source, or file-private
 - Readers re-deriving unexported type -> type exported once, each re-derivation deleted
-- Type and value of one concept under different names -> one name under one export
+- Repeated exports for one capability -> export its owner, sharing a name when callers need both type and value
 - Export letting readers change module state -> module-private, readers on its operations
 - Dependency row after its last import goes -> removed, catalog row kept
 

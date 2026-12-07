@@ -2,29 +2,26 @@
 
 ## [01]-[DERIVED_TYPES]
 
-Return types infer from the body, and every type a consumer names derives at its use from the value owning it. Annotations stay where they add a fact (a parameter, a recursive return, `unknown` over a host `any`, a host type checking an object literal), and one restating an inferred type goes. Packages export the owning value in place of a type:
+Use inference when it preserves the needed type. Keep named types that state independent contracts and annotations that fix a boundary or supply information inference lacks (parameters, recursive returns, `unknown` over a host `any`). Derive required types from their existing declarations:
 
-| [INDEX] | [OWNER]            | [DERIVED_TYPE]                                                                   |
-| :-----: | :----------------- | :------------------------------------------------------------------------------- |
-|  [01]   | `Effect`, `Stream` | `<Module>.Success<typeof x>`, `<Module>.Error`, `<Module>.Services`              |
-|  [02]   | `Layer`            | `Layer.Success<typeof x>` built, `Layer.Services` read                           |
-|  [03]   | Service            | `X['Service']`, `keyof X['Service']` for a member name                           |
-|  [04]   | Schema class       | `X`, `X['<field>']`, `X['<list>'][number]['<field>']`                            |
-|  [05]   | Schema parameter   | `S['Type']`, `S['Encoded']`, `S['DecodingServices']`                             |
-|  [06]   | Union case         | `typeof X.cases.<Case>.Type`, `typeof X.fields.<field>.cases.<Case>.Type`        |
-|  [07]   | Tagged union type  | `Data.TaggedEnum.Value<X, '<Case>'>`, `ReturnType<typeof X.<Case>>` with no type |
-|  [08]   | Joined error       | `Data.TaggedEnum.Value<Types.ReasonOf<E>, '<Reason>'>` for one reason            |
-|  [09]   | Command config     | `Command.Command.Config.Infer<typeof config>`                                    |
-|  [10]   | Atom               | `Atom.Type<typeof x>`, `Atom.Success`, `Atom.Failure`                            |
-|  [11]   | Generic function   | `ReturnType<typeof f<A>>` at chosen type arguments                               |
-|  [12]   | Function parameter | `Parameters<typeof f>[n]`, an exported interface restating it                    |
+| [INDEX] | [OWNER]            | [DERIVED_TYPE]                                                            |
+| :-----: | :----------------- | :------------------------------------------------------------------------ |
+|  [01]   | `Effect`, `Stream` | `<Module>.Success<typeof x>`, `<Module>.Error`, `<Module>.Services`       |
+|  [02]   | `Layer`            | `Layer.Success<typeof x>` built, `Layer.Services` read                    |
+|  [03]   | Service            | `X['Service']`, `keyof X['Service']` for a member name                    |
+|  [04]   | Schema class       | `X`, `X['<field>']`, `X['<list>'][number]['<field>']`                     |
+|  [05]   | Schema parameter   | `S['Type']`, `S['Encoded']`, `S['DecodingServices']`                      |
+|  [06]   | Union case         | `typeof X.cases.<Case>.Type`, `typeof X.fields.<field>.cases.<Case>.Type` |
+|  [07]   | Tagged enum case   | `Data.TaggedEnum.Value<U, '<Case>'>`                                      |
+|  [08]   | Joined error       | `Data.TaggedEnum.Value<Types.ReasonOf<E>, '<Reason>'>` for one reason     |
+|  [09]   | Command config     | `Command.Command.Config.Infer<typeof config>`                             |
+|  [10]   | Atom               | `Atom.Type<typeof x>`, `Atom.Success`, `Atom.Failure`                     |
+|  [11]   | Generic function   | `ReturnType<typeof f<A>>` at chosen type arguments                        |
+|  [12]   | Function parameter | `Parameters<typeof f>[n]`, an exported interface restating it             |
 
-`Data.TaggedEnum.Value` constrains its tag to the union's tags, where `Extract<U, { readonly _tag: '<Case>' }>`, `Types.ExtractTag`, and `Types.ExtractReason` take any string and yield `never` for a misspelled one:
-- Schema types take their name from a class, the class itself or an indexed access through its holder (`Composition['items'][number]['asset']`)
-- Aliases (`type X = typeof X.Type`), helper types, and second classes naming a schema's type restate its class
-- Schemas no class holds flow by inference: a decoder's return, a `match` handler, a callback written at its call, a generic over the schema
-- Unions, brands, literal sets, and encoded sides alone in a signature take their record, the case they read, or their own fold's parameter
-- Declarations carrying only a type to its reader go, an alias or interface stating a shape no schema or function states (a host contract)
+`Data.TaggedEnum.Value` constrains its tag to the union's tags, where `Extract<U, { readonly _tag: '<Case>' }>`, `Types.ExtractTag`, and `Types.ExtractReason` take any string and yield `never` for a misspelled one. Use `ReturnType<typeof X.<Case>>` when the constructor alone states the case:
+- Decode results and match handlers infer from their schema. Use `typeof X.Type` or `typeof X.Encoded` where an explicit type is needed
+- Read a class's instance type directly (`X`) or by indexed access (`X['field']`). Do not construct instances or wrap values to obtain types
 - Package option types pass whole (`Types.Concurrency`, never a `number` narrowing it), and added fields join as `& { readonly <added>: A }`
 - Options a layer fills omit the keys of what fills them (`Omit<D1Client.D1ClientConfig, keyof Dialect['names']>`), a literal key list going stale
 - Host calls typed `any` return through `(): unknown =>` into a decode, an `any` annotated as a host type or decoded by `Schema.Any` being a cast
@@ -45,7 +42,7 @@ Host members are read and called on an object the host's type package types or a
 
 ## [02]-[LITERAL_SETS]
 
-One `Schema.Literals` states a closed set once, and every other view of the set derives from it:
+When a decoder needs a closed set, `Schema.Literals` supplies its values and type from one declaration:
 
 ```ts
 const LineAlignment = Schema.Literals(['start', 'center', 'end', 'justified']);

@@ -18,30 +18,25 @@ const sighted = (key: string, at: string, value: Resource['value']) =>
 
 ## [02]-[STATE_MACHINES]
 
-State machines are one `Data.taggedEnum` stating its cases in its type argument, each case holding the data valid in that state, and its constructors and fold type every transition. Transitions read the one fact they need from the state they leave and build the next through one constructor:
+State machines define each case and its valid fields once. `Data.taggedEnum` provides constructors and a fold for in-process values:
 
 ```ts
-type Workspace = Data.TaggedEnum<{
-    Entries: { readonly last: Option.Option<Entry['id']> };
-    Entry: { readonly entry: Entry['id']; readonly composition: Option.Option<Composition['id']> };
-    Place: { readonly entry: Entry['id']; readonly asset: Option.Option<keyof Assets['Service']> };
-}>;
-const Workspace = Data.taggedEnum<Workspace>();
+import { Data } from 'effect';
 
-const back = Workspace.$match({
-    Entries: (entries) => entries,
-    Entry: ({ entry }) => Workspace.Entries({ last: Option.some(entry) }),
-    Place: ({ entry }) => Workspace.Entry({ entry, composition: Option.none() }),
-});
+const Batch = Data.taggedEnum<Data.TaggedEnum<{ Pending: { files: readonly string[] }; Complete: { total: number } }>>();
+
+const finish = Batch.$match({ Pending: ({ files }) => Batch.Complete({ total: files.length }), Complete: (batch) => batch });
+finish(Batch.Pending({ files: ['notes.txt'] }));
 ```
 
-`Workspace` is a site editor's view, `Entry`, `Composition`, and `Assets` its records. `back` leaves an entry for the list with that entry marked last, and a file placement for its entry, each next state typed by `$match`:
+`Data.TaggedEnum` supplies readonly modifiers for each case's fields. Declare readonly nested fields and collections where required; constructors do not freeze values:
+- Inline the case map when only generated members need it. Name the union when a signature or an independent consumer needs it
+- Qualify calls when the group clarifies case names; destructure selected members when their local names identify them
+- Constructor proxies have no enumerable own members. Spread and `Object.assign({}, constructors)` copy no members
 - Steps deciding a value beside the next state return `[value, next]` to `Ref.modify`, `Effect.flatten` running an effect value after the update
 - `SubscriptionRef.modify(links, (held) => [Record.get(held, name), Record.set(held, name, entry)])` swaps a peer and returns the replaced one
 - Loading states are `AsyncResult` from `effect/reactivity`, its `waiting` flag on every case keeping the last value shown while a refresh runs
-- Tagged enums one class field holds declare cases in the field's type, `static readonly Bound = Data.taggedEnum<Column['bounds'][number]>()`
 - Constructors build plain objects, so `Equal` compares cases by tag and fields and optics write through them
-- Enums whose every case has one builder and one reader go, each value written once where it prints
 
 ## [03]-[COLLECTIONS]
 

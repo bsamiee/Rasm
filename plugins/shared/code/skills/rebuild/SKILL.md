@@ -134,24 +134,24 @@ Library code names no product, field library code names no vendor or host, and a
 
 Each kind goes on its criterion and takes its replacement:
 
-| [INDEX] | [KIND]                 | [GOES_WHEN]                                                           | [REPLACED_BY]                          |
-| :-----: | :--------------------- | :-------------------------------------------------------------------- | :------------------------------------- |
-|  [01]   | Struct, record, class  | Owner states its fields, or keeping it removes no logic               | Owner's type, named record at the read |
-|  [02]   | Enum, union            | Variants repeat a type's, one is built, or no caller branches on them | Repeated type, existing variant        |
-|  [03]   | Alias                  | Renames a type, has one reader in its module, or dodges a clash       | Named or qualified type at each site   |
-|  [04]   | Constant, string row   | Owner states the value, or one site reads it                          | Read from the owner, inline value      |
-|  [05]   | Bool pair, flag        | Selects among cases, or holds a fact the target derives               | One enum, derivation from target       |
-|  [06]   | Wrapper, adapter       | Forwards a call unchanged, or converts as a package member does       | Direct call, package's conversion      |
-|  [07]   | Helper                 | Born of the pass, one reader, or dodges a name clash                  | Body at the reader, renamed owner      |
-|  [08]   | Interface              | One implementation and no seam a caller fills                         | Concrete type                          |
-|  [09]   | Parameter              | Private and passed alike or never, or target derives it               | Folded into owner, derivation          |
-|  [10]   | Re-export              | Forwards a whole crate or a member no public signature exposes        | Own capability, exposed type, import   |
-|  [11]   | Error variant          | No caller branches on it                                              | Owner's error                          |
-|  [12]   | Guard, fallback, retry | Proves own state, no reader reaches it, or hides a cause              | Construction refusing it, cause fixed  |
-|  [13]   | File                   | Alone in or named for its folder, or one helper                       | Sibling file, fact at its owner        |
-|  [14]   | Generator              | Output equals input                                                   | Source read directly                   |
-|  [15]   | Dependency row         | No code imports it and no capability of the pass wants it             | Nothing, catalog row stays             |
-|  [16]   | CLI flag, subcommand   | Tool derives the value from its target or state                       | Derivation, one name per operation     |
+| [INDEX] | [KIND]                 | [GOES_WHEN]                                                     | [REPLACED_BY]                         |
+| :-----: | :--------------------- | :-------------------------------------------------------------- | :------------------------------------ |
+|  [01]   | Struct, record, class  | Repeats fields without adding a contract or behavior            | Owner's type or inference             |
+|  [02]   | Enum, union            | Repeats the same cases, fields, and invariants                  | Owner's type or inference             |
+|  [03]   | Alias                  | Only forwards a type, or dodges a clash                         | Inference or reference to owner       |
+|  [04]   | Constant, string row   | Owner states the value, or one site reads it                    | Read from the owner, inline value     |
+|  [05]   | Bool pair, flag        | Selects among cases, or holds a fact the target derives         | One enum, derivation from target      |
+|  [06]   | Wrapper, adapter       | Forwards a call unchanged, or converts as a package member does | Direct call, package's conversion     |
+|  [07]   | Helper                 | Born of the pass, one reader, or dodges a name clash            | Body at the reader, renamed owner     |
+|  [08]   | Interface              | One implementation and no seam a caller fills                   | Concrete type                         |
+|  [09]   | Parameter              | Private and passed alike or never, or target derives it         | Folded into owner, derivation         |
+|  [10]   | Re-export              | Forwards a whole crate or a member no public signature exposes  | Own capability, exposed type, import  |
+|  [11]   | Error variant          | Repeats the same failure contract and behavior                  | Owner's error                         |
+|  [12]   | Guard, fallback, retry | Proves own state, no reader reaches it, or hides a cause        | Construction refusing it, cause fixed |
+|  [13]   | File                   | Alone in or named for its folder, or one helper                 | Sibling file, fact at its owner       |
+|  [14]   | Generator              | Output equals input                                             | Source read directly                  |
+|  [15]   | Dependency row         | No code imports it and no capability of the pass wants it       | Nothing, catalog row stays            |
+|  [16]   | CLI flag, subcommand   | Tool derives the value from its target or state                 | Derivation, one name per operation    |
 
 Criteria deciding a row:
 - Public API: exports, capabilities a plan names, setting rows, suite exports, and host entry points stay without readers, in their owner's shape
@@ -186,19 +186,19 @@ Hand code performs a job a platform member, package, or tool performs:
 
 ### [05.2]-[RESTATED_SHAPES]
 
-Declarations restate a fact another value holds:
+Derive each form from the declaration owning its facts. Keep independent contracts and annotations that fix a boundary or preserve a type relation:
 
-| [INDEX] | [FOUND]                                                                   | [REBUILD]                                               |
-| :-----: | :------------------------------------------------------------------------ | :------------------------------------------------------ |
-|  [01]   | Second type for one value (service shape and builder, request and stored) | One owning value, other forms derived from it           |
-|  [02]   | Record copying fields out of value it can hold whole                      | Value held whole, readers deriving each field           |
-|  [03]   | Tables keyed by one key held apart (allowed set, refusal map, labels)     | One table keyed once, row holding every fact of its key |
-|  [04]   | Record per error or fault kind holding like fields                        | One error type with case per kind callers branch on     |
-|  [05]   | Field, case data, or decoded key no reader reads                          | Read fields decoded alone, unread data deleted          |
-|  [06]   | Annotation, description, or schema no host, model, or reader receives     | Deleted                                                 |
-|  [07]   | Constant family sharing prefix (`MAX_`, `MIN_`, `DEFAULT_`)               | One value holding relation (`{ min, max }`)             |
-|  [08]   | Literal per item in table (header per application)                        | Value derived where items are enumerated                |
-|  [09]   | Guard repeated by every reader of wide shape                              | Shape narrowed once at construction                     |
+| [INDEX] | [FOUND]                                                                 | [REBUILD]                                               |
+| :-----: | :---------------------------------------------------------------------- | :------------------------------------------------------ |
+|  [01]   | Type repeating an inferred shape, or runtime value built to name a type | Inference or a named contract                           |
+|  [02]   | Record copying fields out of value it can hold whole                    | Value held whole, readers deriving each field           |
+|  [03]   | Tables keyed by one key held apart (allowed set, refusal map, labels)   | One table keyed once, row holding every fact of its key |
+|  [04]   | Record per error or fault kind holding like fields                      | One error type with case per kind callers branch on     |
+|  [05]   | Field, case data, or decoded key no reader reads                        | Read fields decoded alone, unread data deleted          |
+|  [06]   | Annotation, description, or schema no host, model, or reader receives   | Deleted                                                 |
+|  [07]   | Constant family sharing prefix (`MAX_`, `MIN_`, `DEFAULT_`)             | One value holding relation (`{ min, max }`)             |
+|  [08]   | Literal per item in table (header per application)                      | Value derived where items are enumerated                |
+|  [09]   | Guard repeated by every reader of wide shape                            | Shape narrowed once at construction                     |
 
 ### [05.3]-[INDIRECTION]
 

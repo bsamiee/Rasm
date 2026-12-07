@@ -69,11 +69,11 @@ Language features and library partitions in TypeScript 7.1:
 
 ## [05]-[TYPE_CONSOLIDATION]
 
-Each domain concept uses one declaration owning runtime codecs, static types, and constructors:
+Derive types from existing declarations. Select runtime codecs and constructors for the behavior callers use:
 
 | [INDEX] | [CONSTRUCT]             | [USE]                                                                             |
 | :-----: | :---------------------- | :-------------------------------------------------------------------------------- |
-|  [01]   | `Schema.Opaque<Self>()` | Plain data records without custom methods; zero runtime class wrapper cost        |
+|  [01]   | `Schema.Opaque<Self>()` | Named type for an existing schema, without changing its decoded values            |
 |  [02]   | `Schema.Class<Self>`    | Domain records holding getters, methods, or `Equal`/`Hash` value semantics        |
 |  [03]   | `VariantSchema`         | Multi-variant shapes (`select`, `insert`, `update`, `json`) from one table        |
 |  [04]   | `Model.Class<Self>`     | SQL and JSON variant models built on `VariantSchema` (`effect/schema`)            |

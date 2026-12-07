@@ -5,9 +5,9 @@ import { Rendition } from '#/rendition';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Inspection = Data.TaggedEnum<{
-    Image: { readonly width: number; readonly height: number; readonly renditions: readonly { readonly width: number; readonly file: File }[] };
-    Video: { readonly width: number; readonly height: number; readonly duration: Duration.Duration };
-    Pdf: { readonly pages: Array.NonEmptyReadonlyArray<{ readonly width: number; readonly height: number; readonly label?: string }> };
+    Image: { width: number; height: number; renditions: readonly { readonly width: number; readonly file: File }[] };
+    Video: { width: number; height: number; duration: Duration.Duration };
+    Pdf: { pages: Array.NonEmptyReadonlyArray<{ readonly width: number; readonly height: number; readonly label?: string }> };
 }>;
 type Options = ImageEncodeOptions & { readonly scaling: Scaling; readonly concurrency: Types.Concurrency };
 
@@ -18,7 +18,7 @@ class Scaling extends Schema.Class<Scaling, { readonly brand: unique symbol }>('
         return Math.floor(width / this.ratio);
     }
 }
-const { $is, $match, Image, Video, Pdf } = Data.taggedEnum<Inspection>();
+const Cases = Data.taggedEnum<Inspection>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ const image = Effect.fnUntraced(function* (file: File, { scaling, concurrency, .
     const source = yield* Rendition.bitmap(file, file.name);
     const widths = Array.unfold(scaling.nextWidth(source.width), (width) => (width >= scaling.minimumWidth ? Option.some([width, scaling.nextWidth(width)] as const) : Option.none()));
     const renditions = yield* Effect.forEach(widths, (width) => Rendition(source, { ...encoding, width, subject: file.name }).pipe(Effect.map((blob) => ({ width, file: new File([blob], `${width}`, { type: blob.type }) }))), { concurrency });
-    return Image({ width: source.width, height: source.height, renditions: renditions.filter((rendition) => rendition.file.size < file.size) });
+    return Cases.Image({ width: source.width, height: source.height, renditions: renditions.filter((rendition) => rendition.file.size < file.size) });
 }, Effect.scoped);
 const video = Effect.fnUntraced(function* (file: File) {
     const unreadable = MediaError.of('Unreadable', file.name);
@@ -42,9 +42,9 @@ const video = Effect.fnUntraced(function* (file: File) {
                 opened.load();
             }),
     );
-    return yield* Effect.callback<Inspection, MediaError>((resume, signal) => {
+    return yield* Effect.callback<Data.TaggedEnum.Value<Inspection, 'Video'>, MediaError>((resume, signal) => {
         const options = { once: true, signal };
-        element.addEventListener('loadedmetadata', () => resume(element.videoWidth > 0 && element.videoHeight > 0 ? Effect.succeed(Video({ width: element.videoWidth, height: element.videoHeight, duration: Duration.seconds(element.duration) })) : unreadable()), options);
+        element.addEventListener('loadedmetadata', () => resume(element.videoWidth > 0 && element.videoHeight > 0 ? Effect.succeed(Cases.Video({ width: element.videoWidth, height: element.videoHeight, duration: Duration.seconds(element.duration) })) : unreadable()), options);
         element.addEventListener('error', () => resume(unreadable(element.error)), options);
         element.src = url;
     });
@@ -53,7 +53,7 @@ const sourceSet = ({ width, renditions }: { readonly width: number; readonly ren
     renditions === undefined ? undefined : [...renditions.map((rendition) => `${url(rendition.width)} ${rendition.width}w`), `${url()} ${width}w`].join(', ');
 const pdf = Effect.fnUntraced(function* (file: File, options: Options) {
     const { PdfDocument } = yield* Effect.tryPromise({ try: () => import('#/pdf-document'), catch: MediaError.of('Unavailable', file.name) });
-    return Pdf({ pages: yield* PdfDocument.pages(file, options) });
+    return Cases.Pdf({ pages: yield* PdfDocument.pages(file, options) });
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -67,7 +67,7 @@ const Inspection = Object.assign(
             Match.orElse(() => MediaError.of('Unsupported', file.name)()),
         ),
     ),
-    { Scaling, sourceSet, $is, $match },
+    { Scaling, sourceSet, $is: Cases.$is, $match: Cases.$match },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

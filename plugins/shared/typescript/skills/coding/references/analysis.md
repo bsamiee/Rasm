@@ -46,7 +46,9 @@ const combine = (node: Arithm, scope: Scope): readonly [Scope, Integer] => {
 Values an analysis cannot always compute are a tagged enum of what it knows: a value, an unknown value, or a refusal of a program the host rejects. Operators lift over the domain once:
 
 ```ts
-type Integer = Data.TaggedEnum<{ Known: { readonly value: bigint }; Unknown: object; Refused: object }>;
+import { Array, Data, Option } from 'effect';
+
+type Integer = Data.TaggedEnum<{ Known: { value: bigint }; Unknown: object; Refused: object }>;
 const Integer = Data.taggedEnum<Integer>();
 
 const lift = (values: readonly Integer[], apply: (...operands: readonly bigint[]) => Integer): Integer =>

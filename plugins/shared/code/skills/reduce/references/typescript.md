@@ -91,17 +91,15 @@ Command outputs read by their own rules:
 TypeScript keeps separate value and type spaces, merges declarations sharing a name, and computes types from values. Most cuts delete a declaration by deriving it from the declaration that states its fact. Compiler options and Oxlint decide which forms pass: `erasableSyntaxOnly` rejects `enum`, value `namespace`, and parameter properties, `noUncheckedIndexedAccess` types each read through a `string` key as `V | undefined`, and `oxlint --type-aware` under `@effect/tsgo` (`effecttsgo` plugin) fails on Effect lint rules while `tsc` keeps `"diagnostics": false` for LSP inlays alone.
 
 [NAMES]:
-- Value and type: `const` and `type` of one concept share one name (`const Notice = Data.taggedEnum<Notice>()` beside its `type Notice`)
-- Exports: one `export { Notice }` exports value, type, and statics under one name, and readers import one symbol
-- Classes: `Schema.Class`, `Schema.TaggedError`, `Data.Class`, and `Context.Service` classes are type, constructor, and tag in one declaration
+- Value and type: same-name declarations can expose runtime members and a type under one `export { X }` when callers need both
+- Classes: `Schema.Class`, `Schema.TaggedError`, `Data.Class`, and `Context.Service` classes already provide their own name in both spaces
 - Statics: class statics hold codecs, tables, builders, and services (`Manifest.json`, `Catalog.Store`) under the class name
-- Records: `Schema.Class` or `Schema.Opaque<X>()(struct)` states a record schema and its type, in place of `Schema.Struct` with an alias
-- Unions: unions, literals, and scalars keep `type X = typeof X.Type` beside their schema, as a class over a non-object base fails TS2509
-- Members: case and member types read as `typeof X.cases.Tag.Type`, as `typescript/no-namespace` rejects a `declare namespace X` merging them
+- Schema records: use inference over plain codecs, `Schema.Opaque` for a named decoded type, and `Schema.Class` for instance behavior
+- Unions, literals, and scalars use inference or a required type from the existing schema; classes over a non-object base fail TS2509
 - Expandos: `Object.assign(value, { members })` puts members on a value no class holds (union schema, function, component)
 
 [DERIVATION]:
-- Schemas: `typeof X.Type` and `typeof X.Encoded` of a schema, and `X['field']` of a class, in place of a hand-written interface
+- Schemas: named types read `typeof X.Type`, `typeof X.Encoded`, or `X['field']` where inference does not supply the type
 - Cases: `typeof U.cases.Tag.Type` of a `Schema.TaggedUnion`, as `Extract<typeof U.Type, { _tag: 'Tag' }>` returns `never` for a misspelled tag
 - Builders: `Effect.Success<ReturnType<typeof make>>` and `Effect.Error` of an effectful builder, as `ReturnType` alone gives its `Effect`
 - Generics: instantiation expression `ReturnType<typeof diff<PgTable>>` types a generic function's result at one type argument
@@ -109,7 +107,7 @@ TypeScript keeps separate value and type spaces, merges declarations sharing a n
 - Modifiers: `Partial`, `Required`, `Readonly`, and `-?` derive optional and complete forms of one record, in place of a copy per form
 - Keys: mapped types remap keys through an `as` clause over a template literal type (`` `on${Capitalize<K>}` ``), and one union states each name
 - Tables: `keyof typeof` a keyed record for its key union, `(typeof X)[K]` for one row, `Struct.keys` and `Record.map` for its key list and columns
-- Literal unions: `Schema.Literals([...])` holds union (`typeof X.Type`), list (`X.literals`), and decoder in one declaration
+- Literal unions: a readonly tuple supplies values and a union; `Schema.Literals` supplies both where a decoder is needed
 - Host types: `Pick`, `Omit`, and indexed access (`Parameters<Client['session']['open']>[0]`) over a host or package declaration
 - Manifests: `import plugin from '#/package.json' with { type: 'json' }` types and reads name, version, or export map of the manifest
 
@@ -120,7 +118,7 @@ TypeScript keeps separate value and type spaces, merges declarations sharing a n
 - `const` type parameters (`<const L extends string>`) infer literal object fields and tuples from an argument, and callers drop `as const`
 - `Data.TaggedEnum.WithGenerics<1>` declares one generic tagged enum (`Answer<L>`) in place of one enum per element type
 - Generic enums keep alias `Answer<L>` beside definition interface `Answers`, as `this['A']` resolves only directly in `taggedEnum` (TS2526)
-- Stated return and local types restate inference, except on recursion, where an unannotated self-reference fails TS7023 or TS7024
+- Drop annotations repeating inference; keep those fixing a boundary, retaining a type relation, or breaking an inference cycle
 - Derived types inferring one member as `never` take one stated type there, and a helper tying a key to its value type stays
 - Rest parameters of generic tuple type can collapse inference to their constraint, and a first parameter typed apart (`mod, ...mods`) keeps it
 - Inferred shapes naming a type no export reaches fail TS2883 (dependency internal) or TS4020 (another file's private type)
@@ -148,7 +146,7 @@ TypeScript keeps separate value and type spaces, merges declarations sharing a n
 - Services: `Context.Service<Self>()(id, { make })` infers its shape from `make` and holds it as `Self.make` under the tag's name
 - Cycles: builders reading their own tag keep the shape stated in `Context.Service<Self, Shape>()`, as inference fails TS2506 there
 - Keys: `deterministicKeys` computes each service and error key from package name and file path, and moved declarations take their new path's key
-- Cases: `Data.taggedEnum` or `Schema.TaggedUnion` for states, folded through `$match`, `match`, or `Match`, in place of flags and string kinds
+- Cases: `Data.taggedEnum` for in-process variants, `Schema.TaggedUnion` for runtime codecs, and `Match` for an existing host or domain union
 - Reasons: `Effect.catchReason` and `Effect.catchTag` handle one reason meaning absence and leave every other failure in `E`
 - Clients: `HttpApiClient`, `RpcClient`, and `AtomHttpApi.Service` `query` and `mutation` derive a member per endpoint of their contract
 - Members: Effect members from the export listing (`Struct.evolve`, `Record.getSomes`, `Schema.OptionFromOptionalKey`) replace spreads and codecs
@@ -172,7 +170,7 @@ TypeScript code repeats patterns below, each a candidate the map confirms before
 |  [03]   | Standalone exports | Functions, tables, constructor wrappers exported beside a type  | Statics or generated members of that type         |
 |  [04]   | Exported constants | Upper-case names, file names, variable names in an export list  | Tool, manifest, host, or class static             |
 |  [05]   | Hand-rolled tables | `: Record<string, V>`, record restating a union, parallel lists | Source's values, else `as const satisfies`        |
-|  [06]   | Hand-rolled shapes | Interface beside schema or builder, copy per optionality, alias | Schema class, `Partial`, `Required`, type inline  |
+|  [06]   | Repeated shapes    | Interface repeating schema or builder, copy per optionality     | Inference, indexed access, `Partial`, `Required`  |
 |  [07]   | Hand-rolled cases  | Interface per case, `kind` string, `_tag === 'Tag'`, `Extract`  | Tagged union, `guards`, `isAnyOf`, `cases`        |
 |  [08]   | Hand-rolled guards | `(v): v is X =>` over `typeof`, `Array.isArray`, `length > 0`   | `Predicate`, `Array`, or `Schema.is` member       |
 |  [09]   | Hand-rolled codecs | `JSON.parse` then decode, rename after decode, `??` per reader  | `fromJsonString`, `encodeKeys`, decoding defaults |
@@ -180,7 +178,7 @@ TypeScript code repeats patterns below, each a candidate the map confirms before
 |  [11]   | Swallowed errors   | `Effect.option`, `Effect.ignore`, `orElseSucceed` over all of E | `catchReason` or `catchTag` for its one reason    |
 |  [12]   | Nested callbacks   | Nested `Option.match`, `Effect.flatMap`, generator at limit     | One `pipe` from innermost subject, `Match`        |
 |  [13]   | Entry per file     | Every source file an entry, builders beside public classes      | Concept entries, wiring in files no entry lists   |
-|  [14]   | Single-use types   | Alias, interface, or table type one declaration reads           | Type inline in that declaration                   |
+|  [14]   | Forwarded types    | Alias that only forwards a type to its reader                   | Inference or reference to owner                   |
 
 Rows hold under conditions below:
 - Row [01] -> families naming different jobs (`runHook` running effects beside type `Hook`) split, each taking its own job's word

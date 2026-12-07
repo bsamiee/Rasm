@@ -19,7 +19,7 @@ Covers functional TypeScript on Effect modules.
 
 ## [01]-[DECLARATIONS]
 
-One declaration states each concept, its set of cases included, and every other form derives from it:
+One declaration owns each fact, including each case and its fields. Derive other forms from their owner:
 
 ```ts
 class Digits extends Schema.Class<Digits, { readonly brand: unique symbol }>('Digits')({
@@ -181,11 +181,11 @@ Forbidden forms take the rebuild in their row, each module imported from `effect
 
 ## [04]-[IMMUTABILITY]
 
-Records a signature names are a class over their schema, `Schema.Opaque` over a struct, array, or tuple for plain data and `Schema.Class` for instances with getters and methods. Data inside the process is `Data.Class` and `Data.taggedEnum` where it holds a name or operations, and a module-private record stays a readonly object `Equal` compares by its keys.
+Use readonly records for plain data, `Data.Class` for data with instance behavior, and `Data.taggedEnum` for in-process variants with constructors or matches. Use schemas for runtime validation, encoding, decoding, or contract generation.
 
 ## [05]-[RESULTS]
 
-Every function returns an explicit outcome type, and one type serves one concern:
+Each outcome uses the type for its concern:
 
 | [INDEX] | [TYPE]            | [CONCERN]                                            |
 | :-----: | :---------------- | :--------------------------------------------------- |
@@ -356,7 +356,7 @@ Quantities with a unit are values of their module, a plain number holds a count 
 
 ## [08]-[MODULES]
 
-Classes hold their data with operations reading one instance as methods and getters, statics building or relating instances. Concepts caller data configures are a `Schema.Class` of the data with each use a method:
+Classes with instance behavior expose it through methods and getters. Statics build or relate instances:
 - Packages hold their capability and the host facts it detects, app values (names, paths, timeouts, prose) enter as composition root arguments
 - Seams a product fills are optional parameters with error and service type parameters defaulting to `never`, filled where no derivation reaches
 - Exported names read correctly beside other packages' names: nouns for owners, verb-noun for functions
@@ -375,7 +375,7 @@ Classes hold their data with operations reading one instance as methods and gett
 - Modules loaded by name are a table of `() => import('<path>')` thunks typed by the import, a schema over the loaded module restating it
 - Programs started per call import only what their verdict reads, heavy subsystems behind `import()`
 - Members only their owner reads stay module-private, a published one letting a consumer change the owner's state
-- Types, schemas, and operations of one concept share one name under one `export { X }`, a `thing`, `ThingView`, or `thingFor` restating them
+- Export the concept's owner. Share a name when callers independently need both its type and its runtime members
 - Modules load without side effects, a registry, cache, or connection building in its layer, a memo doing no I/O at load excepted
 - Use `typescript:effect` for Effect module families and telemetry
 - Use `typescript:testing` for suites

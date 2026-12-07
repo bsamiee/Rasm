@@ -2,17 +2,21 @@
 
 ## [01]-[CLASSES]
 
-Records a signature names are classes over their schema, one declaration holding its codec and its decoded type's name. `Schema.Opaque` returns the struct it wraps, so AST, wire form, JSON Schema, and decoded plain objects stay the struct's, and a class costs nothing a `const` saves. How a record's values come to exist selects the form:
+Use a schema when code validates, transforms, encodes, or decodes values, or generates a contract from them. `Schema.Opaque` returns the schema it wraps: AST, wire form, JSON Schema, and decoded values stay unchanged. Runtime behavior and naming needs select the form:
 
-| [INDEX] | [FORM]                                                            | [VALUES]                                        |
-| :-----: | :---------------------------------------------------------------- | :---------------------------------------------- |
-|  [01]   | `Schema.Opaque<X>()(struct)`                                      | Plain objects any site builds as a literal      |
-|  [02]   | `Schema.Opaque<X, { readonly brand: unique symbol }>()(struct)`   | Plain objects decoding and `X.make` alone build |
-|  [03]   | `Schema.Class<X, { readonly brand: unique symbol }>('X')(fields)` | Instances holding getters and methods           |
+| [INDEX] | [FORM]                                                            | [VALUES]                                  |
+| :-----: | :---------------------------------------------------------------- | :---------------------------------------- |
+|  [01]   | `Schema.Struct(fields)`                                           | Plain objects with no separate type name  |
+|  [02]   | `Schema.Opaque<X>()(struct)`                                      | Plain objects with a named decoded type   |
+|  [03]   | `Schema.Opaque<X, { readonly brand: unique symbol }>()(struct)`   | Plain objects with a nominal decoded type |
+|  [04]   | `Schema.Class<X, { readonly brand: unique symbol }>('X')(fields)` | Instances holding getters and methods     |
 
 ```ts
-class Presigned extends Schema.Opaque<Presigned>()(Schema.Struct({ url: Schema.String, headers: Schema.Record(Schema.String, Schema.String) })) {}
-class Registered extends Schema.Opaque<Registered, { readonly brand: unique symbol }>()(Schema.Struct({ code: Schema.String, bundle: Schema.String, build: Schema.OptionFromNullOr(Schema.String) })) {}
+import { Schema, Struct } from 'effect';
+
+const Point = Schema.Struct({ x: Schema.Number, y: Schema.Number });
+class Label extends Schema.Opaque<Label>()(Schema.Struct({ text: Schema.String })) {}
+class Entry extends Schema.Opaque<Entry, { readonly brand: unique symbol }>()(Schema.Struct({ id: Schema.String })) {}
 class Span extends Schema.Class<Span, { readonly brand: unique symbol }>('Span')(Schema.Struct(Struct.Record(['start', 'end'], Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))).check(Schema.makeFilter(({ start, end }) => start <= end))) {
     get length() {
         return this.end - this.start;
@@ -20,10 +24,8 @@ class Span extends Schema.Class<Span, { readonly brand: unique symbol }>('Span')
 }
 ```
 
-`Presigned` is an object-storage signature a handler returns as a literal, `Registered` an Adobe registry row its SQL read alone builds, and `Span` a UTF-16 range whose readers call `length`:
-- Declaration emit, hovers, and errors print `X` where an inferred struct type prints every field, and `X.make` returns `X`
-- `typeof X.Type` naming a record in a signature marks a `Schema.Struct` constant its class replaces, `X['<field>']` reading each field type after
-- Plain `Schema.Struct` constants stay where inference alone carries their type: a field of another schema, a decoder's return, a module-private codec
+`Point` decodes coordinates, `Label` names a structural type, `Entry` distinguishes an identity, and `Span` computes `length` on its instances:
+- `Opaque` gives declaration emit, hovers, and diagnostics a type name, and `X.make` returns `X`
 - `Opaque<X>()` defaults its brand to `{}`, an `Opaque<X, unknown>` restating the default
 - Branded records take `X.make` at each build site, a literal failing on the missing brand (TS2741), and a spread of one keeps its brand
 - Branded `Opaque` records fail a `Schema.Codec<X, I>` annotation and decode unbranded through a parameter typed `Schema.Codec<A, I>`
@@ -33,13 +35,13 @@ class Span extends Schema.Class<Span, { readonly brand: unique symbol }>('Span')
 - Class instances lose their prototype through a spread, `structuredClone`, or a worker message, and encoding the copy fails with `Expected X`
 - `Equal.equals` and `Hash.hash` read every getter of a class instance, a getter returning a function or host handle breaking both
 - Scalars, unions, brands, and literal sets take no class (TS2509)
-- `mapFields` returns a plain struct, and a variant a signature names takes its own class
+- `mapFields` returns a plain struct
 - Classes are exported from their module where TypeScript names them in a declaration (TS4023), and package entries list public API alone
 - TS2883 on a class no entry exports marks an exported value whose signature leaks it, rebuilt to return what its callers read
 
 ## [02]-[MODELS]
 
-Variants of a record derive from the class owning its fields, each boundary decoding the variant it reads:
+Schema variants derive from the schema owning their fields, each boundary decoding the variant it reads:
 
 ```ts
 const FacetControl = Control.mapFields((fields) => ({ ...Struct.omit(fields, ['ref', 'positional', 'opens', 'alternate']), locator: Locator, opens: Schema.optionalKey(Locator) }));
@@ -58,7 +60,7 @@ const FacetControl = Control.mapFields((fields) => ({ ...Struct.omit(fields, ['r
 - `Model.GeneratedByDb` reaches read variants alone, `GeneratedByApp` all but `jsonCreate` and `jsonUpdate`, and `Sensitive` all but JSON
 - `Model.DateTimeInsert` and `DateTimeUpdate` stamp writes from the clock, `Model.FieldOption` decoding a `null` column or absent JSON key
 
-Facts other fields decide are getters of a `Schema.Class`, a stored field holding one contradicting its sources. Rules over more than one field are one `.check(Schema.makeFilter(f, { expected }))` on the record, `f` returning a boolean, or `{ path, issue }` at each field a reader fixes:
+Compute derived fields from their sources, through getters on instances. Rules over more than one field use one `.check(Schema.makeFilter(f, { expected }))` on the record, `f` returning a boolean or `{ path, issue }` at each field a reader fixes:
 - Whole-value fixes decode with `{ errors: 'all' }`, `SchemaIssue.makeFormatterStandardSchemaV1()(error.issue).issues` listing one message per path
 - Formatter paths are always `PropertyKey[]`, the standard's optional `{ key }` segment type needing no default or mapping
 - Issues crossing a wire are a reason case of `Schema.StandardSchemaV1FailureResult.fields` the formatter's result spreads into
@@ -80,7 +82,7 @@ const changed = Event.fields.change.matchOrElse({ value: ({ control }) => Option
 - `Schema.Literals(Struct.keys(Event.fields.change.cases))` decodes a tag parameter
 - Unions decode through an index on one required literal key, and members holding none are tried in order, each a full decode
 - Wires a repository peer writes state a required `_tag` on every case, untagged encodings staying for wires no repository code writes
-- Cases holding derived facts are `Schema.TaggedClass` members with getters, joined through `Schema.Union` piped into `Schema.toTaggedUnion`
+- Cases needing instance behavior use `Schema.TaggedClass`, joined through `Schema.Union` piped into `Schema.toTaggedUnion`
 - `Schema.Union(cases).pipe(Schema.toTaggedUnion(key))` over a foreign discriminator derives `match`, `guards`, and `cases`, replacing `key ===` tests
 - Untagged wire cases declare `_tag: Schema.tagDefaultOmit('<Case>')` closed by `toTaggedUnion('_tag')`, the wire unchanged and readers folding by tag
 - Cases keyed by their one property (`{ running: {...} }`) take the key as tag, cases told apart by the fields they hold the operation's name
@@ -88,7 +90,7 @@ const changed = Event.fields.change.matchOrElse({ value: ({ control }) => Option
 - Cases differing in tag alone share one fields record with a check on the union, a shared-field reader taking `Extract<X['<field>'], { <shared> }>`
 - Modes a consumer acts on are cases of a required union, an optional field whose absence stands for a mode restating one
 - Host wires decode into a host-neutral union, each wire shape through `decodeTo(Schema.toType(U.cases.<Case>), { decode, encode })`
-- Recursive records are classes reading themselves through `Schema.suspend((): Schema.Codec<X> => X)`, a hand interface restating their fields
+- Recursive schemas reference their owner through `Schema.suspend((): Schema.Codec<X> => X)` with a return type breaking the inference cycle
 - Recursive unions sit inline in the field of the record class they recurse through, named `X['<field>']`
 - Unions recursing through no record are the one hand type the compiler requires, their const annotated `Schema.Codec<T, E>` against it
 - Foreign recursive exports a program reads alone annotate `Schema.Codec<Domain, Export>`, `SchemaGetter.forbidden(() => '<reason>')` refusing encode
