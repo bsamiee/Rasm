@@ -5,7 +5,7 @@ import { Format } from '@rasm/format/format';
 import { ProcessTree } from '@rasm/process/tree';
 import { Shell } from '@rasm/shell/shell';
 import type { AgentReportResult, On, SessionMessage, ToolCallResult } from 'claude-code';
-import { Array, ByteSize, Cache, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, Predicate, Record, Result, Schedule, Schema, Stream, Struct, Tuple } from 'effect';
+import { Array, ByteSize, Cache, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, Predicate, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -185,17 +185,16 @@ function register(on: On) {
                     return yield* Option.match(yield* runner(Option.fromUndefinedOr(e.agentId)), {
                         onNone: Effect.fnUntraced(function* () {
                             const [{ command, refused }, prompt] = yield* Effect.all([read(input.command, Option.fromUndefinedOr(e.agentId)), Schema.encodeEffect(Prompt)(input)]);
-                            const started = Effect.all([engine.callTool({ tool: 'Agent', input: { subagent_type: agent, prompt, description: input.description }, ...Struct.pick(e, ['agentId']) }), engine.limits, engine.agents]);
                             return yield* Option.match(command, {
                                 onNone: () => Effect.succeed<ToolCallResult>({ deny: `run refuses the command: ${FORMAT.list(refused)}` }),
-                                onSome: ({ label }) =>
-                                    Effect.map(started, ([answer, limits, agents]): ToolCallResult => {
-                                        const running = `${FORMAT.number(Record.size(Record.filter(agents, ({ status }) => status === 'running')))} of ${FORMAT.count(limits.concurrent, { one: 'agent', other: 'agents' })} running`;
-                                        return Option.match(Schema.decodeUnknownOption(Launched)(answer), {
-                                            onNone: () => ({ deny: `run started no agent for ${label}: ${answer.deny ?? answer.text ?? 'the Agent tool answered no agent id'}, ${running}` }),
-                                            onSome: ({ result }) => ({ result: `started ${label} as agent ${result.agentId}, ${running}` }),
-                                        });
-                                    }),
+                                onSome: Effect.fnUntraced(function* ({ label }) {
+                                    const [answer, limits, agents] = yield* Effect.all([engine.callTool({ tool: 'Agent', input: { subagent_type: agent, prompt, description: input.description }, ...Struct.pick(e, ['agentId']) }), engine.limits, engine.agents]);
+                                    const running = `${FORMAT.number(Record.size(Record.filter(agents, ({ status }) => status === 'running')))} of ${FORMAT.count(limits.concurrent, { one: 'agent', other: 'agents' })} running`;
+                                    return Option.match(Schema.decodeUnknownOption(Launched)(answer), {
+                                        onNone: () => ({ deny: `run started no agent for ${label}: ${answer.deny ?? answer.text ?? 'the Agent tool answered no agent id'}, ${running}` }),
+                                        onSome: ({ result }) => ({ result: `started ${label} as agent ${result.agentId}, ${running}` }),
+                                    });
+                                }),
                             });
                         }),
                         onSome: Effect.fnUntraced(function* (id) {
@@ -205,22 +204,16 @@ function register(on: On) {
                             const start = yield* DateTime.now;
                             const child = yield* parsed.exec(parsed.script);
                             yield* Effect.flatMap(Schema.encodeEffect(Started.json)(Started.make({ pid: child.pid, command, start })), (text) => fs.writeFileString(path.join(runs, `${id}.json`), text));
-                            const output = yield* Effect.forkScoped(
-                                Effect.all(
-                                    [
-                                        Stream.runDrain(child.stdout),
-                                        child.stderr.pipe(
-                                            Stream.decodeText,
-                                            Stream.splitLines,
-                                            Stream.filter((line) => line.trim() !== ''),
-                                            Stream.runLast,
-                                        ),
-                                    ],
-                                    { concurrency: 'unbounded' },
-                                ),
+                            yield* child.stdout.pipe(Stream.runDrain, Effect.forkScoped);
+                            const tail = yield* child.stderr.pipe(
+                                Stream.decodeText,
+                                Stream.splitLines,
+                                Stream.filter((line) => line.trim() !== ''),
+                                Stream.runLast,
+                                Effect.forkScoped,
                             );
                             const exited = child.exitCode.pipe(
-                                Effect.flatMap((code) => Effect.map(code === 0 ? Effect.succeedNone : output.pipe(Fiber.join, Effect.map(Tuple.get(1))), (stderr) => Ending.Exited({ code, stderr }))),
+                                Effect.flatMap((code) => Effect.map(code === 0 ? Effect.succeedNone : Fiber.join(tail), (stderr) => Ending.Exited({ code, stderr }))),
                                 Effect.catch(({ message }) => Effect.succeed(Ending.Failed({ reason: message }))),
                             );
                             const ending = yield* Effect.raceAll([
