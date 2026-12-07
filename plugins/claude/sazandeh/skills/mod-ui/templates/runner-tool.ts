@@ -1,6 +1,6 @@
-import type { Element } from '@rasm/claude-code/element';
-import { Engine } from '@rasm/claude-code/engine';
-import { mount } from '@rasm/claude-code/mount';
+import type { Element } from '@rasm/claude-harness/element';
+import { Engine } from '@rasm/claude-harness/engine';
+import { mount } from '@rasm/claude-harness/mount';
 import type { AgentReportInput, On } from 'claude-code';
 import { Context, Effect, Layer, Option, Record, Schema, Stream, SubscriptionRef } from 'effect';
 

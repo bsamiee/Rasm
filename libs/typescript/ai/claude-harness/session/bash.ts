@@ -20,7 +20,7 @@ const BY_MTIME = Order.Struct({ mtime: Option.makeOrder(Order.Date) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Bash extends Context.Service<Bash>()('@rasm/claude-code/session/bash', {
+class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', {
     make: Effect.gen(function* () {
         const [engine, shell, fs, processes, path] = yield* Effect.all([Engine, Shell, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path]);
         const [{ stdout: printed }, plugin, sessionId] = yield* Effect.all([run(['env', '-0'], { extendEnv: false }), Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }), engine.id], { concurrency: 'unbounded' });

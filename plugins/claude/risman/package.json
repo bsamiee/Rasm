@@ -4,7 +4,7 @@
     "description": "Claude Code hooks that bind each agent to its handle on local @rasm/mcp servers and deliver the events of the applications it attached",
     "type": "module",
     "devDependencies": {
-        "@rasm/claude-code": "workspace:*",
+        "@rasm/claude-harness": "workspace:*",
         "@rasm/mcp": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",

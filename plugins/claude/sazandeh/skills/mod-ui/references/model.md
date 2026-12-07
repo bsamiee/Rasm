@@ -4,7 +4,7 @@ Everything a mod draws reaches the person alone, and the model reads only hook a
 
 ## [01]-[ASK]
 
-`Ui.ask(question)` from `@rasm/claude-code/ui` opens the engine's AskUserQuestion dialog and answers the plugin alone:
+`Ui.ask(question)` from `@rasm/claude-harness/ui` opens the engine's AskUserQuestion dialog and answers the plugin alone:
 - `question` is the dialog's text, `header` its chip of at most 12 characters, `options` a tuple of 2 to 4 `{ label, description?, preview? }`, `multiSelect` optional
 - `Ui.Answer` is a tagged enum folded by `Ui.Answer.$match`: `Picked` (`labels`, `other`, `notes`), `Other` (`text`, `notes`), `Noted` (`notes`), `Declined`
 - Engines list `Type something.` (answering `Other`) and `Chat about this` (answering `Declined`) under the options

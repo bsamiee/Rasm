@@ -16,11 +16,11 @@ Hooks, declared tools, and agent types share one `mount` call and one runtime. T
 
 ## [02]-[MODS]
 
-`mount(on, mod, ...mods)` from `@rasm/claude-code/mount` takes one or more mods, and `Mod.combine(first, ...rest)` from `@rasm/claude-code/mod` composes mods before mounting:
+`mount(on, mod, ...mods)` from `@rasm/claude-harness/mount` takes one or more mods, and `Mod.combine(first, ...rest)` from `@rasm/claude-harness/mod` composes mods before mounting:
 - Tables chain in argument order, the first outermost, so each mod's `next(e)` reaches the next mod's hook before the engine
 - Layers merge into one runtime, and hooks, `turn.step` streams, tools, and agent types merge across mods
 - `render` and `band` belong to the first mod alone, and a later mod declaring either fails to type-check
-- `enforce(policy)` from `@rasm/claude-code/enforcement` is a mod: it judges tool calls and their output by a policy, its refusals and notes in report lines
+- `enforce(policy)` from `@rasm/claude-harness/enforcement` is a mod: it judges tool calls and their output by a policy, its refusals and notes in report lines
 
 ## [03]-[BUDGETS]
 
@@ -55,11 +55,11 @@ Hooks run under engine budgets and inside one shared worker:
 ## [06]-[SERVICES]
 
 Every layer and handler reads the library's services and the platform services built on the engine:
-- `Engine` from `@rasm/claude-code/engine`: `deliver`, `invalidate`, `callTool`, `compile`, `isRunning`, `turns`, and `Engine.Delivery`
+- `Engine` from `@rasm/claude-harness/engine`: `deliver`, `invalidate`, `callTool`, `compile`, `isRunning`, `turns`, and `Engine.Delivery`
 - `Engine.cwd`, `root`, and `id` read the session, and `plugin` holds `name`, `root`, `tools`, and `agents`
 - `Engine.agents` keys the session's live agents by id, `limits` reads agent bounds, `messages(agent)` a conversation, `repo` the repository
-- `Ui` from `@rasm/claude-code/ui`: `draft`, `panes`, `placed`, `theme`, `ask`, `focus`, `scroll`, and `Ui.Answer`
-- `Ledger` from `@rasm/claude-code/ledger`: `uses`, `track`, `amend`, and `Ledger.Use`
+- `Ui` from `@rasm/claude-harness/ui`: `draft`, `panes`, `placed`, `theme`, `ask`, `focus`, `scroll`, and `Ui.Answer`
+- `Ledger` from `@rasm/claude-harness/ledger`: `uses`, `track`, `amend`, and `Ledger.Use`
 - `FileSystem`, `Path`, `ChildProcessSpawner`, `KeyValueStore`, `ConfigProvider`: Effect's platform services over the engine, with child `pid` and `stdin`
-- `Bash` from `@rasm/claude-code/bash`: `shell(agent)` answers the agent's shell dialect, folder, an anchored `Path`, and `exec(script)`
+- `Bash` from `@rasm/claude-harness/bash`: `shell(agent)` answers the agent's shell dialect, folder, an anchored `Path`, and `exec(script)`
 - `exec` of `Bash.shell` runs one parsed command as the Bash tool's shell would, its handle holding the program's pid, and needs the plugin's `hooks/main.wasm`

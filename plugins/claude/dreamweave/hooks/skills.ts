@@ -1,5 +1,5 @@
-import { Mod } from '@rasm/claude-code/mod';
-import { Skills } from '@rasm/claude-code/skills';
+import { Mod } from '@rasm/claude-harness/mod';
+import { Skills } from '@rasm/claude-harness/skills';
 import { Array, Effect, Option, Result } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------

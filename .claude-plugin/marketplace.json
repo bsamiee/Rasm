@@ -92,7 +92,7 @@
                 "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/sazandeh%400.1.0/sazandeh.zip",
                 "sha256": "7637e315f64044377b828917bc8fcf68bd9a6194c94a011ac20dcbb37b7b4e4a"
             },
-            "description": "Claude Code skills that ask the owner through dialogs and build mods on @rasm/claude-code, with templates and a preview of every surface",
+            "description": "Claude Code skills that ask the owner through dialogs and build mods on @rasm/claude-harness, with templates and a preview of every surface",
             "author": {
                 "name": "Bardia Samiee"
             }

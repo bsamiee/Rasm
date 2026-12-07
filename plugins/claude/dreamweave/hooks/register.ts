@@ -1,9 +1,9 @@
 import type { Action } from '@rasm/agent-policy/action';
 import { Policy } from '@rasm/agent-policy/policy';
 import { Report } from '@rasm/agent-report';
-import { enforce } from '@rasm/claude-code/enforcement';
-import { Engine } from '@rasm/claude-code/engine';
-import { mount } from '@rasm/claude-code/mount';
+import { enforce } from '@rasm/claude-harness/enforcement';
+import { Engine } from '@rasm/claude-harness/engine';
+import { mount } from '@rasm/claude-harness/mount';
 import { run } from '@rasm/process/run';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { On } from 'claude-code';

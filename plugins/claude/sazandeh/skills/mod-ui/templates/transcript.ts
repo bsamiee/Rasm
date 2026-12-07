@@ -1,5 +1,5 @@
-import type { Element } from '@rasm/claude-code/element';
-import { mount } from '@rasm/claude-code/mount';
+import type { Element } from '@rasm/claude-harness/element';
+import { mount } from '@rasm/claude-harness/mount';
 import type { On } from 'claude-code';
 import { Context, Data, Effect, Layer, Record, Stream, SubscriptionRef } from 'effect';
 

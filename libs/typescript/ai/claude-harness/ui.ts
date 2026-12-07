@@ -13,7 +13,7 @@ interface Answers extends Data.TaggedEnum.WithGenerics<1> {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Ui extends Context.Service<Ui, makeUi['Service']>()('@rasm/claude-code/ui') {
+class Ui extends Context.Service<Ui, makeUi['Service']>()('@rasm/claude-harness/ui') {
     static readonly Answer = Data.taggedEnum<Answers>();
 }
 

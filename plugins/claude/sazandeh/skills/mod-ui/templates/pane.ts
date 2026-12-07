@@ -1,6 +1,6 @@
-import type { Element } from '@rasm/claude-code/element';
-import { mount } from '@rasm/claude-code/mount';
-import { Ui } from '@rasm/claude-code/ui';
+import type { Element } from '@rasm/claude-harness/element';
+import { mount } from '@rasm/claude-harness/mount';
+import { Ui } from '@rasm/claude-harness/ui';
 import type { On, RenderPropsOf } from 'claude-code';
 import { Context, Data, Duration, Effect, Layer, Option, Predicate, Record, Stream, SubscriptionRef } from 'effect';
 

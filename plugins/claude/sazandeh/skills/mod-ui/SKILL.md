@@ -1,14 +1,14 @@
 ---
 name: mod-ui
-description: "Use when building, changing, or reviewing a Claude Code mod's interface on @rasm/claude-code, covering where each site draws, who reads it, how rows, panes, asks, tools, and themes compose, templates, and the preview of every surface"
+description: "Use when building, changing, or reviewing a Claude Code mod's interface on @rasm/claude-harness, covering where each site draws, who reads it, how rows, panes, asks, tools, and themes compose, templates, and the preview of every surface"
 ---
 
 # [SAZANDEH_MOD_UI]
 
-Mods are hooks modules the engine loads from a plugin, written as Effect programs on `@rasm/claude-code`: `mount(on, mod, ...mods)` takes data and Effects, and the library lowers them through the engine's `$`, which a mod never sees. The engine's own `plugin-authoring` skill holds the raw `$` API, its JSX examples, and colors; translate its examples to `Element` values and library services before using one.
+Mods are hooks modules the engine loads from a plugin, written as Effect programs on `@rasm/claude-harness`: `mount(on, mod, ...mods)` takes data and Effects, and the library lowers them through the engine's `$`, which a mod never sees. The engine's own `plugin-authoring` skill holds the raw `$` API, its JSX examples, and colors; translate its examples to `Element` values and library services before using one.
 
 Rules binding every mod this skill builds:
-- Every engine call goes through `@rasm/claude-code`, and a mod holds no `$`
+- Every engine call goes through `@rasm/claude-harness`, and a mod holds no `$`
 - Faults go to the debug log through `Effect.logWarning`, never a toast, status line, or transcript row
 - No plugin status line: no `StatusLine` row of the mod's facts and no `$.ui.status`
 - Band Buttons take no `hotkey`
@@ -119,7 +119,7 @@ mount(on, {
 - Failed rows log `message="component render failed"` with `component` and `request` annotations and draw `next()`; rows past their budget are skipped, and a row whose dispatch the engine supersedes is interrupted
 
 [ELEMENTS]:
-- `Element<R>` from `@rasm/claude-code/element` is one case per engine element, discriminated by `_tag`, with each surface's props and `children` as one child or a list
+- `Element<R>` from `@rasm/claude-harness/element` is one case per engine element, discriminated by `_tag`, with each surface's props and `children` as one child or a list
 - Handlers (`onPress`, `onSubmit`, `onInput`, `onSelect`, `onLinkPress`) are Effects over `R` failing with any `Error` or tagged error: `Element<Ui>`
 - Handlers run inside the engine's press, input, or select, a failure logging `message="element handler failed"` with `element`, `component`, `requestId`, and `surface`
 - `Button` takes a `label`, or children of strings and `Text` alone, and its type requires an `onPress`

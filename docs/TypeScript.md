@@ -108,7 +108,7 @@ Exports and internal `#/` imports:
 
 Program layout rules:
 - One tsconfig defines one program with one `types` list, `lib`, root folder, and `noEmit` decision; secondary configs exist only where those differ
-- Shared options live in root `tsconfig.base.json` using `${configDir}` path templates; runtime bases live in `@rasm/uxp` and `@rasm/claude-code`
+- Shared options live in root `tsconfig.base.json` using `${configDir}` path templates; runtime bases live in `@rasm/uxp` and `@rasm/claude-harness`
 - Type checking runs as an explicit Nx task because Vite, Vitest, and bundlers strip types unchecked
 
 tsconfig layout:
@@ -120,7 +120,7 @@ tsconfig layout:
 |  [03]   | Package `tsconfig.json`   | `extends` base, `references`, runtime `types` and `lib`                                               |
 |  [04]   | Root `tsconfig.node.json` | `noEmit: true` over root `vitest.config.ts` and `.config/stylelint.config.ts`, `references` support   |
 |  [05]   | UXP `tsconfig.base.json`  | `extends` root base, UXP `lib`, `module`, and `types`, in `@rasm/uxp`                                 |
-|  [06]   | Hook `tsconfig.base.json` | `extends` root base, `module`, and Claude Code engine declarations in `files`, in `@rasm/claude-code` |
+|  [06]   | Hook `tsconfig.base.json` | `extends` root base, `module`, and Claude Code engine declarations in `files`, in `@rasm/claude-harness` |
 
 Written compiler options:
 
@@ -149,7 +149,7 @@ Written compiler options:
 - UXP programs use `es2023`, `dom`, `es2024` minus `es2024.promise`, `types` `["node", "@adobe-uxp-types/uxp/with-protocol"]`, and `adobe:<app>` paths
 - UXP macro imports reference `tsconfig.node.json`, and files shared across Node and UXP use `.shared.ts` and `tsconfig.shared.json`
 - ExtendScript programs use `lib: ["es5"]` over ES3 with `es5-shim` and `es5-sham`; Vite and swc targets derive from `UxpManifest.engine`
-- Claude Code hook programs list generated `.artifacts/claude-code` declarations from `@rasm/claude-code:typegen` in `files`
+- Claude Code hook programs list generated `.artifacts/claude-code` declarations from `@rasm/claude-harness:typegen` in `files`
 - `@rasm/nx-typescript` infers `build` for emitting programs and `check` for `noEmit` programs
 - Multi-program packages run `tsc` in declared order so concurrent reference builds never truncate shared `.d.ts` files
 

@@ -1,7 +1,7 @@
 import { Report } from '@rasm/agent-report';
-import { Bash } from '@rasm/claude-code/bash';
-import { Engine } from '@rasm/claude-code/engine';
-import { mount } from '@rasm/claude-code/mount';
+import { Bash } from '@rasm/claude-harness/bash';
+import { Engine } from '@rasm/claude-harness/engine';
+import { mount } from '@rasm/claude-harness/mount';
 import { ProcessTree } from '@rasm/process/tree';
 import { Shell } from '@rasm/shell/shell';
 import type { AgentReportResult, Frozen, On, SessionMessage, ToolCallInput, ToolCallResult, TurnStepInput } from 'claude-code';

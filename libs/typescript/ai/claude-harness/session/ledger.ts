@@ -33,7 +33,7 @@ const ToolAnswer = Schema.Union([
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Ledger extends Context.Service<Ledger>()('@rasm/claude-code/session/ledger', {
+class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/ledger', {
     make: HashMap.empty<string, Use>().pipe(
         SubscriptionRef.make,
         Effect.map((uses) => ({

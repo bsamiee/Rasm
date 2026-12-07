@@ -22,7 +22,7 @@ const SAME_ROWS = Record.makeEquivalence(Equivalence.strictEqual<string>());
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Engine extends Context.Service<Engine>()('@rasm/claude-code/engine', {
+class Engine extends Context.Service<Engine>()('@rasm/claude-harness/engine', {
     make: ($: EngineInterface, turns: TurnsRef, band: Option.Option<BandRowsRef>, tools: Record.ReadonlyRecord<string, Omit<ToolSpec, 'name'>>, agents: Record.ReadonlyRecord<string, AgentSpec>) => {
         const bandPermits = Semaphore.makeUnsafe(1);
         const notifyPermits = Semaphore.makeUnsafe(1);

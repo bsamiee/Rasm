@@ -1,5 +1,5 @@
 {
-    "name": "@rasm/claude-code",
+    "name": "@rasm/claude-harness",
     "private": true,
     "description": "Claude Code mods as Effect programs over the engine's own calls, with policy enforcement",
     "type": "module",

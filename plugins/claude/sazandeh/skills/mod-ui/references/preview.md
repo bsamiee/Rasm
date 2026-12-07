@@ -6,13 +6,13 @@
 
 Templates and draft modules become mod bundles in a scratch kit `<kit>`, a folder git ignores, never committed:
 1. Kit: `<kit>/` holding `.claude-plugin/plugin.json` (`name`, `version`, `description`), `hooks/hooks.json` (`{ "modules": ["./register.ts"] }`), `hooks/register.ts` (the module), and `package.json` (`name`, `private`, `type: module`)
-2. Dependencies: `<kit>/node_modules` holding `@rasm/claude-code` and `effect`, installed there or linked from a folder holding them
+2. Dependencies: `<kit>/node_modules` holding `@rasm/claude-harness` and `effect`, installed there or linked from a folder holding them
 3. Build: a bundler writing `<kit>/dist` with `.claude-plugin/plugin.json`, each module as `hooks/<name>.js`, and `hooks/hooks.json` naming those files
 4. Validate: `claude plugin validate <kit>/dist`, whose `author` warning changes nothing for a local mod
 5. Preview: `uv run --locked --script scripts/preview.py <kit>/dist [--step KIND:VALUE]...`
 6. Delete the kit once the report is read
 
-Bundles emit ES modules with `claude-code` external, modules preserved, and names unmangled, each file under 1 MiB, as `claude plugin validate` reads the bundled source. Mods importing `@rasm/claude-code/bash` copy `sh-syntax/main.wasm` into the bundle as `hooks/main.wasm`, the module `exec` compiles.
+Bundles emit ES modules with `claude-code` external, modules preserved, and names unmangled, each file under 1 MiB, as `claude plugin validate` reads the bundled source. Mods importing `@rasm/claude-harness/bash` copy `sh-syntax/main.wasm` into the bundle as `hooks/main.wasm`, the module `exec` compiles.
 
 States reached only past auto mode take one matched allow per tool before the `mount` call in the kit module's `register`, as validate refuses an unmatched `tool.check` beside another hook on it in one bundle:
 

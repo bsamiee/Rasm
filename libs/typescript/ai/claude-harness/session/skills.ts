@@ -12,7 +12,7 @@ type Internal = { readonly state: Ref.Ref<State>; readonly agents: Ref.Ref<Recor
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const INTERNAL = Symbol.for('@rasm/claude-code/session/skills/internal');
+const INTERNAL = Symbol.for('@rasm/claude-harness/session/skills/internal');
 const COMMAND_NAME = /^<command-name>\/(?<name>[^<\s]+)<\/command-name>$/gmu;
 const FRONTMATTER = /^---\r?\n(?:---(?:\r?\n|$)|(?<yaml>[^]*?)\r?\n---(?:\r?\n|$))/u;
 const PATTERN_SEPARATOR = /\s*,\s*(?![^{]*\})/u;
@@ -60,7 +60,7 @@ class Skills extends Context.Service<
         readonly text: (skill: string) => Effect.Effect<Option.Option<string>, KeyValueStore.KeyValueStoreError>;
         readonly [INTERNAL]: Internal;
     }
->()('@rasm/claude-code/session/skills') {
+>()('@rasm/claude-harness/session/skills') {
     static readonly mod: Mod<Skills> = {
         layer: Layer.effect(
             Skills,
