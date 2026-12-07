@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execute } from '@rasm/nx-swift/executors/pack';
+import { packSwift } from '@rasm/nx-swift/executors/pack';
 import { it, prependPath } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
@@ -22,7 +22,7 @@ describe('pack', () => {
         });
         workspace.write(ARCHIVE);
 
-        const { success } = await execute({ exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out', run: ['true'] }] }, workspace.context({ nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} }, 'Viewer', 'pack'));
+        const { success } = await packSwift({ exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out', run: ['true'] }] }, workspace.context({ nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} }, 'Viewer', 'pack'));
         const unpacked = join(workspace.root, 'unpacked');
         execFileSync(...workspace.spawned('ditto', ['-x', '-k', join(workspace.root, 'out', 'Viewer.zip'), unpacked]));
 
@@ -69,7 +69,7 @@ printf 'dmg\n' > "$last"
 `,
         });
 
-        const { success } = await execute({ release: true, exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] }, workspace.context({ nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} }, 'Viewer', 'pack', 'release'));
+        const { success } = await packSwift({ release: true, exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] }, workspace.context({ nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} }, 'Viewer', 'pack', 'release'));
 
         expect({
             success,
@@ -93,7 +93,7 @@ printf 'dmg\n' > "$last"
             log.mockRestore();
         });
 
-        const { success } = await execute({ release: true, dryRun: true, exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] }, workspace.context({ nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} }, 'Viewer', 'pack', 'release'));
+        const { success } = await packSwift({ release: true, dryRun: true, exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] }, workspace.context({ nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} }, 'Viewer', 'pack', 'release'));
 
         expect({
             success,

@@ -4,7 +4,7 @@ import type { ProjectGraph } from '@nx/devkit';
 import { hashFile } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-swift';
 import { refused } from '@rasm/testing/errors';
-import { it as nx, prependPath, replacePath } from '@rasm/testing/nx';
+import * as Testing from '@rasm/testing/nx';
 import { Effect, Option, Record, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
@@ -68,11 +68,11 @@ const built = (root: string, place: (folder: string, files: Readonly<Record<stri
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = nx
+const it = Testing.it
     .extend('swift', ({ workspace }, { onCleanup }) => {
         const folder = `${workspace.root}-swift`;
         const shim = (stamp: string) => {
-            prependPath(folder, { swift: `# ${stamp}\nprintf '%s\\n' "$*" >> ${folder}/calls.log\nPATH="\${PATH#*:}"\nexec swift "$@"` });
+            Testing.prependPath(folder, { swift: `# ${stamp}\nprintf '%s\\n' "$*" >> ${folder}/calls.log\nPATH="\${PATH#*:}"\nexec swift "$@"` });
         };
         shim('first');
         onCleanup(() => {
@@ -271,7 +271,7 @@ describe('an analyzer built inside the workspace', () => {
 describe('hosts lacking a tool the plugin reads', () => {
     it('presents no project and warns once where swift is absent', async ({ workspace, warned }) => {
         workspace.write({ 'proj/Package.swift': PACKAGE, 'other/Package.swift': PACKAGE.replace('"Proj"', '"Other"') });
-        replacePath(join(workspace.root, 'empty'), {});
+        Testing.replacePath(join(workspace.root, 'empty'), {});
 
         const graph = await workspace.graph(plugin);
 

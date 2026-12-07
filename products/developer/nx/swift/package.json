@@ -20,8 +20,7 @@
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts",
-        "#/analyzer/binary": "./analyzer/dist/out/Products/Release/nx-swift-analyzer"
+        "#/*": "./*.ts"
     },
     "exports": {
         ".": "./plugin.ts",
@@ -34,8 +33,7 @@
     },
     "publishConfig": {
         "imports": {
-            "#/*": "./dist/*.js",
-            "#/analyzer/binary": "./analyzer/dist/out/Products/Release/nx-swift-analyzer"
+            "#/*": "./dist/*.js"
         },
         "exports": {
             ".": "./dist/plugin.js",

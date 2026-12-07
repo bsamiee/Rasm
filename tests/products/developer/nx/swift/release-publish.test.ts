@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
-import { execute as releasePublish } from '@rasm/nx/executors/release-publish';
-import { listen, prependPath, it as workspaced } from '@rasm/testing/nx';
+import { releasePublish } from '@rasm/nx/executors/release-publish';
+import * as Testing from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -41,7 +41,7 @@ const relayApp = (feedUrl: string) => ({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced
+const it = Testing.it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('sparkle', { auto: true }, ({}) => {
         vi.stubEnv('SPARKLE_ED_PRIVATE_KEY', 'fixture-key');
@@ -60,12 +60,12 @@ const it = workspaced
 
 describe('Sparkle R2 release-publish', () => {
     it('syncs existing R2 versions into scratch, stages the versioned DMG, generates the signed appcast, and syncs back to R2', async ({ workspace, tagged }) => {
-        const { port } = await listen(0, (_, response) => {
+        const { port } = await Testing.listen(0, (_, response) => {
             response.writeHead(404).end();
         });
         const feedUrl = `http://127.0.0.1:${port}/Relay/appcast.xml`;
         const graph = await tagged({ ...relayApp(feedUrl), 'dist/packages/Relay/Relay.dmg': 'dmg-bytes' }, TAGS);
-        prependPath(join(workspace.root, '.bin'), {
+        Testing.prependPath(join(workspace.root, '.bin'), {
             rclone: String.raw`
 printf '%s | %s\n' "$RCLONE_S3_PROVIDER" "$*" >> "${workspace.root}/rclone.log"
 if [ "$1" = "sync" ] && [ -d "$2" ]; then
@@ -102,7 +102,7 @@ printf '<rss />' > "${'$'}{last}/appcast.xml"
     });
 
     it('skips publishing cleanly when the live Sparkle appcast already lists the HEAD tag version', async ({ workspace, tagged, log }) => {
-        const { port } = await listen(0, (_, response) => {
+        const { port } = await Testing.listen(0, (_, response) => {
             response.setHeader('content-type', 'application/xml');
             response.end('<rss><channel><item><sparkle:shortVersionString>1.0.0</sparkle:shortVersionString></item></channel></rss>');
         });
@@ -135,7 +135,7 @@ printf '<rss />' > "${'$'}{last}/appcast.xml"
     });
 
     it('previews expanded Sparkle R2 commands in dryRun mode without running rclone', async ({ workspace, tagged, log }) => {
-        const { port } = await listen(0, (_, response) => {
+        const { port } = await Testing.listen(0, (_, response) => {
             response.writeHead(404).end();
         });
         const graph = await tagged({ ...relayApp(`http://127.0.0.1:${port}/Relay/appcast.xml`), 'dist/packages/Relay/Relay.dmg': 'dmg-bytes' }, TAGS);

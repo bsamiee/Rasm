@@ -1,8 +1,8 @@
 import { basename } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
-import { execute as packExecutor } from '@rasm/nx-swift/executors/pack';
-import { execute as runExecutor } from '@rasm/nx-swift/executors/run';
-import { execute as releasePublish } from '@rasm/nx/executors/release-publish';
+import { packSwift } from '@rasm/nx-swift/executors/pack';
+import { runSwift } from '@rasm/nx-swift/executors/run';
+import { releasePublish } from '@rasm/nx/executors/release-publish';
 import { it, outputs, targetOptions } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
@@ -56,8 +56,8 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
             'apps/Viewer/Package.swift': `${TOOLS}let package = Package(name: "Viewer", platforms: [.macOS(.v27)], targets: [.executableTarget(name: "Viewer", path: "Probe")])\n`,
             'apps/Viewer/Probe/Info.plist': VERSIONED,
         }).graph(swiftPlugin, { outputPath: 'dist' });
-        const dev = await targetOptions(packExecutor.options, graph, 'Viewer', 'pack');
-        const release = await targetOptions(packExecutor.options, graph, 'Viewer', 'pack', 'release');
+        const dev = await targetOptions(packSwift.options, graph, 'Viewer', 'pack');
+        const release = await targetOptions(packSwift.options, graph, 'Viewer', 'pack', 'release');
 
         expect({
             executables: (dev.products ?? []).map(({ executable }) => basename(executable)),
@@ -181,7 +181,7 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         const planned = XCODE[scheme].replace(/<Testables>[\s\S]*<\/Testables>/u, '<TestPlans>\n            <TestPlanReference reference="container:Fixture.xctestplan" default="YES"/>\n            <TestPlanReference reference="container:Performance.xctestplan"/>\n        </TestPlans>');
         modular(workspace, { [scheme]: planned, 'Fixture.xctestplan': PLAN, 'Performance.xctestplan': PLAN });
         const graph = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
-        const configured = (configuration: string) => targetOptions(runExecutor.options, graph, 'Fixture-Package', 'test', configuration);
+        const configured = (configuration: string) => targetOptions(runSwift.options, graph, 'Fixture-Package', 'test', configuration);
         const [asan, tsan, performance] = await Promise.all([configured('asan'), configured('tsan'), configured('performance')]);
         const targets = graph.nodes['Fixture-Package']?.data.targets;
         const [run = []] = invoked('test');

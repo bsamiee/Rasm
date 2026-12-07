@@ -1,7 +1,12 @@
+import { findPackageJSON } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Cause, Effect, FileSystem } from 'effect';
 import { CommandLine } from 'effect/process';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ANALYZER_BINARY = 'analyzer/dist/out/Products/Release/nx-swift-analyzer';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,10 +19,8 @@ const rebuildHint = (binary: string, workspaceRoot?: string) => {
 };
 
 const resolveBinary = Effect.fnUntraced(function* (workspaceRoot?: string) {
-    const binary = yield* Effect.try({
-        try: () => fileURLToPath(import.meta.resolve('#/analyzer/binary')),
-        catch: () => new Cause.NoSuchElementError('nx-swift-analyzer absent'),
-    });
+    const manifest = yield* Effect.fromNullishOr(findPackageJSON(import.meta.url)).pipe(Effect.mapError(() => new Cause.NoSuchElementError('nx-swift-analyzer absent')));
+    const binary = fileURLToPath(new URL(ANALYZER_BINARY, pathToFileURL(manifest)));
     const fs = yield* FileSystem.FileSystem;
     yield* fs.access(binary).pipe(Effect.catchReason('PlatformError', 'NotFound', () => new Cause.NoSuchElementError(`nx-swift-analyzer absent, ${rebuildHint(binary, workspaceRoot)} builds it`)));
     return binary;

@@ -58,13 +58,41 @@ const newestAppcastVersion = (xml: string) =>
         }),
     );
 
+const readAppcastVersion = Effect.fnUntraced(function* (url: string) {
+    const xml = yield* HttpClient.get(url).pipe(
+        Effect.flatMap(
+            HttpClientResponse.matchStatus({
+                404: () => Effect.succeedNone,
+                orElse: Function.flow(
+                    HttpClientResponse.filterStatusOk,
+                    Effect.flatMap((response) => response.text),
+                    Effect.asSome,
+                ),
+            }),
+        ),
+        Effect.provide(FetchHttpClient.layer),
+    );
+    return yield* Option.match(xml, {
+        onNone: () => Effect.succeed(null),
+        onSome: (body) =>
+            Effect.map(
+                newestAppcastVersion(body),
+                Option.match({
+                    onNone: () => null,
+                    onSome: (currentVersion) => ({ currentVersion, logText: `Sparkle appcast at ${url}` }),
+                }),
+            ),
+    });
+});
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SwiftVersionActions = versionActions({
     options: Options,
     manifests: (_, { manifest }) => Array.fromNullishOr(manifest),
     readSource: Effect.fnUntraced(function* ({ tree, manifestPath }) {
-        const file = yield* Effect.filterOrFail(Effect.succeed(manifestPath()), String.isNonEmpty, () => new Cause.NoSuchElementError('No manifest configured'));
+        const rawPath = manifestPath();
+        const file = yield* String.isNonEmpty(rawPath) ? Effect.succeed(rawPath) : Effect.fail(new Cause.NoSuchElementError('No manifest configured'));
         const text = yield* versionActions.readText(tree, file).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Cannot read the version of ${file}: file not found`)));
         const read =
             extname(file) === '.plist'
@@ -81,27 +109,9 @@ const SwiftVersionActions = versionActions({
             Option.map(Struct.get('feed')),
             Option.orElse(() => Option.fromUndefinedOr(options.feed)),
         );
-        if (Option.isNone(feed)) {
-            return null;
-        }
-        const xml = yield* HttpClient.get(feed.value).pipe(
-            Effect.flatMap(
-                HttpClientResponse.matchStatus({
-                    404: () => Effect.succeed(null),
-                    orElse: Function.flow(
-                        HttpClientResponse.filterStatusOk,
-                        Effect.flatMap((response) => response.text),
-                    ),
-                }),
-            ),
-            Effect.provide(FetchHttpClient.layer),
-        );
-        if (xml === null) {
-            return null;
-        }
-        return Option.match(yield* newestAppcastVersion(xml), {
-            onNone: () => null,
-            onSome: (currentVersion) => ({ currentVersion, logText: `Sparkle appcast at ${feed.value}` }),
+        return yield* Option.match(feed, {
+            onNone: () => Effect.succeed(null),
+            onSome: readAppcastVersion,
         });
     }),
     updateVersion: Effect.fnUntraced(function* ({ tree, manifestsToUpdate }, newVersion) {
@@ -117,9 +127,7 @@ const SwiftVersionActions = versionActions({
             { concurrency: 'unbounded' },
         );
         return edits.map(({ file, text, updated }) => {
-            if (updated !== text) {
-                tree.write(file, updated);
-            }
+            (updated === text ? Function.constVoid : () => tree.write(file, updated))();
             return `Updated ${file}`;
         });
     }),

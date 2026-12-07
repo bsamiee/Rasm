@@ -6,10 +6,20 @@ import { run } from '@rasm/process/run';
 import { Array, Cache, Cause, Effect, Equal, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface SchemeMember {
+    readonly entry: Xml.Element;
+    readonly id: string;
+    readonly container: string;
+    readonly folder: string;
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const ContainerPath = Schema.TemplateLiteralParser(['container:', Schema.String]);
-const PackageDump = Schema.fromJsonString(Schema.Struct({ targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String })) }));
+class PackageDump extends Schema.Opaque<PackageDump>()(Schema.Struct({ targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String })) })) {}
+const PackageDumpJson = Schema.fromJsonString(PackageDump);
 const BuildableReferences = Schema.Array(Schema.Struct({ attributes: Schema.Struct({ BlueprintIdentifier: Schema.String, ReferencedContainer: ContainerPath }) }));
 const TestPlanReference = Schema.Struct({ attributes: Schema.Struct({ reference: ContainerPath, default: Schema.optionalKey(Schema.String) }) });
 const Plan = Schema.Struct({ testTargets: Schema.Array(Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
@@ -17,28 +27,12 @@ const TestTarget = Schema.Struct({ target: Schema.Struct({ containerPath: Contai
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const dump = (cwd: string) => (folder: string) => run(['swift', 'package', '--package-path', folder, '--experimental-skip-acquiring-lock', 'dump-package'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(PackageDump)(stdout)));
+const dump = (cwd: string) => (folder: string) => run(['swift', 'package', '--package-path', folder, '--experimental-skip-acquiring-lock', 'dump-package'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(PackageDumpJson)(stdout)));
 
-const sync = Effect.fnUntraced(function* (tree: Tree, dumped: ReturnType<typeof dump>, file: string) {
+const selectEvents = (events: readonly Xml.Event[], ...path: readonly string[]) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.elements(['Scheme', ...path])), Stream.runCollect);
+
+const syncPackageScheme = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string) => Effect.Effect<PackageDump, E>, file: string, events: readonly Xml.Event[], members: readonly SchemeMember[]) {
     const base = join(file, '..', '..', '..', '..');
-    const text = yield* Effect.fromNullishOr(tree.read(file, 'utf-8'));
-    const events = yield* Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.runCollect);
-    const select = (...path: readonly string[]) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.elements(['Scheme', ...path])), Stream.runCollect);
-    const entries = yield* select('BuildAction', 'BuildActionEntries', 'BuildActionEntry');
-    const built = Schema.decodeUnknownOption(BuildableReferences)(yield* select('BuildAction', 'BuildActionEntries', 'BuildActionEntry', 'BuildableReference'));
-    const members = Iterator.zip([entries, Option.getOrElse(built, Array.empty)])
-        .map(
-            ([
-                entry,
-                {
-                    attributes: { BlueprintIdentifier: name, ReferencedContainer: container },
-                },
-            ]) => ({ entry, id: join(base, container[1], name), container: container.join(''), folder: join(base, container[1]) }),
-        )
-        .toArray();
-    if (members.length === 0 || members.length !== entries.length || !members.every(({ folder }) => tree.exists(join(folder, 'Package.swift')))) {
-        return [];
-    }
     const packages = yield* Effect.forEach(Record.values(Array.groupBy(members, Struct.get('folder'))), ([first]) => Effect.map(dumped(first.folder), ({ targets }) => ({ ...first, targets })));
     const declared = packages.flatMap(({ entry, container, folder, targets }) => targets.map(({ name, type }) => ({ name, type, container, template: entry, id: join(folder, name) })));
     const held = new Map(members.map(({ id, entry }) => [id, entry]));
@@ -51,9 +45,9 @@ const sync = Effect.fnUntraced(function* (tree: Tree, dumped: ReturnType<typeof 
     ]);
     const line: Xml.Text = { _tag: 'Text', text: '\n' };
     const schemed = [...events.slice(0, start), ...restated, ...trail, ...events.slice(end), line].flatMap((event): readonly Xml.Event[] => (event._tag === 'Declaration' ? [event, line] : [event]));
-    const planned = yield* select('TestAction', 'TestPlans', 'TestPlanReference');
+    const planned = yield* selectEvents(events, 'TestAction', 'TestPlans', 'TestPlanReference');
     const located = Array.filterMap(planned, (reference) => Schema.decodeUnknownResult(TestPlanReference)(reference)).map(({ attributes }) => ({ at: join(base, attributes.reference[1]), primary: attributes.default === 'YES' }));
-    const read = yield* Effect.forEach(located, ({ at }) => Schema.decodeEffect(Plan)(readJson<typeof Plan.Encoded>(tree, at)));
+    const read = yield* Effect.forEach(located, ({ at }) => Schema.decodeEffect(Plan)(readJson<object>(tree, at)));
     const plans = Iterator.zip([located, read])
         .map(([{ at, primary }, { testTargets }]) => {
             const owned = testTargets.map((entry) => ({ entry, tested: Option.getOrUndefined(Schema.decodeUnknownOption(TestTarget)(entry))?.target }));
@@ -70,10 +64,29 @@ const sync = Effect.fnUntraced(function* (tree: Tree, dumped: ReturnType<typeof 
         return Equal.equals(next, rows.map(Struct.get('entry'))) ? [] : [{ at, next }];
     });
     const stale = !Equal.equals(listed.map(Struct.get('id')), members.map(Struct.get('id')));
-    const written = Stream.fromIterable(schemed).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString);
-    yield* stale ? Effect.map(written, (next) => tree.write(file, next)) : Effect.void;
+    yield* stale ? Effect.map(Stream.fromIterable(schemed).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString), (next) => tree.write(file, next)) : Effect.void;
     updates.forEach(({ at, next }) => updateJson(tree, at, (raw: object) => ({ ...raw, testTargets: next })));
     return [...(stale ? [file] : []), ...updates.map(Struct.get('at'))];
+});
+
+const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string) => Effect.Effect<PackageDump, E>, file: string) {
+    const base = join(file, '..', '..', '..', '..');
+    const text = yield* Effect.fromNullishOr(tree.read(file, 'utf-8'));
+    const events = yield* Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.runCollect);
+    const entries = yield* selectEvents(events, 'BuildAction', 'BuildActionEntries', 'BuildActionEntry');
+    const built = Schema.decodeUnknownOption(BuildableReferences)(yield* selectEvents(events, 'BuildAction', 'BuildActionEntries', 'BuildActionEntry', 'BuildableReference'));
+    const members = Iterator.zip([entries, Option.getOrElse(built, Array.empty)])
+        .map(
+            ([
+                entry,
+                {
+                    attributes: { BlueprintIdentifier: name, ReferencedContainer: container },
+                },
+            ]): SchemeMember => ({ entry, id: join(base, container[1], name), container: container.join(''), folder: join(base, container[1]) }),
+        )
+        .toArray();
+    const isValid = members.length > 0 && members.length === entries.length && members.every(({ folder }) => tree.exists(join(folder, 'Package.swift')));
+    return yield* isValid ? syncPackageScheme(tree, dumped, file, events, members) : Effect.succeed(Array.empty<string>());
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

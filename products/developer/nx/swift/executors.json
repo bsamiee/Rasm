@@ -1,22 +1,22 @@
 {
     "executors": {
         "install": {
-            "implementation": "./dist/executors/install/executor#execute",
+            "implementation": "./dist/executors/install/executor#installSwift",
             "schema": "./executors/install/schema.json",
             "description": "Installs SwiftPM executables into ~/.local/bin and Xcode applications into INSTALL_PATH atomically, approving screen capture in replayd's ScreenCaptureApprovals.plist, copying archived dSYMs, relaunching SMAppService LaunchAgents bundles, and reporting stale running processes"
         },
         "pack": {
-            "implementation": "./dist/executors/pack/executor#execute",
+            "implementation": "./dist/executors/pack/executor#packSwift",
             "schema": "./executors/pack/schema.json",
             "description": "Packages Xcode apps and SwiftPM executables using ditto (.zip by default, Developer ID .dmg under release) and runs codesign, notarytool, stapler, and syspolicy_check when ASC_API_KEY_P8, ASC_API_KEY_ID, and ASC_API_ISSUER_ID are set"
         },
         "run": {
-            "implementation": "./dist/executors/run/executor#execute",
+            "implementation": "./dist/executors/run/executor#runSwift",
             "schema": "./executors/run/schema.json",
             "description": "Runs invocations in order without NX_ variables and with git status.branch off, stopping at the first failure"
         },
         "upgrade": {
-            "implementation": "./dist/executors/upgrade/executor#execute",
+            "implementation": "./dist/executors/upgrade/executor#upgradeSwift",
             "schema": "./executors/upgrade/schema.json",
             "description": "Moves each remote requirement of Package.swift with a range up to the next major to the highest semver tag of its repository, updates Package.resolved via swift package update, and resolves Xcode container package dependencies"
         }

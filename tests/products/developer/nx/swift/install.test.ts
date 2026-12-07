@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { constants, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
-import { execute } from '@rasm/nx-swift/executors/install';
+import { installSwift } from '@rasm/nx-swift/executors/install';
 import { it } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
@@ -32,7 +32,7 @@ describe('install executor', () => {
         });
         await once(child, 'spawn');
 
-        const { success } = await execute({ runs: [archiving(installed)] }, workspace.context(VIEWER, 'Viewer', 'install'));
+        const { success } = await installSwift({ runs: [archiving(installed)] }, workspace.context(VIEWER, 'Viewer', 'install'));
 
         expect({ success, notices: log.mock.calls.map((call) => String(call.at(-1))) }).toStrictEqual({ success: true, notices });
     });
@@ -48,7 +48,7 @@ describe('install executor', () => {
             writeFileSync(join(contents, 'Viewer'), 'old');
         }
 
-        const [{ status }] = await Promise.allSettled([execute({ runs: [archiving(join(workspace.root, 'Applications')), ...(failing ? [['false']] : [])] }, workspace.context(VIEWER, 'Viewer', 'install'))]);
+        const [{ status }] = await Promise.allSettled([installSwift({ runs: [archiving(join(workspace.root, 'Applications')), ...(failing ? [['false']] : [])] }, workspace.context(VIEWER, 'Viewer', 'install'))]);
 
         expect({ status, executable: readFileSync(join(contents, 'Viewer'), 'utf-8') }).toStrictEqual({ status: failing ? 'rejected' : 'fulfilled', executable });
     });

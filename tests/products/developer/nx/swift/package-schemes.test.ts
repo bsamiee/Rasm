@@ -1,7 +1,7 @@
 import { readJson } from '@nx/devkit';
 import { flushChanges, FsTree } from '@nx/devkit/internal';
 import { generate } from '@rasm/nx-swift/generators/package-schemes';
-import { it as workspaced } from '@rasm/testing/nx';
+import * as Testing from '@rasm/testing/nx';
 import { Effect, Predicate, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
 import { describe, expect } from 'vitest';
@@ -39,7 +39,7 @@ const read = (tree: FsTree, file: string) => tree.read(file, 'utf-8') ?? '';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced.extend('tree', ({ workspace }) => {
+const it = Testing.it.extend('tree', ({ workspace }) => {
     workspace.write({
         'nx.json': '{}',
         '.gitignore': '.build\n',

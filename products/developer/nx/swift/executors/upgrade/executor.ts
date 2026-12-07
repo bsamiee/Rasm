@@ -16,12 +16,14 @@ const Requirement = Schema.Struct({
     from: Schema.SemVerFromString,
 });
 
-const ContainerUpgrade = Schema.Struct({
-    lock: Schema.String,
-    cloned: Schema.String,
-    seed: Schema.optionalKey(Schema.String),
-    resolve: Schema.NonEmptyArray(Schema.String),
-});
+class ContainerUpgrade extends Schema.Opaque<ContainerUpgrade>()(
+    Schema.Struct({
+        lock: Schema.String,
+        cloned: Schema.String,
+        seed: Schema.optionalKey(Schema.String),
+        resolve: Schema.NonEmptyArray(Schema.String),
+    }),
+) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,9 +37,32 @@ const fetchRemoteTags = (cwd: string) =>
         return Array.filterMap(listed.matchAll(/^(?<tag>v?(?<version>\S+))\t(?<published>\S+)$/gmu), ({ groups }) => Schema.decodeUnknownResult(Tag)(groups));
     }, Effect.scoped);
 
+const applyContainer = Effect.fnUntraced(function* (cwd: string, { lock, cloned, seed, resolve: resolveCmd }: ContainerUpgrade) {
+    const fs = yield* FileSystem.FileSystem;
+    const existingSeed = yield* Option.match(Option.fromUndefinedOr(seed), {
+        onNone: () => Effect.succeedNone,
+        onSome: (seedPath) => Effect.map(fs.exists(join(cwd, seedPath)), (present) => (present ? Option.some(seedPath) : Option.none())),
+    });
+    const removals = [join(cwd, cloned, 'workspace-state.json'), join(cwd, cloned, 'checkouts'), ...(Option.isSome(existingSeed) ? [] : [join(cwd, lock)])];
+    yield* Effect.forEach(removals, (at) => fs.remove(at, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true });
+    yield* Option.match(existingSeed, {
+        onNone: () => Effect.void,
+        onSome: (seedPath) => {
+            const lockPath = join(cwd, lock);
+            return fs.makeDirectory(dirname(lockPath), { recursive: true }).pipe(Effect.andThen(fs.remove(lockPath, { force: true })), Effect.andThen(fs.symlink(relative(dirname(lock), seedPath), lockPath)));
+        },
+    });
+    yield* runCommand(resolveCmd, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
+});
+
+const upgradeContainer = (cwd: string, dryRun: boolean) => (container: ContainerUpgrade) =>
+    dryRun
+        ? Console.log(`would clean: ${container.cloned}`).pipe(Effect.andThen(container.seed === undefined ? Effect.void : Console.log(`would link: ${container.lock} -> ${relative(dirname(container.lock), container.seed)}`)), Effect.andThen(Console.log(`would run: ${CommandLine.display(container.resolve)}`)))
+        : applyContainer(cwd, container);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const upgradeSwift = executor(
     Schema.Struct({
         dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
         packages: Schema.Array(Schema.String)
@@ -85,33 +110,10 @@ const execute = executor(
             { discard: true },
         );
         yield* Effect.forEach(packages, (root) => runCommand(['swift', 'package', '--package-path', root, 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
-        yield* Effect.forEach(
-            containers,
-            Effect.fnUntraced(function* ({ lock, cloned, seed, resolve: resolveCmd }) {
-                if (dryRun) {
-                    yield* Console.log(`would clean: ${cloned}`);
-                    if (seed !== undefined) {
-                        yield* Console.log(`would link: ${lock} -> ${relative(dirname(lock), seed)}`);
-                    }
-                    yield* Console.log(`would run: ${CommandLine.display(resolveCmd)}`);
-                    return;
-                }
-                const hasSeed = seed !== undefined && (yield* fs.exists(join(cwd, seed)));
-                const removals = [join(cwd, cloned, 'workspace-state.json'), join(cwd, cloned, 'checkouts'), ...(hasSeed ? [] : [join(cwd, lock)])];
-                yield* Effect.forEach(removals, (at) => fs.remove(at, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true });
-                if (seed !== undefined && hasSeed) {
-                    const lockPath = join(cwd, lock);
-                    yield* fs.makeDirectory(dirname(lockPath), { recursive: true });
-                    yield* fs.remove(lockPath, { force: true });
-                    yield* fs.symlink(relative(dirname(lock), seed), lockPath);
-                }
-                yield* runCommand(resolveCmd, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
-            }),
-            { discard: true },
-        );
+        yield* Effect.forEach(containers, upgradeContainer(cwd, dryRun), { discard: true });
     },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { upgradeSwift };

@@ -17,7 +17,7 @@ const moveBundle = (fs: FileSystem.FileSystem, written: string, kept: string) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const runSwift = executor(
     Schema.Struct({
         runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Invocations as argument lists' }),
         results: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Result bundle path of each invocation by index, replaced by each run' }),
@@ -28,17 +28,19 @@ const execute = executor(
         const fs = yield* FileSystem.FileSystem;
         const stage = yield* fs.makeTempDirectoryScoped();
         const bundles = results.map((at, index) => ({ written: join(stage, `${index}.xcresult`), kept: resolve(cwd, at) }));
-        if (dryRun) {
-            yield* Effect.forEach(runs, (argv, index) => Console.log(`would run: ${CommandLine.display([...argv, ...words, ...(bundles[index] === undefined ? [] : ['-resultBundlePath', bundles[index].kept])])}`), { discard: true });
-            return;
-        }
-        yield* Effect.forEach(bundles, ({ kept }) => fs.remove(kept, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true });
-        yield* Effect.forEach(runs, (argv, index) => runCommand([...argv, ...words, ...(bundles[index] === undefined ? [] : ['-resultBundlePath', bundles[index].written])], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true }).pipe(
-            Effect.ensuring(Effect.orDie(Effect.forEach(bundles, ({ written, kept }) => moveBundle(fs, written, kept), { discard: true }))),
-        );
+        const preview = () => Effect.forEach(runs, (argv, index) => Console.log(`would run: ${CommandLine.display([...argv, ...words, ...(bundles[index] === undefined ? [] : ['-resultBundlePath', bundles[index].kept])])}`), { discard: true });
+        const execute = () =>
+            Effect.forEach(bundles, ({ kept }) => fs.remove(kept, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true }).pipe(
+                Effect.andThen(
+                    Effect.forEach(runs, (argv, index) => runCommand([...argv, ...words, ...(bundles[index] === undefined ? [] : ['-resultBundlePath', bundles[index].written])], { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true }).pipe(
+                        Effect.ensuring(Effect.orDie(Effect.forEach(bundles, ({ written, kept }) => moveBundle(fs, written, kept), { discard: true }))),
+                    ),
+                ),
+            );
+        yield* dryRun ? preview() : execute();
     },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { runSwift };

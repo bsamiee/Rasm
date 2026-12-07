@@ -1,8 +1,8 @@
 import { realpathSync } from 'node:fs';
 import { join, matchesGlob, relative, resolve, sep } from 'node:path';
-import { execute as installExecutor } from '@rasm/nx-swift/executors/install';
-import { execute as runExecutor } from '@rasm/nx-swift/executors/run';
-import { execute as upgradeExecutor } from '@rasm/nx-swift/executors/upgrade';
+import { installSwift } from '@rasm/nx-swift/executors/install';
+import { runSwift } from '@rasm/nx-swift/executors/run';
+import { upgradeSwift } from '@rasm/nx-swift/executors/upgrade';
 import { outputs, targetOptions, taskGraph, unportable } from '@rasm/testing/nx';
 import { Array, Option, Predicate, Record } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -56,7 +56,7 @@ describe('SwiftPM packages as swift package describe reports them', () => {
     });
 
     it('signs and versions an executable product named apart from its module by the entitlements and Info.plist that module holds', async ({ fixture: { graph } }) => {
-        const { products = [] } = await targetOptions(installExecutor.options, graph, 'Signer', 'install');
+        const { products = [] } = await targetOptions(installSwift.options, graph, 'Signer', 'install');
         const signer = graph.nodes['Signer']?.data;
 
         expect({
@@ -78,7 +78,7 @@ describe('SwiftPM packages as swift package describe reports them', () => {
 describe('Xcode projects and their shared schemes', () => {
     it('gives the folder of a Swift package and an Xcode project one project merging the targets of both under zero fabricated tags', async ({ fixture: { graph } }) => {
         const viewer = Option.getOrThrow(Record.get(graph.nodes, 'Viewer'));
-        const { runs } = await targetOptions(runExecutor.options, graph, 'Viewer', 'build');
+        const { runs } = await targetOptions(runSwift.options, graph, 'Viewer', 'build');
 
         expect({
             technologies: viewer.data.metadata?.technologies?.toSorted(),
@@ -96,7 +96,7 @@ describe('Xcode projects and their shared schemes', () => {
     });
 
     it('runs xcodebuild analyze in check with zero hk invocation even when .config/hk.pkl exists', async ({ fixture: { graph } }) => {
-        const [viewerCheck, packageCheck] = await Promise.all([targetOptions(runExecutor.options, graph, 'Viewer', 'check'), targetOptions(runExecutor.options, graph, 'Fixture-Package', 'check')]);
+        const [viewerCheck, packageCheck] = await Promise.all([targetOptions(runSwift.options, graph, 'Viewer', 'check'), targetOptions(runSwift.options, graph, 'Fixture-Package', 'check')]);
 
         expect({
             viewer: viewerCheck.runs.map(([tool, action]) => `${tool} ${action}`),
@@ -151,7 +151,7 @@ describe('Xcode projects and their shared schemes', () => {
     });
 
     it('archives the application its install command installs at /Applications/Viewer.app below its DSTROOT, as xcodebuild resolves that command', async ({ fixture: { graph, workspace } }) => {
-        const { runs = [] } = await targetOptions(installExecutor.options, graph, 'Viewer', 'install');
+        const { runs = [] } = await targetOptions(installSwift.options, graph, 'Viewer', 'install');
         const [tool, ...archive] = runs[0] ?? [];
 
         expect({ invocations: runs.length, tool, landed: settings(workspace, archive).map(({ buildSettings }) => join(sep, relative(buildSettings.DSTROOT, buildSettings.TARGET_BUILD_DIR), buildSettings.WRAPPER_NAME)) }).toStrictEqual({ invocations: 1, tool: 'xcodebuild', landed: ['/Applications/Viewer.app'] });
@@ -181,7 +181,7 @@ describe('Xcode projects and their shared schemes', () => {
 describe('a package a workspace scheme lists', () => {
     it('builds and tests the package through its workspace scheme in place of swift build and swift test, hashing the Package.resolved the workspace one links to', async ({ fixture: { graph } }) => {
         const targets = ['build', 'check', 'test'] as const;
-        const [build, test] = await Promise.all([targetOptions(runExecutor.options, graph, 'Fixture-Package', 'build'), targetOptions(runExecutor.options, graph, 'Fixture-Package', 'test')]);
+        const [build, test] = await Promise.all([targetOptions(runSwift.options, graph, 'Fixture-Package', 'build'), targetOptions(runSwift.options, graph, 'Fixture-Package', 'test')]);
 
         expect({
             compiled: Array.intersection([...targets], Record.keys(graph.nodes['Fixture-Package']?.data.targets ?? {})),
@@ -242,7 +242,7 @@ describe('a package a workspace scheme lists', () => {
 
     it('merges SwiftPM and Xcode upgrade on Fixture-Package without self-dependence and depends Viewer upgrade on Fixture-Package', async ({ fixture: { graph } }) => {
         const upgrades = Record.collect(graph.nodes, (name, { data }) => ({ name, dependsOn: data.targets?.['upgrade']?.dependsOn ?? [] })).filter(({ dependsOn }) => dependsOn.length > 0);
-        const packageOptions = await targetOptions(upgradeExecutor.options, graph, 'Fixture-Package', 'upgrade');
+        const packageOptions = await targetOptions(upgradeSwift.options, graph, 'Fixture-Package', 'upgrade');
 
         expect({
             dependencies: Record.fromIterableWith(upgrades, ({ name, dependsOn }) => [name, dependsOn]),
