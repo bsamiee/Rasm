@@ -4,19 +4,17 @@ import type { Face, NameEntry } from 'harfbuzzjs';
 import type { Tables } from '#/font/tables';
 import { Tag } from '#/font/tag';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type NameKind = keyof typeof NAME_IDS;
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LEADING_ZERO = /^(?<sign>-?)0\./u;
-const NON_ALPHANUMERIC = /[^A-Za-z0-9]/gu;
-const UTF8_ENCODER = new TextEncoder();
-const NAME_IDS = {
-    family: { typographicFamily: 16, family: 1 },
-    style: { typographicSubfamily: 17, subfamily: 2 },
-    fullName: { fullName: 4 },
-    version: { version: 5 },
-    postscriptName: { postscriptName: 6 },
-    prefix: { variationsPrefix: 25 },
-} as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, number>>;
+const [LEADING_ZERO, NON_ALPHANUMERIC, UTF8_ENCODER] = [/^(?<sign>-?)0\./u, /[^A-Za-z0-9]/gu, new TextEncoder()] as const;
+const NAME_IDS = { family: { typographicFamily: 16, family: 1 }, style: { typographicSubfamily: 17, subfamily: 2 }, fullName: { fullName: 4 }, version: { version: 5 }, postscriptName: { postscriptName: 6 }, prefix: { variationsPrefix: 25 } } as const satisfies Record.ReadonlyRecord<
+    string,
+    Record.ReadonlyRecord<string, number>
+>;
 const ID_LISTS = Record.map(NAME_IDS, (entries: Record.ReadonlyRecord<string, number>) => Record.values(entries));
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -24,9 +22,8 @@ const ID_LISTS = Record.map(NAME_IDS, (entries: Record.ReadonlyRecord<string, nu
 class Names extends Data.Class<{ readonly handle: Face; readonly entries: readonly NameEntry[] }> {
     static readonly ids = NAME_IDS;
     static readonly spelled = (value: number) => {
-        const fractionBits = 16;
-        const fixed = (given: number) => Math.round(given * 2 ** fractionBits);
-        const shortest = Array.findFirst(Array.range(0, fractionBits), (places) => Option.liftPredicate(Number.round(value, places), (rounded) => fixed(rounded) === fixed(value)));
+        const fixed = Math.round(value * 2 ** 16);
+        const shortest = Array.findFirst(Array.range(0, 16), (places) => Option.liftPredicate(Number.round(value, places), (rounded) => Math.round(rounded * 2 ** 16) === fixed));
         return String(Option.getOrElse(shortest, () => value)).replace(LEADING_ZERO, '$<sign>.');
     };
     static readonly Descriptor = Schema.TemplateLiteralParser([Schema.String.check(Schema.isStringFinite()).pipe(Schema.decodeTo(Schema.Finite, { decode: SchemaGetter.Number(), encode: SchemaGetter.transform(Names.spelled) })), Tag]).pipe(
@@ -40,7 +37,7 @@ class Names extends Data.Class<{ readonly handle: Face; readonly entries: readon
     );
     static readonly of = (handle: Face) => new Names({ handle, entries: Array.sortWith(handle.listNames(), ({ language }) => language !== 'en', Order.Boolean) });
 
-    find(kind: keyof typeof Names.ids) {
+    find(kind: NameKind) {
         return Array.findFirst(ID_LISTS[kind], (id: number) => this.findById(id));
     }
     findById(id: number | undefined) {
@@ -58,11 +55,10 @@ class Names extends Data.Class<{ readonly handle: Face; readonly entries: readon
         };
     }
     generated(variations: Record.ReadonlyRecord<string, number>) {
-        const nameLength = 127;
         return Option.flatMap(this.prefix, (prefix) => Option.map(Schema.encodeOption(Names.Generated)({ prefix, variations }), (name) => ({ prefix, name }))).pipe(
             Option.match({
                 onNone: () => Effect.succeedNone,
-                onSome: ({ prefix, name }) => (name.length > nameLength ? Digest.Digest.use((digest) => digest.digestHex(Digest.sha1, UTF8_ENCODER.encode(name))).pipe(Effect.map((hex) => Option.some(`${prefix}-${hex}...`))) : Effect.succeedSome(name)),
+                onSome: ({ prefix, name }) => (name.length > 127 ? Digest.Digest.use((digest) => digest.digestHex(Digest.sha1, UTF8_ENCODER.encode(name))).pipe(Effect.map((hex) => Option.some(`${prefix.slice(0, 83)}-${hex}...`))) : Effect.succeedSome(name)),
             }),
         );
     }

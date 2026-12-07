@@ -8,9 +8,7 @@ import type { ShapedText } from '#/shaping/shaped-text';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CHOOSABLE = /^(?:aalt|salt|cv\d{2})$/u;
-const STYLISTIC = /^ss\d{2}$/u;
-const VARIANT = /^cv\d{2}$/u;
+const [CHOOSABLE, STYLISTIC, VARIANT] = [/^(?:aalt|salt|cv\d{2})$/u, /^ss\d{2}$/u, /^cv\d{2}$/u] as const;
 const EXCLUSIVE: readonly ReadonlySet<string>[] = [new Set(['lnum', 'onum']), new Set(['pnum', 'tnum'])];
 const LABELS = { name: 'uiLabelNameId', tooltip: 'uiTooltipTextNameId', sample: 'sampleTextNameId' } as const satisfies Record.ReadonlyRecord<string, keyof FeatureNameIds>;
 
@@ -19,36 +17,36 @@ const LABELS = { name: 'uiLabelNameId', tooltip: 'uiTooltipTextNameId', sample: 
 const LayoutTable = Schema.Literals(['GSUB', 'GPOS']);
 const Substitution = Schema.Struct({ coverage: Schema.ReadonlySet(Schema.Int), alternates: Schema.ReadonlyMap(Schema.Int, Schema.Array(Schema.Int)) });
 class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('Layout')({
-    features: Schema.Array(
-        Schema.Struct({
-            tag: Schema.String,
-            ...Record.map(LABELS, () => Schema.OptionFromOptionalKey(Schema.String)),
-            ...Struct.Record(['parameters', 'characters', 'rivals'], Schema.Array(Schema.String)),
-        }),
-    ),
+    features: Schema.Array(Schema.Struct({ tag: Schema.String, ...Record.map(LABELS, () => Schema.OptionFromOptionalKey(Schema.String)), ...Struct.Record(['parameters', 'characters', 'rivals'], Schema.Array(Schema.String)) })),
     languageSystems: Schema.Array(Schema.Struct({ table: LayoutTable, script: Schema.String, language: Schema.OptionFromOptionalKey(Schema.String), features: Schema.Array(Schema.String) })),
     substitutions: Schema.ReadonlyMap(Schema.String, Substitution).pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded layout omits substitutions'), encode: SchemaGetter.omit() })),
 }) {
     static readonly justificationAlternates = 'jalt';
     static readonly Choice = Schema.Struct({ cluster: Schema.Int, glyph: Schema.Int, feature: Schema.String });
-    static readonly of = Effect.fn('Layout.of')(function* ({ handle, names }: Pick<Member, 'handle' | 'names'>, tables: Tables, data: Uint8Array) {
-        const gsub = Record.get(tables.directory.tables, 'GSUB').pipe(
-            Option.filter(({ length }) => length > 0),
-            Option.map(({ offset, length }) => new DataView(data.buffer, data.byteOffset + offset, length)),
-        );
-        const records = yield* Effect.try({ try: () => featureRecords(handle, names, gsub), catch: TypographyError.unreadable('GSUB FeatureParams') });
+    static readonly of = Effect.fn('Layout.of')(function* ({ handle, names }: Pick<Member, 'handle' | 'names'>, tables: Tables) {
+        const records = yield* Effect.try({
+            try: () => {
+                const { buffer } = tables.stream;
+                const gsub = Record.get(tables.directory.tables, 'GSUB').pipe(
+                    Option.filter(({ length }) => length > 0),
+                    Option.map(({ offset, length }) => new DataView(buffer.buffer, buffer.byteOffset + offset, length)),
+                );
+                return LayoutTable.literals.flatMap((table) => handle.getTableFeatureTags(table).map((tag, at) => ({ table, tag, lookups: handle.getFeatureLookups(table, at), labels: Option.map(Option.fromUndefinedOr(handle.getFeatureNameIds(table, at)), featureLabels(names, gsub, table, tag, at)) })));
+            },
+            catch: TypographyError.unreadable('GSUB FeatureParams'),
+        });
         const substituting = records.filter(({ table, tag }) => table === 'GSUB' && (tag === Layout.justificationAlternates || CHOOSABLE.test(tag) || STYLISTIC.test(tag)));
-        const indexes = Array.dedupe(substituting.flatMap(Struct.get('lookups')));
-        const subtables = yield* Tables.decodeLookups(tables, indexes);
-        const substitutions = new Map(Record.collect(Array.groupBy(substituting, Struct.get('tag')), (tag, rows) => [tag, substitutionOf(rows.flatMap(Struct.get('lookups')), subtables)] as const));
+        const subtables = yield* Tables.decodeLookups(tables, Array.dedupe(substituting.flatMap(Struct.get('lookups'))));
+        const substitutions = new Map(
+            Record.collect(Array.groupBy(substituting, Struct.get('tag')), (tag, rows) => {
+                const read = rows.flatMap(Struct.get('lookups')).flatMap((index) => subtables.get(index) ?? []);
+                return [tag, { coverage: new Set(read.flatMap(Struct.get('coverage'))), alternates: new Map(read.flatMap(({ coverage, alternates }) => Array.zip(coverage, alternates)).toReversed()) }] as const;
+            }),
+        );
         const unlabeled = { ...Record.map(LABELS, () => Option.none<string>()), parameters: Array.empty<string>(), characters: Array.empty<string>() };
         const grouped = Array.groupBy([...records, ...tables.availableFeatures.map((tag) => ({ tag, labels: Option.none() }))], Struct.get('tag'));
         return Layout.make({
-            features: Record.collect(grouped, (tag, rows) => ({
-                tag,
-                ...Option.getOrElse(Option.firstSomeOf(rows.map(Struct.get('labels'))), Function.constant(unlabeled)),
-                rivals: rivalsOf(substitutions, Record.keys(grouped), tag),
-            })),
+            features: Record.collect(grouped, (tag, rows) => ({ tag, ...Option.getOrElse(Option.firstSomeOf(rows.map(Struct.get('labels'))), Function.constant(unlabeled)), rivals: rivalsOf(substitutions, Record.keys(grouped), tag) })),
             languageSystems: languageSystems(handle),
             substitutions,
         });
@@ -69,39 +67,29 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
     }
     exclusive(features: Record.ReadonlyRecord<string, number | null>) {
         const rivals = Record.fromIterableWith(this.features, ({ tag, rivals: unset }) => [tag, unset] as const);
-        return Record.fromEntries(Record.toEntries(features).flatMap(([tag, value]) => [...(value !== null && value > 0 ? Option.getOrElse(Record.get(rivals, tag), Array.empty<string>).map((rival) => [rival, null] as const) : []), [tag, value] as const]));
+        const unsets = Record.toEntries(features).flatMap(([tag, value]) => (value !== null && value > 0 ? Option.getOrElse(Record.get(rivals, tag), Array.empty<string>).map((rival) => [rival, null] as const) : []));
+        return { ...Record.fromEntries(unsets), ...features };
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const featureRecords = (handle: Face, names: Names, gsub: Option.Option<DataView>) => LayoutTable.literals.flatMap((table) => handle.getTableFeatureTags(table).map((tag, at) => featureRecord(handle, names, gsub, { table, tag, at })));
-const featureRecord = (handle: Face, names: Names, gsub: Option.Option<DataView>, { table, tag, at }: { readonly table: Layout['languageSystems'][number]['table']; readonly tag: string; readonly at: number }) => ({
-    table,
-    tag,
-    lookups: handle.getFeatureLookups(table, at),
-    labels: Option.map(Option.fromUndefinedOr(handle.getFeatureNameIds(table, at)), (ids) => ({
-        ...Record.map(LABELS, (key) => names.findById(ids[key])),
-        parameters: Array.getSomes(ids.paramUiLabelNameIds.map((id) => names.findById(id))),
-        characters: table === 'GSUB' && VARIANT.test(tag) ? Option.match(gsub, { onNone: Array.empty<string>, onSome: (view) => charactersAt(view, at) }) : [],
-    })),
+const featureLabels = (names: Names, gsub: Option.Option<DataView>, table: Layout['languageSystems'][number]['table'], tag: string, at: number) => (ids: FeatureNameIds) => ({
+    ...Record.map(LABELS, (key) => names.findById(ids[key])),
+    parameters: Array.getSomes(ids.paramUiLabelNameIds.map((id) => names.findById(id))),
+    characters: table === 'GSUB' && VARIANT.test(tag) ? Option.match(gsub, { onNone: Array.empty<string>, onSome: (view) => charactersAt(view, at) }) : [],
 });
 const charactersAt = (gsub: DataView, featureIndex: number): readonly string[] => {
-    const { featureListOffset, featureCount, featureRecordSize, featureOffset, charCount, character, uint24, byteValues } = { featureListOffset: 6, featureCount: 2, featureRecordSize: 6, featureOffset: 4, charCount: 12, character: 14, uint24: 3, byteValues: 0x1_00 } as const;
-    const list = gsub.getUint16(featureListOffset);
-    const feature = list + gsub.getUint16(list + featureCount + featureIndex * featureRecordSize + featureOffset);
+    const list = gsub.getUint16(6);
+    const feature = list + gsub.getUint16(list + 2 + featureIndex * 6 + 4);
     const params = feature + gsub.getUint16(feature);
-    const count = gsub.getUint16(params + charCount);
+    const count = gsub.getUint16(params + 12);
     return count === 0
         ? []
         : Array.makeBy(count, (index) => {
-              const at = params + character + index * uint24;
-              return String.fromCodePoint(gsub.getUint16(at) * byteValues + gsub.getUint8(at + uint24 - 1));
+              const at = params + 14 + index * 3;
+              return String.fromCodePoint(gsub.getUint16(at) * 0x1_00 + gsub.getUint8(at + 2));
           });
-};
-const substitutionOf = (lookups: readonly number[], subtables: Effect.Success<ReturnType<typeof Tables.decodeLookups>>) => {
-    const read = lookups.flatMap((index) => subtables.get(index) ?? []);
-    return { coverage: new Set(read.flatMap(Struct.get('coverage'))), alternates: new Map(read.flatMap(({ coverage, alternates }) => Array.zip(coverage, alternates)).toReversed()) };
 };
 const rivalsOf = (substitutions: Layout['substitutions'], tags: readonly string[], tag: string) =>
     tags.filter(
@@ -109,14 +97,10 @@ const rivalsOf = (substitutions: Layout['substitutions'], tags: readonly string[
             other !== tag &&
             (EXCLUSIVE.some((group) => group.has(tag) && group.has(other)) || (STYLISTIC.test(tag) && STYLISTIC.test(other) && Option.exists(Option.all([Option.fromUndefinedOr(substitutions.get(tag)), Option.fromUndefinedOr(substitutions.get(other))]), ([own, rival]) => !own.coverage.isDisjointFrom(rival.coverage)))),
     );
-const languageSystems = (handle: Face) => {
-    const defaultLanguage = 0xff_ff;
-    return LayoutTable.literals
+const languageSystems = (handle: Face) =>
+    LayoutTable.literals
         .flatMap((table) => handle.getTableScriptTags(table).map((script, at) => ({ table, script, at })))
-        .flatMap(({ table, script, at }) =>
-            [[Option.none<string>(), defaultLanguage] as const, ...handle.getScriptLanguageTags(table, at).map((language, index) => [Option.some(language), index] as const)].map(([language, index]) => ({ table, script, language, features: handle.getLanguageFeatureTags(table, at, index) })),
-        );
-};
+        .flatMap(({ table, script, at }) => [[Option.none<string>(), 0xff_ff] as const, ...handle.getScriptLanguageTags(table, at).map((language, index) => [Option.some(language), index] as const)].map(([language, index]) => ({ table, script, language, features: handle.getLanguageFeatureTags(table, at, index) })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

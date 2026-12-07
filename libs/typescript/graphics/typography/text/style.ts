@@ -1,5 +1,5 @@
 import { Digits } from '@rasm/format/digits';
-import { Effect, flow, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Effect, flow, Number, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Tag } from '#/font/tag';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Direction } from '#/text/direction';
@@ -8,7 +8,6 @@ import { JustificationRank } from '#/text/justification-rank';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
-const orderedRange = Schema.makeFilter(({ min, desired, max }: Record.ReadonlyRecord<'min' | 'desired' | 'max', number>) => Number.between(desired, { minimum: min, maximum: max }), { expected: 'min <= desired <= max' });
 const LineAlignment = Schema.Literals(['start', 'center', 'end', 'justified']);
 const Alignment = Schema.TaggedUnion({
     Aligned: { side: LineAlignment.pick(['start', 'center', 'end']) },
@@ -20,18 +19,14 @@ const Alignment = Schema.TaggedUnion({
 const Spacing = Schema.Struct(
     Record.map({ word: 1, letter: 0, glyph: 1 }, (value) =>
         Schema.Struct(Struct.Record(['min', 'desired', 'max'], Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(value)))))
-            .check(orderedRange)
+            .check(Schema.makeFilter(({ min, desired, max }) => Number.between(desired, { minimum: min, maximum: max }), { expected: 'min <= desired <= max' }))
             .pipe(Schema.withConstructorDefault(Effect.succeed(Struct.Record(['min', 'desired', 'max'], value)))),
     ),
 );
 const Height = Schema.TaggedUnion({
-    Auto: {
-        ratio: Positive.annotate({ description: 'Line height over largest point size on the line' }).pipe(Schema.withConstructorDefault(Effect.succeed(1.2))),
-    },
+    Auto: { ratio: Positive.annotate({ description: 'Line height over largest point size on the line' }).pipe(Schema.withConstructorDefault(Effect.succeed(1.2))) },
     Fixed: { em: Positive.annotate({ description: 'Baseline to baseline distance in em' }) },
-    Extents: {
-        ratio: Positive.annotate({ description: 'Ratio over prior line descent plus current line ascent, marks included' }).pipe(Schema.withConstructorDefault(Effect.succeed(1))),
-    },
+    Extents: { ratio: Positive.annotate({ description: 'Ratio over prior line descent plus current line ascent, marks included' }).pipe(Schema.withConstructorDefault(Effect.succeed(1))) },
 });
 const Leading = Schema.Struct({
     height: Height.pipe(Schema.withConstructorDefault(Effect.succeed(Height.cases.Auto.make({})))),
@@ -51,6 +46,21 @@ const MarkOffsets = Schema.Struct({
     x: Schema.Finite.annotate({ description: 'Em right of GDEF mark placement' }).pipe(Schema.withConstructorDefault(Effect.succeed(0))),
     y: Schema.Finite.annotate({ description: 'Em away from base, down for marks below base' }).pipe(Schema.withConstructorDefault(Effect.succeed(0))),
 });
+class Partial extends Schema.Opaque<Partial>()(
+    Schema.Struct({
+        direction: Schema.OptionFromNullOr(Direction.annotate({ description: 'Bidi base level, first strong character of each paragraph when null' })),
+        numberingSystem: Schema.OptionFromNullOr(Digits.System),
+        alignment: Alignment,
+        leading: Leading.mapFields(Struct.map(Schema.optionalKey)),
+        justification: Ranks.mapFields(flow(Struct.assign({ words: Schema.Record(ScriptFamily, JustificationRank.pipe(Schema.NullOr, Schema.optionalKey)) }), Struct.map(Schema.optionalKey))),
+        marks: MarkOffsets.mapFields(Struct.map(Schema.optionalKey)),
+        features: Schema.Record(Tag, Schema.NullOr(Schema.Natural)),
+        spacing: Schema.Struct(Record.map(Spacing.fields, (range) => Schema.optionalKey(range.schema.mapFields(Struct.map(Schema.optionalKey))))).annotate({ description: 'Word and letter ratios of space advance, letter added between letters, glyph ratio of glyph width' }),
+        ...ScriptFamily.partial,
+    })
+        .mapFields(Struct.map(Schema.optionalKey))
+        .annotate({ description: 'Absent keys, section fields, spacing bounds, and feature tags stay unchanged, null unsets' }),
+) {}
 class TextStyle extends Schema.Class<TextStyle, { readonly brand: unique symbol }>('TextStyle')({
     direction: Schema.OptionFromOptionalKey(Direction).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     numberingSystem: Schema.OptionFromOptionalKey(Digits.System).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
@@ -62,32 +72,18 @@ class TextStyle extends Schema.Class<TextStyle, { readonly brand: unique symbol 
     marks: MarkOffsets.pipe(Schema.withConstructorDefault(Effect.succeed(MarkOffsets.make({})))),
     ...ScriptFamily.fields,
 }) {
-    static readonly Partial = TextStyle.mapFields(
-        flow(
-            Struct.assign({
-                direction: Schema.OptionFromNullOr(Direction.annotate({ description: 'Bidi base level, first strong character of each paragraph when null' })),
-                numberingSystem: Schema.OptionFromNullOr(Digits.System),
-                alignment: Alignment,
-                leading: Leading.mapFields(Struct.map(Schema.optionalKey)),
-                justification: Ranks.mapFields(flow(Struct.assign({ words: WordRanks }), Struct.map(Schema.optionalKey))),
-                marks: MarkOffsets.mapFields(Struct.map(Schema.optionalKey)),
-                features: Schema.Record(Tag, Schema.NullOr(Schema.Natural)),
-                spacing: Schema.Struct(Record.map(Spacing.fields, (range) => Schema.optionalKey(range.schema.mapFields(Struct.map(Schema.optionalKey))))).annotate({
-                    description: 'Word and letter ratios of space advance, letter added between letters, glyph ratio of glyph width',
-                }),
-                ...ScriptFamily.partial,
-            }),
-            Struct.map(Schema.optionalKey),
-        ),
-    ).annotate({ description: 'Absent keys, section fields, spacing bounds, and feature tags stay unchanged, null unsets' });
-    static readonly merge = (style: TextStyle, change: typeof TextStyle.Partial.Type) =>
+    static readonly Partial = Partial;
+    static readonly merge = (style: TextStyle, change: Partial) =>
         TextStyle.makeEffect({
             ...style,
             ...Struct.evolve(change, {
                 leading: (leading) => ({ ...style.leading, ...leading }),
                 justification: (justification = {}) => ({
                     ...style.justification,
-                    ...Struct.evolve(justification, { words: (words) => ({ ...style.justification.words, ...words }) }),
+                    ...Struct.evolve(justification, {
+                        words: (words = {}) =>
+                            Record.fromEntries(Array.filterMap(ScriptFamily.literals, (family) => Option.fromNullishOr(family in words ? words[family] : style.justification.words[family]).pipe(Option.match({ onNone: () => Result.failVoid, onSome: (rank) => Result.succeed([family, rank] as const) })))),
+                    }),
                 }),
                 marks: (marks) => ({ ...style.marks, ...marks }),
                 features: (features) => Record.filter({ ...style.features, ...features }, Predicate.isNotNull),

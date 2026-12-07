@@ -2,14 +2,6 @@ import { Array, Option } from 'effect';
 import { JoiningGroup, JoiningType } from 'icu';
 import { Span } from '#/text/span';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface JoiningState {
-    readonly offset: number;
-    readonly open: Option.Option<number>;
-    readonly previous: JoiningType;
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LETTERS = /\p{L}/gu;
@@ -19,20 +11,19 @@ const JOINS_BACKWARD = new Set([JoiningType.DualJoining, JoiningType.RightJoinin
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const closeJoin = ({ offset, open }: JoiningState): Option.Option<Span> => Option.map(open, (start) => Span.make({ start, end: offset }));
-const joiningStep = (state: JoiningState, character: string): readonly [JoiningState, Option.Option<Span>] => {
-    const type = JoiningType.forChar(character.codePointAt(0) ?? 0);
-    const transparent = type === JoiningType.Transparent;
-    const continuing = Option.isSome(state.open) && (transparent || (JOINS_FORWARD.has(state.previous) && JOINS_BACKWARD.has(type)));
-    const next = { offset: state.offset + character.length, previous: transparent ? state.previous : type };
-    return continuing ? [{ ...next, open: state.open }, Option.none()] : [{ ...next, open: UNJOINED.has(type) ? Option.none() : Option.some(state.offset) }, closeJoin(state)];
-};
+const closeJoin = ({ offset, open }: { readonly offset: number; readonly open: Option.Option<number> }): Option.Option<Span> => Option.map(open, (start) => Span.make({ start, end: offset }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ArabicJoins = {
     find: (text: string, word: Span) => {
-        const [ending, joins] = Array.mapAccum(word.slice(text), { offset: word.start, open: Option.none(), previous: JoiningType.NonJoining }, joiningStep);
+        const [ending, joins] = Array.mapAccum(word.slice(text), { offset: word.start, open: Option.none<number>(), previous: JoiningType.NonJoining }, (state, character) => {
+            const type = JoiningType.forChar(character.codePointAt(0) ?? 0);
+            const transparent = type === JoiningType.Transparent;
+            const continuing = Option.isSome(state.open) && (transparent || (JOINS_FORWARD.has(state.previous) && JOINS_BACKWARD.has(type)));
+            const next = { offset: state.offset + character.length, previous: transparent ? state.previous : type };
+            return continuing ? ([{ ...next, open: state.open }, Option.none<Span>()] as const) : ([{ ...next, open: UNJOINED.has(type) ? Option.none() : Option.some(state.offset) }, closeJoin(state)] as const);
+        });
         return Array.getSomes([...joins, closeJoin(ending)]);
     },
     groups: (text: string) =>

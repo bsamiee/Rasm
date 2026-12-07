@@ -29,13 +29,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
         const alignment = Array.headNonEmpty(runs).settings.resolveLineAlignment({ last, single: Span.words(text).length <= 1 });
         const { runs: justified, addedWidths } = Justification.justify(Array.map(items, Struct.get('item')), width, alignment === 'justified');
         const slack = width - Math.sumPrecise(justified.map(({ shaped }) => shaped.advance));
-        return Line.make({
-            runs: Array.zipWith(justified, items, (run, { level }) => ({ ...run, level })),
-            direction,
-            offset: slack * Direction.toLeftFraction(direction, ALIGNMENT_OFFSET[alignment]),
-            slack,
-            addedWidths,
-        });
+        return Line.make({ runs: Array.zipWith(justified, items, (run, { level }) => ({ ...run, level })), direction, offset: slack * Direction.toLeftFraction(direction, ALIGNMENT_OFFSET[alignment]), slack, addedWidths });
     };
 
     get advance() {

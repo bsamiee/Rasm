@@ -9,15 +9,7 @@ type Row = ReturnType<Names['namedInstance']> & { readonly variations: Record.Re
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Member extends Data.Class<{
-    readonly index: number;
-    readonly sfnt: unknown;
-    readonly handle: Face;
-    readonly names: Names;
-    readonly axisInfos: readonly AxisInfo[];
-    readonly base: Row;
-    readonly namedInstances: readonly Row[];
-}> {
+class Member extends Data.Class<{ readonly index: number; readonly sfnt: unknown; readonly handle: Face; readonly names: Names; readonly axisInfos: readonly AxisInfo[]; readonly base: Row; readonly namedInstances: readonly Row[] }> {
     static readonly of = (blob: Blob, sfnt: unknown, instances: Tables['fvar']['instance'], index: number) => {
         const handle = new Face(blob, index);
         const names = Names.of(handle);

@@ -37,7 +37,7 @@ interface ScriptKerning {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ScriptKerning: Record.ReadonlyRecord<typeof ScriptFamily.Type, ScriptKerning> = {
+const ScriptKerning: Record.ReadonlyRecord<ScriptFamily, ScriptKerning> = {
     latin: LatinKerning,
     'perso-arabic': Joining.kerning,
 };

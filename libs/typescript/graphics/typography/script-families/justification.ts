@@ -23,7 +23,7 @@ interface ScriptJustification {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ScriptJustification: Record.ReadonlyRecord<typeof ScriptFamily.Type, ScriptJustification | undefined> = {
+const ScriptJustification: Record.ReadonlyRecord<ScriptFamily, ScriptJustification | undefined> = {
     latin: undefined,
     'perso-arabic': { ...KashidaJustification, joins: (text) => Span.words(text).flatMap((word) => ArabicJoins.find(text, word)) },
 };

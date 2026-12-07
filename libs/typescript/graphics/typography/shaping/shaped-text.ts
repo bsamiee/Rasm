@@ -1,7 +1,8 @@
 import { Array, Effect, Function, Number, Option, Order, Record, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
-import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, otTagToLanguage, otTagToScript, shape } from 'harfbuzzjs';
+import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, type GlyphPosition, otTagToLanguage, otTagToScript, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Tag } from '#/font/tag';
+import { Bidi } from '#/shaping/bidi';
 import { rewriteText } from '#/text/rewrite';
 import { Span } from '#/text/span';
 import { TextStyle } from '#/text/style';
@@ -9,7 +10,7 @@ import { TextStyle } from '#/text/style';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const UNSTYLED = TextStyle.make({});
-const BUFFER = new Buffer();
+const BUFFERS = new Map<'shared', Buffer>();
 const ASCII = /^[\u{20}-\u{7E}]+$/u;
 const BOUNDS = Struct.makeReducer({ minX: Number.ReducerMin, minY: Number.ReducerMin, maxX: Number.ReducerMax, maxY: Number.ReducerMax });
 const GLYPH_FLAG_NAMES = Struct.keys(Struct.omit(GlyphFlag, ['DEFINED']));
@@ -18,17 +19,32 @@ const GLYPH_FLAGS_BY_MASK = Array.makeBy(GlyphFlag.DEFINED + 1, (mask) => GLYPH_
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const GlyphFlags = Schema.Literals(GLYPH_FLAG_NAMES);
-const GlyphClasses = Schema.Literals(Struct.keys(GlyphClass));
 const FeatureString = Schema.String.pipe(
     Schema.decodeTo(Schema.instanceOf(Feature), {
-        decode: SchemaGetter.transformEffect((given: string, options) => {
-            const parsed = ASCII.test(given) ? Feature.fromString(given) : undefined;
-            return parsed === undefined ? Effect.fail(new SchemaIssue.InvalidValue({ expected: 'a HarfBuzz feature string' }, given, options)) : Effect.succeed(parsed);
-        }),
+        decode: SchemaGetter.transformEffect((given: string, options) => Option.fromUndefinedOr(ASCII.test(given) ? Feature.fromString(given) : undefined).pipe(Effect.fromOption(() => new SchemaIssue.InvalidValue({ expected: 'a HarfBuzz feature string' }, given, options)))),
         encode: SchemaGetter.String(),
     }),
 );
+const optional = <S extends Schema.Top>(schema: S, description: string) => Schema.OptionFromOptionalKey(schema).pipe(Schema.annotateEncoded({ description }), Schema.withConstructorDefault(Effect.succeedNone));
+class Run extends Schema.Opaque<Run>()(
+    Schema.Struct({
+        text: Schema.String,
+        item: optional(Span, 'UTF-16 range shaped, end exclusive, surrounding text as context, whole text when absent'),
+        features: Schema.Array(FeatureString)
+            .annotate({ description: 'HarfBuzz features (tag, -tag, tag=value, tag[start:end] in UTF-16 offsets) after style features' })
+            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
+        kerns: Schema.Array(Schema.Struct({ index: Schema.Natural, length: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), kerning: Schema.Finite, stated: Schema.Finite.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))), baselineShift: Schema.Finite })).pipe(
+            Schema.withDecodingDefaultKey(Effect.succeed([])),
+            Schema.withConstructorDefault(Effect.succeed([])),
+        ),
+        language: optional(Tag, 'layout.languageSystems language (SRB, TRK), script default when absent'),
+        script: optional(Tag, 'layout.languageSystems script (cyrl, arab), detected from text when absent'),
+        direction: TextStyle.fields.direction.schema.pipe(Schema.annotateEncoded({ description: 'Run direction in place of script direction and line bidi levels' }), Schema.withConstructorDefault(Effect.succeedNone)),
+        vertical: Schema.Boolean.annotate({ description: 'Top to bottom in place of direction with vert' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)), Schema.withConstructorDefault(Effect.succeed(false))),
+        clusterLevel: Schema.Literals(Struct.keys(Struct.omit(ClusterLevel, ['DEFAULT']))).pipe(Schema.withDecodingDefaultKey(Effect.succeed('MONOTONE_CHARACTERS')), Schema.withConstructorDefault(Effect.succeed('MONOTONE_CHARACTERS' as const))),
+        flags: Schema.UniqueArray(Schema.Literals(Struct.keys(Struct.omit(BufferFlag, ['DEFAULT', 'DEFINED'])))).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
+    }),
+) {}
 class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbol }>('ShapedText')({
     text: Schema.String,
     glyphs: Schema.Array(
@@ -37,36 +53,15 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             ...Struct.Record(['xAdvance', 'yAdvance', 'xOffset', 'yOffset'], Schema.Finite),
             extents: Schema.OptionFromOptionalKey(Schema.Struct(Struct.Record(['xBearing', 'yBearing', 'width', 'height'], Schema.Finite))),
             scale: Schema.Finite,
-            class: GlyphClasses,
-            flags: Schema.Array(GlyphFlags),
+            class: Schema.Literals(Struct.keys(GlyphClass)),
+            flags: Schema.Array(Schema.Literals(GLYPH_FLAG_NAMES)),
         }),
     ),
     missing: Schema.Array(Schema.String),
 }) {
-    static readonly Run = Schema.Struct({
-        text: Schema.String,
-        item: Schema.OptionFromOptionalKey(Span).pipe(Schema.annotateEncoded({ description: 'UTF-16 range shaped, end exclusive, surrounding text as context, whole text when absent' }), Schema.withConstructorDefault(Effect.succeedNone)),
-        features: Schema.Array(FeatureString)
-            .annotate({ description: 'HarfBuzz features (tag, -tag, tag=value, tag[start:end] in UTF-16 offsets) after style features' })
-            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
-        kerns: Schema.Array(
-            Schema.Struct({
-                index: Schema.Natural,
-                length: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
-                kerning: Schema.Finite,
-                stated: Schema.Finite.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
-                baselineShift: Schema.Finite,
-            }),
-        ).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
-        language: Schema.OptionFromOptionalKey(Tag).pipe(Schema.annotateEncoded({ description: 'layout.languageSystems language (SRB, TRK), script default when absent' }), Schema.withConstructorDefault(Effect.succeedNone)),
-        script: Schema.OptionFromOptionalKey(Tag).pipe(Schema.annotateEncoded({ description: 'layout.languageSystems script (cyrl, arab), detected from text when absent' }), Schema.withConstructorDefault(Effect.succeedNone)),
-        direction: TextStyle.fields.direction.schema.pipe(Schema.annotateEncoded({ description: 'Run direction in place of script direction and line bidi levels' }), Schema.withConstructorDefault(Effect.succeedNone)),
-        vertical: Schema.Boolean.annotate({ description: 'Top to bottom in place of direction with vert' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)), Schema.withConstructorDefault(Effect.succeed(false))),
-        clusterLevel: Schema.Literals(Struct.keys(Struct.omit(ClusterLevel, ['DEFAULT']))).pipe(Schema.withDecodingDefaultKey(Effect.succeed('MONOTONE_CHARACTERS')), Schema.withConstructorDefault(Effect.succeed('MONOTONE_CHARACTERS' as const))),
-        flags: Schema.UniqueArray(Schema.Literals(Struct.keys(Struct.omit(BufferFlag, ['DEFAULT', 'DEFINED'])))).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
-    });
+    static readonly Run = Run;
     static readonly enclose = (boxes: readonly Record.ReadonlyRecord<'minX' | 'minY' | 'maxX' | 'maxY', number>[]) => Option.map(Option.liftPredicate(boxes, Array.isReadonlyArrayNonEmpty), BOUNDS.combineAll);
-    static readonly formatDigits = (run: typeof ShapedText.Run.Type, style: TextStyle) =>
+    static readonly formatDigits = (run: Run, style: TextStyle): Run =>
         Option.match(style.numberingSystem, {
             onNone: () => run,
             onSome: () => {
@@ -80,8 +75,8 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
                 };
             },
         });
-    static readonly of = ({ font, em }: Pick<Face, 'font' | 'em'>, run: typeof ShapedText.Run.Type, style = UNSTYLED) => {
-        const { text, kerns, direction, span, characters, infos, positions } = position({ font }, run, style);
+    static readonly of = ({ font, em }: Pick<Face, 'font' | 'em'>, run: Run, style = UNSTYLED) => {
+        const { text, kerns, direction, vertical, span, characters, infos, positions } = position({ font }, run, style);
         const unmapped = new Set(infos.filter(({ codepoint }) => codepoint === 0).map(Struct.get('cluster')));
         const shaped = Array.zipWith(infos, positions, ({ codepoint, cluster, flags: glyphFlags }, placed) => ({
             glyph: codepoint,
@@ -92,17 +87,11 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             class: GLYPH_CLASS_BY_VALUE.get(font.face.getGlyphClass(codepoint)) ?? 'UNCLASSIFIED',
             flags: Array.getUnsafe(GLYPH_FLAGS_BY_MASK, glyphFlags & GlyphFlag.DEFINED),
         }));
-        const backward = Option.match(direction, {
-            onNone: () => (infos.at(0)?.cluster ?? 0) > (infos.at(-1)?.cluster ?? 0),
-            onSome: (given) => given === 'RTL',
-        });
-        return ShapedText.make({
-            text,
-            glyphs: kern(offsetMarks(shaped, style.marks), kerns, span, backward),
-            missing: Array.dedupe(characters.filter(({ cluster }) => unmapped.has(cluster)).map(({ codepoint }) => String.fromCodePoint(codepoint))),
-        });
+        const [first, last] = [infos.at(0)?.cluster ?? 0, infos.at(-1)?.cluster ?? 0];
+        const backward = !vertical && Option.match(direction, { onSome: (given) => given === 'RTL', onNone: () => (first === last ? Bidi.resolve(span.slice(text), Option.none()).base === 'RTL' : first > last) });
+        return ShapedText.make({ text, glyphs: applyKerns(offsetMarks(shaped, style.marks), kerns, span, backward), missing: Array.dedupe(characters.filter(({ cluster }) => unmapped.has(cluster)).map(({ codepoint }) => String.fromCodePoint(codepoint))) });
     };
-    static readonly measureKerning = (face: Pick<Face, 'font' | 'em'>, run: typeof ShapedText.Run.Type) => {
+    static readonly measureKerning = (face: Pick<Face, 'font' | 'em'>, run: Run) => {
         const kerned = position(face, run, UNSTYLED);
         const unkerned = position(face, { ...run, features: [...run.features, new Feature('kern', 0)] }, UNSTYLED);
         const owners = Map.groupBy(kerned.infos.keys(), (at) => Array.getUnsafe(kerned.infos, at).cluster);
@@ -116,12 +105,11 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
                       ),
                       (held) => ({ first: Array.min(held, Order.Number), last: Array.max(held, Order.Number) }),
                   );
-        const shift = ({ positions }: typeof kerned, from: number, to: number) => Number.sumAll(positions.slice(from, to).map(Struct.get('xAdvance'))) + Array.getUnsafe(positions, to).xOffset - Array.getUnsafe(positions, from).xOffset;
         return (preceding: Span, following: Span) =>
             edges(preceding).pipe(
                 Option.zipWith(edges(following), (own, next) => {
                     const [left, right] = own.first < next.first ? [own.last, next.first] : [next.last, own.first];
-                    return face.em(shift(kerned, left, right) - shift(unkerned, left, right));
+                    return face.em(positionShift(kerned.positions, left, right) - positionShift(unkerned.positions, left, right));
                 }),
                 Option.getOrElse(() => 0),
             );
@@ -134,26 +122,26 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         const [, placed] = Array.mapAccum(
             this.glyphs,
             { x: 0, y: 0 },
-            (pen, glyph) =>
+            ({ x, y }, glyph) =>
                 [
-                    { x: pen.x + glyph.xAdvance, y: pen.y + glyph.yAdvance },
-                    { pen, glyph },
+                    { x: x + glyph.xAdvance, y: y + glyph.yAdvance },
+                    { x, y, glyph },
                 ] as const,
         );
-        const boxes = Array.filterMap(placed, ({ pen, glyph: { xOffset, yOffset, extents } }) =>
-            Option.filter(extents, (raw) => raw.width !== 0 || raw.height !== 0).pipe(
-                Option.match({
-                    onNone: () => Result.failVoid,
-                    onSome: (raw) => {
-                        const [left, top] = [pen.x + xOffset + raw.xBearing, pen.y + yOffset + raw.yBearing];
-                        return Result.succeed({ minX: Math.min(left, left + raw.width), minY: Math.min(top, top + raw.height), maxX: Math.max(left, left + raw.width), maxY: Math.max(top, top + raw.height) });
-                    },
-                }),
+        return ShapedText.enclose(
+            Array.getSomes(
+                placed.map(({ x, y, glyph: { xOffset, yOffset, extents } }) =>
+                    extents.pipe(
+                        Option.filter((raw) => raw.width !== 0 || raw.height !== 0),
+                        Option.map((raw) => {
+                            const [left, top] = [x + xOffset + raw.xBearing, y + yOffset + raw.yBearing];
+                            return { minX: Math.min(left, left + raw.width), minY: Math.min(top, top + raw.height), maxX: Math.max(left, left + raw.width), maxY: Math.max(top, top + raw.height) };
+                        }),
+                    ),
+                ),
             ),
         );
-        return ShapedText.enclose(boxes);
     }
-
     padExtents({ x, y }: { readonly x: number; readonly y: number }) {
         return Option.map(this.extents, ({ minX, minY, maxX, maxY }) => ({ minX: minX - x, minY: minY - y, maxX: maxX + x, maxY: maxY + y }));
     }
@@ -161,43 +149,51 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const position = ({ font }: Pick<Face, 'font'>, run: typeof ShapedText.Run.Type, style: TextStyle) => {
+const positionShift = (positions: readonly GlyphPosition[], from: number, to: number) => Number.sumAll(positions.slice(from, to).map(Struct.get('xAdvance'))) + Array.getUnsafe(positions, to).xOffset - Array.getUnsafe(positions, from).xOffset;
+const position = ({ font }: Pick<Face, 'font'>, run: Run, style: TextStyle) => {
     const formatted = ShapedText.formatDigits(run, style);
     const { text, item, features, language, script, direction, vertical, clusterLevel, flags } = formatted;
     const span = Option.getOrElse(item, () => Span.of(text));
-    BUFFER.reset();
-    BUFFER.addText(text, span.start, span.length);
-    BUFFER.setClusterLevel(ClusterLevel[clusterLevel]);
-    BUFFER.setFlags(Number.sumAll(Array.map(flags, (flag) => BufferFlag[flag])));
-    Option.match(language, { onNone: Function.constVoid, onSome: (tag) => BUFFER.setLanguage(otTagToLanguage(tag)) });
-    Option.match(script, { onNone: Function.constVoid, onSome: (tag) => BUFFER.setScript(otTagToScript(tag)) });
-    Option.match(vertical ? Option.some('TTB' as const) : direction, { onNone: Function.constVoid, onSome: (key) => BUFFER.setDirection(Direction[key]) });
-    BUFFER.guessSegmentProperties();
-    const characters = BUFFER.getGlyphInfos();
-    shape(font, BUFFER, [...Record.collect(style.features, (tag, value) => new Feature(tag, value)), ...features]);
-    return { ...formatted, span, characters, infos: BUFFER.getGlyphInfos(), positions: BUFFER.getGlyphPositions() };
+    const buffer = BUFFERS.getOrInsertComputed('shared', () => new Buffer());
+    buffer.reset();
+    buffer.addText(text, span.start, span.length);
+    buffer.setClusterLevel(ClusterLevel[clusterLevel]);
+    buffer.setFlags(Number.sumAll(Array.map(flags, (flag) => BufferFlag[flag])));
+    Option.filter(language, (tag) => tag.toLowerCase() !== 'dflt').pipe(
+        Option.map(otTagToLanguage),
+        Option.filter((lang) => lang.length > 0),
+        Option.match({ onNone: Function.constVoid, onSome: (lang) => buffer.setLanguage(lang) }),
+    );
+    Option.filter(script, (tag) => tag.toLowerCase() !== 'dflt').pipe(
+        Option.map(otTagToScript),
+        Option.filter((iso) => iso !== '\0\0\0\0'),
+        Option.match({ onNone: Function.constVoid, onSome: (iso) => buffer.setScript(iso) }),
+    );
+    Option.match(vertical ? Option.some('TTB' as const) : direction, { onNone: Function.constVoid, onSome: (key) => buffer.setDirection(Direction[key]) });
+    buffer.guessSegmentProperties();
+    const characters = buffer.getGlyphInfos();
+    shape(font, buffer, [...Record.collect(style.features, (tag, value) => new Feature(tag, value)), ...features]);
+    return { ...formatted, span, characters, infos: buffer.getGlyphInfos(), positions: buffer.getGlyphPositions() };
 };
-const offsetMark = (glyph: ShapedText['glyphs'][number], baseCenterByCluster: ReadonlyMap<number, Option.Option<number>>, marks: TextStyle['marks']): ShapedText['glyphs'][number] => {
-    const below = Option.exists(Option.all([glyph.extents, baseCenterByCluster.get(glyph.cluster) ?? Option.none()]), ([own, base]) => glyph.yOffset + own.yBearing + own.height / 2 < base);
-    return { ...glyph, xOffset: glyph.xOffset + marks.x, yOffset: glyph.yOffset + (below ? -marks.y : marks.y) };
-};
-const applyMarkOffsets = (glyphs: ShapedText['glyphs'], marks: TextStyle['marks']): ShapedText['glyphs'] => {
+const shiftMarks = (glyphs: ShapedText['glyphs'], marks: TextStyle['marks']): ShapedText['glyphs'] => {
     const baseByCluster = new Map(
         glyphs
             .toReversed()
             .filter((glyph) => glyph.class !== 'MARK')
             .map(({ cluster, yOffset, extents }) => [cluster, Option.map(extents, (raw) => yOffset + raw.yBearing + raw.height / 2)] as const),
     );
-    const clusters = Array.dedupe(glyphs.map(Struct.get('cluster'))).toSorted(Order.Number);
-    const [, nearest] = Array.mapAccum(clusters, Option.none<number>(), (current, cluster) => {
+    const [, nearest] = Array.mapAccum(Array.dedupe(glyphs.map(Struct.get('cluster'))).toSorted(Order.Number), Option.none<number>(), (current, cluster) => {
         const next = baseByCluster.get(cluster) ?? current;
         return [next, [cluster, next] as const] as const;
     });
-    const baseCenterByCluster = new Map(nearest);
-    return glyphs.map((glyph) => (glyph.class === 'MARK' ? offsetMark(glyph, baseCenterByCluster, marks) : glyph));
+    const baseCenter = new Map(nearest);
+    return glyphs.map((glyph) => {
+        const sign = Option.exists(Option.all([glyph.extents, baseCenter.get(glyph.cluster) ?? Option.none()]), ([own, base]) => glyph.yOffset + own.yBearing + own.height / 2 < base) ? -1 : 1;
+        return glyph.class === 'MARK' ? { ...glyph, xOffset: glyph.xOffset + marks.x, yOffset: glyph.yOffset + sign * marks.y } : glyph;
+    });
 };
-const offsetMarks = (glyphs: ShapedText['glyphs'], marks: TextStyle['marks']): ShapedText['glyphs'] => (marks.x === 0 && marks.y === 0 ? glyphs : applyMarkOffsets(glyphs, marks));
-const applyKerns = (glyphs: ShapedText['glyphs'], kerns: (typeof ShapedText.Run.Type)['kerns'], item: Span, backward: boolean): ShapedText['glyphs'] => {
+const offsetMarks = (glyphs: ShapedText['glyphs'], marks: TextStyle['marks']): ShapedText['glyphs'] => (marks.x === 0 && marks.y === 0 ? glyphs : shiftMarks(glyphs, marks));
+const kernGlyphs = (glyphs: ShapedText['glyphs'], kerns: Run['kerns'], item: Span, backward: boolean): ShapedText['glyphs'] => {
     const placed = glyphs.map(({ cluster }, at) => ({ cluster, at }));
     const ordered = Array.sortWith(backward ? placed.toReversed() : placed, Struct.get('cluster'), Order.Number);
     const trailing = new Map(
@@ -205,19 +201,14 @@ const applyKerns = (glyphs: ShapedText['glyphs'], kerns: (typeof ShapedText.Run.
             .filter(([own, next]) => next.cluster > own.cluster)
             .map(([own, next]) => [next.cluster, own.at] as const),
     );
-    const advances = new Map(
-        Array.filterMap(kerns, ({ index, kerning, stated }) => {
-            const at = trailing.get(index);
-            return at === undefined ? Result.failVoid : Result.succeed([at, kerning - (item.contains(index) ? stated : 0)] as const);
-        }),
-    );
+    const advances = new Map(Array.filterMap(kerns, ({ index, kerning, stated }) => Option.match(Option.fromUndefinedOr(trailing.get(index)), { onNone: () => Result.failVoid, onSome: (at) => Result.succeed([at, kerning - (item.contains(index) ? stated : 0)] as const) })));
     const shifts = new Map(kerns.flatMap(({ index, length, baselineShift }) => Array.cartesian(Array.range(index, index + length - 1), [baselineShift])));
     return glyphs.map((glyph, at) => {
         const advance = advances.get(at) ?? 0;
         return { ...glyph, xAdvance: glyph.xAdvance + advance, xOffset: glyph.xOffset + (backward ? advance : 0), yOffset: glyph.yOffset + (shifts.get(glyph.cluster) ?? 0) };
     });
 };
-const kern = (glyphs: ShapedText['glyphs'], kerns: (typeof ShapedText.Run.Type)['kerns'], item: Span, backward: boolean): ShapedText['glyphs'] => (Array.isReadonlyArrayEmpty(kerns) ? glyphs : applyKerns(glyphs, kerns, item, backward));
+const applyKerns = (glyphs: ShapedText['glyphs'], kerns: Run['kerns'], item: Span, backward: boolean): ShapedText['glyphs'] => (Array.isReadonlyArrayEmpty(kerns) ? glyphs : kernGlyphs(glyphs, kerns, item, backward));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,5 +1,6 @@
 import { Array, Data, Effect, Equal, Option, Order, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Feature } from 'harfbuzzjs';
+import type { Justification } from '#/composition/justification';
 import type { Face } from '#/font/face';
 import { ScriptKerning } from '#/script-families/kerning';
 import { Joining } from '#/script-families/perso-arabic/joining';
@@ -16,36 +17,14 @@ import type { TextStyle } from '#/text/style';
 
 type Calibration = Effect.Success<ReturnType<ScriptKerning['calibrate']>>;
 type Pair = Parameters<Calibration['kern']>[0];
-type Unit = Pair['preceding'];
-interface Run {
-    readonly span: Span;
-    readonly face: Face;
-    readonly settings: TextStyle;
-    readonly size: number;
-}
-interface Placed extends Unit {
-    readonly run: number;
-    readonly item: Span;
-    readonly level: number;
-    readonly bidi: Bidi;
-    readonly scriptFamily: Option.Option<typeof ScriptFamily.Type>;
-}
-interface Facing {
-    readonly preceding: Placed;
-    readonly following: Placed;
-    readonly direction: typeof Direction.Type;
-    readonly scriptFamily: typeof ScriptFamily.Type;
-    readonly size: number;
-}
-interface Candidate {
-    readonly following: Placed;
-    readonly adjacent: boolean;
-    readonly facing: Option.Option<Facing>;
-}
+type Run = { readonly span: Span; readonly face: Face; readonly settings: TextStyle; readonly size: number };
+type Placed = Pair['preceding'] & { readonly run: number; readonly item: Span; readonly level: number; readonly bidi: Bidi; readonly scriptFamily: Option.Option<ScriptFamily> };
+type Facing = { readonly preceding: Placed; readonly following: Placed; readonly direction: Direction; readonly scriptFamily: ScriptFamily; readonly size: number };
+type OwnedAt = { readonly at: number; readonly unit: Placed };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CALIBRATIONS = new WeakMap<Face, Map<typeof ScriptFamily.Type, Calibration>>();
+const CALIBRATIONS = new WeakMap<Face, Map<ScriptFamily, Calibration>>();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -68,12 +47,12 @@ class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('
     }
 }
 class Session extends Data.Class<{ readonly text: string; readonly runs: Array.NonEmptyReadonlyArray<Run>; readonly settings: Kerning }> {
-    readonly #bidi = new Map<typeof Direction.Type | undefined, Bidi>();
-    readonly #rewrites = new Map<number, ReturnType<typeof rewriteText>>();
-    readonly #visuals = new Map<Bidi, { readonly order: readonly number[]; readonly position: ReadonlyMap<number, number>; readonly nearest: Record<'left' | 'right', readonly Option.Option<{ readonly at: number; readonly unit: Placed }>[]> }>();
+    readonly #bidi = new Map<Direction | undefined, Bidi>();
+    readonly #rewrites = new Map<number, { readonly text: string; readonly offsets: readonly number[]; readonly offset: (at: number) => number }>();
+    readonly #visuals = new Map<Bidi, { readonly order: readonly number[]; readonly position: ReadonlyMap<number, number>; readonly nearest: Record<'left' | 'right', readonly Option.Option<OwnedAt>[]> }>();
     readonly #profiles = new Map<string, Profile>();
-    readonly #calibrations = new Map<Face, Map<typeof ScriptFamily.Type, Calibration>>();
-    readonly #kernings = new Map<string, ReturnType<typeof ShapedText.measureKerning>>();
+    readonly #seen = new Map<Face, Set<ScriptFamily>>();
+    readonly #kernings = new Map<string, (preceding: Span, following: Span) => number>();
 
     bidi(direction: TextStyle['direction']) {
         return this.#bidi.getOrInsertComputed(Option.getOrUndefined(direction), () => Bidi.resolve(this.text, direction));
@@ -92,10 +71,9 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
             const scriptFamily = ScriptFamily.of(item.slice(this.text));
             const clusters = new Set(this.shape(index, item, level).glyphs.map(Struct.get('cluster')));
             const covered = new Set(Span.numerals(this.text, item).flatMap(({ start, end }) => Array.range(start, end - 1)));
-            const spans = Span.words(this.text, item).flatMap((word) => {
-                const family = Option.match(scriptFamily, { onNone: Array.empty, onSome: (each) => ScriptKerning[each].units(this.text, word) });
-                return Array.sortWith([...Span.numerals(this.text, word), ...family.filter(({ start }) => !covered.has(start))], Struct.get('start'), Order.Number).map((span) => ({ span, word }));
-            });
+            const spans = Span.words(this.text, item).flatMap((word) =>
+                Array.sortWith([...Span.numerals(this.text, word), ...Option.match(scriptFamily, { onNone: Array.empty, onSome: (each) => ScriptKerning[each].units(this.text, word) }).filter(({ start }) => !covered.has(start))], Struct.get('start'), Order.Number).map((span) => ({ span, word })),
+            );
             const [, grouped] = Array.mapAccum(spans, { group: 0, end: -1 }, (open, { span, word }) => {
                 const group = open.end === span.start && !clusters.has(offset(span.start - run.span.start)) ? open.group : open.group + 1;
                 return [
@@ -119,17 +97,8 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
         const bidi = this.bidi(direction);
         return this.#visuals.getOrInsertComputed(bidi, () => {
             const order = bidi.reorderVisual();
-            const owned = order.map((logical, at) => Option.map(Option.fromUndefinedOr(owners.get(logical)), (unit) => ({ at, unit })));
-            const unowned: (typeof owned)[number] = Option.none();
-            const [, left] = Array.mapAccum(owned, unowned, (last, held) => {
-                const found = Option.orElse(held, () => last);
-                return [found, found] as const;
-            });
-            const [, right] = Array.mapAccum(owned.toReversed(), unowned, (next, held) => {
-                const found = Option.orElse(held, () => next);
-                return [found, found] as const;
-            });
-            return { order, position: new Map(order.map((logical, at) => [logical, at] as const)), nearest: { left, right: right.toReversed() } };
+            const owned = order.map((logical, at) => Option.map(Option.fromUndefinedOr(owners.get(logical)), (unit): OwnedAt => ({ at, unit })));
+            return { order, position: new Map(order.map((logical, at) => [logical, at] as const)), nearest: { left: carry(owned), right: carry(owned.toReversed()).toReversed() } };
         });
     }
     facing(preceding: Placed, following: Placed, owners: ReadonlyMap<number, Placed>): Option.Option<Facing> {
@@ -141,52 +110,50 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
                 return Option.fromUndefinedOr(position.get(point - 1)).pipe(
                     Option.flatMap((at) => Option.all({ near: Option.flatten(Array.get(nearest[Direction.toPhysical(direction, 'start')], at)), far: Option.flatten(Array.get(nearest[Direction.toPhysical(direction, 'end')], Direction.step(direction, at))) })),
                     Option.filter(({ near, far }) => near.unit.span.start < point && far.unit.span.start >= point),
-                    Option.flatMap(({ near, far }) => {
-                        const separator = Array.sort(order.slice(Math.min(near.at, far.at) + 1, Math.max(near.at, far.at)), Order.Number)
-                            .map((logical) => this.text.charAt(logical))
-                            .join('');
-                        return Option.map(familyOf(near.unit, far.unit, separator), (scriptFamily) => ({ preceding: near.unit, following: far.unit, direction, scriptFamily, size }));
-                    }),
+                    Option.flatMap(({ near, far }) =>
+                        Option.map(
+                            familyOf(
+                                near.unit,
+                                far.unit,
+                                Array.sort(order.slice(Math.min(near.at, far.at) + 1, Math.max(near.at, far.at)), Order.Number)
+                                    .map((logical) => this.text.charAt(logical))
+                                    .join(''),
+                            ),
+                            (scriptFamily) => ({ preceding: near.unit, following: far.unit, direction, scriptFamily, size }),
+                        ),
+                    ),
                 );
             }),
         );
     }
-    kernRun(index: number, candidates: readonly Candidate[]) {
+    kernRun(index: number, candidates: readonly { readonly following: Placed; readonly adjacent: boolean; readonly facing: Option.Option<Facing> }[]) {
         const [faced, unfaced] = Array.partition(candidates, ({ following: { span: point }, adjacent, facing }) => Option.match(facing, { onNone: () => Result.failVoid, onSome: (found) => Result.succeed({ ...found, point, adjacent }) }));
         return Effect.forEach(faced, (pair) => this.kern(pair)).pipe(
-            Effect.map((kerned) => ({
-                span: Array.getUnsafe(this.runs, index).span,
-                rows: Array.getSomes(kerned.map(Struct.get('row'))),
-                across: unfaced.length + kerned.filter(Struct.get('across')).length,
-                calibrated: Array.getSomes(kerned.map(Struct.get('calibrated'))),
-            })),
+            Effect.map((kerned) => ({ span: Array.getUnsafe(this.runs, index).span, rows: Array.getSomes(kerned.map(Struct.get('row'))), across: unfaced.length + kerned.filter(Struct.get('across')).length, calibrated: Array.getSomes(kerned.map(Struct.get('calibrated'))) })),
         );
     }
     kern({ preceding, following, direction, scriptFamily, size, point, adjacent }: Facing & { readonly point: Span; readonly adjacent: boolean }) {
-        const known = Option.fromUndefinedOr(this.#calibrations.get(following.face)?.get(scriptFamily));
-        const calibration = Option.match(known, {
-            onSome: (held) => Effect.succeed({ held, fresh: false }),
-            onNone: () => Effect.map(calibrationOf(following.face, scriptFamily), (held) => ({ held: this.#calibrations.getOrInsertComputed(following.face, () => new Map()).getOrInsertComputed(scriptFamily, () => held), fresh: true })),
-        });
-        return Effect.map(calibration, ({ held, fresh }) => {
+        const seen = this.#seen.getOrInsertComputed(following.face, () => new Set());
+        const fresh = !seen.has(scriptFamily);
+        return Effect.map(calibrationOf(following.face, scriptFamily), (held) => {
+            seen.add(scriptFamily);
             const pair = this.pair(preceding, following, direction, adjacent);
-            const reach = pair[Direction.toPhysical(direction, 'start')].advance;
             const em = Array.getUnsafe(this.runs, following.run).size / size;
             const applied = preceding.run === following.run ? pair.stated : 0;
             const fitted = held.kern(pair, this.settings).pipe(
                 Option.orElseSome(() => ({ kerning: pair.stated, rise: 0 })),
-                Option.map(({ kerning, rise }) => ({ kerning: Math.max(kerning, -reach), rise })),
+                Option.map(({ kerning, rise }) => ({ kerning: Math.max(kerning, -pair[Direction.toPhysical(direction, 'start')].advance), rise })),
                 Option.filter(({ kerning, rise }) => Math.abs(kerning - applied) >= 1 / following.face.unitsPerEm || rise !== 0),
             );
             const across = Option.exists(fitted, ({ rise }) => rise !== 0 && following.span.start !== point.start);
             return {
-                row: across ? Option.none() : Option.map(fitted, ({ kerning, rise }) => ({ index: point.start, length: point.length, kerning: kerning * em, stated: pair.stated * em, baselineShift: rise }) satisfies (typeof ShapedText.Run.Type)['kerns'][number]),
+                row: across ? Option.none() : Option.map(fitted, ({ kerning, rise }): Justification['run']['kerns'][number] => ({ index: point.start, length: point.length, kerning: kerning * em, stated: pair.stated * em, baselineShift: rise })),
                 across,
                 calibrated: fresh ? Option.map(held.fit, (fit) => ({ face: following.face, scriptFamily, ...fit })) : Option.none(),
             };
         });
     }
-    pair(preceding: Placed, following: Placed, direction: typeof Direction.Type, adjacent: boolean): Pair {
+    pair(preceding: Placed, following: Placed, direction: Direction, adjacent: boolean): Pair {
         const bandsPerEm = Math.max(preceding.face.unitsPerEm, following.face.unitsPerEm);
         const scale = Array.getUnsafe(this.runs, preceding.run).size / Array.getUnsafe(this.runs, following.run).size;
         const [left, right] = Direction.toVisual(direction, this.profile(preceding, bandsPerEm, scale), this.profile(following, bandsPerEm, 1));
@@ -226,11 +193,13 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const calibrationOf = (face: Face, family: typeof ScriptFamily.Type) =>
-    Option.match(Option.fromUndefinedOr(CALIBRATIONS.get(face)?.get(family)), {
-        onSome: Effect.succeed,
-        onNone: () => Effect.map(ScriptKerning[family].calibrate(face), (held) => CALIBRATIONS.getOrInsertComputed(face, () => new Map()).getOrInsertComputed(family, () => held)),
-    });
+const carry = (items: readonly Option.Option<OwnedAt>[]) =>
+    Array.mapAccum(items, Option.none<OwnedAt>(), (last, held) => {
+        const found = Option.orElse(held, () => last);
+        return [found, found] as const;
+    })[1];
+const calibrationOf = (face: Face, family: ScriptFamily) =>
+    Option.match(Option.fromUndefinedOr(CALIBRATIONS.get(face)?.get(family)), { onSome: Effect.succeed, onNone: () => Effect.map(ScriptKerning[family].calibrate(face), (held) => CALIBRATIONS.getOrInsertComputed(face, () => new Map()).getOrInsertComputed(family, () => held)) });
 const familyOf = (preceding: Placed, following: Placed, separator: string) =>
     Option.firstSomeOf([preceding.scriptFamily, following.scriptFamily]).pipe(Option.filter((family) => ScriptKerning[family].separators.test(separator) && (separator.length === 0 || Equal.equals(preceding.scriptFamily, following.scriptFamily))));
 

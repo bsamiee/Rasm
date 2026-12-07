@@ -1,4 +1,4 @@
-import { Array, Effect, Number, Option, Order, Record, Result, UndefinedOr } from 'effect';
+import { Array, Effect, Number, Option, Order, Record, Result, Struct, UndefinedOr } from 'effect';
 import type { Face } from '#/font/face';
 import type { ScriptKerning } from '#/script-families/kerning';
 import { Profile } from '#/shaping/profile';
@@ -10,6 +10,11 @@ import { Span } from '#/text/span';
 type Calibration = Effect.Success<ReturnType<ScriptKerning['calibrate']>>;
 type Zone = readonly [low: number, high: number];
 type Scales = readonly [left: number, right: number];
+type Case = 'lower' | 'upper';
+type Edge = { readonly closed: readonly number[]; readonly extreme: number };
+type EdgeOf = (profile: Profile, side: 'left' | 'right', zone: Zone) => Option.Option<Edge>;
+type OffsetRow = { readonly first: string; readonly second: string; readonly offset: number };
+type Sidebearing = (first: string, second: string, scales?: Scales) => Option.Option<number>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,36 +26,29 @@ const STANDARDS = [
     ['H', 'O'],
     ['O', 'H'],
 ] as const;
-const CASES = { lower: { reference: 'n', round: 'o', height: 'x', metric: 'xHeight' }, upper: { reference: 'H', round: 'O', height: 'H', metric: 'capHeight' } } as const;
+const CASES = { lower: { reference: 'n', round: 'o', height: 'x', metric: 'xHeight' }, upper: { reference: 'H', round: 'O', height: 'H', metric: 'capHeight' } } as const satisfies Record<Case, { readonly reference: string; readonly round: string; readonly height: string; readonly metric: 'xHeight' | 'capHeight' }>;
 const CANDIDATES = [...Array.range(0x21, 0x7e), ...Array.range(0xc0, 0x1_7f), ...Array.range(0x20_18, 0x20_1f)].map((point) => String.fromCodePoint(point)).filter((character) => /[\p{L}\p{P}]/u.test(character) && character.normalize('NFD') === character);
 const PRIOR = { depth: 0.56, scale: 0.62, residual: 0.032 } as const;
 const UNSCALED: Scales = [1, 1];
-const GRID = 32;
-const GOLDEN = (Math.sqrt(5) - 1) / 2;
-const LETTER = /\p{L}/u;
-const UPPER = /[\p{Lu}\p{Lt}]/u;
+const [GRID, SETTLE_LIMIT, GOLDEN] = [32, 256, (Math.sqrt(5) - 1) / 2] as const;
+const [LETTER, UPPER] = [/\p{L}/u, /[\p{Lu}\p{Lt}]/u] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [MEASURES]
-
 const minGap = (gaps: ReadonlyMap<number, number>) => Array.match([...gaps.values()], { onEmpty: () => globalThis.Number.POSITIVE_INFINITY, onNonEmpty: Array.min(Order.Number) });
-const edge = (profile: Profile, side: 'left' | 'right', zone: Zone) => {
+const closeStep = (values: readonly number[], step: number) =>
+    Array.mapAccum(values, globalThis.Number.NEGATIVE_INFINITY, (previous, x) => {
+        const reached = Math.max(x, previous - step);
+        return [reached, reached] as const;
+    })[1];
+const edge: EdgeOf = (profile, side, zone) => {
     const sign = side === 'right' ? 1 : -1;
     const step = 1 / profile.bandsPerEm;
     const raw = Array.range(Math.floor(zone[0] * profile.bandsPerEm), Math.ceil(zone[1] * profile.bandsPerEm)).map((band) => UndefinedOr.match(profile[side].get(band), { onUndefined: () => globalThis.Number.NEGATIVE_INFINITY, onDefined: (x) => sign * x }));
-    const [, forward] = Array.mapAccum(raw, globalThis.Number.NEGATIVE_INFINITY, (previous, x) => {
-        const reached = Math.max(x, previous - step);
-        return [reached, reached];
-    });
-    const [, backward] = Array.mapAccum(forward.toReversed(), globalThis.Number.NEGATIVE_INFINITY, (previous, x) => {
-        const reached = Math.max(x, previous - step);
-        return [reached, reached];
-    });
     const extreme = Array.match(raw, { onEmpty: () => globalThis.Number.NEGATIVE_INFINITY, onNonEmpty: Array.max(Order.Number) });
-    return Option.liftPredicate({ closed: backward.toReversed(), extreme }, () => globalThis.Number.isFinite(extreme));
+    return Option.liftPredicate({ closed: closeStep(closeStep(raw, step).toReversed(), step).toReversed(), extreme }, () => globalThis.Number.isFinite(extreme));
 };
-const spacing = (left: Profile, right: Profile, zone: Zone, edgeOf: typeof edge = edge) =>
+const spacing = (left: Profile, right: Profile, zone: Zone, edgeOf: EdgeOf = edge) =>
     Option.map(Option.all([edgeOf(left, 'right', zone), edgeOf(right, 'left', zone)]), ([trailing, leading]) => {
         const nearest = Array.match(
             Array.zipWith(leading.closed, trailing.closed, (facing, inked) => facing + inked),
@@ -59,28 +57,25 @@ const spacing = (left: Profile, right: Profile, zone: Zone, edgeOf: typeof edge 
         return (depth: number, kerning: number) => left.advance + kerning - Math.max(nearest, leading.extreme + trailing.extreme - depth);
     });
 const reference = (unit: string) => Option.match(Option.fromNullishOr(LETTER.exec(unit)?.[0]), { onNone: () => unit, onSome: (letter) => (UPPER.test(letter) ? CASES.upper.reference : CASES.lower.reference) });
-const caseOf = (text: string): keyof typeof CASES => (UPPER.test(text) ? 'upper' : 'lower');
+const caseOf = (text: string): Case => (UPPER.test(text) ? 'upper' : 'lower');
 const base = (unit: string) => unit.normalize('NFD').codePointAt(0) ?? 0;
 const compareSide = (sides: ReadonlyMap<number, number>, unit: string) => (LETTER.test(unit) ? Option.map(Option.all([Option.fromUndefinedOr(sides.get(base(unit))), Option.fromUndefinedOr(sides.get(base(reference(unit))))]), ([side, model]) => side - model) : Option.some(0));
-const sidebearings = (offsets: readonly { readonly first: string; readonly second: string; readonly offset: number }[], resolution: number) => {
+const sidebearings = (offsets: readonly OffsetRow[], resolution: number): Sidebearing => {
     const [byRight, byLeft] = [Map.groupBy(offsets, ({ first }) => base(first)), Map.groupBy(offsets, ({ second }) => base(second))];
-    const sweep = (sides: Map<number, typeof offsets>, partners: ReadonlyMap<number, number>, partner: (row: (typeof offsets)[number]) => string) =>
-        new Map(sides.entries().map(([side, facing]) => [side, Math.sumPrecise(facing.map((row) => row.offset - (partners.get(base(partner(row))) ?? 0))) / facing.length] as const));
-    const settle = (left: ReadonlyMap<number, number>): readonly [ReadonlyMap<number, number>, ReadonlyMap<number, number>] => {
-        const right = sweep(byRight, left, ({ second }) => second);
-        const next = sweep(byLeft, right, ({ first }) => first);
-        return next.entries().every(([side, value]) => Math.abs(value - (left.get(side) ?? 0)) < resolution) ? [right, next] : settle(next);
+    const sweep = (sides: Map<number, readonly OffsetRow[]>, partners: ReadonlyMap<number, number>, partner: (row: OffsetRow) => string) => new Map(sides.entries().map(([side, facing]) => [side, Math.sumPrecise(facing.map((row) => row.offset - (partners.get(base(partner(row))) ?? 0))) / facing.length] as const));
+    const settle = (left: ReadonlyMap<number, number>, step = 0): readonly [ReadonlyMap<number, number>, ReadonlyMap<number, number>] => {
+        const right = sweep(byRight, left, Struct.get('second'));
+        const next = sweep(byLeft, right, Struct.get('first'));
+        const stopped = step >= SETTLE_LIMIT || next.values().some((value) => !globalThis.Number.isFinite(value)) || next.entries().every(([side, value]) => Math.abs(value - (left.get(side) ?? 0)) < resolution);
+        return stopped ? [right, next] : settle(next, step + 1);
     };
     const [right, left] = settle(new Map());
-    return (first: string, second: string, [leftScale, rightScale]: Scales = UNSCALED) =>
+    return (first, second, [leftScale, rightScale] = UNSCALED) =>
         Option.map(
             Option.all([compareSide(right, first), compareSide(left, second), LETTER.test(first) && LETTER.test(second) ? Option.zipWith(Option.fromUndefinedOr(right.get(base(reference(first)))), Option.fromUndefinedOr(left.get(base(reference(second)))), (model, modelled) => model + modelled) : Option.some(0)]),
             ([trailing, leading, model]) => leftScale * trailing + rightScale * leading + model,
         );
 };
-
-// --- [CALIBRATION]
-
 const calibrate = (face: Face): Calibration => {
     const profiles = new Map<string, Profile>();
     const profile = (text: string, scale = 1) => profiles.getOrInsertComputed(`${scale}\t${text}`, () => Profile.of(ShapedText.of(face, ShapedText.Run.make({ text })), face, { scale }));
@@ -93,15 +88,13 @@ const calibrate = (face: Face): Calibration => {
     const pairs = Array.cartesian(drawn, drawn).filter(([first, second]) => LETTER.test(`${first}${second}`));
     const kerned = pairs.filter(([first, second]) => readStated(first, second) !== 0);
     const standards = STANDARDS.filter(([first, second]) => face.draws(`${first}${second}`));
-    const edges = new Map<Profile, Map<string, ReturnType<typeof edge>>>();
-    const edgeOf: typeof edge = (unit, side, zone) => edges.getOrInsertComputed(unit, () => new Map()).getOrInsertComputed(`${side} ${zone.join(' ')}`, () => edge(unit, side, zone));
-    const references = new Map<string, ReturnType<typeof spacing>>();
+    const edges = new Map<Profile, Map<string, Option.Option<Edge>>>();
+    const edgeOf: EdgeOf = (unit, side, zone) => edges.getOrInsertComputed(unit, () => new Map()).getOrInsertComputed(`${side} ${zone.join(' ')}`, () => edge(unit, side, zone));
+    const references = new Map<string, Option.Option<(depth: number, kerning: number) => number>>();
     const measureModel = (first: string, second: string, zone: Zone, [leftScale, rightScale]: Scales = UNSCALED) => {
         const [model, modelled] = [reference(first), reference(second)];
-        return Option.map(
-            references.getOrInsertComputed(`${model}\t${modelled}\t${leftScale}\t${rightScale}`, () => spacing(profile(model, leftScale), profile(modelled, rightScale), zone, edgeOf)),
-            (at) => (depth: number) => at(depth, readStated(model, modelled)),
-        );
+        const spaced = references.getOrInsertComputed(`${model}\t${modelled}\t${leftScale}\t${rightScale}`, () => spacing(profile(model, leftScale), profile(modelled, rightScale), zone, edgeOf));
+        return Option.map(spaced, (at) => (depth: number) => at(depth, readStated(model, modelled)));
     };
     const measure = ([first, second]: readonly [string, string]) => {
         const kind = caseOf(`${first}${second}`);
@@ -119,7 +112,7 @@ const calibrate = (face: Face): Calibration => {
         measure,
     );
     const unkernedCases = Record.map(CASES, (_, kind) => unkerned.filter((row) => row.kind === kind));
-    const errors = new Map<number, { readonly error: number; readonly scale: number; readonly sidebearing: Record.ReadonlyRecord<keyof typeof CASES, ReturnType<typeof sidebearings>> }>();
+    const errors = new Map<number, { readonly error: number; readonly scale: number; readonly sidebearing: Record.ReadonlyRecord<Case, Sidebearing> }>();
     const fit = (depth: number, prior?: number) =>
         errors.getOrInsertComputed(depth, () => {
             const sidebearing = Record.map(unkernedCases, (offsets) =>
@@ -129,8 +122,7 @@ const calibrate = (face: Face): Calibration => {
                 ),
             );
             const interactions = Array.filterMap(rows, ({ first, second, kind, kerning, offset }) => Option.match(sidebearing[kind](first, second), { onNone: () => Result.failVoid, onSome: (sides) => Result.succeed({ kerning, interaction: sides - offset(depth) }) }));
-            const spread = Math.sumPrecise(interactions.map(({ interaction }) => interaction ** 2));
-            const scale = prior ?? Option.match(Number.divide(Math.sumPrecise(interactions.map(({ kerning, interaction }) => kerning * interaction)), spread), { onNone: () => 0, onSome: Number.clamp({ minimum: 0, maximum: 1 }) });
+            const scale = prior ?? Option.match(Number.divide(Math.sumPrecise(interactions.map(({ kerning, interaction }) => kerning * interaction)), Math.sumPrecise(interactions.map(({ interaction }) => interaction ** 2))), { onNone: () => 0, onSome: Number.clamp({ minimum: 0, maximum: 1 }) });
             const error = Option.getOrElse(Number.divide(Math.sumPrecise(interactions.map(({ kerning, interaction }) => (kerning - scale * interaction) ** 2)), interactions.length), () => 0);
             return { error, scale, sidebearing };
         });
@@ -142,10 +134,7 @@ const calibrate = (face: Face): Calibration => {
     };
     const depths = Array.makeBy(GRID + 1, (index) => (index * xHeight) / GRID);
     const { depth, scale, sidebearing, residual } = Option.match(Option.liftPredicate(kerned, Array.isArrayNonEmpty), {
-        onNone: () => {
-            const prior = PRIOR.depth * xHeight;
-            return { depth: prior, ...fit(prior, PRIOR.scale), residual: PRIOR.residual };
-        },
+        onNone: () => ({ depth: PRIOR.depth * xHeight, ...fit(PRIOR.depth * xHeight, PRIOR.scale), residual: PRIOR.residual }),
         onSome: () => {
             const best = Array.min(
                 Array.range(0, GRID),
@@ -166,8 +155,7 @@ const calibrate = (face: Face): Calibration => {
             return Option.filter(zones[kind], () => LETTER.test(`${leading}${trailing}`) && own === 0 && !face.monospace).pipe(
                 Option.flatMap((zone) => Option.all([measureModel(leading, trailing, zone, scales), spacing(left, right, zone), sidebearing[kind](leading, trailing, scales)])),
                 Option.map(([target, actual, sides]) => {
-                    const touching = minGap(Profile.measureGaps(left, right, { following: side, rise: 0 }));
-                    const kerning = Number.clamp(scale * (target(depth) + sides - actual(depth, 0)), { minimum: floor - touching, maximum: 0 });
+                    const kerning = Number.clamp(scale * (target(depth) + sides - actual(depth, 0)), { minimum: floor - minGap(Profile.measureGaps(left, right, { following: side, rise: 0 })), maximum: 0 });
                     return { kerning: Math.abs(kerning) < residual ? 0 : kerning, rise: 0 };
                 }),
             );

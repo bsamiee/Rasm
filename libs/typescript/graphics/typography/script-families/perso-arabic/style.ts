@@ -1,11 +1,20 @@
 import { Effect, Option, Schema, Struct } from 'effect';
 import { JustificationRank } from '#/text/justification-rank';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const JOINING_GROUPS = new Set(
+    'NoJoiningGroup Ain Alaph Alef Beh Beth Dal DalathRish E Feh FinalSemkath Gaf Gamal Hah TehMarbutaGoal He Heh HehGoal Heth Kaf Kaph KnottedHeh Lam Lamadh Meem Mim Noon Nun Pe Qaf Qaph Reh ReversedPe Sad Sadhe Seen Semkath Shin SwashKaf SyriacWaw Tah Taw TehMarbuta Teth Waw Yeh YehBarree YehWithTail Yudh YudhHe Zain Fe Khaph Zhain BurushaskiYehBarree FarsiYeh Nya RohingyaYeh ManichaeanAleph ManichaeanAyin ManichaeanBeth ManichaeanDaleth ManichaeanDhamedh ManichaeanFive ManichaeanGimel ManichaeanHeth ManichaeanHundred ManichaeanKaph ManichaeanLamedh ManichaeanMem ManichaeanNun ManichaeanOne ManichaeanPe ManichaeanQoph ManichaeanResh ManichaeanSadhe ManichaeanSamekh ManichaeanTaw ManichaeanTen ManichaeanTeth ManichaeanThamedh ManichaeanTwenty ManichaeanWaw ManichaeanYodh ManichaeanZayin StraightWaw AfricanFeh AfricanNoon AfricanQaf MalayalamBha MalayalamJa MalayalamLla MalayalamLlla MalayalamNga MalayalamNna MalayalamNnna MalayalamNya MalayalamRa MalayalamSsa MalayalamTta HanifiRohingyaKinnaYa HanifiRohingyaPa ThinYeh VerticalTail KashmiriYeh ThinNoon CrownAin CrownBeh CrownFeh CrownHah CrownHeh CrownKaf CrownMeem CrownSad CrownSeen CrownTah'.split(
+        ' ',
+    ),
+);
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+const JoiningGroupName = Schema.String.annotate({ description: 'ICU joining group (Beh, FarsiYeh)' }).check(Schema.makeFilter((name) => JOINING_GROUPS.has(name), { expected: 'an ICU joining group' }));
 const Groups = Schema.Struct({
-    groups: Schema.Array(Schema.String.annotate({ description: 'ICU joining group (Beh, FarsiYeh)' })),
+    groups: Schema.Array(JoiningGroupName),
     except: Schema.Boolean.annotate({ description: 'Every joining group outside listed groups' }).pipe(Schema.withConstructorDefault(Effect.succeed(false))),
 });
 const Next = Schema.TaggedUnion({ End: {}, Letter: { groups: Schema.OptionFromOptionalKey(Groups).pipe(Schema.withConstructorDefault(Effect.succeedNone)) } }).annotate({
