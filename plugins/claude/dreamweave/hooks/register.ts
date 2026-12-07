@@ -1,9 +1,9 @@
 import { Engine } from '@rasm/claude-harness/engine';
 import { mount } from '@rasm/claude-harness/mount';
-import { Skills } from '@rasm/claude-harness/skills';
 import { run } from '@rasm/process/run';
 import type { On } from 'claude-code';
 import { Array, Context, Duration, Effect, FileSystem, Layer, Match, Option, Path, Record, Ref, Semaphore, Struct } from 'effect';
+import { KeyValueStore } from 'effect/persistence';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ const CUT = new RegExp(`(?<head>### Skill: (?<name>[^\\n]+)(?:(?!\\n\\n)[^])*?\\
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Memories extends Context.Service<Memories>()('@rasm/dreamweave/hooks/register/Memories', {
-    make: Effect.all({ root: Ref.make(Option.none<string>()), lock: Semaphore.make(1) }),
+    make: Effect.all({ root: Ref.make(Option.none<string>()), lock: Semaphore.make(1), skills: Effect.map(KeyValueStore.KeyValueStore, (store) => KeyValueStore.prefix(store, 'skill:')) }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
 }
@@ -43,103 +43,100 @@ const refresh = (root: string) => Effect.tap(regenerate(root), () => Engine.use(
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register(on: On) {
-    mount(
-        on,
-        {
-            layer: Memories.layer,
-            hooks: {
-                'prompt.section': (e, next) =>
-                    e.name === 'memory'
-                        ? Effect.map(next(e), (answer) => {
-                              const text = answer.text === null ? null : POINTER.reduce((swapped, [pattern, replacement]) => swapped.replace(pattern, replacement), answer.text);
-                              return { ...answer, text: text !== null && text === answer.text ? `${text}\n\nDreamweave does not recognize the wording of this section, ignore its steps on \`${INDEX}\`. ${GENERATED}` : text };
-                          })
-                        : next(e),
-                'prompt.context': (e, next) =>
-                    Effect.flatMap(next(e), (answer) => {
-                        const files = answer.instructionFiles ?? e.instructionFiles ?? [];
-                        return Option.match(
-                            Array.findFirst(files, ({ kind }) => kind === 'memory'),
-                            {
-                                onNone: () => Effect.succeed(answer),
-                                onSome: Effect.fnUntraced(function* (file) {
-                                    const root = (yield* real(file.path)).slice(0, -INDEX.length);
-                                    yield* Memories.use(({ root: held }) => Ref.set(held, Option.some(root)));
-                                    const [{ failed, report }, content] = yield* Effect.all([regenerate(root), FileSystem.FileSystem.use((fs) => fs.readFileString(file.path))]);
-                                    return { blocks: failed ? [...answer.blocks, { name: 'memoryIndex', text: report }] : answer.blocks, instructionFiles: files.map((row) => (row === file ? { ...row, content } : row)) };
-                                }),
-                            },
-                        );
-                    }),
-                'prompt.attachment': (e, next) =>
-                    Effect.flatMap(next(e), (answer) =>
-                        Option.match(
-                            Option.filter(Option.fromNullOr(answer.text), () => e.type === 'invoked_skills'),
-                            {
-                                onNone: () => Effect.succeed(answer),
-                                onSome: (text) =>
-                                    Effect.map(
-                                        Skills.use((skills) =>
-                                            Effect.all(Record.fromIterableWith(text.matchAll(CUT), ([, , name = '']) => [name, skills.text(name).pipe(Effect.catch((error) => Effect.as(Effect.logWarning('skill text unread, cut text kept', error).pipe(Effect.annotateLogs({ skill: name })), Option.none<string>())))])),
-                                        ),
-                                        (saved) => ({
-                                            ...answer,
-                                            text: text.replace(
-                                                CUT,
-                                                (_, head: string, name: string, prefix: string) =>
-                                                    `${head}${Option.getOrElse(
-                                                        Option.filter(Option.flatten(Record.get(saved, name)), (full) => full.length > prefix.length && full.startsWith(prefix)),
-                                                        () => `${prefix}${MARKER}`,
-                                                    )}`,
-                                            ),
-                                        }),
-                                    ),
-                            },
-                        ),
-                    ),
-                'tool.call': (e, next) =>
-                    Match.value(e).pipe(
-                        Match.when({ tool: Match.is('Write', 'Edit') }, ({ file_path }) =>
-                            Effect.gen(function* () {
-                                const [path, under] = yield* Effect.all([real(file_path), Memories.use(({ root }) => Ref.get(root))]);
-                                const folder = Option.filter(under, (held) => path.startsWith(held) && path.endsWith('.md'));
-                                const answer = yield* Option.exists(folder, (held) => path === `${held}${INDEX}`) ? Effect.succeed({ deny: `${INDEX}: generated from each memory file's description on every write, edit that description` }) : next(e);
-                                const indexed = yield* Effect.transposeOption(
-                                    Option.map(
-                                        Option.filter(folder, () => answer.deny === undefined),
-                                        refresh,
-                                    ),
-                                );
-                                return answer.deny === undefined ? { ...answer, context: [...(answer.context ?? []), ...Option.toArray(Option.map(indexed, Struct.get('report')))] } : answer;
+    mount(on, {
+        layer: Memories.layer,
+        hooks: {
+            'prompt.section': (e, next) =>
+                e.name === 'memory'
+                    ? Effect.map(next(e), (answer) => {
+                          const text = answer.text === null ? null : POINTER.reduce((swapped, [pattern, replacement]) => swapped.replace(pattern, replacement), answer.text);
+                          return { ...answer, text: text !== null && text === answer.text ? `${text}\n\nDreamweave does not recognize the wording of this section, ignore its steps on \`${INDEX}\`. ${GENERATED}` : text };
+                      })
+                    : next(e),
+            'prompt.context': (e, next) =>
+                Effect.flatMap(next(e), (answer) => {
+                    const files = answer.instructionFiles ?? e.instructionFiles ?? [];
+                    return Option.match(
+                        Array.findFirst(files, ({ kind }) => kind === 'memory'),
+                        {
+                            onNone: () => Effect.succeed(answer),
+                            onSome: Effect.fnUntraced(function* (file) {
+                                const root = (yield* real(file.path)).slice(0, -INDEX.length);
+                                yield* Memories.use(({ root: held }) => Ref.set(held, Option.some(root)));
+                                const [{ failed, report }, content] = yield* Effect.all([regenerate(root), FileSystem.FileSystem.use((fs) => fs.readFileString(file.path))]);
+                                return { blocks: failed ? [...answer.blocks, { name: 'memoryIndex', text: report }] : answer.blocks, instructionFiles: files.map((row) => (row === file ? { ...row, content } : row)) };
                             }),
-                        ),
-                        Match.orElse(next),
+                        },
+                    );
+                }),
+            'prompt.attachment': (e, next) =>
+                Effect.flatMap(next(e), (answer) =>
+                    Option.match(
+                        Option.filter(Option.fromNullOr(answer.text), () => e.type === 'invoked_skills'),
+                        {
+                            onNone: () => Effect.succeed(answer),
+                            onSome: (text) =>
+                                Effect.map(
+                                    Memories.use(({ skills }) =>
+                                        Effect.all(Record.fromIterableWith(text.matchAll(CUT), ([, , name = '']) => [name, skills.get(name).pipe(Effect.catch((error) => Effect.as(Effect.logWarning('skill text unread, cut text kept', error).pipe(Effect.annotateLogs({ skill: name })), undefined)))])),
+                                    ),
+                                    (saved) => ({
+                                        ...answer,
+                                        text: text.replace(
+                                            CUT,
+                                            (_, head: string, name: string, prefix: string) =>
+                                                `${head}${Option.getOrElse(
+                                                    Option.filter(Option.fromUndefinedOr(saved[name]), (full) => full.length > prefix.length && full.startsWith(prefix)),
+                                                    () => `${prefix}${MARKER}`,
+                                                )}`,
+                                        ),
+                                    }),
+                                ),
+                        },
                     ),
-                'turn.complete': (e, next) =>
-                    Effect.tap(next(e), () =>
-                        Memories.use(({ root }) => Ref.get(root)).pipe(
-                            Effect.map(
-                                Option.map((folder) =>
-                                    run(['git', '-C', folder, 'status', '--porcelain']).pipe(
-                                        Effect.map(({ stdout }) => stdout.trim() !== ''),
-                                        Effect.catchTag('ExitError', () => Effect.succeed(true)),
-                                        queued,
-                                        Effect.flatMap((dirty) =>
-                                            Effect.when(
-                                                Effect.flatMap(refresh(folder), ({ report }) => Engine.use((engine) => engine.deliver(Engine.Delivery.Note({ text: report, agent: Option.none() })))),
-                                                Effect.succeed(dirty),
-                                            ),
+                ),
+            'skill.prompt': (e, next) => Effect.tap(next(e), ({ text }) => Memories.use(({ skills }) => skills.set(e.skill, text)).pipe(Effect.catchCause((cause) => Effect.logWarning('skill text unrecorded', cause).pipe(Effect.annotateLogs({ skill: e.skill }))))),
+            'tool.call': (e, next) =>
+                Match.value(e).pipe(
+                    Match.when({ tool: Match.is('Write', 'Edit') }, ({ file_path }) =>
+                        Effect.gen(function* () {
+                            const [path, under] = yield* Effect.all([real(file_path), Memories.use(({ root }) => Ref.get(root))]);
+                            const folder = Option.filter(under, (held) => path.startsWith(held) && path.endsWith('.md'));
+                            const answer = yield* Option.exists(folder, (held) => path === `${held}${INDEX}`) ? Effect.succeed({ deny: `${INDEX}: generated from each memory file's description on every write, edit that description` }) : next(e);
+                            const indexed = yield* Effect.transposeOption(
+                                Option.map(
+                                    Option.filter(folder, () => answer.deny === undefined),
+                                    refresh,
+                                ),
+                            );
+                            return answer.deny === undefined ? { ...answer, context: [...(answer.context ?? []), ...Option.toArray(Option.map(indexed, Struct.get('report')))] } : answer;
+                        }),
+                    ),
+                    Match.orElse(next),
+                ),
+            'turn.complete': (e, next) =>
+                Effect.tap(next(e), () =>
+                    Memories.use(({ root }) => Ref.get(root)).pipe(
+                        Effect.map(
+                            Option.map((folder) =>
+                                run(['git', '-C', folder, 'status', '--porcelain']).pipe(
+                                    Effect.map(({ stdout }) => stdout.trim() !== ''),
+                                    Effect.catchTag('ExitError', () => Effect.succeed(true)),
+                                    queued,
+                                    Effect.flatMap((dirty) =>
+                                        Effect.when(
+                                            Effect.flatMap(refresh(folder), ({ report }) => Engine.use((engine) => engine.deliver(Engine.Delivery.Note({ text: report, agent: Option.none() })))),
+                                            Effect.succeed(dirty),
                                         ),
                                     ),
                                 ),
                             ),
-                            Effect.flatMap(Effect.transposeOption),
                         ),
+                        Effect.flatMap(Effect.transposeOption),
                     ),
-            },
+                ),
         },
-        Skills.mod,
-    );
+    });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
