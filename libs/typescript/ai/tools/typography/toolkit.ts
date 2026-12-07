@@ -24,7 +24,7 @@ interface Typesetter {
     readonly font: (name: string) => Effect.Effect<Schema.JsonObject, Error>;
     readonly source: (name: string, characters: string) => Effect.Effect<Option.Option<FontSource>, Error>;
     readonly kern: (request: { readonly target: string; readonly restore: Option.Option<Pick<(typeof ShapedText.Run.Type)['kerns'][number], 'index' | 'length'>>; readonly kerns: (typeof ShapedText.Run.Type)['kerns'] }) => Effect.Effect<{ readonly specifier: string; readonly written: number }, Error>;
-    readonly typeset: (request: typeof Typesetting.Type) => Effect.Effect<TextStyle, Error>;
+    readonly typeset: (request: { readonly target: string; readonly settings: Option.Option<typeof TextStyle.Partial.Type> }) => Effect.Effect<TextStyle, Error>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -36,10 +36,6 @@ const MODES = { kern: { restores: false, shapes: true }, replace: { restores: tr
 const SHAPING = Struct.omit(ShapedText.Run.fields, ['text', 'kerns']);
 const FONT = Schema.String.annotate({ description: 'Font, PostScript, or full name, or family name for its Regular or first face' });
 const TARGET = Schema.String.annotate({ description: 'Text or text container specifier' });
-const Typesetting: Schema.Struct<{ readonly target: typeof TARGET; readonly settings: Schema.OptionFromOptionalKey<typeof TextStyle.Partial> }> = Schema.Struct({
-    target: TARGET.annotate({ description: 'Text or text container specifier, / for text defaults' }),
-    settings: Schema.OptionFromOptionalKey(TextStyle.Partial.check(Schema.isMinProperties(1))),
-});
 const Specimen = Schema.Struct({ face: Face, shaped: Schema.OptionFromOptionalKey(Schema.Union([ShapedText, Line])), choices: Schema.Array(Face.fields.layout.Choice) });
 const Font = Schema.Struct({ facts: Schema.JsonObject, specimen: Schema.OptionFromOptionalKey(Specimen) });
 const Tools = Toolkit.make(
@@ -71,7 +67,10 @@ const Tools = Toolkit.make(
     }),
     Tool.make('typeset', {
         description: 'Reads text settings, or writes given ones in one undo step, turning off stylistic sets rival to one turned on and refusing kashida a face cannot draw',
-        parameters: Typesetting,
+        parameters: Schema.Struct({
+            target: TARGET.annotate({ description: 'Text or text container specifier, / for text defaults' }),
+            settings: Schema.OptionFromOptionalKey(TextStyle.Partial.check(Schema.isMinProperties(1))),
+        }),
         success: TextStyle,
         failure: Schema.ErrorInstance(),
         dependencies: [Server.Handle],
