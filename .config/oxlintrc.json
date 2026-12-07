@@ -185,7 +185,6 @@
         "import/max-dependencies": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
         "import/no-commonjs": "off", // Restates `unicorn/prefer-module` without its scope check, flagging an imported `exports` binding
         "import/no-named-export": "off", // With `import/no-default-export` no export remains
-        "import/no-namespace": "off", // Non-barrel subpaths (`@effect/platform-node/*`) import as namespaces without aliasing
         "import/no-nodejs-modules": "off", // Scoped to browser code, `no-restricted-globals` requires `node:` imports
         "import/no-unassigned-import": ["error", { "allow": ["**/*.css", "pdfjs-dist", "core-js/modules/*", "sh-syntax/vendors/wasm_exec"] }],
         "import/prefer-default-export": "off", // Contradicts `import/no-default-export`
@@ -198,6 +197,7 @@
         // --- [OXC]
 
         "oxc/no-async-await": "off", // Effect `asyncFunction` owns `async` outside tests
+        "oxc/no-barrel-file": ["error", { "threshold": 0 }], // Each `export *` counts at least its own module, so threshold 0 refuses every one
         "oxc/no-map-spread": "off", // Fix mutates objects in place, CLAUDE.md functional rule
         "oxc/no-optional-chaining": "off", // Guards engines older than the `esnext` target
         "oxc/no-rest-spread-properties": "off", // Guards engines older than the `esnext` target

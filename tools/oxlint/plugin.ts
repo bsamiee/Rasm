@@ -20,9 +20,7 @@ const structSchemas = (sourceCode: SourceCode): ReadonlySet<string> => {
         Match.orElse(() => Option.none()),
     );
     const named = (node: ESTree.Node, sources: readonly string[], names: readonly string[]) => Option.exists(binding(node), ({ source, specifier }) => sources.includes(source) && specifier.type === 'ImportSpecifier' && names.includes(nameOf(specifier.imported)));
-    const fromSchema = (node: ESTree.Node, members: readonly string[]) =>
-        named(node, ['effect/Schema'], members) ||
-        (node.type === 'MemberExpression' && !node.computed && members.includes(node.property.name) && (named(node.object, ['effect'], ['Schema']) || Option.exists(binding(node.object), ({ source, specifier }) => source === 'effect/Schema' && specifier.type === 'ImportNamespaceSpecifier')));
+    const fromSchema = (node: ESTree.Node, members: readonly string[]) => named(node, ['effect/Schema'], members) || (node.type === 'MemberExpression' && !node.computed && members.includes(node.property.name) && named(node.object, ['effect'], ['Schema']));
     const isStep = (node: ESTree.Node): boolean => node.type === 'CallExpression' && fromSchema(node.callee, STRUCT_STEPS);
     const isStruct = (node: ESTree.Node): boolean =>
         node.type === 'CallExpression' &&
@@ -77,11 +75,6 @@ const plugin = definePlugin({
                             context.report({ node, messageId: 'aliasedExport', data: { local: nameOf(node.local), exported: nameOf(node.exported) } });
                         });
                 },
-                ExportAllDeclaration: (node) => {
-                    Option.toArray(Option.fromNullishOr(node.exported)).forEach((exported) => {
-                        context.report({ node, messageId: 'aliasedExport', data: { local: '*', exported: nameOf(exported) } });
-                    });
-                },
             }),
         }),
         'no-else-if': defineRule({
@@ -103,7 +96,7 @@ const plugin = definePlugin({
         'no-package-json-import': defineRule({
             meta: { messages: { disallowed: 'Build helpers read the project manifest from the directory they take instead of importing package.json directly.' } },
             create: (context) => ({
-                ':matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression) > Literal.source[value=/^(?:[^?#]*\\x2F)?package\\.json(?:[?#]|$)/]': (node) => {
+                ':matches(ImportDeclaration, ExportNamedDeclaration, ImportExpression) > Literal.source[value=/^(?:[^?#]*\\x2F)?package\\.json(?:[?#]|$)/]': (node) => {
                     context.report({ node, messageId: 'disallowed' });
                 },
             }),
@@ -167,7 +160,6 @@ const plugin = definePlugin({
             create: (context) => {
                 const exported = Match.type<ESTree.Program['body'][number]>().pipe(
                     Match.when({ type: 'ExportDefaultDeclaration' }, (node) => [{ name: 'default', node }]),
-                    Match.when({ type: 'ExportAllDeclaration' }, (node) => [{ name: Option.match(Option.fromNullishOr(node.exported), { onNone: () => `*:${node.source.value}`, onSome: nameOf }), node }]),
                     Match.when({ type: 'ExportNamedDeclaration' }, (node) => [
                         ...node.specifiers.map((specifier) => ({ name: nameOf(specifier.exported), node: specifier })),
                         ...Option.toArray(Option.fromNullishOr(node.declaration))

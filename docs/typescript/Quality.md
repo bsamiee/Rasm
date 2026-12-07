@@ -29,6 +29,7 @@ Type checking and linting split responsibilities with zero duplicate runs:
 - `.config/oxlintrc.json` sets all 7 categories to `"error"` with `typeAware`, `denyWarnings`, `reportUnusedDisableDirectives`, and no disables
 - Type-aware Oxlint runs on `tsrs` (`7.1.0-beta.tsrs9`) patched by `@effect/tsgo` (`effecttsgo` plugin), with `typescript`, `unicorn`, `oxc`, `import`
 - `react` and `jsx-a11y` stay absent; `no-restricted-imports` bans React, `@effect/platform-*` barrels, `effect/chat/internal/*`, `HtmlServerVite`
+- `import/no-namespace` refuses `import * as` and `import type * as`, `oxc/no-barrel-file` at threshold 0 every `export *` and `export * as`
 - `no-restricted-imports` bans raw chat SDKs (`discord.js`, `@slack/*`, `botbuilder`, `grammy`, `telegraf`, `whatsapp-web.js`) and superseded libs
 - `no-restricted-globals` bans `Buffer`, `chrome`, `queueMicrotask`, `setImmediate`, `clearImmediate`, `clearTimeout`, and `clearInterval`
 - `typescript/consistent-type-assertions` enforces `assertionStyle: "never"` (off in `**/*.es5.ts`); `consistent-type-definitions` stays `"off"`
