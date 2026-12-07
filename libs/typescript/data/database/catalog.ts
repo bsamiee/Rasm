@@ -76,8 +76,8 @@ class Catalog extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const canonicalOrder: Order.Order<unknown> = Order.mapInput(Order.String, Formatter.formatJson);
-const statementSql = (written: readonly Statement.Statement<object>[]): readonly string[] => written.map((statement) => statement.compile(true)[0]);
+const canonicalOrder = Order.mapInput(Order.String, Formatter.formatJson);
+const statementSql = (written: readonly Statement.Statement<object>[]) => written.map((statement) => statement.compile(true)[0]);
 const canonicalWhere = (where: ReturnType<typeof Column.Generated.Where>['where']) => Array.sort(where.map(Struct.evolve({ values: Option.map(Array.sort(canonicalOrder)) })), canonicalOrder);
 const converge = Effect.fnUntraced(function* (catalog: Catalog, runtime: Option.Option<string>, execute: boolean) {
     const [client, engine] = yield* Effect.all([SqlClient.SqlClient, Engine]);
