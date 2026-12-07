@@ -1,10 +1,10 @@
 import { hash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createProjectFileMapUsingProjectGraph, type ProjectGraph } from '@nx/devkit';
+import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, findAllProjectNodeDependencies } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
-import { Array, Cause, Clock, Console, Effect, Equal, Match, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Clock, Console, Context, Effect, Equal, Match, Option, Order, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcess, CommandLine } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,20 +16,6 @@ interface cargo {
     readonly batchGroup?: string;
     readonly moduleFilesEnvPrefix?: string;
     readonly outputs?: readonly string[];
-}
-
-interface PlannedTask {
-    readonly id: string;
-    readonly project: string;
-    readonly at: string;
-    readonly cwd: string;
-    readonly commands: Array.NonEmptyReadonlyArray<CargoCommand>;
-    readonly packages: Record.ReadonlyRecord<string, string>;
-    readonly batchGroup?: string | undefined;
-    readonly moduleFilesEnvPrefix?: string | undefined;
-    readonly __unparsed__: readonly string[];
-    readonly said: readonly string[];
-    readonly startTime: number;
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -102,78 +88,9 @@ const classifyEvent = Match.type<unknown>().pipe(
     Match.orElse(() => ({})),
 );
 
-const cacheRustFiles = (projectGraph: ProjectGraph) =>
-    Effect.tryPromise({
-        try: () => createProjectFileMapUsingProjectGraph(projectGraph),
-        catch: (cause) => new Cause.UnknownError(cause, 'Failed to read project file map for module digests'),
-    }).pipe(
-        Effect.map((fileMap) =>
-            Record.filter(
-                Record.map(fileMap, (files) => files.map(Struct.get('file')).filter(String.endsWith('.rs')).toSorted()),
-                Array.isReadonlyArrayNonEmpty,
-            ),
-        ),
-        Effect.cached,
-    );
+// --- [SERVICES] ------------------------------------------------------------------------
 
-const runBatchStep = (root: string, projectGraph: ProjectGraph, readRustFiles: Effect.Effect<Record.ReadonlyRecord<string, readonly string[]>, Cause.UnknownError>) =>
-    Effect.fnUntraced(function* (planned: readonly PlannedTask[]) {
-        const clock = yield* Clock.Clock;
-        const first = yield* Effect.fromOption(Array.head(planned));
-        const lead = planned.reduce((best, item) => (item.commands.length > best.commands.length ? item : best), first);
-        const { cwd, batchGroup, moduleFilesEnvPrefix, commands, __unparsed__: words } = lead;
-        const command = Array.headNonEmpty(commands);
-        const [group, others] = Array.partition(planned, (task) => (Equal.equals([task.cwd, task.batchGroup, task.moduleFilesEnvPrefix, task.commands[0], task.__unparsed__], [cwd, batchGroup, moduleFilesEnvPrefix, command, words]) ? Result.succeed(task) : Result.fail(task)));
-        const folders = Record.map(Record.fromEntries(group.flatMap(({ packages }) => Record.toEntries(packages))), (at) => resolve(root, at));
-        const moduleEnv = moduleFilesEnvPrefix === undefined ? {} : Record.mapEntries(yield* readRustFiles, (files, project) => [`${moduleFilesEnvPrefix}${project}`, hash('sha256', files.join('\n'))]);
-        const startTime = clock.currentTimeMillisUnsafe();
-        const argv = [...command.args, ...Record.collect(folders, (name, at) => `--package=${pathToFileURL(at).href}#${name}`), ...(command.passthroughArgs !== undefined && command.passthroughArgs.length > 0 ? ['--', ...command.passthroughArgs] : []), ...words];
-        const handle = yield* ChildProcess.make('cargo', argv, {
-            cwd: resolve(root, cwd),
-            env: { ...moduleEnv, ...command.env },
-            extendEnv: true,
-            detached: false,
-            stdin: 'inherit',
-            stderr: 'inherit',
-        });
-        const [lines, code] = yield* handle.stdout.pipe(
-            Stream.decodeText,
-            Stream.splitLines,
-            Stream.map((line) => ({ line, at: clock.currentTimeMillisUnsafe(), message: Option.getOrUndefined(decodeMessage(line)) })),
-            Stream.tap(({ line, message }) => (message === undefined ? Console.log(line) : Effect.void)),
-            Stream.runCollect,
-            Effect.zip(handle.exitCode, { concurrent: true }),
-        );
-        const ended = clock.currentTimeMillisUnsafe();
-        const events = lines.map(({ at, message }) => ({ at, owner: '', failed: false, compileFailed: false, built: false, halted: false, tested: false, said: Array.empty<string>(), ...classifyEvent(message) }));
-        const owned = Array.groupBy(events, ({ owner }) => folders[owner] ?? owner);
-        const foreign = Array.difference(Record.keys(owned), group.map(Struct.get('at'))).flatMap((at) => owned[at] ?? []);
-        yield* Effect.forEach(Array.dedupe(foreign.flatMap(Struct.get('said'))), (text) => Console.log(text), { discard: true });
-        const failing = new Set(events.filter(Struct.get('compileFailed')).map(({ owner }) => folders[owner] ?? owner));
-        const broken = new Set(Record.keys(Record.filter(projectGraph.nodes, ({ data }) => failing.has(resolve(root, data.root)))));
-        const expectSuites = command.expectTestSuites === true;
-        const results = group.map((task) => {
-            const own = owned[task.at] ?? [];
-            const proven = expectSuites ? own.some(Struct.get('tested')) : code === 0 || (events.some(Struct.get('halted')) && own.some(Struct.get('built')));
-            const empty = code === 0 && !proven;
-            return {
-                ...task,
-                failed: empty || own.some(Struct.get('failed')),
-                passed: proven && (broken.size === 0 || broken.isDisjointFrom(new Set(findAllProjectNodeDependencies(task.project, projectGraph)))),
-                said: Array.dedupe([...task.said, ...own.flatMap(Struct.get('said')), ...(empty ? [`${task.project}: no tests to run\n`] : [])]),
-                startTime: Math.min(task.startTime, startTime),
-                endTime: own.at(-1)?.at ?? ended,
-            };
-        });
-        const attributed = results.some(Struct.get('failed'));
-        const [left, settled] = Array.partition(results, ({ failed, passed, endTime, ...task }) => {
-            const [success, next] = [passed && !failed, Array.tailNonEmpty(task.commands)];
-            const said = failed || passed ? task.said : [...task.said, `${CommandLine.display(['cargo', ...command.args])} exited ${code}\n`];
-            const result = attributed && !failed && !passed ? { success, status: 'skipped' as const, terminalOutput: '' } : { success, terminalOutput: said.join(''), startTime: task.startTime, endTime };
-            return success && Array.isReadonlyArrayNonEmpty(next) ? Result.succeed({ ...task, commands: next }) : Result.fail<BatchExecutorTaskResult>({ task: task.id, result });
-        });
-        return [settled, Option.liftPredicate([...others, ...left], Array.isReadonlyArrayNonEmpty)] as const;
-    }, Effect.scoped);
+class RustFiles extends Context.Service<RustFiles, Effect.Effect<Record.ReadonlyRecord<string, readonly string[]>, Cause.UnknownError>>()('@rasm/nx-rust/executors/cargo/executor/RustFiles') {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -193,14 +110,78 @@ const cargo = executor.batch(
         description: 'Runs Cargo commands, batching tasks with matching invocations into one process and attributing compiler and nextest events per crate',
     }),
     (tasks, { root, projectGraph }) =>
-        cacheRustFiles(projectGraph).pipe(
-            Effect.map((readRustFiles) =>
-                Stream.paginate(
-                    tasks.map(({ id, project, options }): PlannedTask => ({ ...options, id, project: project.name, at: resolve(root, project.data.root), said: Array.empty<string>(), startTime: Number.POSITIVE_INFINITY })),
-                    runBatchStep(root, projectGraph, readRustFiles),
+        Stream.paginate(
+            tasks.map(({ id, project, options }) => ({ ...options, id, project: project.name, at: resolve(root, project.data.root), said: Array.empty<string>(), startTime: Number.POSITIVE_INFINITY })),
+            Effect.fnUntraced(function* (planned) {
+                const clock = yield* Clock.Clock;
+                const { cwd, batchGroup, moduleFilesEnvPrefix, commands, __unparsed__ } = planned.reduce(Order.max(Order.mapInput(Order.Number, (task) => task.commands.length)), yield* Effect.fromOption(Array.head(planned)));
+                const command = Array.headNonEmpty(commands);
+                const [group, others] = Array.partition(planned, (task) => (Equal.equals([task.cwd, task.batchGroup, task.moduleFilesEnvPrefix, task.commands[0], task.__unparsed__], [cwd, batchGroup, moduleFilesEnvPrefix, command, __unparsed__]) ? Result.succeed(task) : Result.fail(task)));
+                const folders = Record.map(Record.fromEntries(group.flatMap(({ packages }) => Record.toEntries(packages))), (folder) => resolve(root, folder));
+                const startTime = clock.currentTimeMillisUnsafe();
+                const handle = yield* ChildProcess.make('cargo', [...command.args, ...Record.collect(folders, (name, folder) => `--package=${pathToFileURL(folder).href}#${name}`), ...Array.match(command.passthroughArgs ?? [], { onEmpty: Array.empty<string>, onNonEmpty: Array.prepend('--') }), ...__unparsed__], {
+                    cwd: resolve(root, cwd),
+                    env: { ...(moduleFilesEnvPrefix === undefined ? {} : Record.mapEntries(yield* yield* RustFiles, (files, project) => [`${moduleFilesEnvPrefix}${project}`, hash('sha256', files.join('\n'))])), ...command.env },
+                    extendEnv: true,
+                    detached: false,
+                    stdin: 'inherit',
+                    stderr: 'inherit',
+                });
+                const [lines, code] = yield* handle.stdout.pipe(
+                    Stream.decodeText,
+                    Stream.splitLines,
+                    Stream.map((line) => ({ line, at: clock.currentTimeMillisUnsafe(), message: Option.getOrUndefined(decodeMessage(line)) })),
+                    Stream.tap(({ line, message }) => Effect.when(Console.log(line), Effect.succeed(message === undefined))),
+                    Stream.runCollect,
+                    Effect.zip(handle.exitCode, { concurrent: true }),
+                );
+                const ended = clock.currentTimeMillisUnsafe();
+                const events = lines.map(({ at, message }) => ({ at, owner: '', failed: false, compileFailed: false, built: false, halted: false, tested: false, said: Array.empty<string>(), ...classifyEvent(message) }));
+                const owned = Array.groupBy(events, ({ owner }) => folders[owner] ?? owner);
+                yield* Effect.forEach(Array.dedupe(Array.difference(Record.keys(owned), group.map(Struct.get('at'))).flatMap((folder) => (owned[folder] ?? []).flatMap(Struct.get('said')))), Console.log, { discard: true });
+                const failing = new Set(events.filter(Struct.get('compileFailed')).map(({ owner }) => folders[owner] ?? owner));
+                const broken = new Set(Record.keys(Record.filter(projectGraph.nodes, ({ data }) => failing.has(resolve(root, data.root)))));
+                const results = group.map((task) => {
+                    const own = owned[task.at] ?? [];
+                    const proven = command.expectTestSuites === true ? own.some(Struct.get('tested')) : code === 0 || (events.some(Struct.get('halted')) && own.some(Struct.get('built')));
+                    const empty = code === 0 && !proven;
+                    return {
+                        ...task,
+                        failed: empty || own.some(Struct.get('failed')),
+                        passed: proven && (broken.size === 0 || broken.isDisjointFrom(new Set(findAllProjectNodeDependencies(task.project, projectGraph)))),
+                        said: Array.dedupe([...task.said, ...own.flatMap(Struct.get('said')), ...(empty ? [`${task.project}: no tests to run\n`] : [])]),
+                        startTime: Math.min(task.startTime, startTime),
+                        endTime: own.at(-1)?.at ?? ended,
+                    };
+                });
+                const attributed = results.some(Struct.get('failed'));
+                const [left, settled] = Array.partition(results, ({ failed, passed, endTime, ...task }) => {
+                    const [success, next] = [passed && !failed, Array.tailNonEmpty(task.commands)];
+                    return success && Array.isReadonlyArrayNonEmpty(next)
+                        ? Result.succeed({ ...task, commands: next })
+                        : Result.fail<BatchExecutorTaskResult>({
+                              task: task.id,
+                              result: attributed && !failed && !passed ? { success, status: 'skipped', terminalOutput: '' } : { success, terminalOutput: (failed || passed ? task.said : [...task.said, `${CommandLine.display(['cargo', ...command.args])} exited ${code}\n`]).join(''), startTime: task.startTime, endTime },
+                          });
+                });
+                return [settled, Option.liftPredicate([...others, ...left], Array.isReadonlyArrayNonEmpty)] as const;
+            }, Effect.scoped),
+        ).pipe(
+            Stream.provideServiceEffect(
+                RustFiles,
+                Effect.tryPromise({
+                    try: () => createProjectFileMapUsingProjectGraph(projectGraph),
+                    catch: (cause) => new Cause.UnknownError(cause, 'Failed to read project file map for module digests'),
+                }).pipe(
+                    Effect.map((fileMap) =>
+                        Record.filter(
+                            Record.map(fileMap, (files) => files.map(Struct.get('file')).filter(String.endsWith('.rs')).toSorted()),
+                            Array.isReadonlyArrayNonEmpty,
+                        ),
+                    ),
+                    Effect.cached,
                 ),
             ),
-            Stream.unwrap,
         ),
 );
 
