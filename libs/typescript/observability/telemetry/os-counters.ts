@@ -1,3 +1,4 @@
+import { DISK_IO_DIRECTION_VALUE_READ, DISK_IO_DIRECTION_VALUE_WRITE, NETWORK_IO_DIRECTION_VALUE_RECEIVE, NETWORK_IO_DIRECTION_VALUE_TRANSMIT } from '@opentelemetry/semantic-conventions/incubating';
 import { Array, ByteSize, Context, Effect, FileSystem, Function, Layer, Option, type PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, String } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -13,7 +14,7 @@ const ProcStatus = Schema.Struct({
     threads: Schema.optionalKey(UnsignedNumber),
     virtual: Schema.optionalKey(UnsignedBigInt.pipe(Schema.decodeTo(Schema.ByteSize, SchemaTransformation.transform({ decode: ByteSize.kibibytes, encode: (size) => ByteSize.toBigInt(size) / 1024n })))),
 }).pipe(Schema.encodeKeys({ threads: 'Threads', virtual: 'VmSize' }));
-const ProcDiskIo = Schema.Struct({ read: UnsignedBytes, write: UnsignedBytes }).pipe(Schema.encodeKeys({ read: 'read_bytes', write: 'write_bytes' }));
+const ProcDiskIo = Schema.Struct({ [DISK_IO_DIRECTION_VALUE_READ]: UnsignedBytes, [DISK_IO_DIRECTION_VALUE_WRITE]: UnsignedBytes }).pipe(Schema.encodeKeys({ [DISK_IO_DIRECTION_VALUE_READ]: 'read_bytes', [DISK_IO_DIRECTION_VALUE_WRITE]: 'write_bytes' }));
 const ProcNetRow = Schema.Tuple([...TrafficColumns, ...IgnoredColumns, ...TrafficColumns, ...IgnoredColumns]);
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -21,9 +22,19 @@ const ProcNetRow = Schema.Tuple([...TrafficColumns, ...IgnoredColumns, ...Traffi
 class OsCounters extends Context.Service<
     OsCounters,
     {
-        readonly interfaces?: Effect.Effect<readonly { readonly name: string; readonly traffic: Record.ReadonlyRecord<'receive' | 'transmit', { readonly bytes: ByteSize.ByteSize; readonly packets: number; readonly errors: number; readonly dropped: number }> }[], PlatformError.PlatformError> | undefined;
+        readonly interfaces?:
+            | Effect.Effect<
+                  readonly { readonly name: string; readonly traffic: Record.ReadonlyRecord<typeof NETWORK_IO_DIRECTION_VALUE_RECEIVE | typeof NETWORK_IO_DIRECTION_VALUE_TRANSMIT, { readonly bytes: ByteSize.ByteSize; readonly packets: number; readonly errors: number; readonly dropped: number }> }[],
+                  PlatformError.PlatformError
+              >
+            | undefined;
         readonly memory?: Effect.Effect<{ readonly used?: ByteSize.ByteSize | undefined; readonly paging?: { readonly faults: number; readonly pageins: number; readonly pageouts: number; readonly swapins: number; readonly swapouts: number } | undefined }, PlatformError.PlatformError> | undefined;
-        readonly process?: Effect.Effect<{ readonly threads?: number | undefined; readonly virtual?: ByteSize.ByteSize | undefined; readonly descriptors?: number | undefined; readonly disk?: Record.ReadonlyRecord<'read' | 'write', ByteSize.ByteSize> | undefined }, PlatformError.PlatformError> | undefined;
+        readonly process?:
+            | Effect.Effect<
+                  { readonly threads?: number | undefined; readonly virtual?: ByteSize.ByteSize | undefined; readonly descriptors?: number | undefined; readonly disk?: Record.ReadonlyRecord<typeof DISK_IO_DIRECTION_VALUE_READ | typeof DISK_IO_DIRECTION_VALUE_WRITE, ByteSize.ByteSize> | undefined },
+                  PlatformError.PlatformError
+              >
+            | undefined;
     }
 >()('@rasm/telemetry/os-counters/OsCounters') {
     static readonly linux = Layer.effect(
@@ -33,7 +44,9 @@ class OsCounters extends Context.Service<
                 Effect.map(Function.flow(Option.toArray, Array.flatMap(String.split('\n')), Array.map(String.split(':')), Array.filter(Predicate.isTupleOf(2)))),
                 Effect.map(
                     Array.filterMap(([name, counters]) =>
-                        Schema.decodeUnknownResult(ProcNetRow)(counters.trim().split(/\s+/u)).pipe(Result.map((row) => ({ name: name.trim(), traffic: { receive: { bytes: row[0], packets: row[1], errors: row[2], dropped: row[3] }, transmit: { bytes: row[8], packets: row[9], errors: row[10], dropped: row[11] } } }))),
+                        Schema.decodeUnknownResult(ProcNetRow)(counters.trim().split(/\s+/u)).pipe(
+                            Result.map((row) => ({ name: name.trim(), traffic: { [NETWORK_IO_DIRECTION_VALUE_RECEIVE]: { bytes: row[0], packets: row[1], errors: row[2], dropped: row[3] }, [NETWORK_IO_DIRECTION_VALUE_TRANSMIT]: { bytes: row[8], packets: row[9], errors: row[10], dropped: row[11] } } })),
+                        ),
                     ),
                 ),
             ),
