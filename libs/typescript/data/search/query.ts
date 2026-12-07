@@ -63,13 +63,18 @@ class Query extends Data.Class<{
             matches: (query: string) =>
                 found(query).map(({ item, name, ranges }) => {
                     const units = Iterator.from(graphemes.segment(name))
-                        .flatMap(({ segment, index }) =>
-                            Query.#fold(segment)
+                        .flatMap((cluster) =>
+                            Query.#fold(cluster.segment)
                                 .split('')
-                                .map(() => ({ start: index, end: index + segment.length })),
+                                .map(() => cluster),
                         )
                         .toArray();
-                    const spans = Array.chunksOf(ranges, 2).flatMap(([from, to = 0]) => Option.toArray(Option.zipWith(Array.get(units, from), Array.get(units, to - 1), ({ start }, { end }) => [start, end] as const)));
+                    const spans = Array.chunksOf(ranges, 2).flatMap(([from, to = 0]) =>
+                        Array.get(units, from).pipe(
+                            Option.zipWith(Array.get(units, to - 1), (first, last) => [first.index, last.index + last.segment.length] as const),
+                            Option.toArray,
+                        ),
+                    );
                     return {
                         item,
                         name,
