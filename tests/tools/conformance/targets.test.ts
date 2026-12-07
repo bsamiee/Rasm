@@ -69,16 +69,9 @@ describe('targets', () => {
         expect(reported(await checked(app, lib), rows)).toStrictEqual(rows);
     });
 
-    it('reports an edge to a deleted project and cached nx-release-publish targets', async () => {
-        const rows = ['lib | lib depends on deleted, which no project or external node in the workspace graph provides', 'lib | lib:nx-release-publish is cached, drop cache on a release publish target'];
-        const valid = project('valid', { targets: { 'nx-release-publish': run() } });
-        const lib = project('lib', { targets: { 'nx-release-publish': run({ cache: true }) } });
+    it('reports cached nx-release-publish targets', async () => {
+        const rows = ['lib | lib:nx-release-publish is cached, drop cache on a release publish target'];
 
-        const found = await violations(rule, undefined, {
-            projects: [app, valid, lib],
-            dependencies: { lib: [{ source: 'lib', target: 'deleted', type: 'static' }] },
-        });
-
-        expect(reported(found, rows)).toStrictEqual(rows);
+        expect(reported(await checked(app, project('valid', { targets: { 'nx-release-publish': run() } }), project('lib', { targets: { 'nx-release-publish': run({ cache: true }) } })), rows)).toStrictEqual(rows);
     });
 });

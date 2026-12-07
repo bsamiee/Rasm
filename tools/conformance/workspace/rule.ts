@@ -2,7 +2,6 @@ import { posix } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import { joinPathFragments, normalizePath, parseJson, type ProjectGraphProjectNode, readNxJson, type Tree } from '@nx/devkit';
 import { readNxMigrateConfig } from '@nx/devkit/internal';
-import { paths } from '@rasm/nx/paths';
 import { Ajv } from 'ajv';
 import { Array, Cause, Effect, Formatter, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import nxManifest from 'nx/package.json' with { type: 'json' };
@@ -12,12 +11,8 @@ import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FABRICATED_TAG = /^(?:technology|os|host):/iu;
-const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const;
 const COLLECTION_FIELDS = ['executors', 'generators'] as const;
-const PRIVATE_PUBLISH_FIELDS = ['publishConfig', 'license', 'repository'] as const;
-const REMOVED_TS_OPTIONS = ['baseUrl', 'out', 'outFile', 'charset', 'downlevelIteration', 'importsNotUsedAsValues', 'keyofStringsOnly', 'noImplicitUseStrict', 'noStrictGenericChecks', 'preserveValueImports', 'suppressExcessPropertyErrors', 'suppressImplicitAnyIndexErrors'] as const;
 const TSCONFIG_FILE = /^tsconfig(?:\..+)?\.json$/u;
-const SOURCE_TS_EXPORT = /(?<!\.d)\.[cm]?tsx?$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -25,16 +20,9 @@ const UnknownMap = Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknow
 
 class PackageManifest extends Schema.Opaque<PackageManifest>()(
     Schema.Struct({
-        name: Schema.optionalKey(Schema.NonEmptyString),
-        version: Schema.optionalKey(Schema.NonEmptyString),
-        private: Schema.optionalKey(Schema.Boolean),
-        license: Schema.optionalKey(Schema.NonEmptyString),
-        repository: Schema.optionalKey(Schema.Unknown),
-        files: Schema.String.pipe(Schema.Array, Schema.optionalKey),
         imports: UnknownMap,
         exports: Schema.optionalKey(Schema.Unknown),
-        publishConfig: Schema.optionalKey(Schema.Struct({ access: Schema.optionalKey(Schema.NonEmptyString), exports: Schema.optionalKey(Schema.Unknown), imports: UnknownMap })),
-        ...Struct.Record(DEPENDENCY_FIELDS, Schema.optionalKey(Schema.Record(Schema.String, Schema.String))),
+        publishConfig: Schema.optionalKey(Schema.Struct({ exports: Schema.optionalKey(Schema.Unknown), imports: UnknownMap })),
         ...Struct.Record(COLLECTION_FIELDS, Schema.optionalKey(Schema.String)),
     }),
 ) {}
@@ -45,18 +33,9 @@ const Metadata = Schema.Struct({
     host: Schema.optionalKey(Schema.NonEmptyString),
 });
 
-const RemovedTsOptions = Schema.Struct(Struct.Record(REMOVED_TS_OPTIONS, Schema.optionalKey(Schema.Unknown)));
-
 const TsConfig = Schema.Struct({
     exclude: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    compilerOptions: Schema.optionalKey(
-        Schema.Struct({
-            resolveJsonModule: Schema.optionalKey(Schema.Boolean),
-            noEmit: Schema.optionalKey(Schema.Boolean),
-            emitDeclarationOnly: Schema.optionalKey(Schema.Boolean),
-            ...RemovedTsOptions.fields,
-        }),
-    ),
+    compilerOptions: Schema.optionalKey(Schema.Struct({ noEmit: Schema.optionalKey(Schema.Boolean) })),
 });
 
 const CollectionManifest = Schema.Struct(Struct.Record(COLLECTION_FIELDS, Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ schema: Schema.optionalKey(Schema.String) })])))));
@@ -120,30 +99,8 @@ const exportAndImportViolations = (tree: Tree, name: string, root: string, { exp
                   .map((resolved) => ({ sourceProject: name, message: `${name} exports[${Formatter.formatJson(subpath)}] points to missing file ${resolved}` })),
           )
         : []),
-    ...(rawImports !== undefined && publishConfig?.exports !== undefined && publishConfig.imports === undefined ? [{ sourceProject: name, message: `${name} declares imports without publishConfig.imports on a package with publishConfig.exports` }] : []),
     ...(rawImports !== undefined && publishConfig?.imports !== undefined ? subpathSymmetryViolations(name, 'imports', rawImports, publishConfig.imports) : []),
 ];
-
-const publishDisciplineViolations = (tree: Tree, name: string, root: string, manifest: PackageManifest) => {
-    const normalizedRoot = paths.normalizeRoot(root);
-    const isPluginPackage = tree.exists(joinPathFragments(root, '.claude-plugin/plugin.json'));
-    return Match.value({ isWorkspaceRoot: normalizedRoot === '.', isPrivate: manifest.private === true, isPublishable: manifest.private !== true && manifest.version !== undefined }).pipe(
-        Match.when({ isWorkspaceRoot: true }, Array.empty<{ readonly sourceProject: string; readonly message: string }>),
-        Match.when({ isPrivate: true }, () => [
-            ...PRIVATE_PUBLISH_FIELDS.filter((field) => manifest[field] !== undefined).map((field) => ({ sourceProject: name, message: `${name} is private and declares dead ${field}, drop it or publish the package` })),
-            ...(!isPluginPackage && manifest.files !== undefined ? [{ sourceProject: name, message: `${name} is private and declares dead files, drop it or publish the package` }] : []),
-        ]),
-        Match.when({ isPublishable: true }, () => [
-            ...(manifest.license === undefined ? [{ sourceProject: name, message: `${name} is publishable and omits license` }] : []),
-            ...(manifest.repository === undefined ? [{ sourceProject: name, message: `${name} is publishable and omits repository` }] : []),
-            ...(manifest.files === undefined || manifest.files.length === 0 ? [{ sourceProject: name, message: `${name} is publishable and omits files` }] : []),
-            ...(manifest.publishConfig === undefined ? [{ sourceProject: name, message: `${name} is publishable and omits publishConfig` }] : []),
-            ...(manifest.name?.startsWith('@') === true && manifest.publishConfig !== undefined && manifest.publishConfig.access === undefined ? [{ sourceProject: name, message: `${name} is a scoped publishable package and omits publishConfig.access` }] : []),
-            ...(exportTargetStrings(manifest.exports).some((entry) => SOURCE_TS_EXPORT.test(entry)) && manifest.publishConfig?.exports === undefined ? [{ sourceProject: name, message: `${name} is publishable and exports TypeScript source files without publishConfig.exports` }] : []),
-        ]),
-        Match.orElse(Array.empty<{ readonly sourceProject: string; readonly message: string }>),
-    );
-};
 
 const isDistPattern = (entry: string): boolean => {
     const normalized = posix.normalize(normalizePath(entry)).replace(/\/+$/u, '');
@@ -160,19 +117,12 @@ const tsconfigViolations = (tree: Tree, name: string, root: string) =>
             const tsconfigPath = joinPathFragments(root, entry);
             return Option.match(readJson(tree, tsconfigPath, TsConfig), {
                 onNone: Array.empty<{ readonly sourceProject: string; readonly message: string }>,
-                onSome: ({ exclude, compilerOptions }) => [
-                    ...(compilerOptions?.resolveJsonModule === true && compilerOptions.noEmit !== true && compilerOptions.emitDeclarationOnly !== true ? [{ sourceProject: name, message: `${name} sets compilerOptions.resolveJsonModule in ${tsconfigPath} while emitting JavaScript` }] : []),
-                    ...(compilerOptions?.noEmit !== true && isRedundantDistExclude(exclude) ? [{ sourceProject: name, message: `${name} sets redundant single-element exclude ["dist"] in ${tsconfigPath}, TypeScript excludes outDir automatically` }] : []),
-                    ...Struct.keys(RemovedTsOptions.fields)
-                        .filter((option) => compilerOptions?.[option] !== undefined)
-                        .map((option) => ({ sourceProject: name, message: `${name} sets removed TypeScript compilerOptions.${option} in ${tsconfigPath}` })),
-                ],
+                onSome: ({ exclude, compilerOptions }) => [...(compilerOptions?.noEmit !== true && isRedundantDistExclude(exclude) ? [{ sourceProject: name, message: `${name} sets redundant single-element exclude ["dist"] in ${tsconfigPath}, TypeScript excludes outDir automatically` }] : [])],
             });
         });
 
 const packageViolations = (tree: Tree, nodes: readonly ProjectGraphProjectNode[]) => {
     const decoded = nodes.map((node) => ({ node, manifest: readJson(tree, joinPathFragments(node.data.root, 'package.json'), PackageManifest) }));
-    const workspacePackages = new Set(decoded.flatMap(({ node, manifest }) => [node.name, ...Array.fromNullishOr(node.data.metadata?.js?.packageName), ...Array.fromNullishOr(Option.getOrUndefined(manifest)?.name)]));
     return decoded.flatMap(
         ({
             node: {
@@ -186,18 +136,7 @@ const packageViolations = (tree: Tree, nodes: readonly ProjectGraphProjectNode[]
                 ...tsconfigViolations(tree, name, root),
                 ...Option.match(maybeManifest, {
                     onNone: Array.empty<{ readonly sourceProject: string; readonly message: string }>,
-                    onSome: (manifest) => [
-                        ...(tree.exists(distManifest) ? [{ sourceProject: name, message: `${name} emits ${distManifest}, which breaks Node ESM package resolution inside dist` }] : []),
-                        ...((manifest.files ?? []).some((entry) => posix.normalize(normalizePath(entry)) === 'dist/package.json') ? [{ sourceProject: name, message: `${name} lists dist/package.json in package.json files` }] : []),
-                        ...DEPENDENCY_FIELDS.flatMap((field) =>
-                            Record.toEntries(manifest[field] ?? {})
-                                .filter(([dependency, version]) => version.startsWith('workspace:') && !workspacePackages.has(dependency))
-                                .map(([dependency]) => ({ sourceProject: name, message: `${name} depends on workspace package ${dependency}, which no workspace project provides` })),
-                        ),
-                        ...publishDisciplineViolations(tree, name, root, manifest),
-                        ...exportAndImportViolations(tree, name, root, manifest),
-                        ...collectionViolations(tree, name, root, manifest),
-                    ],
+                    onSome: (manifest) => [...(tree.exists(distManifest) ? [{ sourceProject: name, message: `${name} emits ${distManifest}, which breaks Node ESM package resolution inside dist` }] : []), ...exportAndImportViolations(tree, name, root, manifest), ...collectionViolations(tree, name, root, manifest)],
                 }),
             ];
         },
@@ -209,7 +148,7 @@ const packageViolations = (tree: Tree, nodes: readonly ProjectGraphProjectNode[]
 const rule = createConformanceRule({
     name: 'workspace',
     category: 'reliability',
-    description: 'Validates nx.json schema, Nx package group version alignment, tag/platform/technology/host metadata hygiene, package/tsconfig integrity, and release project selection.',
+    description: 'Validates nx.json schema, Nx package group version alignment, tag and metadata hygiene, package entry points and collections, tsconfig excludes, and release project selection.',
     implementation: ({ tree, projectGraph, fileMapCache }) =>
         Effect.gen(function* () {
             const nxJson = readNxJson(tree) ?? {};

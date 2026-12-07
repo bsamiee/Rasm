@@ -76,59 +76,35 @@ describe('workspace', () => {
         ).toStrictEqual(rows);
     });
 
-    it('reports dist/package.json emission, resolveJsonModule on JS-emitting tsconfigs, broken workspace deps, asymmetric publishConfig exports/imports, and missing entrypoints or schemas', async () => {
+    it('reports dist/package.json emission, asymmetric publishConfig exports, and missing entry points or schemas', async () => {
         const rows = [
             'bad | bad emits libs/bad/dist/package.json, which breaks Node ESM package resolution inside dist',
-            'bad | bad sets compilerOptions.resolveJsonModule in libs/bad/tsconfig.json while emitting JavaScript',
-            'bad | bad lists dist/package.json in package.json files',
-            'bad | bad depends on workspace package @test/missing, which no workspace project provides',
             'bad | bad publishConfig.exports is missing subpath "./extra" declared in exports',
             'bad | bad publishConfig.exports declares extra subpath "./stale" absent from exports',
             'bad | bad exports["./extra"] points to missing file libs/bad/missing.ts',
-            'bad | bad declares imports without publishConfig.imports on a package with publishConfig.exports',
             'bad | bad executors entry "run" schema points to missing file libs/bad/executors/run/missing.json',
         ];
         const found = await violations(rule, undefined, {
             nxJson: { release: { projects: ['tag:release'] } },
-            projects: [
-                project('peer', { metadata: { js: { packageName: '@test/peer' } } }, ['index.ts']),
-                project('good', { tags: ['release'], metadata: { js: { packageName: '@test/good' } } }, ['index.ts']),
-                project('types-only', {}, ['index.ts']),
-                project('bad', { metadata: { js: { packageName: '@test/bad' } } }, ['index.ts']),
-            ],
+            projects: [project('good', { tags: ['release'] }, ['index.ts']), project('bad', {}, ['index.ts'])],
             files: {
-                'libs/peer/package.json': JSON.stringify({ name: '@test/peer', private: true }),
                 'libs/good/package.json': JSON.stringify({
                     name: '@test/good',
-                    version: '0.1.0',
-                    license: 'MIT',
-                    repository: { type: 'git', url: 'git+https://github.com/bsamiee/Rasm.git', directory: 'libs/good' },
-                    files: ['dist/**/*.js', 'executors.json'],
                     imports: { '#/*': './*.ts' },
                     exports: { '.': './index.ts', './executors.json': './executors.json', './package.json': './package.json' },
-                    publishConfig: { access: 'public', imports: { '#/*': './dist/*.js' }, exports: { '.': './dist/index.js', './executors.json': './executors.json', './package.json': './package.json' } },
-                    dependencies: { '@test/peer': 'workspace:*' },
+                    publishConfig: { imports: { '#/*': './dist/*.js' }, exports: { '.': './dist/index.js', './executors.json': './executors.json', './package.json': './package.json' } },
                     executors: './executors.json',
                 }),
                 'libs/good/tsconfig.json': JSON.stringify({ compilerOptions: { types: ['node'] } }),
                 'libs/good/executors.json': JSON.stringify({ executors: { run: { implementation: './dist/executors/run/executor#execute', schema: './executors/run/schema.json' } } }),
                 'libs/good/executors/run/schema.json': '{}',
-                'libs/types-only/package.json': JSON.stringify({ name: '@test/types-only', private: true }),
-                'libs/types-only/tsconfig.json': JSON.stringify({ compilerOptions: { resolveJsonModule: true, noEmit: true } }),
                 'libs/bad/package.json': JSON.stringify({
                     name: '@test/bad',
-                    version: '0.1.0',
-                    license: 'MIT',
-                    repository: { type: 'git', url: 'git+https://github.com/bsamiee/Rasm.git', directory: 'libs/bad' },
-                    files: ['dist/**/*.js', './dist/package.json'],
-                    imports: { '#/*': './*.ts' },
                     exports: { '.': './index.ts', './extra': './missing.ts' },
-                    publishConfig: { access: 'public', exports: { '.': './dist/index.js', './stale': './dist/stale.js' } },
-                    dependencies: { '@test/missing': 'workspace:*' },
+                    publishConfig: { exports: { '.': './dist/index.js', './stale': './dist/stale.js' } },
                     executors: './executors.json',
                 }),
                 'libs/bad/dist/package.json': '{}',
-                'libs/bad/tsconfig.json': JSON.stringify({ compilerOptions: { resolveJsonModule: true } }),
                 'libs/bad/executors.json': JSON.stringify({ executors: { alias: './dist/executors/alias/executor#execute', run: { implementation: './dist/executors/run/executor#execute', schema: './executors/run/missing.json' } } }),
             },
         });

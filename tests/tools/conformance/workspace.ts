@@ -1,6 +1,6 @@
 import type { ConformanceRule, ConformanceViolation, WritableConformanceTree } from '@nx/conformance';
 import { createReadOnlyTree, createStubbedProjectGraphAndFileMapCache, type ProjectNodesWithFiles } from '@nx/conformance/testing';
-import { joinPathFragments, type ProjectConfiguration, type ProjectGraph, type ProjectGraphExternalNode } from '@nx/devkit';
+import { joinPathFragments, type ProjectConfiguration, type ProjectGraphExternalNode } from '@nx/devkit';
 import { flushChanges, resetWorkspaceContext } from '@nx/devkit/internal';
 import { Array, Effect, Order } from 'effect';
 
@@ -11,7 +11,6 @@ interface Workspace {
     readonly nxJson?: Readonly<Record<string, unknown>>;
     readonly files?: Readonly<Record<string, string>>;
     readonly externalNodes?: Readonly<Record<string, ProjectGraphExternalNode>>;
-    readonly dependencies?: ProjectGraph['dependencies'];
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -21,7 +20,7 @@ const project = (name: string, data: Omit<ProjectConfiguration, 'root'> & { read
     projectFiles: files.map((file, at) => ({ projectRootRelativeFile: file, depsItCreates: at === 0 ? [...depends] : [] })),
 });
 
-const violations = <Options>(rule: ConformanceRule<Options>, ruleOptions: Options, { projects = [], nxJson, files = {}, externalNodes = {}, dependencies }: Workspace = {}) =>
+const violations = <Options>(rule: ConformanceRule<Options>, ruleOptions: Options, { projects = [], nxJson, files = {}, externalNodes = {} }: Workspace = {}) =>
     Effect.gen(function* () {
         const stated = [
             ...projects.flatMap(({ projectNode, projectFiles = [] }) => projectFiles.map(({ projectRootRelativeFile }) => [joinPathFragments(projectNode.data.root, projectRootRelativeFile), ''] as const)),
@@ -44,8 +43,7 @@ const violations = <Options>(rule: ConformanceRule<Options>, ruleOptions: Option
                 }),
         );
         const { projectGraph, fileMapCache } = yield* Effect.promise(() => createStubbedProjectGraphAndFileMapCache(tree, [...projects]));
-        const mergedDependencies = dependencies === undefined ? projectGraph.dependencies : { ...projectGraph.dependencies, ...dependencies };
-        const { details } = yield* Effect.promise(() => rule.implementation({ tree, projectGraph: { ...projectGraph, externalNodes, dependencies: mergedDependencies }, fileMapCache, ruleOptions }));
+        const { details } = yield* Effect.promise(() => rule.implementation({ tree, projectGraph: { ...projectGraph, externalNodes }, fileMapCache, ruleOptions }));
         return details.violations;
     }).pipe(Effect.scoped, Effect.runPromise);
 

@@ -1,5 +1,5 @@
 import { createConformanceRule } from '@nx/conformance';
-import { escapeGlob, type ExecutorContext, type ProjectGraph, readNxJson, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
+import { escapeGlob, type ExecutorContext, readNxJson, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
 import { createTaskId, expandDependencyConfigSyntaxSugar, normalizeDependencyConfigDefinition } from '@nx/devkit/internal';
 import { Ajv } from 'ajv';
 import { Array, Formatter, Record, Result, Struct } from 'effect';
@@ -16,22 +16,12 @@ const isGlob = (pattern: string) => escapeGlob(pattern) !== pattern;
 
 const formatCause = (cause: unknown) => (Error.isError(cause) ? cause.message : Formatter.format(cause));
 
-const brokenGraphEdges = ({ nodes, dependencies, externalNodes = {} }: ProjectGraph) =>
-    Record.toEntries(dependencies).flatMap(([source, edges]) =>
-        edges
-            .filter(({ target }) => !(target in nodes) && !(target in externalNodes))
-            .map(({ target }) => ({
-                sourceProject: source,
-                message: `${source} depends on ${target}, which no project or external node in the workspace graph provides`,
-            })),
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const rule = createConformanceRule({
     name: 'targets',
     category: 'consistency',
-    description: 'Validates project schemas, executor options, dependsOn targets, graph edges, and release publish caching.',
+    description: 'Validates project schemas, executor options, dependsOn targets, and release publish caching.',
     implementation: ({ tree, projectGraph }) => {
         const executorContext: ExecutorContext = {
             root: tree.root,
@@ -63,7 +53,6 @@ const rule = createConformanceRule({
             ...dependsOnEntries
                 .filter(({ stated, expanded }) => !expanded.some((selected) => selected.dependencies === true || (stated.projects === undefined && isGlob(stated.target)) || selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))))
                 .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target, name an existing one or drop it` })),
-            ...brokenGraphEdges(projectGraph),
             ...targets.filter(({ target, configuration }) => target === 'nx-release-publish' && configuration.cache === true).map(({ name, target }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} is cached, drop cache on a release publish target` })),
         ];
         return Promise.resolve({ severity: 'high' as const, details: { violations } });
