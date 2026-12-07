@@ -56,6 +56,7 @@ Type checking and linting split responsibilities with zero duplicate runs:
 - `effect/no-run-in-effect-callback.yml` catches `Effect.run*` in `map`/`sync`/`promise`/`tap`/`try`/`Stream.map`/`Ref.update` (beyond `Effect.gen`)
 - `effect/no-native-timer.yml` catches `AbortSignal.timeout`, `process.nextTick`, and qualified `globalThis`/`window`/`self` timers
 - `effect/no-function-scoped-schema.yml` flags function-scoped `Schema.*`, `UiSchema.TaggedEnum`, `Route.make`, and `Route.union` allocations
+- `effect/no-void-effect-arm.yml` flags `Effect.void` as a ternary arm or as an `Option`, `Array`, or `Boolean` `match` handler
 - `chat/no-dynamic-interaction-id.yml` enforces static `ChatInteraction` IDs
 - `ui/` rules ban component/mount creation in render, `Effect.run*` in UI callbacks, DOM globals in pure `effect/ui`, and dynamic `html.raw`
 - `.oxfmtrc.json` configures `oxfmt` (`printWidth: 320`, `singleQuote: true`, `sortImports: { newlinesBetween: false }`) and ignores Markdown/TOML
