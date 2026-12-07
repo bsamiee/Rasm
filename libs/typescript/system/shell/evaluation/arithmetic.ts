@@ -159,7 +159,8 @@ const evaluate = (expression: ArithmExpr | null, scope: Scope, at: Operands): Ou
 const step = (node: UnaryArithm, scope: Scope, at: Operands): Outcome => {
     const [next, value] = evaluate(node.x, scope, at);
     const result = lift([value], unary[node.op]);
-    return node.op === UnAritOperator.Inc || node.op === UnAritOperator.Dec ? [store(name(node.x), [next, result])[0], node.post ? value : result] : [next, result];
+    const shown = node.post ? value : result;
+    return node.op === UnAritOperator.Inc || node.op === UnAritOperator.Dec ? [store(name(node.x), [next, result])[0], shown] : [next, result];
 };
 const combine = (node: BinaryArithm, scope: Scope, at: Operands): Outcome => {
     const zsh = at.dialect.variant === LangVariant.LangZsh;

@@ -119,7 +119,8 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
                 Strings: (strings) => strings,
             }),
         );
-        return Option.exists(Array.head(this.pieces), Predicate.or(Piece.$is('Unknown'), Piece.$is('Secret'))) || Option.contains(this.text, '') ? this : new Field({ pieces: text === '' ? rest : [Piece.Text({ text }), ...rest], matching });
+        const pieces = text === '' ? rest : [Piece.Text({ text }), ...rest];
+        return Option.exists(Array.head(this.pieces), Predicate.or(Piece.$is('Unknown'), Piece.$is('Secret'))) || Option.contains(this.text, '') ? this : new Field({ pieces, matching });
     }
 
     // --- [CONSTRUCTION]

@@ -268,7 +268,9 @@ const substitute =
         const [next, chunks] = Option.match(Option.fromNullishOr(given ? exp.exp?.word : null), { onNone: (): Step => [scope, []], onSome: ({ parts }) => expandParts(parts, scope, { ...frame, result: true }, true) });
         const read = value.refuse(...chunks.filter(Chunk.$is('Refusal')));
         const whole = !frame.quoted && splits(frame, exp) ? read.obscure(true) : read.set(spell(chunks));
-        return plain ? { value, scope: next, splice: Option.some(Array.isReadonlyArrayEmpty(chunks) ? [given ? Chunk.Text({ text: '', quoted: frame.quoted, split: false, glob: false, secret: false }) : emit('', frame, exp)] : chunks) } : { value: whole, scope: next, splice: Option.none() };
+        const emptyChunk = given ? Chunk.Text({ text: '', quoted: frame.quoted, split: false, glob: false, secret: false }) : emit('', frame, exp);
+        const spliced = Array.isReadonlyArrayEmpty(chunks) ? [emptyChunk] : chunks;
+        return plain ? { value, scope: next, splice: Option.some(spliced) } : { value: whole, scope: next, splice: Option.none() };
     };
 const assign: Operator = (exp, { value, scope, splice }, frame) => {
     const [next, chunks] = Option.match(Option.fromNullishOr(exp.exp?.word), { onNone: (): Step => [scope, []], onSome: (word) => expandWord(word, scope, frame) });
@@ -611,13 +613,18 @@ const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Di
                     Match.when({ glue: Match.string }, (found) => read(Chunk.Text({ text: found.glue, quoted: false, split: true, glob: false, secret: false }), at)),
                     Match.orElse(() => [end(true, dialect.supports('leadingNulls'))]),
                 ),
-            Items: ({ items, spread }) =>
-                spread && !dialect.supports('listNulls')
-                    ? items.flatMap((item, index) => [...(index === 0 ? [] : [push]), ...(item === '' ? [] : [append(quote(item))])])
-                    : Array.intersperse(
-                          items.map((item) => append(quote(item))),
-                          end(false),
-                      ),
+            Items: ({ items, spread }) => {
+                const compact = items.flatMap((item, index) => {
+                    const lead = index === 0 ? [] : [push];
+                    const body = item === '' ? [] : [append(quote(item))];
+                    return [...lead, ...body];
+                });
+                const spaced = Array.intersperse(
+                    items.map((item) => append(quote(item))),
+                    end(false),
+                );
+                return spread && !dialect.supports('listNulls') ? compact : spaced;
+            },
             Refusal: () => [],
             Unknown: (unknown) => [append(unknown)],
             Text: (text) =>

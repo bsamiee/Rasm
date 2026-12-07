@@ -1,4 +1,4 @@
-import { Array, Boolean, type Cause, Combiner, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Option, Predicate, Record, Ref, Stream, String, Struct } from 'effect';
+import { Array, type Cause, Combiner, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Option, Predicate, Record, Ref, Stream, String, Struct } from 'effect';
 import { BinCmdOperator, type CallExpr, CaseOperator, type Command, type Lit, type Node, RedirOperator, type Stmt, walk, type Word } from 'sh-syntax';
 import { Arguments } from '#/analysis/arguments';
 import { Invocation } from '#/analysis/invocation';
@@ -194,7 +194,8 @@ class Context extends Data.Class<{
     cwd(scope: Scope): Field {
         const held = scope.get('PWD');
         const local = Option.isNone(this.remote);
-        return held._tag === 'Known' && local ? Field.known(held.value) : Field.unknown(Origin.Variable({ name: 'PWD', origins: held._tag === 'Unknown' && local ? held.origins : HashSet.empty() }));
+        const origins = held._tag === 'Unknown' && local ? held.origins : HashSet.empty<Origin>();
+        return held._tag === 'Known' && local ? Field.known(held.value) : Field.unknown(Origin.Variable({ name: 'PWD', origins }));
     }
 
     expand(words: readonly Word[], scope: Scope): readonly [Scope, readonly Expansion[]] {
@@ -382,25 +383,11 @@ const perform = (stmt: Stmt, state: State, context: Context): Effect.Effect<Flow
         const ran = stmt.background ? Flow.status(Option.some(state), Option.none(), flow.found) : flow;
         return stmt.negated ? ran.negate() : ran;
     };
-    return Option.match(Option.fromNullOr(stmt.cmd), {
-        onNone: () =>
-            Boolean.match(Array.isArrayNonEmpty(stmt.redirs), {
-                onFalse: () => Flow.status(Option.some(state), Option.none()).pipe(finish, Effect.succeed),
-                onTrue: () =>
-                    Effect.map(
-                        concretize(stmt.redirs, state, detached, () => Effect.succeed(Flow.status(Option.some(state), Option.none()))),
-                        finish,
-                    ),
-            }),
-        onSome: (cmd) =>
-            Effect.map(
-                Boolean.match(cmd.type !== 'CallExpr' && Array.isArrayNonEmpty(stmt.redirs), {
-                    onTrue: () => concretize(stmt.redirs, state, detached, (scope) => dispatch(cmd)(stmt, state, detached.set({ stdin: supply(redirect(stmt, scope, detached), detached.at.stdin) }))),
-                    onFalse: () => dispatch(cmd)(stmt, state, detached),
-                }),
-                finish,
-            ),
+    const flow = Option.match(Option.fromNullOr(stmt.cmd), {
+        onNone: () => (Array.isArrayNonEmpty(stmt.redirs) ? concretize(stmt.redirs, state, detached, () => Effect.succeed(Flow.status(Option.some(state), Option.none()))) : Effect.succeed(Flow.status(Option.some(state), Option.none()))),
+        onSome: (cmd) => (cmd.type !== 'CallExpr' && Array.isArrayNonEmpty(stmt.redirs) ? concretize(stmt.redirs, state, detached, (scope) => dispatch(cmd)(stmt, state, detached.set({ stdin: supply(redirect(stmt, scope, detached), detached.at.stdin) }))) : dispatch(cmd)(stmt, state, detached)),
     });
+    return Effect.map(flow, finish);
 };
 const pipe = Effect.fnUntraced(function* (binary: Extract<Command, { readonly type: 'BinaryCmd' }>, state: State, context: Context) {
     const stages = (stmt: Stmt | null): readonly Stmt[] => (stmt?.cmd?.type === 'BinaryCmd' && pipes.has(stmt.cmd.op) && !stmt.negated ? [...stages(stmt.cmd.x), ...stages(stmt.cmd.y)] : Array.fromNullishOr(stmt));
@@ -547,7 +534,8 @@ const execute = (expr: CallExpr, stmt: Stmt, state: State, scope: Scope, context
             onSome: (word) => {
                 const { expansion, scope: to } = context.script.expand(word, from);
                 const listed = assigning.array !== null || assigning.index !== null || assigning.append;
-                const next = bare && assigning.name !== null ? to.set(assigning.name.value, listed ? Binding.Unknown({ origins: HashSet.empty() }) : Expansion.binding(expansion)) : to;
+                const bound = listed ? Binding.Unknown({ origins: HashSet.empty() }) : Expansion.binding(expansion);
+                const next = bare && assigning.name !== null ? to.set(assigning.name.value, bound) : to;
                 return [next, Option.some(expansion)];
             },
         }),
@@ -739,14 +727,12 @@ const setPosition: Transfer = (simple, invocation) => {
     return Effect.succeed(Flow.status(Option.some(updated), Option.some(simple.state), [invocation]));
 };
 const unsetNames: Transfer = (simple, invocation) =>
-    Boolean.match(invocation.has('-f') && !invocation.has('-v'), {
-        onTrue: () => Effect.succeed(Flow.status(Option.some(simple.state), Option.some(simple.state), [invocation])),
-        onFalse: () =>
-            end(
-                assign((given) => given.filter((operand) => !operand.startsWith('-')), Binding.Unset()),
-                keep,
-            )(simple, invocation),
-    });
+    invocation.has('-f') && !invocation.has('-v')
+        ? Effect.succeed(Flow.status(Option.some(simple.state), Option.some(simple.state), [invocation]))
+        : end(
+              assign((given) => given.filter((operand) => !operand.startsWith('-')), Binding.Unset()),
+              keep,
+          )(simple, invocation);
 const delegate: Transfer = (simple, invocation) => {
     const [words = []] = invocation.arguments.commands;
     const name = Option.flatMap(Array.head(words), ({ text: written }) => written);

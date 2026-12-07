@@ -128,8 +128,11 @@ class Dialect extends Data.Class<{
         const literal = (word: Word | null | undefined) => Option.flatMap(Option.fromNullishOr(word), (held) => Expansion.text(Expansion.expand(held, plain).expansion));
         const list = (listing: (typeof listings)[string], file: File) => file.stmts.flatMap(({ cmd }) => (cmd?.type === 'CallExpr' ? listing(cmd, literal) : []));
         const listed = yield* Effect.forEach(records, ([kind, name, value]) => {
-            const listing = Option.getOrUndefined(name === '' && value !== '' ? Record.get(listings, kind) : Option.none());
-            return listing === undefined ? Effect.succeed<readonly Pair[]>(name === '' ? [] : [[name, value]]) : Effect.map(parse(value, plain), (file) => list(listing, file));
+            const fallback: readonly Pair[] = name === '' ? [] : [[name, value]];
+            return Option.match(name === '' && value !== '' ? Record.get(listings, kind) : Option.none(), {
+                onNone: () => Effect.succeed(fallback),
+                onSome: (listing) => Effect.map(parse(value, plain), (file) => list(listing, file)),
+            });
         });
         const {
             option = [],

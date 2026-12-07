@@ -1,4 +1,4 @@
-import { Array, Boolean, Data, Effect, Equal, Function, Match, Number, Option, Order, pipe, Predicate, Record, Redacted, Reducer, Result, Struct } from 'effect';
+import { Array, Data, Effect, Equal, Function, Match, Number, Option, Order, pipe, Predicate, Record, Redacted, Reducer, Result, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { type Assign, BinTestOperator, type File, type Lit, type Node, type Redirect, RedirOperator, type SglQuoted, type Stmt, UnTestOperator, type Word, type WordPart } from 'sh-syntax';
 import { Arguments } from '#/analysis/arguments';
@@ -247,7 +247,8 @@ class Editor {
         const inside = tree.heredocs.filter(({ start }) => start >= node.start && start < (tree.ends.get(node) ?? node.end));
         return inside.flatMap(({ hdoc }) => {
             const [from, to] = hdoc === null ? [-1, -1] : [tree.start(hdoc), tree.located(hdoc.end)];
-            return from >= after ? [{ start: from, end: to + (source[to] === '\n' ? 1 : 0), fragment: emptyFragment }] : [];
+            const lineEnd = to + (source[to] === '\n' ? 1 : 0);
+            return from >= after ? [{ start: from, end: lineEnd, fragment: emptyFragment }] : [];
         });
     }
 
@@ -462,11 +463,10 @@ const sliceFragment = (fragment: Fragment, start: number, end: number): Fragment
     source: fragment.source.slice(start, end),
     redacted: fragment.redacted.map((span) => ({ ...span, start: Math.max(span.start, start) - start, end: Math.min(span.end, end) - start })).filter((span) => span.start < span.end),
 });
-const replaceFragment = (target: Fragment, by: Fragment): Fragment =>
-    Boolean.match(Array.isReadonlyArrayEmpty(target.redacted) || Array.isReadonlyArrayNonEmpty(by.redacted), {
-        onTrue: () => by,
-        onFalse: () => ({ source: by.source, redacted: by.source === '' ? [] : Array.take(target.redacted, 1).map(({ shown }) => ({ start: 0, end: by.source.length, shown })) }),
-    });
+const replaceFragment = (target: Fragment, by: Fragment): Fragment => {
+    const redacted = by.source === '' ? [] : Array.take(target.redacted, 1).map(({ shown }) => ({ start: 0, end: by.source.length, shown }));
+    return Array.isReadonlyArrayEmpty(target.redacted) || Array.isReadonlyArrayNonEmpty(by.redacted) ? by : { source: by.source, redacted };
+};
 const wrapFragment = (fragment: Fragment, prefix: string, suffix: string): Fragment => concatFragments.combineAll([fragmentOf(prefix), fragment, fragmentOf(suffix)]);
 const sameFragment = (left: Fragment, right: Fragment): boolean =>
     left.source === right.source &&
@@ -646,13 +646,10 @@ const group = (script: Script, list: boolean): Fragment => {
     const lined = tree.heredocs.length > 0 || tree.has('Comment');
     const single = Option.filter(Array.head(tree.syntax.stmts), (stmt) => tree.syntax.stmts.length === 1 && !lined && !stmt.background && !stmt.coprocess && (list || (!stmt.negated && stmt.cmd?.type !== 'BinaryCmd')));
     const closed = Option.exists(Array.last(tree.syntax.stmts), (last) => last.background || last.semicolon.line > 0);
+    const closing = closed ? ' }' : '; }';
     return Option.match(single, {
         onSome: (stmt) => sliceFragment(script, tree.start(stmt), tree.body(stmt)),
-        onNone: () =>
-            Boolean.match(lined, {
-                onTrue: () => wrapFragment(script, '{ ', '\n}'),
-                onFalse: () => wrapFragment(sliceFragment(script, 0, script.source.trimEnd().length), '{ ', closed ? ' }' : '; }'),
-            }),
+        onNone: () => (lined ? wrapFragment(script, '{ ', '\n}') : wrapFragment(sliceFragment(script, 0, script.source.trimEnd().length), '{ ', closing)),
     });
 };
 

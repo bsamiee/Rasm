@@ -123,7 +123,10 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
         const unknown = this.obscure(this.many, Origin.Arithmetic());
         const cut = <A extends { readonly length: number; slice: (start: number, end: number) => A }>(items: A, empty: A): Option.Option<A> => {
             const begin = Number.Number(from) + (from < 0n ? items.length : 0);
-            const end = count === undefined ? items.length : (count < 0n ? items.length : begin) + Number.Number(count);
+            const end = Option.match(Option.fromUndefinedOr(count), {
+                onNone: () => items.length,
+                onSome: (length) => (length < 0n ? items.length : begin) + Number.Number(length),
+            });
             return Number.between(begin, { minimum: 0, maximum: items.length }) ? Option.liftPredicate(items.slice(begin, end), () => end >= begin) : Option.some(empty);
         };
         const refused = bounds.some(Integer.$is('Refused')) || (count !== undefined && count < 0n && !(negative && this.content._tag !== 'List'));
@@ -190,7 +193,8 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
         const joined = content._tag === 'List' ? Option.match(flags.join, { onNone: (): Parameter => this, onSome: (glue) => this.#hold(Content.Scalar({ text: content.items.join(glue) })) }) : this;
         const part = (by: string, items: readonly string[]) => {
             const parts = items.flatMap((item) => item.split(by));
-            return by === '' ? joined.obscure(true) : joined.#hold(Content.List({ items: quoted && !flags.spread ? parts.filter((item, at) => item !== '' || at === 0 || at === parts.length - 1) : parts, spread: true }));
+            const kept = quoted && !flags.spread ? parts.filter((item, at) => item !== '' || at === 0 || at === parts.length - 1) : parts;
+            return by === '' ? joined.obscure(true) : joined.#hold(Content.List({ items: kept, spread: true }));
         };
         const split = Option.match(flags.split, {
             onNone: () => joined,
