@@ -10,6 +10,8 @@ import { IccProfile } from '@rasm/color/icc/profile';
 import { IccTransform } from '@rasm/color/icc/transform';
 import { Mix } from '@rasm/color/mix';
 import { Palette } from '@rasm/color/palette';
+import { ColorScheme } from '@rasm/color/scheme';
+import { TerminalColor } from '@rasm/color/terminal';
 import { Vision } from '@rasm/color/vision';
 import conformance from 'color-space/conformance.json' with { type: 'json' };
 import { Effect, Option, Result, Schema } from 'effect';
@@ -318,6 +320,47 @@ describe('@rasm/color', () => {
             assert.isAtLeast(mixedOklch.coords[2] ?? 0, 120);
             assert.isAtMost(mixedOklch.coords[2] ?? 360, 160);
             assert.isAbove(mixedOklch.coords[1] ?? 0, 0.05);
+        }),
+    );
+
+    it.effect(
+        'derives contrast-verified ColorScheme CSS/palettes and quantizes colors across terminal depths with contrast preservation',
+        Effect.fnUntraced(function* () {
+            const scheme = ColorScheme.default;
+            assert.isTrue(scheme.verify());
+            assert.strictEqual(scheme.forMode('light'), scheme.light);
+            assert.strictEqual(scheme.forMode('dark'), scheme.dark);
+
+            const vars = scheme.toCssVariables();
+            assert.include(vars['--color-canvas'] ?? '', 'light-dark(');
+            assert.include(vars['--color-accent'] ?? '', 'deg');
+
+            const layered = scheme.toCss({ layer: 'tokens' });
+            assert.isTrue(layered.startsWith('@layer tokens {'));
+            assert.include(layered, '--color-foreground:');
+            assert.include(layered, 'color-scheme: light dark;');
+
+            const schemePalette = scheme.toPalette('Default');
+            assert.strictEqual(schemePalette.groups.length, 2);
+
+            const darkPanel = Option.getOrThrow(TerminalColor.quantize(scheme.dark.panel, 'ansi16'));
+            const darkFg = Option.getOrThrow(TerminalColor.quantize(scheme.dark.foreground, 'ansi16', { background: darkPanel.color, minContrast: 4.5 }));
+            assert.isTrue(Option.isNone(TerminalColor.quantize(scheme.dark.foreground, 'none')));
+            assert.isDefined(darkFg.index);
+            assert.isAtLeast(Contrast.measure(darkFg.color, darkPanel.color, 'wcag'), 4.5);
+
+            const ansi256Accent = Option.getOrThrow(TerminalColor.quantize(scheme.dark.accent, 'ansi256', { background: darkPanel.color, minContrast: 4.5 }));
+            assert.isDefined(ansi256Accent.index);
+            assert.isAtLeast(Contrast.measure(ansi256Accent.color, darkPanel.color, 'wcag'), 4.5);
+
+            const truecolorFg = Option.getOrThrow(TerminalColor.quantize(scheme.light.foreground, 'truecolor', { background: scheme.light.panel, minContrast: 4.5 }));
+            assert.isUndefined(truecolorFg.index);
+            assert.isAtLeast(Contrast.measure(truecolorFg.color, scheme.light.panel, 'wcag'), 4.5);
+
+            const midGray = Color.of('srgb', [0.5, 0.5, 0.5]);
+            const impossible = Option.getOrThrow(TerminalColor.quantize(midGray, 'ansi16', { background: midGray, minContrast: 10 }));
+            assert.isAbove(Contrast.measure(impossible.color, midGray, 'wcag'), 3.5);
+            yield* Effect.void;
         }),
     );
 });

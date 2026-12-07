@@ -1,4 +1,4 @@
-import { Array as EffectArray, Match, Option, Schema } from 'effect';
+import { Array as EffectArray, Match, Number as EffectNumber, Option, Order, Schema } from 'effect';
 import { Color } from '#/color';
 import { Contrast } from '#/contrast';
 import { Gamut } from '#/gamut';
@@ -20,7 +20,7 @@ interface PaletteEntry {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ANSI_16_RGB: readonly (readonly [number, number, number])[] = [
+const ANSI_16_RGB: EffectArray.NonEmptyReadonlyArray<readonly [number, number, number]> = [
     [0, 0, 0],
     [128, 0, 0],
     [0, 128, 0],
@@ -69,10 +69,7 @@ const getAnsi16 = (): EffectArray.NonEmptyReadonlyArray<PaletteEntry> => {
     if (Option.isSome(cachedAnsi16)) {
         return cachedAnsi16.value;
     }
-    const created = EffectArray.makeBy(16, (index) => {
-        const [r, g, b] = ANSI_16_RGB[index] ?? [0, 0, 0];
-        return makeEntry(index, r, g, b);
-    });
+    const created = EffectArray.map(ANSI_16_RGB, ([r, g, b], index) => makeEntry(index, r, g, b));
     cachedAnsi16 = Option.some(created);
     return created;
 };
@@ -83,12 +80,7 @@ const getAnsi256 = (): EffectArray.NonEmptyReadonlyArray<PaletteEntry> => {
     }
     const created: EffectArray.NonEmptyReadonlyArray<PaletteEntry> = [
         ...getAnsi16(),
-        ...EffectArray.makeBy(216, (offset) => {
-            const r = CUBE_LEVELS[Math.floor(offset / 36)] ?? 0;
-            const g = CUBE_LEVELS[Math.floor((offset % 36) / 6)] ?? 0;
-            const b = CUBE_LEVELS[offset % 6] ?? 0;
-            return makeEntry(16 + offset, r, g, b);
-        }),
+        ...EffectArray.makeBy(216, (offset) => makeEntry(16 + offset, CUBE_LEVELS[Math.floor(offset / 36)] ?? 0, CUBE_LEVELS[Math.floor((offset % 36) / 6)] ?? 0, CUBE_LEVELS[offset % 6] ?? 0)),
         ...EffectArray.makeBy(24, (step) => {
             const level = 8 + step * 10;
             return makeEntry(232 + step, level, level, level);
@@ -98,12 +90,7 @@ const getAnsi256 = (): EffectArray.NonEmptyReadonlyArray<PaletteEntry> => {
     return created;
 };
 
-const resolveEffective = (color: Color, background?: Color): Color => {
-    if ((color.alpha ?? 1) < 1 && background !== undefined) {
-        return Mix.blend(background, color).withAlpha(1);
-    }
-    return color.withAlpha(1);
-};
+const resolveEffective = (color: Color, background?: Color): Color => ((color.alpha ?? 1) < 1 && background !== undefined ? Mix.blend(background, color).withAlpha(1) : color.withAlpha(1));
 
 const quantizeTruecolor = (color: Color, options?: QuantizeOptions): Quantized => {
     const background = options?.background;
@@ -117,11 +104,24 @@ const quantizeIndexed = (color: Color, depth: 'ansi16' | 'ansi256', entries: Eff
     const background = options?.background;
     const minContrast = options?.minContrast;
     const effective = resolveEffective(color, background);
-    const filtered = background !== undefined && minContrast !== undefined ? entries.filter((entry) => Contrast.measure(entry.color, background, 'wcag') >= minContrast) : entries;
-    const pool = EffectArray.isReadonlyArrayNonEmpty(filtered) ? filtered : entries;
+    if (background !== undefined && minContrast !== undefined) {
+        const passing = entries.filter((entry) => Contrast.measure(entry.color, background, 'wcag') >= minContrast);
+        if (!EffectArray.isReadonlyArrayNonEmpty(passing)) {
+            const bestContrast = EffectArray.max(
+                entries,
+                Order.mapInput(EffectNumber.Order, (entry) => Contrast.measure(entry.color, background, 'wcag')),
+            );
+            return Quantized.make({ depth, color: bestContrast.color, hex: bestContrast.hex, index: bestContrast.index });
+        }
+        return nearestEntry(effective, depth, passing);
+    }
+    return nearestEntry(effective, depth, entries);
+};
+
+const nearestEntry = (target: Color, depth: 'ansi16' | 'ansi256', pool: EffectArray.NonEmptyReadonlyArray<PaletteEntry>): Quantized => {
     const [best] = Scale.nearest(
-        EffectArray.map(pool, ({ color: candidate }) => candidate),
-        effective,
+        EffectArray.map(pool, ({ color }) => color),
+        target,
         { count: 1, method: '2000' },
     );
     const matched = (best === undefined ? undefined : pool.find((entry) => entry.color === best)) ?? EffectArray.headNonEmpty(pool);
