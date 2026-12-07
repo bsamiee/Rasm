@@ -1,4 +1,4 @@
-import { ColorSpace, contrast as colorJsContrast } from 'colorjs.io/fn';
+import { ColorSpace, type PlainColorObject, contrast as colorJsContrast } from 'colorjs.io/fn';
 import { Array as EffectArray, Number as EffectNumber, Option, Order, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { Gamut } from '#/gamut';
@@ -25,11 +25,11 @@ const Direction = Schema.Literals(['auto', 'lighter', 'darker']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toPlain = (color: Color) => {
+const toPlain = (color: Color): PlainColorObject => {
     Space.ensureRegistered();
     return {
         space: ColorSpace.get(color.space),
-        coords: [color.coords[0], color.coords[1], color.coords[2]] as [number | null, number | null, number | null],
+        coords: [color.coords[0], color.coords[1], color.coords[2]],
         alpha: color.alpha,
     };
 };

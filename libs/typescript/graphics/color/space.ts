@@ -96,6 +96,7 @@ const resolve = (name: string): Option.Option<(typeof Id)['Type']> => {
 const describe = (id: (typeof Id)['Type']) => {
     const space = SPACES[id];
     const [wx, wy, wz] = space.white;
+    const white: readonly [number, number, number] = [wx, wy, wz];
     return {
         id,
         cssId: space.cssId,
@@ -103,7 +104,7 @@ const describe = (id: (typeof Id)['Type']) => {
         coords: Record.keys(space.coords),
         isPolar: space.isPolar,
         isUnbounded: space.isUnbounded,
-        white: [wx, wy, wz] as readonly [number, number, number],
+        white,
     } as const;
 };
 

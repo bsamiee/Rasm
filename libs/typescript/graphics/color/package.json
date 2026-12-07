@@ -30,7 +30,9 @@
         "./mix": "./mix.ts",
         "./palette": "./palette.ts",
         "./scale": "./scale.ts",
+        "./scheme": "./scheme.ts",
         "./space": "./space.ts",
+        "./terminal": "./terminal.ts",
         "./vision": "./vision.ts",
         "./package.json": "./package.json"
     },
@@ -51,7 +53,9 @@
             "./mix": "./dist/mix.js",
             "./palette": "./dist/palette.js",
             "./scale": "./dist/scale.js",
+            "./scheme": "./dist/scheme.js",
             "./space": "./dist/space.js",
+            "./terminal": "./dist/terminal.js",
             "./vision": "./dist/vision.js",
             "./package.json": "./package.json"
         },
