@@ -328,46 +328,47 @@ const planReconciliation: Engine['Service']['plan'] = Effect.fnUntraced(
     },
     (effect, sql) => Effect.provideService(effect, SqlClient.SqlClient, sql),
 );
-const clickhouseDialect = (client: ClickhouseClient.ClickhouseClient, names: Engine['Service']['names']): Engine['Service'] => ({
-    ...ddlDialect,
-    names,
-    plan: planReconciliation,
-    execute: (statements) =>
-        Effect.all(statements, { discard: true }).pipe(
-            client.asCommand,
-            Effect.updateService(ClickhouseClient.ClickhouseSettings, (settings) => ({ ...settings, alter_sync: '2', mutations_sync: '2' })),
-        ),
-    rows: {
-        valueSource: (sql, body) => sql`(SELECT arrayJoin(JSONExtract(${client.param('String', body)}, 'Array(Nullable(String))')) AS value) AS e`,
-        element: (sql, entry, text) =>
-            Option.match(entry.collection, {
-                onSome: () => sql`JSONExtract(assumeNotNull(${text}), ${stringLiteral(sql, baseType(entry))})`,
-                onNone: () => (entry.kind === 'boolean' ? sql`toBool(toUInt8OrNull(${text}))` : (scalarCodecs[entry.kind]?.parse?.(sql, text, true) ?? (columnTypes[entry.kind] === 'String' ? text : sql`CAST(${text} AS Nullable(${sql.literal(baseType(entry))}))`))),
-            }),
-        value: (sql, entry, scalar) =>
-            Option.fromNullOr(scalar).pipe(
-                Option.match({
-                    onNone: () => sql`NULL`,
-                    onSome: (nonNull) =>
-                        Option.match(entry.collection, {
-                            onSome: () => sql`JSONExtract(${client.param('String', `${nonNull}`)}, ${stringLiteral(sql, baseType(entry))})`,
-                            onNone: () => (entry.kind === 'boolean' ? client.param('Bool', nonNull === 1) : (scalarCodecs[entry.kind]?.parse?.(sql, client.param('String', `${nonNull}`), false) ?? client.param(baseType(entry), nonNull))),
-                        }),
-                }),
+const clickhouseDialect = (client: ClickhouseClient.ClickhouseClient, names: Engine['Service']['names']) =>
+    Effect.succeed<Engine['Service']>({
+        ...ddlDialect,
+        names,
+        plan: planReconciliation,
+        execute: (statements) =>
+            Effect.all(statements, { discard: true }).pipe(
+                client.asCommand,
+                Effect.updateService(ClickhouseClient.ClickhouseSettings, (settings) => ({ ...settings, alter_sync: '2', mutations_sync: '2' })),
             ),
-        read: (sql, entry, scope) => {
-            const target = sql`${scope}${sql(entry.name)}`;
-            return Option.match(entry.collection, {
-                onSome: () => sql`toJSONString(${target}) AS ${sql(entry.name)}`,
-                onNone: () => scalarCodecs[entry.kind]?.read(sql, entry, target) ?? (entry.stringEncoded ? sql`toString(${target}) AS ${sql(entry.name)}` : target),
-            });
+        rows: {
+            valueSource: (sql, body) => sql`(SELECT arrayJoin(JSONExtract(${client.param('String', body)}, 'Array(Nullable(String))')) AS value) AS e`,
+            element: (sql, entry, text) =>
+                Option.match(entry.collection, {
+                    onSome: () => sql`JSONExtract(assumeNotNull(${text}), ${stringLiteral(sql, baseType(entry))})`,
+                    onNone: () => (entry.kind === 'boolean' ? sql`toBool(toUInt8OrNull(${text}))` : (scalarCodecs[entry.kind]?.parse?.(sql, text, true) ?? (columnTypes[entry.kind] === 'String' ? text : sql`CAST(${text} AS Nullable(${sql.literal(baseType(entry))}))`))),
+                }),
+            value: (sql, entry, scalar) =>
+                Option.fromNullOr(scalar).pipe(
+                    Option.match({
+                        onNone: () => sql`NULL`,
+                        onSome: (nonNull) =>
+                            Option.match(entry.collection, {
+                                onSome: () => sql`JSONExtract(${client.param('String', `${nonNull}`)}, ${stringLiteral(sql, baseType(entry))})`,
+                                onNone: () => (entry.kind === 'boolean' ? client.param('Bool', nonNull === 1) : (scalarCodecs[entry.kind]?.parse?.(sql, client.param('String', `${nonNull}`), false) ?? client.param(baseType(entry), nonNull))),
+                            }),
+                    }),
+                ),
+            read: (sql, entry, scope) => {
+                const target = sql`${scope}${sql(entry.name)}`;
+                return Option.match(entry.collection, {
+                    onSome: () => sql`toJSONString(${target}) AS ${sql(entry.name)}`,
+                    onNone: () => scalarCodecs[entry.kind]?.read(sql, entry, target) ?? (entry.stringEncoded ? sql`toString(${target}) AS ${sql(entry.name)}` : target),
+                });
+            },
+            negate: (sql, predicate) => sql`ifNull(NOT (${predicate}), 1)`,
+            offset: (sql, offset) => sql`OFFSET ${client.param('UInt64', offset)} ROWS`,
+            streaming: true,
+            insert: (parts, body, rawRows) => insertRows(client, names.transformResultNames, parts, body, rawRows),
         },
-        negate: (sql, predicate) => sql`ifNull(NOT (${predicate}), 1)`,
-        offset: (sql, offset) => sql`OFFSET ${client.param('UInt64', offset)} ROWS`,
-        streaming: true,
-        insert: (parts, body, rawRows) => insertRows(client, names.transformResultNames, parts, body, rawRows),
-    },
-});
+    });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

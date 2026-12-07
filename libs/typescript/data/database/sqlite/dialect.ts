@@ -390,7 +390,6 @@ const searchRows: NonNullable<NonNullable<Engine['Service']['rows']>['search']> 
 };
 const formatSqliteNonBlob = (sql: SqlClient.SqlClient, kind: Column['kind'], stringEncoded: boolean, value: string | number): Statement.Fragment => (kind === 'integer' && stringEncoded ? sql`CAST(${value} AS INTEGER)` : sql`${value}`);
 const rowDialect: NonNullable<Engine['Service']['rows']> = {
-    jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(`$.${Formatter.formatJson(field)}`))}`,
     element: (sql, { kind }, text) => (kind === 'blob' ? sql`unhex(${text})` : text),
     valueSource: (sql, body) => sql`json_each(${body}) e`,
     value: (sql, { kind, stringEncoded }, scalar) =>
@@ -401,26 +400,29 @@ const rowDialect: NonNullable<Engine['Service']['rows']> = {
             }),
         ),
     streaming: false,
-    mutable: true,
     offset: (sql, offset) => sql`LIMIT -1 OFFSET ${offset}`,
-    rowSource: (sql, body) => sql`${rowDialect.valueSource(sql, body)} WHERE true`,
     read: (sql, { name, stringEncoded }, scope) => (stringEncoded ? sql`CAST(${scope}${sql(name)} AS TEXT) AS ${sql(name)}` : sql`${scope}${sql(name)}`),
-    upsert: ({ sql, atomic, table, prefix, order, onConflictDoNothing, element, keys, identity, insertInto, aliases }, body, set) => {
-        const inserted = insertInto(body, sql`${identity}, ${sql.literal('1')} AS ${aliases.inserted}`, onConflictDoNothing);
-        return Array.match(set, {
-            onEmpty: () => inserted,
-            onNonEmpty: (updatable) => {
-                const offered = sql.csv(updatable.map(element));
-                const update = sql`UPDATE ${table} SET (${sql.csv(updatable.map(({ name }) => sql`${sql(name)}`))}) = (${offered}) FROM ${rowDialect.valueSource(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(updatable.map(({ name }) => sql`${prefix}${sql(name)}`))}) IS DISTINCT FROM (${offered}) RETURNING ${identity}, ${sql.literal('0')} AS ${aliases.inserted}`;
-                return Effect.map(atomic([inserted, update]), Array.flatten);
-            },
-        });
-    },
-    ensure: ({ sql, atomic, table, prefix, order, onConflictDoNothing, keys, projection, insertInto }, body) => {
-        const found = sql`SELECT ${projection()} FROM ${table} WHERE (${keys()}) IN (SELECT ${order} FROM ${rowDialect.valueSource(sql, body)}) ORDER BY ${keys(prefix)}`;
-        return Effect.map(atomic([insertInto(body, sql.literal('1'), onConflictDoNothing), found]), Array.lastNonEmpty);
+    returning: {
+        jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(`$.${Formatter.formatJson(field)}`))}`,
+        rowSource: (sql, body) => sql`${rowDialect.valueSource(sql, body)} WHERE true`,
+        upsert: ({ sql, atomic, table, prefix, order, onConflictDoNothing, element, keys, identity, insertInto, aliases }, body, set) => {
+            const inserted = insertInto(body, sql`${identity}, ${sql.literal('1')} AS ${aliases.inserted}`, onConflictDoNothing);
+            return Array.match(set, {
+                onEmpty: () => inserted,
+                onNonEmpty: (updatable) => {
+                    const offered = sql.csv(updatable.map(element));
+                    const update = sql`UPDATE ${table} SET (${sql.csv(updatable.map(({ name }) => sql`${sql(name)}`))}) = (${offered}) FROM ${rowDialect.valueSource(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(updatable.map(({ name }) => sql`${prefix}${sql(name)}`))}) IS DISTINCT FROM (${offered}) RETURNING ${identity}, ${sql.literal('0')} AS ${aliases.inserted}`;
+                    return Effect.map(atomic([inserted, update]), Array.flatten);
+                },
+            });
+        },
+        ensure: ({ sql, atomic, table, prefix, order, onConflictDoNothing, keys, projection, insertInto }, body) => {
+            const found = sql`SELECT ${projection()} FROM ${table} WHERE (${keys()}) IN (SELECT ${order} FROM ${rowDialect.valueSource(sql, body)}) ORDER BY ${keys(prefix)}`;
+            return Effect.map(atomic([insertInto(body, sql.literal('1'), onConflictDoNothing), found]), Array.lastNonEmpty);
+        },
     },
 };
+
 const buildFulltext: NonNullable<Engine['Service']['fulltext']> = (sql, tableName, { columns: searched, tokenizer }) => {
     const name = `${tableName}_fts`;
     const virtual = sql(name);
@@ -498,7 +500,7 @@ const sqliteDialect = (
         batchAtomic = false,
         fulltext = true,
     }: { readonly reserved?: readonly string[]; readonly file?: { readonly filename: string; readonly readonly?: boolean | undefined; readonly readwrite?: boolean | undefined }; readonly streaming?: boolean; readonly transactional?: boolean; readonly batchAtomic?: boolean; readonly fulltext?: boolean } = {},
-): Engine['Service'] => {
+): Effect.Effect<Engine['Service']> => {
     const open = Option.exists(
         Option.fromUndefinedOr(file),
         ({ filename, readonly, readwrite }) =>
@@ -524,7 +526,7 @@ const sqliteDialect = (
             ...(fulltext ? { search: searchRows } : {}),
         },
     };
-    return {
+    return Effect.succeed({
         ...ddl,
         names,
         plan: Effect.fnUntraced(function* (sql: SqlClient.SqlClient, catalog: Catalog) {
@@ -532,7 +534,7 @@ const sqliteDialect = (
             const resolved = Reconciliation.diff(sql, ddl, catalog, compiled, live.tables.map(inspectTable));
             return yield* reconcile(live, sql, resolved, yield* resolved.populated);
         }),
-    };
+    });
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

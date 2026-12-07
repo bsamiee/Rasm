@@ -1,4 +1,4 @@
-import { Array, Cause, type Config, Context, Effect, Filter, Layer, Match, Option, Predicate, Record, Result, type Schema, String, Struct } from 'effect';
+import { Array, Cause, type Config, Context, Effect, Filter, Layer, Match, Option, Predicate, Record, type Schema, String, Struct } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { SqlClient, type SqlConnection, type SqlError, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
@@ -36,15 +36,16 @@ interface RowDialect {
     readonly value: (sql: SqlClient.SqlClient, entry: Column, scalar: WireScalar) => Statement.Fragment;
     readonly read: (sql: SqlClient.SqlClient, entry: Column, scope: Statement.Fragment) => Statement.Fragment;
     readonly streaming: boolean;
-    readonly mutable?: true;
     readonly batchAtomic?: true;
     readonly negate?: (sql: SqlClient.SqlClient, predicate: Statement.Fragment) => Statement.Fragment;
     readonly offset?: (sql: SqlClient.SqlClient, offset: number) => Statement.Fragment;
-    readonly jsonField?: (sql: SqlClient.SqlClient, field: string) => Statement.Fragment;
-    readonly rowSource?: (sql: SqlClient.SqlClient, body: string, order: Statement.Fragment) => Statement.Fragment;
+    readonly returning?: {
+        readonly jsonField: (sql: SqlClient.SqlClient, field: string) => Statement.Fragment;
+        readonly rowSource: (sql: SqlClient.SqlClient, body: string, order: Statement.Fragment) => Statement.Fragment;
+        readonly upsert: (context: BatchContext, body: string, set: readonly Column[]) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError>;
+        readonly ensure: (context: BatchContext, body: string) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError>;
+    };
     readonly insert?: (context: RowContext, body: string, rows: readonly Record.ReadonlyRecord<string, unknown>[]) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError>;
-    readonly upsert?: (context: BatchContext, body: string, set: readonly Column[]) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError>;
-    readonly ensure?: (context: BatchContext, body: string) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError>;
     readonly search?: (
         context: RowContext,
         searchable: Option.Option.Value<Table['search']>,
@@ -112,6 +113,7 @@ interface Dialect {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const aliases = { inserted: Statement.identifier('#inserted'), rank: Statement.identifier('#rank'), highlight: Statement.identifier('#highlight') } as const;
+const comparisons = { gt: '>', gte: '>=', lt: '<', lte: '<=' } as const;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -119,13 +121,12 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
     // --- [CONSTRUCTORS]
 
     static readonly names = { snake: { transformQueryNames: String.camelToSnake, transformResultNames: String.snakeToCamel }, verbatim: {} } as const satisfies Record.ReadonlyRecord<string, Dialect['names']>;
-    static readonly driver = <I, S extends SqlClient.SqlClient, C, E, R, E2 = never, R2 = never>(tag: Context.Key<I, S>, make: (config: C) => Effect.Effect<S, E, R>, dialect: (client: S, names: Dialect['names']) => Dialect | Effect.Effect<Dialect, E2, R2>) => {
+    static readonly driver = <I, S extends SqlClient.SqlClient, C, E, R, E2 = never, R2 = never>(tag: Context.Key<I, S>, make: (config: C) => Effect.Effect<S, E, R>, dialect: (client: S, names: Dialect['names']) => Effect.Effect<Dialect, E2, R2>) => {
         const layer = <E3, R3>(config: Effect.Effect<C, E3, R3>, names: Dialect['names']) =>
             Layer.effectContext(
                 Effect.gen(function* () {
                     const client = yield* Effect.flatMap(config, (settings) => make({ ...settings, ...names }));
-                    const resolved = dialect(client, names);
-                    return Context.make(tag, client).pipe(Context.add(SqlClient.SqlClient, client), Context.add(Engine, Effect.isEffect(resolved) ? yield* resolved : resolved));
+                    return Context.make(tag, client).pipe(Context.add(SqlClient.SqlClient, client), Context.add(Engine, yield* dialect(client, names)));
                 }),
             ).pipe(Layer.provideMerge(Reactivity.layer));
         return {
@@ -136,171 +137,160 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
 
     // --- [OPERATIONS]
 
-    static readonly atomic = <const S extends Array.NonEmptyReadonlyArray<Statement.Statement<unknown>>>(statements: S) => SqlClient.SqlClient.use((sql) => Engine.use(({ transactional, rows }) => runAtomic(sql, transactional, rows?.batchAtomic === true, statements)));
+    static readonly atomic = <const S extends Array.NonEmptyReadonlyArray<Statement.Statement<unknown>>>(statements: S) => SqlClient.SqlClient.use((sql) => Engine.use((dialect) => runAtomic(sql, dialect, statements)));
     static readonly tenant = <A, E, R>(setting: string, value: Column['schema']['Encoded'], effect: Effect.Effect<A, E, R>) =>
-        SqlClient.SqlClient.use((sql) => Engine.use(({ rows }) => (rows?.tenant === undefined ? unsupported(sql.driver, 'tenant scoping') : sql.withTransaction(Effect.andThen(rows.tenant(sql, setting, value), effect)))));
-    static readonly fragments = Effect.fnUntraced(function* ({ name, columns, key }: Pick<Table, 'name' | 'columns' | 'key'>) {
-        const [sql, { transactional, rows }] = yield* Effect.all([SqlClient.SqlClient, Engine]);
-        const rowDialect = yield* Option.fromUndefinedOr(rows).pipe(
-            Effect.fromOption(() => new Cause.IllegalArgumentError(`${sql.driver}: row operations unsupported`)),
-            Effect.orDie,
+        SqlClient.SqlClient.use((sql) =>
+            Engine.use(({ rows }) =>
+                Option.match(Option.fromUndefinedOr(rows?.tenant), {
+                    onNone: () => unsupported(sql.driver, 'tenant scoping'),
+                    onSome: (tenant) => sql.withTransaction(Effect.andThen(tenant(sql, setting, value), effect)),
+                }),
+            ),
         );
-        return buildRowFragments(sql, transactional, rowDialect, name, columns, key);
+    static readonly fragments = Effect.fnUntraced(function* ({ name, columns, key }: Pick<Table, 'name' | 'columns' | 'key'>) {
+        const [sql, dialect] = yield* Effect.all([SqlClient.SqlClient, Engine]);
+        const rows = yield* Option.match(Option.fromUndefinedOr(dialect.rows), { onNone: () => unsupported(sql.driver, 'row operations'), onSome: Effect.succeed });
+        const all = Record.values(columns);
+        const writable = all.filter(({ generated }) => Option.isNone(generated));
+        const unqualified = sql.literal('');
+        const table = Statement.fragment([sql(name)]);
+        const prefix = sql`${table}${sql.literal('.')}`;
+        const keys = (scope = unqualified) => sql.csv(key.map((part) => sql`${scope}${sql(part)}`));
+        const projection = (scope = unqualified) => sql.csv(all.map((entry) => rows.read(sql, entry, scope)));
+        const context: RowContext = { sql, name, table, prefix, writable, keys, projection, aliases };
+        const returning = Option.map(Option.fromUndefinedOr(rows.returning), ({ jsonField, rowSource, upsert, ensure }) => {
+            const byName = Record.fromIterableBy(writable, Struct.get('name'));
+            const element = (entry: Column) => rows.element(sql, entry, jsonField(sql, entry.name));
+            const keyed = Array.filterMap(
+                key,
+                Filter.fromPredicateOption((part) => Record.get(byName, part)),
+            );
+            const order = sql.csv(keyed.map(element));
+            const named = sql.csv(writable.map((entry) => Statement.fragment([sql(entry.name)])));
+            const offered = sql.csv(writable.map(element));
+            const batch: BatchContext = {
+                ...context,
+                atomic: (statements) => runAtomic(sql, dialect, statements),
+                onConflictDoNothing: sql`ON CONFLICT (${keys()}) DO NOTHING`,
+                identity: sql.csv(keyed.map((entry) => rows.read(sql, entry, unqualified))),
+                order,
+                element,
+                insertInto: (body, projected, conflict = unqualified) => sql`INSERT INTO ${table} (${named}) SELECT ${offered} FROM ${rowSource(sql, body, order)} ${conflict} RETURNING ${projected}`,
+            };
+            return { insertInto: batch.insertInto, upsert: (body: string, set: readonly Column[]) => upsert(batch, body, set), ensure: (body: string) => ensure(batch, body) };
+        });
+        const clause = (entry: Column, rule: WhereRule) => {
+            const column = sql`${prefix}${sql(entry.name)}`;
+            const bound = (scalar: string | number) => rows.value(sql, entry, scalar);
+            const listed = (body: string) => {
+                const source = rows.valueSource(sql, body);
+                return sql.or([sql`${column} IN (SELECT ${rows.element(sql, entry, sql.literal('e.value'))} FROM ${source})`, ...(entry.nullable ? [sql`(${column} IS NULL AND EXISTS (SELECT 1 FROM ${source} WHERE e.value IS NULL))`] : [])]);
+            };
+            return Match.value(rule).pipe(
+                Match.when(Predicate.isString, listed),
+                Match.when({ not: Match.string }, ({ not }) => rows.negate?.(sql, listed(not)) ?? sql`(${listed(not)}) IS NOT TRUE`),
+                Match.orElse(({ between, ...range }) => {
+                    const compared = ([operator, symbol]: readonly [keyof typeof comparisons, string]) => Option.map(Option.fromUndefinedOr(range[operator]), (scalar) => sql`${column} ${sql.literal(symbol)} ${bound(scalar)}`);
+                    return sql.and([
+                        ...Array.getSomes(Record.toEntries(comparisons).map(compared)),
+                        ...Option.fromUndefinedOr(between).pipe(
+                            Option.map(([low, high]) => sql`${column} BETWEEN ${bound(low)} AND ${bound(high)}`),
+                            Option.toArray,
+                        ),
+                    ]);
+                }),
+            );
+        };
+        const predicate = (where: WhereRules) =>
+            sql.and(
+                all.flatMap((entry) =>
+                    Option.fromUndefinedOr(where[entry.name]).pipe(
+                        Option.map((rule) => clause(entry, rule)),
+                        Option.toArray,
+                    ),
+                ),
+            );
+        return {
+            streaming: rows.streaming,
+            select: ({ where, order, limit, offset, per }: { readonly where: WhereRules; readonly order: readonly { readonly name: string; readonly descending: boolean }[]; readonly limit: Option.Option<number>; readonly offset: Option.Option<number>; readonly per: Option.Option<string> }) => {
+                const ordering = (scope: Statement.Fragment) => sql.csv([...order.map((entry) => (entry.descending ? sql`${scope}${sql(entry.name)} DESC` : sql`${scope}${sql(entry.name)}`)), keys(scope)]);
+                const skip = Option.getOrElse(offset, () => 0);
+                const paging = limit.pipe(
+                    Option.map((count) => sql`LIMIT ${count} OFFSET ${skip}`),
+                    Option.orElse(() => Option.map(offset, (skipped) => rows.offset?.(sql, skipped) ?? sql`OFFSET ${skipped}`)),
+                    Option.getOrElse(() => unqualified),
+                );
+                return Option.all([limit, per]).pipe(
+                    Option.map(([count, partition]) => {
+                        const outer = sql.literal('t.');
+                        const position = sql('#position');
+                        return sql`SELECT ${projection(outer)} FROM (SELECT ${sql.csv(all.map((entry) => sql`${prefix}${sql(entry.name)}`))}, ROW_NUMBER() OVER (PARTITION BY ${prefix}${sql(partition)} ORDER BY ${ordering(prefix)}) AS ${position} FROM ${table} WHERE ${predicate(where)}) t WHERE t.${position} > ${skip} AND t.${position} <= ${skip + count} ORDER BY ${sql.csv([sql`${outer}${sql(partition)}`, ordering(outer)])}`;
+                    }),
+                    Option.getOrElse(() => sql`SELECT ${projection()} FROM ${table} WHERE ${predicate(where)} ORDER BY ${ordering(prefix)} ${paging}`),
+                );
+            },
+            count: (where: WhereRules) => sql`SELECT COUNT(*) AS ${sql('count')} FROM ${table} WHERE ${predicate(where)}`,
+            exists: (where: WhereRules) => sql`SELECT 1 AS ${sql('present')} FROM ${table} WHERE ${predicate(where)} LIMIT 1`,
+            insert: (body: string, written: readonly Record.ReadonlyRecord<string, unknown>[] = []) =>
+                rows.insert?.(context, body, written) ??
+                Option.match(returning, {
+                    onNone: () => unsupported(sql.driver, 'insert'),
+                    onSome: ({ insertInto }) => insertInto(body, projection()),
+                }),
+            upsert: (body: string, set: readonly Column[]) =>
+                Option.match(returning, {
+                    onNone: () => unsupported(sql.driver, 'upsert'),
+                    onSome: ({ upsert }) =>
+                        Effect.map(
+                            upsert(body, set),
+                            Array.map(({ [aliases.inserted.value]: inserted, ...identity }: SqlConnection.Row) => ({ key: identity, inserted })),
+                        ),
+                }),
+            ensure: (body: string) =>
+                Option.match(returning, {
+                    onNone: () => unsupported(sql.driver, 'ensure'),
+                    onSome: ({ ensure }) => ensure(body),
+                }),
+            update: (where: WhereRules, patch: Record.ReadonlyRecord<string, WireScalar | undefined>) => {
+                const assignments = writable.flatMap((entry) =>
+                    Option.fromUndefinedOr(patch[entry.name]).pipe(
+                        Option.map((scalar) => sql`${sql(entry.name)} = ${rows.value(sql, entry, scalar)}`),
+                        Option.toArray,
+                    ),
+                );
+                return Option.match(returning, {
+                    onNone: () => unsupported(sql.driver, 'update'),
+                    onSome: () => sql`UPDATE ${table} SET ${sql.csv(assignments)} WHERE ${predicate(where)} RETURNING ${projection()}`,
+                });
+            },
+            remove: (where: WhereRules) =>
+                Option.match(returning, {
+                    onNone: () => unsupported(sql.driver, 'remove'),
+                    onSome: () => sql`DELETE FROM ${table} WHERE ${predicate(where)} RETURNING ${projection()}`,
+                }),
+            search: (searchable: Option.Option.Value<Table['search']>, text: string, marks: Option.Option<{ readonly open: string; readonly close: string }>, count: number) =>
+                Option.match(Option.fromUndefinedOr(rows.search), {
+                    onNone: () => unsupported(sql.driver, 'search'),
+                    onSome: (search) =>
+                        search(context, searchable, text, `%${text.replaceAll(/[\\%_]/gu, globalThis.String.raw`\$&`)}%`, marks, count).pipe(
+                            Effect.map(Array.map(({ [aliases.rank.value]: rank, [aliases.highlight.value]: highlight, ...row }: SqlConnection.Row) => ({ row, rank, highlight }))),
+                            Effect.when(Effect.succeed(String.hasNonWhitespace(text))),
+                            Effect.map(Option.getOrElse(Array.empty)),
+                        ),
+                }),
+        };
     });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const unsupported = (driver: string, operation: string) => Effect.die(new Cause.IllegalArgumentError(`${driver}: ${operation} unsupported`));
-
-const buildRuleClause = (sql: SqlClient.SqlClient, rows: RowDialect, prefix: Statement.Fragment, entry: Column, rule: WhereRule): Result.Result<Statement.Fragment, void> => {
-    const column = sql`${prefix}${sql(entry.name)}`;
-    const matchValues = (raw: string, negated: boolean) => {
-        const source = rows.valueSource(sql, raw);
-        const matched = sql.or([sql`${column} IN (SELECT ${rows.element(sql, entry, sql.literal('e.value'))} FROM ${source})`, ...(entry.nullable ? [sql`(${column} IS NULL AND EXISTS (SELECT 1 FROM ${source} WHERE e.value IS NULL))`] : [])]);
-        return Result.succeed(negated ? (rows.negate?.(sql, matched) ?? sql`(${matched}) IS NOT TRUE`) : matched);
-    };
-    return Match.value(rule).pipe(
-        Match.when(Predicate.isString, (raw) => matchValues(raw, false)),
-        Match.when({ not: Match.string }, ({ not }) => matchValues(not, true)),
-        Match.orElse((range) => {
-            const clauses = [
-                ...(range.gt === undefined ? [] : [sql`${column} > ${rows.value(sql, entry, range.gt)}`]),
-                ...(range.gte === undefined ? [] : [sql`${column} >= ${rows.value(sql, entry, range.gte)}`]),
-                ...(range.lt === undefined ? [] : [sql`${column} < ${rows.value(sql, entry, range.lt)}`]),
-                ...(range.lte === undefined ? [] : [sql`${column} <= ${rows.value(sql, entry, range.lte)}`]),
-                ...(range.between === undefined ? [] : [sql`${column} BETWEEN ${rows.value(sql, entry, range.between[0])} AND ${rows.value(sql, entry, range.between[1])}`]),
-            ];
-            return Array.isReadonlyArrayNonEmpty(clauses) ? Result.succeed(sql.and(clauses)) : Result.failVoid;
-        }),
-    );
-};
-
-const buildBatchContext = (sql: SqlClient.SqlClient, transactional: boolean, rows: RowDialect, context: RowContext, key: Table['key'], unqualified: Statement.Fragment): BatchContext | undefined =>
-    Option.all({ jsonField: Option.fromUndefinedOr(rows.jsonField), rowSource: Option.fromUndefinedOr(rows.rowSource) }).pipe(
-        Option.map(({ jsonField, rowSource }): BatchContext => {
-            const byName = Record.fromIterableBy(context.writable, Struct.get('name'));
-            const keyColumns = Array.filterMap(
-                key,
-                Filter.fromPredicateOption((part) => Record.get(byName, part)),
-            );
-            const element = (entry: Column) => rows.element(sql, entry, jsonField(sql, entry.name));
-            const order = sql.csv(keyColumns.map(element));
-            const columnNames = sql.csv(context.writable.map(({ name: column }) => Statement.fragment([sql(column)])));
-            const values = sql.csv(context.writable.map(element));
-            return {
-                ...context,
-                atomic: (statements) => runAtomic(sql, transactional, rows.batchAtomic === true, statements),
-                onConflictDoNothing: sql`ON CONFLICT (${context.keys()}) DO NOTHING`,
-                identity: sql.csv(keyColumns.map((entry) => rows.read(sql, entry, unqualified))),
-                order,
-                element,
-                insertInto: (body: string, returning: Statement.Fragment, conflict = unqualified) => sql`INSERT INTO ${context.table} (${columnNames}) SELECT ${values} FROM ${rowSource(sql, body, order)} ${conflict} RETURNING ${returning}`,
-            };
-        }),
-        Option.getOrUndefined,
-    );
-
-const buildRowFragments = (sql: SqlClient.SqlClient, transactional: boolean, rows: RowDialect, name: string, columns: Table['columns'], key: Table['key']) => {
-    const all = Record.values(columns);
-    const writable = all.filter(({ generated }) => Option.isNone(generated));
-    const unqualified = sql.literal('');
-    const table = Statement.fragment([sql(name)]);
-    const prefix = sql`${table}${sql.literal('.')}`;
-    const keys: RowContext['keys'] = (scope = unqualified) => sql.csv(key.map((part) => sql`${scope}${sql(part)}`));
-    const projection: RowContext['projection'] = (scope = unqualified) => sql.csv(all.map((entry) => rows.read(sql, entry, scope)));
-    const context: RowContext = { sql, name, table, prefix, writable, keys, projection, aliases };
-    const batch = buildBatchContext(sql, transactional, rows, context, key, unqualified);
-    const where = (rules: WhereRules) =>
-        sql.and(
-            Array.filterMap(all, (entry) =>
-                Option.fromUndefinedOr(rules[entry.name]).pipe(
-                    Option.match({
-                        onNone: () => Result.failVoid,
-                        onSome: (rule) => buildRuleClause(sql, rows, prefix, entry, rule),
-                    }),
-                ),
-            ),
-        );
-    return {
-        streaming: rows.streaming,
-        select: ({ where: rules, order: ordering, limit, offset, per }: { readonly where: WhereRules; readonly order: readonly { readonly name: string; readonly descending: boolean }[]; readonly limit: Option.Option<number>; readonly offset: Option.Option<number>; readonly per: Option.Option<string> }) => {
-            const filter = where(rules);
-            const orderBy = (scope: Statement.Fragment) => sql.csv([...ordering.map(({ name: column, descending }) => (descending ? sql`${scope}${sql(column)} DESC` : sql`${scope}${sql(column)}`)), keys(scope)]);
-            const innerOrder = orderBy(prefix);
-            return Option.all([limit, per]).pipe(
-                Option.match({
-                    onSome: ([limitValue, perColumn]) => {
-                        const outer = sql.literal('t.');
-                        const position = sql('#position');
-                        const bounds = Option.match(offset, {
-                            onSome: (offsetValue) => sql`t.${position} > ${offsetValue} AND t.${position} <= ${offsetValue + limitValue}`,
-                            onNone: () => sql`t.${position} <= ${limitValue}`,
-                        });
-                        const selected = sql.csv(all.map(({ name: column }) => sql`${prefix}${sql(column)}`));
-                        return sql`SELECT ${projection(outer)} FROM (SELECT ${selected}, ROW_NUMBER() OVER (PARTITION BY ${prefix}${sql(perColumn)} ORDER BY ${innerOrder}) AS ${position} FROM ${table} WHERE ${filter}) t WHERE ${bounds} ORDER BY ${sql.csv([sql`${outer}${sql(perColumn)}`, orderBy(outer)])}`;
-                    },
-                    onNone: () => {
-                        const base = sql`SELECT ${projection()} FROM ${table} WHERE ${filter} ORDER BY ${innerOrder}`;
-                        return Option.match(limit, {
-                            onSome: (limitValue) => Option.match(offset, { onSome: (offsetValue) => sql`${base} LIMIT ${limitValue} OFFSET ${offsetValue}`, onNone: () => sql`${base} LIMIT ${limitValue}` }),
-                            onNone: () => Option.match(offset, { onSome: (offsetValue) => sql`${base} ${rows.offset?.(sql, offsetValue) ?? sql`OFFSET ${offsetValue}`}`, onNone: () => base }),
-                        });
-                    },
-                }),
-            );
-        },
-        count: (rules: WhereRules) => sql`SELECT COUNT(*) AS ${sql('count')} FROM ${table} WHERE ${where(rules)}`,
-        exists: (rules: WhereRules) => sql`SELECT 1 AS ${sql('present')} FROM ${table} WHERE ${where(rules)} LIMIT 1`,
-        insert: (body: string, rawRows: readonly Record.ReadonlyRecord<string, unknown>[] = []) => rows.insert?.(context, body, rawRows) ?? batch?.insertInto(body, projection()) ?? unsupported(sql.driver, 'insert'),
-        upsert: (body: string, set: readonly Column[]) =>
-            rows.upsert === undefined || batch === undefined
-                ? unsupported(sql.driver, 'upsert')
-                : Effect.map(
-                      rows.upsert(batch, body, set),
-                      Array.map(({ [aliases.inserted.value]: inserted, ...rowKey }: SqlConnection.Row) => ({ key: rowKey, inserted })),
-                  ),
-        ensure: (body: string) => (rows.ensure === undefined || batch === undefined ? unsupported(sql.driver, 'ensure') : rows.ensure(batch, body)),
-        update: (rules: WhereRules, patch: Record.ReadonlyRecord<string, WireScalar | undefined>) =>
-            rows.mutable === true
-                ? Array.match(
-                      Array.filterMap(writable, (column) =>
-                          Option.fromUndefinedOr(patch[column.name]).pipe(
-                              Option.match({
-                                  onNone: () => Result.failVoid,
-                                  onSome: (scalar) => Result.succeed(sql`${sql(column.name)} = ${rows.value(sql, column, scalar)}`),
-                              }),
-                          ),
-                      ),
-                      {
-                          onEmpty: () => Effect.succeed<readonly SqlConnection.Row[]>([]),
-                          onNonEmpty: (assignments) => sql`UPDATE ${table} SET ${sql.csv(assignments)} WHERE ${where(rules)} RETURNING ${projection()}`,
-                      },
-                  )
-                : unsupported(sql.driver, 'update'),
-        remove: (rules: WhereRules) => (rows.mutable === true ? sql`DELETE FROM ${table} WHERE ${where(rules)} RETURNING ${projection()}` : unsupported(sql.driver, 'remove')),
-        search: (searchable: Option.Option.Value<Table['search']>, text: string, marks: Option.Option<{ readonly open: string; readonly close: string }>, count: number) =>
-            Option.fromUndefinedOr(rows.search).pipe(
-                Option.match({
-                    onNone: () => unsupported(sql.driver, 'search'),
-                    onSome: (runSearch) =>
-                        String.hasNonWhitespace(text)
-                            ? Effect.map(
-                                  runSearch(context, searchable, text, `%${text.replaceAll(/[\\%_]/gu, globalThis.String.raw`\$&`)}%`, marks, count),
-                                  Array.map(({ [aliases.rank.value]: rank, [aliases.highlight.value]: highlight, ...row }: SqlConnection.Row) => ({ row, rank, highlight })),
-                              )
-                            : Effect.succeed([]),
-                }),
-            ),
-    };
-};
-
-const runAtomic = <const S extends Array.NonEmptyReadonlyArray<Statement.Statement<unknown>>>(sql: SqlClient.SqlClient, transactional: boolean, batchAtomic: boolean, statements: S): Effect.Effect<{ readonly [K in keyof S]: Effect.Success<S[K]> }, SqlError.SqlError> => {
+const runAtomic = <const S extends Array.NonEmptyReadonlyArray<Statement.Statement<unknown>>>(sql: SqlClient.SqlClient, { transactional, rows }: Pick<Dialect, 'transactional' | 'rows'>, statements: S): Effect.Effect<{ readonly [K in keyof S]: Effect.Success<S[K]> }, SqlError.SqlError> => {
     const batch = sql.batch(statements);
-    return Match.value({ batchAtomic, transactional }).pipe(
-        Match.when({ batchAtomic: true, transactional: true }, () => Effect.serviceOption(sql.transactionService).pipe(Effect.flatMap((active) => (Option.isSome(active) ? sql.withTransaction(batch) : batch)))),
-        Match.when({ batchAtomic: true, transactional: false }, () => batch),
-        Match.when({ batchAtomic: false, transactional: true }, () => sql.withTransaction(batch)),
+    return Match.value({ batchAtomic: rows?.batchAtomic === true, transactional }).pipe(
+        Match.when({ batchAtomic: true, transactional: true }, () => Effect.serviceOption(sql.transactionService).pipe(Effect.flatMap(Option.match({ onNone: () => batch, onSome: () => sql.withTransaction(batch) })))),
+        Match.when({ batchAtomic: true }, () => batch),
+        Match.when({ transactional: true }, () => sql.withTransaction(batch)),
         Match.orElse(() => unsupported(sql.driver, 'atomic batches')),
     );
 };

@@ -505,8 +505,7 @@ const orderCreated = (unordered: readonly CompiledTable[]) => {
     const componentOf = new Map(Graph.stronglyConnectedComponents(graph).flatMap((component, group) => component.map((node) => [node, group] as const)));
     const [acyclic, cyclic] = Array.partition(edges, (edge) => (componentOf.get(edge.source) === componentOf.get(edge.target) ? Result.fail(edge) : Result.succeed(edge)));
     const deferredByChild = Map.groupBy(cyclic, Struct.get('target'));
-    const dag = Array.isReadonlyArrayEmpty(cyclic) ? graph : Graph.fromSnapshot({ type: 'directed', nodes, edges: acyclic });
-    const ordered = Graph.topo(dag);
+    const ordered = Graph.topo(Graph.fromSnapshot({ type: 'directed', nodes, edges: acyclic }));
     return Iterator.from(Graph.entries(ordered))
         .map(([index, entry]) => ({ ...entry, deferred: (deferredByChild.get(index) ?? []).map(Struct.get('data')) }))
         .toArray();

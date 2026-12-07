@@ -443,27 +443,28 @@ const inspectCatalog = (sql: SqlClient.SqlClient) =>
 // --- [DIALECT]
 
 const formatConstraint: NonNullable<Engine['Service']['constraint']> = (sql, name, text) => sql`CONSTRAINT ${sql(name)} ${text}`;
-const ensureReturning: NonNullable<NonNullable<Engine['Service']['rows']>['ensure']> = ({ sql, keys, projection, insertInto }, body) => {
-    const outer = sql.literal('t.');
-    const held = insertInto(body, sql.literal('*'), sql`ON CONFLICT (${keys()}) DO SELECT`);
-    return sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${projection(outer)} FROM held t ORDER BY ${keys(outer)}`;
-};
-const pgRows: Omit<NonNullable<Engine['Service']['rows']>, 'search' | 'ensure' | 'batchAtomic'> = {
-    jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(field))}`,
+const pgRows: Omit<NonNullable<Engine['Service']['rows']>, 'search' | 'batchAtomic'> = {
     element: (sql, { kind }, text) => columnStorage[kind].element(sql, text),
     valueSource: (sql, body) => sql`jsonb_array_elements_text(${body}) e(value)`,
     value: (sql, { kind }, scalar) => columnStorage[kind].element(sql, sql`${scalar === null ? null : String(scalar)}`),
     streaming: true,
-    mutable: true,
-    rowSource: (sql, body, order) => sql`jsonb_array_elements(${body}) e(value) ORDER BY ${order}`,
     read: (sql, { name, stringEncoded }, scope) => (stringEncoded ? sql`${scope}${sql(name)}::text AS ${sql(name)}` : sql`${scope}${sql(name)}`),
-    upsert: ({ sql, table, onConflictDoNothing, keys, identity, insertInto, aliases }, body, set) => {
-        const previous = sql('#previous');
-        const parts = set.map(({ name }) => sql`${sql(name)}`);
-        const conflict = Array.isReadonlyArrayNonEmpty(parts)
-            ? sql`ON CONFLICT (${keys()}) DO UPDATE SET ${sql.csv(parts.map((part) => sql`${part} = excluded.${part}`))} WHERE (${sql.csv(parts.map((part) => sql`${table}.${part}`))}) IS DISTINCT FROM (${sql.csv(parts.map((part) => sql`excluded.${part}`))})`
-            : onConflictDoNothing;
-        return insertInto(body, sql`WITH (OLD AS ${previous}) ${identity}, ${previous} IS NULL AS ${aliases.inserted}`, conflict);
+    returning: {
+        jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(field))}`,
+        rowSource: (sql, body, order) => sql`jsonb_array_elements(${body}) e(value) ORDER BY ${order}`,
+        upsert: ({ sql, table, onConflictDoNothing, keys, identity, insertInto, aliases }, body, set) => {
+            const previous = sql('#previous');
+            const parts = set.map(({ name }) => sql`${sql(name)}`);
+            const conflict = Array.isReadonlyArrayNonEmpty(parts)
+                ? sql`ON CONFLICT (${keys()}) DO UPDATE SET ${sql.csv(parts.map((part) => sql`${part} = excluded.${part}`))} WHERE (${sql.csv(parts.map((part) => sql`${table}.${part}`))}) IS DISTINCT FROM (${sql.csv(parts.map((part) => sql`excluded.${part}`))})`
+                : onConflictDoNothing;
+            return insertInto(body, sql`WITH (OLD AS ${previous}) ${identity}, ${previous} IS NULL AS ${aliases.inserted}`, conflict);
+        },
+        ensure: ({ sql, keys, projection, insertInto }, body) => {
+            const outer = sql.literal('t.');
+            const held = insertInto(body, sql.literal('*'), sql`ON CONFLICT (${keys()}) DO SELECT`);
+            return sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${projection(outer)} FROM held t ORDER BY ${keys(outer)}`;
+        },
     },
     tenant: (sql, setting, value) =>
         sql`SELECT set_config(${setting}, ${Match.value(value).pipe(
@@ -640,7 +641,6 @@ const postgresDialect = (names: Engine['Service']['names'], options: { readonly 
             rows: {
                 ...pgRows,
                 ...(options.batchAtomic === false ? {} : { batchAtomic: true }),
-                ensure: ensureReturning,
                 search: searchPg(extension),
             },
         }),

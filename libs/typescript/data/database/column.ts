@@ -177,14 +177,15 @@ const inspectArrayElement = Match.type<SchemaRepresentation.Representation>().pi
     Match.orElse((item) => Option.map(inspectCollection(item), (element) => Column.Collection.Array({ element }))),
 );
 const inspectArrayCollection = (elements: readonly unknown[], rest: readonly SchemaRepresentation.Representation[]): Option.Option<Collection> => (Array.isReadonlyArrayEmpty(elements) && Predicate.isTupleOf(rest, 1) ? inspectArrayElement(rest[0]) : Option.none());
+const scalar = (kind: Kind) => Option.some(Column.Collection.Scalar({ kind }));
 const inspectCollection: (node: SchemaRepresentation.Representation) => Option.Option<Collection> = Match.type<SchemaRepresentation.Representation>().pipe(
     Match.withReturnType<Option.Option<Collection>>(),
-    Match.tag('String', (leaf) => Option.some(Column.Collection.Scalar({ kind: nodeChecks(leaf).has(SchemaRepresentation.isUUIDReviver.id) ? 'uuid' : 'text' }))),
-    Match.tag('Boolean', () => Option.some(Column.Collection.Scalar({ kind: 'boolean' }))),
-    Match.tag('BigInt', () => Option.some(Column.Collection.Scalar({ kind: 'integer' }))),
-    Match.tag('Number', (leaf) => Option.some(Column.Collection.Scalar({ kind: nodeChecks(leaf).has(SchemaRepresentation.isIntReviver.id) ? 'integer' : 'real' }))),
-    Match.when(instant, () => Option.some(Column.Collection.Scalar({ kind: 'instant' }))),
-    Match.when(decimal, () => Option.some(Column.Collection.Scalar({ kind: 'decimal' }))),
+    Match.tag('String', (leaf) => scalar(nodeChecks(leaf).has(SchemaRepresentation.isUUIDReviver.id) ? 'uuid' : 'text')),
+    Match.tag('Boolean', () => scalar('boolean')),
+    Match.tag('BigInt', () => scalar('integer')),
+    Match.tag('Number', (leaf) => scalar(nodeChecks(leaf).has(SchemaRepresentation.isIntReviver.id) ? 'integer' : 'real')),
+    Match.when(instant, () => scalar('instant')),
+    Match.when(decimal, () => scalar('decimal')),
     Match.tag('Arrays', ({ elements, rest }) => inspectArrayCollection(elements, rest)),
     Match.tag('Objects', ({ propertySignatures, indexSignatures }) =>
         Array.isReadonlyArrayEmpty(propertySignatures) && Predicate.isTupleOf(indexSignatures, 1) && indexSignatures[0].parameter._tag === 'String' ? Option.map(inspectCollection(indexSignatures[0].type), (value) => Column.Collection.Map({ value })) : Option.none(),
