@@ -1,8 +1,7 @@
-import { Buffer } from 'node:buffer';
-import { hash } from 'node:crypto';
 import { Query } from '@rasm/search/query';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Effect, Equal, Function, flow, Match, MutableHashMap, Number, Option, Record, Schema, SchemaGetter, Struct } from 'effect';
+import { Digest } from 'effect/crypto';
 import { create } from 'fontkit';
 import { AxisFlags, Blob, Font, Variation } from 'harfbuzzjs';
 import { TypographyError } from '#/error';
@@ -57,7 +56,8 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     });
     static readonly #held = (identity: Identity) => MutableHashMap.get(Face.#opened, identity).pipe(Option.flatMapNullishOr((opened) => opened.deref()));
     static readonly open = Effect.fn('Face.open')(function* (source: FontSource, instance: typeof Face.Instance.Type = Face.Instance.make({})) {
-        const identity = { digest: hash('sha256', source.data), selection: source.postscriptName, instance };
+        const digest = yield* Digest.Digest;
+        const identity = { digest: yield* digest.digestHex(Digest.sha256, source.data), selection: source.postscriptName, instance };
         const held = Face.#held(identity);
         const face = yield* Option.match(held, { onSome: Effect.succeed, onNone: () => Face.#read(source, instance) });
         yield* Effect.when(
@@ -70,10 +70,11 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
         return face;
     });
     static readonly #read = Effect.fnUntraced(function* ({ data, postscriptName: selection }: FontSource, { coordinates, variations, size }: typeof Face.Instance.Type) {
-        const container = yield* Effect.try({ try: () => create(Buffer.from(data.buffer, data.byteOffset, data.byteLength)), catch: TypographyError.unreadable(Option.getOrElse(selection, () => 'default face')) });
+        const raw = yield* Effect.try({ try: () => create(data), catch: TypographyError.unreadable(Option.getOrElse(selection, () => 'default face')) });
+        const container = yield* Schema.decodeUnknownEffect(Tables.Container)(raw, { errors: 'all' });
         const fonts = yield* Match.value(container).pipe(
             Match.whenOr({ type: 'WOFF' }, { type: 'WOFF2' }, ({ type }) => TypographyError.unsupported(`${type} container`)),
-            Match.when({ type: 'TTF' }, (single) => Effect.succeed([single])),
+            Match.when({ type: 'TTF' }, () => Effect.succeed([raw])),
             Match.orElse((collection) => Effect.succeed(collection.fonts)),
         );
         const blob = new Blob(data);
@@ -103,7 +104,10 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
         const rounded = Record.fromIterableWith(axes, ({ tag, value }) => [tag, Names.spelled(value)]);
         const moved = axes.filter(({ value, default: fallback }) => Names.spelled(value) !== Names.spelled(fallback));
         const matched = Array.findFirst([...Option.toArray(namedRow), chosen.base, ...chosen.namedInstances], (row) => Equal.equals(Record.map(row.variations, Names.spelled), rounded));
-        const identity = Option.match(matched, { onNone: () => ({ postscriptName: chosen.names.generated(Record.fromIterableWith(moved, ({ tag, value }) => [tag, value])), fullName: Option.none<string>(), style: Option.none<string>() }), onSome: Struct.get('names') });
+        const identity = yield* Option.match(matched, {
+            onNone: () => Effect.map(chosen.names.generated(Record.fromIterableWith(moved, ({ tag, value }) => [tag, value])), (postscriptName) => ({ postscriptName, fullName: Option.none<string>(), style: Option.none<string>() })),
+            onSome: (row) => Effect.succeed(row.names),
+        });
         const font = new Font(chosen.handle);
         font.setVariations(axes.map(({ tag, value }) => new Variation(tag, value)));
         return Face.make({
@@ -111,8 +115,8 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             family: chosen.names.find('family'),
             version: chosen.names.find('version'),
             unitsPerEm: chosen.handle.upem,
-            glyphCount: chosen.sfnt.numGlyphs,
-            codePoints: chosen.sfnt.characterSet.length,
+            glyphCount: tables.numGlyphs,
+            codePoints: tables.characterSet.length,
             outlines: Array.findFirst(Outlines.literals, (tag) => Option.exists(Record.get(tables.directory.tables, tag), ({ length }) => length > 0)),
             embedding: Option.map(tables['OS/2'], ({ fsType: { noEmbedding, viewOnly, editable, noSubsetting, bitmapOnly } }) => ({
                 permission: Option.match(Record.findFirst({ editable, preview: viewOnly, restricted: noEmbedding }, Function.identity), { onNone: () => 'installable' as const, onSome: ([permission]) => permission }),

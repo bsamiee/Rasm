@@ -31,7 +31,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
 }) {
     static readonly justificationAlternates = 'jalt';
     static readonly Choice = Schema.Struct({ cluster: Schema.Int, glyph: Schema.Int, feature: Schema.String });
-    static readonly of = Effect.fn('Layout.of')(function* ({ handle, sfnt, names }: Pick<Member, 'handle' | 'sfnt' | 'names'>, tables: Tables, data: Uint8Array) {
+    static readonly of = Effect.fn('Layout.of')(function* ({ handle, names }: Pick<Member, 'handle' | 'names'>, tables: Tables, data: Uint8Array) {
         const gsub = Record.get(tables.directory.tables, 'GSUB').pipe(
             Option.filter(({ length }) => length > 0),
             Option.map(({ offset, length }) => new DataView(data.buffer, data.byteOffset + offset, length)),
@@ -42,7 +42,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
         const subtables = yield* Tables.decodeLookups(tables, indexes);
         const substitutions = new Map(Record.collect(Array.groupBy(substituting, Struct.get('tag')), (tag, rows) => [tag, substitutionOf(rows.flatMap(Struct.get('lookups')), subtables)] as const));
         const unlabeled = { ...Record.map(LABELS, () => Option.none<string>()), parameters: Array.empty<string>(), characters: Array.empty<string>() };
-        const grouped = Array.groupBy([...records, ...sfnt.availableFeatures.map((tag) => ({ tag, labels: Option.none() }))], Struct.get('tag'));
+        const grouped = Array.groupBy([...records, ...tables.availableFeatures.map((tag) => ({ tag, labels: Option.none() }))], Struct.get('tag'));
         return Layout.make({
             features: Record.collect(grouped, (tag, rows) => ({
                 tag,

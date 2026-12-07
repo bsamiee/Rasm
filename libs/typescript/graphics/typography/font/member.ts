@@ -1,5 +1,4 @@
 import { Array, Data, Effect, Option, Record, Schema, Struct } from 'effect';
-import type { Font } from 'fontkit';
 import { type AxisInfo, type Blob, Face } from 'harfbuzzjs';
 import { Names } from '#/font/names';
 import type { Tables } from '#/font/tables';
@@ -12,14 +11,14 @@ type Row = ReturnType<Names['namedInstance']> & { readonly variations: Record.Re
 
 class Member extends Data.Class<{
     readonly index: number;
-    readonly sfnt: Font;
+    readonly sfnt: unknown;
     readonly handle: Face;
     readonly names: Names;
     readonly axisInfos: readonly AxisInfo[];
     readonly base: Row;
     readonly namedInstances: readonly Row[];
 }> {
-    static readonly of = (blob: Blob, sfnt: Font, instances: Tables['fvar']['instance'], index: number) => {
+    static readonly of = (blob: Blob, sfnt: unknown, instances: Tables['fvar']['instance'], index: number) => {
         const handle = new Face(blob, index);
         const names = Names.of(handle);
         const axisInfos = Record.values(handle.getAxisInfos()).toSorted((left, right) => left.axisIndex - right.axisIndex);

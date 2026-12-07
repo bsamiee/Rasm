@@ -1,4 +1,4 @@
-import { Array, Data, flow, Number, Order, Record, Result, Struct } from 'effect';
+import { Array, Boolean, Data, Function, flow, Number, Option, Order, Record, Result, Struct } from 'effect';
 import { evaluate, splitByDeviationFromStraightLine } from 'flo-bezier3';
 import { DrawFuncs, type Font } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
@@ -22,12 +22,7 @@ const OUTLINES = new WeakMap<Font, Map<number, readonly (readonly Point[])[]>>()
 // --- [MODELS] --------------------------------------------------------------------------
 
 class OutlineTrace {
-    static readonly from = (data: unknown): OutlineTrace => {
-        if (data instanceof OutlineTrace) {
-            return data;
-        }
-        throw new TypeError(`Expected ${OutlineTrace.name} as HarfBuzz draw data`);
-    };
+    static readonly from = (data: unknown): OutlineTrace => Option.liftPredicate(data, (value): value is OutlineTrace => value instanceof OutlineTrace).pipe(Option.getOrThrowWith(() => new TypeError(`Expected ${OutlineTrace.name} as HarfBuzz draw data`)));
 
     readonly contours: Point[][] = [];
 }
@@ -83,39 +78,47 @@ class Profile extends Data.Class<{
             const inked = edge.get(band);
             return inked === undefined ? Result.failVoid : Result.succeed(sign * (inked - x));
         });
-        if (!Array.isArrayNonEmpty(touching)) {
-            return this;
-        }
-        const offset = sign * Array.min(touching, Order.Number);
-        const moved = new Map([...edge, ...line.map(([band, x]) => [band, offset + x] as const)]);
-        return new Profile({ ...this, [side]: moved });
+        return Array.match(touching, {
+            onEmpty: () => this,
+            onNonEmpty: (nonEmpty) => {
+                const offset = sign * Array.min(nonEmpty, Order.Number);
+                const moved = new Map([...edge, ...line.map(([band, x]) => [band, offset + x] as const)]);
+                return new Profile({ ...this, [side]: moved });
+            },
+        });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const asPoint = ([x = 0, y = 0]: readonly number[]): Point => [x, y];
-const appendCurve = (contour: Point[] | undefined, ...controls: readonly Point[]) => {
-    const cursor = contour?.at(-1);
-    if (contour === undefined || cursor === undefined || controls.every(([x, y]) => x === cursor[0] && y === cursor[1])) {
-        return;
-    }
-    const curve = [[cursor[0], cursor[1]], ...controls.map(([x, y]) => [x, y])];
-    contour.push(
-        ...splitByDeviationFromStraightLine(curve, TOLERANCE)
-            .slice(1)
-            .map(flow(evaluate(curve), asPoint)),
+const appendCurve = (contour: Point[] | undefined, ...controls: readonly Point[]) =>
+    Option.fromUndefinedOr(contour).pipe(
+        Option.flatMap((points) => Option.map(Option.fromUndefinedOr(points.at(-1)), (cursor) => ({ points, cursor }))),
+        Option.filter(({ cursor }) => !controls.every(([x, y]) => x === cursor[0] && y === cursor[1])),
+        Option.match({
+            onNone: Function.constVoid,
+            onSome: ({ points, cursor }) => {
+                const curve = [[cursor[0], cursor[1]], ...controls.map(([x, y]) => [x, y])];
+                points.push(
+                    ...splitByDeviationFromStraightLine(curve, TOLERANCE)
+                        .slice(1)
+                        .map(flow(evaluate(curve), asPoint)),
+                );
+            },
+        }),
     );
-};
 const crossing = (band: number, entry: number, exit: number) => ({ band, left: Math.min(entry, exit), right: Math.max(entry, exit) });
 const crossings = ([from, to]: readonly [Point, Point]) => {
     const [low, high] = [Math.min(from[1], to[1]), Math.max(from[1], to[1])];
-    if (low === high) {
-        return [crossing(Math.floor(low), from[0], to[0])];
-    }
-    const [first, last] = [Math.floor(low), Math.ceil(high) - 1];
     const at = (y: number) => from[0] + ((to[0] - from[0]) * (y - from[1])) / (to[1] - from[1]);
-    return first <= last ? Array.range(first, last).map((band) => crossing(band, at(Math.max(low, band)), at(Math.min(high, band + 1)))) : [];
+    return Boolean.match(low === high, {
+        onTrue: () => [crossing(Math.floor(low), from[0], to[0])],
+        onFalse: () => {
+            const [first, last] = [Math.floor(low), Math.ceil(high) - 1];
+            return first <= last ? Array.range(first, last).map((band) => crossing(band, at(Math.max(low, band)), at(Math.min(high, band + 1)))) : [];
+        },
+    });
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -125,11 +128,13 @@ DRAW_FUNCS.setMoveToFunc((x, y, data) => {
     OutlineTrace.from(data).contours.push([[x, y]]);
 });
 DRAW_FUNCS.setLineToFunc((x, y, data) => {
-    const contour = OutlineTrace.from(data).contours.at(-1);
-    const cursor = contour?.at(-1);
-    if (contour !== undefined && (cursor === undefined || cursor[0] !== x || cursor[1] !== y)) {
-        contour.push([x, y]);
-    }
+    Option.fromUndefinedOr(OutlineTrace.from(data).contours.at(-1)).pipe(
+        Option.filter((contour) => {
+            const cursor = contour.at(-1);
+            return cursor === undefined || cursor[0] !== x || cursor[1] !== y;
+        }),
+        Option.match({ onNone: Function.constVoid, onSome: (contour) => contour.push([x, y]) }),
+    );
 });
 DRAW_FUNCS.setQuadraticToFunc((cx, cy, x, y, data) => {
     appendCurve(OutlineTrace.from(data).contours.at(-1), [cx, cy], [x, y]);
@@ -138,12 +143,11 @@ DRAW_FUNCS.setCubicToFunc((...[c1x, c1y, c2x, c2y, x, y, data]) => {
     appendCurve(OutlineTrace.from(data).contours.at(-1), [c1x, c1y], [c2x, c2y], [x, y]);
 });
 DRAW_FUNCS.setClosePathFunc((data) => {
-    const contour = OutlineTrace.from(data).contours.at(-1);
-    const start = contour?.at(0);
-    const cursor = contour?.at(-1);
-    if (contour !== undefined && start !== undefined && cursor !== undefined && (cursor[0] !== start[0] || cursor[1] !== start[1])) {
-        contour.push(start);
-    }
+    Option.fromUndefinedOr(OutlineTrace.from(data).contours.at(-1)).pipe(
+        Option.flatMap((contour) => Option.all({ contour: Option.some(contour), start: Option.fromUndefinedOr(contour.at(0)), cursor: Option.fromUndefinedOr(contour.at(-1)) })),
+        Option.filter(({ start, cursor }) => cursor[0] !== start[0] || cursor[1] !== start[1]),
+        Option.match({ onNone: Function.constVoid, onSome: ({ contour, start }) => contour.push(start) }),
+    );
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

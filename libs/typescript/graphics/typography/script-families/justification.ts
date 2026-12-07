@@ -1,3 +1,4 @@
+import type { Record } from 'effect';
 import type { Justification } from '#/composition/justification';
 import { ArabicJoins } from '#/script-families/perso-arabic/joins';
 import { KashidaJustification } from '#/script-families/perso-arabic/kashida';
@@ -22,7 +23,7 @@ interface ScriptJustification {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ScriptJustification: Readonly<Record<typeof ScriptFamily.Type, ScriptJustification | undefined>> = {
+const ScriptJustification: Record.ReadonlyRecord<typeof ScriptFamily.Type, ScriptJustification | undefined> = {
     latin: undefined,
     'perso-arabic': { ...KashidaJustification, joins: (text) => Span.words(text).flatMap((word) => ArabicJoins.find(text, word)) },
 };

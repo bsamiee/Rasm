@@ -1,9 +1,9 @@
-import { Array, Data, Function, Number, Option, Order, Record, Result, Struct } from 'effect';
+import { Array, Boolean, Data, Function, Number, Option, Order, Record, Result, Struct } from 'effect';
 import { Feature, type Font } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
 import { ScriptJustification } from '#/script-families/justification';
-import type { ScriptFamily } from '#/script-families/script-family';
+import { ScriptFamily } from '#/script-families/script-family';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Span } from '#/text/span';
 import { TextStyle } from '#/text/style';
@@ -45,7 +45,7 @@ class Justification extends Data.Class<
             unjustified
                 .flatMap((run) => {
                     const ranks = run.scriptFamily.pipe(scriptJustification, Option.match({ onNone: Array.empty, onSome: (rule) => rule.ranks(run.settings) }));
-                    return [...Record.values(Struct.omit(run.settings.justification, ['words'])), ...Object.values(run.settings.justification.words), ...ranks];
+                    return [...Record.values(Struct.omit(run.settings.justification, ['words'])), ...Array.getSomes(ScriptFamily.literals.map((family) => Option.fromUndefinedOr(run.settings.justification.words[family]))), ...ranks];
                 })
                 .toSorted(Order.Number),
         );
@@ -53,13 +53,7 @@ class Justification extends Data.Class<
         const finished = Array.map(distributed, finish);
         return {
             runs: Array.map(finished, ({ shaped, ratios }) => ({ shaped, ratios })),
-            addedWidths: Record.map(Struct.Record(MECHANISMS, 0), (_, mechanism) => {
-                const values: number[] = [];
-                for (const { added } of finished) {
-                    values.push(added[mechanism] ?? 0);
-                }
-                return Math.sumPrecise(values);
-            }),
+            addedWidths: Record.map(Struct.Record(MECHANISMS, 0), (_, mechanism) => Math.sumPrecise(finished.map(({ added }) => added[mechanism] ?? 0))),
         };
     };
 
@@ -110,10 +104,10 @@ const bases = ({ face, scriptFamily, run }: Pick<Item, 'face' | 'scriptFamily' |
     const ordered = spans.length === 0 ? pairs : pairs.toSorted((left, right) => Math.min(left[0].cluster, left[1].cluster) - Math.min(right[0].cluster, right[1].cluster));
     const [, slotIndices] = Array.mapAccum(ordered, 0, (cursor, [before, after]) => {
         const low = Math.min(before.cluster, after.cluster);
-        let at = cursor;
-        while (at < spans.length && Array.getUnsafe(spans, at).end <= low) {
-            at += 1;
-        }
+        const at = Option.match(
+            Array.findFirstIndex(spans.slice(cursor), ({ end }) => end > low),
+            { onNone: () => spans.length, onSome: (offset) => cursor + offset },
+        );
         const span = spans[at];
         const linked = span !== undefined && span.contains(before.cluster) && span.contains(after.cluster);
         return [at, linked ? Option.none<number>() : Option.some(before.at)] as const;
@@ -146,23 +140,22 @@ const prepare = (item: Item): Justification => {
 
 // --- [DISTRIBUTION]
 
-const alternates = (justification: Justification, rank: number): readonly Mechanism[] => {
-    if (justification.settings.justification.alternates !== rank) {
-        return [];
-    }
-    const value = Option.getOrUndefined(alternate(justification.settings));
-    if (value === undefined) {
-        return [];
-    }
-    const feature = new Feature(Layout.justificationAlternates, value);
-    return [
-        {
-            capacity: Option.match(justification.applyFeature(feature, globalThis.Number.POSITIVE_INFINITY), { onNone: Function.constant(0), onSome: Struct.get('gain') }),
-            continuous: false,
-            take: (current: Justification, amount: number) => Option.match(current.applyFeature(feature, amount), { onNone: () => current, onSome: ({ next, gain }) => next.gain('alternates', gain) }),
-        },
-    ];
-};
+const alternates = (justification: Justification, rank: number): readonly Mechanism[] =>
+    Option.filter(alternate(justification.settings), () => justification.settings.justification.alternates === rank).pipe(
+        Option.match({
+            onNone: Array.empty,
+            onSome: (value) => {
+                const feature = new Feature(Layout.justificationAlternates, value);
+                return [
+                    {
+                        capacity: Option.match(justification.applyFeature(feature, globalThis.Number.POSITIVE_INFINITY), { onNone: Function.constant(0), onSome: Struct.get('gain') }),
+                        continuous: false,
+                        take: (current: Justification, amount: number) => Option.match(current.applyFeature(feature, amount), { onNone: () => current, onSome: ({ next, gain }) => next.gain('alternates', gain) }),
+                    },
+                ];
+            },
+        }),
+    );
 const spacings = ({ base, settings, scriptFamily }: Justification, rank: number, stretching: boolean): readonly Mechanism[] => {
     const { spacing, justification: ranked } = settings;
     const sign = stretching ? 1 : -1;
@@ -219,17 +212,19 @@ const finish = (justification: Justification) => {
     const { text } = set.shaped;
     const [, glyphs] = Array.mapAccum(set.shaped.glyphs, { cluster: 0, addedAdvance: 0 }, (previous, each, at) => {
         const scaled = rescaled(each, scale);
-        if (each.xAdvance === 0 || each.class === 'MARK') {
-            return [previous, { ...scaled, xOffset: scaled.xOffset - (each.cluster >= previous.cluster ? previous.addedAdvance : 0) }] as const;
-        }
-        const letter = isLetter(text, each);
-        const ratio = letter ? scale : 1;
-        const adjusted = !letter && isWordSpace(text, each.cluster) ? wordRatio : ratio;
-        const xAdvance = each.xAdvance * adjusted + (base.slots.has(at) ? slot : 0);
-        return [
-            { cluster: each.cluster, addedAdvance: xAdvance - each.xAdvance * scale },
-            { ...scaled, xAdvance },
-        ] as const;
+        return Boolean.match(each.xAdvance === 0 || each.class === 'MARK', {
+            onTrue: () => [previous, { ...scaled, xOffset: scaled.xOffset - (each.cluster >= previous.cluster ? previous.addedAdvance : 0) }] as const,
+            onFalse: () => {
+                const letter = isLetter(text, each);
+                const ratio = letter ? scale : 1;
+                const adjusted = !letter && isWordSpace(text, each.cluster) ? wordRatio : ratio;
+                const xAdvance = each.xAdvance * adjusted + (base.slots.has(at) ? slot : 0);
+                return [
+                    { cluster: each.cluster, addedAdvance: xAdvance - each.xAdvance * scale },
+                    { ...scaled, xAdvance },
+                ] as const;
+            },
+        });
     });
     const added: Record.ReadonlyRecord<string, number> = { ...justification.added, word: spaces - original.word, letter: letterWidth, glyph: glyphWidth - original.glyph };
     return {

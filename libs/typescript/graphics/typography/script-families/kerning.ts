@@ -1,4 +1,4 @@
-import type { Effect, Option } from 'effect';
+import type { Effect, Option, Record } from 'effect';
 import type { Kerning } from '#/composition/kerning';
 import type { TypographyError } from '#/error';
 import type { Face } from '#/font/face';
@@ -37,7 +37,7 @@ interface ScriptKerning {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ScriptKerning: Readonly<Record<typeof ScriptFamily.Type, ScriptKerning>> = {
+const ScriptKerning: Record.ReadonlyRecord<typeof ScriptFamily.Type, ScriptKerning> = {
     latin: LatinKerning,
     'perso-arabic': Joining.kerning,
 };

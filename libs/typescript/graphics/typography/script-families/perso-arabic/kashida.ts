@@ -1,4 +1,4 @@
-import { Array, Equal, Function, Match, Number, Option, Order, Predicate, Result, Struct, Tuple } from 'effect';
+import { Array, Boolean, Equal, Function, Match, Number, Option, Order, Predicate, Result, Struct, Tuple } from 'effect';
 import { Feature } from 'harfbuzzjs';
 import type { JoiningGroup } from 'icu';
 import type { Justification } from '#/composition/justification';
@@ -27,17 +27,14 @@ const SAFE_TO_INSERT = new WeakMap<ShapedText, Map<number, boolean>>();
 // --- [FACE]
 
 const tatweelAdvance = (face: Face) => Option.filter(face.advance(TATWEEL_CODE_POINT), Number.isGreaterThan(0));
-const nuqtaWidth = (face: Face) => {
-    const glyph = Option.getOrUndefined(face.glyph(BEH));
-    if (glyph === undefined) {
-        return Option.none<number>();
-    }
-    const widths = Profile.traceOutline(face.font, glyph)
-        .map((contour) => contour.map(Tuple.get(0)))
-        .map((xs) => Math.max(...xs) - Math.min(...xs))
-        .filter(Number.isGreaterThan(0));
-    return Array.isArrayNonEmpty(widths) ? Option.some(face.em(Array.min(widths, Order.Number))) : Option.none();
-};
+const nuqtaWidth = (face: Face) =>
+    Option.flatMap(face.glyph(BEH), (glyph) => {
+        const widths = Profile.traceOutline(face.font, glyph)
+            .map((contour) => contour.map(Tuple.get(0)))
+            .map((xs) => Array.match(xs, { onEmpty: () => 0, onNonEmpty: (points) => Array.max(points, Order.Number) - Array.min(points, Order.Number) }))
+            .filter(Number.isGreaterThan(0));
+        return Array.isArrayNonEmpty(widths) ? Option.some(face.em(Array.min(widths, Order.Number))) : Option.none();
+    });
 const isSupported = (face: Face, text: string) => {
     const families = Span.words(text).map((word) => ScriptFamily.of(word.slice(text)));
     return Option.isSome(tatweelAdvance(face)) || face.layout.substitutions.has(Layout.justificationAlternates) || (Array.isReadonlyArrayNonEmpty(families) && families.every((family) => Option.contains(family, 'latin')));
@@ -77,33 +74,28 @@ const insert = (justification: Justification, chosen: readonly number[], tatweel
     const tolerance = globalThis.Number.EPSILON * (before + after);
     return gain > 0 && !Option.exists(room, (limit) => gain > limit + tolerance) ? elongated.gain(MECHANISM, gain) : justification;
 };
-const checkSafeInsert = (justification: Justification, word: Span, cluster: number, safe: Map<number, boolean>) => {
-    const cached = safe.get(cluster);
-    if (cached !== undefined) {
-        return cached;
-    }
-    const { face, run, settings } = justification;
-    const base = ShapedText.of(face, { ...run, item: Option.some(word) }, settings).glyphs.map(Struct.omit(['flags']));
-    const inserted = ShapedText.of(face, { ...lengthen(run, [cluster], 1).run, item: Option.some(Span.make({ start: word.start, end: word.end + 1 })) }, settings)
-        .glyphs.filter((glyph) => glyph.cluster !== cluster)
-        .map((glyph) => ({ ...Struct.omit(glyph, ['flags']), cluster: glyph.cluster > cluster ? glyph.cluster - 1 : glyph.cluster }));
-    const ok = Equal.equals(base, inserted);
-    safe.set(cluster, ok);
-    return ok;
-};
+const checkSafeInsert = (justification: Justification, word: Span, cluster: number, safe: Map<number, boolean>) =>
+    safe.getOrInsertComputed(cluster, () => {
+        const { face, run, settings } = justification;
+        const base = ShapedText.of(face, { ...run, item: Option.some(word) }, settings).glyphs.map(Struct.omit(['flags']));
+        const inserted = ShapedText.of(face, { ...lengthen(run, [cluster], 1).run, item: Option.some(Span.make({ start: word.start, end: word.end + 1 })) }, settings)
+            .glyphs.filter((glyph) => glyph.cluster !== cluster)
+            .map((glyph) => ({ ...Struct.omit(glyph, ['flags']), cluster: glyph.cluster > cluster ? glyph.cluster - 1 : glyph.cluster }));
+        return Equal.equals(base, inserted);
+    });
 const eligible = (justification: Justification, rows: Option.Option.Value<ReturnType<typeof elongationOf>>['places'], stretched: boolean, stage: (typeof rows)[number]['stage']) => {
     const { face, settings, run, shaped } = justification;
     const clusters = new Set(shaped.glyphs.map(Struct.get('cluster')));
     const alternated = new Set(shaped.glyphs.filter((glyph) => stretched && face.layout.covers(Layout.justificationAlternates, glyph.glyph)).map(Struct.get('cluster')));
-    let safe = SAFE_TO_INSERT.get(shaped);
-    if (safe === undefined) {
-        safe = new Map(
-            ShapedText.of(face, { ...run, flags: Array.union(run.flags, ['PRODUCE_SAFE_TO_INSERT_TATWEEL' as const]) }, settings)
-                .glyphs.filter(({ flags }) => flags.includes('SAFE_TO_INSERT_TATWEEL'))
-                .map(({ cluster }) => [cluster, true] as const),
-        );
-        SAFE_TO_INSERT.set(shaped, safe);
-    }
+    const safe = SAFE_TO_INSERT.getOrInsertComputed(
+        shaped,
+        () =>
+            new Map(
+                ShapedText.of(face, { ...run, flags: Array.union(run.flags, ['PRODUCE_SAFE_TO_INSERT_TATWEEL' as const]) }, settings)
+                    .glyphs.filter(({ flags }) => flags.includes('SAFE_TO_INSERT_TATWEEL'))
+                    .map(({ cluster }) => [cluster, true] as const),
+            ),
+    );
     const stageRows = rows.filter((row) => row.stage === stage);
     const joinsByWord = Span.words(shaped.text).flatMap((word) => Array.cartesian([word], ArabicJoins.find(shaped.text, word)));
     const ranked = joinsByWord
@@ -124,60 +116,71 @@ const solve = ({ lower, upper, limit, fractional }: Option.Option.Value<ReturnTy
     const unit = fractional ? dot : extender;
     const minimum = fractional ? lower : Math.ceil(((lower * dot) / unit) * (1 - globalThis.Number.EPSILON));
     const maximum = fractional ? upper : Math.floor(((upper * dot) / unit) * (1 + globalThis.Number.EPSILON));
-    if (most === 0 || minimum > maximum) {
-        return Option.none();
-    }
-    const available = Option.map(room, (em) => em / unit);
-    const found = Option.match(available, {
-        onNone: () => ({ count: most, length: minimum }),
-        onSome: (units) => {
-            const fitting = Number.clamp(Math.floor(units / minimum), { minimum: 0, maximum: most });
-            if (fitting === 0 || units === globalThis.Number.POSITIVE_INFINITY) {
-                return { count: fitting, length: maximum };
-            }
-            if (fractional) {
+    const solveForUnits = (units: number) => {
+        const fitting = Number.clamp(Math.floor(units / minimum), { minimum: 0, maximum: most });
+        return Match.value({ fitting, infinite: units === globalThis.Number.POSITIVE_INFINITY, fractional }).pipe(
+            Match.whenOr({ fitting: 0 }, { infinite: true }, () => ({ count: fitting, length: maximum })),
+            Match.when({ fractional: true }, () => {
                 const count = Math.min(fitting, Math.ceil(units / maximum));
                 return { count, length: Math.min(maximum, units / count) };
-            }
-            return Array.range(1, fitting).reduce(
-                (best, count) => {
-                    const length = Math.min(maximum, Math.floor(units / count));
-                    return count * length > best.count * best.length ? { count, length } : best;
-                },
-                { count: 0, length: 0 },
-            );
+            }),
+            Match.orElse(() =>
+                Array.range(1, fitting).reduce(
+                    (best, count) => {
+                        const length = Math.min(maximum, Math.floor(units / count));
+                        return count * length > best.count * best.length ? { count, length } : best;
+                    },
+                    { count: 0, length: 0 },
+                ),
+            ),
+        );
+    };
+    return Boolean.match(most === 0 || minimum > maximum, {
+        onTrue: () => Option.none(),
+        onFalse: () =>
+            room.pipe(
+                Option.map((em) => em / unit),
+                Option.match({
+                    onNone: () => ({ count: most, length: minimum }),
+                    onSome: solveForUnits,
+                }),
+                Option.liftPredicate(({ count }) => count > 0),
+                Option.map(({ count, length }) => {
+                    const span = length * unit;
+                    const tatweels = fractional ? Math.ceil(span / extender) : length;
+                    return { count, width: count * span, tatweels, scale: fractional ? span / (tatweels * extender) : 1 };
+                }),
+            ),
+    });
+};
+const elongate = (justification: Justification, elongation: Parameters<typeof solve>[0], clusters: readonly number[], room: Option.Option<number>) =>
+    Option.all([nuqtaWidth(justification.face), tatweelAdvance(justification.face)]).pipe(
+        Option.flatMap(([dot, extender]) => {
+            const available = Option.map(room, (em) => em + globalThis.Number.EPSILON * (2 * justification.shaped.advance + Math.max(0, em)));
+            return solve(elongation, clusters.length, dot, extender, available);
+        }),
+        Option.match({
+            onNone: () => justification,
+            onSome: ({ count, tatweels, scale }) => insert(justification, Array.sort(Array.take(clusters, count), Order.Number), tatweels, scale, room),
+        }),
+    );
+const probe = (current: Justification, cluster: number, left: number) =>
+    Option.match(
+        Array.findFirst(current.shaped.glyphs, (each) => each.cluster === cluster),
+        {
+            onNone: () => current,
+            onSome: (target) => {
+                const variants = current.face.layout.variants(Layout.justificationAlternates, target.glyph);
+                const probes = Array.filterMap(variants, (_, index) =>
+                    Option.match(current.applyFeature(new Feature(Layout.justificationAlternates, index + 1, cluster, cluster + 1), left), {
+                        onNone: () => Result.failVoid,
+                        onSome: (applied) => Result.succeed(applied.next.gain(MECHANISM, applied.gain)),
+                    }),
+                );
+                return Array.isArrayNonEmpty(probes) ? Array.max(probes, BY_ADDED_WIDTH) : current;
+            },
         },
-    });
-    if (found.count === 0) {
-        return Option.none();
-    }
-    const span = found.length * unit;
-    const tatweels = fractional ? Math.ceil(span / extender) : found.length;
-    return Option.some({ count: found.count, width: found.count * span, tatweels, scale: fractional ? span / (tatweels * extender) : 1 });
-};
-const elongate = (justification: Justification, elongation: Parameters<typeof solve>[0], clusters: readonly number[], room: Option.Option<number>) => {
-    const [dot, extender] = [Option.getOrUndefined(nuqtaWidth(justification.face)), Option.getOrUndefined(tatweelAdvance(justification.face))];
-    if (dot === undefined || extender === undefined) {
-        return justification;
-    }
-    const available = Option.map(room, (em) => em + globalThis.Number.EPSILON * (2 * justification.shaped.advance + Math.max(0, em)));
-    return Option.match(solve(elongation, clusters.length, dot, extender, available), {
-        onNone: () => justification,
-        onSome: ({ count, tatweels, scale }) => insert(justification, Array.sort(Array.take(clusters, count), Order.Number), tatweels, scale, room),
-    });
-};
-const probe = (current: Justification, cluster: number, left: number) => {
-    const target = Option.getOrUndefined(Array.findFirst(current.shaped.glyphs, (each) => each.cluster === cluster));
-    if (target === undefined) {
-        return current;
-    }
-    const variants = current.face.layout.variants(Layout.justificationAlternates, target.glyph);
-    const probes = Array.filterMap(variants, (_, index) => {
-        const applied = Option.getOrUndefined(current.applyFeature(new Feature(Layout.justificationAlternates, index + 1, cluster, cluster + 1), left));
-        return applied === undefined ? Result.failVoid : Result.succeed(applied.next.gain(MECHANISM, applied.gain));
-    });
-    return Array.isArrayNonEmpty(probes) ? Array.max(probes, BY_ADDED_WIDTH) : current;
-};
+    );
 
 // --- [JUSTIFICATION]
 
@@ -187,30 +190,30 @@ const prepareKashida = (justification: Justification) =>
         onSome: (elongation) => elongate(justification, elongation, eligible(justification, elongation.places, false, 'text').map(Struct.get('cluster')), Option.none()),
     });
 const kashidaRanks = (settings: Pick<TextStyle, 'kashida'>) => Option.match(elongationOf(settings), { onNone: Array.empty<number>, onSome: ({ places }) => places.map(Struct.get('rank')) });
-const kashidaMechanisms = (justification: Justification, rank: number) => {
-    const [elongation, nuqta] = [Option.getOrUndefined(elongationOf(justification.settings)), Option.getOrUndefined(nuqtaWidth(justification.face))];
-    if (elongation === undefined || nuqta === undefined) {
-        return [];
-    }
-    const stretched = Predicate.isTagged(elongation, 'Stretched');
-    const places = reach(justification, elongation.places, stretched, rank).length;
-    const capacity = stretched
-        ? Math.min(places, Option.getOrElse(elongation.limit, Function.constant(places))) * elongation.upper * nuqta
-        : tatweelAdvance(justification.face).pipe(
-              Option.flatMap((extender) => solve(elongation, places, nuqta, extender, Option.some(globalThis.Number.POSITIVE_INFINITY))),
-              Option.match({ onNone: Function.constant(0), onSome: Struct.get('width') }),
-          );
-    return [
-        {
-            capacity,
-            continuous: false,
-            take: (current: Justification, amount: number) => {
-                const alternated = stretched ? reach(current, elongation.places, true, rank).reduce((probing, cluster) => probe(probing, cluster, amount - (probing.addedWidth(MECHANISM) - current.addedWidth(MECHANISM))), current) : current;
-                return elongate(alternated, elongation, reach(alternated, elongation.places, false, rank), Option.some(amount - (alternated.addedWidth(MECHANISM) - current.addedWidth(MECHANISM))));
-            },
+const kashidaMechanisms = (justification: Justification, rank: number) =>
+    Option.match(Option.all([elongationOf(justification.settings), nuqtaWidth(justification.face)]), {
+        onNone: Array.empty,
+        onSome: ([elongation, nuqta]) => {
+            const stretched = Predicate.isTagged(elongation, 'Stretched');
+            const places = reach(justification, elongation.places, stretched, rank).length;
+            const capacity = stretched
+                ? Math.min(places, Option.getOrElse(elongation.limit, Function.constant(places))) * elongation.upper * nuqta
+                : tatweelAdvance(justification.face).pipe(
+                      Option.flatMap((extender) => solve(elongation, places, nuqta, extender, Option.some(globalThis.Number.POSITIVE_INFINITY))),
+                      Option.match({ onNone: Function.constant(0), onSome: Struct.get('width') }),
+                  );
+            return [
+                {
+                    capacity,
+                    continuous: false,
+                    take: (current: Justification, amount: number) => {
+                        const alternated = stretched ? reach(current, elongation.places, true, rank).reduce((probing, cluster) => probe(probing, cluster, amount - (probing.addedWidth(MECHANISM) - current.addedWidth(MECHANISM))), current) : current;
+                        return elongate(alternated, elongation, reach(alternated, elongation.places, false, rank), Option.some(amount - (alternated.addedWidth(MECHANISM) - current.addedWidth(MECHANISM))));
+                    },
+                },
+            ];
         },
-    ];
-};
+    });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

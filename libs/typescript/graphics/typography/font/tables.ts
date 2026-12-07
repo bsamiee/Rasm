@@ -20,6 +20,9 @@ const Subtable: Schema.Codec<Substitution, unknown> = Schema.Union([
 const Lookups = Schema.Array(Schema.Struct({ subTables: Schema.Array(Subtable) }));
 class Tables extends Schema.Opaque<Tables, { readonly brand: unique symbol }>()(
     Schema.Struct({
+        numGlyphs: Schema.Int,
+        characterSet: Schema.Array(Schema.Int),
+        availableFeatures: Schema.Array(Schema.String),
         directory: Schema.Struct({ tables: Schema.Record(Schema.String, Schema.Struct(Struct.Record(['offset', 'length'], Schema.Int))) }),
         head: Schema.Struct(Struct.Record(['xMin', 'yMin', 'xMax', 'yMax'], Schema.Finite)),
         post: Schema.Struct({ isFixedPitch: Schema.Finite.pipe(Schema.decodeTo(Schema.Boolean, { decode: SchemaGetter.Boolean(), encode: SchemaGetter.Number() })), italicAngle: Schema.Finite }),
@@ -30,6 +33,7 @@ class Tables extends Schema.Opaque<Tables, { readonly brand: unique symbol }>()(
         fvar: Schema.Struct({ instance: Schema.Array(Schema.Struct({ nameID: Schema.Int, coord: Schema.Array(Schema.Finite), postscriptNameID: Schema.OptionFromOptionalKey(Schema.Int) })) }).pipe(Schema.withDecodingDefault(Effect.succeed({ instance: [] }))),
     }),
 ) {
+    static readonly Container = Schema.Union([Schema.Struct({ type: Schema.Literals(['WOFF', 'WOFF2']) }), Schema.Struct({ type: Schema.Literal('TTF') }), Schema.Struct({ type: Schema.Literals(['TTC', 'DFont']), fonts: Schema.Array(Schema.Unknown) })]);
     static readonly decodeLookups = (tables: Tables, indexes: readonly number[]) =>
         Option.match(tables.GSUB, {
             onNone: () => Effect.succeed(new Map<number, readonly Substitution[]>()),

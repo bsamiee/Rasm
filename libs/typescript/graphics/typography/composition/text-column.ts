@@ -1,4 +1,4 @@
-import { Array, Option, Schema, Struct } from 'effect';
+import { Array, Option, Order, Schema, Struct } from 'effect';
 import type { ShapedText } from '#/shaping/shaped-text';
 import type { TextStyle } from '#/text/style';
 
@@ -22,7 +22,7 @@ class TextColumn extends Schema.Class<TextColumn, { readonly brand: unique symbo
     };
     static readonly rows = (rows: readonly Array.NonEmptyReadonlyArray<TextColumn>[]) => {
         const [height, tops] = Array.mapAccum(rows, 0, (top, cells) => {
-            const tallest = Math.max(...cells.map(Struct.get('height')));
+            const tallest = Array.max(Array.map(cells, Struct.get('height')), Order.Number);
             return [top + tallest, { top, height: tallest }] as const;
         });
         return { rows: tops, height };

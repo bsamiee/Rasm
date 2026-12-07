@@ -65,8 +65,6 @@
     },
     "devDependencies": {
         "@quran.ws/text": "catalog:",
-        "@types/fontkit": "catalog:",
-        "@types/node": "catalog:",
         "effect": "catalog:",
         "quran-meta": "catalog:"
     },

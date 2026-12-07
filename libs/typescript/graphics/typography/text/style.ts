@@ -1,5 +1,5 @@
 import { Digits } from '@rasm/format/digits';
-import { Effect, flow, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Effect, flow, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { Tag } from '#/font/tag';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Direction } from '#/text/direction';
@@ -8,7 +8,7 @@ import { JustificationRank } from '#/text/justification-rank';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
-const orderedRange = Schema.makeFilter(({ min, desired, max }: Record.ReadonlyRecord<'min' | 'desired' | 'max', number>) => min <= desired && desired <= max, { expected: 'min <= desired <= max' });
+const orderedRange = Schema.makeFilter(({ min, desired, max }: Record.ReadonlyRecord<'min' | 'desired' | 'max', number>) => Number.between(desired, { minimum: min, maximum: max }), { expected: 'min <= desired <= max' });
 const LineAlignment = Schema.Literals(['start', 'center', 'end', 'justified']);
 const Alignment = Schema.TaggedUnion({
     Aligned: { side: LineAlignment.pick(['start', 'center', 'end']) },

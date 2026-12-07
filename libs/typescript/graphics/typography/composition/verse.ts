@@ -1,4 +1,4 @@
-import { Array, Effect, flow, Schema, Struct } from 'effect';
+import { Array, Effect, flow, Order, Schema, Struct } from 'effect';
 import { Line } from '#/composition/line';
 import { TextStyle } from '#/text/style';
 
@@ -14,7 +14,7 @@ class Verse extends Schema.Class<Verse, { readonly brand: unique symbol }>('Vers
         Staggered: { indent: Length, sides: Schema.NonEmptyArray(Schema.Literals(['start', 'center', 'end'])).pipe(Schema.withConstructorDefault(Effect.succeed(['start', 'end'] as const))) },
     });
     static readonly of = (hemistichs: Array.NonEmptyReadonlyArray<Parameters<typeof Line.of>[0]>, measure: number) => {
-        const widest = Math.max(...Array.map(hemistichs, Line.natural));
+        const widest = Array.max(Array.map(hemistichs, Line.natural), Order.Number);
         const alignment = TextStyle.fields.alignment.schema.cases.Justified.make({});
         const justified = Array.map(hemistichs, (runs) => Array.map(runs, (run) => ({ ...run, settings: TextStyle.make({ ...run.settings, alignment }) })));
         return flow(

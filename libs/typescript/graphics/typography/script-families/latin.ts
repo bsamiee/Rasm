@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Order, Record, Result, UndefinedOr } from 'effect';
+import { Array, Effect, Number, Option, Order, Record, Result, UndefinedOr } from 'effect';
 import type { Face } from '#/font/face';
 import type { ScriptKerning } from '#/script-families/kerning';
 import { Profile } from '#/shaping/profile';
@@ -34,6 +34,7 @@ const UPPER = /[\p{Lu}\p{Lt}]/u;
 
 // --- [MEASURES]
 
+const minGap = (gaps: ReadonlyMap<number, number>) => Array.match([...gaps.values()], { onEmpty: () => globalThis.Number.POSITIVE_INFINITY, onNonEmpty: Array.min(Order.Number) });
 const edge = (profile: Profile, side: 'left' | 'right', zone: Zone) => {
     const sign = side === 'right' ? 1 : -1;
     const step = 1 / profile.bandsPerEm;
@@ -46,12 +47,15 @@ const edge = (profile: Profile, side: 'left' | 'right', zone: Zone) => {
         const reached = Math.max(x, previous - step);
         return [reached, reached];
     });
-    const extreme = Math.max(...raw);
+    const extreme = Array.match(raw, { onEmpty: () => globalThis.Number.NEGATIVE_INFINITY, onNonEmpty: Array.max(Order.Number) });
     return Option.liftPredicate({ closed: backward.toReversed(), extreme }, () => globalThis.Number.isFinite(extreme));
 };
 const spacing = (left: Profile, right: Profile, zone: Zone, edgeOf: typeof edge = edge) =>
     Option.map(Option.all([edgeOf(left, 'right', zone), edgeOf(right, 'left', zone)]), ([trailing, leading]) => {
-        const nearest = Math.max(...Array.zipWith(leading.closed, trailing.closed, (facing, inked) => facing + inked));
+        const nearest = Array.match(
+            Array.zipWith(leading.closed, trailing.closed, (facing, inked) => facing + inked),
+            { onEmpty: () => globalThis.Number.NEGATIVE_INFINITY, onNonEmpty: Array.max(Order.Number) },
+        );
         return (depth: number, kerning: number) => left.advance + kerning - Math.max(nearest, leading.extreme + trailing.extreme - depth);
     });
 const reference = (unit: string) => Option.match(Option.fromNullishOr(LETTER.exec(unit)?.[0]), { onNone: () => unit, onSome: (letter) => (UPPER.test(letter) ? CASES.upper.reference : CASES.lower.reference) });
@@ -126,8 +130,9 @@ const calibrate = (face: Face): Calibration => {
             );
             const interactions = Array.filterMap(rows, ({ first, second, kind, kerning, offset }) => Option.match(sidebearing[kind](first, second), { onNone: () => Result.failVoid, onSome: (sides) => Result.succeed({ kerning, interaction: sides - offset(depth) }) }));
             const spread = Math.sumPrecise(interactions.map(({ interaction }) => interaction ** 2));
-            const scale = prior ?? (spread === 0 ? 0 : Math.min(1, Math.max(0, Math.sumPrecise(interactions.map(({ kerning, interaction }) => kerning * interaction)) / spread)));
-            return { error: interactions.length === 0 ? 0 : Math.sumPrecise(interactions.map(({ kerning, interaction }) => (kerning - scale * interaction) ** 2)) / interactions.length, scale, sidebearing };
+            const scale = prior ?? Option.match(Number.divide(Math.sumPrecise(interactions.map(({ kerning, interaction }) => kerning * interaction)), spread), { onNone: () => 0, onSome: Number.clamp({ minimum: 0, maximum: 1 }) });
+            const error = Option.getOrElse(Number.divide(Math.sumPrecise(interactions.map(({ kerning, interaction }) => (kerning - scale * interaction) ** 2)), interactions.length), () => 0);
+            return { error, scale, sidebearing };
         });
     const xHeight = Option.getOrElse(height.lower, () => 0);
     const refine = (low: number, high: number): number => {
@@ -151,7 +156,7 @@ const calibrate = (face: Face): Calibration => {
             return { depth: refined, ...fitted, residual: Math.sqrt(fitted.error) };
         },
     });
-    const floor = Math.min(0, ...kerned.map(([first, second]) => Math.min(...Profile.measureGaps(profile(first), profile(second), { following: 'right', rise: 0 }).values()) + readStated(first, second)));
+    const floor = Array.min([0, ...kerned.map(([first, second]) => minGap(Profile.measureGaps(profile(first), profile(second), { following: 'right', rise: 0 })) + readStated(first, second))], Order.Number);
     return {
         fit: Option.some({ pairs: kerned.length, residual }),
         kern: ({ text, preceding, following, left, right, side, stated: own, scale: ratio }) => {
@@ -161,8 +166,8 @@ const calibrate = (face: Face): Calibration => {
             return Option.filter(zones[kind], () => LETTER.test(`${leading}${trailing}`) && own === 0 && !face.monospace).pipe(
                 Option.flatMap((zone) => Option.all([measureModel(leading, trailing, zone, scales), spacing(left, right, zone), sidebearing[kind](leading, trailing, scales)])),
                 Option.map(([target, actual, sides]) => {
-                    const touching = Math.min(...Profile.measureGaps(left, right, { following: side, rise: 0 }).values());
-                    const kerning = Math.min(0, Math.max(scale * (target(depth) + sides - actual(depth, 0)), floor - touching));
+                    const touching = minGap(Profile.measureGaps(left, right, { following: side, rise: 0 }));
+                    const kerning = Number.clamp(scale * (target(depth) + sides - actual(depth, 0)), { minimum: floor - touching, maximum: 0 });
                     return { kerning: Math.abs(kerning) < residual ? 0 : kerning, rise: 0 };
                 }),
             );
