@@ -11,21 +11,20 @@ import { Forward } from '#/forward';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Field = number | bigint | boolean | string | Uint8Array | { readonly raw: Uint8Array };
-type SessionOptions<E = never, R = never> = Readonly<{
-    env?: ChildProcess.CommandOptions['env'];
-    stdin?: 'pipe' | Stream.Stream<Uint8Array, E, R> | undefined;
-    pty?:
-        | Readonly<{
-              term?: string | undefined;
-              cols?: number | undefined;
-              rows?: number | undefined;
-              widthPx?: number | undefined;
-              heightPx?: number | undefined;
-              modes?: Uint8Array | undefined;
-          }>
-        | undefined;
-    timeout?: Duration.Input | undefined;
-}>;
+type PtyOptions = {
+    readonly term?: string | undefined;
+    readonly cols?: number | undefined;
+    readonly rows?: number | undefined;
+    readonly widthPx?: number | undefined;
+    readonly heightPx?: number | undefined;
+    readonly modes?: Uint8Array | undefined;
+};
+type SessionOptions<E = never, R = never> = {
+    readonly env?: ChildProcess.CommandOptions['env'];
+    readonly stdin?: 'pipe' | Stream.Stream<Uint8Array, E, R> | undefined;
+    readonly pty?: PtyOptions | undefined;
+    readonly timeout?: Duration.Input | undefined;
+};
 type MuxReply = Data.TaggedEnum<{
     Ok: object;
     Refused: { readonly detail: string };
@@ -593,7 +592,7 @@ const Mux = {
         }
         return Socket.make({ reader: makeScopedReader(pull, rest), writer: rawWriter });
     }, acquireScoped),
-    exec: Effect.fn('Mux.exec')(function* <E = never, R = never>(control: string, subject: string, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: SessionOptions<E, R> & Readonly<{ format?: CommandLine.Format | undefined; closeSignal?: boolean | undefined }>) {
+    exec: Effect.fn('Mux.exec')(function* <E = never, R = never>(control: string, subject: string, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: SessionOptions<E, R> & { readonly format?: CommandLine.Format | undefined; readonly closeSignal?: boolean | undefined }) {
         const line = yield* Effect.fromResult(CommandLine.join(words, { format: options?.format ?? 'posix' }));
         const channel = yield* configureSession(control, subject, options, 'exec', 'exec', line);
         return yield* buildSessionHandle(channel, options?.stdin, options?.closeSignal);

@@ -11,28 +11,43 @@ import { Mux } from '#/mux';
 
 type SubsystemChannel = Effect.Success<ReturnType<typeof Mux.subsystem>>;
 type SendArg = Parameters<SubsystemChannel['send']>[1];
-type Packet = Readonly<{ type: number; payload: Uint8Array }>;
-type Limits = Readonly<{ maxPacketLength: number; maxReadLength: number; maxWriteLength: number; maxOpenHandles: number }>;
-type Attrs = Readonly<{
-    size?: bigint | undefined;
-    uid?: number | undefined;
-    gid?: number | undefined;
-    mode?: number | undefined;
-    atime?: Date | number | undefined;
-    mtime?: Date | number | undefined;
-}>;
-type TransferOptions = Readonly<{
-    followSymlinks?: boolean | undefined;
-    concurrency?: number | undefined;
-}>;
-type TransferContext = Readonly<{
-    isUpload: boolean;
-    localFs: FileSystem.FileSystem;
-    srcPath: Path.Path;
-    dstPath: Path.Path;
-    gate: Semaphore.Semaphore;
-    follow: boolean;
-}>;
+interface Packet {
+    readonly type: number;
+    readonly payload: Uint8Array;
+}
+interface Limits {
+    readonly maxPacketLength: number;
+    readonly maxReadLength: number;
+    readonly maxWriteLength: number;
+    readonly maxOpenHandles: number;
+}
+interface Attrs {
+    readonly size?: bigint | undefined;
+    readonly uid?: number | undefined;
+    readonly gid?: number | undefined;
+    readonly mode?: number | undefined;
+    readonly atime?: Date | number | undefined;
+    readonly mtime?: Date | number | undefined;
+}
+interface TransferOptions {
+    readonly followSymlinks?: boolean | undefined;
+    readonly concurrency?: number | undefined;
+}
+interface TransferContext {
+    readonly isUpload: boolean;
+    readonly localFs: FileSystem.FileSystem;
+    readonly srcPath: Path.Path;
+    readonly dstPath: Path.Path;
+    readonly gate: Semaphore.Semaphore;
+    readonly follow: boolean;
+}
+interface CopyContext {
+    readonly session: Sftp;
+    readonly path: Path.Path;
+    readonly overwrite: boolean;
+    readonly preserveTimestamps: boolean;
+    readonly gate: Semaphore.Semaphore;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -413,7 +428,7 @@ class Sftp {
                     }
                 }
                 const copyPermits = Math.max(1, Math.floor(gateLimit(this.limits.maxOpenHandles, 8) / 2));
-                yield* copyRemoteTree(this, this.path, fromPath, toPath, options?.overwrite ?? false, options?.preserveTimestamps ?? false, Semaphore.makeUnsafe(copyPermits), info);
+                yield* copyRemoteTree({ session: this, path: this.path, overwrite: options?.overwrite ?? false, preserveTimestamps: options?.preserveTimestamps ?? false, gate: Semaphore.makeUnsafe(copyPermits) }, fromPath, toPath, info);
             }),
             copyFile: (fromPath, toPath) => this.copyRemote(fromPath, toPath).pipe(mapFsError('copyFile', fromPath)),
             chmod: (remotePath, mode) => this.setStat(remotePath, { mode }).pipe(mapFsError('chmod', remotePath)),
@@ -902,7 +917,8 @@ const buildFileHandle = Effect.fnUntraced(function* (session: Sftp, remotePath: 
     };
 });
 const applyTimestamps = (session: Sftp, target: string, info: FileSystem.File.Info) => Option.map(info.mtime, (mtime) => session.setStat(target, { atime: Option.getOrElse(info.atime, () => mtime), mtime }).pipe(mapFsError('copy', target))).pipe(Effect.transposeOption, Effect.asVoid);
-const copyRemoteTree = Effect.fnUntraced(function* (session: Sftp, path: Path.Path, fromPath: string, toPath: string, overwrite: boolean, preserveTimestamps: boolean, gate: Semaphore.Semaphore, initialInfo?: FileSystem.File.Info): Effect.fn.Return<void, PlatformError.PlatformError> {
+const copyRemoteTree = Effect.fnUntraced(function* (ctx: CopyContext, fromPath: string, toPath: string, initialInfo?: FileSystem.File.Info): Effect.fn.Return<void, PlatformError.PlatformError> {
+    const { session, path, overwrite, preserveTimestamps, gate } = ctx;
     const info = initialInfo ?? (yield* session.lstat(fromPath).pipe(mapFsError('copy', fromPath)));
     const existingDest = yield* catchMissing(session.lstat(toPath)).pipe(mapFsError('copy', toPath));
     if (!overwrite && Option.isSome(existingDest)) {
@@ -919,7 +935,7 @@ const copyRemoteTree = Effect.fnUntraced(function* (session: Sftp, path: Path.Pa
         const finalMode = effectiveMode(info.mode, 0o755);
         yield* session.makeDirectory(toPath, { recursive: true, mode: finalMode | 0o700 }).pipe(mapFsError('copy', toPath));
         const entries = yield* gate.withPermit(session.readDirectory(fromPath)).pipe(mapFsError('copy', fromPath));
-        yield* Effect.forEach(entries, ({ name }) => copyRemoteTree(session, path, path.join(fromPath, name), path.join(toPath, name), overwrite, preserveTimestamps, gate), { concurrency: 'unbounded', discard: true });
+        yield* Effect.forEach(entries, ({ name }) => copyRemoteTree(ctx, path.join(fromPath, name), path.join(toPath, name)), { concurrency: 'unbounded', discard: true });
         if ((finalMode & 0o700) !== 0o700) {
             yield* session.setStat(toPath, { mode: finalMode }).pipe(mapFsError('copy', toPath));
         }

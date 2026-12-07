@@ -111,11 +111,9 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
             function* <E = never, R = never>(
                 host: Host,
                 words: Array.NonEmptyReadonlyArray<CommandLine.Word>,
-                options?: Readonly<{
-                    env?: ChildProcess.CommandOptions['env'];
-                    stdin?: Stream.Stream<Uint8Array, E, R> | undefined;
-                    timeout?: Duration.Input | undefined;
-                }>,
+                options?: Pick<NonNullable<Parameters<typeof Mux.exec<E, R>>[3]>, 'env' | 'timeout'> & {
+                    readonly stdin?: Stream.Stream<Uint8Array, E, R> | undefined;
+                },
             ) {
                 yield* ensureMaster(host);
                 const { stdout, stderr, exit } = yield* Mux.exec(...peer(host), words, { env: options?.env, stdin: options?.stdin, format: host.shell, timeout: options?.timeout ?? hostTimeout(host) });
@@ -432,7 +430,7 @@ const spawnPipeline = Effect.fnUntraced(function* (command: ChildProcess.PipedCo
     const stages = Array.zip(Array.window(commands, 2), sources);
     const { handles, feeders } = yield* Effect.reduce(
         stages,
-        () => ({ handles: Array.make(firstHandle) as Array.NonEmptyReadonlyArray<ChildProcessSpawner.ChildProcessHandle>, feeders: [] as readonly Fiber.Fiber<void>[] }),
+        (): { readonly handles: Array.NonEmptyReadonlyArray<ChildProcessSpawner.ChildProcessHandle>; readonly feeders: readonly Fiber.Fiber<void>[] } => ({ handles: Array.make(firstHandle), feeders: [] }),
         Effect.fnUntraced(function* (acc, [[prevCommand, next], from]) {
             const prev = Array.lastNonEmpty(acc.handles);
             yield* prev.exitStatus.pipe(Effect.catchCause(failPipeline), Effect.asVoid, Effect.forkScoped);
