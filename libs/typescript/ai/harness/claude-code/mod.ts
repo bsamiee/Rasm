@@ -1,6 +1,7 @@
-import type { Args, Frozen } from 'claude-code';
-import { Array, Cause, Channel, type Context, Effect, Layer, Predicate, Record } from 'effect';
+import type { Args, Frozen, ToolCallResult, ToolSpec } from 'claude-code';
+import { Array, Cause, Channel, type Context, Effect, Layer, Predicate, Record, type Schema, Struct } from 'effect';
 import { Hooks } from '#/host/hooks';
+import type { makeUi } from '#/host/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,7 +14,18 @@ type TurnStepNext = Hooks['TurnStepNext'];
 type TurnStepHook<R> = Hooks<HookEventName, R>['TurnStepHook'];
 type HookTable<R> = Hooks<HookEventName, R>['ModHookTable'];
 type ToolsFor<A> = Hooks<HookEventName, A>['ToolsFor'];
-type Mod<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>> = Hooks<HookEventName, A, never, S, T>['Mod'];
+interface ToolDefinition<D extends Schema.Decoder<unknown, R>, R> extends Omit<ToolSpec, 'name' | 'inputSchema'> {
+    readonly input: D;
+    run(input: NoInfer<D>['Type'], e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>): Effect.Effect<ToolCallResult, Failure, R>;
+}
+interface Mod<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>> {
+    readonly layer?: Layer.Layer<A, Failure, Provided>;
+    readonly hooks?: HookTable<NoInfer<A> | Provided>;
+    readonly tools?: { readonly [K in keyof T]: ToolDefinition<T[K], NoInfer<A> | Provided> };
+    readonly agents?: Record.ReadonlyRecord<string, Hooks['AgentDefinition']>;
+    readonly band?: Pick<NonNullable<Parameters<typeof makeUi<never, NoInfer<A> | Provided>>[1]['band']>, 'press'>;
+    readonly render?: Parameters<typeof makeUi<S, NoInfer<A> | Provided>>[1]['render'];
+}
 type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Hooks<HookEventName, A, Extra, S, T>['FirstMod'];
 type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Hooks<HookEventName, R, B, never, T>['ExtraMod'];
 type CombinedMod<A, S> = Omit<Mod<A, S>, 'layer' | 'hooks'> & {
@@ -42,13 +54,10 @@ const chainTurnStep =
             );
             return outer(e, onward);
         });
-const mergeEvent = <N extends HookEventName, R>(tables: readonly { readonly [K in N]?: Hook<K, R> | undefined }[], name: N): Hook<N, R> | undefined => {
+const chainAll = <H>(hooks: readonly H[], chain: (outer: H, inner: H) => H) => (Array.isReadonlyArrayNonEmpty(hooks) ? hooks.reduce(chain) : undefined);
+const mergeEvent = <N extends HookEventName, R>(tables: readonly { readonly [K in N]?: Hook<K, R> | undefined }[], name: N) => {
     const hooks: readonly Hook<N, R>[] = tables.map((table) => table[name]).filter(Predicate.isNotUndefined);
-    return Array.isReadonlyArrayNonEmpty(hooks) ? hooks.reduce((outer, hook) => chainHook(name, outer, hook)) : undefined;
-};
-const mergeTurnStep = <R>(tables: readonly HookTable<R>[]): TurnStepHook<R> | undefined => {
-    const hooks = tables.map((table) => table['turn.step']).filter(Predicate.isNotUndefined);
-    return Array.isReadonlyArrayNonEmpty(hooks) ? hooks.reduce((outer, hook) => chainTurnStep(outer, hook)) : undefined;
+    return chainAll(hooks, (outer, inner) => chainHook(name, outer, inner));
 };
 const mergeHooks = <R>(tables: readonly HookTable<R>[]): Required<HookTable<R>> => ({
     'session.start': mergeEvent(tables, 'session.start'),
@@ -62,7 +71,7 @@ const mergeHooks = <R>(tables: readonly HookTable<R>[]): Required<HookTable<R>> 
     'plugin.register': mergeEvent(tables, 'plugin.register'),
     'turn.start': mergeEvent(tables, 'turn.start'),
     'turn.complete': mergeEvent(tables, 'turn.complete'),
-    'turn.step': mergeTurnStep(tables),
+    'turn.step': chainAll(tables.map((table) => table['turn.step']).filter(Predicate.isNotUndefined), chainTurnStep),
     'agent.register': mergeEvent(tables, 'agent.register'),
     'agent.offer': mergeEvent(tables, 'agent.offer'),
     'agent.spawn': mergeEvent(tables, 'agent.spawn'),
@@ -120,19 +129,13 @@ function combine<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInpu
     first: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
     ...rest: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[]
 ): CombinedMod<Layer.Success<L | L2>, S> {
-    const tailLayers = rest.map((item): L2 | Layer.Layer<never> => item.layer ?? Layer.empty);
-    const layer = Layer.mergeAll(first.layer ?? Layer.empty, ...tailLayers);
-    const hookTables: readonly HookTable<Layer.Success<L | L2> | Provided>[] = Array.filter([first.hooks, ...rest.map((item) => item.hooks)], Predicate.isNotUndefined);
-    const hooks = mergeHooks(hookTables);
-    const tools: Record.ReadonlyRecord<string, Hooks<HookEventName, Layer.Success<L | L2> | Provided>['ToolDefinition']> = Record.fromEntries([first.tools, ...rest.map((item) => item.tools)].flatMap((declared) => (declared === undefined ? [] : Record.toEntries(declared))));
-    const agents = Record.fromEntries([first.agents, ...rest.map((item) => item.agents)].flatMap((declared) => (declared === undefined ? [] : Record.toEntries(declared))));
+    const mods = Array.prepend(rest, first);
     return {
-        layer,
-        hooks,
-        ...(Record.isEmptyReadonlyRecord(tools) ? {} : { tools }),
-        ...(Record.isEmptyReadonlyRecord(agents) ? {} : { agents }),
-        ...(first.band === undefined ? {} : { band: first.band }),
-        ...(first.render === undefined ? {} : { render: first.render }),
+        layer: Layer.mergeAll(...Array.map(mods, (item): L | L2 | Layer.Layer<never> => item.layer ?? Layer.empty)),
+        hooks: mergeHooks(mods.map((item) => item.hooks).filter(Predicate.isNotUndefined)),
+        tools: Record.fromEntries(mods.flatMap((item) => Record.toEntries(item.tools ?? {}))),
+        agents: Record.fromEntries(mods.flatMap((item) => Record.toEntries(item.agents ?? {}))),
+        ...Struct.pick(first, ['band', 'render']),
     };
 }
 

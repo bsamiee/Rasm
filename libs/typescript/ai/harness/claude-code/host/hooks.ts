@@ -1,8 +1,8 @@
-import type { Args, Chunk, EngineInterface, EventName, EventResult, Frozen, Next, StreamingEventName, StreamNext, ToolCallResult, ToolSpec, TurnStepResult } from 'claude-code';
+import type { Args, Chunk, EngineInterface, EventName, EventResult, Frozen, Next, StreamingEventName, StreamNext, TurnStepResult } from 'claude-code';
 import { type Cause, type Channel, type Effect, Formatter, type Layer, PlatformError, type Record, type Schema } from 'effect';
 import type { Engine } from '#/engine';
 import type { makePlatform } from '#/host/platform';
-import type { makeUi } from '#/host/ui';
+import type { Mod } from '#/mod';
 import type { Ledger } from '#/session/ledger';
 import type { Ui } from '#/ui';
 
@@ -67,26 +67,14 @@ type TurnStepNext = ((input: Frozen<Args<'turn.step'>>) => Channel.Channel<Chunk
 type TurnStepHook<R> = (e: Frozen<Args<'turn.step'>>, next: TurnStepNext) => Channel.Channel<Chunk<'turn.step'>, Failure, EventResult<'turn.step'>, unknown, unknown, unknown, R>;
 type HookTable<R> = { readonly [N in NonStreamingEvent]?: Hook<N, R> | undefined };
 type ModHookTable<R> = { readonly [N in HookEventName]?: Hook<N, R> | undefined } & { readonly 'turn.step'?: TurnStepHook<R> | undefined };
-interface ToolDefinition<D extends Schema.Decoder<unknown, R>, R> extends Omit<ToolSpec, 'name' | 'inputSchema'> {
-    readonly input: D;
-    run(input: NoInfer<D>['Type'], e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>): Effect.Effect<ToolCallResult, Failure, R>;
-}
 interface AgentDefinition extends Omit<Parameters<EngineInterface['agent']['register']>[0], 'name'> {
     readonly isOffered: boolean;
 }
 type ToolsFor<A> = Record.ReadonlyRecord<string, Schema.Decoder<unknown, NoInfer<A> | Provided>>;
-interface ModShape<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>> {
-    readonly layer?: Layer.Layer<A, Failure, Provided>;
-    readonly hooks?: ModHookTable<NoInfer<A> | Provided>;
-    readonly tools?: { readonly [K in keyof T]: ToolDefinition<T[K], NoInfer<A> | Provided> };
-    readonly agents?: Record.ReadonlyRecord<string, AgentDefinition>;
-    readonly band?: Pick<NonNullable<Parameters<typeof makeUi<never, NoInfer<A> | Provided>>[1]['band']>, 'press'>;
-    readonly render?: Parameters<typeof makeUi<S, NoInfer<A> | Provided>>[1]['render'];
-}
-type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Omit<ModShape<NoInfer<A> | NoInfer<Extra>, S, T>, 'layer'> & {
+type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Omit<Mod<NoInfer<A> | NoInfer<Extra>, S, T>, 'layer'> & {
     readonly layer?: Layer.Layer<A, Failure, Provided>;
 };
-type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Omit<ModShape<NoInfer<R> | NoInfer<B>, never, T>, 'band' | 'render' | 'layer'> & {
+type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Omit<Mod<NoInfer<R> | NoInfer<B>, never, T>, 'band' | 'render' | 'layer'> & {
     readonly layer?: Layer.Layer<B, Failure, Provided>;
 };
 type LayerInput = Layer.Layer<never, Failure, Provided>;
@@ -104,10 +92,8 @@ interface Hooks<N extends NonStreamingEvent = NonStreamingEvent, R = never, Extr
     readonly ModHookTable: ModHookTable<R>;
     readonly TurnStepNext: TurnStepNext;
     readonly TurnStepHook: TurnStepHook<R>;
-    readonly ToolDefinition: ToolDefinition<Schema.Decoder<unknown, R>, R>;
     readonly AgentDefinition: AgentDefinition;
     readonly ToolsFor: ToolsFor<R>;
-    readonly Mod: ModShape<R | Extra, S, T>;
     readonly FirstMod: FirstMod<R, Extra, S, T>;
     readonly ExtraMod: ExtraMod<R, Extra, T>;
 }
