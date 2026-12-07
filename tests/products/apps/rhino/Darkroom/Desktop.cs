@@ -316,7 +316,7 @@ internal sealed class Desktop : IDisposable {
     }
 
     private static string Distribution(string name, Version hostBuild) {
-        string folder = Path.Combine(Workspace, ".artifacts", "distribution", name);
+        string folder = Path.Combine(Workspace, ".artifacts", "dotnet", "yak", name);
         IOrderedEnumerable<IGrouping<Version, (string Path, Version Version)>> releases = Directory.GetFiles(folder, "*-rh*-mac.yak")
             .Select(static path => {
                 string release = Path.GetFileNameWithoutExtension(path).Split('-')[^2][2..];
