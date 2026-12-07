@@ -14,10 +14,6 @@ import { Forward } from '#/forward';
 import { Mux } from '#/mux';
 import { Sftp } from '#/sftp';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type SftpOptions = Parameters<typeof Sftp.open>[2];
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const posixEnv = { SHELL: undefined };
@@ -33,7 +29,7 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
     make: Effect.fnUntraced(function* (folder: string) {
         const [spawner, fs, path, hostLocks, configured, active] = yield* Effect.all([ChildProcessSpawner.ChildProcessSpawner, FileSystem.FileSystem, Path.Path, PartitionedSemaphore.make<string>({ permits: 1 }), TxHashMap.empty<string, Destination>(), TxHashMap.empty<string, Destination>()]);
         yield* Schema.decodeEffect(Destination.fields.identity.cases.Key.fields.file)(folder);
-        const peer = (host: Destination) => [host.controlPath(path, folder), host.name] as const;
+        const mux = (host: Destination, timeout?: Duration.Input) => new Mux({ control: host.controlPath(path, folder), subject: host.name, timeout: timeout ?? Option.getOrElse(host.timeout, () => Duration.infinity) });
         const withHostLock = (host: Destination) => hostLocks.withPermit(host.name);
         const writeConfigUnlocked = Effect.fnUntraced(function* (host: Destination) {
             const files = yield* TxHashMap.get(configured, host.name).pipe(Effect.map(Option.filter(Equal.equals(host))), Effect.flatMap(Option.match({ onSome: () => Effect.succeed({}), onNone: () => Effect.fromResult(host.configFiles(path, folder)) })));
@@ -58,39 +54,43 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
                 yield* annotateHost(host);
                 const config = host.configPath(path, folder);
                 const changed = Option.exists(yield* TxHashMap.get(active, host.name), (running) => !Equal.equals(running, host));
-                yield* Mux.terminate(...peer(host), shutdownTimeout).pipe(Effect.ignore, Effect.andThen(TxHashMap.remove(active, host.name)), Effect.when(Effect.succeed(changed)));
+                yield* mux(host, shutdownTimeout)
+                    .terminate()
+                    .pipe(Effect.ignore, Effect.andThen(TxHashMap.remove(active, host.name)), Effect.when(Effect.succeed(changed)));
                 yield* writeConfigUnlocked(host);
                 const dials = Array.append(
                     Array.map(host.route._tag === 'Direct' ? host.route.preferred : [], (candidate) => ({
                         words: Array.make('ssh', '-F', config, '-o', `HostName=${Host.formatHost(candidate.host)}`, ...Option.match(candidate.port, { onNone: () => [], onSome: (port) => ['-o', `Port=${port}`] }), '-o', `ConnectTimeout=${Duration.toSeconds(candidate.timeout)}`, '--', host.name, 'exit'),
                         within: candidate.timeout,
                     })),
-                    { words: Array.make('ssh', '-F', config, '--', host.name, 'exit'), within: hostTimeout(host) },
+                    { words: Array.make('ssh', '-F', config, '--', host.name, 'exit'), within: Option.getOrUndefined(host.timeout) },
                 );
                 const start = Effect.firstSuccessOf(dials.map(({ words, within }) => Effect.provideService(run(words, { within, env: posixEnv, detached: false }), ChildProcessSpawner.ChildProcessSpawner, spawner))).pipe(
                     Effect.catchTags({ ExitError: (exit) => SshError.of({ _tag: 'Unreachable', output: exit.stderr }, host.name)(exit), TimeoutError: SshError.of({ _tag: 'Unreachable' }, host.name) }),
-                    Effect.andThen(Mux.check(...peer(host), hostTimeout(host))),
+                    Effect.andThen(mux(host).check()),
                     Effect.flatMap(Effect.fromOption),
                     Effect.mapError((error) => (Cause.isNoSuchElementError(error) ? SshError.of({ _tag: 'Unreachable', output: 'control master did not stay alive' }, host.name)() : error)),
                 );
-                const pid = yield* Mux.check(...peer(host), hostTimeout(host)).pipe(Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => start })));
+                const pid = yield* mux(host)
+                    .check()
+                    .pipe(Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => start })));
                 yield* TxHashMap.set(active, host.name, host);
                 return pid;
             },
             (effect, host) => withHostLock(host)(effect),
         );
-        const control = (name: string, action: typeof Mux.stop) =>
+        const control = (name: string, action: (master: Mux) => Effect.Effect<void, SshError>) =>
             Effect.fn(name)(
                 function* (host: Destination) {
                     yield* annotateHost(host);
                     yield* TxHashMap.remove(active, host.name);
-                    yield* action(...peer(host), hostTimeout(host));
+                    yield* action(mux(host));
                 },
                 (effect, host) => withHostLock(host)(effect),
             );
-        const dial = Effect.fn('Ssh.dial')((host: Destination, target: Host.HostPort | NetAddress.UnixPathAddress) => Effect.andThen(ensureMaster(host), Mux.dial(...peer(host), target, hostTimeout(host))));
-        const sftp = Effect.fn('Ssh.sftp')((host: Destination, options?: SftpOptions) => Effect.andThen(ensureMaster(host), Sftp.open(...peer(host), { ...options, timeout: options?.timeout ?? hostTimeout(host) })));
-        const fileSystem = Effect.fn('Ssh.fileSystem')((host: Destination, options?: SftpOptions) => Effect.map(sftp(host, options), (session) => session.toFileSystem()));
+        const dial = Effect.fn('Ssh.dial')((host: Destination, target: Host.HostPort | NetAddress.UnixPathAddress) => Effect.andThen(ensureMaster(host), mux(host).dial(target)));
+        const sftp = Effect.fn('Ssh.sftp')((host: Destination, options?: Partial<Pick<Mux, 'timeout'>>) => Effect.andThen(ensureMaster(host), Sftp.open(mux(host, options?.timeout))));
+        const fileSystem = Effect.fn('Ssh.fileSystem')((host: Destination, options?: Partial<Pick<Mux, 'timeout'>>) => Effect.map(sftp(host, options), (session) => session.toFileSystem()));
         const remoteSpawner = (host: Destination): ChildProcessSpawner.ChildProcessSpawner['Service'] => {
             const standard = Effect.fn('Ssh.spawner.spawn')(function* (cmd: ChildProcess.StandardCommand): Effect.fn.Return<ChildProcessSpawner.ChildProcessHandle, PlatformError.PlatformError, Scope.Scope> {
                 const { command, args, options } = cmd;
@@ -138,7 +138,9 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
                 );
                 const pid = yield* ensureMaster(host).pipe(Effect.mapError(mapSpawnerError(command)));
                 const customKill = options.killSignal !== undefined || options.forceKillAfter !== undefined;
-                const session = yield* Mux.exec(...peer(host), words, { env: options.env, stdin: input, format: host.shell, closeSignal: !customKill, timeout: hostTimeout(host) }).pipe(Effect.mapError(mapSpawnerError(command)));
+                const session = yield* mux(host)
+                    .exec(words, { env: options.env, stdin: input, format: host.shell, closeSignal: !customKill })
+                    .pipe(Effect.mapError(mapSpawnerError(command)));
                 const exitFiber = yield* session.exit.pipe(Effect.catchTag('SshError', mapHandleError('exitStatus')), Effect.forkScoped);
                 const exitStatus = Fiber.join(exitFiber);
                 const kill = (killOptions?: ChildProcess.KillOptions) =>
@@ -179,72 +181,74 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
                     unref: Effect.succeed(Effect.void),
                 });
             }, Mux.scoped);
-            const pipeline = Effect.fnUntraced(function* (piped: ChildProcess.PipedCommand) {
-                const { commands, pipeOptions } = flattenCommand(piped);
-                const routes = pipeOptions.map((option) => ({ from: option.from ?? 'stdout', to: option.to ?? 'stdin' }));
-                const sources = yield* Effect.forEach(
-                    routes,
-                    Match.type<Required<ChildProcess.PipeOptions>>().pipe(
-                        Match.when({ to: 'stdin', from: Match.is('stdout', 'stderr', 'all') }, (route) => Effect.succeed(route.from)),
-                        Match.when({ to: 'stdin' }, (route) => badArg(`SSH spawner does not support piping from ${route.from}`)),
-                        Match.orElse((route) => badArg(`SSH spawner does not support piping to ${route.to}`)),
+            return ChildProcessSpawner.make(
+                Match.type<ChildProcess.Command>().pipe(
+                    Match.when(ChildProcess.isStandardCommand, standard),
+                    Match.orElse(
+                        Effect.fnUntraced(function* (piped: ChildProcess.PipedCommand) {
+                            const { commands, pipeOptions } = flattenCommand(piped);
+                            const routes = pipeOptions.map((option) => ({ from: option.from ?? 'stdout', to: option.to ?? 'stdin' }));
+                            const sources = yield* Effect.forEach(
+                                routes,
+                                Match.type<Required<ChildProcess.PipeOptions>>().pipe(
+                                    Match.when({ to: 'stdin', from: Match.is('stdout', 'stderr', 'all') }, (route) => Effect.succeed(route.from)),
+                                    Match.when({ to: 'stdin' }, (route) => badArg(`SSH spawner does not support piping from ${route.from}`)),
+                                    Match.orElse((route) => badArg(`SSH spawner does not support piping to ${route.to}`)),
+                                ),
+                            );
+                            const failure = Deferred.makeUnsafe<never, PlatformError.PlatformError>();
+                            const fail = (cause: Cause.Cause<PlatformError.PlatformError>) => Deferred.failCause(failure, cause);
+                            const first = yield* standard(Array.headNonEmpty(commands));
+                            const { handles, feeders } = yield* Effect.reduce(
+                                Array.zip(Array.window(commands, 2), sources),
+                                (): { readonly handles: Array.NonEmptyReadonlyArray<ChildProcessSpawner.ChildProcessHandle>; readonly feeders: readonly Fiber.Fiber<void>[] } => ({ handles: Array.make(first), feeders: [] }),
+                                Effect.fnUntraced(function* (state, [[previous, next], from]) {
+                                    const upstream = Array.lastNonEmpty(state.handles);
+                                    const other = from === 'stdout' ? 'stderr' : 'stdout';
+                                    const tracked = from !== 'all' && Sink.isSink(isOutputConfig(previous.options[other]) ? previous.options[other].stream : previous.options[other]);
+                                    yield* upstream.exitStatus.pipe(Effect.catchCause(fail), Effect.asVoid, Effect.forkScoped);
+                                    const feeder = yield* upstream[other].pipe(Stream.runDrain, tracked ? Effect.catchCause(fail) : Effect.ignore, Effect.asVoid, Effect.forkScoped, Effect.when(Effect.succeed(from !== 'all')));
+                                    const handle = yield* standard(ChildProcess.make(next.command, next.args, { ...next.options, stdin: { ...(isStdinConfig(next.options.stdin) ? next.options.stdin : {}), stream: upstream[from] } }));
+                                    return { handles: Array.append(state.handles, handle), feeders: [...state.feeders, ...feeder.pipe(Option.filter(Function.constant(tracked)), Option.toArray)] };
+                                }),
+                            );
+                            const last = Array.lastNonEmpty(handles);
+                            const exitStatus = yield* failure.pipe(Deferred.await, Effect.raceFirst(last.exitStatus.pipe(Effect.tap(Fiber.awaitAll(feeders)), Effect.tap(failure.pipe(Deferred.poll, Effect.flatMap(Effect.transposeOption))))), Effect.cached);
+                            return ChildProcessSpawner.makeHandle({
+                                ...last,
+                                exitStatus,
+                                exitCode: exitCodeOf(exitStatus),
+                                isRunning: Effect.suspend(() => (Deferred.isDoneUnsafe(failure) ? failure.pipe(Deferred.await, Effect.as(false)) : last.isRunning)),
+                                stdin: first.stdin,
+                                kill: (killOptions) => Effect.forEach(handles.toReversed(), (handle) => Effect.ignore(handle.kill(killOptions)), { discard: true }),
+                                unref: Effect.map(
+                                    Effect.forEach(handles, (handle) => handle.unref),
+                                    (rerefs) => Effect.all(rerefs.toReversed(), { discard: true }),
+                                ),
+                            });
+                        }, Mux.scoped),
                     ),
-                );
-                const failure = Deferred.makeUnsafe<never, PlatformError.PlatformError>();
-                const fail = (cause: Cause.Cause<PlatformError.PlatformError>) => Deferred.failCause(failure, cause);
-                const first = yield* standard(Array.headNonEmpty(commands));
-                const { handles, feeders } = yield* Effect.reduce(
-                    Array.zip(Array.window(commands, 2), sources),
-                    (): { readonly handles: Array.NonEmptyReadonlyArray<ChildProcessSpawner.ChildProcessHandle>; readonly feeders: readonly Fiber.Fiber<void>[] } => ({ handles: Array.make(first), feeders: [] }),
-                    Effect.fnUntraced(function* (state, [[previous, next], from]) {
-                        const upstream = Array.lastNonEmpty(state.handles);
-                        const other = from === 'stdout' ? 'stderr' : 'stdout';
-                        const tracked = from !== 'all' && Sink.isSink(isOutputConfig(previous.options[other]) ? previous.options[other].stream : previous.options[other]);
-                        yield* upstream.exitStatus.pipe(Effect.catchCause(fail), Effect.asVoid, Effect.forkScoped);
-                        const feeder = yield* upstream[other].pipe(Stream.runDrain, tracked ? Effect.catchCause(fail) : Effect.ignore, Effect.asVoid, Effect.forkScoped, Effect.when(Effect.succeed(from !== 'all')));
-                        const handle = yield* standard(ChildProcess.make(next.command, next.args, { ...next.options, stdin: { ...(isStdinConfig(next.options.stdin) ? next.options.stdin : {}), stream: upstream[from] } }));
-                        return { handles: Array.append(state.handles, handle), feeders: [...state.feeders, ...feeder.pipe(Option.filter(Function.constant(tracked)), Option.toArray)] };
-                    }),
-                );
-                const last = Array.lastNonEmpty(handles);
-                const exitStatus = yield* failure.pipe(Deferred.await, Effect.raceFirst(last.exitStatus.pipe(Effect.tap(Fiber.awaitAll(feeders)), Effect.tap(failure.pipe(Deferred.poll, Effect.flatMap(Effect.transposeOption))))), Effect.cached);
-                return ChildProcessSpawner.makeHandle({
-                    ...last,
-                    exitStatus,
-                    exitCode: exitCodeOf(exitStatus),
-                    isRunning: Effect.suspend(() => (Deferred.isDoneUnsafe(failure) ? failure.pipe(Deferred.await, Effect.as(false)) : last.isRunning)),
-                    stdin: first.stdin,
-                    kill: (killOptions) => Effect.forEach(handles.toReversed(), (handle) => Effect.ignore(handle.kill(killOptions)), { discard: true }),
-                    unref: Effect.map(
-                        Effect.forEach(handles, (handle) => handle.unref),
-                        (rerefs) => Effect.all(rerefs.toReversed(), { discard: true }),
-                    ),
-                });
-            }, Mux.scoped);
-            return ChildProcessSpawner.make((command) => (ChildProcess.isStandardCommand(command) ? standard(command) : pipeline(command)));
+                ),
+            );
         };
         return {
             configure,
-            status: Effect.fn('Ssh.status')((host: Destination) => Effect.andThen(annotateHost(host), Mux.check(...peer(host), hostTimeout(host)))),
-            info: Effect.fn('Ssh.info')((host: Destination, name: Parameters<typeof Mux.info>[2]) => Effect.andThen(annotateHost(host), Mux.info(...peer(host), name, hostTimeout(host)))),
-            stop: control('Ssh.stop', Mux.stop),
-            terminate: control('Ssh.terminate', Mux.terminate),
+            status: Effect.fn('Ssh.status')((host: Destination) => Effect.andThen(annotateHost(host), mux(host).check())),
+            info: Effect.fn('Ssh.info')((host: Destination, name: Parameters<Mux['info']>[0]) => Effect.andThen(annotateHost(host), mux(host).info(name))),
+            stop: control('Ssh.stop', (master) => master.stop()),
+            terminate: control('Ssh.terminate', (master) => master.terminate()),
             dial,
-            exec: Effect.fn('Ssh.exec')(<E = never, R = never>(host: Destination, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: Omit<NonNullable<Parameters<typeof Mux.exec<E, R>>[3]>, 'format' | 'closeSignal'>) =>
-                Effect.andThen(ensureMaster(host), Mux.exec(...peer(host), words, { ...options, format: host.shell, timeout: options?.timeout ?? hostTimeout(host) })),
+            exec: Effect.fn('Ssh.exec')(<E = never, R = never>(host: Destination, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: Omit<NonNullable<Parameters<typeof Mux.prototype.exec<E, R>>[1]>, 'format' | 'closeSignal'> & Partial<Pick<Mux, 'timeout'>>) =>
+                Effect.andThen(ensureMaster(host), mux(host, options?.timeout).exec(words, { ...options, format: host.shell })),
             ),
-            shell: Effect.fn('Ssh.shell')(<E = never, R = never>(host: Destination, options?: Parameters<typeof Mux.shell<E, R>>[2]) => Effect.andThen(ensureMaster(host), Mux.shell(...peer(host), { ...options, timeout: options?.timeout ?? hostTimeout(host) }))),
-            run: Effect.fn('Ssh.run')(<E = never, R = never>(host: Destination, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: Pick<NonNullable<Parameters<typeof Mux.exec<E, R>>[3]>, 'env' | 'timeout'> & { readonly stdin?: Stream.Stream<Uint8Array, E, R> | undefined }) =>
-                Mux.withTimeout(
-                    Effect.gen(function* () {
-                        yield* ensureMaster(host);
-                        const { stdout, stderr, exit } = yield* Mux.exec(...peer(host), words, { env: options?.env, stdin: options?.stdin, format: host.shell, timeout: options?.timeout ?? hostTimeout(host) });
-                        const [out, err, reason] = yield* Effect.all([stdout.pipe(Stream.decodeText, Stream.mkString), stderr.pipe(Stream.decodeText, Stream.mkString), exit], { concurrency: 'unbounded' });
-                        return reason._tag === 'Exited' && reason.code === 0 ? out : yield* ExitError.of({ command: CommandLine.display(words, { format: host.shell }), reason, stdout: out, stderr: err });
-                    }).pipe(Effect.scoped),
-                    host.name,
-                    options?.timeout ?? Duration.infinity,
-                ),
+            shell: Effect.fn('Ssh.shell')(<E = never, R = never>(host: Destination, options?: NonNullable<Parameters<typeof Mux.prototype.shell<E, R>>[0]> & Partial<Pick<Mux, 'timeout'>>) => Effect.andThen(ensureMaster(host), mux(host, options?.timeout).shell(options))),
+            run: Effect.fn('Ssh.run')(<E = never, R = never>(host: Destination, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: Pick<NonNullable<Parameters<typeof Mux.prototype.exec<E, R>>[1]>, 'env'> & Partial<Pick<Mux, 'timeout'>> & { readonly stdin?: Stream.Stream<Uint8Array, E, R> | undefined }) =>
+                Effect.gen(function* () {
+                    yield* ensureMaster(host);
+                    const { stdout, stderr, exit } = yield* mux(host, options?.timeout).exec(words, { env: options?.env, stdin: options?.stdin, format: host.shell });
+                    const [out, err, reason] = yield* Effect.all([stdout.pipe(Stream.decodeText, Stream.mkString), stderr.pipe(Stream.decodeText, Stream.mkString), exit], { concurrency: 'unbounded' });
+                    return reason._tag === 'Exited' && reason.code === 0 ? out : yield* ExitError.of({ command: CommandLine.display(words, { format: host.shell }), reason, stdout: out, stderr: err });
+                }).pipe(Effect.scoped, Effect.timeoutOrElse({ duration: options?.timeout ?? Duration.infinity, orElse: SshError.of({ _tag: 'Unreachable' }, host.name) })),
             ),
             spawn: Effect.fn('Ssh.spawn')(function* (host: Destination, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: ChildProcess.CommandOptions) {
                 const sendEnv = yield* Effect.filterOrFail(
@@ -262,9 +266,8 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
             }),
             forward: Effect.fn('Ssh.forward')(function* (host: Destination, spec: Forward) {
                 yield* ensureMaster(host);
-                return yield* Forward.matchOrElse(spec, { Local: ({ bind, connect }) => serveBridge(bind, host.name, dial(host, connect)).pipe(Effect.as(spec)) }, (remote) =>
-                    Mux.proxy(...peer(host), hostTimeout(host)).pipe(Effect.andThen(Effect.acquireRelease(Mux.forward(...peer(host), remote, hostTimeout(host)), Function.constant(Effect.ignore(Mux.cancel(...peer(host), remote, hostTimeout(host))))))),
-                );
+                const master = mux(host);
+                return yield* Forward.matchOrElse(spec, { Local: ({ bind, connect }) => serveBridge(bind, host.name, dial(host, connect)).pipe(Effect.as(spec)) }, (remote) => master.proxy().pipe(Effect.andThen(Effect.acquireRelease(master.forward(remote), Function.constant(Effect.ignore(master.cancel(remote)))))));
             }, Mux.scoped),
             tunnel: Effect.fn('Ssh.tunnel')(function* (host: Destination, connect: Host.HostPort | NetAddress.UnixPathAddress, bindHost: Host.HostInput = '127.0.0.1') {
                 const bind = yield* Effect.fromResult(
@@ -279,7 +282,7 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
             }, Mux.scoped),
             sftp,
             fileSystem,
-            fileSystemLayer: (host: Destination, options?: SftpOptions) => Layer.effect(FileSystem.FileSystem, fileSystem(host, options)),
+            fileSystemLayer: (host: Destination, options?: Partial<Pick<Mux, 'timeout'>>) => Layer.effect(FileSystem.FileSystem, fileSystem(host, options)),
             spawner: remoteSpawner,
             spawnerLayer: (host: Destination) => Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, remoteSpawner(host)),
         } as const;
@@ -298,7 +301,7 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
             Effect.flatMap((text) => fs.makeTempDirectoryScoped({ directory: '/tmp', prefix: text })),
         );
         const ssh = yield* Ssh.make(folder);
-        yield* Effect.addFinalizer(() => fs.readDirectory(folder).pipe(Effect.flatMap(Effect.forEach((name) => Effect.ignore(Mux.terminate(path.join(folder, name, 'control'), name, shutdownTimeout)), { concurrency: 'unbounded', discard: true })), Effect.ignore));
+        yield* Effect.addFinalizer(() => fs.readDirectory(folder).pipe(Effect.flatMap(Effect.forEach((name) => Effect.ignore(new Mux({ control: path.join(folder, name, 'control'), subject: name, timeout: shutdownTimeout }).terminate()), { concurrency: 'unbounded', discard: true })), Effect.ignore));
         return ssh;
     });
 
@@ -307,7 +310,6 @@ class Ssh extends Context.Service<Ssh>()('@rasm/ssh/client/Ssh', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hostTimeout = (host: Destination) => Option.getOrUndefined(host.timeout);
 const annotateHost = (host: Destination) => Effect.annotateCurrentSpan(ATTR_SERVER_ADDRESS, host.name);
 const badArg = (description: string, cause?: unknown) => PlatformError.badArgument({ module: 'ChildProcessSpawner', method: 'spawn', description, ...(cause === undefined ? {} : { cause }) });
 const refuse = (rows: readonly (readonly [boolean, string])[]) =>

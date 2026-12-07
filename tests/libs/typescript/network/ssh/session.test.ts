@@ -151,7 +151,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             assert.strictEqual(err, 'err-line\n');
             assert.deepStrictEqual(code, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) });
             const ptySession = yield* ssh.exec(host, ['sh', '-c', 'stty size'], { pty: { term: 'xterm-256color', cols: 100, rows: 35 } });
-            yield* ptySession.resize(120, 40);
+            yield* ptySession.resize({ cols: 120, rows: 40 });
             const [ptyOut, ptyCode] = yield* Effect.all([ptySession.stdout.pipe(Stream.decodeText, Stream.mkString), ptySession.exit], { concurrency: 'unbounded' });
             assert.deepStrictEqual(ptyCode, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) });
             assert.isTrue(ptyOut.includes('35 100') || ptyOut.includes('40 120'));
@@ -230,10 +230,10 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             yield* Layer.launch(serverEndpoint.serveSocket().pipe(Layer.provide(serverHandlers), Layer.provide(Layer.succeed(SocketServer.SocketServer, rpcServer)))).pipe(Effect.forkScoped);
             const remoteTcp = yield* ssh.forward(host, yield* Forward.remote('127.0.0.1:0', `127.0.0.1:${localPort}`));
             assert.strictEqual(remoteTcp._tag, 'Remote');
-            const { bind: remoteAddr } = remoteTcp;
-            assertTrue(Host.isHostPort(remoteAddr), 'the remote TCP forward must bind to a host and port');
-            assert.isAbove(remoteAddr.port, 0);
-            const dialTcpSocket = yield* ssh.dial(host, remoteAddr);
+            const { bind } = remoteTcp;
+            assertTrue(Host.isHostPort(bind), 'the remote TCP forward must bind to a host and port');
+            assert.isAbove(bind.port, 0);
+            const dialTcpSocket = yield* ssh.dial(host, bind);
             const dialTcpClient = yield* serverEndpoint.clientSocket().pipe(Effect.provideService(Socket.Socket, dialTcpSocket));
             assert.strictEqual(yield* dialTcpClient.echo({ message: 'via-dial-tcp' }), 'echo:via-dial-tcp');
             const counts = yield* dialTcpClient.count({ upTo: 4 }).pipe(Stream.runCollect);
@@ -245,11 +245,11 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sessions,
             const dialUnixSocket = yield* ssh.dial(host, NetAddress.unixPathAddress(remoteUnixPath));
             const dialUnixClient = yield* serverEndpoint.clientSocket().pipe(Effect.provideService(Socket.Socket, dialUnixSocket));
             assert.strictEqual(yield* dialUnixClient.echo({ message: 'via-dial-unix' }), 'echo:via-dial-unix');
-            const tunnelAddr = yield* ssh.tunnel(host, remoteAddr);
+            const tunnelAddr = yield* ssh.tunnel(host, bind);
             assert.isAbove(tunnelAddr.port, 0);
             const tunnelClient = yield* serverEndpoint.clientSocket().pipe(Effect.provide(layerNet({ host: Host.formatHost(tunnelAddr.host), port: tunnelAddr.port })));
             assert.strictEqual(yield* tunnelClient.echo({ message: 'via-tunnel' }), 'echo:via-tunnel');
-            const spawnerClient = yield* serverEndpoint.clientSubprocess(ChildProcess.make('nc', ['127.0.0.1', `${remoteAddr.port}`]).pipe(Effect.provide(ssh.spawnerLayer(host))));
+            const spawnerClient = yield* serverEndpoint.clientSubprocess(ChildProcess.make('nc', ['127.0.0.1', `${bind.port}`]).pipe(Effect.provide(ssh.spawnerLayer(host))));
             assert.strictEqual(yield* spawnerClient.echo({ message: 'via-spawner' }), 'echo:via-spawner');
             const spawnerCounts = yield* spawnerClient.count({ upTo: 3 }).pipe(Stream.runCollect);
             assert.deepStrictEqual(spawnerCounts, [1, 2, 3]);

@@ -1,7 +1,7 @@
 import { layerPosix } from '@effect/platform-node/NodePath';
 import { ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import { SshReader } from '@peculiar/ssh';
-import { Array, ByteSize, Bytes, Context, Deferred, Duration, Effect, FileSystem, Function, HashMap, Layer, Match, Option, Order, Path, type PlatformError, type Record, Result, type Scope, Semaphore, Sink, Stream, Struct, TxRef } from 'effect';
+import { Array, ByteSize, Bytes, Context, Deferred, Effect, FileSystem, Function, HashMap, Layer, Match, Option, Order, Path, type PlatformError, type Record, Result, type Scope, Semaphore, Sink, Stream, Struct, TxRef } from 'effect';
 import { SshError } from '#/errors';
 import { Mux } from '#/mux';
 import { SftpFileSystem } from '#/sftp-filesystem';
@@ -10,7 +10,7 @@ import { TreeTransfer } from '#/tree-transfer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type SubsystemChannel = Effect.Success<ReturnType<typeof Mux.subsystem>>;
+type SubsystemChannel = Effect.Success<ReturnType<Mux['subsystem']>>;
 type SendArg = Parameters<SubsystemChannel['send']>[1];
 type Attrs = Parameters<typeof SftpWire.encodeAttrs>[0];
 type Limits = typeof SftpWire.protocol.defaultLimits;
@@ -54,21 +54,20 @@ class Sftp {
 
     // --- [CONSTRUCTORS]
 
-    static readonly open = Effect.fn('Sftp.open')(function* (control: string, subject: string, options?: { readonly timeout?: Duration.Input | undefined }) {
-        const timeout = options?.timeout ?? Duration.infinity;
-        const [channel, posixContext] = yield* Effect.all([Mux.subsystem(control, subject, 'sftp', { maxFrame: maxFrameHardCap, timeout }), Layer.build(layerPosix)]);
+    static readonly open = Effect.fn('Sftp.open')(function* (mux: Mux) {
+        const [channel, posixContext] = yield* Effect.all([mux.subsystem('sftp', maxFrameHardCap), Layer.build(layerPosix)]);
         const path = Context.get(posixContext, Path.Path);
         const handshake = Effect.gen(function* () {
             yield* channel.send(packet.init, SftpWire.protocol.version);
-            const extensions = yield* Effect.fromResult(SftpWire.parseVersionFrame(yield* channel.nextFrame, subject, (bytes) => new SshReader(bytes)));
-            const session = new Sftp(channel, subject, path, extensions);
+            const extensions = yield* Effect.fromResult(SftpWire.parseVersionFrame(yield* channel.nextFrame, mux.subject, (bytes) => new SshReader(bytes)));
+            const session = new Sftp(channel, mux.subject, path, extensions);
             const close = () => session.failAll(session.sessionClosed());
             yield* Effect.addFinalizer(close);
             yield* Effect.forever(session.dispatchOnce).pipe(Effect.catch(session.failAll), Effect.tapCause(Effect.logError), Effect.ensuring(Effect.suspend(close)), Effect.forkScoped);
             session.negotiatedLimits = session.hasExt(ext.limits) ? yield* session.rpcDecode(packet.extended, packet.extendedReply, 'malformed limits reply', SftpWire.readLimits, ext.limits).pipe(Effect.catchReason('SshError', 'Sftp', Function.constant(Effect.succeed(defaultLimits)))) : defaultLimits;
             return session;
         });
-        return yield* Mux.withTimeout(handshake, subject, timeout);
+        return yield* Effect.timeoutOrElse(handshake, { duration: mux.timeout, orElse: SshError.of({ _tag: 'Unreachable' }, mux.subject) });
     }, Mux.scoped);
 
     private constructor(channel: SubsystemChannel, subject: string, path: Path.Path, extensions: Record.ReadonlyRecord<string, string>) {

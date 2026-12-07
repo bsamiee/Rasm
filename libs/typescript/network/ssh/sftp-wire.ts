@@ -2,7 +2,6 @@ import { constants } from 'node:fs';
 import { type SshReader, SshWriter } from '@peculiar/ssh';
 import { Array, ByteSize, DateTime, Effect, type FileSystem, Function, Option, Order, Predicate, Record, Result } from 'effect';
 import { SshError } from '#/errors';
-import { Mux } from '#/mux';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -155,8 +154,8 @@ const readAttrs = (reader: SshReader): FileSystem.File.Info => {
     const [atime, mtime] = (mask & protocol.attr.acmodtime) === 0 ? ([Option.none<Date>(), Option.none<Date>()] as const) : ([DateTime.fromEpochSeconds(reader.readUint32()).pipe(DateTime.toDateUtc, Option.some), DateTime.fromEpochSeconds(reader.readUint32()).pipe(DateTime.toDateUtc, Option.some)] as const);
     const extendedCount = (mask & protocol.attr.extended) === 0 ? 0 : reader.readUint32();
     globalThis.Array.from({ length: extendedCount }).forEach(() => {
-        Mux.readLengthBytes(reader);
-        Mux.readLengthBytes(reader);
+        reader.readMpInt();
+        reader.readMpInt();
     });
     return {
         type: fileTypes.get(mode & constants.S_IFMT) ?? 'Unknown',
@@ -176,7 +175,7 @@ const readAttrs = (reader: SshReader): FileSystem.File.Info => {
     };
 };
 
-const readHandle = (reader: SshReader) => Result.try(() => Mux.readLengthBytes(reader));
+const readHandle = (reader: SshReader) => Result.try(() => reader.readMpInt());
 
 const readAttrsResult = (reader: SshReader) => Result.try(() => readAttrs(reader));
 
