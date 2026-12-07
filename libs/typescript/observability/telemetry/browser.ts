@@ -196,7 +196,7 @@ class BrowserTelemetry extends Context.Service<
                                 Option.toArray,
                             ),
                             ...reader.pipe(
-                                Option.map(({ reader: metricReader, config }) => Layer.provide(OtelMetrics.layer(Function.constant(metricReader), { temporality: config.temporality, shutdownTimeout }), Resource.layer(resource))),
+                                Option.map((current) => Layer.provide(OtelMetrics.layer(Function.constant(current.reader), { temporality: current.config.temporality, shutdownTimeout }), Resource.layer(resource))),
                                 Option.toArray,
                             ),
                             ...reader.pipe(

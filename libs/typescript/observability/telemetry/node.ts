@@ -59,8 +59,8 @@ const warnFailure = (error: Cause.UnknownError) => Effect.logWarning(error.messa
 const isInterrupted = (exit: Exit.Exit<unknown, unknown>) => Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause);
 const readPositiveInt = (variable: string, fallback: number) => Config.schema(PositiveInt, variable).pipe(Effect.orElseSucceed(Function.constant(fallback)));
 const readDiagLevel = Config.schema(Token, 'OTEL_LOG_LEVEL').pipe(Effect.map(diagLogLevelFromString), Effect.filterOrFail(Predicate.isNotUndefined), Effect.orElseSucceed(Function.constant(DiagLogLevel.WARN)));
-const temporalityOf = (preference: string | null | undefined) =>
-    Option.fromNullishOr(preference).pipe(
+const temporalityOf = (preference: unknown) =>
+    Option.liftPredicate(preference, Predicate.isString).pipe(
         Option.flatMap((key) => Record.get(TEMPORALITIES, key)),
         Option.getOrElse(Function.constant<OtelMetrics.TemporalityPreference>('cumulative')),
     );
@@ -263,7 +263,7 @@ const startFromConfigFile = Effect.fnUntraced(function* (configFile: string, opt
         startSdk({
             start: () =>
                 startNodeSdk({
-                    componentProviderRegistries: [{ MetricProducer: { effect: (_registry, properties) => Effect.runSyncWith(producers)(OtelMetrics.makeProducer(properties['temporality'] === 'delta' ? 'delta' : 'cumulative')) } }] satisfies StartSdkFromConfigOptions['componentProviderRegistries'],
+                    componentProviderRegistries: [{ MetricProducer: { effect: (_registry, properties) => Effect.runSyncWith(producers)(OtelMetrics.makeProducer(temporalityOf(properties['temporality']))) } }] satisfies StartSdkFromConfigOptions['componentProviderRegistries'],
                     customizeConfig,
                 }),
             signals: { ...Struct.pick(OtelRuntime.slots, ['trace', 'metrics', 'logs']), config: { read: () => config.getConfigProvider(), disable: () => config.disable() } },
@@ -335,17 +335,17 @@ const envContextLayer = Layer.unwrap(
 );
 
 const layer = (options: NodeOptions): Layer.Layer<never> => {
-    const { resource, file } = options;
-    const path = Option.map(Option.fromUndefinedOr(file), Struct.get('path'));
+    const { resource } = options;
+    const file = Option.fromUndefinedOr(options.file);
     const record = LogRecord.make({ ...resource, attributes: { [ATTR_PROCESS_PID]: process.pid, ...resource.attributes } });
     const json = Logger.map(record, Formatter.formatJson);
     const pretty = Logger.consolePrettyTty();
     const sinks: NonNullable<NodeOptions['sinks']> =
         options.sinks ??
-        Option.match(Option.fromUndefinedOr(file), {
+        Option.match(file, {
             onNone: () => [Logger.withConsoleError(json)],
-            onSome: ({ path: target, rotation }) => [
-                RotatingFile.toLogger(json, target, rotation),
+            onSome: ({ path, rotation }) => [
+                RotatingFile.toLogger(json, path, rotation),
                 ...Array.liftPredicate(() => process.stderr.isTTY)(
                     Logger.make((entry: Logger.Options<unknown>) => {
                         Array.liftPredicate(({ logLevel }: Logger.Options<unknown>) => LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn'))(entry).forEach(pretty.log);
@@ -355,7 +355,7 @@ const layer = (options: NodeOptions): Layer.Layer<never> => {
         });
     const hooks = Effect.gen(function* () {
         const services = yield* Effect.context<never>();
-        const report = { compact: true, excludeEnv: true, reportOnFatalError: true, reportOnUncaughtException: true, ...Option.match(path, { onNone: () => ({ filename: 'stderr' }), onSome: (target) => ({ directory: dirname(target), filename: `${parse(target).name}.report.json` }) }) };
+        const report = { compact: true, excludeEnv: true, reportOnFatalError: true, reportOnUncaughtException: true, ...Option.match(file, { onNone: () => ({ filename: 'stderr' }), onSome: ({ path }) => ({ directory: dirname(path), filename: `${parse(path).name}.report.json` }) }) };
         const before = Struct.pick(process.report, Struct.keys(report));
         const reportUncaught = (...[error, origin]: ProcessEventMap['uncaughtExceptionMonitor']) => Cause.die(error).pipe(Effect.logFatal, Effect.annotateLogs({ origin }), Effect.runSyncWith(services)<void, never>);
         yield* Effect.acquireRelease(
