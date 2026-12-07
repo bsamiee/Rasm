@@ -55,9 +55,7 @@
         "flatbush": "catalog:",
         "flo-bezier3": "catalog:",
         "flo-boolean": "catalog:",
-        "flo-graham-scan": "catalog:",
         "flo-mat": "catalog:",
-        "flo-vector2d": "catalog:",
         "svg-path-commander": "catalog:",
         "transformation-matrix": "catalog:"
     },

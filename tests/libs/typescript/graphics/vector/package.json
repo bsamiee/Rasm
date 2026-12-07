@@ -9,6 +9,7 @@
         "@types/node": "catalog:",
         "clipper2-ts": "catalog:",
         "effect": "catalog:",
+        "transformation-matrix": "catalog:",
         "vitest": "catalog:"
     }
 }
