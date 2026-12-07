@@ -36,12 +36,17 @@ Each host embeds one primary scripting runtime, and unlinked commands execute so
 
 Source files separate by runtime suffix to enforce compiler library sets and bundle boundaries:
 
-| [INDEX] | [SUFFIX]      | [RUNTIME]             | [TARGET_AND_LIB]                                       | [BOUNDARIES]                        |
-| :-----: | :------------ | :-------------------- | :----------------------------------------------------- | :---------------------------------- |
-|  [01]   | `*.node.ts`   | Node tooling          | `types: ["node"]`, Effect, `node:*`                    | Node APIs, bridges, compiler tools  |
-|  [02]   | `*.shared.ts` | Shared contracts      | `lib: ["es2023", "dom"]`, `types: []`                  | Pure Effect/Schema, no `node:*`/DOM |
-|  [03]   | `*.ts`        | UXP host              | `chrome118`, `es2023`, `es2024.*` (-`promise`), `dom`  | CJS bundle, `adobe:*`, no `node:*`  |
-|  [04]   | `*.es5.ts`    | ExtendScript, Acrobat | `lib: ["es5"]`, IIFE, swc `ie: "6"` or `firefox: "24"` | No Effect, ES5 polyfills, rewrites  |
+| [INDEX] | [SUFFIX]      | [RUNTIME]             | [TARGET_AND_LIB]                                       | [BOUNDARIES]                       |
+| :-----: | :------------ | :-------------------- | :----------------------------------------------------- | :--------------------------------- |
+|  [01]   | `*.node.ts`   | Node tooling          | `types: ["node"]`, Effect, `node:*`                    | Node APIs, bridges, compiler tools |
+|  [02]   | `*.shared.ts` | Shared contracts      | `lib: ["es2023"]` (`"dom"` for `URL`), `types: []`     | Pure Effect/Schema, no host DOM    |
+|  [03]   | `*.ts`        | UXP host              | `chrome118`, `es2023`, `es2024.*` (-`promise`), `dom`  | CJS bundle, `adobe:*`, no `node:*` |
+|  [04]   | `*.es5.ts`    | ExtendScript, Acrobat | `lib: ["es5"]`, IIFE, swc `ie: "6"` or `firefox: "24"` | No Effect, ES5 polyfills, rewrites |
+
+Node tooling (`*.node.ts`) runtime boundaries:
+- `typescript/sync` runs build-time declaration extraction under `with { type: 'macro' }`, while `typescript/async` serves live checking
+- `node:module` `SourceMap.findEntry` maps lowered ExtendScript and Acrobat thrown lines back to caller source lines
+- `UserDirectories` (`effect/persistence`) resolves tool config/cache/state via XDG variables, distinct from fixed Adobe host paths
 
 UXP runs each plugin and script in one `chrome118` V8 context inside an Adobe host. `require` resolves only the running host DOM module, `uxp.host.name` names that host, and cross-host code takes host operations as arguments.
 
@@ -57,7 +62,8 @@ UXP runtime exclusions and host differences:
 - `chrome118` supports `Object.groupBy` and regex flag `v`, omitting `Promise.withResolvers`, `Set` algebra methods, `Array.fromAsync`, and `using`
 - Absent APIs: `node:*`, `Buffer`, `MessageChannel`, `Worker`, `structuredClone`, `Error.isError` (`Predicate.isError`), `Temporal` (`DateTime`)
 - Iterator helpers (`Iterator.zip`, `Iterator.concat`, `.map`, `.toArray`) are absent; use `Array` operations
-- `RegExp.escape`, `Map.getOrInsert`, `Map.getOrInsertComputed`, `Math.sumPrecise`, `Promise.try`, and `Uint8Array` base64/hex methods are absent
+- `RegExp.escape`, `Map.getOrInsert`, `Map.getOrInsertComputed`, `Math.sumPrecise`, and `Promise.try` are absent
+- `Uint8Array.{fromBase64,toBase64,fromHex,toHex}` are absent; use `Base64` and `Hex` from `effect/encoding`
 - `URL.canParse` requires `core-js/modules/web.url.can-parse.js`; `TextEncoder` and `TextDecoder` inject from `@exodus/bytes/encoding-lite.js`
 - `process.hrtime.bigint` returns a number; host `Clock` computes monotonic nanoseconds via `performance.now()` and wall time via `currentTimeMillis`
 - `fs` holds synchronous reads, `writeFileSync` (call on default import), and `lstatSync`, omitting `existsSync`, `mkdirSync`, `statSync`
@@ -84,25 +90,59 @@ Hosts show nothing for a rejected command, and Photoshop logs nothing for it. On
 import fs from 'adobe:fs';
 import uxp, { entrypoints } from 'adobe:uxp';
 
-type PanelHandler<F> = (root: HTMLElement, fork: <A, X>(work: Effect.Effect<A, X, UxpHost | UxpPlugin>) => void) => Effect.Effect<void, F, Scope.Scope | UxpHost | UxpPlugin>;
-
 const MANIFEST_PATH = 'plugin:/manifest.json';
-const ManifestIdentity = Schema.fromJsonString(Schema.Struct({ id: Schema.NonEmptyString, host: Schema.Struct({ app: Schema.NonEmptyString }) }));
-const Entrypoints = Schema.Struct({ setup: Schema.declare(Predicate.isFunction) });
+
+class PluginIdentity extends Schema.Class<PluginIdentity>('PluginIdentity')({
+    id: Schema.NonEmptyString,
+    host: Schema.Struct({ app: Schema.NonEmptyString }),
+}) {}
+const ManifestIdentity = Schema.fromJsonString(PluginIdentity);
+const Entrypoints = Schema.declare(
+    (value: unknown): value is { readonly setup: (config: Pick<Parameters<typeof entrypoints.setup>[0], 'plugin' | 'commands' | 'panels'>) => void } =>
+        Predicate.hasProperty(value, 'setup') && Predicate.isFunction(value.setup),
+);
 const HostElement = Schema.instanceOf(HTMLElement);
+
+class HostRuntime extends Context.Service<HostRuntime, { readonly uxp: typeof uxp; readonly fs: typeof fs }>()('adobe/HostRuntime') {
+    static readonly layer = (modules: HostRuntime['Service']) =>
+        Layer.mergeAll(
+            Effect.map(Clock.Clock, (base) => {
+                const nanos = {
+                    currentTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(base.currentTimeMillisUnsafe()),
+                    monotonicTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(performance.now()),
+                };
+                return {
+                    ...nanos,
+                    currentTimeMillisUnsafe: base.currentTimeMillisUnsafe.bind(base),
+                    currentTimeMillis: base.currentTimeMillis,
+                    sleep: base.sleep.bind(base),
+                    currentTimeNanos: Effect.sync(nanos.currentTimeNanosUnsafe),
+                    monotonicTimeNanos: Effect.sync(nanos.monotonicTimeNanosUnsafe),
+                };
+            }).pipe(Layer.effect(Clock.Clock)),
+            Layer.succeed(HostRuntime, modules),
+            Layer.succeed(Logger.LogToStderr, true),
+            Path.layer,
+            Socket.layerWebSocketConstructorGlobal,
+        );
+}
+class PluginManifest extends Context.Service<PluginManifest, PluginIdentity>()('adobe/PluginManifest') {}
+
+type HostEnv = HostRuntime | PluginManifest;
+type PanelHandler<S, F> = (root: HTMLElement, fork: <A, X>(work: Effect.Effect<A, X, S | HostEnv>) => void) => Effect.Effect<void, F, Scope.Scope | S | HostEnv>;
 
 const logFailure = <A, X, R>(effect: Effect.Effect<A, X, R>) => effect.pipe(Effect.tapCauseIf(Predicate.not(Cause.hasInterruptsOnly<X>), Effect.logError));
 
-const serve = <E = never, F = never>({
-    layer: pluginLayer = Layer.empty,
+const serve = <S = never, E = never, F = never>({
+    layer: pluginLayer,
     commands = {},
     panels = {},
 }: {
-    readonly layer?: Layer.Layer<never, E, UxpHost | UxpPlugin | Path.Path | Socket.WebSocketConstructor>;
-    readonly commands?: Record.ReadonlyRecord<string, Effect.Effect<void, F, UxpHost | UxpPlugin>>;
-    readonly panels?: Record.ReadonlyRecord<string, PanelHandler<F>>;
+    readonly layer: Layer.Layer<S, E, HostEnv | Path.Path | Socket.WebSocketConstructor>;
+    readonly commands?: Record.ReadonlyRecord<string, Effect.Effect<void, F, NoInfer<S> | HostEnv>>;
+    readonly panels?: Record.ReadonlyRecord<string, PanelHandler<NoInfer<S>, F>>;
 }): void => {
-    const hostLayer = UxpHost.layer({ uxp, fs });
+    const hostLayer = HostRuntime.layer({ uxp, fs });
     Effect.gen(function* () {
         const [manifest, hostEntrypoints] = yield* Effect.all([
             Effect.try({
@@ -111,16 +151,21 @@ const serve = <E = never, F = never>({
             }).pipe(Effect.flatMap(Schema.decodeEffect(ManifestIdentity))),
             Schema.decodeUnknownEffect(Entrypoints)(entrypoints),
         ]);
-        const runtime = pluginLayer.pipe(Layer.provideMerge(Layer.succeed(UxpPlugin, manifest)), Layer.provideMerge(hostLayer), ManagedRuntime.make);
-        const runPanel = <X>(effect: Effect.Effect<unknown, X, UxpHost | UxpPlugin>): Promise<void> => runtime.runPromise(effect.pipe(logFailure, Effect.asVoid));
+        const runtime = pluginLayer.pipe(
+            Layer.tapCause(Effect.logError),
+            Layer.provideMerge(Layer.succeed(PluginManifest, manifest)),
+            Layer.provideMerge(hostLayer),
+            ManagedRuntime.make,
+        );
+        const runPanel = <X>(effect: Effect.Effect<unknown, X, S | HostEnv>): Promise<void> => runtime.runPromise(effect.pipe(logFailure, Effect.asVoid));
         const mountPanel = Effect.fnUntraced(
-            function* (panel: PanelHandler<F>, element: HTMLElement) {
-                const runFork = yield* FiberSet.makeRuntime<UxpHost | UxpPlugin, unknown, never>();
+            function* (panel: PanelHandler<S, F>, element: HTMLElement) {
+                const runFork = yield* FiberSet.makeRuntime<S | HostEnv, unknown, never>();
                 return yield* panel(element, flow(logFailure, Effect.ignoreCause, runFork, Function.constVoid));
             },
             (effect) => effect.pipe(logFailure, Effect.forkScoped, Effect.asVoid),
         );
-        const makePanel = Effect.fnUntraced(function* (panel: PanelHandler<F>) {
+        const makePanel = Effect.fnUntraced(function* (panel: PanelHandler<S, F>) {
             const slot = yield* ScopedRef.fromAcquire(Effect.void);
             return {
                 show: (root?: unknown): Promise<void> => runPanel(Schema.decodeUnknownEffect(HostElement)(root).pipe(Effect.flatMap((element) => ScopedRef.set(slot, mountPanel(panel, element))))),
@@ -140,8 +185,9 @@ const serve = <E = never, F = never>({
 ```
 
 Entry point rules:
-- `UxpHost.layer` provides `uxp`, `fs`, host `Clock`, `Logger.LogToStderr` (`true`), `Path.layer`, and `Socket.layerWebSocketConstructorGlobal`
-- `UxpPlugin` holds decoded manifest identity, and `Layer.provideMerge` preserves host `Clock` inside runtime context
+- `HostRuntime.layer` provides `uxp`, `fs`, host `Clock`, `Logger.LogToStderr` (`true`), `Path.layer`, and `Socket.layerWebSocketConstructorGlobal`
+- `PluginManifest` holds decoded manifest identity; `Layer.tapCause(Effect.logError)` logs `pluginLayer` startup failures during `plugin.create`
+- `Layer.provideMerge` preserves host `Clock` inside runtime context, and `NoInfer<S>` lets `layer` drive service requirements for commands and panels
 - `FiberMap` interrupts prior runs of one command id on rerun and clears on `cancel`
 - `ScopedRef` replaces panel scopes on `show` and closes them on `hide`, interrupting every forked fiber
 - Plugin records declare no `destroy` handler; InDesign invokes unload callbacks on its held main thread, where DOM calls or scope releases deadlock
@@ -169,7 +215,8 @@ One manifest serves one host (`host.app` set to `ID`, `PS`, `premierepro`, `ame`
 |  [10]   | `enableAddon`                           | Native `.uxpaddon` loads (`manifestVersion: 6`)     | No addon load                   |
 |  [11]   | `featureFlags.enableAlerts`             | `alert`, `prompt`, and `confirm` dialogs            | No dialogs                      |
 
-- Entrypoint rows declare `panel` or `command` `id`, `label.default`, `description`, and `hostUIContext`; hosts reject empty manifests
+- Entrypoint rows require `type` (`panel`/`command`), `id`, and `label` (`string` or `{ default }`), with optional `description` and `hostUIContext`
+- Illustrator alone rejects manifests declaring empty `entrypoints`; other hosts accept `main` without entrypoints
 - Icon rows specify base `path` and `scale`; hosts resolve `<base>@<scale>x.<ext>` with 23 px `toolbar` and 24 px `pluginList` PNGs at 1x and 2x
 - Theme icons declare one row per tone with `medium` in dark themes; InDesign ignores inherited `<svg>` fills, requiring `fill` per element
 - `plugin-temp:` accesses `getTemporaryFolder()` under every permission level; `plugin:` is read-only; temporary files delete via `entry.delete()`
@@ -184,14 +231,14 @@ One manifest serves one host (`host.app` set to `ID`, `PS`, `premierepro`, `ame`
 
 Typings declare host modules by require name, under `adobe:`, or as a type without a module:
 
-| [INDEX] | [MODULES]                 | [PACKAGE]              | [DECLARES]                                                       |
-| :-----: | :------------------------ | :--------------------- | :--------------------------------------------------------------- |
-|  [01]   | `uxp`, `fs`, `os`, `path` | `@adobe-uxp-types/uxp` | `uxp` by name, each module under `adobe:` from `with-protocol`   |
-|  [02]   | `photoshop`               | `@types/photoshop`     | `photoshop` and `photoshop/dom/*` by path, no `adobe:` module    |
-|  [03]   | `indesign`                | `indesign-uxp-types`   | `indesign` by name, `adobe:indesign` from `flat` through `paths` |
-|  [04]   | `premierepro`             | `@adobe/premierepro`   | Type `premierepro` of module object, no module                   |
+| [INDEX] | [MODULES]                            | [PACKAGE]              | [DECLARES]                                                        |
+| :-----: | :----------------------------------- | :--------------------- | :---------------------------------------------------------------- |
+|  [01]   | `uxp`, `fs`, `os`, `path`, `process` | `@adobe-uxp-types/uxp` | `uxp` by name, each module under `adobe:` from `with-protocol`    |
+|  [02]   | `photoshop`                          | `@types/photoshop`     | `photoshop` and `photoshop/dom/*` (`adobe:photoshop` via `paths`) |
+|  [03]   | `indesign`                           | `indesign-uxp-types`   | `indesign` by name, `adobe:indesign` from `flat` through `paths`  |
+|  [04]   | `premierepro`                        | `@adobe/premierepro`   | Type `premierepro` of module object, no module                    |
 
-Close typing gaps at read boundaries: decode mismatched members through `Schema`, pass module-less types as arguments, decode undeclared globals from `globalThis`, and read enumeration values from the live host module.
+Close typing gaps at read boundaries: decode mismatched plain records through `Schema`, validate native host objects holding prototype methods with `Schema.declare` in place of `Schema.Struct` (which copies own keys and strips native receivers), pass module-less types as arguments, decode undeclared globals from `globalThis`, and read enumeration values from the live host module.
 
 `adobe:fs` types bytes as `Buffer` and failure `code` as `string`, where hosts return `ArrayBuffer` and numeric `code`:
 
@@ -233,7 +280,49 @@ Hosts throw localized `Error` values and return selected failures as values. `Ho
 |  [03]   | `Cancelled`   | User cancelled progress window                                     |
 |  [04]   | `Thrown`      | Evaluated source threw, `line` holding body line from stack frame  |
 
-`HostError.refused(subject)` returns a call's `catch` handler, `HostError.of(reason, subject)` constructs tagged outcomes, and `HostError.thrown(subject, line)` records evaluated throws. Independent property writes accumulate every refusal into one cause:
+`HostError.refused(subject)` returns a call's `catch` handler, `HostError.of(reason, subject)` constructs tagged outcomes, and `HostError.thrown(subject, line)` records evaluated throws:
+
+```ts
+class HostError extends Schema.TaggedError<HostError, { readonly brand: unique symbol }>()('HostError', {
+    reason: Schema.TaggedUnion({
+        Refused: {},
+        Unavailable: {},
+        Cancelled: {},
+        Thrown: { line: Schema.OptionFromOptionalKey(Schema.Int) },
+    }),
+    subject: Schema.String,
+    number: Schema.OptionFromOptionalKey(Schema.Int),
+    cause: Schema.optionalKey(Schema.Defect()),
+    message: Schema.String,
+}) {
+    static readonly #hasNumber = Schema.is(Schema.Struct({ number: Schema.Int }));
+    static readonly #hasMessage = Schema.is(Schema.Struct({ message: Schema.String.check(Schema.makeFilter(String.hasNonWhitespace)) }));
+    static readonly of = (reason: HostError['reason'], subject: string) => (cause?: unknown) => {
+        const number = HostError.#hasNumber(cause) ? Option.some(cause.number) : Option.none();
+        const detail = HostError.fields.reason.matchOrElse(
+            reason,
+            { Thrown: ({ line }) => Option.match(line, { onNone: () => subject, onSome: (lineNumber) => `line ${lineNumber}: ${subject}` }) },
+            ({ _tag }) => {
+                const heading = `${subject} ${String.toLowerCase(_tag)}`;
+                const text = !Predicate.isError(cause) && HostError.#hasMessage(cause) ? cause.message : Formatter.format(cause);
+                return cause === undefined ? heading : `${heading}: ${text}`;
+            },
+        );
+        return HostError.make({
+            reason,
+            subject,
+            number,
+            ...(cause === undefined ? {} : { cause }),
+            message: Option.match(number, { onNone: () => detail, onSome: (code) => `${detail} (error ${code})` }),
+        });
+    };
+    static readonly refused = (subject: string) => HostError.of({ _tag: 'Refused' }, subject);
+    static readonly thrown = (subject: string, line: Option.Option<number>) => HostError.of({ _tag: 'Thrown', line }, subject);
+    override readonly [ErrorReporter.severity]: LogLevel.Severity = this.reason._tag === 'Unavailable' ? 'Warn' : 'Info';
+}
+```
+
+Independent property writes accumulate every refusal into one cause:
 
 ```ts
 const isPlainRecord = (value: unknown): value is Record.ReadonlyRecord<string, unknown> => {
@@ -296,7 +385,7 @@ Each host groups mutations into one undo step through one call:
 |  [02]   | Photoshop     | `core.executeAsModal` with `suspendHistory`       | Async function, awaited | One state per open document     |
 |  [03]   | Premiere Pro  | `project.lockedAccess`, then `executeTransaction` | Synchronous callbacks   | One entry named by transaction  |
 |  [04]   | Illustrator   | One `do javascript` call                          | Synchronous source      | One step per call               |
-|  [05]   | After Effects | `app.beginUndoGroup(label)`, `app.endUndoGroup()` | Synchronous source      | One step per group, no rollback |
+|  [05]   | After Effects | `app.beginUndoGroup(label)`, `app.endUndoGroup()` | Synchronous calls       | One step per group, no rollback |
 
 - Network, file, and decode work completes before an undo step opens and enters as plain data
 - Awaited work scheduled inside a synchronous body runs after its step closes, where rejections roll back no edits

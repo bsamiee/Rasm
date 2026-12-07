@@ -146,19 +146,20 @@ DOM getters play synchronous `get` descriptors; setters and methods batch `saveD
 - `document.layers` and group `layers` read ids via `getLayerTreeSync` or `getLayerGroupContentsSync`; `getByName` reads each layer's `name`
 - `app.documents` and `app.fonts` play a `get` per `length` or index read, while array methods read the list once
 - Application `get` reaches preference keys absent from `app.preferences` (`guidesPrefs`, `interfacePrefs`)
+- `core.getActiveTool()` returns `classId` at runtime where `@types/photoshop` types `classID`; decode tool info with a `Schema`
 - Unlocking a background layer assigns a new `id` that its DOM object adopts
 
 DOM failure behaviors:
 
-| [INDEX] | [CASE]                                                                      | [ANSWER]                                      |
-| :-----: | :-------------------------------------------------------------------------- | :-------------------------------------------- |
-|  [01]   | Wrong argument type, bad constant, or checked range violation               | Throws `RangeError` or `Error` before playing |
-|  [02]   | Unchecked numeric range (`Layer.opacity = 500`)                             | Clamped by Photoshop (reads 98.4)             |
-|  [03]   | Error descriptor in setter reply (`characterStyle.font` of family name)     | Ignored with value unchanged                  |
-|  [04]   | Error descriptor in `app.preferences` reply                                 | Throws descriptor `message`                   |
-|  [05]   | Refused `createLayer`, `createTextLayer`, `createLayerGroup`, `groupLayers` | Resolves `null`                               |
-|  [06]   | Refused `createDocument`                                                    | Throws fixed message hiding Photoshop's error |
-|  [07]   | `document.paste`                                                            | Resolves `null` without awaiting play         |
+| [INDEX] | [CASE]                                                                      | [ANSWER]                                       |
+| :-----: | :-------------------------------------------------------------------------- | :--------------------------------------------- |
+|  [01]   | Wrong argument type, bad constant, or checked range violation               | Throws `RangeError` or `Error` before playing  |
+|  [02]   | Unchecked numeric range (`Layer.opacity = 500`)                             | Truncated or wrapped in 8-bit storage silently |
+|  [03]   | Error descriptor in setter reply (`characterStyle.font` of family name)     | Ignored with value unchanged                   |
+|  [04]   | Error descriptor in `app.preferences` reply                                 | Throws descriptor `message`                    |
+|  [05]   | Refused `createLayer`, `createTextLayer`, `createLayerGroup`, `groupLayers` | Resolves `null`                                |
+|  [06]   | Refused `createDocument`                                                    | Throws fixed message hiding Photoshop's error  |
+|  [07]   | `document.paste`                                                            | Resolves `null` without awaiting play          |
 
 ## [04]-[EVENTS]
 
@@ -170,10 +171,10 @@ DOM failure behaviors:
 
 ## [05]-[EXPORT]
 
-`document.saveAs` exposes `psd`, `psb`, `jpg`, `gif`, `png`, and `bmp` taking `(file, options, asCopy)` in a modal scope with a UXP `File` entry:
+`document.saveAs` exposes `psd`, `psb`, `jpg`, `gif`, `png`, and `bmp` taking `(file, options, asCopy)` in a modal scope with a UXP `File` entry (typings mismatch against DOM `File`):
 - Create entries under `fullAccess` via `localFileSystem.getEntryWithUrl('file:<folder>')` then `createFile(<name>, { overwrite: true })`
 - `asCopy: true` leaves `title` and `path` unchanged; `close()` prompts under `PROMPTTOSAVECHANGES`, while `closeWithoutSaving()` discards at once
-- `hostControl.registerAutoCloseDocument(documentID)` closes working documents unsaved when the modal scope ends
+- `hostControl.registerAutoCloseDocument(documentID)` (omitted from `@types/photoshop`) closes working documents unsaved when scope ends
 - `save` descriptors take `in: { _path: localFileSystem.createSessionToken(file), _kind: 'local' }`; plain paths reject `"invalid file token used"`
 - `exportmanager` (omitted from `@types/photoshop`) runs outside modal scopes via `exportImageAsync`
 - `exportImageAsync` takes `{ documentID, exportPath, exportOptions, formatOptions, exportTaskID }` (`scaleHorizontal`, `scaleVertical`, `png24`)

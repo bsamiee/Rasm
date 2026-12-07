@@ -8,7 +8,7 @@ Premiere Pro's UXP module combines native classes with JavaScript wrappers (`loc
 
 ```bash
 jq -r --arg c <Class> '
-    .[] | select(.name == $c) | (.properties[], .methods[])
+    .[] | select(.name == $c) | (.properties[]?, .methods[]?)
     | (if has("params") then "(\([.params[] | "\(.name)\(if .optional == "true" then "?" else "" end): \(.dataType)"] | join(", ")))" else "" end)
         as $params
     | ["\(.name)\($params): \(.dataType)", .propKind, .propType // (if .async == "true" then "async" else "sync" end)]

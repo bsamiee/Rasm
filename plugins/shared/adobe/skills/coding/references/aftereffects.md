@@ -40,7 +40,7 @@ const undoGroup = (app: AfterEffectsApp, label: string) => bracket(app, `undo gr
 `composition.saveFrameToPng(seconds, nativePath)` accepts a native file path and returns a `DeferredCall` holding `wait()`, `onComplete`, and `onError` (not a `Promise` and lacking `then`):
 
 ```ts
-const DeferredCall = Schema.Struct({ wait: Schema.declare(Predicate.isFunction) });
+const DeferredCall = Schema.declare((value: unknown): value is { readonly wait: () => unknown } => Predicate.hasProperty(value, 'wait') && Predicate.isFunction(value.wait));
 
 const renderFrame = Effect.fn('AfterEffects.renderFrame')(function* (composition: Composition, nativePath: string) {
     yield* preserve(composition, { resolutionFactor: [1, 1] });

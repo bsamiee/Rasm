@@ -9,7 +9,7 @@ ExtendScript sources live in `*.es5.ts` files compiled under `lib: ["es5"]` with
 | [INDEX] | [STAGE]       | [CONFIGURATION]                                               | [PURPOSE]                                            |
 | :-----: | :------------ | :------------------------------------------------------------ | :--------------------------------------------------- |
 |  [01]   | Type check    | `lib: ["es5"]`, `include: ["**/*.es5.ts"]`                    | Enforces ES5 library surface without runtime imports |
-|  [02]   | Bundle        | Rolldown `iife`, `platform: "neutral"`, `symbols: false`      | Produces standalone IIFE without `Symbol` tags       |
+|  [02]   | Bundle        | Rolldown `iife`, `neutral`, `generatedCode.symbols: false`    | Produces standalone IIFE without `Symbol` tags       |
 |  [03]   | Lower         | `@swc/wasm` `ie: "6"`, `exclude: ["transform-typeof-symbol"]` | Lowers to ES3; `charset: "ascii"` escapes U+2028/29  |
 |  [04]   | ES5 polyfills | `if (typeof Object.keys !== 'function') { ... }`              | Loads `es5-shim`/`es5-sham` on ES3, skipped on ES5   |
 |  [05]   | AST rewrites  | Acorn pass over logicals, ternaries, and reserved names       | Fixes ExtendScript parser bugs swc strips or misses  |
@@ -64,13 +64,15 @@ const SourceMapJson = Schema.fromJsonString(
 );
 
 const lower = Effect.fn('ExtendScript.lower')(function* (code: string, filename: string, rewrite: (js: string) => string, env?: EnvConfig) {
+    const charset: 'ascii' = 'ascii';
+    const jsc = { output: { charset }, assumptions: { iterableIsArray: true } };
     const output = yield* Effect.try({
         try: () =>
             transformSync(code, {
                 filename,
                 isModule: false,
                 env: env ?? { targets: { ie: '6' }, exclude: ['transform-typeof-symbol'] },
-                jsc: { output: { charset: 'ascii' }, assumptions: { iterableIsArray: true } },
+                jsc,
                 sourceMaps: true,
             }),
         catch: HostError.refused(`transform of ${filename}`),
@@ -98,4 +100,4 @@ const wrapEnvelope = (source: string, host: string, es5Shim: string, es5Sham: st
     ].join('\n');
 ```
 
-`rewrite` runs Acorn's post-swc AST pass, `host` holds a bundled `*.es5.ts` encoder exporting `reply` and an ASCII-escaped JSON serializer (converting non-finite numbers to `null`, omitting `undefined` keys, rejecting cycles with `TypeError`, and encoding host objects via `describe` or `String`), and `Answer` decodes replies in Node.
+`source` binds `var body = ...` invoked inside `wrapEnvelope`, `rewrite` runs Acorn's post-swc AST pass, `host` holds a bundled `*.es5.ts` encoder exporting `reply` and an ASCII-escaped JSON serializer (converting non-finite numbers to `null`, omitting `undefined` keys, rejecting cycles with `TypeError`, and encoding host objects via `describe` or `String`), and `Answer` decodes replies in Node.

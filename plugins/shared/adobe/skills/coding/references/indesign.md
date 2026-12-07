@@ -24,17 +24,16 @@ Collection members are specifiers resolving on each read; unmatched lookups retu
 import type { InDesignDOMObject } from 'adobe:indesign';
 
 interface SpecifierStep {
-    readonly container: string;
     readonly separator: '/' | '//';
     readonly kind: string;
-    readonly selector: Option.Option<{ readonly _tag: 'Index'; readonly index: number } | { readonly _tag: 'Key'; readonly key: string; readonly value: string }>;
+    readonly selector: Option.Option<{ readonly _tag: 'Index'; readonly index: number } | { readonly _tag: 'Key'; readonly key: string; readonly value: number | string }>;
 }
 
 interface Specifier {
     readonly path: string;
     readonly root: boolean;
     readonly steps: readonly SpecifierStep[];
-    readonly end: Option.Option<SpecifierStep>;
+    readonly end: Option.Option<readonly SpecifierStep[]>;
 }
 
 const owning =
@@ -43,7 +42,7 @@ const owning =
         Predicate.hasProperty(value, 'toSpecifier') && Predicate.hasProperty(value, member);
 const isDomObject = owning<InDesignDOMObject<unknown>>('toSpecifier');
 
-const idStepKind = (steps: readonly SpecifierStep[], end: Option.Option<SpecifierStep>): Option.Option<string> =>
+const idStepKind = (steps: readonly SpecifierStep[], end: Option.Option<readonly SpecifierStep[]>): Option.Option<string> =>
     Option.isNone(end)
         ? Array.last(steps).pipe(
               Option.filter(({ selector }) => Option.exists(selector, (step) => step._tag === 'Key' && step.key === 'id')),
@@ -121,7 +120,7 @@ Throws inside an undo step roll back every change across open documents and reco
 |  [05]   | Rolled-back read       | ExtendScript source text around throwing function `doScript`        |
 |  [06]   | Write from script      | Top-level function `doScript` under `ENTIRE_SCRIPT`                 |
 
-`runInUndoStep` suppresses interaction dialogs, runs a synchronous Effect inside `ENTIRE_SCRIPT`, rethrows failures to trigger host rollback while preserving the typed `Exit`, and closes documents opened during a rolled-back step:
+`runInUndoStep` runs directly inside UXP scripts and nested transaction steps (top-level plugin callbacks enter through an ExtendScript `doScript` wrapper before invoking UXP). It suppresses interaction dialogs, runs a synchronous Effect under `ENTIRE_SCRIPT`, rethrows failures to trigger host rollback while preserving typed `Exit`, and closes documents opened during rolled-back steps:
 
 ```ts
 const runInUndoStep = Effect.fn('InDesign.runInUndoStep')(function* <A, E, R>(label: string, body: Effect.Effect<A, E, R>) {
@@ -253,27 +252,31 @@ Export reads persistent app-wide preferences, fails silently without throwing un
 import type { Page, PageItem, Spread } from 'adobe:indesign';
 
 const exportPng = Effect.fn('InDesign.exportPng')(function* (found: Page | Spread | PageItem, longestSide: number, nativePath: string, options: Record.ReadonlyRecord<string, unknown>) {
-    const [indesign, { fs }] = yield* Effect.all([InDesign, UxpHost]);
+    const [indesign, { fs }] = yield* Effect.all([InDesign, HostRuntime]);
     const { app, ExportFormat, PNGExportRangeEnum, PNGColorSpaceEnum, PNGQualityEnum } = indesign;
+    const isDocumentPage = (each: Page | Spread | PageItem): each is Page => indesign.page(each) && indesign.spread(each.parent);
     const { source, placed, range } = Match.value(found).pipe(
-        Match.when(indesign.page, (each) => ({ source: each.parent.parent, placed: [each], range: { pageString: `+${each.documentOffset + 1}`, exportingSpread: false } })),
+        Match.when(isDocumentPage, (each) => ({ source: each.parent.parent, placed: [each], range: { pageString: `+${each.documentOffset + 1}`, exportingSpread: false } })),
         Match.when(indesign.spread, (each) => ({ source: each.parent, placed: each.pages.everyItem().getElements(), range: { pageString: `+${each.pages.firstItem().documentOffset + 1}`, exportingSpread: true } })),
         Match.orElse((each) => ({ source: each, placed: [each], range: {} })),
     );
+    const refused = HostError.refused(`PNG export of ${found.toSpecifier()}`);
     const { top, left, bottom, right } = yield* Extent.of(...placed);
+    const span = yield* Effect.filterOrFail(Effect.succeed(Math.max(right - left, bottom - top)), Number.isGreaterThan(0), () => refused());
+    const resolution = yield* Effect.filterOrFail(Effect.succeed((longestSide * 72) / span), Number.isGreaterThanOrEqualTo(1), () => refused());
     const defaults = {
         pngColorSpace: PNGColorSpaceEnum.RGB,
         pngQuality: PNGQualityEnum.MAXIMUM,
         transparentBackground: false,
         antiAlias: true,
         useDocumentBleeds: false,
+        simulateOverprint: false,
         pngExportRange: PNGExportRangeEnum.EXPORT_RANGE,
         pngSuffix: '',
         exportingHiddenSpread: true,
-        exportResolution: (longestSide * 72) / Math.max(right - left, bottom - top),
+        exportResolution: Math.min(resolution, 2400),
         ...range,
     };
-    const refused = HostError.refused(`PNG export of ${found.toSpecifier()}`);
     yield* preserve(app.pngExportPreferences, defaults, [...Struct.keys(defaults), ...Record.keys(options)]);
     yield* writeFields(app.pngExportPreferences, options);
     yield* Effect.try({ try: () => source.exportFile(ExportFormat.PNG_FORMAT, nativePath), catch: refused }).pipe(
@@ -283,7 +286,7 @@ const exportPng = Effect.fn('InDesign.exportPng')(function* (found: Page | Sprea
 }, Effect.scoped);
 ```
 
-`indesign.page` and `indesign.spread` are `owning` predicates on `InDesign` checking `documentOffset` and `spreadHidden`, and `UxpHost` supplies `fs`.
+`indesign.page` and `indesign.spread` are `owning` predicates on `InDesign` (`documentOffset`, `spreadHidden`), `isDocumentPage` excludes `MasterSpread` pages, and `HostRuntime` supplies `fs`.
 
 - `exportResolution` persists across sessions; clamp upper bounds to declared range, refuse targets below minimum, default 72 ppi (one pixel/point)
 - Set `pngExportRange` and `pageString` together to prevent leftover `pageString` values from producing empty exports
@@ -342,7 +345,7 @@ GREP search and replacement sequence:
 import type { Font } from 'adobe:indesign';
 
 const readFontSource = Effect.fn('InDesign.readFontSource')(function* (face: Font, characters: string, subsetPath: string) {
-    const [{ FontStatus }, { fs }] = yield* Effect.all([InDesign, UxpHost]);
+    const [{ FontStatus }, { fs }] = yield* Effect.all([InDesign, HostRuntime]);
     const refused = HostError.refused(`subset of ${face.name}`);
     const readSubset = Effect.try({ try: () => face.createSubsetFont(characters, subsetPath), catch: refused }).pipe(
         Effect.andThen(Effect.try({ try: () => new Uint8Array(fs.readFileSync(subsetPath)), catch: refused })),
@@ -392,11 +395,10 @@ UXP scripts answer once through `script.setResult` and fire no timers:
 InDesign runs `main` of every enabled plugin at startup regardless of panel visibility, and timers continue running while hidden:
 - `host.app` other than `ID` rejects loading; panels register Window menu actions where commands and shortcuts bind none
 - Floating panel tabs display `label` alone
-- `addEventListener(<type>, <handler>)` checks `<type>` against target `events`; `adobe:indesign` omits `InDesignEventMap`
-- Pass camelCase event literals (`afterSelectionChanged`, `afterSelectionAttributeChanged`, `afterContextChanged`)
-- `addEventListener` with `captures: true` fails with error 30625; removing another context's listener exposes only `id` and `eventType`
-- Unload calls panel handlers on a held main thread (`PluginRuntime::destroy`), deadlocking DOM calls and scope releases
-- Name listeners `<plugin id>:<event>`, remove prior matching listeners on attach, and register no unload release
+- `adobe:indesign` re-exports `InDesignEventMap`; `Application` and `ToolBox` expose typed `AFTER_*` constants (`afterSelectionChanged`)
+- `addEventListener` checks `<type>` against target `events`, fails 30625 with `captures: true`, and exposes no `withProperties` parameter
+- Removing another context's listener exposes only `id` and `eventType`; unload holds `PluginRuntime::destroy`, deadlocking DOM calls or releases
+- Register named listeners via `target.eventListeners.add(type, handler, false, { name })`, removing valid `itemByName(name)` first, with no release
 - Panel menu toggles invoke neither `show` nor `hide`; hidden panel listeners keep executing
 - Reading `enabled` or `checked` on Character panel actions 26996 to 27015 crashes InDesign (bulk reads included)
 - Once user `ID.json` exists, InDesign loads only its rows (absolute `path` rows load nothing)

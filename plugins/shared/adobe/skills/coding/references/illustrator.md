@@ -42,7 +42,7 @@ Apple event `do javascript` returns its last expression as Unicode text (`utxt`)
 - `app.preferences` getters of absent keys return varying values and write the key; check `preferenceExists(key)` first
 - `Adobe Illustrator Prefs` rewrites whole at quit, discarding edits made while Illustrator runs
 - `AIAgenticSystem.aip` serves MCP at `/v1/mcp` on the first free port in `127.0.0.1:18412`-`18422` by start order across builds
-- Authenticate MCP requests with bearer token `plugin/AIMCPServer/AuthToken` from `Adobe Illustrator Prefs`; requests with `Origin` fail
+- Authenticate MCP requests by hex-decoding `plugin/AIMCPServer/AuthToken` from `Adobe Illustrator Prefs` to UTF-8; requests with `Origin` fail
 
 ## [04]-[UNDO_AND_ERRORS]
 

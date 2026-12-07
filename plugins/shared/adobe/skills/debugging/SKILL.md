@@ -33,7 +33,7 @@ UXP Developer Tools (UDT) serves `127.0.0.1:<port>` over Vulcan endpoint `UTDS`,
 - Initial host enumeration ends at `didCompleteConnection`
 - Commands send `{"command": "proxy", "clientId": <id>, "requestId": <n>, "message": {"command": "Plugin", "action": "<action>"}}`
 - Replies hold `{"command": "reply", "requestId": <n>}` with result fields or `error`
-- `load` takes `provider: {"type": "disk", "path": "<build>"}` and `"breakOnStart": false`, returning `pluginSessionId`
+- `load` sends `"params": {"provider": {"type": "disk", "path": "<build>"}}` and `"breakOnStart": false`, returning `pluginSessionId`
 - Setting `breakOnStart: true` on `load` hangs Media Encoder during startup
 - `debug`, `reload`, and `unload` take `pluginSessionId`; `debug` returns `wsdebugUrl` (`ws=127.0.0.1:<port>/socket/cdt/<session>`)
 - Service streams `hostAppLog` per UXP log entry, `didPluginUnloaded {plugin}` on unload, and `didRemoveRuntimeClient` on host exit
@@ -44,13 +44,13 @@ Service rules:
 - `reload` preserves the active debug session and breakpoints, allowing load-time code to stop on reload
 - `unload` accepts only sessions loaded by the running UDT; a fresh `load` of that id replaces existing instances
 - `Target.setDiscoverTargets` on `/socket/browser_cdt/?adobe-uxp-app-id=<appId>` lists development loads as `page` targets (installed plugins omitted)
-- UDT run with `--cdtDebugWsUrl=<wsdebugUrl> --details='{"plugin":{"name":"<id>"},"app":{"name":"<host>","version":"<version>"}}'` opens DevTools
+- UDT run with `--cdtDebugWsUrl=<wsdebugUrl>` (raw `ws=...` string) and `--details='{"plugin":{"name":"<id>"},"app":{"name":"<host>"}}'` opens UI
 
 ## [03]-[UXP_SESSION]
 
 Run a UXP debugging session in sequence:
 1. Send `load` for `<build>` over `/socket/cli`, then send `debug` with `pluginSessionId` to obtain `wsdebugUrl`
-2. Connect CDP to `wsdebugUrl`, send `Debugger.enable`, set source-mapped `.ts` breakpoints, and send `Runtime.runIfWaitingForDebugger`
+2. Strip the leading `ws=` from `wsdebugUrl`, connect CDP to `ws://<rest>`, enable `Debugger`, set breakpoints, send `Runtime.runIfWaitingForDebugger`
 3. Trigger the target path through its real entry (menu command, panel control, or host event)
 4. Inspect frames and variables when `Debugger.paused` fires
 
@@ -69,7 +69,8 @@ Development builds reload without restarting the host (installed plugins require
 3. Rerun failing operations and confirm updated values at each stop
 
 UXP scripts (`.idjs`, `.psjs`) support debugging where `supportedFeatures.debugScripts` is true:
-- Send `runScript` with `provider: {"type": "disk", "path": "<folder>"}`, `fileName`, `userArgs: []`, then pass `pluginSessionId` to `debug`
+- Send `runScript` with `"params": {"provider": {"type": "disk", "path": "<folder>"}, "fileName": "<script>", "userArgs": []}`
+- Pass `pluginSessionId` from `runScript` to `debug`, then attach CDP to `wsdebugUrl` with `ws=` stripped
 - Hosts hold script execution until CDP sends `Debugger.enable` and `Runtime.runIfWaitingForDebugger`, pausing at `Break on start`
 - Wait for `Break on start` before calling `Runtime.evaluate`, else evaluation steals the entry pause
 
