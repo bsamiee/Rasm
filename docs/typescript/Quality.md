@@ -1,0 +1,107 @@
+# [QUALITY]
+
+Single-owner quality architecture for TypeScript, CSS, HTML, bundling, package tarballs, Vitest suites, conformance, and Effect UI DevTools.
+
+## [01]-[OWNERSHIP_MATRIX]
+
+Each defect category belongs to one tool, reporting every finding as an error with zero disable directives respected:
+
+| [INDEX] | [TOOL]                       | [VERSION]                     | [OWNS]                                                                 |
+| :-----: | :--------------------------- | :---------------------------- | :--------------------------------------------------------------------- |
+|  [01]   | `tsc` (`@typescript/native`) | `7.1.1-rc`                    | Type checking, emit, project references, Effect LSP inlays             |
+|  [02]   | `oxlint` + `tsrs` + `tsgo`   | `1.96.0` / `tsrs9` / `0.76.0` | Type-aware TS, Effect, import, Vitest, Premiere, and `rasm/*` lints    |
+|  [03]   | `ast-grep`                   | `sgconfig.yml`                | Structural Effect, UI, Chat, SQL, collection, and syntax patterns      |
+|  [04]   | `oxfmt`                      | `0.81.0`                      | Formatting and import sorting across TS, JS, CSS, JSON, YAML           |
+|  [05]   | `stylelint`                  | `18.2.0`                      | CSS nesting, logical mappings, OKLCH tokens, defensive CSS, layers     |
+|  [06]   | `vite` / `rolldown`          | `8.4.1` / `1.4.0`             | Bundling, PostCSS transform, Lightning CSS minify, `@rasm/vite/checks` |
+|  [07]   | `html-validate` + `axe-core` | `11.27.0` / `4.14.1`          | SSR HTML conformance and browser WCAG 2.2 AA accessibility audits      |
+|  [08]   | `knip`                       | `6.53.0`                      | Unused files, unused exports, missing deps, static and dynamic cycles  |
+|  [09]   | `publint` + `attw`           | `0.3.25` / `0.18.5`           | Packed `.tgz` manifest exports, imports, bins, and ESM type resolution |
+|  [10]   | `jscpd`                      | `.config/jscpd.json`          | Cross-file AST clone detection (210 nodes, 0.8 similarity)             |
+|  [11]   | `nx conformance`             | `tools/conformance`           | Graph boundaries, target conventions, task invariants, tsconfig rules  |
+|  [12]   | `vitest`                     | `5.2.0-beta.1`                | Unit, Effect, Workers, and Playwright browser test execution           |
+|  [13]   | `hk`                         | `.config/hk.pkl`              | Changed-file checks, formatting, and `commit-msg` scope validation     |
+
+## [02]-[COMPILER_AND_LINT]
+
+Type checking and linting split responsibilities with zero duplicate runs:
+- `tsconfig.base.json` sets `"diagnostics": false` on `@effect/language-service` so `tsc` handles types and inlays while Oxlint owns Effect lints
+- `.config/oxlintrc.json` sets all 7 categories to `"error"` with `typeAware`, `denyWarnings`, `reportUnusedDisableDirectives`, and no disables
+- Type-aware Oxlint runs on `tsrs` (`7.1.0-beta.tsrs9`) patched by `@effect/tsgo` (`effecttsgo` plugin), with `typescript`, `unicorn`, `oxc`, `import`
+- `react` and `jsx-a11y` stay absent; `no-restricted-imports` bans React, `@effect/platform-*` barrels, `effect/chat/internal/*`, `HtmlServerVite`
+- `no-restricted-imports` bans raw chat SDKs (`discord.js`, `@slack/*`, `botbuilder`, `grammy`, `telegraf`, `whatsapp-web.js`) and superseded libs
+- `no-restricted-globals` bans `Buffer`, `chrome`, `queueMicrotask`, `setImmediate`, `clearImmediate`, `clearTimeout`, and `clearInterval`
+- `typescript/consistent-type-assertions` enforces `assertionStyle: "never"` (off in `**/*.es5.ts`); `consistent-type-definitions` stays `"off"`
+- `max-depth` caps blocks at 3, `max-nested-callbacks` at 3, `max-params` at 6; `no-instanceof-builtins` includes DOM/Event with `useErrorIsError`
+- `import/no-nodejs-modules` blocks `node:*` imports across browser apps, Chrome extensions, `@rasm/web-ui`, `@rasm/media`, and `@rasm/overlay`
+- `vitest/no-standalone-expect` registers `it.effect`, `it.effect.each`, `it.live`, `it.live.each`, `it.scoped`, `it.scopedLive`, and `it.prop`
+- Single-export module rule: every package `.ts` module exports one concept (`export { X };`), attaching helpers as statics without `*Options` bags
+
+Custom self-contained plugin `tools/oxlint/plugin.ts` (zero local relative imports, typed from `oxlint/plugins-dev` `RuleTester`):
+
+| [INDEX] | [RULE]                                  | [BEHAVIOR]                                                               |
+| :-----: | :-------------------------------------- | :----------------------------------------------------------------------- |
+|  [01]   | `rasm/no-readonly-type-literal-wrapper` | Auto-fixes `Readonly<{ ... }>` wrappers to `readonly` property modifiers |
+|  [02]   | `rasm/prefer-schema-opaque`             | Enforces `Schema.Opaque` over `Schema.Struct` + `typeof X.Type` or iface |
+|  [03]   | `rasm/no-package-json-import`           | Blocks direct `package.json` imports in `**/*.config.ts`                 |
+
+## [03]-[AST_GREP_AND_FORMATTING]
+
+`tools/ast-grep/rules/typescript/` catches structural patterns type-aware Oxlint misses:
+- `effect/no-run-in-effect-callback.yml` catches `Effect.run*` in `map`/`sync`/`promise`/`tap`/`try`/`Stream.map`/`Ref.update` (beyond `Effect.gen`)
+- `effect/no-native-timer.yml` catches `AbortSignal.timeout`, `process.nextTick`, and qualified `globalThis`/`window`/`self` timers
+- `effect/no-function-scoped-schema.yml` flags function-scoped `Schema.*`, `UiSchema.TaggedEnum`, `Route.make`, and `Route.union` allocations
+- `chat/no-dynamic-interaction-id.yml` enforces static `ChatInteraction` IDs
+- `ui/` rules ban component/mount creation in render, `Effect.run*` in UI callbacks, DOM globals in pure `effect/ui`, and dynamic `html.raw`
+- `.oxfmtrc.json` configures `oxfmt` (`printWidth: 320`, `singleQuote: true`, `sortImports: { newlinesBetween: false }`) and ignores Markdown/TOML
+- `.config/hk.pkl` runs `oxfmt` directly after `ryl` and `stylelint`, inheriting `ignorePatterns` from `.oxfmtrc.json` without custom excludes
+
+## [04]-[CSS_AND_BUNDLING]
+
+Stylelint `18.2.0` (`.config/stylelint.config.ts`) enforces strict CSS standards with `ignoreDisables: true` and `NODE_OPTIONS=--throw-deprecation`:
+- `languageOptions.directionality` pairs with `property-layout-mappings`, `value-keyword-layout-mappings`, and `unit-layout-mappings: 'flow-relative'`
+- `defensive-css` checks `no-accidental-hover`, `no-list-style-none`, `no-unsafe-clamp-font-size`, `no-unsafe-will-change`, `require-focus-visible`
+- `defensive-css` enforces `require-forced-colors-focus`, `require-dynamic-viewport-height`, `require-grid-minmax`, and `require-overscroll-behavior`
+- `@projectwallace/stylelint-plugin` enforces `no-anonymous-layers`, `no-duplicate-data-urls`, and browser-hack bans
+- Grammar derives from `@csstools/css-syntax-patches-for-csstree`: hex/named colors stay banned, `oklch()` alone is allowed, colors/easings use tokens
+- Custom gates ban `px` on font/line-height outside Shadow DOM `:host` sheets and require `@layer` wrapping in layered stylesheets
+- `selector-class-pattern` enforces kebab-case (permitting `.textLayer` for `pdfjs-dist`), and `selector-disallowed-list` bans `.react-aria-*`
+
+Vite `8.4.1` and Rolldown `1.4.0` bundling rules:
+- CSS uses Vite's default PostCSS transformer with Lightning CSS minification; `css.transformer: 'lightningcss'` crashes on `pdfjs-dist` CSS
+- `@rasm/vite/checks` enables `rolldownOptions.checks.circularDependency: true` and `experimental: { lazyBarrel: true, importAttributes: true }`
+- `@rasm/vite/checks` fails broken warnings (`UNRESOLVED_IMPORT`, `SOURCEMAP_BROKEN`), local cycles, `INEFFECTIVE_DYNAMIC_IMPORT`, `hidden` maps
+- `@rasm/vite/checks` resolves Vite-queried `#/` internal specifiers (`#/style.css?inline`)
+
+## [05]-[HTML_AND_ACCESSIBILITY]
+
+SSR markup validation and browser accessibility audits replace JSX lint rules:
+- `@rasm/web-ui/testing/html-validate` wraps `html-validate` (`HtmlValidation.validate`, `assertValid`, `registerMatchers` for `html-validate/vitest`)
+- `HtmlValidation` checks `HtmlServer.renderToHtml` and `HtmlServer.document` output against `html-validate:recommended`
+- `@rasm/web-ui/testing/axe` wraps `axe-core` (`Accessibility.check`, `assertAccessible`) across WCAG 2.2 AA tags (`wcag2a` through `wcag22aa`)
+- Playwright end-to-end suites run `@axe-core/playwright` over the same five WCAG 2.2 AA tags after awaiting rendered landmarks
+
+## [06]-[GRAPH_TARBALLS_AND_SUITES]
+
+Workspace integrity, tarball checks, conformance, and test runner configuration:
+- `.config/knip.json` enables `treatConfigHintsAsErrors`, `cycles: { dynamicImports: true }`, `rules: { cycles: "error" }`, and unused-in-file exports
+- `@rasm/nx-typescript` packs tarballs with `pnpm pack` (never `npm pack`), then runs `publint --strict` and `attw <tgz> --profile esm-only`
+- `jscpd` runs under root `check--jscpd` at `minNodes: 210` and `similarity: 0.8` across TS, JS, Python, Rust, Swift, C#, C++, and Java
+- `tools/conformance/` checks graph `boundaries`, `targets`, `tasks`, and `workspace` (emitting `exclude: ["dist"]` and removed TS 6 options)
+- `vitest.config.ts` sets `allowOnly: false`, `experimental.traceTimeline: true`, `restoreMocks`, `unstubEnvs`, `unstubGlobals`, and worker stacks
+
+## [07]-[UI_DEVTOOLS]
+
+`@effect/ui-devtools@4.2.1` provides time-travel inspection, hot state preservation, MCP and WebMCP tooling, and an interactive component workbench:
+
+| [INDEX] | [ENTRY]                           | [ROLE]                                                                              |
+| :-----: | :-------------------------------- | :---------------------------------------------------------------------------------- |
+|  [01]   | `DevToolsVite.plugin(options)`    | Vite dev plugin (`@effect/ui-devtools/node`): server, overlay, HMR, `/__workbench/` |
+|  [02]   | `DevTools.layer(options)`         | Browser `Layer`: iframe inspector, time travel, optional WebMCP                     |
+|  [03]   | `DevToolsHeadless.layerWebSocket` | Streams `MessageLog` frames from DOM-less hosts (OpenTUI) to server                 |
+|  [04]   | `DevToolsServer.layer(options)`   | Loopback server (`127.0.0.1:4774`) serving viewer, `/mcp`, `/log`, `/control`       |
+
+DevTools configuration rules:
+- `DevToolsVite.plugin` runs in `vite dev` alone, leaving builds, previews, and Vitest untouched; an explicit `DevTools.layer()` takes ownership
+- Workbench renders `Case.make` exports matched by `workbench: { cases, setup }` at `/__workbench/`; `effect/ui/testing` runs them in Vitest
+- Setting `dispatch: true` or `overlay: { webMcp: { dispatch: true } }` enables agent dispatch; sensitive fields stay masked via `Schema.Redacted`
