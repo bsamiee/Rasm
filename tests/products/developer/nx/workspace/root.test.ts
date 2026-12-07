@@ -30,6 +30,7 @@ const plugged = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Json = Schema.fromJsonString(Schema.Unknown);
 const Explained = Schema.fromJsonString(Schema.Struct({ affected: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ kind: Schema.String }))) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -88,7 +89,7 @@ describe('override rows', () => {
         { case: 'a project.json', file: 'lib/project.json', stated: { name: 'lib', targets: { 'check--tsc': { inputs: ['...', '{projectRoot}/stated/**'] } } } },
     ])('hash into the verb target of their project where $case states them', async ({ file, stated }, { workspace }) => {
         const held = { ...repository, 'package.json': '{ "name": "repo", "private": true, "workspaces": ["lib"] }', 'lib/stated/one.txt': 'one\n' };
-        const graph = await workspace.write({ ...held, [file]: JSON.stringify(stated) }).graph(plugin);
+        const graph = await workspace.write({ ...held, [file]: Schema.encodeSync(Json)(stated) }).graph(plugin);
         const before = await workspace.hashed(graph, 'lib', 'check');
 
         const after = await workspace.hashed(await workspace.write({ 'lib/stated/one.txt': 'two\n' }).graph(plugin), 'lib', 'check');
@@ -100,7 +101,7 @@ describe('override rows', () => {
         const graph = await workspace
             .write({
                 'package.json': '{ "name": "repo", "private": true, "workspaces": ["lib"] }',
-                'lib/package.json': JSON.stringify({ name: 'lib', scripts: { 'check--custom': 'echo ok' }, targets: { 'check--raw': { command: 'true' } } }),
+                'lib/package.json': Schema.encodeSync(Json)({ name: 'lib', scripts: { 'check--custom': 'echo ok' }, targets: { 'check--raw': { command: 'true' } } }),
             })
             .graph(plugin);
 
