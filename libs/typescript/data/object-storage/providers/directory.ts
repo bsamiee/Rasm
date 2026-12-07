@@ -1,9 +1,6 @@
-import { createReadStream } from 'node:fs';
-import { constants, copyFile, mkdir, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { Array, ByteSize, Config, DateTime, Effect, Function, Layer, Option, Path, Predicate, Result, Stream } from 'effect';
-import { SecureRandom } from 'effect/crypto';
+import { Array, ByteSize, Config, DateTime, Effect, FileSystem, Function, Layer, Match, Option, Path, PlatformError, Predicate, Result, Stream, Struct } from 'effect';
 import { Mime } from 'effect/http';
-import { fsStore } from 'partial-content/fs';
+import { fsStore, ObjectNotFoundError } from 'partial-content/fs';
 import { StorageError } from '#/errors';
 import { ObjectStorage } from '#/storage';
 
@@ -15,121 +12,117 @@ interface DirectoryConfig {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TEMP_FILE = /^\.object-storage-tmp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const TEMPORARY = '.object-storage-tmp-';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const errnoCode = (cause: unknown): string | undefined => (Error.isError(cause) && Predicate.hasProperty(cause, 'code') && Predicate.isString(cause.code) ? cause.code : undefined);
-const fail = StorageError.classify({ ENOENT: 'NotFound', ENOTDIR: 'NotFound', ELOOP: 'NotFound', EISDIR: 'InvalidKey', ERR_FS_EISDIR: 'InvalidKey', ENAMETOOLONG: 'InvalidKey', EEXIST: 'PreconditionFailed', EACCES: 'AccessDenied', EPERM: 'AccessDenied' }, (cause) => ({ code: errnoCode(cause) }));
-const statFile = (target: string, key: string, operation: StorageError['operation']) =>
-    Effect.tryPromise({ try: () => stat(target, { bigint: true }), catch: fail(operation, key) }).pipe(
-        Effect.map((stats) =>
-            Option.liftPredicate(stats, (entry) => entry.isFile()).pipe(
-                Option.map((file) => ({
-                    key,
-                    size: ByteSize.bytes(file.size),
-                    contentType: Option.getOrUndefined(Mime.getType(key)),
-                    etag: `W/"${file.size.toString(16)}-${file.mtimeNs.toString(16)}"`,
-                    lastModified: Option.getOrUndefined(DateTime.make(Number(file.mtimeMs))),
-                })),
-            ),
-        ),
-        Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
-    );
-const makeBackend = (path: Path.Path, { root }: DirectoryConfig) => {
+const fail = StorageError.classify({ NotFound: 'NotFound', BadResource: 'InvalidKey', AlreadyExists: 'PreconditionFailed', PermissionDenied: 'AccessDenied' }, (cause) => ({
+    code: PlatformError.isPlatformError(cause) ? cause.reason._tag : undefined,
+    status: cause instanceof ObjectNotFoundError ? cause.status : undefined,
+}));
+const orMissing = <A, B, R>(effect: Effect.Effect<A, PlatformError.PlatformError, R>, missing: B) => Effect.catchReasons(effect, 'PlatformError', { NotFound: () => Effect.succeed(missing), BadResource: () => Effect.succeed(missing) });
+const makeBackend = Effect.fnUntraced(function* ({ root }: DirectoryConfig) {
+    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const resolvedRoot = path.resolve(root);
-    const ancestorsOf = (target: string) => Array.unfold(target, (current) => (current === resolvedRoot || path.dirname(current) === current ? Option.none() : Option.some([current, path.dirname(current)] as const)));
-    const resolveKey = Effect.fnUntraced(function* (key: string, operation: StorageError['operation']) {
-        const invalid = StorageError.of({ _tag: 'InvalidKey' }, operation, key);
-        yield* Effect.when(invalid(), Effect.succeed(key.includes('\0') || key.includes('\\') || !key.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..')));
-        const target = yield* path.resolveWithin(resolvedRoot, key).pipe(
-            Option.filter((candidate) => candidate !== resolvedRoot),
-            Effect.fromOption(invalid),
+    const objects = fsStore({ root: resolvedRoot, reservedPrefix: '' });
+    const resolveKey = Effect.fnUntraced(
+        function* (key: string, operation: StorageError['operation']) {
+            const invalid = StorageError.of({ _tag: 'InvalidKey' }, operation, key);
+            yield* Effect.when(invalid(), Effect.succeed(key.includes('\0') || key.includes('\\') || !key.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..')));
+            const target = yield* path.resolveWithin(resolvedRoot, key).pipe(
+                Option.filter((candidate) => candidate !== resolvedRoot),
+                Effect.fromOption(invalid),
+            );
+            const base = yield* orMissing(fs.realPath(resolvedRoot), resolvedRoot);
+            const found = yield* Effect.findFirstFilter(
+                Array.unfold(target, (current) => (current === resolvedRoot || path.dirname(current) === current ? Option.none() : Option.some([current, path.dirname(current)] as const))),
+                (candidate) =>
+                    orMissing(
+                        Effect.map(fs.realPath(candidate), (real) => Result.succeed({ candidate, real })),
+                        Result.failVoid,
+                    ),
+            );
+            yield* Effect.when(invalid(), Effect.succeed(found.pipe(Option.exists(({ candidate, real }) => !path.resolveWithin(base, path.relative(base, real)).pipe(Option.exists((resolved) => candidate !== target || resolved !== base))))));
+            return target;
+        },
+        (effect, key, operation) => Effect.catchTag(effect, 'PlatformError', fail(operation, key)),
+    );
+    const describe = (key: string, operation: StorageError['operation']) =>
+        Effect.tryPromise({ try: (signal) => objects.headObject(key, { signal }), catch: fail(operation, key) }).pipe(
+            Effect.map(({ contentLength, etag, lastModified }) => Option.some({ key, size: ByteSize.bytes(contentLength), contentType: Option.getOrUndefined(Mime.getType(key)), etag, lastModified: Option.fromUndefinedOr(lastModified).pipe(Option.flatMap(DateTime.make), Option.getOrUndefined) })),
+            Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
         );
-        const base = yield* Effect.tryPromise({ try: () => realpath(resolvedRoot), catch: fail(operation, key) }).pipe(Effect.catchReason('StorageError', 'NotFound', () => Effect.succeed(resolvedRoot)));
-        const found = yield* Effect.findFirstFilter(ancestorsOf(target), (candidate) =>
-            Effect.tryPromise({ try: () => realpath(candidate), catch: fail(operation, key) }).pipe(
-                Effect.map((real) => Result.succeed({ candidate, real })),
-                Effect.catchReason('StorageError', 'NotFound', () => Effect.succeed(Result.failVoid)),
+    const store = Effect.fnUntraced(function* (target: string, { ifNoneMatch }: { readonly ifNoneMatch?: '*' | undefined }, fill: (temporary: string) => Effect.Effect<void, PlatformError.PlatformError>) {
+        const folder = path.dirname(target);
+        yield* fs.makeDirectory(folder, { recursive: true }).pipe(Effect.catchReason('PlatformError', 'AlreadyExists', () => Effect.void));
+        const temporary = yield* fs.makeTempFileScoped({ directory: folder, prefix: TEMPORARY });
+        yield* fill(temporary);
+        yield* (ifNoneMatch === '*' ? fs.link : fs.rename)(temporary, target);
+    }, Effect.scoped);
+    const walk = (folder: readonly string[]): Effect.Effect<readonly { readonly key: string }[], PlatformError.PlatformError> =>
+        orMissing(fs.readDirectoryEntries(path.join(resolvedRoot, ...folder)), Array.empty<FileSystem.DirectoryEntry>()).pipe(
+            Effect.map(Array.filter(({ name }) => !name.startsWith(TEMPORARY))),
+            Effect.flatMap(
+                Effect.forEach(({ name, type }) =>
+                    Match.value(type).pipe(
+                        Match.when('Directory', () => walk([...folder, name])),
+                        Match.when('File', () => Effect.succeed([{ key: [...folder, name].join('/') }])),
+                        Match.orElse(() => Effect.succeed([])),
+                    ),
+                ),
             ),
+            Effect.map(Array.flatten),
         );
-        yield* Effect.when(invalid(), Effect.succeed(found.pipe(Option.exists(({ candidate, real }) => !path.resolveWithin(base, path.relative(base, real)).pipe(Option.exists((resolved) => candidate !== target || resolved !== base))))));
-        return target;
-    });
-    const ensureParent = (target: string, key: string, operation: StorageError['operation']) =>
-        Effect.tryPromise({
-            try: () => mkdir(path.dirname(target), { recursive: true }),
-            catch: (cause) => {
-                const code = errnoCode(cause);
-                return code === 'EEXIST' || code === 'ENOTDIR' ? StorageError.of({ _tag: 'InvalidKey' }, operation, key)(cause) : fail(operation, key)(cause);
-            },
-        });
-    const writeAtomic = (target: string, failure: (cause: unknown) => StorageError, write: (temporary: string, signal: AbortSignal) => Promise<void>) => {
-        const temporary = path.join(path.dirname(target), `.object-storage-tmp-${SecureRandom.uuidV7Unsafe()}`);
-        return Effect.tryPromise({ try: (signal) => write(temporary, signal), catch: failure }).pipe(
-            Effect.andThen(Effect.tryPromise({ try: () => rename(temporary, target), catch: failure })),
-            Effect.onError(() => Effect.ignore(Effect.tryPromise({ try: () => rm(temporary, { force: true }), catch: failure }))),
-        );
-    };
-    return ObjectStorage.make({
-        objects: fsStore({ root: resolvedRoot, reservedPrefix: '' }),
-        head: (key) => resolveKey(key, 'head').pipe(Effect.flatMap((target) => statFile(target, key, 'head'))),
+    return yield* ObjectStorage.make({
+        objects,
+        head: (key) => resolveKey(key, 'head').pipe(Effect.andThen(describe(key, 'head'))),
         get: Effect.fnUntraced(function* (key, options) {
             const target = yield* resolveKey(key, 'get');
-            const found = yield* statFile(target, key, 'get').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'NotFound' }, 'get', key))));
+            const found = yield* describe(key, 'get').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'NotFound' }, 'get', key))));
             const { info, range } = yield* ObjectStorage.resolveRead(found, options);
-            return { info, stream: Stream.suspend(() => Stream.fromAsyncIterable<Uint8Array, StorageError>(createReadStream(target, Option.getOrUndefined(range)), fail('get', key))) };
+            return { info, stream: fs.stream(target, { offset: range.pipe(Option.map(Struct.get('start')), Option.getOrUndefined), bytesToRead: range.pipe(Option.as(info.size), Option.getOrUndefined) }).pipe(Stream.mapError(fail('get', key))) };
         }),
         put: Effect.fnUntraced(function* (key, bytes, options) {
             const target = yield* resolveKey(key, 'put');
-            yield* Effect.when(StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), statFile(target, key, 'put').pipe(Effect.map((current) => ObjectStorage.preconditionFails(current, options))));
-            yield* ensureParent(target, key, 'put');
-            yield* options.ifNoneMatch === '*' ? Effect.tryPromise({ try: (signal) => writeFile(target, bytes, { flag: 'wx', signal }), catch: fail('put', key) }) : writeAtomic(target, fail('put', key), (temporary, signal) => writeFile(temporary, bytes, { signal }));
-            return yield* statFile(target, key, 'put').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'Unavailable' }, 'put', key))));
+            yield* Effect.when(StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)(), describe(key, 'put').pipe(Effect.map((current) => ObjectStorage.preconditionFails(current, options))));
+            yield* store(target, options, (temporary) => fs.writeFile(temporary, bytes)).pipe(Effect.mapError(fail('put', key)));
+            return yield* describe(key, 'put').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'Unavailable' }, 'put', key))));
         }),
-        delete: (key) =>
-            resolveKey(key, 'delete').pipe(
-                Effect.flatMap((target) => Effect.tryPromise({ try: () => rm(target, { force: true }), catch: fail('delete', key) })),
-                Effect.catchIf(
-                    (error) => error.reason._tag === 'NotFound' || errnoCode(error.cause) === 'EISDIR' || errnoCode(error.cause) === 'ERR_FS_EISDIR',
-                    () => Effect.void,
+        delete: Effect.fnUntraced(function* (key) {
+            const target = yield* resolveKey(key, 'delete');
+            yield* Effect.when(
+                fs.remove(target, { force: true }),
+                orMissing(
+                    Effect.map(fs.lstat(target), ({ type }) => type !== 'Directory'),
+                    false,
                 ),
-            ),
+            ).pipe(Effect.mapError(fail('delete', key)));
+        }),
         copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options) {
             const [source, destination] = yield* Effect.all([resolveKey(sourceKey, 'copy'), resolveKey(destinationKey, 'copy')]);
-            yield* statFile(source, sourceKey, 'copy').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'NotFound' }, 'copy', sourceKey))));
-            yield* ensureParent(destination, destinationKey, 'copy');
-            yield* options.ifNoneMatch === '*' ? Effect.tryPromise({ try: () => copyFile(source, destination, constants.COPYFILE_EXCL), catch: fail('copy', destinationKey) }) : writeAtomic(destination, fail('copy', destinationKey), (temporary) => copyFile(source, temporary));
+            yield* describe(sourceKey, 'copy').pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'NotFound' }, 'copy', sourceKey))));
+            yield* store(destination, options, (temporary) => fs.copyFile(source, temporary)).pipe(Effect.mapError(fail('copy', destinationKey)));
         }),
         list: (options) =>
-            Effect.tryPromise({ try: () => readdir(resolvedRoot, { recursive: true, withFileTypes: true }), catch: fail('list', options.prefix) }).pipe(
-                Effect.catchReason('StorageError', 'NotFound', () => Effect.succeed([])),
-                Effect.map((dirents) => {
-                    const symlinks = new Set(dirents.filter((entry) => entry.isSymbolicLink()).map((entry) => path.join(entry.parentPath, entry.name)));
-                    const keys = dirents.flatMap((entry) => (!entry.isFile() || TEMP_FILE.test(entry.name) || (symlinks.size > 0 && !symlinks.isDisjointFrom(new Set(ancestorsOf(entry.parentPath)))) ? [] : [{ key: path.relative(resolvedRoot, path.join(entry.parentPath, entry.name)).split(path.sep).join('/') }]));
-                    return Stream.fromIterable(ObjectStorage.groupEntries(keys, options));
-                }),
+            walk([]).pipe(
+                Effect.mapBoth({ onSuccess: (keys) => Stream.fromIterable(ObjectStorage.groupEntries(keys, options)), onFailure: fail('list', options.prefix) }),
                 Stream.unwrap,
                 Stream.filterMapEffect((entry) =>
                     Effect.succeed(entry).pipe(
-                        Effect.filterOrElse(Predicate.isString, (file) => Effect.flatMap(statFile(path.resolve(resolvedRoot, file.key), file.key, 'list'), Effect.fromOption)),
+                        Effect.filterOrElse(Predicate.isString, (file) => Effect.flatMap(describe(file.key, 'list'), Effect.fromOption)),
                         Effect.catchNoSuchElement,
                         Effect.map(Result.fromOption(Function.constVoid)),
                     ),
                 ),
             ),
     });
-};
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Directory = {
-    layer: (config: DirectoryConfig) =>
-        Path.Path.pipe(
-            Effect.flatMap((path) => makeBackend(path, config)),
-            Layer.effect(ObjectStorage),
-        ),
-    layerConfig: (config: Config.Wrap<DirectoryConfig>) => Path.Path.pipe(Effect.zipWith(Config.unwrap(config), makeBackend), Effect.flatten, Layer.effect(ObjectStorage)),
+    layer: (config: DirectoryConfig) => Layer.effect(ObjectStorage, makeBackend(config)),
+    layerConfig: (config: Config.Wrap<DirectoryConfig>) => Config.unwrap(config).pipe(Effect.flatMap(makeBackend), Layer.effect(ObjectStorage)),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
