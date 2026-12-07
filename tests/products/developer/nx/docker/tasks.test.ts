@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stderr } from 'node:process';
 import docker from '@rasm/nx-docker';
-import { execute as clean } from '@rasm/nx/executors/clean';
+import { clean } from '@rasm/nx/executors/clean';
 import { it, prependPath, taskGraph } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
 import { describe, expect, vi } from 'vitest';
 
@@ -27,7 +28,7 @@ const HOSTED = {
 };
 const CLIENT = { 'node_modules/@testcontainers/postgresql/package.json': '{"name":"@testcontainers/postgresql","dependencies":{"testcontainers":"12.2.2"}}' };
 const SUITE = (folder: string, required: object, targets: readonly string[] = ['test']) => ({
-    [`${folder}/project.json`]: JSON.stringify({ name: folder, targets: Object.fromEntries(targets.map((target) => [target, { command: 'true' }])) }),
+    [`${folder}/project.json`]: JSON.stringify({ name: folder, targets: Record.fromEntries(targets.map((target) => [target, { command: 'true' }] as const)) }),
     [`${folder}/package.json`]: JSON.stringify({ name: folder, private: true, ...required }),
 });
 
@@ -119,7 +120,7 @@ describe('engine project', () => {
         homed(at(), join(workspace.root, '.cache'));
         const graph = await workspace.write(HOSTED).graph(docker);
 
-        expect([graph.nodes['docker']?.data.root, graph.nodes['docker']?.data.targets?.['install']?.options, Object.keys(graph.nodes['docker']?.data.targets ?? {})]).toStrictEqual(['.cache/docker', { command: 'docker version' }, ['install']]);
+        expect([graph.nodes['docker']?.data.root, graph.nodes['docker']?.data.targets?.['install']?.options, Record.keys(graph.nodes['docker']?.data.targets ?? {})]).toStrictEqual(['.cache/docker', { command: 'docker version' }, ['install']]);
     });
 
     it('infers no engine project when COLIMA_HOME points at the workspace root or neither env sits inside the workspace', async ({ workspace }) => {
@@ -129,8 +130,8 @@ describe('engine project', () => {
         const outside = await workspace.graph(docker);
 
         expect({
-            atRoot: Object.values(atRoot.nodes).map((node) => [node.name, Object.keys(node.data.targets ?? {})]),
-            outside: Object.values(outside.nodes).map((node) => [node.name, Object.keys(node.data.targets ?? {})]),
+            atRoot: Record.values(atRoot.nodes).map((node) => [node.name, Record.keys(node.data.targets ?? {})]),
+            outside: Record.values(outside.nodes).map((node) => [node.name, Record.keys(node.data.targets ?? {})]),
         }).toStrictEqual({ atRoot: [['workspace', ['check']]], outside: [['workspace', ['check']]] });
     });
 
@@ -142,7 +143,7 @@ describe('engine project', () => {
             cleanTargetName: 'prune-engine',
         });
 
-        expect([Object.keys(graph.nodes['docker']?.data.targets ?? {}).toSorted(), graph.nodes['suite']?.data.tags?.includes('engine'), graph.nodes['suite']?.data.tags?.includes('docker')]).toStrictEqual([['prune-engine', 'start-engine'], true, false]);
+        expect([Record.keys(graph.nodes['docker']?.data.targets ?? {}).toSorted(), graph.nodes['suite']?.data.tags?.includes('engine'), graph.nodes['suite']?.data.tags?.includes('docker')]).toStrictEqual([['prune-engine', 'start-engine'], true, false]);
     });
 });
 
@@ -178,7 +179,7 @@ describe('engine edges', () => {
 
         const { dependencies } = taskGraph(graph, ['containers', 'stack', 'unrelated'], ['test', 'install']);
 
-        expect([dependencies, Object.keys(graph.nodes['bare']?.data.targets ?? {}), written.mock.calls]).toStrictEqual([
+        expect([dependencies, Record.keys(graph.nodes['bare']?.data.targets ?? {}), written.mock.calls]).toStrictEqual([
             {
                 'containers:test': [{ id: 'docker:install' }],
                 'stack:install': [{ id: 'docker:install' }],

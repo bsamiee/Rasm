@@ -3,14 +3,14 @@ import { env } from 'node:process';
 import { detectPackageManager, escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
 import { createPlugin } from '@rasm/nx/plugin';
-import { Array, Effect, Option, Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, Match, Option, Record, Schema, String, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Prepared {
     readonly lockfile: string;
     readonly configSet: ReadonlySet<string>;
-    readonly dockerfilesByRoot: Readonly<Record<string, readonly string[]>>;
+    readonly dockerfilesByRoot: Record.ReadonlyRecord<string, readonly string[]>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -24,13 +24,9 @@ const DEFAULT_TAG = 'docker';
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         clients: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
-        tag: Schema.optionalKey(Schema.NonEmptyString),
         memory: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
         disk: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-        installTargetName: Schema.optionalKey(Schema.NonEmptyString),
-        cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
-        upgradeDockerTargetName: Schema.optionalKey(Schema.NonEmptyString),
-        upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        ...Struct.Record(['tag', 'installTargetName', 'cleanTargetName', 'upgradeDockerTargetName', 'upgradeTargetName'], Schema.optionalKey(Schema.NonEmptyString)),
     }),
 ) {}
 
@@ -42,11 +38,7 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
             Schema.Struct({
                 metadata: Schema.optionalKey(
                     Schema.Struct({
-                        docker: Schema.optionalKey(
-                            Schema.Struct({
-                                images: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-                            }),
-                        ),
+                        docker: Schema.optionalKey(Schema.Struct({ images: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) })),
                     }),
                 ),
             }),
@@ -56,40 +48,24 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isDockerfile = (file: string) => {
-    const name = posix.basename(file);
-    return name === 'Dockerfile' || name.startsWith('Dockerfile.');
-};
-
-const dockerfileGlobs = (root: string): readonly string[] => {
-    const base = escapeGlob(posix.join(root, 'Dockerfile'));
-    return [base, `${base}.*`];
-};
-
+const isDockerfile = (file: string) => /^Dockerfile(?:\.|$)/u.test(posix.basename(file));
+const dockerfileGlobs = (root: string): readonly string[] => [escapeGlob(posix.join(root, 'Dockerfile')), `${escapeGlob(posix.join(root, 'Dockerfile'))}.*`];
 const readEnv = (name: string) => Option.fromNullishOr(env[name]).pipe(Option.filter(String.isNonEmpty));
 
-const buildEngineProject = (workspaceRoot: string, relativize: (at: string) => string, isContained: (rel: string) => boolean, options: Options) => {
+const installTarget = (command: string, description: string, help: NonNullable<NonNullable<TargetConfiguration['metadata']>['help']>) => ({
+    verb: 'install' as const,
+    technology: 'docker',
+    target: { executor: 'nx:run-commands', options: { command }, inputs: [], metadata: { description, help } } satisfies TargetConfiguration,
+});
+
+const buildEngineProject = ({ workspaceRoot, relativize, isContained }: createPlugin<Options>, options: Options) => {
     const flags = [...(options.memory === undefined ? [] : [`--memory ${options.memory} `]), ...(options.disk === undefined ? [] : [`--disk ${options.disk} `])].join('');
     const start = (args: string) =>
         `mkdir -p "$COLIMA_HOME" && { colima status > /dev/null 2>&1 || { colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${flags}--cpus "$(c=$(getconf _NPROCESSORS_ONLN); [ "$c" -gt 1 ] && echo $((c / 2)) || echo 1)"${args} && colima update && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'; }; }`;
     const base = { name: 'docker', metadata: { technologies: ['docker'] } };
     const colimaProject = {
         ...base,
-        targets: [
-            {
-                verb: 'install',
-                technology: 'docker',
-                target: {
-                    executor: 'nx:run-commands',
-                    options: { command: start(' {args}') },
-                    inputs: [],
-                    metadata: {
-                        description: 'Starts the Colima VM on half the cores where none runs, updates its container runtime, mounts /var/lib/docker with discard so freed blocks return to this machine, and leaves it running',
-                        help: { command: 'colima start --help', example: { args: ['--verbose'] } },
-                    },
-                } satisfies TargetConfiguration,
-            },
-        ],
+        targets: [installTarget(start(' {args}'), 'Starts the Colima VM on half the cores where none runs, updates its container runtime, mounts /var/lib/docker with discard so freed blocks return to this machine, and leaves it running', { command: 'colima start --help', example: { args: ['--verbose'] } })],
         clean: {
             commands: [['sh', '-c', start('')] as const, ['docker', 'image', 'prune', '--all', '--force'] as const, ['docker', 'builder', 'prune', '--force'] as const],
             configurations: { cache: { commands: [['colima', 'delete', '--data', '--force'] as const, ['colima', 'prune', '--all', '--force'] as const] } },
@@ -101,24 +77,11 @@ const buildEngineProject = (workspaceRoot: string, relativize: (at: string) => s
     };
     const serviceProject = {
         ...base,
-        targets: [
-            {
-                verb: 'install',
-                technology: 'docker',
-                target: {
-                    executor: 'nx:run-commands',
-                    options: { command: 'docker version' },
-                    inputs: [],
-                    metadata: {
-                        description: 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version',
-                        help: { command: 'docker version --help', example: { args: [] } },
-                    },
-                } satisfies TargetConfiguration,
-            },
-        ],
+        targets: [installTarget('docker version', 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version', { command: 'docker version --help', example: { args: [] } })],
     };
-    const candidates = [...Option.toArray(readEnv('COLIMA_HOME')).map((at) => [at, colimaProject] as const), ...Option.toArray(readEnv('CACHE_DIR')).map((at) => [join(at, 'docker'), serviceProject] as const)];
-    return candidates.map(([at, project]) => [relativize(resolve(workspaceRoot, at)), project] as const).find(([root]) => isContained(root) && root !== '.');
+    return [...Option.toArray(readEnv('COLIMA_HOME')).map((at) => [at, colimaProject] as const), ...Option.toArray(readEnv('CACHE_DIR')).map((at) => [join(at, 'docker'), serviceProject] as const)]
+        .map(([at, project]) => [relativize(resolve(workspaceRoot, at)), project] as const)
+        .find(([root]) => isContained(root) && root !== '.');
 };
 
 const buildUpgradeRow = (upgradeExecutor: string, hasImages: boolean, dockerfiles: readonly string[]) => ({
@@ -134,7 +97,7 @@ const buildUpgradeRow = (upgradeExecutor: string, hasImages: boolean, dockerfile
     } satisfies TargetConfiguration,
 });
 
-const inspectPackageManifest = (file: string, options: Options, workspaceRoot: string, readJson: <A>(at: string, schema: Schema.Decoder<A, never>) => Option.Option<A>, upgradeExecutor: string, prepared: Prepared) => {
+const inspectPackageManifest = (file: string, options: Options, { workspaceRoot, readJson, executor }: createPlugin<Options>, prepared: Prepared) => {
     const root = posix.dirname(file);
     const parsed = Option.getOrElse(readJson(file, PackageManifest), (): PackageManifest => ({}));
     const names = Record.keys({ ...parsed.dependencies, ...parsed.devDependencies });
@@ -145,22 +108,29 @@ const inspectPackageManifest = (file: string, options: Options, workspaceRoot: s
     const dockerfiles = prepared.dockerfilesByRoot[root] ?? [];
     const hasImages = !Record.isEmptyRecord(parsed.nx?.metadata?.docker?.images ?? {});
     const hasUpgrade = hasImages || dockerfiles.length > 0;
-    const sources = Array.dedupe([escapeGlob(file), escapeGlob(prepared.lockfile)]);
-    const listings = dockerfileGlobs(root);
-    const installed = Array.dedupe(resolvedModules.map(Struct.get('path')));
-    if (!tagged && !hasUpgrade) {
-        return { sources, listings, installed };
-    }
     return {
-        projects: {
-            [root]: {
-                ...(tagged && { tags: [options.tag ?? DEFAULT_TAG] }),
-                ...(hasUpgrade && { targets: [buildUpgradeRow(upgradeExecutor, hasImages, dockerfiles)] }),
+        ...((tagged || hasUpgrade) && {
+            projects: {
+                [root]: {
+                    ...(tagged && { tags: [options.tag ?? DEFAULT_TAG] }),
+                    ...(hasUpgrade && { targets: [buildUpgradeRow(executor('upgrade'), hasImages, dockerfiles)] }),
+                },
             },
-        },
-        sources,
-        listings,
-        installed,
+        }),
+        sources: Array.dedupe([escapeGlob(file), escapeGlob(prepared.lockfile)]),
+        listings: dockerfileGlobs(root),
+        installed: Array.dedupe(resolvedModules.map(Struct.get('path'))),
+    };
+};
+
+const inspectDockerfile = (file: string, root: string, upgradeExecutor: string, prepared: Prepared) => {
+    const manifestFile = posix.join(root, 'package.json');
+    const hasManifest = prepared.configSet.has(manifestFile);
+    const dockerfiles = prepared.dockerfilesByRoot[root] ?? [file];
+    return {
+        ...(!hasManifest && dockerfiles[0] === file && { projects: { [root]: { targets: [buildUpgradeRow(upgradeExecutor, false, dockerfiles)] } } }),
+        sources: [escapeGlob(file)],
+        listings: hasManifest ? [escapeGlob(manifestFile)] : Array.dedupe([escapeGlob(manifestFile), ...dockerfileGlobs(root)]),
     };
 };
 
@@ -175,32 +145,22 @@ const plugin = createPlugin({
         configSet: new Set(context.configFiles),
         dockerfilesByRoot: Array.groupBy(context.configFiles.filter(isDockerfile).toSorted(), posix.dirname),
     }),
-    nodes: (file, options, context, prepared) => {
-        if (file === 'nx.json') {
-            const engine = buildEngineProject(context.workspaceRoot, context.relativize, context.isContained, options);
-            return {
-                ...(engine !== undefined && { projects: { [engine[0]]: engine[1] } }),
-                sources: ['nx.json'],
-                environment: ENGINE_ENV_VARS,
-            };
-        }
-        const root = posix.dirname(file);
-        if (!context.isProject(root)) {
-            return context.unregistered(root, [escapeGlob(file)]);
-        }
-        const upgradeExecutor = context.executor('upgrade');
-        if (posix.basename(file) === 'package.json') {
-            return inspectPackageManifest(file, options, context.workspaceRoot, context.readJson, upgradeExecutor, prepared);
-        }
-        const manifestFile = posix.join(root, 'package.json');
-        const sources = [escapeGlob(file)];
-        if (prepared.configSet.has(manifestFile)) {
-            return { sources, listings: [escapeGlob(manifestFile)] };
-        }
-        const listings = Array.dedupe([escapeGlob(manifestFile), ...dockerfileGlobs(root)]);
-        const dockerfiles = prepared.dockerfilesByRoot[root] ?? [file];
-        return dockerfiles[0] === file ? { projects: { [root]: { targets: [buildUpgradeRow(upgradeExecutor, false, dockerfiles)] } }, sources, listings } : { sources, listings };
-    },
+    nodes: (file, options, context, prepared) =>
+        Match.value(file).pipe(
+            Match.when('nx.json', () => {
+                const engine = buildEngineProject(context, options);
+                return { ...(engine !== undefined && { projects: { [engine[0]]: engine[1] } }), sources: ['nx.json'], environment: ENGINE_ENV_VARS };
+            }),
+            Match.when(
+                (at) => !context.isProject(posix.dirname(at)),
+                (at) => context.unregistered(posix.dirname(at), [escapeGlob(at)]),
+            ),
+            Match.when(
+                (at) => posix.basename(at) === 'package.json',
+                (at) => inspectPackageManifest(at, options, context, prepared),
+            ),
+            Match.orElse((at) => inspectDockerfile(at, posix.dirname(at), context.executor('upgrade'), prepared)),
+        ),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

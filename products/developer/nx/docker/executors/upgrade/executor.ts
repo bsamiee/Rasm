@@ -33,11 +33,7 @@ const ManifestImages = Schema.fromJsonString(
             Schema.Struct({
                 metadata: Schema.optionalKey(
                     Schema.Struct({
-                        docker: Schema.optionalKey(
-                            Schema.Struct({
-                                images: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-                            }),
-                        ),
+                        docker: Schema.optionalKey(Schema.Struct({ images: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) })),
                     }),
                 ),
             }),
@@ -47,17 +43,12 @@ const ManifestImages = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parseImagePin = (from: string): Option.Option<ImagePin> => {
-    const groups = PIN_PATTERN.exec(from)?.groups;
-    const repository = groups?.['repository'];
-    const version = groups?.['version'];
-    if (repository === undefined || version === undefined || repository.length === 0) {
-        return Option.none();
-    }
-    return Option.some({ from, repository, pattern: `${version.replaceAll(/\d+/gu, '[0-9]+')}${groups?.['tail'] ?? ''}`.replaceAll('.', '[.]') });
-};
+const parseImagePin = (from: string): Option.Option<ImagePin> =>
+    Option.fromNullishOr(PIN_PATTERN.exec(from)?.groups).pipe(
+        Option.flatMap(({ repository, version, tail = '' }) => (repository !== undefined && String.isNonEmpty(repository) && version !== undefined ? Option.some({ from, repository, pattern: `${version.replaceAll(/\d+/gu, '[0-9]+')}${tail}`.replaceAll('.', '[.]') }) : Option.none())),
+    );
 
-const isDockerfileName = (name: string) => name === 'Dockerfile' || name.startsWith('Dockerfile.');
+const isDockerfile = (name: string) => /^Dockerfile(?:\.|$)/u.test(name);
 
 const parseDockerfilePins = (text: string): readonly DockerfileToken[] => {
     const rawLines = text.split(/(?<=\n)/u);
@@ -67,44 +58,35 @@ const parseDockerfilePins = (text: string): readonly DockerfileToken[] => {
             .at(0) ?? '\\';
     const trailingEscapes = new RegExp(`${RegExp.escape(escapeChar)}+$`, 'u');
     const starts = Array.scan(rawLines, 0, (sum, raw) => sum + raw.length);
+    const consumeLine = (state: { readonly completed: readonly (readonly DockerfileToken[])[]; readonly pending: readonly DockerfileToken[] }, lineBody: string, baseOffset: number, line: number) => {
+        const continued = ((trailingEscapes.exec(lineBody.trimEnd())?.[0].length ?? 0) & 1) === 1;
+        const segment = continued ? lineBody.slice(0, lineBody.lastIndexOf(escapeChar)) : lineBody;
+        const tokens = [...segment.matchAll(/\S+/gu)].map((match) => ({ value: match[0], start: baseOffset + match.index, end: baseOffset + match.index + match[0].length, line }));
+        const merged = [...state.pending, ...tokens];
+        return continued || merged.length === 0 ? { completed: state.completed, pending: merged } : { completed: [...state.completed, merged], pending: [] };
+    };
     const { completed, pending } = rawLines.reduce<{ readonly completed: readonly (readonly DockerfileToken[])[]; readonly pending: readonly DockerfileToken[] }>(
         (state, rawLine, index) => {
             const lineBody = rawLine.replace(/\r?\n$/u, '');
             const trimmed = lineBody.trim();
-            if (trimmed.length === 0 || trimmed.startsWith('#')) {
-                return state;
-            }
-            const continued = ((trailingEscapes.exec(lineBody.trimEnd())?.[0].length ?? 0) & 1) === 1;
-            const segment = continued ? lineBody.slice(0, lineBody.lastIndexOf(escapeChar)) : lineBody;
-            const baseOffset = starts[index] ?? 0;
-            const tokens = [...segment.matchAll(/\S+/gu)].map((match) => ({
-                value: match[0],
-                start: baseOffset + match.index,
-                end: baseOffset + match.index + match[0].length,
-                line: index + 1,
-            }));
-            const merged = [...state.pending, ...tokens];
-            return continued || merged.length === 0 ? { completed: state.completed, pending: merged } : { completed: [...state.completed, merged], pending: [] };
+            return trimmed.length === 0 || trimmed.startsWith('#') ? state : consumeLine(state, lineBody, starts[index] ?? 0, index + 1);
         },
         { completed: [], pending: [] },
     );
     const instructions = pending.length > 0 ? [...completed, pending] : completed;
     return instructions.reduce<{ readonly stages: ReadonlySet<string>; readonly spans: readonly DockerfileToken[] }>(
         (state, [head, ...rest]) => {
-            if (head?.value.toUpperCase() !== 'FROM') {
-                return state;
-            }
-            const imageIndex = rest.findIndex(({ value }) => !value.startsWith('--'));
-            const image = imageIndex === -1 ? undefined : rest[imageIndex];
-            if (image === undefined) {
-                return state;
-            }
-            const [asKeyword, stage] = rest.slice(imageIndex + 1);
-            const lower = image.value.toLowerCase();
-            const isStageRef = lower === 'scratch' || state.stages.has(lower) || image.value.includes('$');
-            const stages = asKeyword?.value.toUpperCase() === 'AS' && stage !== undefined ? new Set([...state.stages, stage.value.toLowerCase()]) : state.stages;
-            const spans = isStageRef ? state.spans : [...state.spans, image];
-            return { stages, spans };
+            const matched = head?.value.toUpperCase() === 'FROM' ? Array.findFirst(rest.entries(), ([, { value }]) => !value.startsWith('--')) : Option.none();
+            return Option.match(matched, {
+                onNone: () => state,
+                onSome: ([imageIndex, image]) => {
+                    const [asKeyword, stage] = rest.slice(imageIndex + 1);
+                    const lower = image.value.toLowerCase();
+                    const isStageRef = lower === 'scratch' || state.stages.has(lower) || image.value.includes('$');
+                    const stages = asKeyword?.value.toUpperCase() === 'AS' && stage !== undefined ? new Set([...state.stages, stage.value.toLowerCase()]) : state.stages;
+                    return { stages, spans: isStageRef ? state.spans : [...state.spans, image] };
+                },
+            });
         },
         { stages: new Set(), spans: [] },
     ).spans;
@@ -115,7 +97,7 @@ const findDockerfiles = Effect.fnUntraced(function* (root: string, projectRoot: 
     const folder = join(root, projectRoot);
     const entries = yield* fs.readDirectory(folder).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
     const files = yield* Effect.filter(
-        entries.filter(isDockerfileName).toSorted(),
+        entries.filter(isDockerfile).toSorted(),
         (name) =>
             fs.stat(join(folder, name)).pipe(
                 Effect.map(({ type }) => type === 'File'),
@@ -128,12 +110,20 @@ const findDockerfiles = Effect.fnUntraced(function* (root: string, projectRoot: 
 
 const readManifestImages = Effect.fnUntraced(function* (root: string, manifestFile: string) {
     const fs = yield* FileSystem.FileSystem;
-    const content = yield* fs.readFileString(join(root, manifestFile)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined));
-    if (content === undefined) {
-        return {};
-    }
-    const decoded = yield* Schema.decodeEffect(ManifestImages)(content).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${manifestFile} does not decode`)));
-    return decoded.nx?.metadata?.docker?.images ?? {};
+    const content = yield* fs.readFileString(join(root, manifestFile)).pipe(
+        Effect.asSome,
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+    );
+    return yield* Option.match(content, {
+        onNone: () => Effect.succeed<Record.ReadonlyRecord<string, string>>({}),
+        onSome: (text) =>
+            Schema.decodeEffect(ManifestImages)(text).pipe(
+                Effect.mapBoth({
+                    onFailure: (cause) => new Cause.UnknownError(cause, `${manifestFile} does not decode`),
+                    onSuccess: (decoded) => decoded.nx?.metadata?.docker?.images ?? {},
+                }),
+            ),
+    });
 });
 
 const applyDockerfileUpgrades = Effect.fnUntraced(function* (root: string, file: string, spans: readonly DockerfileToken[], dryRun: boolean, resolveTarget: (pin: ImagePin) => Option.Option<string>) {
@@ -148,21 +138,29 @@ const applyDockerfileUpgrades = Effect.fnUntraced(function* (root: string, file:
             ),
         ),
     );
-    if (replacements.size === 0) {
-        return;
-    }
-    const targetText = dryRun ? undefined : yield* fs.readFileString(join(root, file));
-    const activeSpans = Array.getSomes((targetText === undefined ? spans : parseDockerfilePins(targetText)).map((span) => Option.map(Option.fromUndefinedOr(replacements.get(span.value)), (to) => ({ ...span, to })))).toSorted((left, right) => left.start - right.start);
-    yield* Effect.forEach(activeSpans, ({ line, value: from, to }) => Console.log(`${file}:${line} ${from} -> ${to}`), { discard: true });
-    if (targetText !== undefined && activeSpans.length > 0) {
-        const updated = activeSpans.toReversed().reduce((held, { start, end, to }) => `${held.slice(0, start)}${to}${held.slice(end)}`, targetText);
-        yield* fs.writeFileString(join(root, file), updated);
-    }
+    const toActive = (span: DockerfileToken) => Option.map(Option.fromUndefinedOr(replacements.get(span.value)), (to) => ({ ...span, to }));
+    const apply = Effect.fnUntraced(function* () {
+        const targetText = yield* dryRun ? Effect.succeedNone : fs.readFileString(join(root, file)).pipe(Effect.asSome);
+        const activeSpans = Array.getSomes(Option.match(targetText, { onNone: () => spans, onSome: parseDockerfilePins }).map(toActive)).toSorted((left, right) => left.start - right.start);
+        yield* Effect.forEach(activeSpans, ({ line, value: from, to }) => Console.log(`${file}:${line} ${from} -> ${to}`), { discard: true });
+        yield* targetText.pipe(
+            Option.filter(() => activeSpans.length > 0),
+            Option.match({
+                onNone: () => Effect.void,
+                onSome: (text) =>
+                    fs.writeFileString(
+                        join(root, file),
+                        activeSpans.toReversed().reduce((held, { start, end, to }) => `${held.slice(0, start)}${to}${held.slice(end)}`, text),
+                    ),
+            }),
+        );
+    });
+    yield* replacements.size === 0 ? Effect.void : apply();
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const upgradeDocker = executor(
     Schema.Struct({
         dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
     }).annotate({
@@ -191,20 +189,17 @@ const execute = executor(
             );
         const manifestMoves = Array.getSomes(imagePins.map((pin) => Option.map(resolveTarget(pin), (to) => ({ name: pin.name, from: pin.from, to }))));
         yield* Effect.forEach(manifestMoves, ({ name, from, to }) => Console.log(`${name} ${from} -> ${to} in ${manifestFile}`), { discard: true });
-        if (!dryRun && manifestMoves.length > 0) {
+        const writeManifest = Effect.fnUntraced(function* () {
             const currentText = yield* fs.readFileString(join(root, manifestFile));
             const updatedText = manifestMoves.reduce((held, { name, to }) => applyEdits(held, modify(held, ['nx', 'metadata', 'docker', 'images', name], to, {})), currentText);
-            if (updatedText !== currentText) {
-                yield* fs.writeFileString(join(root, manifestFile), updatedText);
-            }
-        }
+            yield* updatedText === currentText ? Effect.void : fs.writeFileString(join(root, manifestFile), updatedText);
+        });
+        yield* !dryRun && manifestMoves.length > 0 ? writeManifest() : Effect.void;
         yield* Effect.forEach(dockerfileContents, ({ file, spans }) => applyDockerfileUpgrades(root, file, spans, dryRun, resolveTarget), { discard: true });
-        if (failures.length > 0) {
-            return yield* Effect.fail(failures);
-        }
+        yield* failures.length === 0 ? Effect.void : Effect.fail(failures);
     },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { upgradeDocker };

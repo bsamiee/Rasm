@@ -1,7 +1,7 @@
 {
     "executors": {
         "upgrade": {
-            "implementation": "./dist/executors/upgrade/executor#execute",
+            "implementation": "./dist/executors/upgrade/executor#upgradeDocker",
             "schema": "./executors/upgrade/schema.json",
             "description": "Upgrades image tag pins in nx.metadata.docker.images and Dockerfile FROM instructions via regctl"
         }
