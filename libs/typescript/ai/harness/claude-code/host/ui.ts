@@ -1,4 +1,36 @@
-import type * as ClaudeCode from 'claude-code';
+import type {
+    AskOptions,
+    ElementName,
+    EngineInterface,
+    Frozen,
+    Next,
+    OnScreen,
+    PaneCloseArgs,
+    PaneCloseInput,
+    PaneOpenArgs,
+    PressedLink,
+    PromptBox,
+    PromptDecoration,
+    PromptFillArgs,
+    PromptPainted,
+    PromptSuggestArgs,
+    RenderChildren,
+    RenderComponent,
+    RenderElement,
+    RenderInput,
+    RenderNode,
+    RenderPropsOf,
+    RenderSurface,
+    ThemeScene,
+    ThemeSetArgs,
+    UiBlitArgs,
+    UiFocusArgs,
+    UiInputArgument,
+    UiPointerInput,
+    UiPressArgument,
+    UiScrollArgs,
+    UiSelectArgument,
+} from 'claude-code';
 import { Array, Data, Duration, Effect, Formatter, Function, Layer, Match, MutableRef, Option, PlatformError, Predicate, PubSub, Record, Ref, Result, Schema, Semaphore, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
 import { Element } from '#/element';
 import { call } from '#/host/call';
@@ -6,27 +38,23 @@ import { call } from '#/host/call';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Failure = Error | { readonly _tag: string };
-type MakeElement = { make(props: object): ClaudeCode.RenderElement }['make'];
-type ElementMap = Partial<Record.ReadonlyRecord<ClaudeCode.ElementName, MakeElement>>;
-type RenderNext<C extends ClaudeCode.RenderComponent> = ((e: ClaudeCode.Frozen<ClaudeCode.RenderInput<C>>) => Promise<ClaudeCode.RenderElement>) & Pick<ClaudeCode.Next, 'signal'>;
+type MakeElement = { make(props: object): RenderElement }['make'];
+type ElementMap = Partial<Record.ReadonlyRecord<ElementName, MakeElement>>;
+type RenderNext<C extends RenderComponent> = ((e: Frozen<RenderInput<C>>) => Promise<RenderElement>) & Pick<Next, 'signal'>;
 type Runner<R> = <X, Y>(effect: Effect.Effect<X, Y, R>) => Promise<X>;
-type Row<C extends ClaudeCode.RenderComponent, S, R> = (
-    e: ClaudeCode.Frozen<ClaudeCode.RenderInput<C>>,
-    state: S,
-    next: (rewrite?: Partial<ClaudeCode.Frozen<ClaudeCode.RenderPropsOf[C]>>) => Effect.Effect<ClaudeCode.RenderElement, PlatformError.PlatformError>,
-) => Effect.Effect<Element<R> | ClaudeCode.RenderElement, Failure, R>;
-type Render<S, R> = { readonly [C in Exclude<ClaudeCode.RenderComponent, 'Backdrop' | 'Pane'>]?: Row<C, S, R> } & {
+type Row<C extends RenderComponent, S, R> = (e: Frozen<RenderInput<C>>, state: S, next: (rewrite?: Partial<Frozen<RenderPropsOf[C]>>) => Effect.Effect<RenderElement, PlatformError.PlatformError>) => Effect.Effect<Element<R> | RenderElement, Failure, R>;
+type Render<S, R> = { readonly [C in Exclude<RenderComponent, 'Backdrop' | 'Pane'>]?: Row<C, S, R> } & {
     readonly state: Stream.Stream<S, Failure, R>;
-    readonly Backdrop?: Record.ReadonlyRecord<ClaudeCode.ThemeScene['scene'], { readonly draw: Row<'Backdrop', S, R>; readonly pointer?: (e: ClaudeCode.Frozen<ClaudeCode.UiPointerInput>, state: S) => Effect.Effect<unknown, Failure, R> }>;
-    readonly Pane?: Record.ReadonlyRecord<ClaudeCode.PaneOpenArgs['id'], Omit<ClaudeCode.PaneOpenArgs, 'id'> & { readonly draw: Row<'Pane', S, R>; readonly closes?: Effect.Effect<boolean, Failure, R> }>;
+    readonly Backdrop?: Record.ReadonlyRecord<ThemeScene['scene'], { readonly draw: Row<'Backdrop', S, R>; readonly pointer?: (e: Frozen<UiPointerInput>, state: S) => Effect.Effect<unknown, Failure, R> }>;
+    readonly Pane?: Record.ReadonlyRecord<PaneOpenArgs['id'], Omit<PaneOpenArgs, 'id'> & { readonly draw: Row<'Pane', S, R>; readonly closes?: Effect.Effect<boolean, Failure, R> }>;
 };
-type PlacedRow = { readonly requestId: string; readonly onScreen: Partial<Record.ReadonlyRecord<ClaudeCode.RenderSurface, Option.Option<ClaudeCode.OnScreen>>>; readonly fullscreen: boolean };
-type ThemeEntry = { readonly plugin: string; readonly attributes: ClaudeCode.Frozen<ClaudeCode.ThemeSetArgs> };
+type PlacedRow = { readonly requestId: string; readonly onScreen: Partial<Record.ReadonlyRecord<RenderSurface, Option.Option<OnScreen>>>; readonly fullscreen: boolean };
+type ThemeEntry = { readonly plugin: string; readonly attributes: Frozen<ThemeSetArgs> };
 type ThemeObservation = readonly [revision: number, held: Option.Option<ThemeEntry>];
 type ThemeState = { readonly revision: number; readonly over: Option.Option<ThemeEntry>; readonly previews: readonly ThemeEntry[] };
 type Choice<L extends string> = { readonly label: L; readonly description?: string; readonly preview?: string };
-type Question<L extends string> = Required<Pick<ClaudeCode.AskOptions, 'header'>> &
-    Pick<ClaudeCode.AskOptions, 'multiSelect'> & {
+type Question<L extends string> = Required<Pick<AskOptions, 'header'>> &
+    Pick<AskOptions, 'multiSelect'> & {
         readonly question: string;
         readonly options: readonly [Choice<L>, Choice<L>] | readonly [Choice<L>, Choice<L>, Choice<L>] | readonly [Choice<L>, Choice<L>, Choice<L>, Choice<L>];
     };
@@ -73,18 +101,18 @@ const Quoted = Schema.fromJsonString(Schema.String);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const runHandler = <R, E>(run: Runner<R>, e: ClaudeCode.UiPressArgument | ClaudeCode.UiInputArgument | ClaudeCode.UiSelectArgument, handled: Effect.Effect<unknown, E, R>) =>
+const runHandler = <R, E>(run: Runner<R>, e: UiPressArgument | UiInputArgument | UiSelectArgument, handled: Effect.Effect<unknown, E, R>) =>
     run(Effect.catchCause(handled, (cause) => Effect.logWarning('element handler failed', cause).pipe(Effect.annotateLogs(Struct.pick(e, ['element', 'component', 'requestId', 'surface'])))));
-const toRenderNode = (child: Exclude<ClaudeCode.RenderChildren, readonly ClaudeCode.RenderChildren[]>): readonly ClaudeCode.RenderNode[] =>
+const toRenderNode = (child: Exclude<RenderChildren, readonly RenderChildren[]>): readonly RenderNode[] =>
     Match.value(child).pipe(
         Match.when(Match.number, (n) => [`${n}`]),
-        Match.whenOr(Match.string, Predicate.isObject, (item): readonly ClaudeCode.RenderNode[] => [item]),
-        Match.orElse(Array.empty<ClaudeCode.RenderNode>),
+        Match.whenOr(Match.string, Predicate.isObject, (item): readonly RenderNode[] => [item]),
+        Match.orElse(Array.empty<RenderNode>),
     );
-const lowerElement = <R>(table: ElementMap, run: Runner<R>, node: Element<R>): ClaudeCode.RenderElement => {
+const lowerElement = <R>(table: ElementMap, run: Runner<R>, node: Element<R>): RenderElement => {
     const children = node.children === undefined ? undefined : Array.ensure(node.children).map((child) => (Element.is(child) ? lowerElement(table, run, child) : child));
     const build = table[node._tag];
-    const fire = (e: ClaudeCode.UiInputArgument | ClaudeCode.UiSelectArgument, handled: Effect.Effect<unknown, Failure, R>) => {
+    const fire = (e: UiInputArgument | UiSelectArgument, handled: Effect.Effect<unknown, Failure, R>) => {
         runHandler(run, e, handled).catch(Function.constVoid);
     };
     return build === undefined
@@ -94,13 +122,13 @@ const lowerElement = <R>(table: ElementMap, run: Runner<R>, node: Element<R>): C
               ...(children === undefined ? {} : { children }),
               ...Match.value(node).pipe(
                   Match.tags({
-                      Button: ({ onPress }) => ({ onPress: (e: ClaudeCode.UiPressArgument) => runHandler(run, e, onPress(e)) }),
-                      Markdown: ({ onLinkPress }) => (onLinkPress === undefined ? {} : { onLinkPress: (link: ClaudeCode.PressedLink, e: ClaudeCode.UiPressArgument) => runHandler(run, e, onLinkPress(link, e)) }),
+                      Button: ({ onPress }) => ({ onPress: (e: UiPressArgument) => runHandler(run, e, onPress(e)) }),
+                      Markdown: ({ onLinkPress }) => (onLinkPress === undefined ? {} : { onLinkPress: (link: PressedLink, e: UiPressArgument) => runHandler(run, e, onLinkPress(link, e)) }),
                       Input: ({ onInput, onSubmit }) => ({
-                          ...(onInput === undefined ? {} : { onInput: (value: string, e: ClaudeCode.UiInputArgument) => fire(e, onInput(value, e)) }),
-                          onSubmit: (value: string, e: ClaudeCode.UiInputArgument) => fire(e, onSubmit(value, e)),
+                          ...(onInput === undefined ? {} : { onInput: (value: string, e: UiInputArgument) => fire(e, onInput(value, e)) }),
+                          onSubmit: (value: string, e: UiInputArgument) => fire(e, onSubmit(value, e)),
                       }),
-                      Select: ({ onSelect }) => ({ onSelect: (value: string, e: ClaudeCode.UiSelectArgument) => fire(e, onSelect(value, e)) }),
+                      Select: ({ onSelect }) => ({ onSelect: (value: string, e: UiSelectArgument) => fire(e, onSelect(value, e)) }),
                   }),
                   Match.orElse(() => ({})),
               ),
@@ -135,7 +163,7 @@ const parseAnswer = <L extends string>({ options, multiSelect }: Question<L>, te
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function makeUi<S, R>($: ClaudeCode.EngineInterface, { render: configuredRender, band, observedTheme, run }: UiOptions<S, R>) {
+function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, observedTheme, run }: UiOptions<S, R>) {
     const render = Option.fromUndefinedOr(configuredRender);
     const plugin = $.plugin.name;
     const latest = Ref.makeUnsafe<Option.Option<S>>(Option.none());
@@ -146,7 +174,7 @@ function makeUi<S, R>($: ClaudeCode.EngineInterface, { render: configuredRender,
     const invalidateRender = Effect.sync(() => $.ui.invalidate('ui.render'));
     const listPanes = call('ui.panes', plugin, () => $.ui.panes());
     const readPrompt = call('prompt.read', 'main', () => $.prompt.read());
-    const paintPrompt = (box: ClaudeCode.PromptBox, runs: (box: ClaudeCode.PromptBox) => ClaudeCode.PromptDecoration[], remaining = PAINT_RETRIES): Effect.Effect<ClaudeCode.PromptPainted, PlatformError.PlatformError> =>
+    const paintPrompt = (box: PromptBox, runs: (box: PromptBox) => PromptDecoration[], remaining = PAINT_RETRIES): Effect.Effect<PromptPainted, PlatformError.PlatformError> =>
         call('prompt.paint', 'main', () => $.prompt.paint({ text: box.text, decorations: runs(box) })).pipe(
             Effect.filterOrElse(
                 (painted) => painted.isPainted || painted.text === box.text || remaining <= 0,
@@ -159,7 +187,7 @@ function makeUi<S, R>($: ClaudeCode.EngineInterface, { render: configuredRender,
         return revision === local.revision ? local : yield* themeState.pipe(Ref.set(synced), Effect.as(synced));
     });
     const withTheme = <A>(runTheme: (synced: ThemeState) => Effect.Effect<readonly [A, ThemeState], PlatformError.PlatformError>) => Effect.flatMap(syncTheme(), (synced) => Effect.flatMap(runTheme(synced), ([result, next]) => themeState.pipe(Ref.set(next), Effect.as(result)))).pipe(Effect.uninterruptible, themeLock);
-    const setTheme = (attributes: ClaudeCode.ThemeSetArgs) =>
+    const setTheme = (attributes: ThemeSetArgs) =>
         withTheme((synced) =>
             Effect.map(
                 call('theme.set', plugin, () => $.theme.set(attributes)),
@@ -172,7 +200,7 @@ function makeUi<S, R>($: ClaudeCode.EngineInterface, { render: configuredRender,
             (result) => [result, { revision: synced.revision, over: Option.none(), previews: [] }] as const,
         ),
     );
-    const acquirePreview = (attributes: ClaudeCode.ThemeSetArgs) =>
+    const acquirePreview = (attributes: ThemeSetArgs) =>
         withTheme((synced) =>
             synced.over.pipe(
                 Option.filter((held) => held.plugin !== plugin && held.attributes.backdrop?.scene !== undefined),
@@ -203,7 +231,7 @@ function makeUi<S, R>($: ClaudeCode.EngineInterface, { render: configuredRender,
         themeLock,
         Effect.catchCause((cause) => Effect.logWarning('theme preview restore failed', cause)),
     );
-    const openPane = Effect.fnUntraced(function* (pane: ClaudeCode.PaneOpenArgs, reveal?: Omit<ClaudeCode.UiScrollArgs, 'in'>) {
+    const openPane = Effect.fnUntraced(function* (pane: PaneOpenArgs, reveal?: Omit<UiScrollArgs, 'in'>) {
         const row = yield* Effect.fromOption(
             Option.flatMap(render, (held) => Option.fromNullishOr(held.Pane?.[pane.id])),
             () => PlatformError.badArgument({ module: 'Ui', method: 'panes.open', description: `pane render row missing, pane ${pane.id}` }),
@@ -233,7 +261,7 @@ function makeUi<S, R>($: ClaudeCode.EngineInterface, { render: configuredRender,
             Match.orElse(({ result }) => PlatformError.systemError({ ...refusal, _tag: 'InvalidData', pathOrDescriptor: question.question, description: 'no answer', cause: result })),
         );
     });
-    const drawRow = <C extends ClaudeCode.RenderComponent>(table: ElementMap, row: Row<C, S, R> | undefined, state: S, e: ClaudeCode.Frozen<ClaudeCode.RenderInput<C>>, next: RenderNext<C>): Effect.Effect<ClaudeCode.RenderElement, PlatformError.PlatformError, R> => {
+    const drawRow = <C extends RenderComponent>(table: ElementMap, row: Row<C, S, R> | undefined, state: S, e: Frozen<RenderInput<C>>, next: RenderNext<C>): Effect.Effect<RenderElement, PlatformError.PlatformError, R> => {
         const redraw: Parameters<Row<C, S, R>>[2] = (rewrite) => call('ui.render', e.requestId, () => next(rewrite === undefined ? e : { ...e, props: { ...e.props, ...rewrite } }));
         return row === undefined
             ? redraw()
@@ -242,8 +270,8 @@ function makeUi<S, R>($: ClaudeCode.EngineInterface, { render: configuredRender,
                   Effect.catchCause((cause) => Effect.andThen(Effect.logWarning('component render failed', cause).pipe(Effect.annotateLogs({ component: e.component, request: e.requestId })), redraw())),
               );
     };
-    const drawByComponent = <C extends ClaudeCode.RenderComponent>(table: ElementMap, held: { readonly [K in C]?: Row<K, S, R> }, state: S, component: C, e: ClaudeCode.Frozen<ClaudeCode.RenderInput<C>>, next: RenderNext<C>) => drawRow(table, held[component], state, e, next);
-    const draw = Effect.fnUntraced(function* (table: ElementMap, e: ClaudeCode.Frozen<ClaudeCode.RenderInput>, next: RenderNext<ClaudeCode.RenderComponent>) {
+    const drawByComponent = <C extends RenderComponent>(table: ElementMap, held: { readonly [K in C]?: Row<K, S, R> }, state: S, component: C, e: Frozen<RenderInput<C>>, next: RenderNext<C>) => drawRow(table, held[component], state, e, next);
+    const draw = Effect.fnUntraced(function* (table: ElementMap, e: Frozen<RenderInput>, next: RenderNext<RenderComponent>) {
         yield* e.component === 'Placed' && e.props.plugin === plugin
             ? updatePlacedRow(placedRows, e.props.id, e.requestId, (row) => ({
                   ...row,
@@ -266,7 +294,7 @@ function makeUi<S, R>($: ClaudeCode.EngineInterface, { render: configuredRender,
                 ),
         }).pipe(Effect.ensuring(announcePane));
     });
-    const drawBand = Effect.fnUntraced(function* (table: ElementMap, e: ClaudeCode.Frozen<ClaudeCode.RenderInput<'AbovePrompt'>>, next: RenderNext<'AbovePrompt'>) {
+    const drawBand = Effect.fnUntraced(function* (table: ElementMap, e: Frozen<RenderInput<'AbovePrompt'>>, next: RenderNext<'AbovePrompt'>) {
         const fallback = () => call('ui.render', e.requestId, () => next(e));
         return yield* band === undefined || e.props.hasSurvey
             ? fallback()
@@ -280,7 +308,7 @@ function makeUi<S, R>($: ClaudeCode.EngineInterface, { render: configuredRender,
                   ),
               );
     });
-    const pointer = Effect.fnUntraced(function* (e: ClaudeCode.Frozen<ClaudeCode.UiPointerInput>, next: ClaudeCode.Next<'ui.pointer'>) {
+    const pointer = Effect.fnUntraced(function* (e: Frozen<UiPointerInput>, next: Next<'ui.pointer'>) {
         const heard = Option.flatMap(render, (held) => Option.fromUndefinedOr(held.Backdrop?.[e.scene]?.pointer));
         yield* Option.match(Option.all([heard, yield* Ref.get(latest)]), {
             onNone: () => Effect.void,
@@ -288,7 +316,7 @@ function makeUi<S, R>($: ClaudeCode.EngineInterface, { render: configuredRender,
         });
         return yield* call('ui.pointer', e.scene, () => next(e));
     });
-    const closePane = Effect.fnUntraced(function* (e: ClaudeCode.Frozen<ClaudeCode.PaneCloseInput>, next: ClaudeCode.Next<'ui.close'>) {
+    const closePane = Effect.fnUntraced(function* (e: Frozen<PaneCloseInput>, next: Next<'ui.close'>) {
         const closes = Option.flatMap(render, (held) => Option.fromNullishOr(held.Pane?.[e.id]?.closes));
         const passes = yield* Option.match(closes, {
             onNone: () => Effect.succeed(true),
@@ -300,20 +328,20 @@ function makeUi<S, R>($: ClaudeCode.EngineInterface, { render: configuredRender,
         service: {
             draft: {
                 read: readPrompt,
-                fill: (args: ClaudeCode.PromptFillArgs) => call('prompt.fill', 'main', () => $.prompt.fill(args)),
-                paint: (runs: (box: ClaudeCode.PromptBox) => ClaudeCode.PromptDecoration[]) => Effect.flatMap(readPrompt, (box) => paintPrompt(box, runs)),
-                suggest: (args: ClaudeCode.PromptSuggestArgs) => call('prompt.suggest', 'main', () => $.prompt.suggest(args)),
+                fill: (args: PromptFillArgs) => call('prompt.fill', 'main', () => $.prompt.fill(args)),
+                paint: (runs: (box: PromptBox) => PromptDecoration[]) => Effect.flatMap(readPrompt, (box) => paintPrompt(box, runs)),
+                suggest: (args: PromptSuggestArgs) => call('prompt.suggest', 'main', () => $.prompt.suggest(args)),
             },
-            panes: { open: openPane, close: (pane: ClaudeCode.PaneCloseArgs) => call('ui.close', pane.id, () => $.ui.close(pane)), list: listPanes },
+            panes: { open: openPane, close: (pane: PaneCloseArgs) => call('ui.close', pane.id, () => $.ui.close(pane)), list: listPanes },
             placed: {
                 place: (id: string) => call('ui.place', id, () => $.ui.place({ id })).pipe(Effect.tap(({ requestId }) => (requestId === undefined ? Effect.void : updatePlacedRow(placedRows, id, requestId)))),
-                blit: (args: ClaudeCode.UiBlitArgs) => Effect.asVoid(call('ui.blit', args.key, () => $.ui.blit(args), Struct.get('deny'))),
+                blit: (args: UiBlitArgs) => Effect.asVoid(call('ui.blit', args.key, () => $.ui.blit(args), Struct.get('deny'))),
                 rows: SubscriptionRef.changes(placedRows).pipe(Stream.changes),
             },
-            theme: { set: setTheme, clear: clearTheme, preview: (attributes: ClaudeCode.ThemeSetArgs) => Effect.acquireRelease(acquirePreview(attributes), releasePreview).pipe(Effect.map(Tuple.get(0))) },
+            theme: { set: setTheme, clear: clearTheme, preview: (attributes: ThemeSetArgs) => Effect.acquireRelease(acquirePreview(attributes), releasePreview).pipe(Effect.map(Tuple.get(0))) },
             ask,
-            focus: (args: ClaudeCode.UiFocusArgs) => Effect.asVoid(call('ui.focus', args.key, () => $.ui.focus(args), Struct.get('deny'))),
-            scroll: (args: ClaudeCode.UiScrollArgs) => Effect.asVoid(call('ui.scroll', args.in ?? Formatter.format(args.to), () => $.ui.scroll(args), Struct.get('deny'))),
+            focus: (args: UiFocusArgs) => Effect.asVoid(call('ui.focus', args.key, () => $.ui.focus(args), Struct.get('deny'))),
+            scroll: (args: UiScrollArgs) => Effect.asVoid(call('ui.scroll', args.in ?? Formatter.format(args.to), () => $.ui.scroll(args), Struct.get('deny'))),
         },
         follow: Option.match(render, {
             onNone: () => Layer.empty,

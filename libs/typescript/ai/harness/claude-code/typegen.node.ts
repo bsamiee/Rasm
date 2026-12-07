@@ -1,5 +1,5 @@
-import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import { runMain } from '@effect/platform-node/NodeRuntime';
+import { layer } from '@effect/platform-node/NodeServices';
 import { systemError } from '@rasm/process/errno';
 import { spawn } from '@rasm/process/spawn';
 import { ProcessTree } from '@rasm/process/tree';
@@ -80,4 +80,4 @@ const main = Effect.gen(function* () {
     yield* Effect.logInfo(`declarations: ${into}`);
 }).pipe(Effect.scoped);
 
-(import.meta.main ? () => NodeRuntime.runMain(main.pipe(Effect.provide(NodeServices.layer))) : Function.constVoid)();
+(import.meta.main ? () => runMain(main.pipe(Effect.provide(layer))) : Function.constVoid)();
