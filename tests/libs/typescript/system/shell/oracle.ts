@@ -1,4 +1,4 @@
-import { layer as platform } from '@effect/platform-node/NodeServices';
+import * as NodeServices from '@effect/platform-node/NodeServices';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Cause, Config, Context, Effect, FileSystem, Layer, Option, Path, Record, Redacted, Schema, String } from 'effect';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
@@ -71,7 +71,7 @@ class Oracle extends Context.Service<Oracle>()('@rasm/test-shell/oracle', {
         return { environment, fixture: files, located, run, shell, written, zshenv };
     }),
 }) {
-    static readonly layer = this.make.pipe(Layer.effect(this), Layer.provideMerge(platform));
+    static readonly layer = this.make.pipe(Layer.effect(this), Layer.provideMerge(NodeServices.layer));
 }
 
 class Dialects extends Context.Service<Dialects>()('@rasm/test-shell/oracle/Dialects', {

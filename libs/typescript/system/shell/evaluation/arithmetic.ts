@@ -1,4 +1,4 @@
-import { Array, Data, Equal, HashMap, HashSet, Match, Option, Predicate, String, Struct } from 'effect';
+import { Array, Data, Equal, HashMap, HashSet, Match, Number, Option, Predicate, String, Struct } from 'effect';
 import { type ArithmExpr, BinAritOperator, type BinaryArithm, LangVariant, UnAritOperator, type UnaryArithm, type Word } from 'sh-syntax';
 import { Binding } from '#/evaluation/binding';
 import { Origin } from '#/evaluation/origin';
@@ -33,14 +33,14 @@ const { Known, Unknown, Refused, $is, $match } = Data.taggedEnum<Integer>();
 const wrap = (value: Value): Integer => (Predicate.isObject(value) ? value : Known({ value: BigInt.asIntN(bits, BigInt(value)) }));
 const exceed = (zsh: boolean) => (zsh ? Unknown() : Refused());
 const raise: Apply = (x, y, zsh) => (y < 0n ? exceed(zsh) : Array.makeBy(bits, BigInt).reduce<readonly [bigint, bigint]>(([result, square], bit) => [((y >> bit) & 1n) === 1n ? BigInt.asIntN(bits, result * square) : result, BigInt.asIntN(bits, square * square)], [1n, x])[0]);
-const unary: Readonly<Record<UnAritOperator, (x: bigint) => Value>> = {
+const unary = {
     [UnAritOperator.Not]: (x) => x === 0n,
     [UnAritOperator.BitNegation]: (x) => ~x,
     [UnAritOperator.Minus]: (x) => -x,
     [UnAritOperator.Plus]: (x) => x,
     [UnAritOperator.Inc]: (x) => x + 1n,
     [UnAritOperator.Dec]: (x) => x - 1n,
-};
+} as const satisfies Record<UnAritOperator, (x: bigint) => Value>;
 const op = (apply: Apply, stores = false) => ({ apply, stores });
 const add: Apply = (x, y) => x + y;
 const sub: Apply = (x, y) => x - y;
@@ -53,7 +53,7 @@ const bitAnd: Apply = (x, y) => x & y;
 const bitOr: Apply = (x, y) => x | y;
 const bitXor: Apply = (x, y) => x ^ y;
 const xorBool: Apply = (x, y) => (x !== 0n) !== (y !== 0n);
-const operators: Readonly<Record<PlainOperator, { readonly apply: Apply; readonly stores: boolean }>> = {
+const operators = {
     [BinAritOperator.Add]: op(add),
     [BinAritOperator.AddAssgn]: op(add, true),
     [BinAritOperator.Sub]: op(sub),
@@ -84,7 +84,7 @@ const operators: Readonly<Record<PlainOperator, { readonly apply: Apply; readonl
     [BinAritOperator.Gtr]: op((x, y) => x > y),
     [BinAritOperator.Leq]: op((x, y) => x <= y),
     [BinAritOperator.Geq]: op((x, y) => x >= y),
-};
+} as const satisfies Record<PlainOperator, { readonly apply: Apply; readonly stores: boolean }>;
 
 const lift = (values: readonly Integer[], apply: (...operands: readonly bigint[]) => Value): Integer =>
     Match.value(values).pipe(
@@ -104,9 +104,9 @@ const parse = (text: string, { options, variant }: Dialect): Integer => {
         Match.when({ decimal: Match.string }, (found) => wrap(BigInt(found.decimal))),
         Match.when({ radix: Match.undefined }, () => Unknown()),
         Match.orElse(({ radix: written }) => {
-            const base = Number(written);
+            const base = Number.Number(written);
             const values = [...places].map((digit) => digits.indexOf(base <= 36 ? digit.toLowerCase() : digit));
-            return base >= 2 && base <= (zsh ? 36 : digits.length) && values.every((place) => place >= 0 && place < base) ? wrap(values.reduce((sum, place) => sum * BigInt(base) + BigInt(place), 0n)) : exceed(zsh);
+            return Number.between(base, { minimum: 2, maximum: zsh ? 36 : digits.length }) && values.every((place) => place >= 0 && place < base) ? wrap(values.reduce((sum, place) => sum * BigInt(base) + BigInt(place), 0n)) : exceed(zsh);
         }),
     );
     return sign === '-' ? lift([magnitude], (value) => -value) : magnitude;

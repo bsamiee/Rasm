@@ -15,7 +15,14 @@ type Segment = Extract<Chunk, { readonly _tag: 'Text' | 'Unknown' }>;
 type Step = readonly [Scope, readonly Chunk[]];
 type Alternatives = Option.Option<readonly (readonly WordPart[])[]>;
 type Operator = (exp: ParamExp, carry: Carry, frame: Frame, plain: boolean) => Carry;
-type Splitting = typeof emptySplit;
+interface Splitting {
+    readonly fields: readonly Draft[];
+    readonly current: Draft;
+    readonly started: boolean;
+    readonly spaced: boolean;
+    readonly after: boolean;
+    readonly exact: boolean;
+}
 interface Site {
     readonly braces: boolean;
     readonly split: boolean;
@@ -210,7 +217,7 @@ const alternate = (parts: readonly WordPart[], braces: Braces, pick: (part: Word
 
 // --- [PARAMETERS]
 
-const spreads: Readonly<Record<string, boolean>> = { '@': true, '*': false };
+const spreads: Record.ReadonlyRecord<string, boolean> = { '@': true, '*': false };
 const calculate = (expression: ArithmExpr | null, scope: Scope, frame: Frame) =>
     Integer.evaluate(expression, scope, {
         dialect: frame.dialect,
@@ -284,7 +291,7 @@ const support =
     (feature: 'casing' | 'transforms', change: (value: Parameter, exp: ParamExp) => Parameter): Operator =>
     (exp, carry, frame) => ({ ...carry, value: frame.dialect.supports(feature) ? change(carry.value, exp) : carry.value.obscure().refuse({ origin: Origin.Unsupported(), certain: true }) });
 const recase = (change: (text: string) => string) => support('casing', (value, exp) => (exp.exp?.word === null ? value.recase(change) : value.obscure()));
-const operators: Readonly<Record<ParExpOperator, Operator>> = {
+const operators = {
     [ParExpOperator.DefaultUnset]: test(false, substitute(true), keep),
     [ParExpOperator.DefaultUnsetOrNull]: test(true, substitute(true), keep),
     [ParExpOperator.AlternateUnset]: test(false, substitute(false), substitute(true)),
@@ -305,7 +312,7 @@ const operators: Readonly<Record<ParExpOperator, Operator>> = {
     [ParExpOperator.MatchEmpty]: forget,
     [ParExpOperator.ArrayExclude]: forget,
     [ParExpOperator.ArrayIntersect]: forget,
-};
+} as const satisfies Record<ParExpOperator, Operator>;
 const operate =
     (exp: ParamExp, frame: Frame, plain: boolean) =>
     (carry: Carry): Carry =>
@@ -386,11 +393,11 @@ const expandParameter = (exp: ParamExp, trailing: readonly string[], scope: Scop
 // --- [WORDS]
 
 const assignment = /^[A-Za-z_]\w*=/u;
-const escapes: Readonly<Record<string, string>> = { a: '\u0007', b: '\b', e: '\u001B', E: '\u001B', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' };
+const escapes: Record.ReadonlyRecord<string, string> = { a: '\u0007', b: '\b', e: '\u001B', E: '\u001B', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' };
 const unescape = (escapable: RegExp) => (text: string) => text.replaceAll(escapable, (_, held: string) => (held === '\n' ? '' : held));
 const byte = (value: number) => `%${value.toString(16).padStart(2, '0')}`;
 const control = (character: string) => byte(character === '?' ? 0x7f : (character.codePointAt(0) ?? 0) & 0x1f);
-const ansi: Readonly<Record<string, (held: string, zsh: boolean, dialect: Dialect) => Option.Option<string>>> = {
+const ansi: Record.ReadonlyRecord<string, (held: string, zsh: boolean, dialect: Dialect) => Option.Option<string>> = {
     plain: (held) => Option.some(encodeURIComponent(held)),
     caret: (held, zsh) => Option.some(zsh ? encodeURIComponent(`c${held}`) : control(held)),
     chord: (held, zsh) => Option.some(zsh ? control(held) : encodeURIComponent(`\\C-${held}`)),
@@ -544,7 +551,7 @@ const expandWord = (word: Word, scope: Scope, frame: Frame): Step => expandParts
 // --- [FIELDS]
 
 const blank: Draft = { segments: [], certain: false };
-const emptySplit = { fields: Array.empty<Draft>(), current: blank, started: false, spaced: false, after: false, exact: true };
+const emptySplit: Splitting = { fields: Array.empty<Draft>(), current: blank, started: false, spaced: false, after: false, exact: true };
 const scatters = (segment: Segment | undefined) => segment?._tag === 'Unknown' && segment.many;
 const append =
     (segment: Segment) =>

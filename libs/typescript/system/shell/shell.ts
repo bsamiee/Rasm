@@ -48,16 +48,20 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                     ),
             });
         const detect = (at: Parameters<typeof Dialect.probe>[0]) => Effect.provideService(Dialect.probe(at, parse), ChildProcessSpawner.ChildProcessSpawner, spawner);
-        const dialects = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (at: { readonly shell: string; readonly environment: Readonly<Record<string, string>> }) => Effect.option(detect(at)) });
-        const locate = Effect.fnUntraced(function* (dialect: Dialect, at: { readonly cwd?: string; readonly operands?: readonly string[] }) {
-            if (at.cwd === undefined) {
-                return Scope.start({ dialect, operands: at.operands ?? [], pwd: Option.none() });
-            }
-            const logical = Record.get(dialect.environment, 'PWD');
-            const [physical, resolved] = yield* Effect.all([Effect.option(fs.realPath(at.cwd)), real(logical)]);
-            const pwd = Option.isSome(physical) && Equal.equals(physical, resolved) ? logical : physical;
-            return Scope.start({ dialect, operands: at.operands ?? [], pwd });
-        });
+        const dialects = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (at: { readonly shell: string; readonly environment: Record.ReadonlyRecord<string, string> }) => Effect.option(detect(at)) });
+        const locate = (dialect: Dialect, at: { readonly cwd?: string; readonly operands?: readonly string[] }) =>
+            Option.match(Option.fromUndefinedOr(at.cwd), {
+                onNone: () => Effect.succeed(Scope.start({ dialect, operands: at.operands ?? [], pwd: Option.none() })),
+                onSome: Effect.fnUntraced(function* (cwd: string) {
+                    const logical = Record.get(dialect.environment, 'PWD');
+                    const [physical, resolved] = yield* Effect.all([Effect.option(fs.realPath(cwd)), real(logical)]);
+                    const pwd = logical.pipe(
+                        Option.filter(() => Option.isSome(physical) && Equal.equals(physical, resolved)),
+                        Option.orElse(() => physical),
+                    );
+                    return Scope.start({ dialect, operands: at.operands ?? [], pwd });
+                }),
+            });
         const assemble = Effect.fnUntraced(function* (text: Pick<Script, 'source' | 'redacted'>, dialect: Dialect, scope: Scope): Effect.fn.Return<Script, ShellError> {
             const tree = Tree.index(text.source, yield* parse(text.source, dialect));
             const words = dialect.options.braceexpand ? tree.nodes('Word') : [];
@@ -93,13 +97,13 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const split = (processor: Processor, node: Word | DblQuoted, word: Word): readonly (readonly [Word | DblQuoted, Word])[] => {
-    if (!word.parts.some((part) => part.type === 'Lit' && part.value.includes('{'))) {
-        return [];
-    }
-    const { word: alternated, changed } = processor.splitBraces(word);
-    return changed ? [[node, alternated]] : [];
-};
+const split = (processor: Processor, node: Word | DblQuoted, word: Word): readonly (readonly [Word | DblQuoted, Word])[] =>
+    Option.liftPredicate(word, ({ parts }) => parts.some((part) => part.type === 'Lit' && part.value.includes('{'))).pipe(
+        Option.map((target) => processor.splitBraces(target)),
+        Option.filter(({ changed }) => changed),
+        Option.map(({ word: alternated }) => [node, alternated] as const),
+        Option.toArray,
+    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

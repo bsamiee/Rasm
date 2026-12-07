@@ -4,6 +4,8 @@ import { Origin } from '#/evaluation/origin';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Unmatched = 'Kept' | 'Dropped' | 'Refused';
+type SegmentInput = { readonly _tag: 'Unknown'; readonly origin: Origin } | { readonly _tag: 'Text'; readonly text: string; readonly glob: boolean; readonly secret: boolean };
+type MatchSpec = { readonly kind: 'paths'; readonly dot: boolean; readonly unmatched: Unmatched; readonly fold: (pattern: string) => string; readonly modelled: boolean } | { readonly kind: 'strings'; readonly modelled: boolean };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -138,12 +140,9 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         return new Field({ pieces: [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((piece) => piece._tag !== 'Text' || piece.text !== ''), matching: Option.none() });
     }
 
-    static fromSegments(
-        segments: readonly ({ readonly _tag: 'Unknown'; readonly origin: Origin } | { readonly _tag: 'Text'; readonly text: string; readonly glob: boolean; readonly secret: boolean })[],
-        match: Option.Option<{ readonly kind: 'paths'; readonly dot: boolean; readonly unmatched: Unmatched; readonly fold: (pattern: string) => string; readonly modelled: boolean } | { readonly kind: 'strings'; readonly modelled: boolean }>,
-    ): Field {
+    static fromSegments(segments: readonly SegmentInput[], match: Option.Option<MatchSpec>): Field {
         const pieces = segments.map(
-            Match.type<(typeof segments)[number]>().pipe(
+            Match.type<SegmentInput>().pipe(
                 Match.when({ _tag: 'Unknown' }, ({ origin }) => Piece.Unknown({ origin })),
                 Match.when({ secret: true }, ({ text }) => Piece.Secret({ text: Redacted.make(text) })),
                 Match.when({ glob: true }, ({ text }) => (Option.isSome(match) ? Piece.Wild({ text }) : Piece.Text({ text }))),
@@ -153,7 +152,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         const pattern = pipe(pieces.map(Piece.$match({ Text: ({ text }) => Option.some(Glob.escape(text)), Wild: ({ text }) => Option.some(text.replaceAll(/[{}]/gu, globalThis.String.raw`\$&`)), Secret: () => Option.none(), Unknown: () => Option.none() })), Option.all, Option.map(Array.join('')));
         const matching = Option.map(
             match,
-            Match.type<Option.Option.Value<typeof match>>().pipe(
+            Match.type<MatchSpec>().pipe(
                 Match.discriminatorsExhaustive('kind')({
                     paths: ({ dot, fold, modelled, unmatched }) => Matching.Paths({ glob: modelled ? Option.map(pattern, (text) => Glob.make(fold(text), { dot })) : Option.none(), unmatched }),
                     strings: ({ modelled }) => Matching.Strings({ glob: modelled ? Option.map(pattern, (text) => Glob.make(text.replaceAll('/', separator), { dot: true })) : Option.none() }),

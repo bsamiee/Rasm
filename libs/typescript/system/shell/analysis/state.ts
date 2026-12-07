@@ -1,4 +1,4 @@
-import { Array, Data, Equal, HashMap, HashSet, Option } from 'effect';
+import { Array, Data, Equal, HashMap, HashSet, Option, Record } from 'effect';
 import type { Stmt } from 'sh-syntax';
 import { Binding } from '#/evaluation/binding';
 import type { Origin } from '#/evaluation/origin';
@@ -62,7 +62,7 @@ class State extends Data.Class<{
 
     static start(scope: Scope, dialect: Dialect): State {
         return new State({
-            variables: new Total({ listed: HashMap.map(scope.variables, (binding, name) => Variable.of(HashSet.make(binding), Object.hasOwn(dialect.environment, name))), unlisted: Variable.of(HashSet.make(scope.unlisted), false) }),
+            variables: new Total({ listed: HashMap.map(scope.variables, (binding, name) => Variable.of(HashSet.make(binding), Record.has(dialect.environment, name))), unlisted: Variable.of(HashSet.make(scope.unlisted), false) }),
             functions: Total.of(HashSet.make(Option.none<{ readonly body: Stmt; readonly script: Script }>())),
             positional: scope.positional,
             name: scope.name,

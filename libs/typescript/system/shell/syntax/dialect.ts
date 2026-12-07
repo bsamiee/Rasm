@@ -67,9 +67,9 @@ const shells = {
 class Dialect extends Data.Class<{
     readonly binary: string;
     readonly variant: LangVariant;
-    readonly environment: Readonly<Record<string, string>>;
+    readonly environment: Record.ReadonlyRecord<string, string>;
     readonly features: ReadonlySet<keyof typeof features>;
-    readonly options: Readonly<Record<keyof typeof options, boolean>>;
+    readonly options: Record.ReadonlyRecord<keyof typeof options, boolean>;
     readonly builtins: ReadonlySet<string>;
     readonly aliases: ReadonlyMap<string, { readonly text: string; readonly global: boolean }>;
     readonly suffixes: ReadonlyMap<string, string>;
@@ -107,12 +107,12 @@ class Dialect extends Data.Class<{
 
     // --- [CONSTRUCTION]
 
-    static posix(binary: string, environment: Readonly<Record<string, string>>): Dialect {
+    static posix(binary: string, environment: Record.ReadonlyRecord<string, string>): Dialect {
         return new Dialect({ binary, variant: shells.sh.variant, environment, features: new Set(), options: optionsOf('sh', []), builtins: new Set(), aliases: new Map(), suffixes: new Map(), variables: new Map(), parameters: new Map() });
     }
 
     static readonly probe = Effect.fnUntraced(function* (
-        at: { readonly shell: string; readonly environment: Readonly<Record<string, string>>; readonly source?: string; readonly timeout?: Duration.Input },
+        at: { readonly shell: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly source?: string; readonly timeout?: Duration.Input },
         parse: (source: string, dialect: Dialect) => Effect.Effect<File, ShellError>,
     ): Effect.fn.Return<Dialect, ShellError, ChildProcessSpawner.ChildProcessSpawner> {
         const printed = yield* ask(at).pipe(Effect.mapError(ShellError.of({ _tag: 'Host' }, at.shell)));
@@ -204,12 +204,15 @@ const optionsOf = (shell: keyof typeof shells, enabled: Iterable<string>): Diale
 
 const quotes = (command: CmdSubst): readonly DblQuoted[] => {
     const found: DblQuoted[] = [];
-    walk(command, (node) => {
-        if (node.type === 'DblQuoted') {
-            found.push(node);
-        }
-        return node.type !== 'DblQuoted';
-    });
+    walk(command, (node) =>
+        Match.value(node).pipe(
+            Match.when({ type: 'DblQuoted' }, (quoted) => {
+                found.push(quoted);
+                return false;
+            }),
+            Match.orElse(() => true),
+        ),
+    );
     return found;
 };
 const expose = (parts: readonly WordPart[], dialect: Dialect): ReturnType<Dialect['exposed']> =>
@@ -227,7 +230,7 @@ const substitution =
     (global: boolean) =>
     ([name, substitute]: Pair) =>
         [name, { text: substitute, global }] as const;
-const listings: Readonly<Record<string, (call: CallExpr, literal: (word: Word | null | undefined) => Option.Option<string>) => readonly Pair[]>> = {
+const listings: Record.ReadonlyRecord<string, (call: CallExpr, literal: (word: Word | null | undefined) => Option.Option<string>) => readonly Pair[]> = {
     builtin: ({ args }, literal) => (Predicate.isTupleOf(2)(args) && Option.contains(literal(args[0]), 'enable') ? Option.toArray(literal(args[1])).map((name): Pair => [name, '']) : []),
     option: ({ args }, literal) => (Predicate.isTupleOf(2)(args) ? Option.toArray(Option.all([literal(args[0]), literal(args[1])])) : []),
     variable: ({ assigns }) => assigns.flatMap(({ name }) => (name === null ? [] : [[name.value, '']])),

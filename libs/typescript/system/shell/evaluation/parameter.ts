@@ -1,4 +1,4 @@
-import { Array, Data, HashSet, Match, Option, pipe, Record, String } from 'effect';
+import { Array, Data, HashSet, Match, Number, Option, pipe, Record, String } from 'effect';
 import { Integer } from '#/evaluation/arithmetic';
 import { Binding } from '#/evaluation/binding';
 import { Field } from '#/evaluation/field';
@@ -20,8 +20,8 @@ interface Flags {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const identifier = /^[A-Za-z_]\w*$/u;
-const closing: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}', '<': '>' };
-const singleFlags: Readonly<Record<string, FlagToken>> = { U: { kind: 'upper' }, L: { kind: 'lower' }, f: { kind: 'lines' }, '@': { kind: 'spread' } };
+const closing: Record.ReadonlyRecord<string, string> = { '(': ')', '[': ']', '{': '}', '<': '>' };
+const singleFlags: Record.ReadonlyRecord<string, FlagToken> = { U: { kind: 'upper' }, L: { kind: 'lower' }, f: { kind: 'lines' }, '@': { kind: 'spread' } };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -108,7 +108,7 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
     }
 
     index(position: Integer, zsh: boolean, base: number): Parameter {
-        const element = (items: string | readonly string[]) => (position._tag === 'Known' && (position.value !== 0n || base === 0) ? this.#hold(Content.Scalar({ text: items.at(Number(position.value) - (position.value < 0n ? 0 : base)) ?? '' })) : this.obscure(false));
+        const element = (items: string | readonly string[]) => (position._tag === 'Known' && (position.value !== 0n || base === 0) ? this.#hold(Content.Scalar({ text: items.at(Number.Number(position.value) - (position.value < 0n ? 0 : base)) ?? '' })) : this.obscure(false));
         return Match.value({ content: this.content, zsh }).pipe(
             Match.when({ content: { _tag: 'List' }, zsh: true }, ({ content }) => element(content.items)),
             Match.when({ content: { _tag: 'Scalar' }, zsh: true }, ({ content }) => Option.match(ascii(content.text), { onNone: () => this.obscure(false), onSome: element })),
@@ -122,9 +122,9 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
         const [from = 0n, count] = bounds.map((bound) => (bound._tag === 'Known' ? bound.value : 0n));
         const unknown = this.obscure(this.many, Origin.Arithmetic());
         const cut = <A extends { readonly length: number; slice: (start: number, end: number) => A }>(items: A, empty: A): Option.Option<A> => {
-            const begin = Number(from) + (from < 0n ? items.length : 0);
-            const end = count === undefined ? items.length : (count < 0n ? items.length : begin) + Number(count);
-            return begin < 0 || begin > items.length ? Option.some(empty) : Option.liftPredicate(items.slice(begin, end), () => end >= begin);
+            const begin = Number.Number(from) + (from < 0n ? items.length : 0);
+            const end = count === undefined ? items.length : (count < 0n ? items.length : begin) + Number.Number(count);
+            return Number.between(begin, { minimum: 0, maximum: items.length }) ? Option.liftPredicate(items.slice(begin, end), () => end >= begin) : Option.some(empty);
         };
         const refused = bounds.some(Integer.$is('Refused')) || (count !== undefined && count < 0n && !(negative && this.content._tag !== 'List'));
         return Match.value({ refused, known: bounds.every(Integer.$is('Known')), content: this.content }).pipe(
@@ -251,7 +251,7 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
 
 const ascii = Option.liftPredicate((text: string) => /^\p{ASCII}*$/u.test(text));
 const extension = (text: string) => Option.filter(String.lastIndexOf(text, '.'), (dot) => !Option.exists(String.lastIndexOf(text, '/'), (slash) => slash >= dot));
-const modifiers: Readonly<Record<string, (text: string, pwd: Option.Option<string>) => Option.Option<string>>> = {
+const modifiers: Record.ReadonlyRecord<string, (text: string, pwd: Option.Option<string>) => Option.Option<string>> = {
     t: (text) => Option.some(Array.lastNonEmpty(String.split(text.replace(/\/+$/u, ''), '/'))),
     h: (text) => {
         const path = text.replace(/(?<=.)\/+$/su, '');

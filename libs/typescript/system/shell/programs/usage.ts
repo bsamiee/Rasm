@@ -7,7 +7,7 @@ interface Encoded {
     readonly aliases?: readonly string[];
     readonly flags?: readonly (typeof FlagFromTuple.Encoded)[];
     readonly inherited?: readonly (typeof FlagFromTuple.Encoded)[];
-    readonly values?: Readonly<Record<string, typeof Slot.Encoded>>;
+    readonly values?: Record.ReadonlyRecord<string, typeof Slot.Encoded>;
     readonly operands?: readonly (typeof Slot.Encoded)[];
     readonly input?: typeof Slot.Encoded;
     readonly output?: typeof Slot.Encoded;
@@ -59,6 +59,7 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
 ) {
     // --- [CONSTRUCTION]
 
+    static readonly Flag = Flag;
     static readonly blank = Usage.make({ name: '' });
 
     static from({ name, aliases = [], flags = [], inherited = [], commands = [] }: { readonly name: string; readonly aliases?: readonly string[] | undefined; readonly flags?: readonly Flag[] | undefined; readonly inherited?: readonly Flag[] | undefined; readonly commands?: readonly Usage[] | undefined }): Usage {

@@ -13,7 +13,7 @@ const Pflag = Schema.Struct({
     ...Struct.Record(['Longhand', 'Shorthand', 'NoOptDefVal'], Schema.optionalKey(Schema.String)),
     Type: Schema.String,
 }).pipe(
-    Schema.decodeTo(Usage.fields.flags.schema.to.value.to, {
+    Schema.decodeTo(Usage.Flag, {
         decode: SchemaGetter.transformEffect((declared, options) => {
             const valued = declared.NoOptDefVal === undefined ? ('one' as const) : ('optional' as const);
             const spellings = [...Array.fromNullishOr(declared.Longhand).map((name) => `--${name}`), ...Array.fromNullishOr(declared.Shorthand).map((name) => `-${name}`)];
