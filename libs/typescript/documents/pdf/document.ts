@@ -6,17 +6,10 @@ import { Paper } from '#/paper';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type PaperRectValue = Paper['RectType'];
+type PaperRectValue = ReturnType<Paper['toRect']>;
 type RenderColorSpace = keyof typeof RENDER_COLOR_SPACES;
 type RenderFormat = 'png' | 'jpeg' | 'raw';
-
-interface RawOutlineItem {
-    readonly title?: string | undefined;
-    readonly uri?: string | undefined;
-    readonly open: boolean;
-    readonly page?: number;
-    readonly down?: readonly RawOutlineItem[];
-}
+type RawOutlineItem = NonNullable<ReturnType<PDFDocument['loadOutline']>>[number];
 
 interface OutlineNode {
     readonly title: string;
@@ -147,7 +140,18 @@ const nonEmptyOption = (value: string | null | undefined): Option.Option<string>
         Option.filter((text) => text.length > 0),
     );
 
-const readPdfString = (object: PDFObject): Option.Option<string> => (!object.isNull() && (object.isString() || object.isName()) ? nonEmptyOption(object.isName() ? object.asName() : object.asString()) : Option.none());
+const readPdfString = (object: PDFObject): Option.Option<string> =>
+    Match.value(object).pipe(
+        Match.when(
+            (entry) => !entry.isNull() && entry.isName(),
+            (entry) => nonEmptyOption(entry.asName()),
+        ),
+        Match.when(
+            (entry) => !entry.isNull() && entry.isString(),
+            (entry) => nonEmptyOption(entry.asString()),
+        ),
+        Match.orElse(() => Option.none()),
+    );
 
 const readPdfRect = (object: PDFObject): Option.Option<PaperRectValue> =>
     Boolean.match(!object.isNull() && object.isArray() && object.length === 4, {
@@ -355,7 +359,7 @@ const createPaintCollector = (resourceSpots: readonly string[], hairlineThreshol
         Boolean.match(Rect.isValid(rect) && !Rect.isEmpty(rect) && !Rect.isInfinite(rect), { onTrue: () => bounds.push(Paper.Rect.fromBounds(rect[0], rect[1], rect[2], rect[3])), onFalse: () => undefined });
     };
 
-    const recordPainted = (rect: Rect, colorSpace: ColorSpace, alpha: number): void => {
+    const recordPainted = (rect: Rect, colorSpace: ColorSpace | null, alpha: number): void => {
         recordColorSpace(colorSpace);
         flags.hasTransparency ||= alpha < 0.999;
         recordRect(rect);
@@ -411,9 +415,7 @@ const createPaintCollector = (resourceSpots: readonly string[], hairlineThreshol
         flags.hasTransparency = true;
     };
 
-    const snapshot = (pageIndex: number, fonts: ReturnType<typeof collectResourceFonts>) => ({
-        pageIndex,
-        fonts,
+    const snapshot = () => ({
         images,
         colorSpaces: [...colorSpaces],
         spotColors: [...spotColors],
@@ -446,12 +448,12 @@ const extractPageInventory = Effect.fnUntraced(function* (page: PDFPage, pageInd
             collector.recordColorSpace(args[2]);
             collector.recordImage(args[0], args[1], args[4]);
         },
-        fillShade: (...args) => collector.recordPainted(args[0].getBounds(), ColorSpace.DeviceGray, args[2]),
+        fillShade: (...args) => collector.recordPainted(args[0].getBounds(), null, args[2]),
         beginMask: () => collector.recordMask(),
         beginGroup: (...args) => collector.recordGroup(args[1], args[4], args[5]),
     });
     yield* Effect.try({ try: () => page.runPageContents(device, Matrix.identity), catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail: `failed to walk page ${pageIndex} contents` }, 'PdfDocument.inventory') });
-    return collector.snapshot(pageIndex, fonts);
+    return { pageIndex, fonts, ...collector.snapshot() };
 }, Effect.scoped);
 
 const encodePixmap = (pixmap: Pixmap, format: RenderFormat, jpegQuality: number): Effect.Effect<Uint8Array, PdfError> =>
@@ -603,46 +605,49 @@ const extractDocumentPages = Effect.fn('PdfDocument.extract')(function* (bytes: 
 
 const appendPageStream = (document: PDFDocument, pageObject: PDFObject, operators: string): void => {
     const operatorsStream = document.addStream(operators, document.newDictionary());
-    const contents = pageObject.get('Contents');
-    const kind = Boolean.match(contents.isNull(), { onTrue: () => 'empty' as const, onFalse: () => (contents.isArray() ? ('array' as const) : ('single' as const)) });
-    const handlers = {
-        empty: () => {
-            pageObject.put('Contents', operatorsStream);
-        },
-        array: () => {
-            contents.push(operatorsStream);
-        },
-        single: () => {
+    Match.value(pageObject.get('Contents')).pipe(
+        Match.when(
+            (contents) => contents.isNull(),
+            () => () => {
+                pageObject.put('Contents', operatorsStream);
+            },
+        ),
+        Match.when(
+            (contents) => contents.isArray(),
+            (contents) => () => {
+                contents.push(operatorsStream);
+            },
+        ),
+        Match.orElse((contents) => () => {
             const streamArray = document.newArray();
             [contents, operatorsStream].forEach((entry) => {
                 streamArray.push(entry);
             });
             pageObject.put('Contents', streamArray);
-        },
-    } as const;
-    handlers[kind]();
+        }),
+    )();
 };
 
-const applyMarksToPage = (document: PDFDocument, pageIndex: number, options?: ApplyMarksOptions): Effect.Effect<void, PdfError> =>
+const applyMarksToPage = (document: PDFDocument, pageIndex: number, options: Omit<ApplyMarksOptions, 'password'>): Effect.Effect<void, PdfError> =>
     withPage(document, pageIndex, 'PdfDocument.addPrinterMarks', (page) =>
         Effect.gen(function* () {
             const pageObject = page.getObject();
             const rawBounds = page.getBounds(Page.MEDIA_BOX);
             const media = Option.getOrElse(readPdfRect(pageObject.getInheritable('MediaBox')), () => Paper.Rect.fromBounds(rawBounds[0], rawBounds[1], rawBounds[2], rawBounds[3]));
-            const { password, bleedPoints, ...markOptions } = options ?? {};
+            const { bleedPoints, ...markOptions } = options;
             const trim = yield* Option.match(readPdfRect(pageObject.get('TrimBox')), { onSome: Effect.succeed, onNone: () => Effect.fromResult(media.inset(bleedPoints ?? Paper.toPoints(3, 'mm'))) });
             const operators = yield* Effect.fromResult(Paper.printerMarks(trim, media, markOptions));
             page.setPageBox('TrimBox', [trim.x0, trim.y0, trim.x1, trim.y1]);
             appendPageStream(document, pageObject, `\n${operators}\n`);
-            return password === undefined ? undefined : undefined;
         }),
     );
 
 const applyPrinterMarks = Effect.fn('PdfDocument.addPrinterMarks')(function* (bytes: Uint8Array, options?: ApplyMarksOptions) {
-    const document = yield* acquirePdfDocument(bytes, options?.password);
+    const { password, ...pageMarkOptions } = options ?? {};
+    const document = yield* acquirePdfDocument(bytes, password);
     yield* Effect.forEach(
         Array.makeBy(document.countPages(), (index) => index),
-        (index) => applyMarksToPage(document, index, options),
+        (index) => applyMarksToPage(document, index, pageMarkOptions),
     );
     return yield* savePdfDocument(document, { clean: true, compress: true, garbage: 3 });
 }, Effect.scoped);

@@ -1,4 +1,4 @@
-import { Boolean, Context, Effect, Layer, Match, Option, Schema } from 'effect';
+import { Boolean, Context, Effect, Layer, Option, Schema } from 'effect';
 import { check, type Level } from 'kura-pdf';
 import { type SafetyLimitsOptions, validatePdfBytes, ValidationProfile } from 'page-validation-wasm';
 import { validatePdfUA, validatePdfX } from 'pdfnative';
@@ -14,29 +14,9 @@ type FindingSeverity = PreflightFinding['severity'];
 type FindingCategory = PreflightFinding['category'];
 type FindingSource = PreflightFinding['source'];
 
-interface PageGeometryValue {
-    readonly pageIndex: number;
-    readonly boxes: Paper['PageBoxesType'];
-}
-
-interface PageInventoryValue {
-    readonly pageIndex: number;
-    readonly fonts: readonly { readonly baseFont: string; readonly subtype: string; readonly embedded: boolean; readonly subset: boolean }[];
-    readonly images: readonly { readonly widthPixels: number; readonly heightPixels: number; readonly bitsPerComponent: number; readonly colorSpace: string; readonly effectiveDpiX: number; readonly effectiveDpiY: number; readonly imageMask: boolean }[];
-    readonly spotColors: readonly string[];
-    readonly hasDeviceRgb: boolean;
-    readonly hasTransparency: boolean;
-    readonly hasSoftMask: boolean;
-    readonly blendModes: readonly string[];
-    readonly minStrokePoints: Option.Option<number>;
-    readonly hairlines: readonly unknown[];
-}
-
-interface DocumentInspectionValue {
-    readonly metadata: { readonly outputIntents: readonly unknown[]; readonly repaired: boolean };
-    readonly pages: readonly PageGeometryValue[];
-    readonly inventories: readonly PageInventoryValue[];
-}
+type DocumentInspection = Effect.Success<ReturnType<PdfDocument['Service']['inspect']>>;
+type PageGeometry = DocumentInspection['pages'][number];
+type PageInventory = DocumentInspection['inventories'][number];
 
 interface PrintRuleThresholds {
     readonly requireTrimOrArtBox: boolean;
@@ -121,13 +101,14 @@ const PROFILE_PRESETS = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const Source = Schema.Literals(['mupdf', 'pdfnative', 'page-validation-wasm', 'kura-pdf']);
 
 class PreflightFinding extends Schema.Opaque<PreflightFinding>()(
     Schema.Struct({
         code: Schema.NonEmptyString,
         severity: Schema.Literals(['error', 'warning', 'info']),
         category: Schema.Literals(['boxes', 'bleed', 'fonts', 'images', 'color', 'transparency', 'hairlines', 'conformance', 'metadata', 'structure']),
-        source: Schema.Literals(['mupdf', 'pdfnative', 'page-validation-wasm', 'kura-pdf']),
+        source: Source,
         page: Schema.OptionFromUndefinedOr(NonNegativeInt),
         message: Schema.String,
         guidance: Schema.OptionFromUndefinedOr(Schema.String),
@@ -140,7 +121,7 @@ class PreflightReport extends Schema.Opaque<PreflightReport>()(
         profile: Schema.Literals(['print-cmyk', 'pdfx-1a', 'pdfx-3', 'pdfx-4', 'pdfa-1a', 'pdfa-1b', 'pdfa-2a', 'pdfa-2b', 'pdfa-2u', 'pdfa-3b', 'pdfua-1', 'custom']),
         passed: Schema.Boolean,
         summary: Schema.Struct({ errors: NonNegativeInt, warnings: NonNegativeInt, infos: NonNegativeInt, pageCount: NonNegativeInt }),
-        engines: Schema.Array(Schema.Literals(['mupdf', 'pdfnative', 'page-validation-wasm', 'kura-pdf'])),
+        engines: Schema.Array(Source),
         findings: Schema.Array(PreflightFinding),
     }),
 ) {}
@@ -228,7 +209,7 @@ const makeFinding = (code: string, severity: FindingSeverity, category: FindingC
 const findingWhen = (condition: boolean, build: () => PreflightFinding): readonly PreflightFinding[] => Boolean.match(condition, { onFalse: () => [], onTrue: () => [build()] });
 const findingFromOption = <Value>(option: Option.Option<Value>, build: (value: Value) => readonly PreflightFinding[]): readonly PreflightFinding[] => Option.match(option, { onNone: () => [], onSome: build });
 
-const checkPageBoxes = (page: PageGeometryValue, rules: PreflightRuleSet): readonly PreflightFinding[] => {
+const checkPageBoxes = (page: PageGeometry, rules: PreflightRuleSet): readonly PreflightFinding[] => {
     const { media, bleed, trim, art } = page.boxes;
     const pageNumber = page.pageIndex + 1;
     const outerBleed = Option.getOrElse(bleed, () => media);
@@ -251,7 +232,7 @@ const checkPageBoxes = (page: PageGeometryValue, rules: PreflightRuleSet): reado
     ];
 };
 
-const checkPageInventory = (inventory: PageInventoryValue, rules: PreflightRuleSet): readonly PreflightFinding[] => {
+const checkPageInventory = (inventory: PageInventory, rules: PreflightRuleSet): readonly PreflightFinding[] => {
     const pageNumber = inventory.pageIndex + 1;
     const fontFindings = inventory.fonts.flatMap((font) => [
         ...findingWhen(rules.requireEmbeddedFonts && !font.embedded, () =>
@@ -297,7 +278,7 @@ const checkPageInventory = (inventory: PageInventoryValue, rules: PreflightRuleS
     ];
 };
 
-const evaluateInspection = (inspection: DocumentInspectionValue, rules: PreflightRuleSet): readonly PreflightFinding[] => [
+const evaluateInspection = (inspection: DocumentInspection, rules: PreflightRuleSet): readonly PreflightFinding[] => [
     ...findingWhen(rules.requireOutputIntent && inspection.metadata.outputIntents.length === 0, () =>
         makeFinding('MISSING_OUTPUT_INTENT', 'error', 'color', 'mupdf', 'Document declares no OutputIntent ICC characterization for press reproduction.', { guidance: 'Embed a GTS_PDFX OutputIntent with an ICC output profile (e.g. ISO Coated v2 or GRACoL).' }),
     ),
@@ -317,20 +298,7 @@ const runPageValidationCheck = (bytes: Uint8Array, profile: ValidationProfile, s
         catch: PdfError.of({ _tag: 'Preflight', engine: 'page-validation-wasm', detail: `page-validation-wasm failed for profile ${profile}` }, 'PdfPreflight.run'),
     }).pipe(
         Effect.map((report) =>
-            report.failures.map((failure) =>
-                makeFinding(
-                    failure.ruleId,
-                    'error',
-                    Match.value(failure.category).pipe(
-                        Match.when('metadata', () => 'metadata' as const),
-                        Match.when('conformance', () => 'conformance' as const),
-                        Match.exhaustive,
-                    ),
-                    'page-validation-wasm',
-                    failure.message,
-                    Option.match(Option.fromNullishOr(failure.guidance), { onNone: () => undefined, onSome: (guide) => ({ guidance: `${guide.possibleCause} — ${guide.suggestedFix}` }) }),
-                ),
-            ),
+            report.failures.map((failure) => makeFinding(failure.ruleId, 'error', failure.category, 'page-validation-wasm', failure.message, Option.match(Option.fromNullishOr(failure.guidance), { onNone: () => undefined, onSome: (guide) => ({ guidance: `${guide.possibleCause} — ${guide.suggestedFix}` }) }))),
         ),
     );
 

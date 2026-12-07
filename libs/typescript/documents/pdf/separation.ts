@@ -14,8 +14,9 @@ type KuraEngineChoice = 'auto' | 'native' | 'wasm';
 type ColorStrategy = 'LeaveColorUnchanged' | 'CMYK' | 'RGB' | 'Gray';
 type GhostscriptStandard = 'none' | 'pdfx' | 'pdfa-2b';
 type SyntheticProfileKind = 'cmyk' | 'gray';
+type PdfHandle = Effect.Success<ReturnType<PdfDocument['Service']['open']>>;
 
-type KuraSharedOptions = Pick<KuraOptions, 'password' | 'convertColors' | 'intent' | 'destProfile' | 'defaultRgb' | 'defaultCmyk' | 'defaultGray' | 'keepSpots' | 'grayToK' | 'rgbGrayToK' | 'inkLimit' | 'outlineFonts' | 'outputCondition' | 'outputConditionInfo' | 'registry' | 'allowVisualRisk'>;
+type KuraSharedOptions = Pick<KuraOptions, 'password' | 'convertColors' | 'intent' | 'destProfile' | 'defaultRgb' | 'defaultCmyk' | 'defaultGray' | 'keepSpots' | 'grayToK' | 'rgbGrayToK' | 'inkLimit' | 'outlineFonts' | 'imageMaxPpi' | 'outputCondition' | 'outputConditionInfo' | 'registry' | 'allowVisualRisk'>;
 
 interface ConvertOptions extends KuraSharedOptions {
     readonly level: Level;
@@ -50,26 +51,15 @@ interface GhostscriptAssets {
 const DEFAULT_TAC_DPI = 150;
 const DEFAULT_TAC_LIMIT_PERCENT = 300;
 const DEFAULT_SEPARATION_DPI = 150;
-const TAC_BLOCK_PIXELS = 4096;
 const EMPTY_CHANNEL = { cyan: 0, magenta: 0, yellow: 0, black: 0 } as const;
 const PROCESS_PLATE_NAMES = new Set(['Cyan', 'Magenta', 'Yellow', 'Black']);
 const INKCOV_LINE_PATTERN = /^\s*(?<cyan>[0-9]+(?:\.[0-9]+)?)\s+(?<magenta>[0-9]+(?:\.[0-9]+)?)\s+(?<yellow>[0-9]+(?:\.[0-9]+)?)\s+(?<black>[0-9]+(?:\.[0-9]+)?)\s+CMYK\s+OK/u;
 const TIFFSEP_FILE_PATTERN = /^page-(?<page>\d+)(?:\((?<plate>.+)\))?\.tif$/u;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const GhostscriptCoreSchema = Schema.Struct({
-    FS: Schema.Struct({
-        mkdirTree: Schema.declare(Predicate.isFunction),
-        writeFile: Schema.declare(Predicate.isFunction),
-        readFile: Schema.declare(Predicate.isFunction),
-        readdir: Schema.declare(Predicate.isFunction),
-        stat: Schema.declare(Predicate.isFunction),
-        isFile: Schema.declare(Predicate.isFunction),
-        unlink: Schema.declare(Predicate.isFunction),
-    }),
-    callMain: Schema.declare(Predicate.isFunction),
-});
+const KURA_NATIVE_RESOLVER = {
+    native: () => true,
+    wasm: () => false,
+    auto: () => binaryPath() !== null,
+} as const satisfies Record<KuraEngineChoice, () => boolean>;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -141,7 +131,7 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separati
 }) {
     // --- [HELPERS]
 
-    static readonly useNativeKura = (choice: KuraEngineChoice): boolean => useNativeKura(choice);
+    static readonly useNativeKura = (choice: KuraEngineChoice): boolean => KURA_NATIVE_RESOLVER[choice]();
 
     // --- [LAYERS]
 
@@ -153,24 +143,24 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separati
 
 const byteToPercent = (byteValue: number): number => (byteValue / 255) * 100;
 const buildSyntheticProfile = (kind: SyntheticProfileKind): Uint8Array => (kind === 'cmyk' ? buildSyntheticCmykProfile() : buildSyntheticGrayProfile());
-const isGhostscriptCore = (value: unknown): value is GhostscriptCore => Schema.is(GhostscriptCoreSchema)(value);
+const checkGhostscriptCore = Schema.is(
+    Schema.Struct({
+        FS: Schema.Struct({
+            mkdirTree: Schema.declare(Predicate.isFunction),
+            writeFile: Schema.declare(Predicate.isFunction),
+            readFile: Schema.declare(Predicate.isFunction),
+            readdir: Schema.declare(Predicate.isFunction),
+            stat: Schema.declare(Predicate.isFunction),
+            isFile: Schema.declare(Predicate.isFunction),
+            unlink: Schema.declare(Predicate.isFunction),
+        }),
+        callMain: Schema.declare(Predicate.isFunction),
+    }),
+);
+const isGhostscriptCore = (value: unknown): value is GhostscriptCore => checkGhostscriptCore(value);
 const isGhostscriptFactory = (value: unknown): value is GhostscriptFactory => Predicate.isFunction(value);
-const useNativeKura = (choice: KuraEngineChoice): boolean =>
-    Match.value(choice).pipe(
-        Match.when('native', () => true),
-        Match.when('wasm', () => false),
-        Match.when('auto', () => binaryPath() !== null),
-        Match.exhaustive,
-    );
 
-const measurePageTac = (
-    handle: {
-        readonly render: (pageIndex: number, options?: { readonly dpi?: number; readonly colorspace?: 'rgb' | 'cmyk' | 'gray'; readonly format?: 'png' | 'jpeg' | 'raw'; readonly alpha?: boolean }) => Effect.Effect<{ readonly data: Uint8Array }, PdfError>;
-    },
-    pageIndex: number,
-    dpi: number,
-    limitPercent: number,
-) => handle.render(pageIndex, { dpi, colorspace: 'cmyk', format: 'raw', alpha: false }).pipe(Effect.map((rendered) => computeTacFromCmykPixels(pageIndex, dpi, limitPercent, rendered.data)));
+const measurePageTac = (handle: PdfHandle, pageIndex: number, dpi: number, limitPercent: number) => handle.render(pageIndex, { dpi, colorspace: 'cmyk', format: 'raw', alpha: false }).pipe(Effect.map((rendered) => computeTacFromCmykPixels(pageIndex, dpi, limitPercent, rendered.data)));
 
 const readGhostscriptAssets: Effect.Effect<GhostscriptAssets, PdfError> = Effect.gen(function* () {
     const wasmPath = yield* Effect.try({
@@ -303,31 +293,28 @@ const parsePlateOutput = (entry: { readonly name: string; readonly bytes: Uint8A
 
 const computeTacFromCmykPixels = (pageIndex: number, dpi: number, limitPercent: number, data: Uint8Array) => {
     const pixelCount = Math.floor(data.byteLength / 4);
-    const view = new DataView(data.buffer, data.byteOffset, pixelCount * 4);
+    const byteLength = pixelCount * 4;
+    const view = new DataView(data.buffer, data.byteOffset, byteLength);
     const limitByteSum = (limitPercent / 100) * 255;
     const totals = { sumTac: 0, maxTac: 0, overLimit: 0, sumCyan: 0, sumMagenta: 0, sumYellow: 0, sumBlack: 0, maxCyan: 0, maxMagenta: 0, maxYellow: 0, maxBlack: 0 };
-    Array.makeBy(Math.ceil(pixelCount / TAC_BLOCK_PIXELS), (blockIndex) => blockIndex).forEach((blockIndex) => {
-        const startPixel = blockIndex * TAC_BLOCK_PIXELS;
-        Array.makeBy(Math.min(TAC_BLOCK_PIXELS, pixelCount - startPixel), (offset) => (startPixel + offset) * 4).forEach((byteOffset) => {
-            const word = view.getUint32(byteOffset, false);
-            const cyanByte = (word >>> 24) & 0xff;
-            const magentaByte = (word >>> 16) & 0xff;
-            const yellowByte = (word >>> 8) & 0xff;
-            const blackByte = word & 0xff;
-            const tac = cyanByte + magentaByte + yellowByte + blackByte;
-            totals.sumTac += tac;
-            totals.maxTac = Math.max(totals.maxTac, tac);
-            totals.overLimit += tac > limitByteSum ? 1 : 0;
-            totals.sumCyan += cyanByte;
-            totals.sumMagenta += magentaByte;
-            totals.sumYellow += yellowByte;
-            totals.sumBlack += blackByte;
-            totals.maxCyan = Math.max(totals.maxCyan, cyanByte);
-            totals.maxMagenta = Math.max(totals.maxMagenta, magentaByte);
-            totals.maxYellow = Math.max(totals.maxYellow, yellowByte);
-            totals.maxBlack = Math.max(totals.maxBlack, blackByte);
-        });
-    });
+    for (let byteOffset = 0; byteOffset < byteLength; byteOffset += 4) {
+        const cyanByte = view.getUint8(byteOffset);
+        const magentaByte = view.getUint8(byteOffset + 1);
+        const yellowByte = view.getUint8(byteOffset + 2);
+        const blackByte = view.getUint8(byteOffset + 3);
+        const tac = cyanByte + magentaByte + yellowByte + blackByte;
+        totals.sumTac += tac;
+        totals.maxTac = Math.max(totals.maxTac, tac);
+        totals.overLimit += tac > limitByteSum ? 1 : 0;
+        totals.sumCyan += cyanByte;
+        totals.sumMagenta += magentaByte;
+        totals.sumYellow += yellowByte;
+        totals.sumBlack += blackByte;
+        totals.maxCyan = Math.max(totals.maxCyan, cyanByte);
+        totals.maxMagenta = Math.max(totals.maxMagenta, magentaByte);
+        totals.maxYellow = Math.max(totals.maxYellow, yellowByte);
+        totals.maxBlack = Math.max(totals.maxBlack, blackByte);
+    }
     const divisor = Math.max(1, pixelCount);
     const maxTacPercent = byteToPercent(totals.maxTac);
     return {
@@ -347,7 +334,7 @@ const computeTacFromCmykPixels = (pageIndex: number, dpi: number, limitPercent: 
 
 const convertWithKura = Effect.fn('PdfSeparation.convert')(function* (pdfBytes: Uint8Array, options: ConvertOptions) {
     const { level, engine, ...kuraOptions } = options;
-    const result = yield* Boolean.match(useNativeKura(engine ?? 'auto'), {
+    const result = yield* Boolean.match(KURA_NATIVE_RESOLVER[engine ?? 'auto'](), {
         onTrue: () => Effect.tryPromise({ try: () => convert(pdfBytes, level, kuraOptions), catch: PdfError.of({ _tag: 'Conversion', engine: 'kura-pdf', level, detail: `conversion to ${level} failed` }, 'PdfSeparation.convert') }),
         onFalse: () => Effect.tryPromise({ try: () => import('kura-pdf-wasm').then((wasm) => wasm.convert(pdfBytes, level, kuraOptions)), catch: PdfError.of({ _tag: 'Conversion', engine: 'kura-pdf-wasm', level, detail: `conversion to ${level} failed` }, 'PdfSeparation.convert') }),
     });

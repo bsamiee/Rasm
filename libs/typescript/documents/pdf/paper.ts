@@ -123,11 +123,6 @@ class Paper extends Schema.Class<Paper, { readonly brand: unique symbol }>('Pape
     static readonly Rect = PaperRect;
     static readonly PageBoxes = PageBoxes;
 
-    // --- [TYPES]
-
-    declare readonly RectType: PaperRect;
-    declare readonly PageBoxesType: PageBoxes;
-
     // --- [UNITS]
 
     static readonly toPoints = (value: number, unit: PaperUnit): number => value * POINTS_PER_UNIT[unit];
