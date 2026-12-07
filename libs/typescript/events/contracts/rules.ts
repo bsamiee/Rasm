@@ -1,5 +1,5 @@
 import * as Confluent from '@confluentinc/schemaregistry';
-import { Array, Boolean, Clock, Context, Effect, Layer, Match, Option, Predicate, Record, Redacted, Result, Schema } from 'effect';
+import { Array, Clock, Context, Effect, Layer, Match, Option, Predicate, Record, Redacted, Result, Schema } from 'effect';
 import { ContractError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -153,14 +153,9 @@ class RuleExecutors extends Context.Service<RuleExecutors, RuleExecutorsService>
                                 Effect.sync(() => {
                                     ruleRegistries.delete(service);
                                     registry.clear();
-                                    Boolean.match(Array.isReadonlyArrayNonEmpty(kmsKinds), {
-                                        onFalse: () => undefined,
-                                        onTrue: () => {
-                                            Confluent.clearKmsClients();
-                                        },
-                                    });
                                 }),
                             ),
+                            Effect.andThen(Array.isReadonlyArrayNonEmpty(kmsKinds) ? Effect.sync(Confluent.clearKmsClients) : Effect.void),
                         ),
                 );
                 return acquired.service;

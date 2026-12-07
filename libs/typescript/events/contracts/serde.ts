@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import * as Confluent from '@confluentinc/schemaregistry';
-import { Boolean, Cache, Duration, Effect, Exit, Match, Option, Predicate, Record, Redacted, Result, String } from 'effect';
+import { Cache, Duration, Effect, Exit, Match, Option, Predicate, Record, Redacted, Result, String } from 'effect';
 import { ContractError } from '#/error';
 import { SchemaRegistry } from '#/registry';
 import { RuleExecutors } from '#/rules';
@@ -177,27 +177,30 @@ const codec = Effect.fnUntraced(function* <A, R = never>(spec: CodecSpec<A, R>):
         Match.when({ hasExplicit: true, hasExplicitLookup: false, useLatestVersion: false }, () => 'lookup' as const),
         Match.option,
     );
-    const serializerCache =
-        Option.isNone(explicitMode) || explicitSchema === undefined
-            ? undefined
-            : yield* Cache.makeWith(
-                  Effect.fnUntraced(function* (topic: string) {
-                      const resolvedSubject = yield* Effect.tryPromise({
-                          try: () => baseSerializer.subjectName(topic, explicitSchema),
-                          catch: ContractError.fromForeign(topic),
-                      });
-                      const normalize = options.normalize ?? false;
-                      const schemaId = yield* explicitMode.value === 'register' ? registry.register(resolvedSubject, explicitSchema, normalize) : registry.getId(resolvedSubject, explicitSchema, normalize);
-                      return yield* Effect.try({
-                          try: () => createSerializer({ client, serdeType, config: makeSerializerConfig(schemaId), ruleRegistry }),
-                          catch: ContractError.configuration(resolvedSubject, 'failed to initialize serializer'),
-                      });
-                  }),
-                  {
-                      capacity: options.cacheCapacity ?? 1000,
-                      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-                  },
-              );
+    const serializerCache = yield* Option.zipWith(explicitMode, Option.fromUndefinedOr(explicitSchema), (mode, schemaInfo) => ({ mode, schemaInfo })).pipe(
+        Option.match({
+            onNone: () => Effect.undefined,
+            onSome: ({ mode, schemaInfo }) =>
+                Cache.makeWith(
+                    Effect.fnUntraced(function* (topic: string) {
+                        const resolvedSubject = yield* Effect.tryPromise({
+                            try: () => baseSerializer.subjectName(topic, schemaInfo),
+                            catch: ContractError.fromForeign(topic),
+                        });
+                        const normalize = options.normalize ?? false;
+                        const schemaId = yield* mode === 'register' ? registry.register(resolvedSubject, schemaInfo, normalize) : registry.getId(resolvedSubject, schemaInfo, normalize);
+                        return yield* Effect.try({
+                            try: () => createSerializer({ client, serdeType, config: makeSerializerConfig(schemaId), ruleRegistry }),
+                            catch: ContractError.configuration(resolvedSubject, 'failed to initialize serializer'),
+                        });
+                    }),
+                    {
+                        capacity: options.cacheCapacity ?? 1000,
+                        timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+                    },
+                ),
+        }),
+    );
 
     const encode: WireFormat<A, ContractError, R>['encode'] = Effect.fnUntraced(function* (subject, value, headers) {
         const prepared: unknown = prepareEncode === undefined ? value : yield* prepareEncode(subject, value);
@@ -218,10 +221,7 @@ const codec = Effect.fnUntraced(function* <A, R = never>(spec: CodecSpec<A, R>):
     });
 
     const decode: WireFormat<A, ContractError, R>['decode'] = Effect.fnUntraced(function* (subject, payload, headers) {
-        yield* Boolean.match(payload.byteLength === 0, {
-            onTrue: () => ContractError.of({ _tag: 'WireFormat', detail: 'empty payload' }, subject)(),
-            onFalse: () => Effect.void,
-        });
+        yield* payload.byteLength === 0 ? ContractError.of({ _tag: 'WireFormat', detail: 'empty payload' }, subject)() : Effect.void;
         const raw: unknown = yield* Effect.tryPromise({
             try: () => deserializer.deserialize(subject, toBuffer(payload), toConfluentHeaders(headers, false)),
             catch: ContractError.fromForeign(subject),

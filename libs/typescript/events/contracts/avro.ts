@@ -166,14 +166,10 @@ const schema = <S extends Schema.Top = Schema.Unknown>(avroSchema: AvroSchemaInp
                                 throw new Error(`invalid Avro value at ${path.length > 0 ? path.join('.') : '$'}, expected ${expectedType.toString()}`);
                             },
                         });
-                        return valid
-                            ? ConfluentSerde.fromBuffer(readerType.toBuffer(coerced))
-                            : (() => {
-                                  throw new Error('invalid Avro value');
-                              })();
+                        return valid ? Option.some(ConfluentSerde.fromBuffer(readerType.toBuffer(coerced))) : Option.none<Uint8Array>();
                     },
                     catch: (cause) => new SchemaIssue.InvalidValue({ message: Error.isError(cause) ? cause.message : 'failed to encode Avro payload' }, value, parseOptions),
-                }),
+                }).pipe(Effect.flatMap(Effect.fromOption(() => new SchemaIssue.InvalidValue({ message: 'invalid Avro value' }, value, parseOptions)))),
             ),
         }),
     );

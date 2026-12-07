@@ -25,7 +25,7 @@ import type { Path } from '@bufbuild/protobuf/reflect';
 import { FileDescriptorProtoSchema, FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
 import { createValidator, type Validator, type ValidatorOptions } from '@bufbuild/protovalidate';
 import { PROTOBUF_TYPE, ProtobufDeserializer, ProtobufSerializer } from '@confluentinc/schemaregistry';
-import { Array, Boolean, Effect, Match, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, String } from 'effect';
+import { Array, Effect, Match, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, String } from 'effect';
 import { Base64 } from 'effect/encoding';
 import { ContractError } from '#/error';
 import type { SchemaRegistry } from '#/registry';
@@ -50,11 +50,7 @@ type ProtobufCodecOptions = ProtobufValidationOptions & ConfluentSerde['codecOpt
 const collectDescFiles = (pending: readonly DescFile[], visited: ReadonlySet<DescFile>, collected: readonly DescFile[]): readonly DescFile[] =>
     Array.matchLeft(pending, {
         onEmpty: () => collected,
-        onNonEmpty: (head, tail) =>
-            Boolean.match(visited.has(head), {
-                onTrue: () => collectDescFiles(tail, visited, collected),
-                onFalse: () => collectDescFiles([...head.dependencies, ...tail], visited.union(new Set([head])), [...collected, head]),
-            }),
+        onNonEmpty: (head, tail) => (visited.has(head) ? collectDescFiles(tail, visited, collected) : collectDescFiles([...head.dependencies, ...tail], visited.union(new Set([head])), [...collected, head])),
     });
 
 const buildRegistry = (descMessage: DescMessage, inputs?: readonly RegistryInput[], extra?: RegistryInput) => createMutableRegistry(...collectDescFiles([descMessage.file], new Set(), []), descMessage, ...(inputs ?? []), ...(extra === undefined ? [] : [extra]));
@@ -62,21 +58,7 @@ const buildRegistry = (descMessage: DescMessage, inputs?: readonly RegistryInput
 const mergeJsonRegistry = (baseRegistry: ReturnType<typeof createMutableRegistry>, extra?: JsonReadOptions['registry']) => (extra === undefined ? baseRegistry : createMutableRegistry(baseRegistry, extra));
 
 const resolveValidator = (descMessage: DescMessage, options: ProtobufValidationOptions = {}): Validator | undefined =>
-    Option.fromUndefinedOr(options.validator).pipe(
-        Option.orElse(() =>
-            Boolean.match(options.validate === true, {
-                onFalse: Option.none<Validator>,
-                onTrue: () =>
-                    Option.some(
-                        createValidator({
-                            ...options.validatorOptions,
-                            registry: buildRegistry(descMessage, options.registryInputs, options.validatorOptions?.registry),
-                        }),
-                    ),
-            }),
-        ),
-        Option.getOrUndefined,
-    );
+    options.validator ?? (options.validate === true ? createValidator({ ...options.validatorOptions, registry: buildRegistry(descMessage, options.registryInputs, options.validatorOptions?.registry) }) : undefined);
 
 const pathSegmentToKeys = Match.type<Path[number]>().pipe(
     Match.discriminatorsExhaustive('kind')({
@@ -247,16 +229,10 @@ const codec = Effect.fnUntraced(function* <Desc extends DescMessage>(descMessage
         createDeserializer: ({ client, serdeType, config, ruleRegistry }) => new ProtobufDeserializer(client, serdeType, config, ruleRegistry),
         prepareEncode: validator === undefined ? undefined : (subject, value) => validateWith(validator, descMessage, value, subject),
         finishDecode: (subject, raw) =>
-            Boolean.match(isMessage(raw, descMessage), {
-                onFalse: () => ContractError.of({ _tag: 'Serialization', detail: `expected protobuf message ${descMessage.typeName}` }, subject)(),
-                onTrue: () => {
-                    const typed = isMessage(raw, descMessage) ? raw : undefined;
-                    return Option.match(Option.fromUndefinedOr(typed), {
-                        onNone: () => ContractError.of({ _tag: 'Serialization', detail: `expected protobuf message ${descMessage.typeName}` }, subject)(),
-                        onSome: (validMessage) => (validator === undefined ? Effect.succeed(validMessage) : Effect.as(validateWith(validator, descMessage, validMessage, subject), validMessage)),
-                    });
-                },
-            }),
+            Option.liftPredicate(raw, (candidate) => isMessage(candidate, descMessage)).pipe(
+                Effect.fromOption(ContractError.of({ _tag: 'Serialization', detail: `expected protobuf message ${descMessage.typeName}` }, subject)),
+                Effect.tap((validMessage) => (validator === undefined ? Effect.void : validateWith(validator, descMessage, validMessage, subject))),
+            ),
     });
 });
 

@@ -67,20 +67,17 @@ const encodeV0Int32Header = (id: number): Uint8Array => {
 
 const isNonNegativeInt32 = (value: number): boolean => globalThis.Number.isInteger(value) && Number.between({ minimum: 0, maximum: MAX_INT32 })(value);
 
+const isInvalidIndex = (index: number): boolean => !globalThis.Number.isSafeInteger(index) || index < 0;
+
 const encodeMessageIndexes = (messageIndexes: readonly number[], subject: string): Result.Result<Uint8Array, ContractError> =>
     Array.match(messageIndexes, {
         onEmpty: () => wireFailure(subject, 'messageIndexes must be non-empty'),
         onNonEmpty: (indexes) =>
-            Option.match(
-                Array.findFirst(indexes, (index) => !globalThis.Number.isSafeInteger(index) || index < 0),
-                {
-                    onSome: (invalid) => wireFailure(subject, `invalid message index ${invalid}`),
-                    onNone: () => Result.succeed(indexes.length === 1 && indexes[0] === 0 ? COMPACT_MESSAGE_INDEX : indexes.reduce((writer, index) => writer.sint64(index), ProtobufWriter.make().sint64(indexes.length)).finish()),
-                },
-            ),
+            Option.match(Array.findFirst(indexes, isInvalidIndex), {
+                onSome: (invalid) => wireFailure(subject, `invalid message index ${invalid}`),
+                onNone: () => Result.succeed(indexes.length === 1 && indexes[0] === 0 ? COMPACT_MESSAGE_INDEX : indexes.reduce((writer, index) => writer.sint64(index), ProtobufWriter.make().sint64(indexes.length)).finish()),
+            }),
     });
-
-const isInvalidIndex = (index: number): boolean => !globalThis.Number.isSafeInteger(index) || index < 0;
 
 const validateDecodedIndexes = (messageIndexes: readonly number[], nextOffset: number, subject: string): Result.Result<{ readonly messageIndexes: readonly number[]; readonly nextOffset: number }, ContractError> =>
     Option.match(Array.findFirst(messageIndexes, isInvalidIndex), {

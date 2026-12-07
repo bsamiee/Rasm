@@ -67,16 +67,18 @@ class ContractError extends Schema.TaggedError<ContractError, { readonly brand: 
         (cause: unknown): ContractError => {
             const errorDetail = Error.isError(cause) && String.isNonEmpty(cause.message) ? { detail: cause.message } : {};
             const classify = (): ContractError => {
-                const reason = Option.firstSomeOf<ContractError['reason']>([
-                    Option.map(decodeForeignRest(cause), (rest) => ({ _tag: restTagByStatus.get(rest.status) ?? 'Rest', ...rest })),
-                    Option.map(decodeRuleCarrier(cause), ({ rule: { name }, message }) => ({
-                        _tag: 'RuleViolation',
-                        ...(name === undefined ? {} : { ruleName: name }),
-                        ...(message === undefined ? {} : { detail: message }),
-                    })),
-                    Error.isError(cause) && (isRuleErrorName(cause.name) || isRuleErrorName(cause.constructor.name)) ? Option.some({ _tag: 'RuleViolation', ...errorDetail }) : Option.none(),
-                    isTransientNetwork(cause) || (Error.isError(cause) && isTransientNetwork(cause.cause)) ? Option.some({ _tag: 'Rest' }) : Option.none(),
-                ]).pipe(Option.getOrElse((): ContractError['reason'] => ({ _tag: 'Serialization', ...errorDetail })));
+                const reason = Option.map(decodeForeignRest(cause), (rest): ContractError['reason'] => ({ _tag: restTagByStatus.get(rest.status) ?? 'Rest', ...rest })).pipe(
+                    Option.orElse(() =>
+                        Option.map(decodeRuleCarrier(cause), ({ rule: { name }, message }): ContractError['reason'] => ({
+                            _tag: 'RuleViolation',
+                            ...(name === undefined ? {} : { ruleName: name }),
+                            ...(message === undefined ? {} : { detail: message }),
+                        })),
+                    ),
+                    Option.orElse((): Option.Option<ContractError['reason']> => (Error.isError(cause) && (isRuleErrorName(cause.name) || isRuleErrorName(cause.constructor.name)) ? Option.some({ _tag: 'RuleViolation', ...errorDetail }) : Option.none())),
+                    Option.orElse((): Option.Option<ContractError['reason']> => (isTransientNetwork(cause) || (Error.isError(cause) && isTransientNetwork(cause.cause)) ? Option.some({ _tag: 'Rest' }) : Option.none())),
+                    Option.getOrElse((): ContractError['reason'] => ({ _tag: 'Serialization', ...errorDetail })),
+                );
                 return ContractError.of(reason, subject)(cause);
             };
             return isContractError(cause) ? cause : classify();
