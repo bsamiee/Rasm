@@ -15,7 +15,7 @@ type Segment = Extract<Chunk, { readonly _tag: 'Text' | 'Unknown' }>;
 type Step = readonly [Scope, readonly Chunk[]];
 type Alternatives = Option.Option<readonly (readonly WordPart[])[]>;
 type Operator = (exp: ParamExp, carry: Carry, frame: Frame, plain: boolean) => Carry;
-type Splitting = { readonly fields: readonly Draft[]; readonly current: Draft; readonly started: boolean; readonly spaced: boolean; readonly after: boolean; readonly exact: boolean };
+type Splitting = { readonly fields: readonly Draft[]; readonly current: Draft; readonly edge: 'Field' | 'Start' | 'Closed' | 'Separated'; readonly exact: boolean };
 type Site = { readonly braces: boolean; readonly split: boolean; readonly single: boolean; readonly sole: boolean; readonly tilde: boolean; readonly colons: boolean; readonly named: boolean; readonly heredoc: Option.Option<boolean>; readonly glob: Option.Option<Option.Option.Value<Field['matching']>['_tag']> };
 type Frame = { readonly dialect: Dialect; readonly site: Site; readonly quoted: boolean; readonly result: boolean; readonly secret: (part: WordPart) => boolean };
 type Carry = { readonly value: Parameter; readonly scope: Scope; readonly splice: Option.Option<readonly Chunk[]> };
@@ -493,7 +493,7 @@ const expandWord = (word: Word, scope: Scope, frame: Frame): Step => expandParts
 // --- [FIELDS]
 
 const blank: Draft = { segments: [], certain: false };
-const emptySplit: Splitting = { fields: Array.empty<Draft>(), current: blank, started: false, spaced: false, after: false, exact: true };
+const emptySplit: Splitting = { fields: Array.empty<Draft>(), current: blank, edge: 'Start', exact: true };
 const scatters = (segment: Segment | undefined) => segment?._tag === 'Unknown' && segment.many;
 const append =
     (segment: Segment) =>
@@ -505,26 +505,30 @@ const append =
             Match.when({ many: false, after: true }, () => ({ closed: [state.current], current: { segments: [...segments, segment], certain: sure } })),
             Match.orElse(() => ({ closed: [], current: { segments: [...segments, segment], certain: certain || sure } })),
         );
-        return { ...state, fields: [...state.fields, ...closed], current, started: true, spaced: false, after: false, exact: state.exact && !scatters(segment) };
+        return { ...state, fields: [...state.fields, ...closed], current, edge: 'Field', exact: state.exact && !scatters(segment) };
     };
 const end =
     (space: boolean, nulls = true) =>
-    (state: Splitting): Splitting => {
-        const kept = nulls || Array.isReadonlyArrayNonEmpty(state.current.segments) ? [state.current] : [];
-        return state.started ? { fields: [...state.fields, ...kept], current: blank, started: false, spaced: space, after: space, exact: state.exact && state.current.certain } : { ...state, spaced: state.spaced && space, after: space };
-    };
-const push = (state: Splitting): Splitting => ({ ...state, fields: [...state.fields, { ...state.current, certain: true }], current: blank, started: false, spaced: false, after: false });
-const delimit = (state: Splitting): Splitting => (state.spaced ? { ...state, spaced: false, after: true } : { ...push(state), after: true });
+    (state: Splitting): Splitting =>
+        Match.value({ edge: state.edge, space }).pipe(
+            Match.withReturnType<Splitting>(),
+            Match.when({ edge: 'Field' }, () => ({ fields: [...state.fields, ...(nulls || Array.isReadonlyArrayNonEmpty(state.current.segments) ? [state.current] : [])], current: blank, edge: space ? 'Closed' : 'Start', exact: state.exact && state.current.certain })),
+            Match.when({ space: false }, () => ({ ...state, edge: 'Start' })),
+            Match.when({ edge: 'Closed' }, () => state),
+            Match.orElse(() => ({ ...state, edge: 'Separated' })),
+        );
+const push = (state: Splitting): Splitting => ({ ...state, fields: [...state.fields, { ...state.current, certain: true }], current: blank, edge: 'Start' });
+const delimit = (state: Splitting): Splitting => ({ ...(state.edge === 'Closed' ? state : push(state)), edge: 'Separated' });
 const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Dialect, trailing: boolean): { readonly fields: readonly Draft[]; readonly exact: boolean } => {
     const mark =
         (literal: boolean) =>
         (state: Splitting): Splitting => {
-            const kept = Match.value({ after: state.after, literal }).pipe(
-                Match.when({ after: false }, () => dialect.supports('leadingNulls')),
+            const kept = Match.value({ edge: state.edge, literal }).pipe(
+                Match.when({ edge: Match.is('Field', 'Start') }, () => dialect.supports('leadingNulls')),
                 Match.when({ literal: true }, () => dialect.supports('nulls')),
                 Match.orElse(() => dialect.supports('expandedNulls')),
             );
-            return kept ? { ...state, current: { ...state.current, certain: true }, started: true, spaced: false, after: false } : state;
+            return kept ? { ...state, current: { ...state.current, certain: true }, edge: 'Field' } : state;
         };
     const breaks = Option.map(ifs, (by) => {
         const [white, hard] = Array.partition(
@@ -592,10 +596,11 @@ const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Di
         return [next, leaked ? [append(Chunk.Unknown({ origin: Origin.Bytes(), certain: true, many: false }))] : read(chunk, { literal: trailing && at === chunks.length - 1, hard })] as const;
     });
     const last = steps.flat().reduce((state, step) => step(state), emptySplit);
-    const pending = !last.started && region.listed && !dialect.supports('listNulls');
-    const fields = [...last.fields, ...(last.started ? [last.current] : []), ...(pending ? [{ ...last.current, certain: true }] : [])];
+    const open = last.edge === 'Field';
+    const pending = !open && region.listed && !dialect.supports('listNulls');
+    const fields = [...last.fields, ...(open ? [last.current] : []), ...(pending ? [{ ...last.current, certain: true }] : [])];
     const nulled = Array.isReadonlyArrayEmpty(fields) && chunks.every((chunk) => chunk._tag === 'Refusal' || (chunk._tag === 'Text' && chunk.text === '')) && chunks.some((chunk) => chunk._tag === 'Text' && chunk.quoted);
-    return { fields: nulled ? [{ ...blank, certain: true }] : fields, exact: last.exact && (!last.started || last.current.certain) };
+    return { fields: nulled ? [{ ...blank, certain: true }] : fields, exact: last.exact && (!open || last.current.certain) };
 };
 const gather = (chunks: readonly Chunk[]): Draft => ({ segments: chunks.filter((chunk): chunk is Segment => chunk._tag === 'Unknown' || (chunk._tag === 'Text' && chunk.text !== '')), certain: true });
 const equate = (draft: Draft, { site, dialect }: Frame): readonly [Draft, readonly Chunk[]] =>
