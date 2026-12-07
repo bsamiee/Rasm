@@ -78,7 +78,7 @@ TypeScript states each domain concept once through algebraic classes, schemas, a
 [NAMES]:
 - Single export: export one primary class, service, schema, or namespace object per file, keeping companion helpers as statics
 - Companion types: share one identifier between value and type (`class X extends Schema.Opaque<X>()(…) {}`, `export { X }`)
-- Zero aliasing: omit `import`/`export { X as Y }`
+- Zero aliasing: omit `import`/`export { X as Y }`, `import * as`, `export *`, and destructure renames (`{ root: cwd }`)
 - Literal ownership: define finite string unions once through `Schema.Literals`, reusing `.literals` for config and ordering
 
 [DERIVATION]:
@@ -90,14 +90,14 @@ TypeScript states each domain concept once through algebraic classes, schemas, a
 
 [RESULTS]:
 - Total outcomes: replace nullable flags and sentinel returns with `Option`, `Result`, and `Effect`
-- Domain errors: consolidate sibling error classes into one `Schema.TaggedError` carrying a typed `reason` union and `ErrorReporter` metadata
+- Domain errors: merge sibling classes into one `Schema.TaggedError` over a `reason` union, one static deriving `message`, never a call-site sentence
 - Recovery: handle failures via `Effect.catchTag`, `catchReason`, `catchReasons`, `unwrapReason`, and `catchFilter`
 - Scoped cleanup: replace `Effect.acquireUseRelease` with `Effect.acquireRelease` or `Effect.acquireDisposable` inside `Effect.scoped`
 
 [EXPRESSIONS]:
 - Exhaustive dispatch: replace `if`/`else`, `switch`, and nested ternaries with `Match` (`tagsExhaustive`, `whenFilter`, `fn`) or handler tables
 - Filter algebra: replace ad-hoc guards and casts with `Filter` and `Predicate` combinators
-- Iteration: replace loops and `.push` accumulators with `Array.map`, `filterMap`, `mapAccum`, `unfold`, `Stream.paginate`, and `Reducer`
+- Iteration: replace loops, `let`, and `.push` accumulators with `Array.map`, `filterMap`, `mapAccum`, `unfold`, `Stream.paginate`, and `Reducer`
 - Traced effects: wrap operations with `Effect.fn`, `Effect.fnUntraced`, or `Effect.fnUntracedEager`, attaching transforms as trailing arguments
 
 Host rules apply where a runtime or compiler restricts syntax, each proved by one probe build:
@@ -109,22 +109,27 @@ Host rules apply where a runtime or compiler restricts syntax, each proved by on
 
 TypeScript code repeats patterns below, each a candidate the map confirms before any rebuild. Rows hold defects checkers miss, from language nature first and code idioms second:
 
-| [INDEX] | [PATTERN]                     | [LOOK_FOR]                                     | [REBUILD]                                        |
-| :-----: | :---------------------------- | :--------------------------------------------- | :----------------------------------------------- |
-|  [01]   | Shuffled indirection          | Single-caller forwarding helpers or aliases    | Delete wrapper and update callers directly       |
-|  [02]   | Product facts in shared libs  | Hardcoded product names, schemas, or paths     | Parameterize operations over caller data/seams   |
-|  [03]   | Redundant service layers      | Single-impl `Context.Service`, no resource     | Replace with pure functions or statics           |
-|  [04]   | Parallel name families        | Sibling `Foo`, `FooSchema`, `makeFoo`, `isFoo` | Collapse into `Schema.Opaque` or `Schema.Class`  |
-|  [05]   | Parallel tag maps and scans   | Repeated `Array.find` or split tag maps        | Index via `Record.fromIterableBy` or one table   |
-|  [06]   | Non-shrinking error recovery  | Partial `catchReason` leaving wrapper in `E`   | Exhaust reasons, add `orElse`, or `unwrapReason` |
-|  [07]   | Redundant boundary decoding   | Re-validating domain values via `Struct`       | Decode once at boundary, pass domain classes     |
-|  [08]   | Duplicated entity DTOs        | Separate create, update, wire, and DB structs  | Derive via `Model.Class` or `VariantSchema`      |
-|  [09]   | Hand-rolled domain algorithms | Custom diffs, tries, graphs, semver, ratios    | `TextDiff`, `Trie`, `Graph`, `SemVerRange`       |
-|  [10]   | Ad-hoc locks and caches       | Module `Map` caches, locks, polling loops      | `Effect.tx`, `Cache`, `RcMap`, `Pool`            |
+| [INDEX] | [PATTERN]                     | [LOOK_FOR]                                     | [REBUILD]                                            |
+| :-----: | :---------------------------- | :--------------------------------------------- | :--------------------------------------------------- |
+|  [01]   | Shuffled indirection          | Single-caller forwarding helpers or aliases    | Delete wrapper and update callers directly           |
+|  [02]   | Forwarded or renamed members  | `detect: X.detect`, `read: readClipboard`      | Declare in place or read through the owner           |
+|  [03]   | Positional parameter lists    | Over 3 positional or `(...[a, b, c])`          | Options record keyed by role                         |
+|  [04]   | Product facts in shared libs  | Hardcoded product names, schemas, or paths     | Parameterize operations over caller data/seams       |
+|  [05]   | Redundant service layers      | Single-impl `Context.Service`, no resource     | Replace with pure functions or statics               |
+|  [06]   | Parallel name families        | Sibling `Foo`, `FooSchema`, `makeFoo`, `isFoo` | Collapse into `Schema.Opaque` or `Schema.Class`      |
+|  [07]   | Parallel tag maps and scans   | Repeated `Array.find` or split tag maps        | Index via `Record.fromIterableBy` or one table       |
+|  [08]   | Non-shrinking error recovery  | Partial `catchReason` leaving wrapper in `E`   | Exhaust reasons, add `orElse`, or `unwrapReason`     |
+|  [09]   | `Effect.void` branch arms     | `Effect.void` as ternary or `Match` arm        | `Effect.when(effect, Effect.succeed(flag))`          |
+|  [10]   | Match-per-step pipes          | Pipe of `Match` or `Option.match` per step     | `zipWith`, `tap`, `filterOrFail`, `catchTag`, `when` |
+|  [11]   | Redundant boundary decoding   | Re-validating domain values via `Struct`       | Decode once at boundary, pass domain classes         |
+|  [12]   | Duplicated entity DTOs        | Separate create, update, wire, and DB structs  | Derive via `Model.Class` or `VariantSchema`          |
+|  [13]   | Hand-rolled domain algorithms | Custom diffs, tries, graphs, semver, ratios    | `TextDiff`, `Trie`, `Graph`, `SemVerRange`           |
+|  [14]   | Ad-hoc locks and caches       | Module `Map` caches, locks, polling loops      | `Effect.tx`, `Cache`, `RcMap`, `Pool`                |
 
 Rows hold under conditions below:
 - Single-implementation services: keep `Context.Service` when tests substitute doubles or startup acquires a scoped handle
 - Imperative host adapters: leave `void` statements intact only where foreign callback signatures forbid returning values
+- Host callbacks: keep parameter lists a host fixes past 3 (`String.replaceAll` replacers, visitor and device callbacks, `override` members)
 - Explicit boundary codecs: keep a second decode only when crossing a trust boundary (network, disk, host IPC)
 
 ## [06]-[CHECK]
