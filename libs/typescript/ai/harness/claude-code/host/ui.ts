@@ -47,11 +47,11 @@ type Render<S, R> = { readonly [C in Exclude<RenderComponent, 'Backdrop' | 'Pane
     readonly Backdrop?: Record.ReadonlyRecord<ThemeScene['scene'], { readonly draw: Row<'Backdrop', S, R>; readonly pointer?: (e: Frozen<UiPointerInput>, state: S) => Effect.Effect<unknown, Failure, R> }>;
     readonly Pane?: Record.ReadonlyRecord<PaneOpenArgs['id'], Omit<PaneOpenArgs, 'id'> & { readonly draw: Row<'Pane', S, R>; readonly closes?: Effect.Effect<boolean, Failure, R> }>;
 };
-type PlacedRow = Readonly<{
-    requestId: string;
-    onScreen: Partial<Record.ReadonlyRecord<RenderSurface, Option.Option<OnScreen>>>;
-    fullscreen: boolean;
-}>;
+type PlacedRow = {
+    readonly requestId: string;
+    readonly onScreen: Partial<Record.ReadonlyRecord<RenderSurface, Option.Option<OnScreen>>>;
+    readonly fullscreen: boolean;
+};
 interface ThemeEntry {
     readonly plugin: string;
     readonly attributes: Frozen<ThemeSetArgs>;
@@ -61,11 +61,11 @@ interface ThemeState {
     readonly over: Option.Option<ThemeEntry>;
     readonly previews: readonly ThemeEntry[];
 }
-type Choice<L extends string> = Readonly<{
-    label: L;
-    description?: string;
-    preview?: string;
-}>;
+type Choice<L extends string> = {
+    readonly label: L;
+    readonly description?: string;
+    readonly preview?: string;
+};
 type Question<L extends string> = Required<Pick<AskOptions, 'header'>> &
     Pick<AskOptions, 'multiSelect'> & {
         readonly question: string;

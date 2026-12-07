@@ -1,108 +1,35 @@
-import type { Args, Chunk, EngineInterface, EventResult, Frozen, Next, StreamNext, ToolCallResult, ToolSpec, TurnStepResult } from 'claude-code';
-import { Array, Cause, Channel, type Context, Effect, Formatter, Layer, PlatformError, Predicate, Record, type Schema } from 'effect';
-import type { Engine } from '#/engine';
-import type { makePlatform } from '#/host/platform';
-import type { makeUi } from '#/host/ui';
-import type { Ledger } from '#/session/ledger';
-import type { Ui } from '#/ui';
+import type { Args, Frozen } from 'claude-code';
+import { Array, Cause, Channel, type Context, Effect, Layer, Predicate, Record } from 'effect';
+import { Hooks } from '#/host/hooks';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Provided = Layer.Success<ReturnType<typeof makePlatform>> | Engine | Ui | Ledger;
-type Failure = Error | { readonly _tag: string };
-type Meta = 'budget' | 'signal' | 'origin';
-type HookEventName =
-    | 'session.start'
-    | 'session.end'
-    | 'session.compact'
-    | 'session.receive'
-    | 'session.stop'
-    | 'session.attach'
-    | 'session.detach'
-    | 'session.state'
-    | 'plugin.register'
-    | 'turn.start'
-    | 'turn.complete'
-    | 'agent.register'
-    | 'agent.offer'
-    | 'agent.spawn'
-    | 'agent.report'
-    | 'tool.describe'
-    | 'tool.offer'
-    | 'tool.check'
-    | 'tool.judge'
-    | 'tool.call'
-    | 'prompt.submit'
-    | 'prompt.section'
-    | 'prompt.context'
-    | 'prompt.attachment'
-    | 'prompt.edit'
-    | 'prompt.change'
-    | 'prompt.compose'
-    | 'prompt.fill'
-    | 'prompt.paint'
-    | 'prompt.suggest'
-    | 'skill.prompt'
-    | 'ui.press'
-    | 'ui.input'
-    | 'ui.select'
-    | 'ui.focus'
-    | 'ui.scroll'
-    | 'ui.tip'
-    | 'ui.offer'
-    | 'ui.message'
-    | 'ui.fault'
-    | 'classic.Stop'
-    | 'classic.SubagentStop'
-    | 'classic.Notification'
-    | 'classic.StopFailure'
-    | 'classic.PostCompact';
-type Proceed<N extends HookEventName | 'tool.run'> = ((input: Frozen<Args<N>>) => Effect.Effect<EventResult<N>, PlatformError.PlatformError>) & Pick<Next<N>, Meta>;
-type Hook<N extends HookEventName, R> = (e: Frozen<Args<N>>, next: Proceed<N>) => Effect.Effect<EventResult<N>, Failure, R>;
-type TurnStepNext = ((input: Frozen<Args<'turn.step'>>) => Channel.Channel<Chunk<'turn.step'>, Cause.UnknownError, EventResult<'turn.step'>>) &
-    Pick<StreamNext<'turn.step'>, Meta> & {
-        readonly reply: (result: Pick<TurnStepResult, 'answer' | 'toolUses'>) => Channel.Channel<Chunk<'turn.step'>, never, TurnStepResult>;
-    };
-type TurnStepHook<R> = (e: Frozen<Args<'turn.step'>>, next: TurnStepNext) => Channel.Channel<Chunk<'turn.step'>, Failure, EventResult<'turn.step'>, unknown, unknown, unknown, R>;
-type HookTable<R> = { readonly [N in HookEventName]?: Hook<N, R> | undefined } & { readonly 'turn.step'?: TurnStepHook<R> | undefined };
-interface ToolDefinition<D extends Schema.Decoder<unknown, R>, R> extends Omit<ToolSpec, 'name' | 'inputSchema'> {
-    readonly input: D;
-    run(input: NoInfer<D>['Type'], e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>): Effect.Effect<ToolCallResult, Failure, R>;
-}
-interface AgentDefinition extends Omit<Parameters<EngineInterface['agent']['register']>[0], 'name'> {
-    readonly isOffered: boolean;
-}
-type ToolsFor<A> = Record.ReadonlyRecord<string, Schema.Decoder<unknown, NoInfer<A> | Provided>>;
-interface Mod<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>> {
-    readonly layer?: Layer.Layer<A, Failure, Provided>;
-    readonly hooks?: HookTable<NoInfer<A> | Provided>;
-    readonly tools?: { readonly [K in keyof T]: ToolDefinition<T[K], NoInfer<A> | Provided> };
-    readonly agents?: Record.ReadonlyRecord<string, AgentDefinition>;
-    readonly band?: Pick<NonNullable<Parameters<typeof makeUi<never, NoInfer<A> | Provided>>[1]['band']>, 'press'>;
-    readonly render?: Parameters<typeof makeUi<S, NoInfer<A> | Provided>>[1]['render'];
-}
-type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Omit<Mod<NoInfer<A> | NoInfer<Extra>, S, T>, 'layer'> & {
-    readonly layer?: Layer.Layer<A, Failure, Provided>;
-};
-type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Omit<Mod<NoInfer<R> | NoInfer<B>, never, T>, 'band' | 'render' | 'layer'> & {
-    readonly layer?: Layer.Layer<B, Failure, Provided>;
-};
+type Provided = Hooks['Provided'];
+type Failure = Hooks['Failure'];
+type HookEventName = Hooks['HookEventName'];
+type Proceed<N extends HookEventName | 'tool.run'> = Hooks<N>['Proceed'];
+type Hook<N extends HookEventName, R> = Hooks<N, R>['Hook'];
+type TurnStepNext = Hooks['TurnStepNext'];
+type TurnStepHook<R> = Hooks<HookEventName, R>['TurnStepHook'];
+type HookTable<R> = Hooks<HookEventName, R>['ModHookTable'];
+type ToolsFor<A> = Hooks<HookEventName, A>['ToolsFor'];
+type Mod<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>> = Hooks<HookEventName, A, never, S, T>['Mod'];
+type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Hooks<HookEventName, A, Extra, S, T>['FirstMod'];
+type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Hooks<HookEventName, R, B, never, T>['ExtraMod'];
 type CombinedMod<A, S> = Omit<Mod<A, S>, 'layer' | 'hooks'> & {
     readonly layer: Layer.Layer<A, Failure, Provided>;
     readonly hooks: Required<HookTable<NoInfer<A> | Provided>>;
 };
-type LayerInput = Layer.Layer<never, Failure, Provided>;
+type LayerInput = Hooks['LayerInput'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const attachNextMeta = <F extends object>(fn: F, next: Pick<Next, Meta>) => Object.defineProperty(Object.assign(fn, { budget: next.budget, signal: next.signal, origin: next.origin }), 'budget', { get: () => next.budget });
-const toPlatformError = (method: HookEventName) => (failure: Failure) => (PlatformError.isPlatformError(failure) ? failure : PlatformError.systemError({ _tag: 'Unknown', module: 'hook', method, description: Formatter.format(failure), cause: failure }));
 const toUnknownError = (error: Failure) => (Cause.isUnknownError(error) ? error : new Cause.UnknownError(error, 'turn.step hook failed'));
 const chainHook =
     <N extends HookEventName, R>(name: N, outer: Hook<N, R>, inner: Hook<N, R>): Hook<N, R> =>
     (e, next) =>
         Effect.contextWith((context: Context.Context<R>) => {
-            const onward: Proceed<N> = attachNextMeta((input: Frozen<Args<N>>) => inner(input, next).pipe(Effect.provideContext(context), Effect.mapError(toPlatformError(name))), next);
+            const onward: Proceed<N> = Hooks.attachNextMeta((input: Frozen<Args<N>>) => inner(input, next).pipe(Effect.provideContext(context), Effect.mapError(Hooks.toPlatformError(name))), next);
             return outer(e, onward);
         });
 const chainTurnStep =
@@ -110,7 +37,7 @@ const chainTurnStep =
     (e, next) =>
         Channel.contextWith((context: Context.Context<R>) => {
             const onward: TurnStepNext = Object.assign(
-                attachNextMeta((input: Frozen<Args<'turn.step'>>) => inner(input, next).pipe(Channel.provideContext(context), Channel.mapError(toUnknownError)), next),
+                Hooks.attachNextMeta((input: Frozen<Args<'turn.step'>>) => inner(input, next).pipe(Channel.provideContext(context), Channel.mapError(toUnknownError)), next),
                 { reply: next.reply },
             );
             return outer(e, onward);
@@ -197,7 +124,7 @@ function combine<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInpu
     const layer = Layer.mergeAll(first.layer ?? Layer.empty, ...tailLayers);
     const hookTables: readonly HookTable<Layer.Success<L | L2> | Provided>[] = Array.filter([first.hooks, ...rest.map((item) => item.hooks)], Predicate.isNotUndefined);
     const hooks = mergeHooks(hookTables);
-    const tools: Record.ReadonlyRecord<string, ToolDefinition<Schema.Decoder<unknown, Layer.Success<L | L2> | Provided>, Layer.Success<L | L2> | Provided>> = Record.fromEntries([first.tools, ...rest.map((item) => item.tools)].flatMap((declared) => (declared === undefined ? [] : Record.toEntries(declared))));
+    const tools: Record.ReadonlyRecord<string, Hooks<HookEventName, Layer.Success<L | L2> | Provided>['ToolDefinition']> = Record.fromEntries([first.tools, ...rest.map((item) => item.tools)].flatMap((declared) => (declared === undefined ? [] : Record.toEntries(declared))));
     const agents = Record.fromEntries([first.agents, ...rest.map((item) => item.agents)].flatMap((declared) => (declared === undefined ? [] : Record.toEntries(declared))));
     return {
         layer,

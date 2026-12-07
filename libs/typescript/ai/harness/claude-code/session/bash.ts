@@ -14,6 +14,11 @@ interface Stamp {
     readonly file: string;
     readonly mtime: Option.Option<Date>;
 }
+interface HostShell {
+    readonly path: Path.Path;
+    readonly binary: string;
+    readonly variables: Record.ReadonlyRecord<string, string>;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -28,15 +33,16 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-code/session/bash', {
         const [{ stdout: printed }, plugin, sessionId] = yield* Effect.all([run(['env', '-0'], { extendEnv: false }), Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }), engine.id], { concurrency: 'unbounded' });
         const variables = parseVariables(printed);
         const { binary, home } = yield* resolveHostShell(path, variables);
+        const host: HostShell = { path, binary, variables };
         const dialects = path.join(plugin.data, 'dialect', `${plugin.pid}-${sessionId}`);
         yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(dialects, { recursive: true, force: true })));
-        const probes = yield* Cache.makeWith((sources: readonly Stamp[]) => probeDialect(fs, shell, path, dialects, binary, variables, sources), {
+        const probes = yield* Cache.makeWith((sources: readonly Stamp[]) => probeDialect(fs, shell, host, dialects, sources), {
             capacity: 1,
             timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
         });
-        const probed = Effect.flatMap(collectSources(fs, path, home, binary, sessionId, variables), (sources) => Cache.get(probes, sources));
+        const probed = Effect.flatMap(collectSources(fs, host, home, sessionId), (sources) => Cache.get(probes, sources));
         return {
-            shell: (agent: Option.Option<string>) => openShell(engine, processes, path, probed, binary, variables, agent),
+            shell: (agent: Option.Option<string>) => openShell(engine, processes, host, probed, agent),
         };
     }),
 }) {
@@ -87,13 +93,13 @@ const listFiles = (fs: FileSystem.FileSystem, path: Path.Path, folder: string, p
         Effect.flatMap((names) => Effect.forEach(names.toSorted(COLLATOR.compare), (name) => readStamp(fs, path.join(folder, name)), { concurrency: 'unbounded' })),
         Effect.map(Array.getSomes),
     );
-const collectSources = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, path: Path.Path, home: string, binary: string, sessionId: string, variables: Record.ReadonlyRecord<string, string>) {
+const collectSources = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, { path, binary, variables }: HostShell, home: string, sessionId: string) {
     const envFile = Option.match(readVariable(variables, 'CLAUDE_ENV_FILE'), { onNone: () => Effect.succeedNone, onSome: (file) => readStamp(fs, file) });
     const [snapshots, launched, hooks] = yield* Effect.all([listFiles(fs, path, path.join(home, 'shell-snapshots'), `snapshot-${Glob.escape(path.basename(binary))}-*`), envFile, listFiles(fs, path, path.join(home, 'session-env', sessionId), '*-hook-[0-9]*.sh')], { concurrency: 'unbounded' });
     const newestSnapshot = Array.isReadonlyArrayNonEmpty(snapshots) ? [Array.max(snapshots, BY_MTIME)] : [];
     return [...newestSnapshot, ...Option.toArray(launched), ...hooks];
 });
-const probeDialect = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, shell: Shell['Service'], path: Path.Path, dialects: string, binary: string, variables: Record.ReadonlyRecord<string, string>, sources: readonly Stamp[]) {
+const probeDialect = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, shell: Shell['Service'], { path, binary, variables }: HostShell, dialects: string, sources: readonly Stamp[]) {
     if (!Array.isReadonlyArrayNonEmpty(sources)) {
         return { source: Option.none<string>(), dialect: yield* shell.dialect({ shell: binary, environment: variables }) };
     }
@@ -116,7 +122,7 @@ const anchorPath = (path: Path.Path, cwd: string) =>
         relative: (from, to) => path.relative(path.resolve(cwd, from), path.resolve(cwd, to)),
         toFileUrl: (file) => path.toFileUrl(path.isAbsolute(file) ? file : path.join(cwd, file)),
     });
-const spawnScript = Effect.fnUntraced(function* <E>(processes: ChildProcessSpawner.ChildProcessSpawner['Service'], probed: Effect.Effect<{ readonly source: Option.Option<string> }, E>, binary: string, variables: Record.ReadonlyRecord<string, string>, cwd: string, script: Script) {
+const spawnScript = Effect.fnUntraced(function* <E>(processes: ChildProcessSpawner.ChildProcessSpawner['Service'], { binary, variables }: HostShell, probed: Effect.Effect<{ readonly source: Option.Option<string> }, E>, cwd: string, script: Script) {
     const { stmts } = script.tree.syntax;
     const stmt = Predicate.isTupleOf(stmts, 1) ? stmts[0] : undefined;
     if (stmt === undefined || stmt.background || stmt.negated || stmt.cmd?.type !== 'CallExpr' || !Array.isReadonlyArrayEmpty(stmt.cmd.assigns) || !Array.isReadonlyArrayNonEmpty(stmt.cmd.args)) {
@@ -132,20 +138,12 @@ const spawnScript = Effect.fnUntraced(function* <E>(processes: ChildProcessSpawn
     }
     return child;
 });
-const openShell = Effect.fnUntraced(function* <D, E>(
-    engine: Engine['Service'],
-    processes: ChildProcessSpawner.ChildProcessSpawner['Service'],
-    path: Path.Path,
-    probed: Effect.Effect<{ readonly source: Option.Option<string>; readonly dialect: D }, E>,
-    binary: string,
-    variables: Record.ReadonlyRecord<string, string>,
-    agent: Option.Option<string>,
-) {
+const openShell = Effect.fnUntraced(function* <D, E>(engine: Engine['Service'], processes: ChildProcessSpawner.ChildProcessSpawner['Service'], host: HostShell, probed: Effect.Effect<{ readonly source: Option.Option<string>; readonly dialect: D }, E>, agent: Option.Option<string>) {
     const cwd = yield* resolveAgentCwd(engine, agent);
     return {
         environment: Effect.map(probed, ({ dialect }) => ({ dialect, cwd })),
-        path: anchorPath(path, cwd),
-        exec: (script: Script) => spawnScript(processes, probed, binary, variables, cwd, script),
+        path: anchorPath(host.path, cwd),
+        exec: (script: Script) => spawnScript(processes, host, probed, cwd, script),
     };
 });
 

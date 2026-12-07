@@ -12,7 +12,7 @@ interface State {
 }
 interface Found {
     readonly file: string;
-    readonly name: (read: typeof Frontmatter.Type) => string;
+    readonly name: (read: Frontmatter) => string;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -26,11 +26,13 @@ const TEXT_PREFIX = 'skill:';
 
 const Paths = Schema.Union([Schema.String, Schema.String.pipe(Schema.Array)]);
 const Manifest = Schema.fromJsonString(Schema.Struct({ skills: Paths.pipe(Schema.optional), agents: Paths.pipe(Schema.optional) }));
-const Frontmatter = Schema.Struct({
-    name: Schema.String.pipe(Schema.NullOr, Schema.optional),
-    paths: Paths.pipe(Schema.NullOr, Schema.optional),
-    skills: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optional),
-});
+class Frontmatter extends Schema.Opaque<Frontmatter>()(
+    Schema.Struct({
+        name: Schema.String.pipe(Schema.NullOr, Schema.optional),
+        paths: Paths.pipe(Schema.NullOr, Schema.optional),
+        skills: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optional),
+    }),
+) {}
 const Definition = Schema.String.pipe(
     Schema.decodeTo(Schema.Unknown, {
         decode: SchemaGetter.transformEffect((text: string, options) => {
@@ -50,7 +52,7 @@ const Definition = Schema.String.pipe(
     Schema.decodeTo(Frontmatter),
 );
 class Skill extends Data.Class<{ readonly path: Option.Option<string>; readonly paths: readonly Glob.Glob[] }> {
-    static readonly of = (path: Option.Option<string>, { paths }: typeof Frontmatter.Type) => {
+    static readonly of = (path: Option.Option<string>, { paths }: Frontmatter) => {
         const raw = paths ?? [];
         const patterns = (Predicate.isString(raw) ? raw.split(PATTERN_SEPARATOR) : raw)
             .map((pattern) => pattern.trim())
@@ -172,7 +174,7 @@ const decodeDefinitions = (fs: FileSystem.FileSystem, e: Frozen<Args<'plugin.reg
 const resolveName = (declared: string | null | undefined, fallback: string) => (declared !== undefined && declared !== null && declared !== '' ? declared : fallback);
 const skillName =
     (plugin: string, fallback: string) =>
-    ({ name }: typeof Frontmatter.Type) => {
+    ({ name }: Frontmatter) => {
         const resolved = resolveName(name, fallback);
         return resolved.startsWith(`${plugin}:`) ? resolved : `${plugin}:${resolved}`;
     };

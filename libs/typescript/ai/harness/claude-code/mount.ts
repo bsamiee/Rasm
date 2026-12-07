@@ -1,10 +1,11 @@
-import type { Args, Caught, Chunk, EngineInterface, EventName, EventResult, Frozen, HookStream, Next, On, RenderElement, RenderInput, StreamingEventName, StreamNext, ThemeSetArgs, ToolSpec, TurnStepInput, TurnStepResult } from 'claude-code';
-import { Array, Cause, Channel, Effect, Exit, Formatter, Function, HashSet, Layer, ManagedRuntime, MutableRef, Option, PlatformError, Predicate, Pull, Record, Ref, Schema, Scope, Struct, SubscriptionRef } from 'effect';
+import type { Args, Caught, Chunk, EngineInterface, EventResult, Frozen, HookStream, Next, On, RenderElement, RenderInput, StreamNext, ThemeSetArgs, ToolSpec, TurnStepInput, TurnStepResult } from 'claude-code';
+import { Array, Cause, Channel, Effect, Exit, Formatter, Function, HashSet, Layer, ManagedRuntime, MutableRef, Option, type PlatformError, Predicate, Pull, Record, Ref, Schema, Scope, Struct, SubscriptionRef } from 'effect';
 import { Tool as AiTool } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
 import { Engine } from '#/engine';
 import { call } from '#/host/call';
 import { makeEngine } from '#/host/engine';
+import { Hooks } from '#/host/hooks';
 import { makePlatform } from '#/host/platform';
 import { makeUi } from '#/host/ui';
 import { Mod } from '#/mod';
@@ -13,34 +14,30 @@ import { Ui } from '#/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Provided = Layer.Success<ReturnType<typeof makePlatform>> | Engine | Ui | Ledger;
-type Failure = Error | { readonly _tag: string };
-type Meta = 'budget' | 'signal' | 'origin';
-type NonStreamingEvent = Exclude<EventName, StreamingEventName>;
+type Provided = Hooks['Provided'];
+type Failure = Hooks['Failure'];
+type Meta = Hooks['Meta'];
+type NonStreamingEvent = Hooks['NonStreamingEvent'];
 type RawNext<N extends NonStreamingEvent> = ((input: Frozen<Args<N>>) => Promise<EventResult<N>>) & Pick<Next<N>, Meta | 'event'>;
 type RenderNext<C extends 'AbovePrompt'> = ((e: Frozen<RenderInput<C>>) => Promise<RenderElement>) & Pick<Next, 'signal'>;
-type Proceed<N extends NonStreamingEvent> = ((input: Frozen<Args<N>>) => Effect.Effect<EventResult<N>, PlatformError.PlatformError>) & Pick<Next<N>, Meta>;
-type Hook<N extends NonStreamingEvent, R> = (e: Frozen<Args<N>>, next: Proceed<N>) => Effect.Effect<EventResult<N>, Failure, R>;
-type HookTable<R> = { readonly [N in NonStreamingEvent]?: Hook<N, R> | undefined };
-type TurnStepHook<R> = NonNullable<NonNullable<Mod<R>['hooks']>['turn.step']>;
-type CompiledTool<R> = Readonly<{
-    spec: Omit<ToolSpec, 'name'>;
-    run: (e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>) => Effect.Effect<EventResult<'tool.run'>, Failure, R>;
-}>;
-type AgentSpec = NonNullable<Mod['agents']>[string];
+type Proceed<N extends NonStreamingEvent> = Hooks<N>['Proceed'];
+type Hook<N extends NonStreamingEvent, R> = Hooks<N, R>['Hook'];
+type HookTable<R> = Hooks<NonStreamingEvent, R>['HookTable'];
+type TurnStepHook<R> = Hooks<NonStreamingEvent, R | Provided>['TurnStepHook'];
+interface CompiledTool<R> {
+    readonly spec: Omit<ToolSpec, 'name'>;
+    readonly run: (e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>) => Effect.Effect<EventResult<'tool.run'>, Failure, R>;
+}
+type AgentSpec = Hooks['AgentDefinition'];
 type ToolEntry<R> = Omit<ToolSpec, 'name' | 'inputSchema'> & {
     readonly input: Schema.Decoder<unknown, R>;
     run(input: unknown, e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>): Effect.Effect<EventResult<'tool.run'>, Failure, R>;
 };
 type ThemeObservation = readonly [revision: number, held: Option.Option<{ readonly plugin: string; readonly attributes: Frozen<ThemeSetArgs> }>];
-type LayerInput = Layer.Layer<never, Failure, Provided>;
-type ToolsFor<A> = Record.ReadonlyRecord<string, Schema.Decoder<unknown, NoInfer<A> | Provided>>;
-type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Omit<Mod<NoInfer<A> | NoInfer<Extra>, S, T>, 'layer'> & {
-    readonly layer?: Layer.Layer<A, Failure, Provided>;
-};
-type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Omit<Mod<NoInfer<R> | NoInfer<B>, never, T>, 'band' | 'render' | 'layer'> & {
-    readonly layer?: Layer.Layer<B, Failure, Provided>;
-};
+type LayerInput = Hooks['LayerInput'];
+type ToolsFor<A> = Hooks<NonStreamingEvent, A>['ToolsFor'];
+type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Hooks<NonStreamingEvent, A, Extra, S, T>['FirstMod'];
+type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Hooks<NonStreamingEvent, R, B, never, T>['ExtraMod'];
 interface Live<R, S> {
     readonly runtime: ManagedRuntime.ManagedRuntime<R | Provided, Failure>;
     readonly ui: ReturnType<typeof makeUi<S, R | Provided>>;
@@ -59,15 +56,14 @@ interface MountState<R, S> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const attachNextMeta = <F extends object>(fn: F, next: Pick<Next, Meta>) => Object.defineProperty(Object.assign(fn, { budget: next.budget, signal: next.signal, origin: next.origin }), 'budget', { get: () => next.budget });
 const settle = <A, E, R, X>(runtime: ManagedRuntime.ManagedRuntime<R, X>, effect: Effect.Effect<A, E, R>, signal: AbortSignal): Promise<A> =>
     runtime.runPromise(effect, { signal }).catch((error: unknown) => {
         signal.throwIfAborted();
         throw error;
     });
 const dispatch = <N extends NonStreamingEvent, R>(tables: readonly { readonly [K in N]?: Hook<K, R> | undefined }[], e: Frozen<Args<N>>, next: RawNext<N>): Effect.Effect<EventResult<N>, PlatformError.PlatformError, R> => {
-    const toPlatformError = (failure: Failure) => (PlatformError.isPlatformError(failure) ? failure : PlatformError.systemError({ _tag: 'Unknown', module: 'hook', method: next.event, description: Formatter.format(failure), cause: failure }));
-    const initial: Proceed<N> = attachNextMeta((input: Frozen<Args<N>>) => call(next.event, 'next', () => next(input)), next);
+    const toPlatformError = Hooks.toPlatformError(next.event);
+    const initial: Proceed<N> = Hooks.attachNextMeta((input: Frozen<Args<N>>) => call(next.event, 'next', () => next(input)), next);
     const active = tables.flatMap((table) => {
         const hook = table[next.event];
         return hook === undefined ? [] : [hook];
@@ -76,7 +72,7 @@ const dispatch = <N extends NonStreamingEvent, R>(tables: readonly { readonly [K
         let proceed = initial;
         for (const hook of active.toReversed()) {
             const onward = proceed;
-            proceed = attachNextMeta((input: Frozen<Args<N>>) => hook(input, onward).pipe(Effect.provideContext(context), Effect.mapError(toPlatformError)), next);
+            proceed = Hooks.attachNextMeta((input: Frozen<Args<N>>) => hook(input, onward).pipe(Effect.provideContext(context), Effect.mapError(toPlatformError)), next);
         }
         return proceed(e);
     });
@@ -106,7 +102,7 @@ const streamTurnStep = <R, E>(
     runtime: ManagedRuntime.ManagedRuntime<R | Provided, E>,
 ): AsyncGenerator<Chunk<'turn.step'>, EventResult<'turn.step'>> => {
     const onward = Object.assign(
-        attachNextMeta((input: Frozen<Args<'turn.step'>>) => Channel.fromAsyncIterable(next(input), (cause) => (Cause.isUnknownError(cause) ? cause : new Cause.UnknownError(cause, `${next.event} next failed`))), next),
+        Hooks.attachNextMeta((input: Frozen<Args<'turn.step'>>) => Channel.fromAsyncIterable(next(input), (cause) => (Cause.isUnknownError(cause) ? cause : new Cause.UnknownError(cause, `${next.event} next failed`))), next),
         { reply: (result: Pick<TurnStepResult, 'answer' | 'toolUses'>) => buildTurnStepReply(e, result) },
     );
     const scope = Scope.makeUnsafe();
