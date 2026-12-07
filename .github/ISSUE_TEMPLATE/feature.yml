@@ -7,7 +7,7 @@ body:
       attributes:
           label: Product
           description: Product or library folder under products/ or libs/
-          placeholder: libs/typescript/web/react-controls
+          placeholder: libs/typescript/web/ui
       validations:
           required: true
     - type: textarea

@@ -2,6 +2,16 @@
 
 pnpm workspace layout, compiler configuration, Vitest suites, and package publishing for TypeScript projects Nx manages.
 
+[GUIDES]:
+
+| [INDEX] | [GUIDE]                                  | [COVERS]                                                                     |
+| :-----: | :--------------------------------------- | :--------------------------------------------------------------------------- |
+|  [01]   | [TypeScript7](typescript/TypeScript7.md) | TS 7.1 native Go compiler, `@effect/tsgo` coupling, APIs, types, decorators  |
+|  [02]   | [Effect](typescript/Effect.md)           | Effect 4.2.1 core modules, STM, schema compilers, optics, patches            |
+|  [03]   | [Node27](typescript/Node27.md)           | Node 27 runtime, V8 15.6 boundaries, built-ins, flags, `@types/node` patch   |
+|  [04]   | [Quality](typescript/Quality.md)         | Oxlint, `rasm/*` rules, ast-grep, Stylelint 18.2, Vite 8, HTML/axe, DevTools |
+|  [05]   | `docs/typescript/effect/`                | Per-family guides: `ui`, `ui-kit`, `chat`, `http`, `rpc`, `sql`, `ai`, more  |
+
 ## [01]-[WORKSPACE]
 
 Workspace rules and root configuration:
@@ -11,7 +21,7 @@ Workspace rules and root configuration:
 - Root `package.json` omits `packageManager`, `workspaces`, and `pnpm` fields because mise pins pnpm and `pnpm-workspace.yaml` owns settings
 - Root `package.json` sets `"nx": { "includedScripts": [] }` so `prepare` never becomes an Nx target
 - Root targets `check--typescript` (oxlint, `tsc`, knip) and `check--jscpd` check root files and workspace-wide invariants
-- Each project with a `tsconfig.json` runs type-aware oxlint, `tsc`, and publint under `check`, and applies oxlint fixes under `fix`
+- Each project with a `tsconfig.json` runs type-aware oxlint, `tsc`, `publint`, and `attw` under `check`, and applies oxlint fixes under `fix`
 - `nx.json` sets `useDaemonProcess: false` to avoid unrotated `daemon.log` growth, and mise sets `NX_ISOLATE_PLUGINS=false` for faster graphs
 - `virtualStoreType` stays `project` so `effect-tsgo patch` can patch files under `node_modules`
 - `storeDir` and `cacheDir` keep pnpm caches in `.cache/pnpm` on the checkout volume for fast cloning and hard-linking
@@ -64,7 +74,7 @@ Library `package.json` template:
     },
     "devDependencies": { "effect": "catalog:" },
     "peerDependencies": { "effect": "catalog:peers" },
-    "engines": { "node": ">=<major>" }
+    "engines": { "node": ">=27.0.0-0" }
 }
 ```
 
@@ -80,7 +90,7 @@ Manifest fields:
 |  [06]   | `imports`       | Rows its specifiers use           | Package files reach each other through `#/`          |
 |  [07]   | `exports`       | One entry per public module       | Closed entry map blocking unlisted paths             |
 |  [08]   | `publishConfig` | `imports` and `exports` to `dist` | Replaces source entries at pack                      |
-|  [09]   | `engines.node`  | `>=<major>`                       | Matches Node major mise installs                     |
+|  [09]   | `engines.node`  | `>=27.0.0-0`                      | Matches pinned Node 27 alpha mise installs           |
 |  [10]   | `nx`            | Facts no manifest row states      | Holds metadata and target options                    |
 
 Exports and internal `#/` imports:
@@ -89,7 +99,7 @@ Exports and internal `#/` imports:
 - Each public module exposes one named subpath (`./contract`, `./arabic/joining`); `.` serves single-module packages, and `index.ts` is forbidden
 - `"./package.json"` stays exported for manifest readers, conditional entries order `types` first and `default` last, and `null` blocks wildcards
 - Plain string targets need no `types` condition because TypeScript locates `.d.ts` beside `.js`
-- Internal imports use `#/<path>` (extensionless for `.ts`, explicit extension for `.tsx` and assets); unused `imports` keys fail knip
+- Internal imports use `#/<path>` (extensionless for `.ts`, explicit extension for assets); unused `imports` keys fail knip
 - `@rasm/vite/checks` resolves Vite-queried `#/` specifiers (`#/toast.css?inline`), and oxlint enforces `#/` extensions while refusing relative paths
 - `sideEffects` names basenames (`panel.*`) so one entry covers source and `dist`
 - Test suites and apps omit `files` and `publishConfig`, while any sibling referenced via `workspace:` by a release package states a `version`
@@ -130,9 +140,8 @@ Written compiler options:
 |  [12]   | `noPropertyAccessFromIndexSignature` | `true`                   | Requires bracket access on index signatures                     |
 |  [13]   | `skipLibCheck`                       | `true`                   | Leaves dependency declarations to their own builds              |
 |  [14]   | `types`                              | Per program              | Default `[]` loads no ambient globals                           |
-|  [15]   | `plugins`                            | Effect language service  | Reports Effect diagnostics as compiler errors                   |
-|  [16]   | `jsx`                                | `react-jsx`              | Packages holding `.tsx` alone                                   |
-|  [17]   | `noEmit`                             | `true`                   | Programs no other program references: suites, apps, tools       |
+|  [15]   | `plugins`                            | Effect language service  | Provides LSP inlays and key checks (`diagnostics: false`)       |
+|  [16]   | `noEmit`                             | `true`                   | Programs no other program references: suites, apps, tools       |
 
 - Unwritten defaults stay omitted: `strict`, `moduleResolution`, `rootDir`, `isolatedModules`, `esModuleInterop`, `moduleDetection`, `declarationMap`
 - Runtime globals stay scoped: Node `["node"]`, Workers `["@cloudflare/workers-types"]`, browsers `["vite/client"]` with DOM `lib`; pure libs set none
@@ -153,16 +162,16 @@ Project references and sync generation:
 - `@rasm/nx-typescript` runs `tsc --build` when a config sets `references` and `tsc` otherwise; root `check--typescript` checks `tsconfig.node.json`
 - `@nx/js` `typescript-sync` updates `references` on `nx sync`, writing `tsconfig.lib.json` or `tsconfig.app.json`, else `tsconfig.json`
 - Runtime configs use `nx.sync.ignoredDependencies` to skip dependencies used only by sibling programs or `noEmit` projects
-- Non-standard configs (`node`, `extendscript`, `shared`, `worker`, `storybook`, `server`) maintain their own `references`
+- Non-standard configs (`node`, `extendscript`, `shared`, `worker`, `server`) maintain their own `references`
 
 ## [05]-[COMPILERS]
 
-TypeScript 7 native compiler alongside TypeScript 6 API:
-- `@typescript/native` supplies binary `tsc` (TypeScript 7), which rejects every option TypeScript 6 deprecated
-- `typescript` aliases TypeScript 6 (`tsc6`) for Nx core and tools requiring the JS compiler API
-- Root `prepare` runs `effect-tsgo patch` against `typescript` or `@typescript/native`, enabling Effect diagnostics as compiler errors
-- `effect-tsgo tsc` runs a patched compiler without mutating read-only package stores
-- Base `tsconfig.base.json` fails on every Effect severity, disabling `asyncFunction` in test and story files; overrides must restate `plugins` whole
+TypeScript 7 native compiler alongside TypeScript 6 JS API:
+- `@typescript/native` supplies binary `tsc` (`7.1.1-rc`), rejecting every option TypeScript 6 deprecated
+- `typescript` aliases TypeScript 6 (`6.0.2`) for Nx core and tools requiring the JS compiler API
+- Root `prepare` runs `effect-tsgo patch` against `@typescript/native`, `tsrs`, and `oxlint`
+- `tsconfig.base.json` sets `"diagnostics": false` on `@effect/language-service` so `tsc` handles LSP inlays while Oxlint enforces Effect lints
+- Use [TypeScript7](typescript/TypeScript7.md) for parallel flags, programmatic APIs, and types, and [Quality](typescript/Quality.md) for linting
 
 ## [06]-[TESTING]
 
@@ -179,9 +188,10 @@ Vitest root layout and `@rasm/nx-vitest` inference:
 Root `vitest.config.ts` conventions and resolution:
 - Workspace packages with `vitest` in `devDependencies` (not `peerDependencies`) become inline projects named after manifest `name`
 - `@cloudflare/vitest-plugin` suites split into `<name> workers` (`*.workers.test.ts`) and `<name> node`
-- `vitest-browser-react` suites run Playwright Chromium, and `@storybook/addon-vitest` suites add a Storybook browser project
+- `@vitest/browser-playwright` suites run headless Chromium in browser mode
 - Suites depending on `nx` or `@nx/devkit` disable the Nx daemon and isolate `.nx/workspace-data`
-- Node suites pass `--disable-warning=ExperimentalWarning` and `--process-timeout` at twice `testTimeout` (disabled under inspector)
+- Root config enables `allowOnly: false`, `unstubEnvs: true`, `unstubGlobals: true`, `restoreMocks: true`, and `experimental.traceTimeline: true`
+- Node suites pass `--disable-warning=ExperimentalWarning`, `--process-timeout` (twice `testTimeout`), and `--process-timeout-worker-stacks`
 - Attachments write under each target's `outputPath` inside `.artifacts/vitest/<project>/`
 - Vite reads tsconfig `paths` only with `resolve.tsconfigPaths: true` (Node never reads them), and `require()` bypasses Vite transforms
 - `ssr.resolve.conditions` configures Node module resolution, and `resolve.conditions` configures browser mode
@@ -190,12 +200,12 @@ Root `vitest.config.ts` conventions and resolution:
 
 Build and check strategy by product kind:
 
-| [INDEX] | [PRODUCT]               | [BUILD]                                 | [CHECK]          |
-| :-----: | :---------------------- | :-------------------------------------- | :--------------- |
-|  [01]   | Library                 | `tsc`, one `.js` and `.d.ts` per source | `tsc`, `publint` |
-|  [02]   | Private tool or script  | None, Node strips types                 | `tsc --noEmit`   |
-|  [03]   | CLI or server, one file | `vite build`, server environment        | `tsc --noEmit`   |
-|  [04]   | Browser application     | `vite build`                            | `tsc --noEmit`   |
+| [INDEX] | [PRODUCT]               | [BUILD]                                 | [CHECK]                  |
+| :-----: | :---------------------- | :-------------------------------------- | :----------------------- |
+|  [01]   | Library                 | `tsc`, one `.js` and `.d.ts` per source | `tsc`, `publint`, `attw` |
+|  [02]   | Private tool or script  | None, Node strips types                 | `tsc --noEmit`           |
+|  [03]   | CLI or server, one file | `vite build`, server environment        | `tsc --noEmit`           |
+|  [04]   | Browser application     | `vite build`                            | `tsc --noEmit`           |
 
 Emit, bundling, and single executables:
 - Libraries publish ES modules alone via `tsc` into `dist/`, preserving `#/` specifiers rewritten through `publishConfig.imports` and `exports`
@@ -208,11 +218,11 @@ Emit, bundling, and single executables:
 
 Pack checks, versioning, and npm publishing:
 
-| [INDEX] | [TARGET]            | [COMMAND]                    | [FINDS]                                                       |
-| :-----: | :------------------ | :--------------------------- | :------------------------------------------------------------ |
-|  [01]   | `pack`              | `pnpm pack --out <file>.tgz` | `workspace:` sibling missing `version`, unresolved `catalog:` |
-|  [02]   | `check`             | `publint --strict`           | `exports`, `imports`, and `bin` entries missing from tarball  |
-|  [03]   | `check--typescript` | `knip`                       | Undeclared imports and unused manifest entries                |
+| [INDEX] | [TARGET]            | [COMMAND]                    | [FINDS]                                                        |
+| :-----: | :------------------ | :--------------------------- | :------------------------------------------------------------- |
+|  [01]   | `pack`              | `pnpm pack --out <file>.tgz` | `workspace:` sibling missing `version`, unresolved `catalog:`  |
+|  [02]   | `check`             | `publint --strict`, `attw`   | Missing tarball `exports`/`imports`/`bin` and broken ESM types |
+|  [03]   | `check--typescript` | `knip`                       | Undeclared imports and unused manifest entries                 |
 
 - `release.version.preserveLocalDependencyProtocols` keeps committed `workspace:` references untouched
 - `nx-release-publish` runs `pnpm publish` on packed tarballs under GitHub Actions OIDC trusted publishing with automatic provenance

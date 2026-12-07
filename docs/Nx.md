@@ -5,7 +5,7 @@ Rules workspace plugins and `nx.json` follow, and Nx behavior behind them that t
 ## [01]-[PLUGINS]
 
 Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
-- Workspace plugins under `products/developer/nx/`: `workspace`, `typescript`, `vite`, `vitest`, `playwright`, `storybook`, `python`, `rust`, `dotnet`
+- Workspace plugins under `products/developer/nx/`: `workspace`, `typescript`, `vite`, `vitest`, `playwright`, `python`, `rust`, `dotnet`
 - Native, host, and infra plugins complete that set: `cpp`, `swift`, `blender`, `chrome`, `claude-code`, `uxp`, `unreal`, `docker`, `pulumi`
 - Every plugin builds on `@rasm/nx` `createPlugin`, infers targets from manifests, and reads manifest `nx` fields only for unreportable facts
 - Projects carry only `release` (versioned projects) and `docker` (container consumers) as unqualified tags

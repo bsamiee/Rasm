@@ -31,7 +31,7 @@ Rules every workflow follows:
 Ordinary `CI` splits work across 17 dynamic matrix rows and conditional `unreal`, selecting projects from `project-graph.json` `metadata` and `targets`:
 - `Lint` (`ubuntu-26.04`, `ci-lint`) runs cross-ecosystem `hk check` (ast-grep, oxfmt, stylelint, tombi, ryl, shellcheck, shfmt, jactionlint, pkl)
 - `Lint Java` (`ubuntu-26.04`, `ci-java`) boots only on `*.java` or `.config/pmd.xml` edits, running `javac` (ErrorProne, NullAway), `pmd`, formatter
-- `Linux TS` (`ubuntu-26.04`, `ci-ts`) runs TypeScript, Vite, Vitest, Storybook, Chrome, UXP (`adobe`), Pulumi, Docker, and Cloudflare projects
+- `Linux TS` (`ubuntu-26.04`, `ci-ts`) runs TypeScript, Vite, Vitest, Chrome, UXP (`adobe`), Pulumi, Docker, and Cloudflare projects
 - `Linux TS` also runs root `check--typescript`, `check--jscpd`, `check--mise`, `nx sync:check`, and background `nx conformance:check`
 - `Linux Python` (`ubuntu-26.04`, `ci-python`) runs Python, Blender pack/check, `tests/products/developer/nx/python`, `check--python`, Python `hk`
 - `Linux .NET` (`ubuntu-26.04`, `ci-dotnet`) runs Linux .NET projects, `tests/products/developer/nx/dotnet`, root `check--dotnet`, and .NET `hk`

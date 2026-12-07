@@ -32,11 +32,12 @@ Rasm/
 │   ├── ast-grep/             # Rules and outline catalogs per language
 │   ├── conformance/          # Nx project graph and workspace files
 │   ├── dylint/               # Rust
+│   ├── oxlint/               # Custom Rasm Oxlint plugin (`plugin.ts`)
 │   └── refurb/               # Python
 ├── assets/                   # Repo submodule durable assets no product owns
 ├── infra/                    # Pulumi programs for the repository, machines, and hosting
 ├── plugins/                  # Agent harness plugins, shared or per host
-├── docs/                     # Guides: Automation, ChromeExtensions, Icons, Infrastructure, Nx, Python, TypeScript, Workflows
+├── docs/                     # Guides: Automation, ChromeExtensions, Icons, Infrastructure, Nx, Python, TypeScript, Workflows, typescript/
 ├── Package.swift             # Swift workspace and central package catalog
 ├── nx.json                   # Nx plugins, release, and conformance
 ├── package.json              # TypeScript
@@ -100,7 +101,7 @@ Projects inherit versions and settings from their ecosystem root:
 
 | [INDEX] | [ECOSYSTEM] | [VERSIONS]                                                 | [SETTINGS]                                                |
 | :-----: | :---------- | :--------------------------------------------------------- | :-------------------------------------------------------- |
-|  [01]   | TypeScript  | `pnpm-workspace.yaml` `catalog`, manifests name `catalog:` | `tsconfig.base.json`, project `types`, `lib`, and `jsx`   |
+|  [01]   | TypeScript  | `pnpm-workspace.yaml` `catalog`, manifests name `catalog:` | `tsconfig.base.json`, project `types` and `lib`           |
 |  [02]   | Python      | `requires-python`, root group catalog, member lower bounds | Root `[tool.*]`, `[tool.uv]` and `[tool.ty]` per uv root  |
 |  [03]   | .NET        | `dotnet` row of mise, root `Directory.*.props`             | Root and folder `Directory.Build.props`, folder sets kind |
 |  [04]   | Rust        | `rust-toolchain.toml`, `[workspace.dependencies]`          | `Cargo.toml` `[workspace.*]`, `.cargo/config.toml`        |
@@ -120,7 +121,8 @@ Ecosystem details where a host or tool decides:
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
 - `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
 - Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
-- Use `docs/Python.md` for Python workspace, typing, testing, and publishing rules, and `docs/TypeScript.md` for TypeScript rules
+- Shared TypeScript UI, chat, and terminal SDKs live in `@rasm/web-ui`, `@rasm/chat`, and `@rasm/tui`
+- Use `docs/Python.md` for Python rules, `docs/TypeScript.md` for workspace rules, and `docs/typescript/` for TS 7, Effect, Node 27, and quality
 
 ## [05]-[COMMANDS]
 
@@ -137,7 +139,7 @@ Collapsed target names across every ecosystem:
 - `build` compiles or bundles outputs; `pack` writes release archives (`.tgz`, `.whl`, `.nupkg`, `.yak`, `.zip`, `.dmg`, `.ccx`)
 - `test` runs portable suites; `test-host` runs isolated host suites (Blender, Rhino, Metal); `bench` runs local benchmarks
 - `configure` builds CMake preset trees and compile databases; `typegen` writes declarations (`cloudflare`, `claude-code`, `unreal`)
-- `codegen` generates SDKs (`pulumi`); `serve` and `preview` run local servers; `storybook`, `build-storybook`, `preview-storybook` serve Storybook
+- `codegen` generates SDKs (`pulumi`); `serve` and `preview` run local servers and DevTools workbenches
 - `install` loads development builds into their local host or starts local services (`docker:install`, `@rasm/infra:install`)
 - `deploy` and `dry-run` apply or preview Pulumi stacks (`--stack=<name>`) or Chrome Web Store listings
 - `upgrade` moves dependency pins and lockfiles forward; `clean` removes declared outputs (`clean -c cache` clears caches and runs `nx reset`)
