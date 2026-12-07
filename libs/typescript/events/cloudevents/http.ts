@@ -170,10 +170,7 @@ const HttpBinding = {
         const { origin, rate, callback } = yield* Effect.fromResult(
             Result.all({
                 origin: matching(SINGLE_ORIGIN, 'webhook-request-origin')(String.trim(options.origin)),
-                rate: Option.fromUndefinedOr(options.requestRate).pipe(
-                    Option.map((value) => `${value}`),
-                    Result.transposeMapOption(matching(POSITIVE_INTEGER, 'webhook-request-rate')),
-                ),
+                rate: Option.fromUndefinedOr(options.requestRate?.toString()).pipe(Result.transposeMapOption(matching(POSITIVE_INTEGER, 'webhook-request-rate'))),
                 callback: Option.fromUndefinedOr(options.callbackUrl).pipe(Result.transposeMapOption(callbackUrl)),
             }),
         );
