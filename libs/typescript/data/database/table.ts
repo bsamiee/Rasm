@@ -45,16 +45,11 @@ interface TableCapabilities {
     readonly search?: true;
     readonly tenant?: string;
 }
-type CapabilitiesOf<F extends Fields, O extends TableOptions<F>> = { readonly key: O extends { readonly key: Array.NonEmptyReadonlyArray<infer K extends string> } ? K : 'id' & keyof F } & (O extends { readonly generated: infer G }
-    ? [keyof G & string] extends [never]
-        ? object
-        : { readonly generated: keyof G & string }
-    : object) &
-    (O extends { readonly search: NonNullable<TableOptions<F>['search']> } ? { readonly search: true } : object) &
+type CapabilitiesOf<F extends Fields, O extends TableOptions<F>> = { readonly key: O extends { readonly key: Array.NonEmptyReadonlyArray<infer K extends string> } ? K : 'id' & keyof F } & (O extends { readonly generated: infer G } ? { readonly generated: keyof G & string } : object) &
+    (O extends { readonly search: object } ? { readonly search: true } : object) &
     (O extends { readonly tenant: { readonly column: infer C extends NonNullKey<F> } } ? { readonly tenant: C } : object);
-type GeneratedOf<C extends TableCapabilities> = C extends { readonly generated: infer G extends string } ? G : never;
 type KeyRecord<F extends Fields, C extends TableCapabilities & { readonly key: keyof F & string }> = Schema.Struct.Type<Pick<F, C['key']>>;
-type InsertRow<F extends Fields, C extends TableCapabilities> = Schema.Struct.Type<Omit<F, GeneratedOf<C>>>;
+type InsertRow<F extends Fields, C extends TableCapabilities> = Schema.Struct.Type<Omit<F, C extends { readonly generated: infer G extends string } ? G : never>>;
 type Selection<F extends Fields> = {
     readonly [K in keyof F & string]?:
         | Array.NonEmptyReadonlyArray<F[K]['Type']>
@@ -104,8 +99,8 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
 
     // --- [OPERATIONS]
 
-    static readonly insert = Effect.fn('Table.insert')(<F extends Fields, C extends TableCapabilities = object>(table: Table<F, C>, rows: Array.NonEmptyReadonlyArray<InsertRow<F, C>>) => table.#compiled.insert(rows).pipe(Effect.tap(invalidate(table.name))));
-    static readonly upsert = Effect.fn('Table.upsert')(function* <F extends Fields, C extends TableCapabilities = object>(table: Table<F, C>, rows: Array.NonEmptyReadonlyArray<InsertRow<F, C>>, ...kept: readonly Exclude<keyof F & string, GeneratedOf<C>>[]) {
+    static readonly insert = Effect.fn('Table.insert')(<F extends Fields, C extends TableCapabilities>(table: Table<F, C>, rows: Array.NonEmptyReadonlyArray<InsertRow<F, C>>) => table.#compiled.insert(rows).pipe(Effect.tap(invalidate(table.name))));
+    static readonly upsert = Effect.fn('Table.upsert')(function* <F extends Fields, C extends TableCapabilities>(table: Table<F, C>, rows: Array.NonEmptyReadonlyArray<InsertRow<F, C>>, ...kept: readonly (keyof InsertRow<F, C> & string)[]) {
         const { upsert, pickKey } = table.#compiled;
         const written = yield* upsert({ rows, kept });
         const offeredByKey = HashMap.fromIterable(rows.map((row) => [pickKey(row), row] as const));
@@ -113,8 +108,8 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
         yield* invalidate(table.name)(result);
         return result;
     });
-    static readonly ensure = Effect.fn('Table.ensure')(<F extends Fields, C extends TableCapabilities = object>(table: Table<F, C>, rows: Array.NonEmptyReadonlyArray<InsertRow<F, C>>) => table.#compiled.ensure(rows).pipe(Effect.tap(invalidate(table.name))));
-    static readonly update = Effect.fn('Table.update')(<F extends Fields, C extends TableCapabilities = object>(table: Table<F, C>, where: Selection<F>, patch: Partial<InsertRow<F, C>>) => table.#compiled.update({ where, patch }).pipe(Effect.tap(invalidate(table.name))));
+    static readonly ensure = Effect.fn('Table.ensure')(<F extends Fields, C extends TableCapabilities>(table: Table<F, C>, rows: Array.NonEmptyReadonlyArray<InsertRow<F, C>>) => table.#compiled.ensure(rows).pipe(Effect.tap(invalidate(table.name))));
+    static readonly update = Effect.fn('Table.update')(<F extends Fields, C extends TableCapabilities>(table: Table<F, C>, where: Selection<F>, patch: Partial<InsertRow<F, C>>) => table.#compiled.update({ where, patch }).pipe(Effect.tap(invalidate(table.name))));
     static readonly get = Effect.fn('Table.get')(<F extends Fields, C extends TableCapabilities & { readonly key: keyof F & string }>(table: Table<F, C>, key: KeyRecord<F, C>) => SqlResolver.request(key, Table.resolver(table)).pipe(Effect.catchNoSuchElement));
     static readonly select = Effect.fn('Table.select')(<F extends Fields>(table: Table<F>, where: Selection<F> = {}, options: SelectParams<F> = {}) => table.#compiled.select({ where, ...options }));
     static readonly count = Effect.fn('Table.count')(<F extends Fields>(table: Table<F>, where: Selection<F> = {}) => table.#compiled.count(where));
