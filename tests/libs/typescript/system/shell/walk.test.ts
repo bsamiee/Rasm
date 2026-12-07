@@ -58,10 +58,10 @@ it.layer(Dialects.layer, { excludeTestServices: true })('walk', (suite) => {
             const file = yield* oracle.written(sourced);
             const script = yield* shell.read(source.replaceAll('{file}', file).replaceAll('{dir}', path.dirname(file)), { dialect: kind === 'aliased' ? yield* probed('zsh', environment) : named[kind], cwd: oracle.fixture });
             const [invocations, { records }] = yield* Effect.all([script.invocations, oracle.run(script.argv(), environment, oracle.fixture)]);
-            const all = invocations.flatMap(Struct.get('leaves'));
-            const under = all.filter(({ within: [closest] }) => wrapper === '' || (closest?._tag === 'Wrapper' && closest.name === wrapper) || (closest?._tag === 'File' && closest.path.endsWith(`/${wrapper}`)));
+            const leaves = invocations.flatMap(Struct.get('leaves'));
+            const candidates = leaves.filter(({ within: [closest] }) => wrapper === '' || (closest?._tag === 'Wrapper' && closest.name === wrapper) || (closest?._tag === 'File' && closest.path.endsWith(`/${wrapper}`)));
             const printed = Array.dedupe(
-                under
+                candidates
                     .flatMap(({ words }) => words)
                     .flatMap(({ field }) => field.pieces)
                     .flatMap((piece) => (piece._tag === 'Unknown' ? printers(piece.origin) : [])),
@@ -69,7 +69,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('walk', (suite) => {
             assert.deepStrictEqual<unknown>(
                 [
                     records.length > 0,
-                    oracle.unmatched(records, { invocations: under, leaves: all, files: new Map([[file, sourced]]) }),
+                    oracle.unmatched(records, { candidates, leaves, files: new Map([[file, sourced]]) }),
                     invocations.some(({ opaque, program }) => opaque && program._tag === 'External' && program.name === wrapper),
                     printed,
                     new Set(records.map(({ program }) => program)).isSupersetOf(new Set(printed)),

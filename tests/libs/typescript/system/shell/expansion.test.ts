@@ -121,14 +121,10 @@ it.layer(Dialects.layer, { excludeTestServices: true })('expansion', (suite) => 
         { shell: 'bash', word: String.raw`"a\$b\\c\d\"e"`, fields: ['Known'], exact: true },
         { shell: 'bash', word: String.raw`$'\u00410'`, fields: ['Known'], exact: true },
         { shell: '/bin/bash', word: String.raw`$'\u00410'`, fields: ['Known'], exact: true },
-        ...Array.cartesianWith(
-            [
-                { shell: 'bash', word: String.raw`$'\x4g\101\cA\e\q\U0001F600'`, fields: ['Known'], exact: true },
-                { shell: 'zsh', word: String.raw`$'\x4g\101\C-a\e\q\U0001F600'`, fields: ['Known'], lacking: { feature: 'wide', fields: ['Refused Bytes'] }, exact: true },
-            ] satisfies readonly Row[],
-            Record.values(Oracle.charsets),
-            (row: Row, locale) => ({ ...row, environment: { ...row.environment, ...locale } }),
-        ),
+        ...Record.values(Oracle.charsets).flatMap((environment): readonly Row[] => [
+            { shell: 'bash', word: String.raw`$'\x4g\101\cA\e\q\U0001F600'`, environment, fields: ['Known'], exact: true },
+            { shell: 'zsh', word: String.raw`$'\x4g\101\C-a\e\q\U0001F600'`, environment, fields: ['Known'], lacking: { feature: 'wide', fields: ['Refused Bytes'] }, exact: true },
+        ]),
         { shell: 'bash', word: String.raw`$'a\0b'c`, fields: ['Known'], exact: true },
         { shell: 'bash', word: String.raw`$'\xff'`, fields: ['…'], exact: true },
         { shell: 'bash', word: '$x', environment: { x: 'a b' }, fields: ['Known', 'Known'], exact: true },

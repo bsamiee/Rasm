@@ -1,7 +1,11 @@
 import { layer } from '@effect/platform-node/NodeServices';
-import type { Invocation } from '@rasm/shell/invocation';
-import { Array, Cause, Config, Context, Effect, Equal, FileSystem, Layer, Match, Option, Path, Redacted, Schema, String, Struct } from 'effect';
+import { Invocation } from '@rasm/shell/invocation';
+import { Array, Cause, Config, Context, Effect, Equal, FileSystem, Layer, Option, Path, Redacted, Schema, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
+
+// --- [TYPES] -------------------------------------------------------------------------
+
+type Recorded = { readonly cwd: string; readonly program: string; readonly args: readonly string[]; readonly input: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,7 +17,7 @@ const Count = Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const records = (fields: readonly string[]): readonly { readonly cwd: string; readonly program: string; readonly args: readonly string[]; readonly input: string }[] =>
+const records = (fields: readonly string[]): readonly Recorded[] =>
     Array.head(fields).pipe(
         Option.filter(String.isNonEmpty),
         Option.flatMap(Schema.decodeUnknownOption(Count)),
@@ -71,42 +75,33 @@ class Oracle extends Context.Service<Oracle>()('@rasm/test-shell/oracle', {
             shell: (program: string, source: string, given?: Readonly<Record<string, string>>) => Effect.flatMap(located(program), (binary) => run([binary, '-c', source], given)),
             written,
             zshenv,
-            unmatched: (recorded: ReturnType<typeof records>, walked: { readonly invocations: readonly Invocation[]; readonly leaves: readonly Invocation[]; readonly files: ReadonlyMap<string, string> }) => {
-                const expected = walked.invocations.flatMap((invocation) =>
-                    Match.value(invocation.program).pipe(
-                        Match.tag('External', ({ name }) => [
-                            {
-                                name,
-                                words: invocation.words.slice(1),
-                                input: Match.valueTags(invocation.stdin, {
-                                    Inherited: () => Option.some(''),
-                                    Closed: () => Option.some(''),
-                                    Text: ({ text }) => text,
-                                    File: ({ path: { text } }) => Option.flatMap(text, (file) => Option.fromUndefinedOr(walked.files.get(file))),
-                                    Piped: () =>
-                                        Array.findFirst(walked.leaves, (other) => other.program._tag === 'Builtin' && other.runs('echo') && other.feeds(invocation)).pipe(
-                                            Option.flatMap(Struct.get('argv')),
-                                            Option.map((argv) => `${argv.slice(1).join(' ')}\n`),
-                                        ),
-                                }),
-                            },
-                        ]),
-                        Match.orElse(() => []),
-                    ),
-                );
-                return recorded
+            unmatched: (recorded: readonly Recorded[], walked: { readonly candidates: readonly Invocation[]; readonly leaves: readonly Invocation[]; readonly files: ReadonlyMap<string, string> }) =>
+                recorded
                     .filter(
                         (record) =>
-                            !expected.some(
-                                ({ name, words, input }) =>
-                                    name === record.program &&
-                                    (!words.every(Struct.get('exact')) || words.length === record.args.length) &&
-                                    Array.zipWith(words, record.args, ({ field }, arg) => Option.isNone(field.text) || Equal.equals(field.text, Option.some(arg))).every(Boolean) &&
-                                    !Option.exists(input, (text) => text !== record.input),
+                            !walked.candidates.some(
+                                (invocation) =>
+                                    invocation.program._tag === 'External' &&
+                                    invocation.program.name === record.program &&
+                                    (!invocation.words.slice(1).every(Struct.get('exact')) || invocation.words.length === record.args.length + 1) &&
+                                    Array.zipWith(invocation.words.slice(1), record.args, ({ field }, arg) => Option.isNone(field.text) || Equal.equals(field.text, Option.some(arg))).every(Boolean) &&
+                                    !Option.exists(
+                                        Invocation.Stdin.$match(invocation.stdin, {
+                                            Inherited: () => Option.some(''),
+                                            Closed: () => Option.some(''),
+                                            Text: ({ text }) => text,
+                                            File: ({ path: { text } }) => Option.flatMap(text, (file) => Option.fromUndefinedOr(walked.files.get(file))),
+                                            Piped: () =>
+                                                Array.findFirst(walked.leaves, (other) => other.program._tag === 'Builtin' && other.runs('echo') && other.feeds(invocation)).pipe(
+                                                    Option.flatMap(Struct.get('argv')),
+                                                    Option.map((argv) => `${argv.slice(1).join(' ')}\n`),
+                                                ),
+                                        }),
+                                        (input) => input !== record.input,
+                                    ),
                             ),
                     )
-                    .map(({ program, args, input }) => [program, ...args, input]);
-            },
+                    .map(({ program, args, input }) => [program, ...args, input]),
         };
     }),
 }) {
