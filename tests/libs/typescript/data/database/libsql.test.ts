@@ -31,6 +31,7 @@ const items = Table.make('items', { id: Schema.String, label: Schema.String });
 layer(Libsql.layer({ url: 'file::memory:' }), { buildPerTest: true, excludeTestServices: true })('libsql', (it) => {
     Store.reconciling(it, store);
     Relational.rows(it, store, { exactReal: false });
+    Relational.searching(it);
     Sqlite.storage(it, store);
 
     it.effect(

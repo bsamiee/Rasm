@@ -335,7 +335,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
         });
     });
     static readonly open = Effect.fn('InterfaceMap.open')(function* (bundle: string, language: string) {
-        const [loaded, user, sql, services] = yield* Effect.all([InterfaceMap.read(bundle, language), Effect.sync(() => userInfo()), SqlClient.SqlClient, Effect.context<Effect.Services<ReturnType<typeof InterfaceMap.read>>>()]);
+        const [loaded, user, sql, services] = yield* Effect.all([InterfaceMap.read(bundle, language), Effect.sync(() => userInfo()), SqlClient.SqlClient, Effect.context<Effect.Services<ReturnType<typeof InterfaceMap.read> | ReturnType<typeof Table.upsert>>>()]);
         const state = yield* SynchronizedRef.make(loaded);
         const session = new Session(bundle, language, user, state, sql, services);
         return {
@@ -357,10 +357,10 @@ class Session {
     readonly #user: UserInfo<string>;
     readonly #state: SynchronizedRef.SynchronizedRef<InterfaceMap>;
     readonly #sql: SqlClient.SqlClient;
-    readonly #services: Context.Context<Effect.Services<ReturnType<typeof InterfaceMap.read>>>;
+    readonly #services: Context.Context<Effect.Services<ReturnType<typeof InterfaceMap.read> | ReturnType<typeof Table.upsert>>>;
     readonly present: Effect.Effect<InterfaceMap>;
 
-    constructor(bundle: string, language: string, user: UserInfo<string>, state: SynchronizedRef.SynchronizedRef<InterfaceMap>, sql: SqlClient.SqlClient, services: Context.Context<Effect.Services<ReturnType<typeof InterfaceMap.read>>>) {
+    constructor(bundle: string, language: string, user: UserInfo<string>, state: SynchronizedRef.SynchronizedRef<InterfaceMap>, sql: SqlClient.SqlClient, services: Context.Context<Effect.Services<ReturnType<typeof InterfaceMap.read> | ReturnType<typeof Table.upsert>>>) {
         this.#bundle = bundle;
         this.#language = language;
         this.#user = user;
@@ -516,7 +516,7 @@ const describedControls = Optic.id<InterfaceDescription>()
     .forEach((container) => container.key('controls'));
 const controlOptions = Optic.id<InterfaceDescription['containers'][number]['controls'][number]>().optionalKey('options').notUndefined();
 const makeStore = Effect.gen(function* () {
-    const [server, scope, stored] = yield* Effect.all([AutomationClient, Effect.scope, Effect.context<Effect.Services<ReturnType<typeof InterfaceMap.read>>>()]);
+    const [server, scope, stored] = yield* Effect.all([AutomationClient, Effect.scope, Effect.context<Effect.Services<ReturnType<typeof InterfaceMap.read> | ReturnType<typeof Table.upsert>>>()]);
     const maps = yield* RcMap.make({ lookup: ({ identifier, language }: Pick<Watched, 'identifier' | 'language'>) => InterfaceMap.open(identifier, language) });
     const driven: RcMap.RcMap<Watched, Effect.Success<ReturnType<typeof InterfaceMap.open>>, Effect.Error<ReturnType<typeof InterfaceMap.open>>> = yield* RcMap.make({
         lookup: ({ instance, ...application }: Watched) => {

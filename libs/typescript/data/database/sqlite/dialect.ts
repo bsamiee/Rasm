@@ -1,9 +1,9 @@
-import { Array, Effect, Equal, Filter, Formatter, Function, Graph, HashSet, Match, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Context, Effect, Equal, Filter, Formatter, Function, Graph, HashSet, Match, Option, Record, Result, Schema, Struct } from 'effect';
 import { SqlClient, SqlSchema, type Statement } from 'effect/sql';
 import { type ColumnConstraint, type ForeignKeyTableConstraint, parseStmt, type TableConstraint, tokenize, tokenName, traverse } from 'sqlite3-parser';
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
-import type { Engine } from '#/engine';
+import { Engine } from '#/engine';
 import { ReconciliationError } from '#/errors';
 import { Reconciliation } from '#/reconciliation';
 import { Table } from '#/table';
@@ -351,21 +351,21 @@ const reconcile = (snapshot: ObservedSchema, sql: SqlClient.SqlClient, resolved:
 
 const inlineComment = ((sql, _, identity) => ({ inline: sql.literal(` /* ${Formatter.formatJson(identity).replaceAll('*/', String.raw`*\/`)} */`) }) as const) satisfies Engine['Service']['comment'];
 const decodeHighlights = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.NullOr(Schema.String))));
-const searchRows: NonNullable<NonNullable<Engine['Service']['rows']>['search']> = ({ sql, name: tableName, table, prefix, keys, projection, aliases }, { columns: searched, tokenizer }, text, pattern, marks, count) => {
-    const virtual = sql(`${tableName}_fts`);
-    const shortTrigram = Table.Tokenizer.$is('Trigram')(tokenizer) && Iterator.from(text).drop(2).next().done === true;
+const searchRows: typeof Engine.Search.Service = ({ sql, name, table, prefix, keys, projection, aliases }, { searchable, text, pattern, marks, limit }) => {
+    const virtual = sql(`${name}_fts`);
+    const shortTrigram = Table.Tokenizer.$is('Trigram')(searchable.tokenizer) && Iterator.from(text).drop(2).next().done === true;
     const marked = Option.match(marks, {
         onNone: () => sql.literal('NULL'),
-        onSome: ({ open, close }) => sql`json_object(${sql.csv(searched.flatMap((entry, index) => [Reconciliation.literal(entry.name), shortTrigram ? sql`${virtual}.${sql(entry.name)}` : sql`highlight(${virtual}, ${sql.literal(index.toString())}, ${open}, ${close})`]))})`,
+        onSome: ({ open, close }) => sql`json_object(${sql.csv(searchable.columns.flatMap((entry, index) => [Reconciliation.literal(entry.name), shortTrigram ? sql`${virtual}.${sql(entry.name)}` : sql`highlight(${virtual}, ${sql.literal(index.toString())}, ${open}, ${close})`]))})`,
     });
     const filter = shortTrigram
-        ? sql.or(searched.map(({ name }) => sql`${virtual}.${sql(name)} LIKE ${pattern} ESCAPE '\\'`))
-        : sql`${virtual} MATCH ${Table.Tokenizer.$match(tokenizer, { Trigram: () => [text], Words: () => text.trim().split(/\s+/u) })
+        ? sql.or(searchable.columns.map((entry) => sql`${virtual}.${sql(entry.name)} LIKE ${pattern} ESCAPE '\\'`))
+        : sql`${virtual} MATCH ${Table.Tokenizer.$match(searchable.tokenizer, { Trigram: () => [text], Words: () => text.trim().split(/\s+/u) })
               .map((term) => `"${term.replaceAll('"', '""')}"`)
               .join(' ')}`;
     const rank = shortTrigram ? sql.literal('0') : sql`-${virtual}."rank"`;
     const order = shortTrigram ? keys(prefix) : sql`${virtual}."rank", ${keys(prefix)}`;
-    const statement = sql`SELECT ${projection(prefix)}, ${rank} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${virtual} JOIN ${table} ON ${table}."rowid" = ${virtual}."rowid" WHERE ${filter} ORDER BY ${order} LIMIT ${count}`;
+    const statement = sql`SELECT ${projection(prefix)}, ${rank} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${virtual} JOIN ${table} ON ${table}."rowid" = ${virtual}."rowid" WHERE ${filter} ORDER BY ${order} LIMIT ${limit}`;
     return marks.pipe(
         Option.filter(() => shortTrigram),
         Option.match({
@@ -387,39 +387,31 @@ const searchRows: NonNullable<NonNullable<Engine['Service']['rows']>['search']> 
         }),
     );
 };
-const formatSqliteNonBlob = (sql: SqlClient.SqlClient, kind: Column['kind'], stringEncoded: boolean, value: string | number): Statement.Fragment => (kind === 'integer' && stringEncoded ? sql`CAST(${value} AS INTEGER)` : sql`${value}`);
-const rowDialect: NonNullable<Engine['Service']['rows']> = {
-    element: (sql, { kind }, text) => (kind === 'blob' ? sql`unhex(${text})` : text),
-    valueSource: (sql, body) => sql`json_each(${body}) e`,
-    value: (sql, { kind, stringEncoded }, scalar) =>
-        Option.fromNullOr(scalar).pipe(
-            Option.match({
-                onNone: () => sql`${null}`,
-                onSome: (nonNull) => (kind === 'blob' ? sql`unhex(${nonNull})` : formatSqliteNonBlob(sql, kind, stringEncoded, nonNull)),
-            }),
-        ),
-    streaming: false,
-    offset: (sql, offset) => sql`LIMIT -1 OFFSET ${offset}`,
-    read: (sql, { name, stringEncoded }, scope) => (stringEncoded ? sql`CAST(${scope}${sql(name)} AS TEXT) AS ${sql(name)}` : sql`${scope}${sql(name)}`),
-    returning: {
-        jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(`$.${Formatter.formatJson(field)}`))}`,
-        rowSource: (sql, body) => sql`${rowDialect.valueSource(sql, body)} WHERE true`,
-        upsert: ({ sql, atomic, table, prefix, order, onConflictDoNothing, element, keys, identity, insertInto, aliases }, body, set) => {
-            const inserted = insertInto(body, sql`${identity}, ${sql.literal('1')} AS ${aliases.inserted}`, onConflictDoNothing);
-            return Array.match(set, {
-                onEmpty: () => inserted,
-                onNonEmpty: (updatable) => {
-                    const offered = sql.csv(updatable.map(element));
-                    const update = sql`UPDATE ${table} SET (${sql.csv(updatable.map(({ name }) => sql`${sql(name)}`))}) = (${offered}) FROM ${rowDialect.valueSource(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(updatable.map(({ name }) => sql`${prefix}${sql(name)}`))}) IS DISTINCT FROM (${offered}) RETURNING ${identity}, ${sql.literal('0')} AS ${aliases.inserted}`;
-                    return Effect.map(atomic([inserted, update]), Array.flatten);
-                },
-            });
-        },
-        ensure: ({ sql, atomic, table, prefix, order, onConflictDoNothing, keys, projection, insertInto }, body) => {
-            const found = sql`SELECT ${projection()} FROM ${table} WHERE (${keys()}) IN (SELECT ${order} FROM ${rowDialect.valueSource(sql, body)}) ORDER BY ${keys(prefix)}`;
-            return Effect.map(atomic([insertInto(body, sql.literal('1'), onConflictDoNothing), found]), Array.lastNonEmpty);
-        },
+const valueSource: Engine['Service']['rows']['valueSource'] = (sql, body) => sql`json_each(${body}) e`;
+const writes: typeof Engine.Returning.Service = {
+    jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(`$.${Formatter.formatJson(field)}`))}`,
+    rowSource: (sql, body) => sql`${valueSource(sql, body)} WHERE true`,
+    upsert: ({ sql, table, prefix, order, onConflictDoNothing, element, keys, identity, insertInto, aliases }, body, set) => {
+        const inserted = insertInto(body, sql`${identity}, ${sql.literal('1')} AS ${aliases.inserted}`, onConflictDoNothing);
+        return Array.match(set, {
+            onEmpty: () => inserted,
+            onNonEmpty: (updatable) => {
+                const offered = sql.csv(updatable.map(element));
+                const update = sql`UPDATE ${table} SET (${sql.csv(updatable.map(({ name }) => sql`${sql(name)}`))}) = (${offered}) FROM ${valueSource(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(updatable.map(({ name }) => sql`${prefix}${sql(name)}`))}) IS DISTINCT FROM (${offered}) RETURNING ${identity}, ${sql.literal('0')} AS ${aliases.inserted}`;
+                return Effect.map(Engine.atomic([inserted, update]), Array.flatten);
+            },
+        });
     },
+    ensure: ({ sql, table, prefix, order, onConflictDoNothing, keys, projection, insertInto }, body) => {
+        const found = sql`SELECT ${projection()} FROM ${table} WHERE (${keys()}) IN (SELECT ${order} FROM ${valueSource(sql, body)}) ORDER BY ${keys(prefix)}`;
+        return Effect.map(Engine.atomic([insertInto(body, sql.literal('1'), onConflictDoNothing), found]), Array.lastNonEmpty);
+    },
+};
+const rows: Omit<Engine['Service']['rows'], 'streaming'> = {
+    element: (sql, { kind }, text) => (kind === 'blob' ? sql`unhex(${text})` : text),
+    valueSource,
+    read: (sql, { name, stringEncoded }, scope) => (stringEncoded ? sql`CAST(${scope}${sql(name)} AS TEXT) AS ${sql(name)}` : sql`${scope}${sql(name)}`),
+    insert: (context, body) => context.batch(writes).insertInto(body, context.projection()),
 };
 
 const buildFulltext: NonNullable<Engine['Service']['fulltext']> = (sql, tableName, { columns: searched, tokenizer }) => {
@@ -449,7 +441,7 @@ const domainChecks: Partial<Record.ReadonlyRecord<Column['kind'], (sql: SqlClien
     boolean: (sql, subject) => [sql`${subject} IN (0, 1)`],
     json: (sql, subject) => [sql`json_valid(${subject})`],
 };
-const baseDialect: Omit<Engine['Service'], 'names' | 'plan' | 'fulltext' | 'refusals' | 'rows'> = {
+const baseDialect: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'fulltext' | 'refusals' | 'rows'> = {
     type: ({ kind }) => columnTypes[kind],
     codePoints: (sql, subject) => sql`length(${subject})`,
     cased: (sql, subject, casing) => sql`${sql.literal(casing)}(${subject}) = ${subject}`,
@@ -489,51 +481,42 @@ const openConnection: NonNullable<Engine['Service']['open']> = (sql) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const sqliteDialect = (
-    names: Engine['Service']['names'],
-    {
-        reserved = [],
-        file,
-        streaming = false,
-        transactional = true,
-        batchAtomic = false,
-        fulltext = true,
-    }: { readonly reserved?: readonly string[]; readonly file?: { readonly filename: string; readonly readonly?: boolean | undefined; readonly readwrite?: boolean | undefined }; readonly streaming?: boolean; readonly transactional?: boolean; readonly batchAtomic?: boolean; readonly fulltext?: boolean } = {},
-): Effect.Effect<Engine['Service']> => {
-    const open = Option.exists(
-        Option.fromUndefinedOr(file),
-        ({ filename, readonly, readwrite }) =>
-            readonly !== true &&
-            readwrite !== false &&
-            persistent.test(filename.trim()) &&
-            (!filename.trim().startsWith('file:') ||
-                Option.exists(
-                    Option.fromNullOr(URL.parse(filename.trim())),
-                    ({ pathname, searchParams }) => pathname !== '/' && pathname !== '/:memory:' && searchParams.get('vfs') !== 'memdb' && !/^(?:ro|memory)$/u.test(searchParams.get('mode') ?? '') && !/^(?:[1-9]|true$|yes$|on$)/iu.test(searchParams.get('immutable') ?? ''),
-                )),
-    );
-    const ddl: Omit<Engine['Service'], 'names' | 'plan'> = {
+const sqliteDialect = <const F extends boolean = true>(
+    { config: { transformQueryNames = Function.identity, filename, readonly, readwrite } }: { readonly config: { readonly transformQueryNames?: ((name: string) => string) | undefined; readonly filename?: string; readonly readonly?: boolean | undefined; readonly readwrite?: boolean | undefined } },
+    { reserved = [], streaming = false, transactional = true, batched = false, fulltext }: { readonly reserved?: readonly string[]; readonly streaming?: boolean; readonly transactional?: boolean; readonly batched?: boolean; readonly fulltext?: F } = {},
+): Effect.Effect<Context.Context<Engine | typeof Engine.Atomic.Identifier | typeof Engine.Returning.Identifier | (true extends F ? typeof Engine.Search.Identifier : never)>> => {
+    const searching = fulltext !== false;
+    const open =
+        readonly !== true &&
+        readwrite !== false &&
+        Option.exists(
+            Option.fromUndefinedOr(filename?.trim()),
+            (named) =>
+                persistent.test(named) &&
+                (!named.startsWith('file:') ||
+                    Option.exists(
+                        Option.fromNullOr(URL.parse(named)),
+                        ({ pathname, searchParams }) => pathname !== '/' && pathname !== '/:memory:' && searchParams.get('vfs') !== 'memdb' && !/^(?:ro|memory)$/u.test(searchParams.get('mode') ?? '') && !/^(?:[1-9]|true$|yes$|on$)/iu.test(searchParams.get('immutable') ?? ''),
+                    )),
+        );
+    const ddl: Omit<Engine['Service'], 'transformQueryNames' | 'plan'> = {
         ...baseDialect,
-        ...(fulltext ? { fulltext: buildFulltext } : {}),
-        refusals: refusalsFor(fulltext),
+        ...(searching ? { fulltext: buildFulltext } : {}),
+        refusals: refusalsFor(searching),
         transactional,
         ...(open ? { open: openConnection } : {}),
-        rows: {
-            ...rowDialect,
-            streaming,
-            ...(batchAtomic ? { batchAtomic: true } : {}),
-            ...(fulltext ? { search: searchRows } : {}),
-        },
+        rows: { ...rows, streaming },
     };
-    return Effect.succeed({
+    const engine = Context.make(Engine, {
         ...ddl,
-        names,
+        transformQueryNames,
         plan: Effect.fnUntraced(function* (sql: SqlClient.SqlClient, catalog: Catalog) {
             const [{ observed: live }, compiled] = yield* Effect.all([observeSchema(reserved).pipe(Effect.provideService(SqlClient.SqlClient, sql)), Reconciliation.ddl(sql, ddl, catalog)], { concurrency: 'unbounded' });
             const resolved = compiled.diff(live.tables.map(inspectTable));
             return yield* reconcile(live, sql, resolved, yield* resolved.populated);
         }),
-    });
+    }).pipe(Context.add(Engine.Atomic, { batched }), Context.add(Engine.Returning, writes));
+    return Effect.succeed(Context.mergeAll(engine, ...(searching ? [Context.make(Engine.Search, searchRows)] : [])));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

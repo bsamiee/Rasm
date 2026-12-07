@@ -81,7 +81,7 @@ const statementSql = (written: readonly Statement.Statement<object>[]) => writte
 const canonicalWhere = (where: ReturnType<typeof Column.Generated.Where>['where']) => Array.sort(where.map(Struct.evolve({ values: Option.map(Array.sort(canonicalOrder)) })), canonicalOrder);
 const converge = Effect.fnUntraced(function* (catalog: Catalog, runtime: Option.Option<string>, execute: boolean) {
     const [client, engine] = yield* Effect.all([SqlClient.SqlClient, Engine]);
-    const rename = engine.names.transformQueryNames ?? Function.identity;
+    const rename = engine.transformQueryNames;
     const stored = new Catalog(Struct.evolve(catalog, { tables: Array.map((table) => table.rename(rename)), retired: Array.map(rename) }));
     yield* Reconciliation.validate(engine, stored);
     const steps = engine.plan(client.withoutTransforms(), stored, runtime);

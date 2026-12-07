@@ -1,12 +1,10 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
-import type { Engine } from '@rasm/database/engine';
 import { SqliteDo } from '@rasm/database/sqlite-do';
 import { Table } from '@rasm/database/table';
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
-import { Cause, Config, Deferred, Effect, Fiber, Option, Schema, Stream } from 'effect';
-import type { Reactivity } from 'effect/reactivity';
+import { Cause, Config, Deferred, Effect, Fiber, type Layer, Option, Schema, Stream } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { Store } from '#/reconciling';
 import { Relational } from '#/rows';
@@ -17,7 +15,7 @@ const items = Table.make('items', { id: Schema.String, title: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const runInObject = <A, E>(name: string, effect: Effect.Effect<A, E, Engine | SqlClient.SqlClient | Reactivity.Reactivity>) =>
+const runInObject = <A, E>(name: string, effect: Effect.Effect<A, E, Layer.Success<ReturnType<typeof SqliteDo.layerConfig>>>) =>
     runInDurableObject(env.DO.get(env.DO.idFromName(name)), (_instance, state) => effect.pipe(Effect.provide(SqliteDo.layerConfig(Config.all({ storage: Config.succeed(state.storage) }))), Effect.runPromise));
 
 const exercise = Effect.gen(function* () {

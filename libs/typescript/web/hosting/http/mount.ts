@@ -42,7 +42,7 @@ type MountServed<Extra = never> = SharedServices | Extra | Layer.Success<typeof 
 
 const JsonFromString = Schema.fromJsonString(Schema.Json);
 const Bound = {
-    Sqlite: Schema.declare((value): value is Layer.Layer<Engine | SqlClient.SqlClient, SqlError.SqlError | Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
+    Sqlite: Schema.declare((value): value is Layer.Layer<Engine | SqlClient.SqlClient | typeof Engine.Atomic.Identifier | typeof Engine.Returning.Identifier | typeof Engine.Search.Identifier, SqlError.SqlError | Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
     Postgres: Schema.Redacted(Schema.String),
     Bucket: Schema.declare((value): value is Layer.Layer<ObjectStorage, Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
     Kv: Schema.declare((value): value is Layer.Layer<KeyValueStore.KeyValueStore, Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),

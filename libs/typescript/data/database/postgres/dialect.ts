@@ -1,11 +1,11 @@
 import { traverse } from '@pgsql/traverse';
 import type { Node } from '@pgsql/types';
-import { Array, type Cause, Duration, Effect, Equal, Equivalence, Exit, Filter, Formatter, Function, Hash, HashSet, Match, Option, Predicate, Record, Result, Schedule, Schema, Struct } from 'effect';
+import { Array, type Cause, Context, Duration, Effect, Equal, Equivalence, Exit, Filter, Formatter, Function, Hash, HashSet, Match, Option, Predicate, Record, Result, Schedule, Schema, Struct } from 'effect';
 import { SqlClient, type SqlConnection, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import { deparseSync, loadModule, parseSync } from 'pgsql-parser';
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
-import type { Engine } from '#/engine';
+import { Engine } from '#/engine';
 import { ReconciliationError } from '#/errors';
 import { Reconciliation } from '#/reconciliation';
 import { Table } from '#/table';
@@ -447,38 +447,32 @@ const inspectCatalog = (sql: SqlClient.SqlClient) =>
 // --- [DIALECT]
 
 const formatConstraint: NonNullable<Engine['Service']['constraint']> = (sql, name, text) => sql`CONSTRAINT ${sql(name)} ${text}`;
-const pgRows: Omit<NonNullable<Engine['Service']['rows']>, 'search' | 'batchAtomic'> = {
+const writes: typeof Engine.Returning.Service = {
+    jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(field))}`,
+    rowSource: (sql, body, order) => sql`jsonb_array_elements(${body}) e(value) ORDER BY ${order}`,
+    upsert: ({ sql, table, onConflictDoNothing, keys, identity, insertInto, aliases }, body, set) => {
+        const previous = sql('#previous');
+        const parts = set.map(({ name }) => sql`${sql(name)}`);
+        const conflict = Array.isReadonlyArrayNonEmpty(parts)
+            ? sql`ON CONFLICT (${keys()}) DO UPDATE SET ${sql.csv(parts.map((part) => sql`${part} = excluded.${part}`))} WHERE (${sql.csv(parts.map((part) => sql`${table}.${part}`))}) IS DISTINCT FROM (${sql.csv(parts.map((part) => sql`excluded.${part}`))})`
+            : onConflictDoNothing;
+        return insertInto(body, sql`WITH (OLD AS ${previous}) ${identity}, ${previous} IS NULL AS ${aliases.inserted}`, conflict);
+    },
+    ensure: ({ sql, keys, projection, insertInto }, body) => {
+        const outer = sql.literal('t.');
+        const held = insertInto(body, sql.literal('*'), sql`ON CONFLICT (${keys()}) DO SELECT`);
+        return sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${projection(outer)} FROM held t ORDER BY ${keys(outer)}`;
+    },
+};
+const rows: Engine['Service']['rows'] = {
     element: (sql, { kind }, text) => columnStorage[kind].element(sql, text),
     valueSource: (sql, body) => sql`jsonb_array_elements_text(${body}) e(value)`,
-    value: (sql, { kind }, scalar) => columnStorage[kind].element(sql, sql`${scalar === null ? null : String(scalar)}`),
-    streaming: true,
     read: (sql, { name, stringEncoded }, scope) => (stringEncoded ? sql`${scope}${sql(name)}::text AS ${sql(name)}` : sql`${scope}${sql(name)}`),
-    returning: {
-        jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(field))}`,
-        rowSource: (sql, body, order) => sql`jsonb_array_elements(${body}) e(value) ORDER BY ${order}`,
-        upsert: ({ sql, table, onConflictDoNothing, keys, identity, insertInto, aliases }, body, set) => {
-            const previous = sql('#previous');
-            const parts = set.map(({ name }) => sql`${sql(name)}`);
-            const conflict = Array.isReadonlyArrayNonEmpty(parts)
-                ? sql`ON CONFLICT (${keys()}) DO UPDATE SET ${sql.csv(parts.map((part) => sql`${part} = excluded.${part}`))} WHERE (${sql.csv(parts.map((part) => sql`${table}.${part}`))}) IS DISTINCT FROM (${sql.csv(parts.map((part) => sql`excluded.${part}`))})`
-                : onConflictDoNothing;
-            return insertInto(body, sql`WITH (OLD AS ${previous}) ${identity}, ${previous} IS NULL AS ${aliases.inserted}`, conflict);
-        },
-        ensure: ({ sql, keys, projection, insertInto }, body) => {
-            const outer = sql.literal('t.');
-            const held = insertInto(body, sql.literal('*'), sql`ON CONFLICT (${keys()}) DO SELECT`);
-            return sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${projection(outer)} FROM held t ORDER BY ${keys(outer)}`;
-        },
-    },
-    tenant: (sql, setting, value) =>
-        sql`SELECT set_config(${setting}, ${Match.value(value).pipe(
-            Match.whenOr(Predicate.isNull, Predicate.isString, (text) => text),
-            Match.when(Predicate.isNumber, String),
-            Match.orElse((bytes) => `\\x${(Predicate.isUint8Array(bytes) ? bytes : new Uint8Array(bytes)).toHex()}`),
-        )}, true)`,
+    streaming: true,
+    insert: (context, body) => context.batch(writes).insertInto(body, context.projection()),
 };
-const searchPg = (extension: Effect.Effect<string, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError, SqlClient.SqlClient>): NonNullable<NonNullable<Engine['Service']['rows']>['search']> =>
-    Effect.fnUntraced(function* ({ sql, table, prefix, keys, projection, aliases }, searchable, text, pattern, marks, count) {
+const searchPg = (extension: Effect.Effect<string, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError, SqlClient.SqlClient>): typeof Engine.Search.Service =>
+    Effect.fnUntraced(function* ({ sql, table, prefix, keys, projection, aliases }, { searchable, text, pattern, marks, limit }) {
         const body = textSearchDocument(sql, searchable);
         const plan = Table.Tokenizer.$match(searchable.tokenizer, {
             Trigram: () => ({
@@ -502,9 +496,9 @@ const searchPg = (extension: Effect.Effect<string, SqlError.SqlError | Schema.Sc
             onNone: () => sql.literal('NULL'),
             onSome: ({ open, close }) => sql`jsonb_build_object(${sql.csv(searchable.columns.flatMap((entry) => [Reconciliation.literal(entry.name), plan.mark(entry.name, open, close)]))})`,
         });
-        return yield* sql`SELECT ${projection()}, ${score} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${plan.source} WHERE ${plan.filter} ORDER BY ${aliases.rank} DESC, ${keys(prefix)} LIMIT ${count}`;
+        return yield* sql`SELECT ${projection()}, ${score} AS ${aliases.rank}, ${marked} AS ${aliases.highlight} FROM ${plan.source} WHERE ${plan.filter} ORDER BY ${aliases.rank} DESC, ${keys(prefix)} LIMIT ${limit}`;
     });
-const pgDdl: Omit<Engine['Service'], 'names' | 'plan'> = {
+const pgDdl: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'rows'> = {
     identifier,
     type: ({ kind }) => columnStorage[kind].type,
     constant: ({ kind }, value) =>
@@ -541,9 +535,9 @@ const pgDdl: Omit<Engine['Service'], 'names' | 'plan'> = {
             virtual: Option.none(),
         };
     },
-    policy: (sql, tableName, name, type, setting) => {
+    policy: (sql, tableName, { column, setting }) => {
         const policy = identifier([tableName, 'tenant']);
-        const rule = sql`${sql(name)} = nullif(current_setting(${sql.literal(Reconciliation.literal(setting))}, true), '')::${sql.literal(type)}`;
+        const rule = sql`${sql(column.name)} = nullif(current_setting(${sql.literal(Reconciliation.literal(setting))}, true), '')::${sql.literal(columnStorage[column.kind].type)}`;
         return { name: policy, parts: ['tenant'], rule, text: (role, target) => sql`CREATE POLICY ${sql(policy)} ON ${target === undefined ? sql`${sql(tableName)}` : target(tableName)} TO ${role} USING (${rule}) WITH CHECK (${rule})` };
     },
     comment: (sql, name, identity) => ({ statements: (table, column) => formatStamps(sql, table, column, name, Option.none(), identity) }),
@@ -632,20 +626,27 @@ const planPg: Engine['Service']['plan'] = Effect.fnUntraced(function* (sql: SqlC
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const postgresDialect = (names: Engine['Service']['names'], options: { readonly batchAtomic?: boolean; readonly singleConnection?: boolean } = {}): Effect.Effect<Engine['Service']> =>
+const postgresDialect = (client: SqlClient.Base & { readonly config: { readonly transformQueryNames?: ((name: string) => string) | undefined } }, { batched, singleConnection }: { readonly batched: boolean; readonly singleConnection: boolean }) =>
     Effect.map(
         Effect.cachedWithTTL(Effect.map(trigramNamespace(undefined), Struct.get('namespace')), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
-        (extension): Engine['Service'] => ({
-            ...pgDdl,
-            names,
-            plan: planPg,
-            exclusive: exclusive(options.singleConnection === true),
-            rows: {
-                ...pgRows,
-                ...(options.batchAtomic === false ? {} : { batchAtomic: true }),
-                search: searchPg(extension),
-            },
-        }),
+        (extension) =>
+            Context.make(Engine, { ...pgDdl, transformQueryNames: client.config.transformQueryNames ?? Function.identity, plan: planPg, exclusive: exclusive(singleConnection), rows }).pipe(
+                Context.add(Engine.Atomic, { batched }),
+                Context.add(Engine.Returning, writes),
+                Context.add(Engine.Search, searchPg(extension)),
+                Context.add(Engine.Tenant, (setting, value, effect) =>
+                    client.withTransaction(
+                        Effect.andThen(
+                            client`SELECT set_config(${setting}, ${Match.value(value).pipe(
+                                Match.whenOr(Predicate.isNull, Predicate.isString, (text) => text),
+                                Match.when(Predicate.isNumber, String),
+                                Match.orElse((bytes) => `\\x${(Predicate.isUint8Array(bytes) ? bytes : new Uint8Array(bytes)).toHex()}`),
+                            )}, true)`,
+                            effect,
+                        ),
+                    ),
+                ),
+            ),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

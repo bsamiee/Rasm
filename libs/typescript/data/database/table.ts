@@ -130,7 +130,7 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
     static readonly withTenant = Effect.fn('Table.withTenant')(function* <F extends Fields, C extends TableCapabilities & { readonly tenant: keyof F & string }, A, E, R>(table: Table<F, C>, id: F[C['tenant']]['Type'], effect: Effect.Effect<A, E, R>) {
         const { column, setting } = yield* table.tenant.pipe(Effect.fromOption, Effect.orDie);
         const encoded = yield* Schema.encodeEffect(column.schema)(id);
-        return yield* Engine.tenant(setting, encoded, effect);
+        return yield* Engine.Tenant.use((tenant) => tenant(setting, encoded, effect));
     });
     // --- [INSTANCE]
 
@@ -322,7 +322,7 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
     });
     return {
         pickKey,
-        insert: Function.flow(SqlSchema.findNonEmpty({ Request: Batch, Result: table.schema, execute: (encoded) => Effect.flatMap(fragments, (parts) => parts.insert(Formatter.formatJson(encoded), encoded)) }), Effect.catchTag('NoSuchElementError', Effect.die)),
+        insert: Function.flow(SqlSchema.findNonEmpty({ Request: Batch, Result: table.schema, execute: (encoded) => Effect.flatMap(fragments, (parts) => parts.insert(encoded)) }), Effect.catchTag('NoSuchElementError', Effect.die)),
         ensure: Function.flow(SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: table.schema, execute: (body) => Effect.flatMap(fragments, (parts) => parts.ensure(body)) }), Effect.catchTag('NoSuchElementError', Effect.die)),
         upsert,
         select: queryAll(SelectRequest, (request) => Effect.flatMap(fragments, (parts) => buildSelect(parts, request)), true),
@@ -354,7 +354,7 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
             SqlSchema.findAll({
                 Request: Search,
                 Result: Schema.Struct({ row: table.schema, rank: Schema.Finite, highlight: Schema.Record(Schema.String, Schema.NullOr(Schema.String)).pipe(Schema.fromJsonString, Schema.OptionFromNullOr) }),
-                execute: ({ text, limit, marks }) => Effect.flatMap(fragments, (parts) => parts.search(searchable, text, Option.fromUndefinedOr(marks), limit)),
+                execute: (request) => Effect.flatMap(fragments, (parts) => parts.search(searchable, request)),
             }),
         ),
     };

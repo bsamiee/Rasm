@@ -65,7 +65,7 @@ const Pglite = Engine.driver(
                   }),
               })
             : PgliteClient.make({ ...config, transformJson: false, extensions: { pg_trgm, unaccent, ...config.extensions }, parsers: { ...config.parsers, ...parsers } }),
-    (_, names) => postgresDialect(names, { batchAtomic: false, singleConnection: true }),
+    (client) => postgresDialect(client, { batched: false, singleConnection: true }),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

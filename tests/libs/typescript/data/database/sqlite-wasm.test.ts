@@ -50,7 +50,7 @@ const wasmFetch = Layer.effectDiscard(
 
 layer(SqliteWasm.memory.layer({}).pipe(Layer.provide(wasmFetch)), { buildPerTest: true, excludeTestServices: true })('sqlite-wasm', (it) => {
     Store.reconciling(it, store);
-    Relational.rows(it, store, { fulltext: false, exactReal: false });
+    Relational.rows(it, store, { exactReal: false });
     Sqlite.storage(it, store, { fulltext: false });
 
     it.effect(

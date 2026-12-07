@@ -18,7 +18,7 @@ const SqliteNode = Engine.driver(
         yield* Effect.forEach(extensions, client.loadExtension, { discard: true });
         return client;
     }),
-    (client, names) => sqliteDialect(names, { file: client.config }),
+    sqliteDialect,
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

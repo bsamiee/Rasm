@@ -23,6 +23,7 @@ const records = Table.make('_cf_records', { id: Schema.String });
 layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(NodeServices.layer)), { buildPerTest: true, excludeTestServices: true })('sqlite', (it) => {
     Store.reconciling(it, store);
     Relational.rows(it, store);
+    Relational.searching(it);
     Sqlite.storage(it, store);
 
     it.effect(

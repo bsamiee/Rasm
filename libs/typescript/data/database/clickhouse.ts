@@ -1,6 +1,6 @@
 import { ClickhouseClient } from '@effect/sql-clickhouse';
-import { Array, Duration, Effect, Equal, Formatter, HashSet, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
-import { SqlClient, type SqlConnection, SqlSchema, Statement } from 'effect/sql';
+import { Array, Context, Duration, Effect, Equal, Formatter, Function, HashSet, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
+import { SqlClient, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import { Column } from '#/column';
 import { Engine } from '#/engine';
@@ -118,21 +118,6 @@ const insertColumnValue = (sql: SqlClient.SqlClient, entry: Column) => {
         onNone: () => (entry.kind === 'boolean' ? sql`toBool(JSONExtract(e.value, ${field}, ${stringLiteral(sql, entry.nullable ? 'Nullable(UInt8)' : 'UInt8')}))` : insertScalarValue(sql, entry, field, type, text)),
     });
 };
-const insertRows = (client: ClickhouseClient.ClickhouseClient, rename: Engine['Service']['names']['transformResultNames'], { sql, table, writable }: Parameters<NonNullable<NonNullable<Engine['Service']['rows']>['insert']>>[0], body: string, rawRows: readonly Record.ReadonlyRecord<string, unknown>[]) => {
-    const columns = sql.csv(writable.map(({ name }) => identifier(name)));
-    const values = sql.csv(writable.map((entry) => insertColumnValue(sql, entry)));
-    const blobs = new Set(writable.filter(({ kind }) => kind === 'blob').map(Struct.get('name')));
-    const decode = (row: Record.ReadonlyRecord<string, unknown>): SqlConnection.Row => {
-        const decoded = blobs.size === 0 ? row : Record.map(row, (value, key) => (blobs.has(key) && Predicate.isString(value) ? Uint8Array.fromHex(value) : value));
-        return rename === undefined ? decoded : Record.mapKeys(decoded, rename);
-    };
-    return sql`INSERT INTO ${table} (${columns}) SELECT ${values} FROM (SELECT arrayJoin(JSONExtractArrayRaw(${client.param('String', body)})) AS value) AS e`.pipe(
-        client.asCommand,
-        Effect.updateService(ClickhouseClient.ClickhouseSettings, (settings) => ({ ...settings, date_time_input_format: 'best_effort' as const })),
-        Effect.map(() => rawRows.map(decode)),
-    );
-};
-
 // --- [RECONCILE]
 
 const inspectCatalog = SqlSchema.findOne({
@@ -260,7 +245,7 @@ const reconcileTable = (sql: SqlClient.SqlClient, entry: MatchedTable, wanted: r
 
 // --- [DIALECT]
 
-const ddlDialect: Omit<Engine['Service'], 'names' | 'plan' | 'execute'> = {
+const ddlDialect: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'execute' | 'rows'> = {
     type: columnType,
     mergeTree: true,
     constant: (_, value) => (Predicate.isString(value) ? escapeLiteral(value) : `${value}`),
@@ -326,47 +311,52 @@ const planReconciliation: Engine['Service']['plan'] = Effect.fnUntraced(
     },
     (effect, sql) => Effect.provideService(effect, SqlClient.SqlClient, sql),
 );
-const clickhouseDialect = (client: ClickhouseClient.ClickhouseClient, names: Engine['Service']['names']) =>
-    Effect.succeed<Engine['Service']>({
-        ...ddlDialect,
-        names,
-        plan: planReconciliation,
-        execute: (statements) =>
-            Effect.all(statements, { discard: true }).pipe(
-                client.asCommand,
-                Effect.updateService(ClickhouseClient.ClickhouseSettings, (settings) => ({ ...settings, alter_sync: '2', mutations_sync: '2' })),
-            ),
-        rows: {
-            valueSource: (sql, body) => sql`(SELECT arrayJoin(JSONExtract(${client.param('String', body)}, 'Array(Nullable(String))')) AS value) AS e`,
-            element: (sql, entry, text) =>
-                Option.match(entry.collection, {
-                    onSome: () => sql`JSONExtract(assumeNotNull(${text}), ${stringLiteral(sql, baseType(entry))})`,
-                    onNone: () => (entry.kind === 'boolean' ? sql`toBool(toUInt8OrNull(${text}))` : (scalarCodecs[entry.kind]?.parse?.(sql, text, true) ?? (columnTypes[entry.kind] === 'String' ? text : sql`CAST(${text} AS Nullable(${sql.literal(baseType(entry))}))`))),
-                }),
-            value: (sql, entry, scalar) =>
-                Option.fromNullOr(scalar).pipe(
-                    Option.match({
-                        onNone: () => sql`NULL`,
-                        onSome: (nonNull) =>
-                            Option.match(entry.collection, {
-                                onSome: () => sql`JSONExtract(${client.param('String', `${nonNull}`)}, ${stringLiteral(sql, baseType(entry))})`,
-                                onNone: () => (entry.kind === 'boolean' ? client.param('Bool', nonNull === 1) : (scalarCodecs[entry.kind]?.parse?.(sql, client.param('String', `${nonNull}`), false) ?? client.param(baseType(entry), nonNull))),
-                            }),
-                    }),
+const clickhouseDialect = (client: ClickhouseClient.ClickhouseClient) => {
+    const { transformQueryNames = Function.identity, transformResultNames = Function.identity } = client.config;
+    return Effect.succeed(
+        Context.make(Engine, {
+            ...ddlDialect,
+            transformQueryNames,
+            plan: planReconciliation,
+            execute: (statements) =>
+                Effect.all(statements, { discard: true }).pipe(
+                    client.asCommand,
+                    Effect.updateService(ClickhouseClient.ClickhouseSettings, (settings) => ({ ...settings, alter_sync: '2', mutations_sync: '2' })),
                 ),
-            read: (sql, entry, scope) => {
-                const target = sql`${scope}${sql(entry.name)}`;
-                return Option.match(entry.collection, {
-                    onSome: () => sql`toJSONString(${target}) AS ${sql(entry.name)}`,
-                    onNone: () => scalarCodecs[entry.kind]?.read(sql, entry, target) ?? (entry.stringEncoded ? sql`toString(${target}) AS ${sql(entry.name)}` : target),
-                });
+            rows: {
+                valueSource: (sql, body) => sql`(SELECT arrayJoin(JSONExtract(${body}, 'Array(Nullable(String))')) AS value) AS e`,
+                element: (sql, entry, text) =>
+                    Option.match(entry.collection, {
+                        onSome: () => sql`JSONExtract(assumeNotNull(${text}), ${stringLiteral(sql, baseType(entry))})`,
+                        onNone: () => (entry.kind === 'boolean' ? sql`toBool(toUInt8OrNull(${text}))` : (scalarCodecs[entry.kind]?.parse?.(sql, text, true) ?? (columnTypes[entry.kind] === 'String' ? text : sql`CAST(${text} AS Nullable(${sql.literal(baseType(entry))}))`))),
+                    }),
+                read: (sql, entry, scope) => {
+                    const target = sql`${scope}${sql(entry.name)}`;
+                    return Option.match(entry.collection, {
+                        onSome: () => sql`toJSONString(${target}) AS ${sql(entry.name)}`,
+                        onNone: () => scalarCodecs[entry.kind]?.read(sql, entry, target) ?? (entry.stringEncoded ? sql`toString(${target}) AS ${sql(entry.name)}` : target),
+                    });
+                },
+                streaming: true,
+                insert: ({ sql, table, writable }, body, written) => {
+                    const blobs = new Set(writable.filter(({ kind }) => kind === 'blob').map(Struct.get('name')));
+                    return sql`INSERT INTO ${table} (${sql.csv(writable.map(({ name }) => identifier(name)))}) SELECT ${sql.csv(writable.map((entry) => insertColumnValue(sql, entry)))} FROM (SELECT arrayJoin(JSONExtractArrayRaw(${body})) AS value) AS e`.pipe(
+                        client.asCommand,
+                        Effect.updateService(ClickhouseClient.ClickhouseSettings, (settings) => ({ ...settings, date_time_input_format: 'best_effort' as const })),
+                        Effect.as(
+                            written.map((row) =>
+                                Record.mapKeys(
+                                    Record.map(row, (value, key) => (blobs.has(key) && Predicate.isString(value) ? Uint8Array.fromHex(value) : value)),
+                                    transformResultNames,
+                                ),
+                            ),
+                        ),
+                    );
+                },
             },
-            negate: (sql, predicate) => sql`ifNull(NOT (${predicate}), 1)`,
-            offset: (sql, offset) => sql`OFFSET ${client.param('UInt64', offset)} ROWS`,
-            streaming: true,
-            insert: (parts, body, rawRows) => insertRows(client, names.transformResultNames, parts, body, rawRows),
-        },
-    });
+        }),
+    );
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

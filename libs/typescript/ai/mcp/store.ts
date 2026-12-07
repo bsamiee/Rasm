@@ -1,7 +1,6 @@
 import { join } from 'node:path';
 import { Catalog } from '@rasm/database/catalog';
 import { Column } from '@rasm/database/column';
-import type { Engine } from '@rasm/database/engine';
 import { SqliteNode } from '@rasm/database/sqlite-node';
 import { Table } from '@rasm/database/table';
 import { Array, Context, Effect, Layer, Option, Record, Redacted, Ref, Schema, Stream, Struct, TxRef, TxSubscriptionRef } from 'effect';
@@ -41,13 +40,13 @@ class HandleStore {
         return new HandleStore(context, scheme, secret, sequence, entries);
     });
 
-    readonly #context: Context.Context<Engine | SqlClient.SqlClient>;
+    readonly #context: Context.Context<Layer.Success<ReturnType<typeof SqliteNode.layer>>>;
     readonly #scheme: string;
     readonly secret: Redacted.Redacted<Jwk.SecretJwk>;
     readonly sequence: number;
     readonly entries: readonly (typeof tables.handles.schema.Type)[];
 
-    private constructor(context: Context.Context<Engine | SqlClient.SqlClient>, scheme: string, secret: Redacted.Redacted<Jwk.SecretJwk>, sequence: number, entries: readonly (typeof tables.handles.schema.Type)[]) {
+    private constructor(context: Context.Context<Layer.Success<ReturnType<typeof SqliteNode.layer>>>, scheme: string, secret: Redacted.Redacted<Jwk.SecretJwk>, sequence: number, entries: readonly (typeof tables.handles.schema.Type)[]) {
         this.#context = context;
         this.#scheme = scheme;
         this.secret = secret;

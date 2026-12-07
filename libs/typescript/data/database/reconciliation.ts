@@ -17,7 +17,7 @@ interface ObservedTable extends ObservedColumn {
     readonly columns: readonly ObservedColumn[];
     readonly references: readonly { readonly columns: Array.NonEmptyReadonlyArray<string>; readonly target: string }[];
 }
-type DdlEngine = Omit<Engine['Service'], 'names' | 'plan'>;
+type DdlEngine = Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'rows'>;
 type TableIndex = ReturnType<NonNullable<DdlEngine['fulltext']>>['indexes'][number] & { readonly declared: Option.Option<Table['indexes'][number]> };
 type CompiledTable = Effect.Success<ReturnType<typeof Reconciliation.ddl>>['tables'][number];
 type ColumnDefinition = CompiledTable['definitions'][number];
@@ -236,7 +236,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                     const searchIndexes: readonly TableIndex[] = Option.match(searched, { onNone: Array.empty, onSome: ({ indexes }) => indexes.map((index) => ({ ...index, declared: Option.none() })) });
                     const identity: Identity = { origin: Option.getOrElse(declared.renamedFrom, () => declared.name), generation: Array.countBy(catalog.retired, Equal.equals(declared.name)) };
                     const foreignKeys = foreignKeysFor(quoted);
-                    const policy = Option.flatMapNullishOr(declared.tenant, ({ column, setting }) => engine.policy?.(sql, declared.name, column.name, engine.type(column), setting));
+                    const policy = Option.flatMapNullishOr(declared.tenant, (tenant) => engine.policy?.(sql, declared.name, tenant));
                     return Effect.map(Effect.forEach(entries, compileColumn, { concurrency: 'unbounded' }), (definitions) => ({
                         declared,
                         table,

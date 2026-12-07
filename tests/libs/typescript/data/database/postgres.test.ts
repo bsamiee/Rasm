@@ -131,6 +131,7 @@ const mapped = SqlSchema.findAll({
 const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database> | Postgres>) => {
     Store.reconciling(it, store);
     Relational.rows(it, store);
+    Relational.searching(it);
 
     it.effect(
         'stores each schema kind in the PostgreSQL type that holds every value of it',

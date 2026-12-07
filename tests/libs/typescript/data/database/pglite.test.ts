@@ -31,6 +31,7 @@ const handles = Table.make('handles', { id: Schema.String, handle: Schema.String
 layer(Pglite.layer({}), { buildPerTest: true, excludeTestServices: true })('pglite', (it) => {
     Store.reconciling(it, store);
     Relational.rows(it, store);
+    Relational.searching(it);
 
     it.effect(
         'enforces Unicode casefold, validates retyped columns, defers Table.watch invalidation, opens via Pglite.layerConfig, and rejects non-finite timestamptz',

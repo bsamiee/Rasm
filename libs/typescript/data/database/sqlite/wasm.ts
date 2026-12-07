@@ -9,12 +9,12 @@ const SqliteWasm = {
     ...Engine.driver(
         SqliteClient.SqliteClient,
         (config: SqliteClient.SqliteClientConfig) => SqliteClient.make(config).pipe(Effect.tap((client) => client`PRAGMA foreign_keys = ON`)),
-        (_, names) => sqliteDialect(names, { fulltext: false }),
+        (client) => sqliteDialect(client, { fulltext: false }),
     ),
     memory: Engine.driver(
         SqliteClient.SqliteClient,
         (config: SqliteClient.SqliteClientMemoryConfig) => SqliteClient.makeMemory(config).pipe(Effect.tap((client) => client`PRAGMA foreign_keys = ON`)),
-        (_, names) => sqliteDialect(names, { streaming: true, fulltext: false }),
+        (client) => sqliteDialect(client, { streaming: true, fulltext: false }),
     ),
 };
 

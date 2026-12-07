@@ -44,7 +44,7 @@ const types = () => {
     );
     return registry;
 };
-const dialect = (client: PgClient.PgClient, names: Engine['Service']['names']) => Effect.flatMap(client.poolStats, ({ max }) => postgresDialect(names, { singleConnection: max === 1 }));
+const dialect = (client: PgClient.PgClient) => Effect.flatMap(client.poolStats, ({ max }) => postgresDialect(client, { batched: true, singleConnection: max === 1 }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
