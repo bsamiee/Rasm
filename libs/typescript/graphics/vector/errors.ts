@@ -8,6 +8,7 @@ class VectorError extends Schema.TaggedError<VectorError, { readonly brand: uniq
         InvalidTransform: {},
         InvalidViewBox: {},
         InvalidBuffer: {},
+        InvalidPointCount: {},
     }),
     subject: Schema.String,
     cause: Schema.optionalKey(Schema.Defect()),

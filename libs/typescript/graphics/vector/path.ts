@@ -104,7 +104,10 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
 
     static readonly concat = (...paths: readonly Path[]): Path => Path.make({ contours: paths.flatMap(Struct.get('contours')) });
 
-    static readonly equalize = (a: Path, b: Path, options?: EqualizeOptions): readonly [Path, Path] => (a.isEmpty || b.isEmpty ? [a, b] : pipe(equalize(toPathArray(a), toPathArray(b), options), ([left, right]) => Tuple.make(fromPathArray(left), fromPathArray(right))));
+    static readonly equalize = (a: Path, b: Path, options?: EqualizeOptions): Result.Result<readonly [Path, Path], VectorError> =>
+        a.isEmpty || b.isEmpty
+            ? Result.succeed(Tuple.make(a, b))
+            : Result.try({ try: () => pipe(equalize(toPathArray(a), toPathArray(b), options), ([left, right]) => Tuple.make(fromPathArray(left), fromPathArray(right))), catch: VectorError.of('InvalidPointCount', `equalized point count ${options?.points ?? 'auto'}`) });
 
     // --- [PROPERTIES]
 
