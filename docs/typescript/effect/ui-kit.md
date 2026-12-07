@@ -71,20 +71,17 @@ Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`
 
 ## [05]-[RASM_WEB_UI]
 
-`@rasm/web-ui` provides shared CSS tokens, icons, schema validation, interaction patterns, and accessibility test helpers (one export per module, zero 1-to-1 kit wrappers):
+`@rasm/web-ui` provides shared CSS tokens, icons, form validation, overlays, and interaction patterns (one export per module, zero 1-to-1 kit wrappers):
 
-| [INDEX] | [SUBPATH]                      | [EXPORT]                                                                                     |
-| :-----: | :----------------------------- | :------------------------------------------------------------------------------------------- |
-|  [01]   | `./styles/reset.css`           | `@layer reset` baseline reset with logical box sizing                                        |
-|  [02]   | `./styles/tokens.css`          | `@layer tokens` OKLCH `light-dark()` semantic palette, spacing, and typography tokens        |
-|  [03]   | `./styles/kit.css`             | `@layer base` styling for `effect/ui/kit` `[data-*]` states and `[popover]` overlays         |
-|  [04]   | `./styles/theme`               | `WebTheme` deriving `ColorScheme` CSS variables, layers, head styles, and style elements     |
-|  [05]   | `./icons/lucide`               | `Lucide` converting `lucide` `IconNode` tuples directly to `effect/ui/html` `h.svg(...)`     |
-|  [06]   | `./icons/sprite`               | `SpriteIcon` rendering `<svg><use href="..."></use></svg>` sprite references with ARIA attrs |
-|  [07]   | `./validation/schema`          | `SchemaValidation` (`lines`, `fieldErrors`, `rule`, `focusFirstInvalid`, `summary`)          |
-|  [08]   | `./interaction/confirm-dialog` | `ConfirmDialog` over `kit.AlertDialog` setting `initialFocus` on Cancel                      |
-|  [09]   | `./interaction/action-menu`    | `ActionMenu` stateful `kit.Menu` trigger emitting typed pick events                          |
-|  [10]   | `./interaction/reorderable`    | `Reorderable` composing multi-select, bulk actions, `kit.SortableList`, and Move menu        |
-|  [11]   | `./interaction/observer`       | `InView` (`Mount.makeStream` over `HtmlMount.onScreen` intersection observer)                |
-|  [12]   | `./testing/html-validate`      | `HtmlValidation` SSR markup assertions with lazy Vitest matcher registration                 |
-|  [13]   | `./testing/axe`                | `Accessibility` browser WCAG 2.2 AA audit helper over `axe-core`                             |
+| [INDEX] | [SUBPATH]                      | [EXPORT]                                                                                           |
+| :-----: | :----------------------------- | :------------------------------------------------------------------------------------------------- |
+|  [01]   | `./styles/reset.css`           | `@layer reset` baseline reset with logical box sizing                                              |
+|  [02]   | `./styles/tokens.css`          | `@layer tokens` OKLCH `light-dark()` semantic palette, spacing, and typography tokens              |
+|  [03]   | `./styles/kit.css`             | `@layer base` styling for `effect/ui/kit` `[data-*]` states and `[popover]` overlays               |
+|  [04]   | `./overlay.css`                | `:host` reset with page-zoom and `color-scheme` rules for overlay `[popover]` surfaces             |
+|  [05]   | `./icon`                       | `Icon` (`lucide` converting `IconNode` tuples to `h.svg(...)`, `sprite` drawing `<use href>` refs) |
+|  [06]   | `./form`                       | `Form` (`lines`, `fieldErrors`, `rule`, `focusFirstInvalid`, `summary`)                            |
+|  [07]   | `./overlay`                    | `Overlay` (`open`, `mount`, `dom`, `webExtension`) placing a manual `[popover]` in a shadow root   |
+|  [08]   | `./interaction/confirm-dialog` | `ConfirmDialog` over `AlertDialog` setting `initialFocus` on Cancel                                |
+|  [09]   | `./interaction/action-menu`    | `ActionMenu` stateful `Menu` trigger emitting typed pick events                                    |
+|  [10]   | `./interaction/reorderable`    | `Reorderable` composing multi-select, bulk actions, `SortableList`, and Move menu                  |

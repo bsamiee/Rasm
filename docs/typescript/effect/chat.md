@@ -85,10 +85,10 @@ Adapter specifics and operational traps:
 | [INDEX] | [SUBPATH]              | [EXPORT]                                                                                   |
 | :-----: | :--------------------- | :----------------------------------------------------------------------------------------- |
 |  [01]   | `./error`              | `ChatRuntimeError` (6 tagged reasons: store, tenant, expiry, redirect, capability)         |
-|  [02]   | `./runtime/ingress`    | `Ingress` (`BackingPersistence` dedupe, `PersistedQueue` 3s ACK, OTel metrics)             |
-|  [03]   | `./runtime/threads`    | `ThreadRunner` (per-thread `Semaphore(1)`, `StopRequested`, deferred command guard)        |
-|  [04]   | `./runtime/routing`    | `TenantRouter` (`LayerMap` isolated `Chat.layer` per `(platform, tenantId)`)               |
-|  [05]   | `./agent/bridge`       | `Bridge` (`hydratePrompt`, `streamReply`, `degradeContent`, `Bridge.Approval`)             |
+|  [02]   | `./ingress`            | `Ingress` (`BackingPersistence` dedupe, `PersistedQueue` 3s ACK, OTel metrics)             |
+|  [03]   | `./threads`            | `ThreadRunner` (per-thread `Semaphore(1)`, `StopRequested`, deferred command guard)        |
+|  [04]   | `./routing`            | `TenantRouter` (`LayerMap` isolated `Chat.layer` per `(platform, tenantId)`)               |
+|  [05]   | `./bridge`             | `Bridge` (`hydratePrompt`, `streamReply`, `degradeContent`, `Bridge.Approval`)             |
 |  [06]   | `./platforms/discord`  | `Discord` (Workers Ed25519 Interactions via `Scheme.discord`, shard watchdog, state store) |
 |  [07]   | `./platforms/slack`    | `Slack` (idempotent posting, attach-failure orphan cleanup, webhook endpoints)             |
 |  [08]   | `./platforms/teams`    | `Teams` (no-redirect `FetchHttpClient` guard, `Config.Redacted`, safe webhook layer)       |
