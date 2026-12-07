@@ -3,7 +3,7 @@ import type { ProjectGraph } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import uxp from '@rasm/nx-uxp';
 import UxpVersionActions from '@rasm/nx-uxp/version-actions';
-import { versionActions, type Workspace, it as workspaced } from '@rasm/testing/nx';
+import * as NxTesting from '@rasm/testing/nx';
 import { Effect, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';
@@ -18,16 +18,16 @@ const GRAPH: ProjectGraph = { nodes: { 'com.example.panel': { name: 'com.example
 
 const manifestText = (version: string) => `{\n\t"manifestVersion": 5,\n\t"id": "com.example.panel",\n\t"name": "Panel",\n\t"version": "${version}",\n\t"host": { "app": "PS", "minVersion": "24.0.0" }\n}\n`;
 
-const inferred = Effect.fnUntraced(function* (workspace: Workspace, text: string) {
+const inferred = Effect.fnUntraced(function* (workspace: NxTesting.Workspace, text: string) {
     const graph = yield* Effect.promise(() => workspace.write({ 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', [FILE]: text }).graph(uxp));
     const tree = new FsTree(workspace.root, false);
-    const actions = yield* Effect.promise(() => versionActions(UxpVersionActions, tree, graph, 'com.example.panel', readNxJson(workspace.root).release));
+    const actions = yield* Effect.promise(() => NxTesting.versionActions(UxpVersionActions, tree, graph, 'com.example.panel', readNxJson(workspace.root).release));
     return { actions, file: FILE, tree };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced.extend(
+const it = NxTesting.it.extend(
     'versioned',
     ({ workspace }) =>
         (text: string) =>
@@ -42,7 +42,7 @@ describe('@rasm/nx-uxp version actions', () => {
             const version = parts.join('.');
             const tree = createTreeWithEmptyWorkspace();
             tree.write(FILE, manifestText('1.0.0'));
-            const actions = yield* Effect.promise(() => versionActions(UxpVersionActions, tree, GRAPH, 'com.example.panel'));
+            const actions = yield* Effect.promise(() => NxTesting.versionActions(UxpVersionActions, tree, GRAPH, 'com.example.panel'));
 
             yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
 

@@ -4,8 +4,8 @@ import { platform } from 'node:process';
 import { createProjectFileMapUsingProjectGraph, normalizePath, type ProjectGraph, type ProjectGraphProjectNode } from '@nx/devkit';
 import { executor } from '@rasm/nx/executor';
 import { install } from '@rasm/nx/install';
+import { paths } from '@rasm/nx/paths';
 import { versionActions } from '@rasm/nx/version-actions';
-import { evaluate } from '@rasm/nx/worker';
 import { Array, Cause, Console, Effect, FileSystem, Option, Path, Result, Schema, SemVer } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { Uxp } from '#/manifest';
@@ -36,15 +36,17 @@ const PluginsInfo = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const addonRelative = (other: string): string | undefined => {
+    const segments = other.split('/');
+    const index = segments.findIndex((segment) => segment.endsWith('.uxpaddon'));
+    return index === -1 ? undefined : segments.slice(index).join('/');
+};
+
 const collectPackageEntries = (root: string, folder: string, sources: readonly string[]): readonly (readonly [string, string])[] =>
     Array.filterMap(sources, (other) => {
         const rel = posix.relative(folder, other);
-        if (evaluate.isContained(rel)) {
-            return Result.succeed([rel, join(root, other)] as const);
-        }
-        const segments = other.split('/');
-        const index = segments.findIndex((segment) => segment.endsWith('.uxpaddon'));
-        return index === -1 ? Result.failVoid : Result.succeed([segments.slice(index).join('/'), join(root, other)] as const);
+        const target = paths.isContained(rel) ? rel : addonRelative(other);
+        return target === undefined ? Result.failVoid : Result.succeed([target, join(root, other)] as const);
     });
 
 const resolveUnpackedPackages = Effect.fnUntraced(function* (root: string, project: ProjectGraphProjectNode, projectGraph: ProjectGraph, targetName: string, written: readonly string[]) {
@@ -64,7 +66,7 @@ const resolveUnpackedPackages = Effect.fnUntraced(function* (root: string, proje
         candidates,
         (file) =>
             fs.readFileString(join(root, file)).pipe(
-                Effect.flatMap(Schema.decodeEffect(Uxp.Manifest)),
+                Effect.flatMap(Schema.decodeEffect(Uxp.ManifestJson)),
                 Effect.map((manifest) => {
                     const folder = posix.dirname(file);
                     return Result.succeed({ manifest, at: join(root, folder), entries: collectPackageEntries(root, folder, sources) });
@@ -73,13 +75,13 @@ const resolveUnpackedPackages = Effect.fnUntraced(function* (root: string, proje
             ),
         { concurrency: 'unbounded' },
     );
-    if (!Array.isReadonlyArrayNonEmpty(found)) {
-        return yield* new Cause.NoSuchElementError(`${project.name}:${targetName} finds no ${Uxp.MANIFEST_FILE} it takes in what ${written.length > 0 ? 'its builds wrote' : 'its folder holds'}`);
-    }
-    return found;
+    return yield* Array.match(found, {
+        onEmpty: () => Effect.fail(new Cause.NoSuchElementError(`${project.name}:${targetName} finds no ${Uxp.MANIFEST_FILE} it takes in what ${written.length > 0 ? 'its builds wrote' : 'its folder holds'}`)),
+        onNonEmpty: Effect.succeed,
+    });
 });
 
-const planInstall = Effect.fnUntraced(function* (manifest: typeof Uxp.Manifest.Type) {
+const planInstall = Effect.fnUntraced(function* (manifest: Uxp['Manifest']) {
     const [fs, path, root] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Uxp.adobeFolder]);
     const { id, name } = manifest;
     const version = SemVer.format(manifest.version);
@@ -127,10 +129,8 @@ const planInstall = Effect.fnUntraced(function* (manifest: typeof Uxp.Manifest.T
     };
 });
 
-const installPackage = Effect.fnUntraced(function* ({ manifest, at, entries }: { readonly manifest: typeof Uxp.Manifest.Type; readonly at: string; readonly entries: readonly (readonly [string, string])[] }) {
-    if (!Uxp.PLATFORMS.some((allowed) => allowed === platform)) {
-        return yield* new Cause.UnknownError(Uxp.PLATFORMS, `${at}: uxp installs on ${Uxp.PLATFORMS.join(', ')}, not ${platform}`);
-    }
+const installPackage = Effect.fnUntraced(function* ({ manifest, at, entries }: { readonly manifest: Uxp['Manifest']; readonly at: string; readonly entries: readonly (readonly [string, string])[] }) {
+    yield* Uxp.PLATFORMS.some((allowed) => allowed === platform) ? Effect.void : Effect.fail(new Cause.UnknownError(Uxp.PLATFORMS, `${at}: uxp installs on ${Uxp.PLATFORMS.join(', ')}, not ${platform}`));
     const fs = yield* FileSystem.FileSystem;
     const [{ target, registries, earlier }, stagedPlugin] = yield* Effect.all([planInstall(manifest), fs.makeTempDirectoryScoped()]);
     yield* Effect.forEach(
@@ -158,7 +158,7 @@ const installPackage = Effect.fnUntraced(function* ({ manifest, at, entries }: {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const installUxp = executor(
     Schema.Struct({}).annotate({
         description: 'Installs an unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry, replacing earlier folders and CEP extensions',
     }),
@@ -170,4 +170,4 @@ const execute = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { installUxp };

@@ -19,7 +19,7 @@ interface Session {
 
 interface PendingRequest {
     readonly client: number;
-    readonly deferred: Deferred.Deferred<typeof Reply.Type, Error>;
+    readonly deferred: Deferred.Deferred<Reply, Error>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -31,7 +31,7 @@ const SERVICE = { server: NetAddress.ipv4Loopback, port: 14_001, path: '/socket/
 const Wire = Schema.fromJsonString(Schema.Json);
 class App extends Schema.Opaque<App>()(Schema.Struct({ appId: Schema.String, appName: Schema.String, appVersion: Schema.String })) {}
 const ReplyError = Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.decode({ decode: SchemaGetter.transform(Option.filter(String.isNonEmpty)), encode: SchemaGetter.passthrough() }));
-const Reply = Schema.StructWithRest(Schema.Struct({ command: Schema.Literal('reply'), requestId: Schema.Int, error: ReplyError }), [Schema.Record(Schema.String, Schema.Json)]);
+class Reply extends Schema.Opaque<Reply>()(Schema.StructWithRest(Schema.Struct({ command: Schema.Literal('reply'), requestId: Schema.Int, error: ReplyError }), [Schema.Record(Schema.String, Schema.Json)])) {}
 const Frame = Schema.fromJsonString(
     Schema.Union([
         Schema.Struct({ command: Schema.Literal('didAddRuntimeClient'), id: Schema.Int, app: App }),
@@ -74,16 +74,16 @@ const resolveFolders = Effect.fnUntraced(function* (root: string, projectRoot: s
         candidates,
         (file) =>
             fs.readFileString(file).pipe(
-                Effect.flatMap(Schema.decodeEffect(Uxp.Manifest)),
+                Effect.flatMap(Schema.decodeEffect(Uxp.ManifestJson)),
                 Effect.as(Result.succeed(dirname(file))),
                 Effect.orElseSucceed(() => Result.failVoid),
             ),
         { concurrency: 'unbounded' },
     );
-    if (!Array.isReadonlyArrayNonEmpty(folders)) {
-        return yield* new Cause.NoSuchElementError(`${projectName}:${targetName} finds no ${Uxp.MANIFEST_FILE} it takes in what ${written.length > 0 ? 'its builds wrote' : 'its folder holds'}`);
-    }
-    return folders;
+    return yield* Array.match(folders, {
+        onEmpty: () => Effect.fail(new Cause.NoSuchElementError(`${projectName}:${targetName} finds no ${Uxp.MANIFEST_FILE} it takes in what ${written.length > 0 ? 'its builds wrote' : 'its folder holds'}`)),
+        onNonEmpty: Effect.succeed,
+    });
 });
 
 const serveFolder = Effect.fnUntraced(function* (folder: string) {
@@ -93,7 +93,7 @@ const serveFolder = Effect.fnUntraced(function* (folder: string) {
         Effect.flatMap(Schema.decodeEffect(Prefs)),
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ port: SERVICE.port })),
     );
-    const [manifest, { port }] = yield* Effect.all([Effect.flatMap(fs.readFileString(path.join(folder, Uxp.MANIFEST_FILE)), Schema.decodeEffect(Uxp.Manifest)), readPrefs], { concurrency: 'unbounded' });
+    const [manifest, { port }] = yield* Effect.all([Effect.flatMap(fs.readFileString(path.join(folder, Uxp.MANIFEST_FILE)), Schema.decodeEffect(Uxp.ManifestJson)), readPrefs], { concurrency: 'unbounded' });
     const pluginId = manifest.id;
     const hostApps = new Set(Uxp.hostsOf(manifest).map(({ app }) => app));
     const service = new URL(SERVICE.path, `ws://${Host.formatHostPort(Host.hostPortUnsafe(SERVICE.server, port))}`).href;
@@ -103,12 +103,8 @@ const serveFolder = Effect.fnUntraced(function* (folder: string) {
     const nextRequestId = Ref.updateAndGet(counter, Number.increment);
     const sendPluginAction = (requestId: number, client: number, action: Action, fields: Record.ReadonlyRecord<string, Schema.Json>) => Schema.encodeEffect(Wire)({ command: 'proxy', clientId: client, requestId, message: { ...fields, command: 'Plugin', action } }).pipe(Effect.orDie, Effect.flatMap(writer.write));
     const request = Effect.fnUntraced(function* (client: number, action: Action, fields: Record.ReadonlyRecord<string, Schema.Json>) {
-        const [requestId, deferred] = yield* Effect.all([nextRequestId, Deferred.make<typeof Reply.Type, Error>()]);
-        const reply = yield* Effect.acquireUseRelease(
-            Ref.update(pending, HashMap.set(requestId, { client, deferred })),
-            () => Effect.andThen(sendPluginAction(requestId, client, action, fields), Deferred.await(deferred)),
-            () => Ref.update(pending, HashMap.remove(requestId)),
-        );
+        const [requestId, deferred] = yield* Effect.all([nextRequestId, Deferred.make<Reply, Error>()]);
+        const reply = yield* Effect.acquireRelease(Ref.update(pending, HashMap.set(requestId, { client, deferred })), () => Ref.update(pending, HashMap.remove(requestId))).pipe(Effect.andThen(sendPluginAction(requestId, client, action, fields)), Effect.andThen(Deferred.await(deferred)), Effect.scoped);
         return yield* Option.match(reply.error, {
             onNone: () => Effect.succeed(reply),
             onSome: (message) => Effect.fail(new Cause.UnknownError(message, `Plugin/${action} refused: ${message}`)),
@@ -168,7 +164,7 @@ const serveFolder = Effect.fnUntraced(function* (folder: string) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const serveUxp = executor(
     Schema.Struct({}).annotate({
         description: 'Serves an unpacked Adobe UXP plugin build to running Adobe hosts through UXP Developer Tools, reloading on manifest updates and unloading at exit',
     }),
@@ -180,4 +176,4 @@ const execute = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { serveUxp };

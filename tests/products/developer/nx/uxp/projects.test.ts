@@ -46,7 +46,7 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
                 metadata,
                 released: tags.includes('release'),
                 fabricatedTags: tags.filter(isFabricatedTag),
-                targets: Object.keys(targets).toSorted(),
+                targets: Record.keys(targets).toSorted(),
             })),
         ).toStrictEqual({
             'com.example.panel': {
@@ -80,7 +80,7 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
             })
             .graph(uxp);
 
-        expect(Object.keys(graph.nodes).toSorted()).toStrictEqual(['@scope/panel']);
+        expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['@scope/panel']);
         expect(graph.nodes['@scope/panel']?.data.root).toBe('plugins/panel');
     });
 
@@ -98,7 +98,7 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
         });
         const targets = graph.nodes['com.example.panel']?.data.targets ?? {};
 
-        expect(Object.keys(targets).toSorted()).toStrictEqual(['attach', 'ccx', 'clean', 'dev', 'link']);
+        expect(Record.keys(targets).toSorted()).toStrictEqual(['attach', 'ccx', 'clean', 'dev', 'link']);
         expect(['preTasksExecution' in uxp, 'postTasksExecution' in uxp]).toStrictEqual([false, false]);
     });
 

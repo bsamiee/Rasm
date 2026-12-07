@@ -2,7 +2,7 @@ import { globSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import uxp from '@rasm/nx-uxp';
-import { execute as pack } from '@rasm/nx/executors/package';
+import { packageArchive } from '@rasm/nx/executors/package';
 import { it, type Workspace } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 
@@ -34,7 +34,7 @@ describe('@rasm/nx-uxp packaging', () => {
         const graph = await workspace.write(PANEL).graph(uxp, SETTINGS);
         const before = workspace.files('tmp');
 
-        await workspace.execute(pack, graph, 'com.example.panel', 'pack');
+        await workspace.execute(packageArchive, graph, 'com.example.panel', 'pack');
         const written = workspace.files('tmp').difference(before);
 
         expect([...written]).toStrictEqual([...workspace.cached(graph, 'com.example.panel', 'pack')]);
@@ -50,7 +50,7 @@ describe('@rasm/nx-uxp packaging', () => {
             })
             .graph(uxp, SETTINGS);
 
-        await workspace.execute(pack, graph, 'com.example.panel', 'pack');
+        await workspace.execute(packageArchive, graph, 'com.example.panel', 'pack');
         const archives = globSync('.artifacts/uxp/com.example.panel/*.ccx', { cwd: workspace.root });
 
         expect(archives).toHaveLength(1);
@@ -66,7 +66,7 @@ describe('@rasm/nx-uxp packaging', () => {
             })
             .graph(uxp, SETTINGS);
 
-        await workspace.execute(pack, graph, 'com.example.panel', 'pack');
+        await workspace.execute(packageArchive, graph, 'com.example.panel', 'pack');
         const left = readdirSync(join(workspace.root, '.artifacts/uxp/com.example.panel')).toSorted();
 
         expect(left).toStrictEqual(['com.example.panel.ccx', 'notes.txt']);
@@ -84,7 +84,7 @@ describe('@rasm/nx-uxp packaging', () => {
             })
             .graph(uxp, SETTINGS);
 
-        await workspace.execute(pack, graph, 'com.example.panel', 'pack');
+        await workspace.execute(packageArchive, graph, 'com.example.panel', 'pack');
 
         expect(listed(workspace, '.artifacts/uxp/com.example.panel/com.example.panel.ccx')).toStrictEqual(['main.js', 'manifest.json']);
     });
@@ -95,7 +95,7 @@ describe('@rasm/nx-uxp packaging', () => {
     ])('resolves {workspaceRoot}-prefixed pack outputs cleanly for $case', async ({ options, expected }, { workspace }) => {
         const graph = await workspace.write(PANEL).graph(uxp, options);
 
-        await workspace.execute(pack, graph, 'com.example.panel', 'pack');
+        await workspace.execute(packageArchive, graph, 'com.example.panel', 'pack');
 
         expect(graph.nodes['com.example.panel']?.data.targets?.['pack']?.outputs).toStrictEqual([`{workspaceRoot}/${expected}`]);
         expect([...workspace.cached(graph, 'com.example.panel', 'pack')]).toStrictEqual([expected]);

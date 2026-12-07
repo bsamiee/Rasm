@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import uxp from '@rasm/nx-uxp';
-import { execute as install } from '@rasm/nx-uxp/executors/install';
+import { installUxp } from '@rasm/nx-uxp/executors/install';
 import { it, taskGraph } from '@rasm/testing/nx';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -73,7 +73,7 @@ describe('@rasm/nx-uxp platforms and installation', () => {
         host.home = '';
         const graph = await workspace.write(FILES).graph(uxp);
 
-        await expect(install({}, workspace.context(graph, 'com.example.panel', 'install'))).rejects.toThrow(/: uxp installs on darwin, win32, not linux$/u);
+        await expect(installUxp({}, workspace.context(graph, 'com.example.panel', 'install'))).rejects.toThrow(/: uxp installs on darwin, win32, not linux$/u);
     });
 
     it('installs after build without packing into .ccx', async ({ workspace }) => {
@@ -107,7 +107,7 @@ describe('@rasm/nx-uxp platforms and installation', () => {
 
         const graph = await workspace.write(MULTI_HOST_FILES).graph(uxp);
 
-        await install({}, workspace.context(graph, 'com.example.suite', 'install'));
+        await installUxp({}, workspace.context(graph, 'com.example.suite', 'install'));
 
         const installedTarget = join(adobe, 'UXP', 'Plugins', 'External', 'com.example.suite_2.0.0');
         const indesignRegistry = join(adobe, 'UXP', 'PluginsInfo', 'v1', 'ID.json');
