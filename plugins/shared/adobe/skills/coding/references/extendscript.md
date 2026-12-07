@@ -1,148 +1,101 @@
 # [EXTENDSCRIPT]
 
-Illustrator runs ExtendScript through `do javascript`, and After Effects `DoScript` replies with `app.exitCode` alone, reset to 0 per script. Illustrator answers `do javascript` with its last expression as Unicode text (`utxt`), and `do script` executes an Actions panel action.
+ExtendScript runs an ES3 engine (with `const`, `toSource`, and `uneval`) across InDesign `doScript`, Illustrator `do javascript`, Photoshop `do javascript`, and After Effects `DoScript`.
 
-## [01]-[CALLS]
+## [01]-[COMPILATION]
 
-Unlinked calls send the body and the reply encoder as one source text:
+ExtendScript sources live in `*.es5.ts` files compiled under `lib: ["es5"]` with zero Effect runtime imports (type-only imports erase at build):
 
-```ts
-import { transformSync } from '@swc/wasm';
+| [INDEX] | [STAGE]       | [CONFIGURATION]                                               | [PURPOSE]                                            |
+| :-----: | :------------ | :------------------------------------------------------------ | :--------------------------------------------------- |
+|  [01]   | Type check    | `lib: ["es5"]`, `include: ["**/*.es5.ts"]`                    | Enforces ES5 library surface without runtime imports |
+|  [02]   | Bundle        | Rolldown `iife`, `platform: "neutral"`, `symbols: false`      | Produces standalone IIFE without `Symbol` tags       |
+|  [03]   | Lower         | `@swc/wasm` `ie: "6"`, `exclude: ["transform-typeof-symbol"]` | Lowers to ES3; `charset: "ascii"` escapes U+2028/29  |
+|  [04]   | ES5 polyfills | `if (typeof Object.keys !== 'function') { ... }`              | Loads `es5-shim`/`es5-sham` on ES3, skipped on ES5   |
+|  [05]   | AST rewrites  | Acorn pass over logicals, ternaries, and reserved names       | Fixes ExtendScript parser bugs swc strips or misses  |
 
-const Reply = Schema.Union([
-    Schema.TaggedStruct('Value', { value: Schema.optionalKey(Schema.Json) }),
-    Unmatched.stated,
-    Schema.TaggedStruct('IllegalArgument', { message: Schema.String }),
-    Schema.TaggedStruct('Thrown', { message: Schema.String, number: Schema.OptionFromOptionalKey(Schema.Finite), line: Schema.OptionFromOptionalKey(Schema.Int) }),
-]);
+Mandatory Acorn post-swc AST rewrites:
+1. Logical precedence: wrap `b && c` in `a || b && c` as `a || (b && c)`; ExtendScript parses `(a || b) && c`, and swc strips parentheses
+2. Nested ternaries: wrap nested `ConditionalExpression` consequent and alternate branches in parentheses to avoid parser errors
+3. Reserved properties: rewrite `x.default` to `x["default"]` and `{ default: 1 }` to `{ "default": 1 }` for reserved words at Acorn `ecmaVersion` 3/5
 
-const host = () => {
-    const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null;
-    const finite = (value: unknown): number | undefined => (typeof value === 'number' && Math.abs(value) < Number.POSITIVE_INFINITY ? value : undefined);
-    const unmatched = (subject: string, query: string, candidates: readonly string[]) => ({ _tag: 'Unmatched', subject, query, candidates }) as const;
-    const illegal = (text: string) => ({ _tag: 'IllegalArgument', message: text }) as const;
-    const reply = (answer: () => unknown, evaluated = (_thrown: unknown): boolean => true): string => {
-        try {
-            return stringify({ _tag: 'Value', value: answer() });
-        } catch (thrown) {
-            if (isRecord(thrown) && (thrown._tag === 'Unmatched' || thrown._tag === 'IllegalArgument')) {
-                return stringify(thrown);
-            }
-            const fields = isRecord(thrown) ? thrown : { message: thrown };
-            return stringify({ _tag: 'Thrown', message: String(fields.message), number: finite(fields.number), line: evaluated(thrown) ? finite(fields.line ?? fields.lineNumber) : undefined });
-        }
-    };
-    return { unmatched, illegal, reply };
-};
-const encoder = transformSync(`var host = ${String(host)};`, { jsc: { target: 'es3', parser: { syntax: 'ecmascript' }, assumptions: { iterableIsArray: true } } }).code;
-const sent = (body: string) => `(function (self) { var body = ${body}\n${encoder}\nreturn encodeURIComponent(host().reply(function () { return body.call(self); }));\n})(this)`;
-const Answer = Schema.StringFromUriComponent.pipe(Schema.decodeTo(Schema.fromJsonString(Reply)));
-```
-
-`stringify` is the ES3 JSON writer `host` declares beside `reply`, and `body` a function expression the same transform lowered. `send` passes `sent(body)` as the `do javascript` direct parameter through an Apple event sender, and `Answer` decodes its reply. Host code throws `unmatched` and `illegal` records, `reply` writes them as their own cases, and `evaluated` decides which throws keep `line`. One `Completion.decode(success, subject)` folds every reply on both paths: `Value` decodes through the call's success schema, `Unmatched` fails as itself, `IllegalArgument` fails `IllegalArgumentError`, and `Thrown` fails `HostError` `Thrown` when it holds a line and `Refused` without one, its subject joined with `Error <number>`. `stringify` writes non-finite numbers as `null` and plain records by own keys, skipping a key holding `undefined`, and an unset field decodes through `Schema.optionalKey` and `OptionFromOptionalKey` as absent. Host objects a host specifier names encode as `{type, specifier, name, valid}` with `type` from Illustrator `typename`, and every other host object as its `String` form (`[Document Untitled-1]`).
-
-- `with arguments` (`«class JArg»`) passes text, numbers, booleans, and lists, `null` and records as `undefined`, and `osascript` `argv` as text
-- ExtendScript reads U+2028 and U+2029 as line terminators, and a string literal holding one raw fails to compile, in source and in JSON alike
-- Uncaught throws and syntax errors answer Apple event error 5001 with no dialog and text `Error <number>: <message>.Line: <line>->  <source line>`
-- `alert`, `confirm`, and `prompt` activate the host, and `new Function` parameters of those names shadow them with `() => undefined`, `() => false`, and `() => null`
-- Top-level `var` and `$.global` members persist between calls, and a source holds its state inside one function
-- `do javascript` runs a file passed as direct parameter (`POSIX file "<path>"`) with the same `arguments`
-- Events sent before Illustrator finishes launching fail -600 or get no reply, and a `launch` event to it returns once it accepts them
-- `AIAgenticSystem.aip` serves MCP protocol `2025-03-26` at `/v1/mcp` on the first free port of `127.0.0.1:18412`-`18422`, by launch order across builds, with bearer token `plugin/AIMCPServer/AuthToken` of that build's `Adobe Illustrator Prefs`, refusing any `Origin` header
+- Set `jsc.assumptions.iterableIsArray: true` to lower `for...of` into index loops in place of iterator helpers
+- `es5-shim` and `es5-sham` supply `Object.keys`, `Object.defineProperty`, `Array.isArray`, `Function.prototype.bind`, and `String.prototype.trim`
+- Polyfills supply `Array.prototype` methods (`map`, `filter`, `reduce`, `forEach`, `indexOf`) inside `*.es5.ts` helpers
 
 ## [02]-[RUNTIME]
 
-ExtendScript is ES3 with `const`, `toSource`, and `uneval`:
-- `let`, arrow functions, getter literals, and ES3 reserved words as unquoted keys (`boolean`) are syntax errors
-- `JSON`, `Symbol`, `Object.keys`, `Object.defineProperty`, `Array.isArray`, `Array.from`, `Function.prototype.bind`, and `String.prototype.trim` read `undefined`
-- `Array.prototype` holds no `map`, `forEach`, `filter`, `reduce`, or `indexOf`
-- ExtendScript reads `a || b && c` as `(a || b) && c`, and swc removes the parentheses protecting it, so `lower` restores them at `es3`
-- `toSource()` writes JavaScript source (unquoted keys, `undefined`, `NaN`), never JSON
-- `File.name` reads the URI-encoded name (`My%20File.ai`), and `displayName` the decoded name a reply holds
-- `$.hiresTimer` readings disagree with wall time (negative values, minutes for a call returning in seconds), and timing reads `Date` differences
+- Engine lacks `JSON`, `Symbol`, `let`, arrow functions, and getter literals; `toSource()` emits JS source (`undefined`, `NaN`), never JSON
+- Raw U+2028 and U+2029 in string literals fail compilation in both source and JSON; `charset: "ascii"` escapes them safely
+- `File.name` reads URI-encoded text (`My%20File.ai`), while `File.displayName` returns the decoded name
+- `$.hiresTimer` diverges from wall time (negative intervals or minute drift); measure durations with `Date` differences
+- Top-level `var` and `$.global` persist across calls; wrap every script in one IIFE
+- `alert`, `confirm`, and `prompt` activate the host; shadow them via `new Function` parameters returning `undefined`, `false`, and `null`
+- `with arguments` (`«class JArg»`) passes strings, numbers, booleans, and lists (`null`/objects arrive `undefined`, `osascript` `argv` as text)
+- `do javascript` accepts `POSIX file "<path>"` as its direct parameter with the same `arguments`
+- Uncaught throws and syntax errors answer Apple event error 5001 with no dialog and text `Error <number>: <message>.Line: <line>->  <source line>`
+- Caught `Error` objects hold `number`, `message`, `line`, and `source`; report `line` only when `source` matches the evaluated body
 
-Host code and bodies are TypeScript that swc lowers under `jsc.target: 'es3'`, where `assumptions.iterableIsArray` turns `for...of` into an index loop alone. Other forms emit helpers calling members ExtendScript lacks, and host code holds plain functions over literal tuples:
+## [03]-[ENVELOPE]
 
-| [INDEX] | [FORM]                                                              | [HELPER]               | [READS]                       |
-| :-----: | :------------------------------------------------------------------ | :--------------------- | :---------------------------- |
-|  [01]   | Array pattern over anything but an array literal (`const [a] = xs`) | `_sliced_to_array`     | `Array.isArray`               |
-|  [02]   | Array spread                                                        | `_to_consumable_array` | `Array.isArray`, `Array.from` |
-|  [03]   | Class with methods                                                  | `_create_class`        | `Object.defineProperty`       |
-|  [04]   | Object spread                                                       | `_object_spread`       | `Object.keys`, `forEach`      |
+Node lowers each caller body with `sourceMaps: true`, maps thrown lines via `node:module` `SourceMap.findEntry`, wraps the lowered body with conditional ES5 polyfills and a JSON serializer, and decodes URI-encoded replies:
 
-- Array patterns over an array literal (`const [a, b] = [x, y]`) lower to index reads, declarations, parameters, and assignments alike
+```ts
+import { SourceMap } from 'node:module';
+import { type EnvConfig, transformSync } from '@swc/wasm';
 
-## [03]-[OBJECT_MODEL]
+const Reply = Schema.Union([
+    Schema.TaggedStruct('Value', { value: Schema.optionalKey(Schema.Json) }),
+    Schema.TaggedStruct('IllegalArgument', { message: Schema.String }),
+    Schema.TaggedStruct('Thrown', {
+        message: Schema.String,
+        number: Schema.OptionFromOptionalKey(Schema.Finite),
+        line: Schema.OptionFromOptionalKey(Schema.Int),
+    }),
+]);
+const Answer = Schema.StringFromUriComponent.pipe(Schema.decodeTo(Schema.fromJsonString(Reply)));
+const SourceMapJson = Schema.fromJsonString(
+    Schema.Struct({
+        version: Schema.Int,
+        mappings: Schema.String,
+        ...Struct.Record(['sources', 'sourcesContent', 'names'], Schema.String.pipe(Schema.Array, Schema.mutable, Schema.withDecodingDefaultKey(Effect.sync(() => [])))),
+        ...Struct.Record(['file', 'sourceRoot'], Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('')))),
+    }),
+);
 
-Illustrator values name their class and address through host members:
+const lower = Effect.fn('ExtendScript.lower')(function* (code: string, filename: string, rewrite: (js: string) => string, env?: EnvConfig) {
+    const output = yield* Effect.try({
+        try: () =>
+            transformSync(code, {
+                filename,
+                isModule: false,
+                env: env ?? { targets: { ie: '6' }, exclude: ['transform-typeof-symbol'] },
+                jsc: { output: { charset: 'ascii' }, assumptions: { iterableIsArray: true } },
+                sourceMaps: true,
+            }),
+        catch: HostError.refused(`transform of ${filename}`),
+    });
+    const mapText = yield* Effect.fromNullishOr(output.map).pipe(Effect.orDie);
+    const sourceMap = new SourceMap(yield* Schema.decodeEffect(SourceMapJson)(mapText).pipe(Effect.orDie));
+    const origin = (line: number): Option.Option<number> => {
+        const entry = sourceMap.findEntry(line - 1, Number.MAX_SAFE_INTEGER);
+        return 'generatedLine' in entry && entry.generatedLine === line - 1 && Number.isInteger(entry.originalLine) ? Option.some(entry.originalLine + 1) : Option.none();
+    };
+    return { code: env === undefined ? rewrite(output.code) : output.code, origin };
+});
 
-| [INDEX] | [NEED]                 | [FORM]                                        | [REASON]                                              |
-| :-----: | :--------------------- | :-------------------------------------------- | :---------------------------------------------------- |
-|  [01]   | Class of a value       | `typename` (`Document`, `Layers`, `PathItem`) | `Object.prototype.toString` reads `[Document <name>]` |
-|  [02]   | Member by name         | `getByName(name)`                             | Absent name throws, no `itemByName` or `isValid`      |
-|  [03]   | Member by position     | `collection[index]`                           | Index past the end throws 1200 `MRAP`                 |
-|  [04]   | Item held across calls | `uuid`, then `getPageItemFromUuid(uuid)`      | Repeated reads of one item compare `===` true         |
-|  [05]   | Active document        | `app.activeDocument`                          | Throws with no document open                          |
+const wrapEnvelope = (source: string, host: string, es5Shim: string, es5Sham: string) =>
+    [
+        '(function (self) {',
+        source,
+        "if (typeof Object.keys !== 'function') {",
+        es5Shim,
+        es5Sham,
+        '}',
+        host,
+        'return encodeURIComponent(host.reply(function () { return body.call(self); }));',
+        '})(this)',
+    ].join('\n');
+```
 
-Handlers return host objects, and one host `specifier` function builds every reply's specifier from the object:
-- Illustrator names a document by `fullName`, unique where `name` repeats and `/Untitled-1` untitled, and a page item by `uuid` under its document
-- Illustrator names artboards and layers by position in `document.artboards` or their parent's `layers`, the parent's specifier built through `parent`
-- Geometry is in points under `app.coordinateSystem` `DOCUMENTCOORDINATESYSTEM`, y growing upward from the first artboard's bottom edge
-- `pathItems.rectangle(top, left, width, height)` places an item with `position` `[left, top]` and `geometricBounds` `[left, top, right, bottom]`
-- ExtendScript holds no listener API (`app.addEventListener` reads `undefined`), and a script reads state when it runs
-- `app.preferences` getters of an unregistered key return a varying value and store the key, where `preferenceExists(key)` stores none
-- Illustrator rewrites `Adobe Illustrator Prefs` whole at quit, and edits to the file while it runs are lost
-
-## [04]-[UNDO_STEPS]
-
-`app.undo()` in a later call reverts every change one Illustrator call made:
-- Throws keep the changes made before them, and their step stays on the undo stack
-- `app.undo()` inside a call reverts that call's changes and the previous call's step together, and code undoes through a call of its own
-- `document.close(SaveOptions.DONOTSAVECHANGES)` closes a document with no dialog
-
-## [05]-[HOST_ERRORS]
-
-Caught `Error` values hold `number`, `message`, `line`, and `source`, the text of the script that threw, and code branches on `number`. Replies name `line` where `source` equals the evaluated body alone, and a host-script throw holds a host-script line:
-
-| [INDEX] | [NUMBER] | [RAISED_BY]                                                               |
-| :-----: | :------: | :------------------------------------------------------------------------ |
-|  [01]   |   1302   | Absent name, active document with none open                               |
-|  [02]   |   1239   | Number past a property's range                                            |
-|  [03]   |   1226   | String written to an enumeration property                                 |
-|  [04]   |   1224   | Non-number written to a number property                                   |
-|  [05]   |   1200   | Internal refusal, message `an Illustrator error occurred: <n> ('<code>')` |
-|  [06]   |    54    | Uncaught `Error`, message `Uncaught JavaScript exception: <message>`      |
-|  [07]   |    45    | Read of a removed item                                                    |
-|  [08]   |    25    | Syntax past ES3                                                           |
-|  [09]   |    21    | Member read on `undefined` or `null`                                      |
-|  [10]   |    9     | Reserved word as an unquoted name                                         |
-|  [11]   |    4     | Unterminated string constant                                              |
-|  [12]   |    2     | Undeclared name                                                           |
-|  [13]   |    1     | `new Error(<message>)` from source                                        |
-
-- Four-character codes in 1200 messages read reversed (`MRAP` is `PARM`, a bad parameter)
-- Option object writes recurse into a plain value where the host holds a record, and one `IllegalArgument` names the class by its `Object.prototype.toString` tag with every refused dotted path
-
-## [06]-[EXPORT]
-
-| [INDEX] | [OUTPUT]                              | [CALL]                                                                        |
-| :-----: | :------------------------------------ | :---------------------------------------------------------------------------- |
-|  [01]   | PNG, SVG, others                      | `document.exportFile(file, ExportType.<TYPE>, new ExportOptions<TYPE>())`     |
-|  [02]   | PDF                                   | `document.saveAs(file, new PDFSaveOptions())`                                 |
-|  [03]   | Raster of a rect                      | `document.imageCapture(file, rect, new ImageCaptureOptions())`                |
-|  [04]   | Artboards at scale                    | `document.exportForScreens(folder, ExportForScreensType.SE_PNG24, options)`   |
-|  [05]   | Document, artboard, or item at a size | Active `artboards.add(rect)`, then PNG24 `exportFile` with `artBoardClipping` |
-
-- Rects come from `artboardRect` or `visibleBounds`, and PNG24 scale percent is `longestSide / max(rect[2] - rect[0], rect[1] - rect[3]) * 100`
-- Sized exports remove the added artboard and restore the active index read before it in `finally`
-- Untitled documents read `fullName` `/Untitled-1` and an empty `path.fsName`
-- `saveAs` renames the open document to the written file and marks it saved
-- `exportForScreens` writes `<factor>x/<artboard name>.png`, into target's parent when target folder is missing
-- Image capture, raster, and export resolutions take 72 to 2400, and PNG option ranges refuse a scale the host refuses
-
-## [07]-[TEXT_AND_FONTS]
-
-`app.textFonts` lists every installed face, and `getByName(<PostScript name>)` reads one. Each `TextFont` holds `name` (PostScript), `family`, and `style`:
-- `textFrames.add()` takes text through `contents`, set in `MyriadPro-Regular` by default
-- `textRange.characterAttributes.textFont` takes a `TextFont`, and `size` takes points
-- `createOutline()` on a duplicate frame returns a `GroupItem` with glyph outline bounds as `geometricBounds`
+`rewrite` runs Acorn's post-swc AST pass, `host` holds a bundled `*.es5.ts` encoder exporting `reply` and an ASCII-escaped JSON serializer (converting non-finite numbers to `null`, omitting `undefined` keys, rejecting cycles with `TypeError`, and encoding host objects via `describe` or `String`), and `Answer` decodes replies in Node.

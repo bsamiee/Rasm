@@ -1,173 +1,182 @@
 # [INDESIGN]
 
-Typings declare DOM classes as interfaces, and `instanceof` holds for the exact class alone (`Rectangle instanceof PageItem` reads false). Code discriminates instances by a member their prototypes declare or by their `constructorName` string.
+Typings declare DOM classes as interfaces, and `instanceof` matches only exact classes (`Rectangle instanceof PageItem` reads false). Discriminate instances by a member their prototype declares or by `constructorName`.
 
 ## [01]-[MEMBERS]
 
 DOM members are native accessors on class prototypes:
 - `app.menuActions.everyItem().getElements()` lists every menu action with `name`, `area`, `id`, `enabled`, and `checked`
 - Prototypes hold `constructorName`, `equals`, `toSource`, `toSpecifier`, and `toString` beside object model members
-- Aggregate `.properties` invokes every getter before a failure can be isolated, and a class with a crashing getter reads its other declared fields one at a time
-- Find/Change drop-shadow and inner-shadow `angle`, `distance`, `xOffset`, and `yOffset` accessors crash without a native owner
-- Encoders refuse a promise a storage getter returns, and write an entry's `url` through `String`
-- `Panel.visible` writes apply after the running script returns, and a read in that script returns the old value
-- `MenuAction` `enabled` and `checked` reads take about 4.5 ms per action, one by one or through `itemByRange`, where `everyItem()` reads `name`, `area`, or `id` of all 4,219 actions in under 100 ms
-- `placeGuns.loadPlaceGun` fails with "Import failed." in a document opened without a window, and a loaded place gun makes `PLACE_CURSOR_TOOL` the current tool
-- `ToolBox.AFTER_ATTRIBUTE_CHANGED` is `afterAttributeChanged` on the module's `ToolBox`, and `UITools` holds 38 members where `indesign-uxp-types` 2.0.0 declares 36
+- Aggregate `.properties` invokes every getter before isolation is possible; read fields individually on classes with crashing getters
+- Find/Change drop-shadow and inner-shadow `angle`, `distance`, `xOffset`, and `yOffset` getters crash without a native owner
+- Encoders refuse promises returned by storage getters; serialize storage entry `url` via `String`
+- `Panel.visible` writes apply after script return; reads during that script return prior values
+- `MenuAction` `enabled` and `checked` read slowly per action; `everyItem()` reads `name`, `area`, and `id` in one bulk call
+- `placeGuns.loadPlaceGun` fails with `"Import failed."` in a windowless document, and a loaded place gun selects `PLACE_CURSOR_TOOL`
+- `ToolBox.AFTER_ATTRIBUTE_CHANGED` is `afterAttributeChanged` on module `ToolBox`
+- `UITools` holds runtime members beyond `indesign-uxp-types`; read members directly from the module (bundled assistant `indesign.d.ts` is internal)
 
 ## [02]-[SPECIFIERS]
 
-Collection members are specifiers that resolve at each member read, and an unmatched lookup returns a specifier with `isValid` false:
+Collection members are specifiers resolving on each read; unmatched lookups return a specifier with `isValid` false:
 
 ```ts
 import type { InDesignDOMObject } from 'adobe:indesign';
 
-class InDesign extends Context.Service<InDesign>()('@app/indesign/InDesign', {
-    make: (indesign: typeof import('adobe:indesign')) =>
-        Effect.sync(() => {
-            const dom: typeof indesign = Object.create(indesign);
-            const owning =
-                <A>(member: keyof A & string) =>
-                <T>(value: T): value is T & A =>
-                    Predicate.hasProperty(value, 'toSpecifier') && Predicate.hasProperty(value, member);
-            return Object.assign(dom, { owning, host: owning<InDesignDOMObject<unknown>>('toSpecifier') });
-        }),
-}) {
-    static readonly resolve = Effect.fn('InDesign.resolve')(function* (specifier: Specifier) {
-        const [{ app, ScriptLanguage, host }, written] = yield* Effect.all([InDesign, specifier.path]);
-        const identified = (path: string): Option.Option<string> =>
-            Option.flatMap(Schema.decodeUnknownOption(Specifier.FromString)(path), ({ kind, selector, end }) => Option.as(Option.filter(selector, (each) => Option.isNone(end) && Selector.guards.Identified(each)), kind));
-        const resolvePath = (path: string): Option.Option<InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[]> => {
-            const requested = identified(path);
-            return Option.filter(Option.liftThrowable((): unknown => app.doScript('resolve(arguments[0])', ScriptLanguage.JAVASCRIPT, [path]))(), (found): found is InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[] =>
-                Array.ensure<unknown>(found).every((each) => host(each) && each.isValid && (Option.isNone(requested) || Equal.equals(identified(each.toSpecifier()), requested))),
-            );
-        };
-        const missed = (): Unmatched => {
-            const siblings = Array.flatMap(Option.toArray(resolvePath(`${specifier.container}${specifier.separator}${specifier.kind}`)), Array.ensure);
-            return Option.exists(specifier.selector, Selector.guards.Indexed) && Array.isReadonlyArrayNonEmpty(siblings)
-                ? Unmatched.make({ subject: `object among indexes 0 to ${siblings.length - 1}`, query: Option.some(written) })
-                : Unmatched.make({ subject: 'object', query: Option.some(written), candidates: Array.map(siblings, (each) => each.toSpecifier()) });
-        };
-        return yield* Option.match(resolvePath(written), {
-            onSome: (found) => Effect.succeed(specifier.root || Option.isSome(specifier.selector) ? found : Array.ensure(found)),
-            onNone: () => Effect.fail(Option.isSome(specifier.end) ? Unmatched.make({ subject: 'range', query: Option.some(written) }) : missed()),
-        });
+interface SpecifierStep {
+    readonly container: string;
+    readonly separator: '/' | '//';
+    readonly kind: string;
+    readonly selector: Option.Option<{ readonly _tag: 'Index'; readonly index: number } | { readonly _tag: 'Key'; readonly key: string; readonly value: string }>;
+}
+
+interface Specifier {
+    readonly path: string;
+    readonly root: boolean;
+    readonly steps: readonly SpecifierStep[];
+    readonly end: Option.Option<SpecifierStep>;
+}
+
+const owning =
+    <A>(member: keyof A & string) =>
+    <T>(value: T): value is T & A =>
+        Predicate.hasProperty(value, 'toSpecifier') && Predicate.hasProperty(value, member);
+const isDomObject = owning<InDesignDOMObject<unknown>>('toSpecifier');
+
+const idStepKind = (steps: readonly SpecifierStep[], end: Option.Option<SpecifierStep>): Option.Option<string> =>
+    Option.isNone(end)
+        ? Array.last(steps).pipe(
+              Option.filter(({ selector }) => Option.exists(selector, (step) => step._tag === 'Key' && step.key === 'id')),
+              Option.map(Struct.get('kind')),
+          )
+        : Option.none();
+
+const resolve = Effect.fn('InDesign.resolve')(function* (specifier: Specifier, parseSpecifier: (path: string) => Option.Option<Specifier>) {
+    const { app, ScriptLanguage } = yield* InDesign;
+    const readKind = (path: string) => Option.flatMap(parseSpecifier(path), ({ steps, end }) => idStepKind(steps, end));
+    const resolvePath = (path: string): Option.Option<InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[]> => {
+        const requested = readKind(path);
+        const valid = (each: unknown): each is InDesignDOMObject<unknown> => isDomObject(each) && each.isValid && (Option.isNone(requested) || Equal.equals(readKind(each.toSpecifier()), requested));
+        return Option.filter(
+            Option.liftThrowable((): unknown => app.doScript('resolve(arguments[0])', ScriptLanguage.JAVASCRIPT, [path]))(),
+            (found): found is InDesignDOMObject<unknown> | readonly InDesignDOMObject<unknown>[] => (Array.isArray(found) ? found.every(valid) : valid(found)),
+        );
+    };
+    const hasSelector = Array.last(specifier.steps).pipe(Option.exists(({ selector }) => Option.isSome(selector)));
+    return yield* Option.match(resolvePath(specifier.path), {
+        onSome: (found) => Effect.succeed(specifier.root || hasSelector ? found : Array.ensure(found)),
+        onNone: () => Effect.fail(HostError.refused(`resolve ${specifier.path}`)()),
     });
-}
-const Container = Schema.String.check(Schema.isPattern(/(?:^|[^/])$/u));
-const Separator = Schema.Literals(['//', '/']);
-const Kind = Schema.String.check(Schema.isPattern(/^@?[a-z][\w-]*$/u));
-const { Selector } = Reference;
-const Step = Schema.Struct({ container: Container, separator: Separator, kind: Schema.Union([Kind, Schema.Literal('')]), selector: Schema.OptionFromOptionalKey(Selector) });
-const Written = Schema.Union([Schema.TemplateLiteralParser([Container, Separator, Kind, Schema.toEncoded(Selector)]), Schema.TemplateLiteralParser([Container, Separator, Kind])]).pipe(
-    Schema.decodeTo(
-        Schema.toEncoded(Step),
-        SchemaTransformation.transform({
-            decode: ([container, separator, kind, selector]) => ({ container, separator, kind, ...(selector === undefined ? {} : { selector }) }),
-            encode: ({ container, separator, kind, selector }) => (selector === undefined ? ([container, separator, kind] as const) : ([container, separator, kind, selector] as const)),
-        }),
-    ),
-);
-const Root = Schema.Literal('/').pipe(Schema.decodeTo(Schema.toEncoded(Step), { decode: SchemaGetter.succeed({ container: '', separator: '/', kind: '' }), encode: SchemaGetter.succeed('/') }));
-class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol }>('Specifier')({ ...Step.fields, end: Schema.OptionFromOptionalKey(Step) }) {
-    static readonly FromString = Schema.Union([
-        Schema.TemplateLiteralParser(['(', Written, ' to ', Written, ')']).pipe(
-            Schema.decodeTo(Schema.toEncoded(Schema.Struct({ ...Step.fields, end: Step })), SchemaTransformation.transform({ decode: ([, start, , end]) => ({ ...start, end }), encode: ({ end, ...start }) => ['(', start, ' to ', end, ')'] as const })),
-        ),
-        Written,
-        Root,
-    ]).pipe(Schema.decodeTo(this, SchemaTransformation.passthrough()));
-
-    get root(): boolean {
-        return this.kind === '';
-    }
-    get path(): Effect.Effect<string> {
-        return Effect.orDie(Schema.encodeEffect(Specifier.FromString)(this));
-    }
-}
-```
-
-`getElements()` returns each member as its concrete class and throws on an invalid specifier. Reading a native getter (`constructorName`, `length`) with a class prototype as receiver crashes InDesign, and `owning` reads no getter: `Predicate.hasProperty` tests membership through the prototype chain, `toSpecifier` for a DOM object (`host`) and `everyItem` for a collection. `Predicate.hasProperty` alone holds wherever an ancestor prototype holds the name (`name` on any function or `Error`), and `owning` pairs it with `toSpecifier`. Guards for one kind take a member only that kind's prototypes declare (`documentOffset` for `Page`, `itemLayer` for every `PageItem` class). `Specifier.FromString` decodes a saved specifier into container, separator, and last step, or into a start and an end step for the `(<A> to <B>)` range that `findText` hits, `textStyleRanges` members, and `itemByRange` return, the application root `/` into an empty step `root` names, and refuses any other text. `Reference.Selector`, the tagged union every host's specifier steps share, decodes `[@id=<n>]`, `[<n>]`, and `[@name="<name>"]` into `Identified`, `Indexed`, and `Named`. `InDesign.resolve` passes the path to ExtendScript's `resolve` as an argument, compares the `kind` of a lone `[@id=<n>]` step, answers a collection step without a selector as an array, and fails `Unmatched` with sibling specifiers as candidates or, for a missed `[<n>]`, the index span. Empty collections resolve as `undefined`, and `everyItem().getElements()` on a known collection reads an empty array. Supplied source calls native collection methods without computed-member rewriting.
-
-| [INDEX] | [NEED]                     | [FORM]                                             | [REASON]                                      |
-| :-----: | :------------------------- | :------------------------------------------------- | :-------------------------------------------- |
-|  [01]   | Member by position or name | `item(index)`, negative from the end, or a name    | `collection[index]` reads `undefined`         |
-|  [02]   | Every member as an array   | `everyItem().getElements()`                        | Collections have no iterator                  |
-|  [03]   | One field of every member  | `everyItem().<field>`, one call per field          | Array at any count, `properties` reads all    |
-|  [04]   | Same object across reads   | `equals`                                           | Repeated reads differ under `===`             |
-|  [05]   | Address held across calls  | `id`, or `toSpecifier()` after `getElements()`     | `item(index)` specifiers shift on insert      |
-|  [06]   | Address of a text range    | `toSpecifier()`, `Specifier.FromString`, `resolve` | `Character`, `Word`, `Paragraph` have no `id` |
-|  [07]   | Style inside a group       | Specifier steps per group                          | Groups can repeat one style name              |
-|  [08]   | Active document            | `Effect.try` over `app.activeDocument`             | Throws with only windowless documents open    |
-
-- `app.panels` holds a member resolving to nothing, its `item(<index>)` reads `undefined`, and `everyItem()` or a range reads `undefined` in UXP and throws in ExtendScript
-- Removed objects keep their `toSpecifier()`, read `isValid` false, and read `constructorName` empty
-- `toSpecifier()` repeats the access path: `item(index)` positional, `itemByName` `[@name="<name>"]`, `itemByID` and `getElements()` `[@id=<n>]`
-- `resolve` of an `[@id=<n>]` step returns the object with that id whatever class the step names
-- Text specifiers are character spans that name another range after an edit before them, and `parentPage` reads `null` on the pasteboard
-- Parents discriminate on `constructorName` (`Character` for an anchored item, `Spread` or `MasterSpread` for a top-level one)
-- ExtendScript run through `doScript` keeps its own `scriptPreferences`, and reads and writes go through the object `InDesign.resolve` returns
-- `app.selection` throws with no document window open, windowless documents included, where `app.windows.length` reads 0
-
-## [03]-[FIELDS]
-
-Enumerators are objects: `===` between reads of one member is false, `JSON.stringify` yields `{}`, and `String` yields the member name. Each `Enumeration` holds every member under upper snake, camel, and lowercase keys (`CENTER_ALIGN`, `centerAlign`, `centeralign`). Scripts pass native values. JSON inputs decode `{type, member}` to an enumerator and `{specifier}` to the object it resolves, and a string written to a field whose `indesign-uxp-types` setter takes no string to a member of its enumeration or the named object in the document's collection of its class. Every other value passes to the host, which takes a name for a font, swatch, or style field.
-
-Refusals throw one field at a time with the host's expected type ("Expected Unit or Leading enumerator"). Writes assign each decoded value once, keeping literal strings, and records write field by field into a field holding a DOM object (preferences). `JSON.stringify` replacers write enumerators as name, collections as type, specifier, and length, DOM objects as type, specifier, name, and `valid`.
-
-- `indesign-uxp-types` states a field's range as `(Range: <minimum> to <maximum>)` in its doc comment and a collection's element class as `@collection <class>`
-- Enumerators compare through `equals` (`Justification.CENTER_ALIGN.equals(value)`)
-- Members decoding to one value (`FARSI_DIGITS`, `FULL_FARSI_DIGITS`) keep the held member where its decode `Equal.equals` the written member's
-- New members take `add()` with required arguments, then field writes, and `properties` drops each key it refuses
-- `add(record)` throws "Invalid parameter." or "Data is out of range." naming no field, and drops unknown keys and nested record refusals
-- `documents.add(false, undefined, { documentPreferences: { pageWidth, pageHeight } })` sets a page from 1 to 15552 points
-- Existing documents refuse `pageWidth` or `pageHeight` below about 73 points
-- Swatch fields take a swatch name, and style fields a style object
-- `appliedFont` takes a `Font`, `"<family>\t<style>"`, or a family keeping `fontStyle`, and on a style reads a `Font`, family name, or `null`
-- Absent families throw on an `appliedFont` write, and an absent style writes a missing face
-
-## [04]-[TRANSACTIONS]
-
-Throws inside a step roll back every change in every document and record no undo entry. Plugin top-level `app.doScript(<function>, ScriptLanguage.UXPSCRIPT, …)` can hang InDesign on a callback the fenced plugin thread never runs. ExtendScript source-text calls and function calls nested inside a callback complete. Open menus, dialogs, and drags hold a peer call before its callback runs. Each kind of work takes one form:
-
-| [INDEX] | [WORK]                 | [FORM]                                                                |
-| :-----: | :--------------------- | :-------------------------------------------------------------------- |
-|  [01]   | Read                   | DOM call, or ExtendScript source text through `doScript`              |
-|  [02]   | Write with no UXP code | ExtendScript source text under `ENTIRE_SCRIPT` around a function step |
-|  [03]   | Write from a plugin    | Function `doScript` nested in an ExtendScript `$.sleep` call          |
-|  [04]   | Savepoint inside write | Function `doScript` nested in that transaction                        |
-|  [05]   | Rolled-back read       | ExtendScript source text around a throwing function `doScript`        |
-|  [06]   | Write from a script    | Top-level function `doScript` under `ENTIRE_SCRIPT`                   |
-
-`app.doScript` returns plain objects with scripting property keys alone. Throws return as a plain `Error`: "<name>: <message>" from a function, string throws as text, "Uncaught JavaScript exception: <message>" from source. Value and failure leave through a `Deferred`:
-
-```ts
-const commit = Effect.fn('commit')(function* <A, E, R>(label: string, body: Effect.Effect<A, E, R>) {
-    const { app, SaveOptions, ScriptLanguage, UndoModes } = yield* InDesign;
-    const [opened, done, sync] = [app.documents.everyItem().id, yield* Deferred.make<A, E | HostError>(), Effect.runSyncWith(yield* Effect.context<R>())];
-    yield* Effect.try({ try: (): unknown => app.doScript(() => sync(Effect.andThen(Deferred.into(body, done), Deferred.await(done))), ScriptLanguage.UXPSCRIPT, [], UndoModes.ENTIRE_SCRIPT, label), catch: HostError.refused(label) }).pipe(Effect.catch((error) => Deferred.fail(done, error)));
-    return yield* Deferred.await(done).pipe(Effect.onError(() => Effect.forEach(Array.difference(app.documents.everyItem().id, opened), (id) => Effect.sync(() => app.documents.itemByID(id).close(SaveOptions.NO)), { discard: true })));
 });
 ```
 
-`commit` runs in a script context and returns the body's value or rolled-back typed failure. `Deferred.fail` completes `done` only when `doScript` refused before the body ran. Documents a rolled-back step opened close, found by id difference. Plugins hold one step open with repeated ExtendScript `$.sleep` calls until a peer call enters it and runs inside the sleep.
+`InDesign` wraps `adobe:indesign`, and `parseSpecifier` parses specifier strings (`/<kind>[@id=<n>]`, `[<n>]`, `[@name="<name>"]`, or `(<A> to <B>)` ranges) into `Specifier`. Reading native getters (`constructorName`, `length`) with a class prototype as receiver crashes InDesign; `owning` checks prototype membership via `Predicate.hasProperty` without invoking getters (`toSpecifier` for DOM objects, `everyItem` for collections, `documentOffset` for `Page`, `spreadHidden` for `Spread`, `itemLayer` for `PageItem`). `getElements()` returns concrete classes and throws on invalid specifiers. Empty collections resolve as `undefined`; `everyItem().getElements()` on a known collection returns `[]`.
 
-- Nested `doScript` calls are savepoints inside their outer step, where `document.undo()` throws
+| [INDEX] | [NEED]                     | [FORM]                                         | [REASON]                                    |
+| :-----: | :------------------------- | :--------------------------------------------- | :------------------------------------------ |
+|  [01]   | Member by position or name | `item(index)`, negative from end, or name      | `collection[index]` reads `undefined`       |
+|  [02]   | Every member as array      | `everyItem().getElements()`                    | Collections have no iterator                |
+|  [03]   | One field of every member  | `everyItem().<field>`, one call per field      | Array at any count, `.properties` reads all |
+|  [04]   | Same object across reads   | `equals`                                       | Repeated reads differ under `===`           |
+|  [05]   | Address held across calls  | `id`, or `toSpecifier()` after `getElements()` | `item(index)` specifiers shift on insert    |
+|  [06]   | Address of text range      | `toSpecifier()` and `resolve`                  | `Character`, `Word`, `Paragraph` lack `id`  |
+|  [07]   | Style inside group         | Specifier step per group                       | Groups can repeat one style name            |
+|  [08]   | Active document            | `Effect.try` over `app.activeDocument`         | Throws with only windowless documents open  |
+
+- `app.panels` holds an unresolvable member; `item(<index>)` reads `undefined`, and `everyItem()` throws in ExtendScript
+- Removed objects keep `toSpecifier()`, read `isValid` false, and read empty `constructorName`
+- `toSpecifier()` matches access form: `item(index)` positional, `itemByName` `[@name="<name>"]`, `itemByID` and `getElements()` `[@id=<n>]`
+- ExtendScript `resolve` on `[@id=<n>]` returns any object matching that id regardless of class named in that step
+- Text specifiers are character spans shifting after earlier edits; `parentPage` reads `null` on pasteboard
+- Parents discriminate by `constructorName` (`Character` for anchored items, `Spread` or `MasterSpread` for top-level items)
+- ExtendScript invoked via `doScript` keeps its own `scriptPreferences`
+- `app.selection` throws when `app.windows.length` reads 0 (windowless documents included)
+
+## [03]-[FIELDS]
+
+Enumerators are objects: `===` between reads of one member is false, `JSON.stringify` yields `{}`, and `String` yields the member name. Each `Enumeration` exposes upper snake, camel, and lowercase keys (`CENTER_ALIGN`, `centerAlign`, `centeralign`). Decode `{type, member}` to an enumerator and `{specifier}` to its resolved object; compare enumerators with `equals` (`Justification.CENTER_ALIGN.equals(value)`).
+
+Refusals throw one field at a time with expected type (`"Expected Unit or Leading enumerator"`). Assign each decoded value once, recursing field by field into DOM preference objects. `JSON.stringify` replacers write enumerators by name, collections as type/specifier/length, and DOM objects as type/specifier/name/`valid`.
+
+- `indesign-uxp-types` documents field ranges as `(Range: <min> to <max>)` and collection element classes as `@collection <class>`
+- Distinct enumerator aliases decoding to one value (`FARSI_DIGITS`, `FULL_FARSI_DIGITS`) retain held members matching under `Equal.equals`
+- Create members with `add()` and required arguments, then assign fields; `.properties` silently drops refused keys
+- `add(record)` throws `"Invalid parameter."` or `"Data is out of range."` without naming fields, dropping unknown keys and nested refusals
+- `documents.add(false, undefined, { documentPreferences: { pageWidth, pageHeight } })` accepts 1 to 15552 points
+- Existing documents refuse `pageWidth` or `pageHeight` below 73 points
+- Swatch fields take a swatch name; style fields take a style object
+- `appliedFont` accepts `Font`, `"<family>\t<style>"`, or family name preserving `fontStyle`, and on styles reads `Font`, family string, or `null`
+- Absent font families throw on `appliedFont` writes; absent styles write a missing face
+
+## [04]-[TRANSACTIONS]
+
+Throws inside an undo step roll back every change across open documents and record no undo entry. Top-level plugin `app.doScript(<fn>, ScriptLanguage.UXPSCRIPT, ...)` can hang InDesign on a callback the fenced plugin thread never enters; ExtendScript source calls and nested function calls complete. Open menus, dialogs, and drags block peer calls until dismissed:
+
+| [INDEX] | [WORK]                 | [FORM]                                                              |
+| :-----: | :--------------------- | :------------------------------------------------------------------ |
+|  [01]   | Read                   | DOM call, or ExtendScript source text via `doScript`                |
+|  [02]   | Write with no UXP code | ExtendScript source text under `ENTIRE_SCRIPT` around function step |
+|  [03]   | Write from plugin      | Function `doScript` nested inside ExtendScript `$.sleep` call       |
+|  [04]   | Savepoint inside write | Function `doScript` nested inside outer transaction                 |
+|  [05]   | Rolled-back read       | ExtendScript source text around throwing function `doScript`        |
+|  [06]   | Write from script      | Top-level function `doScript` under `ENTIRE_SCRIPT`                 |
+
+`runInUndoStep` suppresses interaction dialogs, runs a synchronous Effect inside `ENTIRE_SCRIPT`, rethrows failures to trigger host rollback while preserving the typed `Exit`, and closes documents opened during a rolled-back step:
+
+```ts
+const runInUndoStep = Effect.fn('InDesign.runInUndoStep')(function* <A, E, R>(label: string, body: Effect.Effect<A, E, R>) {
+    const { app, SaveOptions, ScriptLanguage, UndoModes, UserInteractionLevels } = yield* InDesign;
+    const services = yield* Effect.context<R>();
+    const opened = app.documents.everyItem().id;
+    yield* preserve(app.scriptPreferences, { userInteractionLevel: UserInteractionLevels.NEVER_INTERACT });
+    let outcome: Option.Option<Exit.Exit<A, E>> = Option.none();
+    const step = Effect.try({
+        try: () =>
+            app.doScript(
+                () => {
+                    const exit = Effect.runSyncExitWith(services)(body);
+                    outcome = Option.some(exit);
+                    Exit.match(exit, {
+                        onSuccess: Function.constVoid,
+                        onFailure: (cause) => {
+                            throw Cause.squash(cause);
+                        },
+                    });
+                },
+                ScriptLanguage.UXPSCRIPT,
+                [],
+                UndoModes.ENTIRE_SCRIPT,
+                label,
+            ),
+        catch: HostError.refused(label),
+    });
+    const exited = yield* step.pipe(
+        Effect.andThen(Effect.suspend(() => Option.match(outcome, { onSome: Effect.succeed, onNone: () => Effect.fail(HostError.refused(label)()) }))),
+        Effect.catch((error) => Option.match(outcome, { onSome: Effect.succeed, onNone: () => Effect.fail(error) })),
+    );
+    return yield* Effect.onError(exited, () =>
+        Effect.forEach(
+            Array.difference(app.documents.everyItem().id, opened),
+            (id) => Effect.sync(() => app.documents.itemByID(id).close(SaveOptions.NO)),
+            { discard: true },
+        ),
+    );
+}, Effect.scoped);
+```
+
+- Nested `doScript` calls act as savepoints inside their outer step, where `document.undo()` throws
 - `document.undoHistory` lists step names newest first
-- Synchronous `doScript` calls after awaited work group the edits after them
-- Writes decode every field before their step opens, and a failed decode opens no step
-- Throws rolling back a plugin step log `Uncaught JS Exception` at error in the UXP log, and a script step logs none
-- Rollback restores documents and app-wide find, change, and export preferences, and leaves `app.scriptPreferences` and files on disk
-- `app.modalState` reads true under the Preferences dialog, where a plugin `doScript` drops its field writes with no error
-- `app.modalState` reads true under an ExtendScript dialog open through `do script`, where writes take effect, and reads return under either
+- Decode every field before opening a step; invalid inputs open no undo step
+- Throws rolling back plugin steps log `Uncaught JS Exception` at error in UXP logs; script steps log none
+- Rollback restores documents and app-wide find/change and export preferences, leaving `app.scriptPreferences` and files on disk intact
+- `app.modalState` reads true under Preferences dialog (plugin `doScript` drops writes silently) and ExtendScript dialogs (writes apply)
 
-ExtendScript writes and rolled-back reads send source text with arguments as data, and a write names its function step with the undo name. Values leave the nested function through outer variables. Catches around a nested throw receive no thrown value, and `done`, set before the throw, tells a rollback from a failure:
+ExtendScript rolled-back reads pass arguments as data and return values through outer variables; catches around nested throws lose thrown values, and `done` separates intentional rollback from failure:
 
 ```ts
 import type { InDesignDOMObject } from 'adobe:indesign';
 
-const based = (target: InDesignDOMObject<unknown>, field: string) =>
+const readBaseProperty = (target: InDesignDOMObject<unknown>, field: string) =>
     InDesign.use(({ app, ScriptLanguage }) =>
         Effect.try({
             try: (): unknown =>
@@ -185,33 +194,23 @@ value`,
     );
 ```
 
-`based` clears overrides on `target` in a step its throw rolls back and returns `field` as styles set it.
-
-- Arguments pass primitives, dates, enumerators, DOM objects, and arrays of them at any depth, and sources resolve specifiers
-- Argument lists holding a DOM object and a string pass the object in every position (`[app, "fullName"]` as `[app, app]`)
-- Sources take specifier strings beside other strings
-- Collections and `everyItem()` arrive as a member array or one member, an empty one undefined, and plain objects with scripting property keys alone
-- DOM objects a rolled-back step returns lose their specifier, and sources return `toSpecifier()` read inside the step
-- ExtendScript assignment of a string to `activePage` crashes InDesign, and a `Page` object assigns
+- Argument lists mixing DOM objects and strings pass the object in every slot (`[app, "fullName"]` arrives as `[app, app]`); pass specifier strings
+- DOM objects returned from a rolled-back step lose their specifier; return `toSpecifier()` read inside the step
+- Assigning a string to `activePage` in ExtendScript crashes InDesign; assign a `Page` object
 
 ## [05]-[PREFERENCES]
 
-`app.scriptPreferences` and app-wide export and find/change preferences are shared with the user's dialogs and persist across scripts and launches. Export and scripting scopes hold every key they write, from defaults and from caller options an export writes after them.
+`app.scriptPreferences`, export preferences, and find/change preferences persist across scripts and sessions. Find/Change scopes save settable fields reading other than `NothingEnum.NOTHING`, reset preferences to `NOTHING` on acquire and release, and restore saved fields on release.
 
-Find/Change scopes save every settable field reading other than `NothingEnum.NOTHING`, reset preferences to `NOTHING` on acquire and release, and restore saved fields onto the object that release reset returns.
-
-- `MeasurementUnits.POINTS` makes every measurement field read and write points, text size and leading included
-- `AutoEnum.AUTO_VALUE` varies units per field by ruler axis and stroke setting, and unit strings (`'9mm'`) parse under every unit
-- Served calls and panel actions hold `enableRedraw` false, `measurementUnit` `POINTS`, and `userInteractionLevel` `NEVER_INTERACT`
-- Scopes holding app-wide `app.scriptPreferences` run under one permit, where overlapping scopes restore each other's writes
-- Reads that change export preferences hold them through `preserve` without a transaction or document undo entry
-- Scripts start at `INTERACT_WITH_ALL`, and an uncaught script throw alerts under it and `NEVER_INTERACT`
-- `NEVER_INTERACT` turns a PDF font embedding refusal into a silent omission
-- `NEVER_INTERACT` completes `createSubsetFont` of a synced face and `menuAction.invoke()` in place of a modal
+- `MeasurementUnits.POINTS` sets every measurement field to points; `AutoEnum.AUTO_VALUE` varies per field; unit strings (`'9mm'`) parse anywhere
+- Plugin commands and panels hold `enableRedraw` false, `measurementUnit` `POINTS`, and `userInteractionLevel` `NEVER_INTERACT` under one permit
+- Reads altering export preferences wrap them with `preserve` without creating a document undo step
+- Scripts start at `INTERACT_WITH_ALL`; uncaught throws alert under `INTERACT_WITH_ALL` and `NEVER_INTERACT`
+- `NEVER_INTERACT` turns PDF font embedding refusals into silent omissions and completes `createSubsetFont` and `menuAction.invoke()` without modals
 
 ## [06]-[GEOMETRY]
 
-`resolve` returns one location in a named coordinate space, independent of ruler units and origin. Top-left and bottom-right anchors give an axis-aligned box for rotated, grouped, anchored, and pasteboard items:
+`resolve` returns coordinates in a named coordinate space independent of ruler units and origin. Top-left and bottom-right outer-stroke anchors give tight axis-aligned spread boxes for rotated, grouped, anchored, and pasteboard items:
 
 ```ts
 import type { Page, PageItem } from 'adobe:indesign';
@@ -224,7 +223,9 @@ class Extent extends Schema.Class<Extent, { readonly brand: unique symbol }>('Ex
                     Extent.make(
                         Struct.makeReducer({ top: Number.ReducerMin, left: Number.ReducerMin, bottom: Number.ReducerMax, right: Number.ReducerMax }).combineAll(
                             Array.map(
-                                Array.flatMap(Array.cartesian(placed, [AnchorPoint.TOP_LEFT_ANCHOR, AnchorPoint.BOTTOM_RIGHT_ANCHOR]), ([each, anchor]): readonly (readonly [number, number])[] => each.resolve([anchor, BoundingBoxLimits.OUTER_STROKE_BOUNDS, CoordinateSpaces.SPREAD_COORDINATES], CoordinateSpaces.SPREAD_COORDINATES)),
+                                Array.flatMap(Array.cartesian(placed, [AnchorPoint.TOP_LEFT_ANCHOR, AnchorPoint.BOTTOM_RIGHT_ANCHOR]), ([each, anchor]): readonly (readonly [number, number])[] =>
+                                    each.resolve([anchor, BoundingBoxLimits.OUTER_STROKE_BOUNDS, CoordinateSpaces.SPREAD_COORDINATES], CoordinateSpaces.SPREAD_COORDINATES),
+                                ),
                                 ([x, y]) => ({ top: y, left: x, bottom: y, right: x }),
                             ),
                         ),
@@ -236,30 +237,27 @@ class Extent extends Schema.Class<Extent, { readonly brand: unique symbol }>('Ex
 }
 ```
 
-`Extent.of` returns spread points with x 0 at a facing-pages spread's spine and at the center of any other spread. Bounds-space anchor forms read anchored items the two-element form misreads. Folding corners keeps a rotated group's box tight where four corners per item overstate it.
-
 - `page.parent.resolve([[0, 0], page.index], CoordinateSpaces.SPREAD_COORDINATES, true)` locates a page's ruler origin in spread space
-- `geometricBounds` orders `[top, left, bottom, right]` in ruler units
-- `page.bounds` reads spread-origin points shifted by `zeroPoint` under every ruler origin
-- Anchored items move at composition, and `parentStory.recompose()` or `document.recompose()` precedes their read
-- `spread.pageItems.everyItem().getElements()` lists front to back, and `page.pageItems` lists its base layer first
-- `effectivePpi` reads per item of `allGraphics`, a bulk `everyItem().effectivePpi` returns `undefined`
-- `marginPreferences.left` is the inside margin on a facing page, and `page.side` names the side
-- Anchor-point `resolve` on a `Spread` reads the spread with its pasteboard, and a spread's pages come from `Extent.of` over those pages
+- `geometricBounds` orders `[top, left, bottom, right]` in ruler units; `page.bounds` reads spread points shifted by `zeroPoint`
+- Call `parentStory.recompose()` or `document.recompose()` before reading anchored item geometry
+- `spread.pageItems.everyItem().getElements()` lists front to back; `page.pageItems` lists base layer first
+- Read `effectivePpi` per item of `allGraphics`; bulk `everyItem().effectivePpi` returns `undefined`
+- `marginPreferences.left` is inside margin on facing pages (`page.side` names which side)
+- Anchor `resolve` on `Spread` includes pasteboard; compute page-only spread extents with `Extent.of` over its pages
 
 ## [07]-[EXPORT]
 
-Export reads app-wide preferences another script left, fails with no throw under `NEVER_INTERACT`, and writes nothing for an input it rejects. `render` holds every key a page, spread, or item export reads and decides success from the written bytes:
+Export reads persistent app-wide preferences, fails silently without throwing under `NEVER_INTERACT`, and writes no file when inputs are rejected:
 
 ```ts
 import type { Page, PageItem, Spread } from 'adobe:indesign';
 
-const render = Effect.fn('render')(function* (found: Page | Spread | PageItem, longestSide: number, file: URL, given: Record.ReadonlyRecord<string, unknown>) {
-    const [dom, { fs }, path] = yield* Effect.all([InDesign, UxpHost, Path.Path]);
-    const { app, ExportFormat, PNGExportRangeEnum, PNGColorSpaceEnum, PNGQualityEnum } = dom;
+const exportPng = Effect.fn('InDesign.exportPng')(function* (found: Page | Spread | PageItem, longestSide: number, nativePath: string, options: Record.ReadonlyRecord<string, unknown>) {
+    const [indesign, { fs }] = yield* Effect.all([InDesign, UxpHost]);
+    const { app, ExportFormat, PNGExportRangeEnum, PNGColorSpaceEnum, PNGQualityEnum } = indesign;
     const { source, placed, range } = Match.value(found).pipe(
-        Match.when(dom.page, (each) => ({ source: each.parent.parent, placed: [each], range: { pageString: `+${each.documentOffset + 1}`, exportingSpread: false } })),
-        Match.when(dom.spread, (each) => ({ source: each.parent, placed: each.pages.everyItem().getElements(), range: { pageString: `+${each.pages.firstItem().documentOffset + 1}`, exportingSpread: true } })),
+        Match.when(indesign.page, (each) => ({ source: each.parent.parent, placed: [each], range: { pageString: `+${each.documentOffset + 1}`, exportingSpread: false } })),
+        Match.when(indesign.spread, (each) => ({ source: each.parent, placed: each.pages.everyItem().getElements(), range: { pageString: `+${each.pages.firstItem().documentOffset + 1}`, exportingSpread: true } })),
         Match.orElse((each) => ({ source: each, placed: [each], range: {} })),
     );
     const { top, left, bottom, right } = yield* Extent.of(...placed);
@@ -275,44 +273,40 @@ const render = Effect.fn('render')(function* (found: Page | Spread | PageItem, l
         exportResolution: (longestSide * 72) / Math.max(right - left, bottom - top),
         ...range,
     };
-    const refused = HostError.refused(`export of ${found.toSpecifier()}`);
-    yield* preserve(app.pngExportPreferences, defaults, [...Struct.keys(defaults), ...Record.keys(given)]);
-    yield* written(app.pngExportPreferences, given);
-    const native = yield* path.fromFileUrl(file);
-    yield* Effect.try({ try: () => source.exportFile(ExportFormat.PNG_FORMAT, native), catch: refused });
-    yield* Effect.filterOrFail(Effect.try({ try: () => fs.readFileSync(file.href).byteLength, catch: refused }), (size) => size > 0, refused);
+    const refused = HostError.refused(`PNG export of ${found.toSpecifier()}`);
+    yield* preserve(app.pngExportPreferences, defaults, [...Struct.keys(defaults), ...Record.keys(options)]);
+    yield* writeFields(app.pngExportPreferences, options);
+    yield* Effect.try({ try: () => source.exportFile(ExportFormat.PNG_FORMAT, nativePath), catch: refused }).pipe(
+        Effect.andThen(Effect.try({ try: () => fs.readFileSync(nativePath).byteLength, catch: refused })),
+        Effect.filterOrFail(Number.isGreaterThan(0), () => refused()),
+    );
 }, Effect.scoped);
 ```
 
-`dom.page` and `dom.spread` are `owning` guards (`documentOffset`, `spreadHidden`). `preserve` holds derived keys and every caller option key, and `written` then writes each option. `exportFile` takes the native path `fromFileUrl` returns, and `fs` the `file:` URL. Pixel size is points times `exportResolution` over 72.
+`indesign.page` and `indesign.spread` are `owning` predicates on `InDesign` checking `documentOffset` and `spreadHidden`, and `UxpHost` supplies `fs`.
 
-- `exportResolution` holds its declared range, a longest side above it clamps to the maximum, and one under it is refused with the side the minimum allows
-- Leftover `pageString` from another script makes a one-page export write nothing unless range and page are set together
-- `exportResolution` persists across launches, and a render with no caller size holds it at 72, one pixel per point
-- `exportFile` on an item ignores the page range and writes nothing for a zero-area item, and `exportingSpread` true exports the whole spread
-- Export composes on its own and leaves out hidden, non-printing, and invisible items
-- Native writes take any absolute path except a file directly in `/tmp` or `/private/tmp`, which fails with "Cannot find the folder"
-
-Whole items export through `PageItem.exportFile`, pages and spreads through `Document.exportFile`. Native item raster extents differ from geometric bounds, and returned image dimensions describe pixels without a derived coordinate transform. Application screenshots retain dialogs, panels, and pasteboard context.
+- `exportResolution` persists across sessions; clamp upper bounds to declared range, refuse targets below minimum, default 72 ppi (one pixel/point)
+- Set `pngExportRange` and `pageString` together to prevent leftover `pageString` values from producing empty exports
+- `PageItem.exportFile` ignores page ranges and writes nothing for zero-area items; exports compose automatically and omit hidden items
+- Native writes accept any absolute path except files directly inside `/tmp` or `/private/tmp` (`"Cannot find the folder"`)
 
 ## [08]-[TEXT]
 
-Text members return a range's first-run value. `textStyleRanges.everyItem().<field>` returns one value per run, a `SpecialCharacters` enumerator for a lone special character:
+Text getters return a range's first-run value; `textStyleRanges.everyItem().<field>` returns one value per run (a `SpecialCharacters` enumerator for lone special characters):
 
 | [INDEX] | [NEED]                       | [FORM]                                             | [REASON]                                      |
 | :-----: | :--------------------------- | :------------------------------------------------- | :-------------------------------------------- |
-|  [01]   | Override presence            | `textHasOverrides(StyleType.PARAGRAPH_STYLE_TYPE)` | Text, paragraph, word hold it, story lacks it |
+|  [01]   | Override presence            | `textHasOverrides(StyleType.PARAGRAPH_STYLE_TYPE)` | Text, paragraph, word hold it; story lacks it |
 |  [02]   | Style applied, overrides cut | `appliedParagraphStyle` assignment                 | Matches `applyParagraphStyle(style)`          |
-|  [03]   | Character overrides kept     | `applyParagraphStyle(style, false)`                | Paragraph-level overrides still go            |
-|  [04]   | Overset characters           | `story.length` less frame `characters.length`      | `overflows` returns a boolean alone           |
+|  [03]   | Character overrides kept     | `applyParagraphStyle(style, false)`                | Paragraph-level overrides clear               |
+|  [04]   | Overset characters           | `story.length` less frame `characters.length`      | `overflows` returns boolean alone             |
 |  [05]   | Anchored object position     | `U+FFFC` in `story.contents`                       | Marker is one character                       |
 
-- GREP styles can leave `appliedCharacterStyle` as `[None]` and keep one `textStyleRange` across different formatting
-- Overlapping GREP rules can render differently from character getters, and readers read `appliedNestedStyles` and rule order, then render
+- GREP styles can leave `appliedCharacterStyle` as `[None]` and keep one `textStyleRange` across mixed formatting; inspect `appliedNestedStyles`
 
 ## [09]-[GREP]
 
-`findWhat`, `grepExpression`, and `changeTo` take native strings unchanged. Invalid expressions can return no matches without throwing.
+`findWhat`, `grepExpression`, and `changeTo` accept native strings unchanged; invalid patterns can return zero matches without throwing:
 
 | [INDEX] | [PATTERN]                    | [GREP_READS]                           | [GREP_FORM]                              |
 | :-----: | :--------------------------- | :------------------------------------- | :--------------------------------------- |
@@ -320,110 +314,96 @@ Text members return a range's first-run value. `textStyleRanges.everyItem().<fie
 |  [02]   | `\p{L}`, `\p{N}`, `\p{P}`    | Lowercase alone, nothing, nothing      | `\p{Letter}`, `\p{Number}`               |
 |  [03]   | `[a-z\p{Lu}]`                | Property as literal characters         | `(?:[a-z]\|\p{Lu})`                      |
 |  [04]   | `^`, `$` inside alternation  | Branch-order-dependent missed matches  | Lookaround per branch                    |
-|  [05]   | `^`, `$` without `m`         | Paragraph start and end                | `(?-m)` opening the pattern              |
+|  [05]   | `^`, `$` without `m`         | Paragraph start and end                | `(?-m)` opening pattern                  |
 |  [06]   | `\d`, `\w`, `\b`             | Unicode digits, letters, boundaries    | Native form, ASCII classes when required |
-|  [07]   | `i`, `s` flags               | No flags, `.` stops at `\r` alone      | `(?i)`, `(?s)` opening the pattern       |
+|  [07]   | `i`, `s` flags               | No flags, `.` stops at `\r` alone      | `(?i)`, `(?s)` opening pattern           |
 |  [08]   | `(?<=\$\|USD)`, `(?<!a\|bc)` | Invalid, alternatives differ in length | `(?:(?<=\$)\|(?<=USD))`, `(?<!a)(?<!bc)` |
 |  [09]   | `(?<=a+)`                    | Invalid, unbounded lookbehind          | `a+\K` in GREP written directly          |
-|  [10]   | `\n`                         | Forced line break U+000A alone         | `\r` ends a paragraph                    |
+|  [10]   | `\n`                         | Forced line break U+000A alone         | `\r` ends paragraph                      |
 
-Searches and changes run in one sequence:
-1. Find and change preferences take `NothingEnum.NOTHING`, then native fields set patterns, formatting, and inclusion options
-2. `findGrep()` returns `Text` subclasses and zero-length `InsertionPoint` matches
-3. Read match text and `paragraphs.everyItem().contents` before changing, with cell and footnote indices counting in their local text
-4. `changeGrep()` can return stale ranges or an empty array after changing text, and its length counts no edits
+GREP search and replacement sequence:
+1. Reset find and change preferences to `NothingEnum.NOTHING`, then assign patterns, formatting, and inclusion options
+2. Call `findGrep()`, returning `Text` subclasses and zero-length `InsertionPoint` hits
+3. Read match text and `paragraphs.everyItem().contents` before mutating (cell and footnote indices count locally)
+4. Call `changeGrep()`, treating its return array as unreliable (can return stale ranges or an empty array)
 
-- Change To takes `$0` through `$9`, `\r`, `\t`, `\n`, `\x{XXXX}`, and `\U`, `\u`, `\L`, and inserts `\1`, `$&`, `${1}`, and `$$` as literal text
-- `saveFindChangeQuery(name, SearchModes.GREP_SEARCH)` stores application preferences, excluding search scope
-- `SearchModes` holds text, GREP, glyph, object, and color modes, and transliterate preferences have no query mode
-- Factory queries sit under `<app.filePath>/Presets/Find-Change Queries/<mode>/<$.locale>/` in GREP, object, and text modes
-- User queries sit under `Find-Change Queries/<mode>/` beside the parent of `app.scriptPreferences.scriptsFolder`
-- `findChangeGrepOptions` holds no case option, and pattern modifiers set case matching
-- Locked-layer and locked-story options permit finding alone, and hidden conditional text stays excluded
-- `nestedGrepStyles.add({ grepExpression, appliedCharacterStyle })` creates rules on paragraph styles and text objects
-- GREP styles inherit through paragraph styles and apply character formatting within paragraphs without changing text
-- Find/Change can match across paragraph returns, and find and change formatting stay apart from pattern text
+- `changeTo` supports `$0`-`$9`, `\r`, `\t`, `\n`, `\x{XXXX}`, `\U`, `\u`, `\L` and inserts `\1`, `$&`, `${1}`, `$$` literally
+- `findChangeGrepOptions` lacks a case flag; use inline modifiers (`(?i)`, `(?-i)`)
+- Locked-layer and locked-story flags allow finding alone; hidden conditional text stays excluded
+- `saveFindChangeQuery(name, SearchModes.GREP_SEARCH)` saves preferences without search scope
+- Factory queries sit under `<app.filePath>/Presets/Find-Change Queries/<mode>/<$.locale>/`; user queries sit beside `scriptsFolder` parent
+- `nestedGrepStyles.add({ grepExpression, appliedCharacterStyle })` attaches inheriting GREP styles to paragraph styles
 
 ## [10]-[FONTS]
 
-`fontFamily` and `fontStyleName` supply face metadata that splitting `Font.name` can misstate. `location` is a file path or a label for a face with no readable file:
+`fontFamily` and `fontStyleName` provide face metadata that splitting `Font.name` can misstate; `location` holds a file path or a non-file label:
 
 ```ts
 import type { Font } from 'adobe:indesign';
 
-const source = Effect.fn('source')(function* (face: Font, characters: string) {
-    const { FontStatus } = yield* InDesign;
-    const subset = temporary(`${face.postscriptName}.otf`).pipe(
-        Effect.tap((path) => Effect.try({ try: () => face.createSubsetFont(characters, path), catch: HostError.refused(path) })),
-        Effect.flatMap(bytes),
+const readFontSource = Effect.fn('InDesign.readFontSource')(function* (face: Font, characters: string, subsetPath: string) {
+    const [{ FontStatus }, { fs }] = yield* Effect.all([InDesign, UxpHost]);
+    const refused = HostError.refused(`subset of ${face.name}`);
+    const readSubset = Effect.try({ try: () => face.createSubsetFont(characters, subsetPath), catch: refused }).pipe(
+        Effect.andThen(Effect.try({ try: () => new Uint8Array(fs.readFileSync(subsetPath)), catch: refused })),
+        Effect.filterOrFail(({ byteLength }) => byteLength > 0, () => refused()),
+        Effect.asSome,
     );
-    return face.status.equals(FontStatus.INSTALLED) ? yield* Effect.filterOrElse(bytes(face.location), Option.isSome, () => subset) : Option.none();
-}, Effect.scoped);
+    return yield* face.status.equals(FontStatus.INSTALLED)
+        ? Effect.filterOrElse(readBytes(face.location), Option.isSome, () => readSubset)
+        : Effect.succeedNone;
+});
 ```
 
-`bytes` reads a file at a path as an `Option`, `none` for a missing one, and `source` recovers a missing original through a subset of `characters` under `NEVER_INTERACT`. Permission failures remain failures. `status` decides first: `app.fonts.itemByName` returns a valid specifier for a face InDesign lacks, and its `location` read throws. `postscriptName` selects one face inside a collection file.
+Check `status` first (`app.fonts.itemByName` returns a valid specifier for missing faces where `location` throws). When the font file is unreadable, `readSubset` recovers bytes for `characters` into a scoped temporary `subsetPath` under `NEVER_INTERACT`. `postscriptName` selects one face inside a font collection.
 
-- `Font.checkOpenTypeFeature(<OpenTypeFeature member>)` reports GSUB and GPOS features alone, and text applies `morx` features it leaves out
-- Variable faces read axes through `designAxesName` and `designAxesValues`, and a subset drops them
-- Every `designAxes*` and `numDesignAxes` read of a static face throws, a bulk read holding one included
-- Application font rows can repeat equal objects, and document and application fonts for one face can compare unequal
-- Point-size changes can reset `opsz`, and size goes before explicit optical-size coordinates
+- `Font.checkOpenTypeFeature(<OpenTypeFeature>)` reports GSUB/GPOS features alone and omits applied `morx` features
+- Variable faces expose `designAxesName` and `designAxesValues` (subsets drop axes); `designAxes*` on static faces throws (bulk reads included)
+- Application fonts can repeat equal faces, and document vs application font objects for one face can compare unequal
+- Point-size writes can reset `opsz`; write point size before explicit optical-size coordinates
 
 ## [11]-[PREFLIGHT]
 
-`document.activeProcess` is one live process per document under its preflight options, and the Preflight panel shows it:
-- `activeProcess` throws "Preflighting is turned off for this document." while `preflightOff` is true
-- InDesign's idle task completes the live process after a change while InDesign is the active application alone, App Nap disabled or not
-- Scripts receive no event marking completion
-- `aggregatedResults` throws "Aggregated Result for this process is not available." while running, else reads `[name, profile, rows]`
-- Rows read `[depth, label, page, info, [key, value][]]`, depth 1 a category, 2 a rule, and 3 an issue with the object kind as label
-- Rows are empty exactly when the process found no issue
-- Rule labels hold their issue count ("Overset text (1)")
-- `processResults` text and `aggregatedResults` rows name no object specifier
-- `preflightWorkingProfile` writes apply to the live process at once
-- Profiles resolve by name over `app.preflightProfiles.everyItem().getElements()`, and `itemByName('[Basic]')` reads invalid
-- `app.preflightProcesses.add(document, profile)` ignores document preflight options and takes no argument for them
-- `waitForProcess()` turns preflight off and on for the application and every open document, and returns false once finished
-- `app.preflightProcesses.add` processes finish through `waitForProcess()` with InDesign inactive
-- `activeProcess.waitForProcess()` returns false at once and leaves the live process running
-- `preflightEmbedWorkingProfile` reads on the application alone, a document's `preflightOptions` throws "Invalid object for this request."
+`document.activeProcess` holds one live preflight process per document:
+- `activeProcess` throws `"Preflighting is turned off for this document."` while `preflightOff` is true
+- InDesign's idle task finishes `activeProcess` only while InDesign is the active application (regardless of App Nap), with no completion event
+- `aggregatedResults` throws `"Aggregated Result for this process is not available."` while running, else returns `[name, profile, rows]`
+- Rows hold `[depth, label, page, info, [key, value][]]` (1 category, 2 rule with count, 3 issue kind) and omit specifiers; empty rows mean no issues
+- Resolve profiles over `app.preflightProfiles.everyItem().getElements()` (`itemByName('[Basic]')` reads invalid)
+- `preflightWorkingProfile` writes update the live process at once
+- `app.preflightProcesses.add(document, profile)` ignores document options and completes via `waitForProcess()` while InDesign is inactive
+- `waitForProcess()` disables and re-enables preflight globally and returns `false` on completion
+- `activeProcess.waitForProcess()` returns `false` immediately without waiting
+- `preflightEmbedWorkingProfile` reads on `app` alone (document `preflightOptions` throws)
 
 ## [12]-[SCRIPTS]
 
-Scripts answer through one `script.setResult` call and fire no timers:
-- Script bodies run as one `ENTIRE_SCRIPT` function step named by the label its caller passes, where a throw rolls back and an outer variable keeps its thrown record
-- Clients find each install through Launch Services as an application that opens an `.idjs` URL, and send each request as a `do script` event in `uxpscript`
-- Runners switch to async mode for source holding `async ` before a function or `await ` before an expression, and reply empty before the body runs
-- Runner tests match `async ` and `await ` inside strings and comments, and modules the entry requires escape the test
-- `.idjs` entries sent as a file URL run a `require('./main.js')` bundle beside them synchronously
-- `app.doScript(<source>, ScriptLanguage.UXPSCRIPT)` returns `undefined` at once for source the runner reads as asynchronous
-- Large text source runs nothing, and text source loads a bundle through `new Function('require', readFileSync(path, { encoding: 'utf-8' }))(require)`
-- `fullName`, `filePath`, and `File`-typed fields return promises, where ExtendScript `resolve(<specifier>)[<field>].fsName` reads each synchronously
-- `getTemporaryFolder()` returns a promise, where ExtendScript `Folder.temp.fsName` names the user temporary folder
-- Listeners a script registers fire after its context ended, and reading `handler` or `properties` of one crashes InDesign
-- DOM calls from a continuation after a script returned crash InDesign, and quit events served while a script runs abort it
+UXP scripts answer once through `script.setResult` and fire no timers:
+- Clients discover installs via Launch Services for `.idjs` URLs and dispatch `do script` in `uxpscript`
+- Runners switch to async mode when source contains `async ` or `await ` (strings and comments included) and reply empty; required modules escape
+- `.idjs` files invoked by URL run sibling `require('./main.js')` bundles synchronously
+- Large inline text runs nothing; load bundles via `new Function('require', readFileSync(path, { encoding: 'utf-8' }))(require)`
+- `fullName`, `filePath`, `File` getters, and `getTemporaryFolder()` return promises in UXP
+- ExtendScript `resolve(<specifier>)[<field>].fsName` and `Folder.temp.fsName` read paths synchronously
+- Script listeners survive script exit (reading `handler` or `properties` crashes InDesign); post-return DOM continuations crash InDesign
 
 ## [13]-[PLUGINS]
 
-InDesign runs `main` of every enabled plugin at launch, panel shown or hidden, and timers fire while it is hidden:
-- `host.app` other than `ID` rejects the folder, and panels become Window menu actions where commands and shortcuts bind none
-- Floating panel tabs show `label` alone
-- `addEventListener(<type>, <handler>)` checks `<type>` against the target's `events`, and typings take `InDesignEventMap` keys or any string
-- `adobe:indesign` exports no `InDesignEventMap`, and listeners pass its camelCase keys (`afterSelectionChanged`) as literals
-- Selection views listen to `afterSelectionChanged`, `afterSelectionAttributeChanged` (same objects), and `afterContextChanged` (another front document)
-- `addEventListener` returns the listener an equal type and handler pair holds, and fails 30625 with `captures` true
-- Removing another context's `app.addEventListener` listener reads its `id` and `eventType` alone
-- Unload calls panel handlers with the main thread held in `PluginRuntime::destroy`, where a DOM call, a scope release included, deadlocks InDesign
-- Listeners register as `<plugin id>:<event>`, each registration removing the listener `app.eventListeners.itemByName` finds valid, and hold no release
-- Listeners of an unloaded context stay in `app.eventListeners`, and events firing on them leave later loads and quit unaffected
-- Panel menu toggles call neither `show` nor `hide`, and listeners of a hidden panel keep running their work
-- Menu actions read `id`, `name`, and `area` in bulk
-- `enabled` or `checked` of Character panel actions 26996 to 27015 crashes InDesign, a bulk read included
-- Once a user `ID.json` registry exists InDesign loads its rows alone, and an absolute row `path` loads nothing
-- `UnifiedPluginInstallerAgent --remove` against a running InDesign can hang it in `PluginRuntime::destroy`, and removals run with InDesign quit
+InDesign runs `main` of every enabled plugin at startup regardless of panel visibility, and timers continue running while hidden:
+- `host.app` other than `ID` rejects loading; panels register Window menu actions where commands and shortcuts bind none
+- Floating panel tabs display `label` alone
+- `addEventListener(<type>, <handler>)` checks `<type>` against target `events`; `adobe:indesign` omits `InDesignEventMap`
+- Pass camelCase event literals (`afterSelectionChanged`, `afterSelectionAttributeChanged`, `afterContextChanged`)
+- `addEventListener` with `captures: true` fails with error 30625; removing another context's listener exposes only `id` and `eventType`
+- Unload calls panel handlers on a held main thread (`PluginRuntime::destroy`), deadlocking DOM calls and scope releases
+- Name listeners `<plugin id>:<event>`, remove prior matching listeners on attach, and register no unload release
+- Panel menu toggles invoke neither `show` nor `hide`; hidden panel listeners keep executing
+- Reading `enabled` or `checked` on Character panel actions 26996 to 27015 crashes InDesign (bulk reads included)
+- Once user `ID.json` exists, InDesign loads only its rows (absolute `path` rows load nothing)
+- Run `UnifiedPluginInstallerAgent --remove` only while InDesign is quit
 
-Folders join a running InDesign for one session from a script:
-1. `pluginManager.createPlugin(folder, pluginManager.PLUGIN_TYPE_THIRD_PARTY_V2)` returns the plugin object
-2. `pluginManager.addPlugin(plugin, true)` returns `2` for success
-3. `plugin.showPanel(<panel id>)` from a `.then` callback starts its runtime once the script returned
-4. InDesign restart loads new code for the id, quit unloads the plugin, and `plugin.runtime.load()` or `disablePlugin` during DOM work stops InDesign
+Session-scoped loading from a script:
+1. Call `pluginManager.createPlugin(folder, pluginManager.PLUGIN_TYPE_THIRD_PARTY_V2)`
+2. Call `pluginManager.addPlugin(plugin, true)` (`2` indicates success)
+3. Call `plugin.showPanel(<panel id>)` inside a `.then` callback to start its runtime after the script returns
+4. Restart InDesign to load rebuilt code for that id; avoid `plugin.runtime.load()` or `disablePlugin` during active DOM calls

@@ -1,138 +1,107 @@
 ---
 name: debugging
-description: "Use when code inside an Adobe application misbehaves at runtime and its cause is unproven (wrong value in a UXP plug-in or script, breakpoint that never binds, ExtendScript or Acrobat failure, host hang or crash), covering UXP Developer Tools sessions, reloads, ExtendScript stops, Acrobat failure lines, host logs, and crash reports"
+description: "Use when code inside an Adobe application misbehaves at runtime and its cause is unproven (wrong value in a UXP plugin or script, breakpoint that never binds, ExtendScript or Acrobat failure, host hang or crash), covering UXP Developer Tools sessions, reloads, ExtendScript stops, Acrobat failure lines, host logs, and crash reports"
 ---
 
 # [ADOBE_DEBUGGING]
 
-Covers UXP plug-ins and scripts, ExtendScript, and Acrobat JavaScript inside Photoshop, InDesign, Illustrator, After Effects, Premiere Pro, Media Encoder, and Acrobat on macOS. Use `tool:debugging` for the method, session answers, crash reports, and the report, `typescript:debugging` for js-debug and source maps, and `adobe:coding` for host APIs and manifests.
+Runtime diagnosis for UXP plugins and scripts, ExtendScript, and Acrobat JavaScript inside Adobe applications on macOS.
 
 [REFERENCES]:
-- [01]-[SCRIPTS](references/scripts.md): ExtendScript stops and syntax checks, and Acrobat JavaScript failures
-- [02]-[NATIVE](references/native.md): Native plug-ins, CEP panels, and Photoshop Generator
+- [01]-[SCRIPTS](references/scripts.md): ExtendScript syntax checks, DAP debugging, and Acrobat JavaScript failures
+- [02]-[NATIVE](references/native.md): Native plugins, CEP panels, and Photoshop Generator
 
-## [01]-[ROUTES]
+## [01]-[GATE]
 
-Each question takes one route:
+Verify host readiness before starting a UXP session:
+1. `cat "/Library/Application Support/Adobe/UXP/Developer/settings.json"` prints `{"developer": true}`, else every host rejects development loads
+2. `pgrep -fl "<host>"` confirms host execution; otherwise start it in background with `open -g -a "<host>"`
+3. `lsof +c 0 -nP -iTCP:<port> -sTCP:LISTEN` lists `Adobe\x20UXP\x20Developer\x20Tools` on `port` from `app_prefs.json` (default `14001`)
+4. `jq '{id, host, entrypoints, main}' <build>/manifest.json` confirms plugin id, host target, and entrypoints
+5. Read each built script's `sourceMappingURL`; for external maps, `jq '{sourceRoot, sources}' <map>` confirms `sourceRoot` and `sources`
 
-| [INDEX] | [QUESTION]                                    | [ROUTE]                                 |
-| :-----: | :-------------------------------------------- | :-------------------------------------- |
-|  [01]   | Wrong value or exception in a UXP plug-in     | Plug-in session on the TypeScript line  |
-|  [02]   | Wrong value in a UXP script                   | Script session on its source line       |
-|  [03]   | Fixed source not running in the host          | Reload, then a stop on the fixed line   |
-|  [04]   | Plug-in silent, no stop, no answer            | Host logs before any theory             |
-|  [05]   | Host hangs, crashes, or quits                 | Sample or crash report, then host facts |
-|  [06]   | ExtendScript stop or failure, Acrobat failure | `references/scripts.md`                 |
-|  [07]   | Native plug-in, CEP panel, Generator plug-in  | `references/native.md`                  |
+Host-specific development gates:
+- `app_prefs.json` sits under `~/Library/Application Support/Adobe/Adobe UXP Developer Tool/`
+- Premiere Pro Beta requires `ThirdPartyUseStage` enabled in its Debug Database, else `require("premierepro")` throws in console with no log entry
+- Media Encoder accepts development loads in Beta alone; release builds close the developer socket with code 1008
+- Illustrator requires `EnableThirdPartyUXP` in `AIFeatures.cfg` and at least one `panel` or `command` entrypoint in `manifest.json`
 
-## [02]-[GATE]
+## [02]-[SERVICE]
 
-Facts read before a UXP session, in order:
-1. `cat "/Library/Application Support/Adobe/UXP/Developer/settings.json"` prints `{"developer": true}`, else every host refuses a development load
-2. `applications` of server `atelier` lists the host running, else `applications` `open` with `activate` false
-3. `lsof +c 0 -nP -iTCP:<port> -sTCP:LISTEN` lists one listener, `Adobe\x20UXP\x20Developer\x20Tools`, where `<port>` is `port` of `~/Library/Application Support/Adobe/Adobe UXP Developer Tool/app_prefs.json`, else 14001
-4. `jq '{id, host, entrypoints, main}' <build>/manifest.json` names the plug-in and its host
-5. Read each built script's `sourceMappingURL`. For an external map, `jq '{sourceRoot, sources}' <map>` shows the source paths and root
-
-Host gates beside the Illustrator rows of `adobe:coding`:
-- Premiere Pro Beta needs `ThirdPartyUseStage` true in its Debug Database, else `require("premierepro")` throws in the plug-in console and in no log
-- Media Encoder takes development loads in its Beta alone, as the service closes a release Media Encoder connection with code 1008
-
-## [03]-[SERVICE]
-
-UXP Developer Tools (UDT) runs the UXP developer service on `127.0.0.1:<port>`, announced over Adobe's Vulcan bus as endpoint `UTDS`, and hosts dial it. Tool clients speak JSON over `ws://127.0.0.1:<port>/socket/cli`:
-- `didAddRuntimeClient {id, app}` names each host. The initial list ends at `didCompleteConnection`
-- `app` holds `appId` (manifest `host.app`), `appName`, `appVersion`, `uxpVersion`, and `supportedFeatures`
-- Clients send `{"command": "proxy", "clientId": <id>, "requestId": <n>, "message": {"command": "Plugin", "action": "<action>"}}` with the action's fields in `message`
-- Replies carry `{"command": "reply", "requestId": <n>}` with result fields or an `error`
-- `load` with `"params": {"provider": {"type": "disk", "path": "<build>"}}` and `"breakOnStart": false` answers `pluginSessionId`, as a load held at start-up hangs Media Encoder
-- `debug`, `reload`, and `unload` take `pluginSessionId`, and `debug` answers `wsdebugUrl` as `ws=127.0.0.1:<port>/socket/cdt/<session>`
-- Service sends `hostAppLog {details: {level, message, appInfo}}` per UXP log line of each host, `didPluginUnloaded {plugin}` when a host drops a plug-in, and `didRemoveRuntimeClient` when a host leaves
+UXP Developer Tools (UDT) serves `127.0.0.1:<port>` over Vulcan endpoint `UTDS`, and hosts dial it. Clients exchange JSON over `ws://127.0.0.1:<port>/socket/cli`:
+- `didAddRuntimeClient {id, app}` announces each connected host (`appId`, `appName`, `appVersion`, `uxpVersion`, `supportedFeatures`)
+- Initial host enumeration ends at `didCompleteConnection`
+- Commands send `{"command": "proxy", "clientId": <id>, "requestId": <n>, "message": {"command": "Plugin", "action": "<action>"}}`
+- Replies hold `{"command": "reply", "requestId": <n>}` with result fields or `error`
+- `load` takes `provider: {"type": "disk", "path": "<build>"}` and `"breakOnStart": false`, returning `pluginSessionId`
+- Setting `breakOnStart: true` on `load` hangs Media Encoder during startup
+- `debug`, `reload`, and `unload` take `pluginSessionId`; `debug` returns `wsdebugUrl` (`ws=127.0.0.1:<port>/socket/cdt/<session>`)
+- Service streams `hostAppLog` per UXP log entry, `didPluginUnloaded {plugin}` on unload, and `didRemoveRuntimeClient` on host exit
 
 Service rules:
-- Start the host before UDT. On macOS, Derang starts UDT in the background when a UXP attach finds no service
-- UDT reads `app_prefs.json` at launch and writes it at quit, so a `port` edit made while UDT runs is lost
-- One debugger holds a session, and a second one (an editor, Chrome DevTools, another agent) replaces the first
-- Hosts keep a departed debugger's inspector session, where a later pause holds the plug-in thread and every load
-- Debuggers wait for `Debugger.disable` before closing the session socket, including after a failed start
-- `reload` keeps the session of `debug` with its enabled debugger and breakpoints, so load-time code stops in the reloaded run
-- Development loads stay after their client leaves, and `unload` refuses a session the running UDT did not load, so a load of that id clears one
-- `Target.setDiscoverTargets` on `/socket/browser_cdt/?adobe-uxp-app-id=<appId>` announces each development load as a `page` target, installed plug-ins none
-- UDT's executable run with `--cdtDebugWsUrl=<wsdebugUrl> --details='{"plugin":{"name":"<id>"},"app":{"name":"<host>","version":"<version>"}}'` opens Adobe's UXP DevTools on one session for a person
+- Open the host before starting UDT (`open -g -a "Adobe UXP Developer Tools"`); UDT rewrites `app_prefs.json` on quit, losing live port edits
+- One CDP client owns each session; await `Debugger.disable` before closing the WebSocket to avoid orphaned paused sessions
+- `reload` preserves the active debug session and breakpoints, allowing load-time code to stop on reload
+- `unload` accepts only sessions loaded by the running UDT; a fresh `load` of that id replaces existing instances
+- `Target.setDiscoverTargets` on `/socket/browser_cdt/?adobe-uxp-app-id=<appId>` lists development loads as `page` targets (installed plugins omitted)
+- UDT run with `--cdtDebugWsUrl=<wsdebugUrl> --details='{"plugin":{"name":"<id>"},"app":{"name":"<host>","version":"<version>"}}'` opens DevTools
 
-## [04]-[UXP_SESSION]
+## [03]-[UXP_SESSION]
 
-Sessions run in order:
-1. `session` `attach` with `uxp` `<build>` and breakpoints in the `.ts` sources loads the plug-in, and the session's end unloads it
-2. Breakpoints read `bound` on their TypeScript line, and a load failure prints as `[stderr] Uncaught Error` output
-3. Trigger the code by its real entry: a menu command, a panel action, a tool call reaching the plug-in, or a host event
-4. `resume` `wait` answers a stop on the TypeScript line
+Run a UXP debugging session in sequence:
+1. Send `load` for `<build>` over `/socket/cli`, then send `debug` with `pluginSessionId` to obtain `wsdebugUrl`
+2. Connect CDP to `wsdebugUrl`, send `Debugger.enable`, set source-mapped `.ts` breakpoints, and send `Runtime.runIfWaitingForDebugger`
+3. Trigger the target path through its real entry (menu command, panel control, or host event)
+4. Inspect frames and variables when `Debugger.paused` fires
 
-Session facts:
-- Sessions hold load-time code until its breakpoints are set, and reload a plug-in that ran it sooner, so that code can run twice
-- Hosts report no script parsed while no debugger was attached, so a plug-in another client loaded binds breakpoints after its next reload
-- Stopped plug-ins hold their host's JavaScript thread, so a tool call that reached the breakpoint answers after `resume`
-- `evaluate` runs at a stop alone, as UXP finds no execution context outside one
-- Stops read named scalars and plain variables: InDesign crashes on a listing of `app` prototype getters, After Effects on an expanded `selectedProperties`
-- Development loads replace every instance of one id, installed or loaded earlier, logging `Devtools: Removing existing plugin with id <id>`
-- Installed plug-ins take no debugger session and bind none of their map sources, so debugging runs a development load of the build
-- InDesign closes debugger sessions before it calls panel unload handlers, so a breakpoint in `hide` or `destroy` never pauses
+Session rules:
+- Hosts emit no `Debugger.scriptParsed` events before attach; reload a loaded plugin to bind breakpoints on load-time code
+- Paused plugins block the host JavaScript thread until resumed; `Runtime.evaluate` executes only while paused
+- Inspect named scalars and plain locals: expanding `app` prototype getters crashes InDesign and expanding `selectedProperties` crashes After Effects
+- Development loads replace running or installed instances of that id (`Devtools: Removing existing plugin with id <id>`)
+- Installed plugins accept no debugger attach; InDesign closes sessions before unload handlers, preventing pauses in `hide` or `destroy`
 
-## [05]-[RELOAD]
+## [04]-[RELOAD_AND_SCRIPTS]
 
-Development loads run new code with no relaunch, and installed plug-ins at the next host launch alone. Reloads run in order:
-1. Rebuild, then `rg -Fq -- '<changed text>' <built script>` exits 0 if the script contains that text
-2. `session` `restart` loads the new build under the same session id, its breakpoints kept
-3. Rerun the failing operation, and a stop on its fixed line shows its new value
+Development builds reload without restarting the host (installed plugins require host restart):
+1. Rebuild `<build>` and verify output contains the edit with `rg -Fq -- '<changed text>' <built script>`
+2. Send `reload` with the existing `pluginSessionId` (breakpoints persist across reload)
+3. Rerun failing operations and confirm updated values at each stop
 
-UXP scripts take a debugger where `supportedFeatures.debugScripts` is true, and elsewhere `execute_script` of server `atelier` answers their failure line:
-- `session` `attach` with `uxp` `<folder>/<script>.idjs` or `.psjs` runs the script to its breakpoints, and its end reads `state: detached`
-- Other clients send `runScript` with `"params": {"provider": {"type": "disk", "path": "<folder>"}, "fileName": "<script>", "userArgs": []}`, its `pluginSessionId` taken by `debug`
-- Hosts hold the script until a debugger sends `Debugger.enable`, then `Runtime.runIfWaitingForDebugger`, and pause it with reason `Break on start`
-- `Runtime.evaluate` waits for that pause, as one sent sooner takes the pause inside its own code
+UXP scripts (`.idjs`, `.psjs`) support debugging where `supportedFeatures.debugScripts` is true:
+- Send `runScript` with `provider: {"type": "disk", "path": "<folder>"}`, `fileName`, `userArgs: []`, then pass `pluginSessionId` to `debug`
+- Hosts hold script execution until CDP sends `Debugger.enable` and `Runtime.runIfWaitingForDebugger`, pausing at `Break on start`
+- Wait for `Break on start` before calling `Runtime.evaluate`, else evaluation steals the entry pause
 
-## [06]-[LOGS]
+## [05]-[LOGS]
 
-Host logs, read before any theory of a silent plug-in:
-- `fd -I -t f UXPLogs ~/Library/Logs/Adobe --changed-within 1h` lists the UXP logs a recent run wrote, as folder names depart from app names
-- Illustrator writes its UXP logs and `AIGeneral.log` under `Adobe Illustrator/<major.minor>/Adobe Illustrator/`
-- `rg -n 'Error|<plugin id>' <log>` reads lines of form `[<time>][<thread>][<level>] [<scope>] <text>`
-- `Trying to connect to uxp devtools cli service running at port <port>` marks each dial of the service by the host
-- `hostAppLog` frames on `/socket/cli` carry each host's UXP log lines as the host writes them
-- UDT writes its service start and failures to `Logs/appLogs-<date>.log` beside `app_prefs.json`
-- `diagnostics` of server `atelier` `{"application": "<name>", "since": <seconds>, "find": "<text>"}` reads UXP logs, reports, samples, and unified log
+Read host logs before hypothesizing on silent plugins:
+- `fd -I -t f UXPLogs ~/Library/Logs/Adobe --changed-within 1h` locates recent UXP log files
+- Illustrator writes UXP logs and `AIGeneral.log` under `~/Library/Logs/Adobe/Adobe Illustrator/<major.minor>/Adobe Illustrator/`
+- `rg -n 'Error|<plugin id>' <log>` reads `[<time>][<thread>][<level>] [<scope>] <text>` entries
+- `Trying to connect to uxp devtools cli service running at port <port>` in UXP logs confirms host dial attempts
+- `hostAppLog` frames on `/socket/cli` stream UXP logs live; UDT writes startup and port errors to `Logs/appLogs-<date>.log` beside `app_prefs.json`
+- Query macOS unified logs with `log show --last 10m --predicate 'process CONTAINS "<host>"'`
 
-## [07]-[HOST_FAILURES]
+## [06]-[HOST_FAILURES]
 
-Host facts beside the crash method of `tool:debugging`:
-- Launch freeze with UDT listening -> quit UDT, let its host finish launching, then open UDT again
-- `sample <pid> 1 -file <scratch>/<host>.txt` reads an Adobe host with no entitlement
-- InDesign unload hang -> the sample shows its main thread in `PluginRuntime::destroy`, a DOM call in a release path `adobe:coding` names
-- Adobe Crash Processor deletes a new `.ips` soon after a crash, so `cp` it from `~/Library/Logs/DiagnosticReports/` to `<scratch>` before a relaunch
-- Adobe frames carry a module and an offset and no symbol, so a cause in Adobe code stays unproven from frames alone
-- InDesign quit crash `EXC_BAD_ACCESS` in `__dynamic_cast` under `VulcanMessage5.dylib` says nothing of the plug-in
-- After Effects opens `Crash Repair Options` at the launch after a crash, answered by `act` of server `atelier` with key `return` (Continue)
-- `-1712` from a tool call -> a modal dialog or a stopped debugger holds the host: `view` of server `atelier` shows a modal, `session` `list` a stop
+- Startup freeze with UDT listening -> quit UDT, wait for host startup to complete, then start UDT again
+- `sample <pid> 1 -file <out>/<host>.txt` captures hang stacks on Adobe hosts without `get-task-allow`
+- InDesign unload hang -> `sample` shows main thread in `PluginRuntime::destroy`, caused by a DOM call during unload or scope release
+- Adobe Crash Processor deletes new `.ips` reports rapidly; copy from `~/Library/Logs/DiagnosticReports/` immediately before restarting
+- Adobe binary frames hold module and offset without symbols; InDesign quit `EXC_BAD_ACCESS` in `VulcanMessage5.dylib` is unrelated to plugins
+- After Effects displays `Crash Repair Options` on the next start after a crash (dismiss with Return for Continue)
+- Apple event `-1712` timeout -> modal dialog or paused debugger blocks the host; check open dialogs and active CDP pauses
 
-## [08]-[BRANCHES]
+## [07]-[BRANCHES]
 
-- Breakpoint `pending` after a load -> map sources fail from `<build>`: fix its map, never debug a copy elsewhere
-- Breakpoint `bound` and no stop after the trigger -> code not reached: read host logs, then move the breakpoint up its call path
-- Session `detached` after a reload by another client -> `session` `restart`
-- Host crash during a stop -> keep its report, relaunch, and stop again reading named scalars alone
-- `require("<host>")` throwing in the plug-in console -> a host gate missing
-- No `didAddRuntimeClient` for the manifest's `host.app` -> host closed, its gate off, or its UXP log dialing another port
-- Another process on `<port>` at UDT's launch -> `appLogs-<date>.log` holds `Port <port> is already in use`, and UDT serves nothing until it quits and relaunches with the port free
-- `load` answered with an `error` -> host refused the manifest, named in its UXP log
-- `load` unanswered within seconds -> a modal dialog, an earlier instance of the id held paused, or Illustrator's entry point refusal
-- `runScript` refused with `Plugin run script timed out` -> busy host: `act` of server `atelier` cancels the script dialog, then attach again
-- Illustrator's entry point refusal logs `no supported entry points in plugin` to `AIGeneral.log` and never answers the load
-
-## [09]-[PROOF]
-
-1. Rerun the failing operation in its running host, where a stop on its fixed line shows a corrected value or its tool call returns an expected one
-2. Install `<build>`, relaunch its host, rerun the operation, and read no `Error` line of the plug-in in its UXP log
-
-Report fields beside the block of `tool:debugging`:
-- Host: application, build, and UXP version from `didAddRuntimeClient` or the UXP log
-- Build: manifest id and map file of the session
+- Breakpoint stays `pending` after load -> source map paths fail from `<build>`; fix build source maps
+- Breakpoint `bound` without pausing -> path unreached; inspect UXP logs and place an earlier breakpoint on the call path
+- Session disconnects after external reload -> send `debug` on the new session and reattach CDP
+- Host crashes during inspection -> copy `.ips` report, restart host, and inspect named scalars alone
+- `require("<host>")` throws in console -> host development gate disabled
+- Host missing from `didAddRuntimeClient` -> host closed, gate disabled, or UXP log dialing another port
+- Port conflict on UDT start -> `appLogs-<date>.log` prints `Port <port> is already in use`; free the port and restart UDT
+- `load` returns `error` -> host rejected `manifest.json` (reason recorded in UXP log)
+- `load` hangs without reply -> modal dialog open, paused prior session, or Illustrator refusal (`no supported entry points` in `AIGeneral.log`)
+- `runScript` times out (`Plugin run script timed out`) -> cancel active host script dialog and retry

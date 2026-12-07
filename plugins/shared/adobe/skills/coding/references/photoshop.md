@@ -1,80 +1,102 @@
 # [PHOTOSHOP]
 
-Photoshop's UXP DOM uses Action Manager descriptors. `action.batchPlay` plays changes inside one modal scope and reads anywhere, and replies with one descriptor per command. Apple event `do javascript` runs ExtendScript, where `new Function` of bad syntax answers `undefined` where `eval` throws, and an `undefined` last value answers as text.
+Photoshop's UXP DOM wraps Action Manager descriptors. `action.batchPlay` executes mutations inside a modal scope and reads anywhere, returning one descriptor per command. Apple event `do javascript` runs ExtendScript, where `new Function` on invalid syntax answers `undefined` while `eval` throws, and an `undefined` last value answers as text.
 
 ## [01]-[MODAL_SCOPES]
 
-`core.executeAsModal` holds Photoshop's one modal scope for a body, and a refused command resolves as an error descriptor in the reply array:
+`core.executeAsModal` holds Photoshop's sole modal scope for an async callback, and refused commands resolve as error descriptors in the reply array:
 
 ```ts
-import { action, app, core } from 'photoshop';
+import { action, app, core } from 'adobe:photoshop';
 import type { ActionDescriptor, ExecutionContext } from 'photoshop/dom/CoreModules';
 
-const REJECTIONS = { Cancelled: 2, Unavailable: 9 } as const;
-const Rejected = Schema.Struct({ number: Schema.Union(Record.collect(REJECTIONS, (tag, code) => Schema.Literal(code).transform(tag))) });
+const Rejected = Schema.Struct({ number: Schema.Literals([2, 9]).transform(['Cancelled', 'Unavailable']) });
+const ErrorDescriptor = Schema.Struct({ _obj: Schema.Literal('error'), message: Schema.String, result: Schema.Int });
 
-const played = (commands: ActionDescriptor[]) =>
-    Effect.flatMap(Effect.tryPromise({ try: () => action.batchPlay(commands, {}), catch: HostError.refused(Array.map(commands, Struct.get('_obj')).join(', ')) }), (replies) =>
-        Option.match(
-            Array.findFirst(Array.zip(commands, replies), ([{ _obj: command }, reply]) => Option.map(Schema.decodeUnknownOption(Schema.Struct({ _obj: Schema.Literal('error'), message: Schema.String, result: Schema.Int }))(reply), HostError.refused(command))),
-            { onNone: () => Effect.succeed(replies), onSome: Effect.fail },
-        ),
+const playCommands = (commands: ActionDescriptor[]) =>
+    Effect.flatMap(
+        Effect.tryPromise({ try: () => action.batchPlay(commands, {}), catch: HostError.refused(Array.map(commands, Struct.get('_obj')).join(', ')) }),
+        (replies) =>
+            Option.match(
+                Array.findFirst(Array.zip(commands, replies), ([{ _obj: command }, reply]) => Option.map(Schema.decodeUnknownOption(ErrorDescriptor)(reply), HostError.refused(command))),
+                { onNone: () => Effect.succeed(replies), onSome: Effect.fail },
+            ),
     );
-const cancelled = (context: ExecutionContext) =>
+
+const awaitCancel = (context: ExecutionContext) =>
     Effect.callback<never>((resume) => {
         Object.assign(context, { onCancel: () => resume(Effect.interrupt) });
         return Effect.sync(() => Object.assign(context, { onCancel: undefined }));
     });
-const modal = <A, E, R>(commandName: string, body: (context: ExecutionContext) => Effect.Effect<A, E, R>) =>
-    Effect.flatMap(Effect.context<R>(), (services) =>
-        Effect.flatten(
-            Effect.tryPromise({
-                try: (signal) => core.executeAsModal((context) => Effect.runPromiseExitWith(services)(Effect.raceFirst(body(context), cancelled(context)), { signal }), { commandName }),
-                catch: (cause) => Option.match(Schema.decodeUnknownOption(Rejected)(cause), { onNone: () => HostError.refused(commandName)(cause), onSome: ({ number: _tag }) => HostError.make({ reason: { _tag }, subject: commandName, cause }) }),
+
+const runAsModal = Effect.fnUntraced(function* <A, E, R>(commandName: string, body: (context: ExecutionContext) => Effect.Effect<A, E, R>) {
+    const [services, outcome] = yield* Effect.all([Effect.context<R>(), Deferred.make<A, E>()]);
+    yield* Effect.tryPromise({
+        try: (signal) =>
+            core.executeAsModal(
+                (context) =>
+                    Effect.runPromiseWith(services)(
+                        Effect.raceFirst(body(context), awaitCancel(context)).pipe(Deferred.into(outcome), Effect.asVoid),
+                        { signal },
+                    ),
+                { commandName },
+            ),
+        catch: (cause) =>
+            Option.match(Schema.decodeUnknownOption(Rejected)(cause), {
+                onNone: () => HostError.refused(commandName)(cause),
+                onSome: ({ number: _tag }) => HostError.of({ _tag }, commandName)(cause),
             }),
-        ),
-    );
-const committed = <A, E, R>(name: string, body: Effect.Effect<A, E | HostError, R>) =>
-    modal(name, ({ hostControl }) =>
-        app.documents.reduce<Effect.Effect<A, E | HostError, R>>(
-            (inner, { id }) =>
-                Effect.acquireUseRelease(
+    });
+    return yield* Deferred.await(outcome);
+});
+
+const runWithHistory = <A, E, R>(name: string, body: Effect.Effect<A, E | HostError, R>) =>
+    runAsModal(name, ({ hostControl }) =>
+        Effect.forEach(
+            app.documents,
+            ({ id }) =>
+                Effect.acquireRelease(
                     Effect.tryPromise({ try: () => hostControl.suspendHistory({ documentID: id, name }), catch: HostError.refused(`suspendHistory of document ${id}`) }),
-                    () => inner,
-                    (suspension, exit) => Effect.tryPromise({ try: () => hostControl.resumeHistory(suspension, Exit.isSuccess(exit)), catch: HostError.refused(`resumeHistory of document ${id}`) }),
+                    (suspension, exit) =>
+                        action.validateReference({ _ref: 'document', _id: id })
+                            ? Effect.tryPromise({ try: () => hostControl.resumeHistory(suspension, Exit.isSuccess(exit)), catch: HostError.refused(`resumeHistory of document ${id}`) }).pipe(Effect.orDie)
+                            : Effect.void,
                 ),
-            body,
-        ),
+            { discard: true },
+        ).pipe(Effect.andThen(body), Effect.scoped),
     );
 ```
 
-`played` fails with the first refused command's error descriptor. `committed` runs `body` under one suspended history state per open document, or unsuspended with none open. Each resume commits on success and drops every change on failure or interruption, and a refused resume fails `HostError`. Suspensions left open commit when their body resolves. `modal` runs its body on the caller's services and passes its `signal`, and an interrupted caller interrupts the body. `Effect.raceFirst` resumes with the first exit, and a progress-window cancel interrupts the body through `onCancel`. `Rejected` decodes documented rejection codes into `Cancelled` and `Unavailable`, and every other rejection stays `Refused`. `Effect.flatten` unwraps the `Exit` the body returns as a value.
+`playCommands` fails on the first refused command descriptor. `runAsModal` pipes body outcomes into a `Deferred`, keeping the callback typed `Promise<void>` for `@types/photoshop` without casts, preserving typed failures past Photoshop's error stringification, and interrupting on caller cancellation or progress-window `onCancel`. `runWithHistory` acquires one history suspension per open document inside `Effect.scoped`, commits on success, rolls back on failure or interruption, and guards `resumeHistory` with `action.validateReference` when `body` closes a document.
 
-| [INDEX] | [CALL]                                                    | [REPLY]                                                         |
-| :-----: | :-------------------------------------------------------- | :-------------------------------------------------------------- |
-|  [01]   | Command, DOM setter, or method outside a scope            | Throws `number` 1000 naming the first event it plays            |
-|  [02]   | Unknown command, or `get`, `set`, `select` of no element  | `result` -25920, reply array ends at that command               |
-|  [03]   | `hide` of no element                                      | `result` -25922                                                 |
-|  [04]   | `multiGet` of a closed document or a missing property     | `result` -25923                                                 |
-|  [05]   | Dialog cancelled, or refusal alert closed under `display` | `result` -128 with an empty `message`                           |
-|  [06]   | Modal scope another plugin holds                          | Rejects `number` 9 after `timeOut` (1 s default) unless freed   |
-|  [07]   | `executeAsModal` inside a body                            | Runs nested in its outer scope with a context of its own        |
-|  [08]   | Cancel on the progress window                             | `onCancel` runs, awaited plays throw, rejects `number` 2        |
-|  [09]   | Body rejecting with an `Error`                            | `executeAsModal` rejects with its string, other values as given |
+| [INDEX] | [CALL]                                                 | [REPLY]                                                         |
+| :-----: | :----------------------------------------------------- | :-------------------------------------------------------------- |
+|  [01]   | Command, DOM setter, or method outside modal scope     | Throws `number` 1000 naming first played event                  |
+|  [02]   | Unknown command, or `get`/`set`/`select` of no element | `result` -25920, reply array stops at that command              |
+|  [03]   | `hide` of no element                                   | `result` -25922                                                 |
+|  [04]   | `multiGet` of closed document or missing property      | `result` -25923                                                 |
+|  [05]   | Dialog cancelled, or alert closed under `display`      | `result` -128 with empty `message`                              |
+|  [06]   | Modal scope held by another plugin                     | Rejects `number` 9 after `timeOut` (1 s default) unless freed   |
+|  [07]   | `executeAsModal` nested inside modal body              | Runs nested inside outer scope with own context                 |
+|  [08]   | Cancel on progress window                              | `onCancel` runs, awaited plays throw, rejects `number` 2        |
+|  [09]   | Body rejecting with `Error`                            | `executeAsModal` rejects with error text; other values pass raw |
 
-- `resumeHistory({ ...suspension, finalName }, true)` renames the state at commit, and a suspension holding no change records no state
-- Plays outside a suspension record one state each under Photoshop's name (`New Layer`, `Master Opacity Change`) and stay when their body throws
+- `resumeHistory({ ...suspension, finalName }, true)` renames states at commit; unchanged suspensions record nothing, open ones auto-commit
+- Plays outside a suspension record individual Photoshop states (`New Layer`, `Master Opacity Change`) and persist after throws
 - `Document.suspendHistory(callback, name)` wraps both calls in `executeAsModal`, passes `document` for `hostControl`, and resolves `undefined`
-- `interactive: true` scopes open `display` dialogs and no progress window, which other scopes open after a delay and fill from `reportProgress`
-- `executeAsModal` resolves with its target's value, where `@types/photoshop` types `Promise<void>`
+- `interactive: true` scopes permit `display` dialogs and hide progress windows; other scopes display delayed progress via `reportProgress`
 
 ## [02]-[DESCRIPTORS]
 
-Descriptors are plain records in Action JSON, and one `multiGet` returns named properties of every element under a target:
+Descriptors are plain Action JSON records; one `multiGet` reads named fields across every matching target outside any modal scope:
 
 ```ts
-const layers = (documentID: number) =>
-    played([
+const LayerList = Schema.Tuple([
+    Schema.Struct({ list: Schema.Array(Schema.Struct({ layerID: Schema.Int, name: Schema.String, visible: Schema.Boolean })) }),
+]);
+
+const readLayers = (documentID: number) =>
+    playCommands([
         {
             _obj: 'multiGet',
             _target: { _ref: 'document', _id: documentID },
@@ -82,12 +104,12 @@ const layers = (documentID: number) =>
             options: { failOnMissingProperty: false, failOnMissingElement: false },
         },
     ]).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ list: Schema.Array(Schema.Struct({ layerID: Schema.Int, name: Schema.String, visible: Schema.Boolean })) })]))),
+        Effect.flatMap(Schema.decodeUnknownEffect(LayerList)),
         Effect.map(([{ list }]) => list),
     );
 ```
 
-`layers` runs outside every modal scope and fails with an error descriptor as cause for a closed document. `index: 1` starts above a background layer, `count: -1` runs to the last element, and `failOnMissingProperty: false` omits an absent property.
+`index: 1` starts above any background layer, `count: -1` runs to the final element, and `failOnMissingProperty: false` omits absent fields.
 
 | [INDEX] | [VALUE]     | [FORM]                                                             |
 | :-----: | :---------- | :----------------------------------------------------------------- |
@@ -97,92 +119,86 @@ const layers = (documentID: number) =>
 |  [04]   | Reference   | `{ _ref: <class>, _id: <id> }`, outermost container last           |
 |  [05]   | Property    | `[{ _property: <key> }, { _ref: <class>, _id: <id> }]` under `get` |
 |  [06]   | Target      | `{ _ref: <class>, _enum: 'ordinal', _value: 'targetEnum' }`        |
-|  [07]   | Dialog      | `_options: { dialogOptions: 'display' }`, `silent` when absent     |
+|  [07]   | Dialog      | `_options: { dialogOptions: 'display' }`, `silent` when omitted    |
 
-- `_id` names an element across edits, where `_index` and `_name` change as a user edits
+- Use `_id` across edits (`_index` and `_name` shift during user edits)
 - Units are `pixelsUnit`, `pointsUnit`, `percentUnit`, `angleUnit`, `densityUnit`, `distanceUnit`, and `millimetersUnit`
-- Keys are string IDs, and `get` returns keys the Actions panel never records (`targetLayers`, `layerKind`, `documentID`)
-- Each `set` holds only the keys it changes, and keys one preference couples (a color enum and its custom color) go in one descriptor
-- `batchPlay(commands, { synchronousExecution: true })` returns the reply array in place of a promise
-- DOM members play `app.displayDialogs` as `dialogOptions`, default `DialogModes.ERROR` (`'silent'`) returning an error with no alert, where `NONE` (`'dontDisplay'`) shows one
+- `get` exposes keys the Actions panel omits (`targetLayers`, `layerKind`, `documentID`)
+- `set` sends only modified keys, bundling coupled preference keys (a color enum and custom color) together
+- `batchPlay(commands, { synchronousExecution: true })` returns the reply array synchronously
+- DOM calls pass `app.displayDialogs` as `dialogOptions`: `DialogModes.ERROR` (`'silent'`) suppresses alerts while `NONE` (`'dontDisplay'`) shows one
 
 ## [03]-[DOM]
 
-DOM members are JavaScript over descriptors, and a getter plays a synchronous `get`. Setters and methods play `saveDocumentSelection`, a `select` of their target, and their command in one batch that leaves the selection unchanged.
+DOM getters play synchronous `get` descriptors; setters and methods batch `saveDocumentSelection`, target `select`, and the command to preserve selection:
 
-| [INDEX] | [NEED]                        | [FORM]                                       | [REASON]                                           |
-| :-----: | :---------------------------- | :------------------------------------------- | :------------------------------------------------- |
-|  [01]   | Many properties, many targets | One `multiGet`, getters for one read         | One call reads every target                        |
-|  [02]   | Enumeration comparison        | `constants` member under `===`               | Strings, numbers in `SaveOptions` and `SampleSize` |
-|  [03]   | Preference read or write      | `app.preferences` member, writes in a scope  | Members play an application `get` or `set`         |
-|  [04]   | Tool selection                | `select` of `{ _ref: <tool ID> }` in a scope | `app.currentTool` is a getter of a `Tool`          |
-|  [05]   | Element by name               | `getByName`, then a null check               | Returns `null` for no match                        |
-|  [06]   | Element held across edits     | Its DOM object or `id`                       | One object per id, members of a deleted one throw  |
+| [INDEX] | [NEED]                        | [FORM]                                     | [REASON]                                           |
+| :-----: | :---------------------------- | :----------------------------------------- | :------------------------------------------------- |
+|  [01]   | Many properties, many targets | One `multiGet`, getters for single reads   | One call reads every target                        |
+|  [02]   | Enumeration comparison        | `constants` member under `===`             | Strings, numbers in `SaveOptions` and `SampleSize` |
+|  [03]   | Preference read or write      | `app.preferences` member, writes in scope  | Plays application `get` or `set`                   |
+|  [04]   | Tool selection                | `select` of `{ _ref: <tool ID> }` in scope | `app.currentTool` is read-only; `getActiveTool`    |
+|  [05]   | Element by name               | `getByName`, then null check               | Returns `null` on miss                             |
+|  [06]   | Element held across edits     | DOM object or `id`                         | One object per id; deleted object members throw    |
 
-- DOM objects hold `typename` typed as their class literal (`'Layer'`, `'TextFont'`, `'Layers'`), the discriminant of a union of DOM classes
-- DOM objects name their container through `document` or `parent` (`null` at top level), and collections extend `Array` with `parent` naming their owner
-- Returned objects derive a specifier: `String.uncapitalize(typename)` names the kind, and `id`, then name or PostScript name, then index the selector
-- `document.layers` and a group's `layers` hold the ids one `getLayerTreeSync` or `getLayerGroupContentsSync` call read
-- `getByName` on a layer list gets each layer's `name`
-- `app.documents` and `app.fonts` play a get at each `length` and index read, and an array method on either plays one list read
-- Preference members reach a subset of application keys, and a `get` of the application property reaches the rest (`guidesPrefs`, `interfacePrefs`)
-- Unlocking a background layer gives it a new `id`, which its DOM object takes
+- DOM objects expose `typename` as class literal (`'Layer'`, `'TextFont'`, `'Layers'`) and parent via `document` or `parent` (`null` at root)
+- Collections extend `Array` with `parent` naming their owner
+- `document.layers` and group `layers` read ids via `getLayerTreeSync` or `getLayerGroupContentsSync`; `getByName` reads each layer's `name`
+- `app.documents` and `app.fonts` play a `get` per `length` or index read, while array methods read the list once
+- Application `get` reaches preference keys absent from `app.preferences` (`guidesPrefs`, `interfacePrefs`)
+- Unlocking a background layer assigns a new `id` that its DOM object adopts
 
-Members answer failures in their own form:
+DOM failure behaviors:
 
-| [INDEX] | [CASE]                                                                      | [ANSWER]                                                  |
-| :-----: | :-------------------------------------------------------------------------- | :-------------------------------------------------------- |
-|  [01]   | Argument of wrong type or constant, number out of a checked range           | Throws `RangeError` or `Error` naming it, before any play |
-|  [02]   | Number no member checks (`Layer.opacity = 500`)                             | Photoshop clamps it, reading 98.4                         |
-|  [03]   | Error descriptor in a setter reply (`characterStyle.font` of a family name) | Ignored with the value unchanged                          |
-|  [04]   | Error descriptor in an `app.preferences` reply                              | Throws its `message`                                      |
-|  [05]   | Refused `createLayer`, `createTextLayer`, `createLayerGroup`, `groupLayers` | Resolves `null`                                           |
-|  [06]   | Refused `createDocument`                                                    | Throws a fixed message in place of Photoshop's            |
-|  [07]   | `document.paste`                                                            | Resolves `null` without awaiting its play                 |
+| [INDEX] | [CASE]                                                                      | [ANSWER]                                      |
+| :-----: | :-------------------------------------------------------------------------- | :-------------------------------------------- |
+|  [01]   | Wrong argument type, bad constant, or checked range violation               | Throws `RangeError` or `Error` before playing |
+|  [02]   | Unchecked numeric range (`Layer.opacity = 500`)                             | Clamped by Photoshop (reads 98.4)             |
+|  [03]   | Error descriptor in setter reply (`characterStyle.font` of family name)     | Ignored with value unchanged                  |
+|  [04]   | Error descriptor in `app.preferences` reply                                 | Throws descriptor `message`                   |
+|  [05]   | Refused `createLayer`, `createTextLayer`, `createLayerGroup`, `groupLayers` | Resolves `null`                               |
+|  [06]   | Refused `createDocument`                                                    | Throws fixed message hiding Photoshop's error |
+|  [07]   | `document.paste`                                                            | Resolves `null` without awaiting play         |
 
 ## [04]-[EVENTS]
 
-`action.addNotificationListener(events, handler)` calls `handler(event, descriptor)` for each listed event. `removeNotificationListener` with the same names and function removes it:
-- User commands arrive with `_isCommand: true` in the descriptor
-- Plays from a plugin's own modal scope, interactive included, and plays from ExtendScript reach no listener of that plugin
-- `core.addNotificationListener('UI', events, handler)` delivers interface events, and group `'OS'` system ones (`displayConfigurationChanged`)
-- `panelVisibilityChanged` holds `panelID` and `visible` for every panel
+`action.addNotificationListener(events, handler)` invokes `handler(event, descriptor)` per event; `removeNotificationListener` removes matching names and handler:
+- User commands set `_isCommand: true` in the descriptor
+- Plays from a plugin's own modal scope (interactive included) and from ExtendScript trigger no listener in that plugin
+- `core.addNotificationListener('UI', events, handler)` delivers UI events (`panelVisibilityChanged` with `panelID` and `visible`)
+- Group `'OS'` delivers system events (`displayConfigurationChanged`)
 
 ## [05]-[EXPORT]
 
-`document.saveAs` holds `psd`, `psb`, `jpg`, `gif`, `png`, and `bmp`, each taking `(file, options, asCopy)` in a modal scope with a UXP `File` entry:
-- `localFileSystem.getEntryWithUrl('file:<folder>')`, then `createFile(<name>, { overwrite: true })`, gives the entry under `fullAccess`
-- `asCopy` true writes the file and leaves `title` and `path` unchanged
-- `close()` opens a save dialog under default `SaveOptions.PROMPTTOSAVECHANGES`, and `closeWithoutSaving()` in a scope discards changes synchronously
-- `hostControl.registerAutoCloseDocument(documentID)` closes a working document unsaved when its scope ends
-- `save` descriptors take `in: { _path: localFileSystem.createSessionToken(file), _kind: 'local' }`, and plain paths reject "invalid file token used"
-- `exportmanager` serves any plugin outside a modal scope, and `@types/photoshop` omits it
-- `exportImageAsync({ documentID, exportPath, exportOptions, formatOptions, exportTaskID })` writes the file
-- `exportOptions` hold `scaleHorizontal` and `scaleVertical` in percent, and `formatOptions` `{ name: 'png', colorType: 'png24' }`
-- `imaging` calls other than `createImageDataFromBuffer` throw `number` 1000 outside a modal scope, and `putPixels` records one history state
-- `imaging.getPixels` under `targetSize` reads the smallest cache level at least that size, `level` n at 1/2ⁿ scale with `sourceBounds` in its pixels
-- `imaging.encodeImageData` encodes RGB or Grayscale data as JPEG into a `Uint8Array` typed as `number[]`, or base64 text under `base64: true`
+`document.saveAs` exposes `psd`, `psb`, `jpg`, `gif`, `png`, and `bmp` taking `(file, options, asCopy)` in a modal scope with a UXP `File` entry:
+- Create entries under `fullAccess` via `localFileSystem.getEntryWithUrl('file:<folder>')` then `createFile(<name>, { overwrite: true })`
+- `asCopy: true` leaves `title` and `path` unchanged; `close()` prompts under `PROMPTTOSAVECHANGES`, while `closeWithoutSaving()` discards at once
+- `hostControl.registerAutoCloseDocument(documentID)` closes working documents unsaved when the modal scope ends
+- `save` descriptors take `in: { _path: localFileSystem.createSessionToken(file), _kind: 'local' }`; plain paths reject `"invalid file token used"`
+- `exportmanager` (omitted from `@types/photoshop`) runs outside modal scopes via `exportImageAsync`
+- `exportImageAsync` takes `{ documentID, exportPath, exportOptions, formatOptions, exportTaskID }` (`scaleHorizontal`, `scaleVertical`, `png24`)
+- `imaging` calls other than `createImageDataFromBuffer` throw `number` 1000 outside a modal scope, and `putPixels` adds a history state
+- `imaging.getPixels` with `targetSize` reads the smallest cache level at least that size (`level` `n` at 1/2^n scale)
+- `imaging.encodeImageData` outputs JPEG as `Uint8Array` (typed `number[]`) or base64 text under `base64: true`
 
 ## [06]-[FONTS]
 
-One `get` of the application property `fontList` returns parallel arrays `fontName`, `fontPostScriptName`, `fontFamilyName`, and `fontStyleName`:
-- `app.fonts.getByName(<PostScript name>)` plays one `findFontByName` and returns a `TextFont` or `null`
-- `characterStyle` and `paragraphStyle` getters read the first style run of `textKey`, then its `baseParentStyle`
-- `characterStyle.font` reads and writes a PostScript name
-- DOM text sizes are pixels and `textKey` sizes points, `textStyle.size` holding DOM `size` times 72 over resolution
+One `get` of application property `fontList` returns parallel arrays `fontName`, `fontPostScriptName`, `fontFamilyName`, and `fontStyleName`:
+- `app.fonts.getByName(<PostScript name>)` plays `findFontByName`, returning `TextFont` or `null`
+- `characterStyle` and `paragraphStyle` read the first `textKey` run then `baseParentStyle`; `characterStyle.font` takes a PostScript name
+- DOM text sizes are pixels and `textKey` sizes are points (`textStyle.size = domSize * 72 / resolution`)
 
 ## [07]-[PLUGINS]
 
-Manifest host data decides when Photoshop loads a plugin and which calls need a scope:
+Manifest `host.data` controls plugin loading and modal enforcement:
 
-| [INDEX] | [KEY]                     | [EFFECT]                                                                                          |
-| :-----: | :------------------------ | :------------------------------------------------------------------------------------------------ |
-|  [01]   | `host.data.apiVersion: 2` | Changes to documents, interface, or preferences need a modal scope, default at every `minVersion` |
-|  [02]   | `host.data.loadEvent`     | `main` runs at launch under `"startup"`, at first use under `"use"`                               |
+| [INDEX] | [KEY]                     | [EFFECT]                                                                          |
+| :-----: | :------------------------ | :-------------------------------------------------------------------------------- |
+|  [01]   | `host.data.apiVersion: 2` | Document, UI, and preference writes require modal scopes (default on every build) |
+|  [02]   | `host.data.loadEvent`     | Runs `main` at startup under `"startup"`, at first use under `"use"`              |
 
 - `host.data.enableMenuRecording` records `command` entrypoints as Action steps
-- Load runs panel `create` and `show`, and quit runs panel `hide`, panel `destroy`, then plugin `destroy`, whether the panel shows or not
-- Showing or hiding a panel calls no handler, and its `uxpcommand` event holds `commandId` `uxpshowpanel` or `uxphidepanel`
-- `.psjs` scripts run once users confirm a JavaScript load warning, write absolute `fs` paths, and throw `EvalError` for `eval` and `new Function`
-- `require('uxp').script.executionContext` of a `.psjs` script holds `hostControl`, `reportProgress`, and `onCancel`
-- `Object.keys(require('uxp').script)` reads empty
+- Load runs panel `create` and `show`; quit runs panel `hide`, `destroy`, then plugin `destroy` regardless of visibility
+- Toggling panel visibility fires `uxpcommand` (`uxpshowpanel`, `uxphidepanel`) without calling handlers
+- `.psjs` scripts require user confirmation on JavaScript load warnings, allow absolute `fs` writes, and throw `EvalError` on `eval` or `new Function`
+- `require('uxp').script.executionContext` exposes `hostControl`, `reportProgress`, and `onCancel`; `Object.keys(require('uxp').script)` reads empty
