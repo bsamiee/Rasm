@@ -3,11 +3,11 @@ import { isAbsolute, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { getCallSites } from 'node:util';
-import { Array, Cause, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REPORTS: Readonly<Record<string, string>> = { html: 'playwright-report', blob: 'blob-report', perfetto: 'test-results' };
+const REPORTS: Record.ReadonlyRecord<string, string> = { html: 'playwright-report', blob: 'blob-report', perfetto: 'test-results' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -62,11 +62,11 @@ const ReporterOptions = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toFilePath = Option.liftThrowable(fileURLToPath);
+const toFilePath = UndefinedOr.liftThrowable(fileURLToPath);
 
 const isUserCaller = () => {
     const script = getCallSites().find(({ scriptName }) => scriptName !== '' && scriptName !== import.meta.url && !scriptName.startsWith('node:'))?.scriptName ?? '';
-    const caller = Option.getOrElse(toFilePath(script), () => script);
+    const caller = toFilePath(script) ?? script;
     return isAbsolute(caller) && !caller.split(/[/\\]/u).includes('node_modules');
 };
 
@@ -96,6 +96,30 @@ const summarizeSuites = (projects: readonly Project[], found: readonly (readonly
         }))
         .toArray();
 
+const recordUserEnv = (environment: Set<string | symbol>, keys: readonly (string | symbol)[]) => {
+    (isUserCaller() ? keys : []).forEach((key) => {
+        environment.add(key);
+    });
+};
+
+const createEnvProxy = (originalEnv: NodeJS.ProcessEnv, environment: Set<string | symbol>): NodeJS.ProcessEnv => {
+    const trackRead = (key: string | symbol) => {
+        recordUserEnv(environment, [key]);
+        return key;
+    };
+    return new Proxy(originalEnv, {
+        get: (held, key): unknown => Reflect.get(held, trackRead(key)),
+        has: (held, key) => Reflect.has(held, trackRead(key)),
+        getOwnPropertyDescriptor: (held, key) => Reflect.getOwnPropertyDescriptor(held, trackRead(key)),
+        ownKeys: (held) => {
+            const keys = Reflect.ownKeys(held);
+            recordUserEnv(environment, keys);
+            return keys;
+        },
+        set: (held, key, value) => Reflect.set(held, key, value),
+    });
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const evaluate = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly entry: string; readonly outputPath?: string }) {
@@ -110,33 +134,11 @@ const evaluate = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly 
     });
     const { configLoader, resolveReporterOutputPath, projectUtils } = yield* Schema.decodeUnknownEffect(Loader)(Object.assign({}, ...modules));
     const environment = new Set<string | symbol>();
-    const trackRead = (key: string | symbol) => {
-        if (isUserCaller()) {
-            environment.add(key);
-        }
-        return key;
-    };
     yield* Effect.acquireRelease(
         Effect.sync(() => {
             const originalEnv = process.env;
             Reflect.deleteProperty(process, '__pw_initiator__');
-            Object.assign(process, {
-                env: new Proxy(originalEnv, {
-                    get: (held, key): unknown => Reflect.get(held, trackRead(key)),
-                    has: (held, key) => Reflect.has(held, trackRead(key)),
-                    getOwnPropertyDescriptor: (held, key) => Reflect.getOwnPropertyDescriptor(held, trackRead(key)),
-                    ownKeys: (held) => {
-                        const keys = Reflect.ownKeys(held);
-                        if (isUserCaller()) {
-                            keys.forEach((key) => {
-                                environment.add(key);
-                            });
-                        }
-                        return keys;
-                    },
-                    set: (held, key, value) => Reflect.set(held, key, value),
-                }),
-            });
+            Object.assign(process, { env: createEnvProxy(originalEnv, environment) });
             return originalEnv;
         }),
         (originalEnv) =>

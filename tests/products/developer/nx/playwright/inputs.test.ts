@@ -3,21 +3,23 @@ import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-playwright';
 import type { Workspace } from '@rasm/testing/nx';
+import { Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { it as installed } from '#/fixtures';
+import * as Fixtures from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INSTALLED = { '@playwright/test': '1.66.0', unread: '1.0.0' } as const;
+const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = (workspace: Workspace, graph: ProjectGraph, { versions = INSTALLED, env = { CI: 'true' } }: { readonly versions?: Readonly<Record<string, string>>; readonly env?: Readonly<Record<string, string>> } = {}) =>
-    workspace.hashed({ ...graph, externalNodes: Object.fromEntries(Object.entries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, 'e2e', 'test', undefined, { ...env });
+const hashed = (workspace: Workspace, graph: ProjectGraph, { versions = INSTALLED, env = { CI: 'true' } }: { readonly versions?: Record.ReadonlyRecord<string, string>; readonly env?: Record.ReadonlyRecord<string, string> } = {}) =>
+    workspace.hashed({ ...graph, externalNodes: Record.fromEntries(Record.toEntries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, 'e2e', 'test', undefined, { ...env });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
+const it = Fixtures.it.extend('e2e', { auto: true }, ({ workspace }) => {
     workspace.write({
         'package.json': '{"name":"repo","workspaces":["apps/*","libs/*"]}',
         'docs/guide.md': '# Guide\n',
@@ -62,7 +64,7 @@ describe('what test hashes', () => {
         writeFileSync(join(outside, 'shared.js'), "require('stray');\n");
         writeFileSync(join(outside, 'node_modules/stray/package.json'), '{"name":"stray","main":"index.js"}');
         writeFileSync(join(outside, 'node_modules/stray/index.js'), '');
-        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': `require(${JSON.stringify(join(outside, 'shared.js'))});\nmodule.exports = {};\n` }).graph(plugin);
+        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': `require(${Option.getOrElse(Schema.encodeOption(Json)(join(outside, 'shared.js')), () => '')});\nmodule.exports = {};\n` }).graph(plugin);
 
         await expect(hashed(workspace, graph)).resolves.toBeTypeOf('string');
     });

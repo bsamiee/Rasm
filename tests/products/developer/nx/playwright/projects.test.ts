@@ -1,5 +1,6 @@
 import plugin from '@rasm/nx-playwright';
 import { taskGraph } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { it } from '#/fixtures';
 
@@ -30,8 +31,8 @@ describe('projects test joins', () => {
             })
             .graph(plugin);
 
-        expect(Object.fromEntries(Object.values(graph.nodes).map(({ data: { root, targets = {}, tags = [], metadata } }) => [root, { suite: 'test' in targets, playwright: metadata?.technologies?.includes('playwright') === true, fabricatedTags: tags.filter(isFabricatedTag) }]))).toStrictEqual(
-            Object.fromEntries(['apps/ts', 'apps/js', 'apps/mts', 'apps/mjs', 'apps/cts', 'tools/cjs'].map((root) => [root, { suite: true, playwright: true, fabricatedTags: [] }])),
+        expect(Record.fromEntries(Record.values(graph.nodes).map(({ data: { root, targets = {}, tags = [], metadata } }) => [root, { suite: 'test' in targets, playwright: metadata?.technologies?.includes('playwright') === true, fabricatedTags: tags.filter(isFabricatedTag) }]))).toStrictEqual(
+            Record.fromEntries(['apps/ts', 'apps/js', 'apps/mts', 'apps/mjs', 'apps/cts', 'tools/cjs'].map((root) => [root, { suite: true, playwright: true, fabricatedTags: [] }])),
         );
     });
 
@@ -83,7 +84,7 @@ describe('projects test joins', () => {
         expect(routed.nodes['web']?.data.targets?.['test']?.inputs).toContain(String.raw`!{workspaceRoot}/apps/\[web\]/routes/\[id\].media.js`);
         expect(routed.nodes['web']?.data.targets?.['pack']?.inputs).toContain(String.raw`!{workspaceRoot}/apps/\[web\]/routes/\[id\].spec.js`);
         expect(emptyOutput.nodes['web']?.data.targets?.['test']?.outputs).toContain(String.raw`{workspaceRoot}/apps/\[web\]/test-results`);
-        expect(Object.keys(emptyOutput.nodes['web']?.data.targets ?? {})).not.toContain('pack');
+        expect(Record.keys(emptyOutput.nodes['web']?.data.targets ?? {})).not.toContain('pack');
     });
 
     it('honors custom test, pack, build, and clean target name options', async ({ workspace }) => {
@@ -104,7 +105,7 @@ describe('projects test joins', () => {
         const targets = graph.nodes['e2e']?.data.targets ?? {};
 
         expect({
-            names: Object.keys(targets)
+            names: Record.keys(targets)
                 .filter((name) => name !== 'nx-release-publish')
                 .toSorted(),
             testDependsOnCompile: targets['e2e']?.dependsOn?.includes('^compile'),

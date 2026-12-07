@@ -1,10 +1,10 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { basename } from 'node:path';
 import plugin from '@rasm/nx-playwright';
-import { execute } from '@rasm/nx/executors/clean';
+import { clean } from '@rasm/nx/executors/clean';
 import { environment } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
-import { it as installed } from '#/fixtures';
+import * as Fixtures from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,18 +15,18 @@ const config = (outputDir: string, reporter = "[['list']]") => `module.exports =
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
+const it = Fixtures.it.extend('e2e', { auto: true }, ({ workspace }) => {
     workspace.write({ 'apps/e2e/package.json': '{"name":"e2e"}', 'apps/e2e/smoke.spec.js': drawn('smoke'), 'apps/e2e/store.media.js': drawn('tile') });
 });
 
-describe('clean', () => {
+describe(clean, () => {
     it('keeps the transform cache a passing run wrote under a plain clean and empties it under configuration cache', async ({ workspace, scratch }) => {
         const cache = scratch('playwright-transform-');
         vi.stubEnv('PLAYWRIGHT_TRANSFORM_CACHE_DIR', cache);
         vi.stubEnv('PATH', environment(workspace.root).PATH);
         const graph = await workspace.write({ 'apps/e2e/typed.spec.ts': "import { test } from '@playwright/test';\n\ntest('typed', () => {});\n", 'apps/e2e/playwright.config.js': config('media') }).graph(plugin);
         const cleaned = async (configuration?: 'cache') => {
-            await workspace.execute(execute, graph, 'e2e', 'clean', configuration);
+            await workspace.execute(clean, graph, 'e2e', 'clean', configuration);
             return existsSync(cache) ? readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length : 0;
         };
 

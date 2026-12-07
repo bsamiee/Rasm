@@ -1,13 +1,12 @@
 import { posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { escapeGlob, normalizePath, type TargetConfiguration } from '@nx/devkit';
+import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { evaluate } from '@rasm/nx/worker';
-import { Array, Effect, Option, Order, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Option, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-type Context = Omit<Parameters<Parameters<typeof createPlugin>[0]['nodes']>[2], 'options'>;
 
 interface Prepared {
     readonly firstProjectConfig: string | undefined;
@@ -17,7 +16,6 @@ interface Prepared {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLAYWRIGHT_CONFIG_GLOB = '**/playwright.config.{js,mjs,ts,cjs,mts,cts}';
-const WORKSPACE_MANIFESTS = ['package.json', 'pnpm-workspace.yaml', 'lerna.json'] as const;
 const NX_RUN = /^(?:(?:npx|yarn|bunx?|bun x|pnpm(?: exec)?|pnpx) )?nx (?:run (?<project>[^\s:]+):(?<target>[^\s:]+)|(?<target>\S+) (?<project>[^\s:]+))$/u;
 const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/u;
 const PLATFORM_RUNTIME = { runtime: 'node -p process.platform+process.arch' } as const;
@@ -28,10 +26,7 @@ const WEB_SERVER_ENV = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'h
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         outputPath: Schema.optionalKey(Schema.String),
-        testTargetName: Schema.optionalKey(Schema.NonEmptyString),
-        packTargetName: Schema.optionalKey(Schema.NonEmptyString),
-        buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
-        cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        ...Struct.Record(['testTargetName', 'packTargetName', 'buildTargetName', 'cleanTargetName'], Schema.optionalKey(Schema.NonEmptyString)),
     }),
 ) {}
 
@@ -65,14 +60,11 @@ const Reply = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isUnder = (at: string, folder: string): boolean => evaluate.isContained(posix.relative(folder, at));
+const isUnder = (at: string, folder: string): boolean => paths.isContained(posix.relative(folder, at));
 
 const normalizeOutputTemplate = (raw: string | undefined): string | undefined => {
-    if (raw === undefined || !String.isNonEmpty(raw)) {
-        return undefined;
-    }
-    const cleaned = normalizePath(raw).replace(/^(?:\{workspaceRoot\}\/+|\/+)/u, '');
-    return String.isNonEmpty(cleaned) ? cleaned : undefined;
+    const cleaned = raw === undefined ? '' : normalizePath(raw).replace(/^(?:\{workspaceRoot\}\/+|\/+)/u, '');
+    return cleaned === '' ? undefined : cleaned;
 };
 
 const partitionSuites = (suites: readonly Suite[], resolvedOutput: string | undefined, apart: (at: string) => boolean) => {
@@ -89,12 +81,8 @@ const partitionSuites = (suites: readonly Suite[], resolvedOutput: string | unde
 
 const buildServerDependsOn = (servers: readonly Target[]) => Record.collect(Array.groupBy(servers, Struct.get('target')), (target, rows) => ({ projects: Array.dedupe(rows.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }));
 
-const evaluateConfig = Effect.fnUntraced(function* (file: string, options: Options, context: Context, prepared: Prepared) {
-    const { workspaceRoot, configFiles, exec, targetName, isProject, isContained, input, relativize, readJson, resolveOutput, unregistered } = context;
-    const home = posix.dirname(file);
-    if (!isProject(home)) {
-        return unregistered(home);
-    }
+const evaluateProjectConfig = Effect.fnUntraced(function* (file: string, home: string, options: Options, context: createPlugin<Options>, prepared: Prepared) {
+    const { workspaceRoot, configFiles, exec, targetName, isContained, input, relativize, readJson, resolveOutput } = context;
     const manifest = posix.join(home, 'package.json');
     const declaredPackages = Option.match(readJson(manifest, PackageManifest), {
         onNone: Array.empty<string>,
@@ -206,7 +194,7 @@ const evaluateConfig = Effect.fnUntraced(function* (file: string, options: Optio
                 }),
             },
         },
-        sources: Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, manifest, posix.join(home, 'project.json'), ...(hasEarlierUnregistered ? WORKSPACE_MANIFESTS : [])]).map(escapeGlob),
+        sources: Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, manifest, posix.join(home, 'project.json'), ...(hasEarlierUnregistered ? paths.WORKSPACE_MANIFESTS : [])]).map(escapeGlob),
         listings: Array.dedupe([...scanned, PLAYWRIGHT_CONFIG_GLOB, ...earlierManifests]),
         installed,
         environment: resolved.environment,
@@ -232,7 +220,10 @@ const plugin = createPlugin({
             unregisteredConfigs,
         };
     },
-    nodes: evaluateConfig,
+    nodes: (file, options, context, prepared) => {
+        const home = posix.dirname(file);
+        return context.isProject(home) ? evaluateProjectConfig(file, home, options, context, prepared) : context.unregistered(home);
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,8 +1,8 @@
 import plugin from '@rasm/nx-playwright';
 import { unportable } from '@rasm/testing/nx';
-import { Schema } from 'effect';
+import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { it as installed } from '#/fixtures';
+import * as Fixtures from '#/fixtures';
 
 vi.mock(import('node:path'), async (actual) => {
     const { windows } = await import('@rasm/testing/path');
@@ -15,7 +15,7 @@ const Planned = Schema.Struct({ command: Schema.String, env: Schema.optionalKey(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
+const it = Fixtures.it.extend('e2e', { auto: true }, ({ workspace }) => {
     workspace.write({
         'tsconfig.base.json': '{}',
         'tsconfig.shared.json': '{"extends":"./tsconfig.base.json"}',
@@ -35,6 +35,6 @@ describe('@rasm/nx-playwright under Windows path separators', () => {
         const { command, env = {} } = await Schema.decodeUnknownPromise(Planned)(graph.nodes['e2e']?.data.targets?.['test']?.options);
 
         expect(unportable(graph)).toStrictEqual([]);
-        expect([command, ...Object.values(env)].filter((stated) => stated.includes('\\'))).toStrictEqual([]);
+        expect([command, ...Record.values(env)].filter((stated) => stated.includes('\\'))).toStrictEqual([]);
     });
 });

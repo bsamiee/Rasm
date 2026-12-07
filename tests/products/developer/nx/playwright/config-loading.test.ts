@@ -1,14 +1,19 @@
 import { existsSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-playwright';
-import { Predicate } from 'effect';
+import { Option, Predicate, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
-import { it as installed } from '#/fixtures';
+import * as Fixtures from '#/fixtures';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+const encodeJson = (value: unknown) => Option.getOrElse(Schema.encodeOption(Json)(value), () => '');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
+const it = Fixtures.it.extend('e2e', { auto: true }, ({ workspace }) => {
     workspace.write({ 'docs/guide.md': '# Guide\n', 'apps/e2e/package.json': '{"name":"e2e"}' });
     vi.stubEnv('PW_TARGET', 'serve');
 });
@@ -38,7 +43,7 @@ describe('inferred Playwright targets across graph passes', () => {
         const counter = `${workspace.root}.loads`;
         onTestFinished(() => rmSync(counter, { force: true }));
         vi.stubEnv('NX_HEAD', 'one');
-        await workspace.write({ 'apps/e2e/playwright.config.js': `require('node:fs').appendFileSync(${JSON.stringify(counter)}, 'x');\nmodule.exports = { webServer: { command: 'nx run app1:' + process.env.PW_TARGET, reuseExistingServer: true } };\n` }).graph(plugin);
+        await workspace.write({ 'apps/e2e/playwright.config.js': `require('node:fs').appendFileSync(${encodeJson(counter)}, 'x');\nmodule.exports = { webServer: { command: 'nx run app1:' + process.env.PW_TARGET, reuseExistingServer: true } };\n` }).graph(plugin);
         vi.stubEnv('NX_HEAD', 'two');
 
         await workspace.graph(plugin);
@@ -50,7 +55,7 @@ describe('inferred Playwright targets across graph passes', () => {
         const [counter, cache] = [`${workspace.root}.loads`, join(workspaceDataDirectoryForWorkspace(workspace.root), 'rasm-nx-playwright.hash')];
         onTestFinished(() => rmSync(counter, { force: true }));
         const loads = () => (existsSync(counter) ? readFileSync(counter, 'utf-8').length : 0);
-        await workspace.write({ 'tools/pw/base.js': 'module.exports = {};\n', 'apps/e2e/smoke.spec.js': 'module.exports = {};\n', 'apps/e2e/playwright.config.js': `require('node:fs').appendFileSync(${JSON.stringify(counter)}, 'x');\nrequire('../../tools/pw/base.js');\nmodule.exports = {};\n` }).graph(plugin);
+        await workspace.write({ 'tools/pw/base.js': 'module.exports = {};\n', 'apps/e2e/smoke.spec.js': 'module.exports = {};\n', 'apps/e2e/playwright.config.js': `require('node:fs').appendFileSync(${encodeJson(counter)}, 'x');\nrequire('../../tools/pw/base.js');\nmodule.exports = {};\n` }).graph(plugin);
         utimesSync(cache, 0, 0);
 
         await workspace.write({ 'docs/guide.md': '# Guide\n\nMore.\n', 'apps/e2e/smoke.spec.js': 'module.exports = { changed: true };\n' }).graph(plugin);

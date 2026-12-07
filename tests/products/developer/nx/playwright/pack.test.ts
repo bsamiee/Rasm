@@ -1,10 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import plugin from '@rasm/nx-playwright';
+import { Option, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
-import { it as installed } from '#/fixtures';
+import * as Fixtures from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+const encodeJson = (value: unknown) => Option.getOrElse(Schema.encodeOption(Json)(value), () => '');
 
 const drawn = (name: string) =>
     `const { mkdirSync, writeFileSync } = require('node:fs');\nconst { dirname } = require('node:path');\nconst { test } = require('@playwright/test');\n\ntest('draws', ({}, info) => {\n    const at = info.outputPath('${name}.png');\n    mkdirSync(dirname(at), { recursive: true });\n    writeFileSync(at, '${name}');\n});\n`;
@@ -13,7 +17,7 @@ const config = (outputDir: string, reporter = "[['list']]") => `module.exports =
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
+const it = Fixtures.it.extend('e2e', { auto: true }, ({ workspace }) => {
     workspace.write({ 'apps/e2e/package.json': '{"name":"e2e"}', 'apps/e2e/smoke.spec.js': drawn('smoke'), 'apps/e2e/store.media.js': drawn('tile') });
 });
 
@@ -82,10 +86,10 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         const graph = await workspace
             .write({
                 [log]: '',
-                'apps/e2e/playwright.config.js': `module.exports = ${JSON.stringify({ reporter: 'list', projects })};`,
+                'apps/e2e/playwright.config.js': `module.exports = ${encodeJson({ reporter: 'list', projects })};`,
                 'apps/e2e/start.js': track('setup'),
                 'apps/e2e/stop.js': track('teardown'),
-                'apps/e2e/store.media.js': `${drawn('tile')}\ntest.beforeAll(() => require('@playwright/test').expect(require('node:fs').readFileSync('../../${log}', 'utf-8')).toBe(${JSON.stringify(`${tested}setup\n`)}));`,
+                'apps/e2e/store.media.js': `${drawn('tile')}\ntest.beforeAll(() => require('@playwright/test').expect(require('node:fs').readFileSync('../../${log}', 'utf-8')).toBe(${encodeJson(`${tested}setup\n`)}));`,
             })
             .graph(plugin, routed);
         const before = await workspace.run(graph, 'e2e', 'test');
@@ -124,7 +128,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         const { success } = await workspace.run(graph, 'e2e', 'test');
 
         expect(success).toBe(true);
-        expect(Object.keys(graph.nodes['e2e']?.data.targets ?? {})).not.toContain('pack');
+        expect(Record.keys(graph.nodes['e2e']?.data.targets ?? {})).not.toContain('pack');
     });
 
     it.for([
@@ -136,7 +140,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         const { success } = await workspace.run(graph, 'e2e', 'test');
 
         expect(success).toBe(true);
-        expect(Object.keys(graph.nodes['e2e']?.data.targets ?? {})).not.toContain('pack');
+        expect(Record.keys(graph.nodes['e2e']?.data.targets ?? {})).not.toContain('pack');
         expect([...workspace.files('node_modules', 'tmp')].filter((file) => file.endsWith('tile.png'))).toHaveLength(1);
     });
 
@@ -146,7 +150,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         const { success } = await workspace.run(graph, 'e2e', 'pack');
 
         expect({
-            targets: Object.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:test|pack)$/u.test(name)),
+            targets: Record.keys(graph.nodes['e2e']?.data.targets ?? {}).filter((name) => /^(?:test|pack)$/u.test(name)),
             success,
             imaged: [...workspace.files('node_modules', 'tmp')].filter((file) => file.endsWith('tile.png')).map((file) => file.split('/').slice(0, 4).join('/')),
         }).toStrictEqual({ targets: ['pack'], success: true, imaged: ['.artifacts/playwright/e2e/media'] });

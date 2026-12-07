@@ -1,15 +1,17 @@
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-playwright';
-import { Array, Filter, Option, Order, pipe, Predicate, Record } from 'effect';
+import { Array, Filter, Option, Order, pipe, Predicate, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/fixtures';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const Json = Schema.fromJsonString(Schema.Unknown);
+
 const projects = (servers: Record.ReadonlyRecord<string, string>) =>
     Record.fromEntries(
         Record.collect(servers, (name, server): readonly (readonly [string, string])[] => [
-            [`apps/${name}/project.json`, JSON.stringify({ name })],
+            [`apps/${name}/project.json`, Option.getOrElse(Schema.encodeOption(Json)({ name }), () => '')],
             [`apps/${name}/playwright.config.js`, `module.exports = { webServer: ${server} };\n`],
         ]).flat(),
     );
