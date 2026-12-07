@@ -63,4 +63,4 @@ Runtime behavior:
 
 Server entry contract:
 - Both `node/serve.ts` and `cloudflare/serve.ts` statically import `Renderer` from `#/html/renderer`
-- `serve(...)` mounts API-only servers without providing `Renderer`; `serve.html(...)` provides `Renderer.fromFileSystem` or `Renderer.fromFetcher`
+- `serve(...)` mounts every server through `mount` and provides `Renderer.fromFileSystem` or `Renderer.fromFetcher`

@@ -36,7 +36,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 ## [03]-[WORKER]
 
-[HANDLERS]: Worker is one Effect `Layer` graph built once per isolate through `serve.html` of `@rasm/web-hosting/server` under `workerd`:
+[HANDLERS]: Worker is one Effect `Layer` graph built once per isolate through `serve` of `@rasm/web-hosting/server` under `workerd`:
 - Operations are `Effect.fn` spans, and `Effect.catchTag` turns SQL, schema, and platform failures into a logged `ServiceUnavailable`
 - `SqlClient` stores complete encoded documents and assets as JSON while object storage holds media bytes
 - Store reads decode joined JSON documents and asset collections through `PortfolioData` at store boundaries
@@ -123,7 +123,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - `dry-run--pulumi` previews over Build Output on disk; `--operation=destroy` empties preview buckets and deletes Cloudflare resources
 - Stack `<app>.cloudflare` creates D1 databases, R2 buckets with lifecycle rules, and Cloudflare Access on sign-in
 
-[SERVERS]: `server/main.ts` passes `WebApp` and routes to `serve.html` of `@rasm/web-hosting/server` (`workerd` serves Worker, default serves Node):
+[SERVERS]: `server/main.ts` passes `WebApp` and routes to `serve` of `@rasm/web-hosting/server` (`workerd` serves Worker, default serves Node):
 - Routes receive `DB` (D1 or Node `node:sqlite`) and `BUCKET` (R2 or S3) by binding name
 - `ObjectStorage.sign` presigns with `AWS_*` variables, resolving endpoints against served requests and `S3_PUBLIC_ENDPOINT_URL`
 - Workers emit JSON logs and export spans at invocation end; Node uses `NodeTelemetry.layerFromConfig` (`<NAME>_LOG_{LEVEL,FILTER,TARGET,...}`)
