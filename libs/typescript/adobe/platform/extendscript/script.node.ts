@@ -1,9 +1,9 @@
 import { SourceMap } from 'node:module';
 import { HostError } from '@rasm/object-model/errors';
 import { type EnvConfig, transformSync } from '@swc/wasm';
-import { parse, type Token, tokTypes } from 'acorn';
-import { simple } from 'acorn-walk';
-import { Array, Effect, Option, Order, Schema, Struct } from 'effect';
+import { type AnyNode, parse, type Token, tokTypes } from 'acorn';
+import { full } from 'acorn-walk';
+import { Array, Effect, Match, Option, Order, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -36,34 +36,10 @@ const isReserved = (word: string) =>
             }
         }),
     );
-const pair = (at: number, open: string, end: number, close: string) => [
-    { at, end: at, text: open, opens: true, span: at - end },
-    { at: end, end, text: close, opens: false, span: end - at },
+const pair = ({ start, end }: { readonly start: number; readonly end: number }, open: string, close: string) => [
+    { at: start, end: start, text: open, opens: true, span: start - end },
+    { at: end, end, text: close, opens: false, span: end - start },
 ];
-const rewrite = (code: string) => {
-    const tokens: Token[] = [];
-    const tree = parse(code, { ecmaVersion: 'latest', allowReturnOutsideFunction: true, onToken: tokens });
-    const edits = Array.window(tokens, 2).flatMap(([dot, member]) =>
-        dot.type === tokTypes.dot && (member.type === tokTypes.name || member.type.keyword !== undefined) && isReserved(code.slice(member.start, member.end)) ? [{ at: dot.start, end: dot.end, text: '[', opens: true, span: dot.start - member.end }, ...pair(member.start, '"', member.end, '"]')] : [],
-    );
-    simple(tree, {
-        LogicalExpression: ({ operator, right }) => {
-            if (operator === '||' && right.type === 'LogicalExpression' && right.operator === '&&') {
-                edits.push(...pair(right.start, '(', right.end, ')'));
-            }
-        },
-        ConditionalExpression: ({ consequent, alternate }) => {
-            edits.push(...[consequent, alternate].flatMap((branch) => (branch.type === 'ConditionalExpression' ? pair(branch.start, '(', branch.end, ')') : [])));
-        },
-        Property: ({ key, computed }) => {
-            if (!computed && key.type === 'Identifier' && isReserved(key.name)) {
-                edits.push(...pair(key.start, '"', key.end, '"'));
-            }
-        },
-    });
-    const [rest, pieces] = Array.mapAccum(Array.sort(edits, Order.Struct({ at: Order.Number, opens: Order.Boolean, span: Order.Number })), 0, (from, { at, end, text }) => [end, `${code.slice(from, at)}${text}`]);
-    return `${pieces.join('')}${code.slice(rest)}`;
-};
 const ExtendScript = {
     offset: HEADER.length,
     lower: Effect.fnUntraced(function* (code: string, filename: string, env?: EnvConfig) {
@@ -75,7 +51,30 @@ const ExtendScript = {
         const map = yield* Effect.fromNullishOr(output.map).pipe(Effect.orDie);
         const source = new SourceMap(yield* Schema.decodeEffect(Mapping)(map).pipe(Effect.orDie));
         return {
-            code: env === undefined ? rewrite(output.code) : output.code,
+            code: Option.match(Option.fromUndefinedOr(env), {
+                onSome: () => output.code,
+                onNone: () => {
+                    const tokens: Token[] = [];
+                    const tree = parse(output.code, { ecmaVersion: 'latest', allowReturnOutsideFunction: true, onToken: tokens });
+                    const edits = Array.window(tokens, 2).flatMap(([dot, member]) =>
+                        dot.type === tokTypes.dot && (member.type === tokTypes.name || member.type.keyword !== undefined) && isReserved(output.code.slice(member.start, member.end)) ? [{ at: dot.start, end: dot.end, text: '[', opens: true, span: dot.start - member.end }, ...pair(member, '"', '"]')] : [],
+                    );
+                    const nodes: AnyNode[] = [];
+                    full(tree, (node) => {
+                        nodes.push(node);
+                    });
+                    const nested = nodes.flatMap((node) =>
+                        Match.value(node).pipe(
+                            Match.when({ type: 'LogicalExpression', operator: '||', right: { type: 'LogicalExpression', operator: '&&' } }, ({ right }) => pair(right, '(', ')')),
+                            Match.when({ type: 'ConditionalExpression' }, ({ consequent, alternate }) => [consequent, alternate].filter(({ type }) => type === 'ConditionalExpression').flatMap((branch) => pair(branch, '(', ')'))),
+                            Match.when({ type: 'Property', computed: false, key: { type: 'Identifier', name: isReserved } }, ({ key }) => pair(key, '"', '"')),
+                            Match.orElse(() => []),
+                        ),
+                    );
+                    const [rest, pieces] = Array.mapAccum(Array.sort([...edits, ...nested], Order.Struct({ at: Order.Number, opens: Order.Boolean, span: Order.Number })), 0, (from, { at, end, text }) => [end, `${output.code.slice(from, at)}${text}`]);
+                    return `${pieces.join('')}${output.code.slice(rest)}`;
+                },
+            }),
             map,
             origin: (line: number) => {
                 const entry = source.findEntry(line - 1, Number.MAX_SAFE_INTEGER);
@@ -84,7 +83,7 @@ const ExtendScript = {
         };
     }),
     program: (expression: string, around = 'function (_, body) { return body(); }') => `var body = ${expression};\nvar around = ${around};`,
-    wrap: (source: string, host: string, shim: string, sham: string) =>
+    wrap: (source: string, { host, shim, sham }: { readonly host: string; readonly shim: string; readonly sham: string }) =>
         [...HEADER, source, "if (typeof Object.keys !== 'function') {", shim, sham, '}', host, 'return encodeURIComponent(host.ExtendScriptHost.reply(function () { return around(self, function () { return { result: body.call(self) }; }, host.ExtendScriptHost); }));', '})(this)'].join('\n'),
 } as const;
 

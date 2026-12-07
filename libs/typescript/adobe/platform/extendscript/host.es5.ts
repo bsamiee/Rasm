@@ -50,63 +50,22 @@ const stringify = (value: Schema.Json | undefined): string =>
               : value === undefined
                 ? 'null'
                 : String(value);
-const readStringList = (listed: readonly unknown[]): string[] | undefined => {
-    const result: string[] = [];
-    for (let index = 0; index < listed.length; index += 1) {
-        const candidate = read(listed, String(index));
-        if (typeof candidate !== 'string') {
-            return undefined;
-        }
-        result.push(candidate);
+const writable = (owner: unknown, key: string): boolean => {
+    if (!isObject(owner)) {
+        return true;
     }
-    return result;
+    const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+    if (descriptor !== undefined) {
+        return descriptor.set !== undefined || descriptor.writable === true;
+    }
+    const next: unknown = Object.getPrototypeOf(owner);
+    return next === owner || writable(next, key);
 };
-const toFailure = (error: unknown): Schema.Json => {
-    const tag = read(error, '_tag');
-    const message = read(error, 'message');
-    if (tag === 'IllegalArgument' && typeof message === 'string') {
-        return { _tag: 'IllegalArgument', message };
-    }
-    if (tag === 'Unmatched') {
-        const subject = read(error, 'subject');
-        const listed = read(error, 'candidates');
-        const query = read(error, 'query');
-        if (typeof subject === 'string' && isArray(listed) && (query === undefined || typeof query === 'string')) {
-            const candidates = readStringList(listed);
-            if (candidates !== undefined) {
-                return query === undefined ? { _tag: 'Unmatched', subject, candidates } : { _tag: 'Unmatched', subject, query, candidates };
-            }
-        }
-    }
-    const number = read(error, 'number');
-    const line = read(error, 'line');
-    const at = isSafeInt(line) ? line : read(error, 'lineNumber');
-    const thrown: Record<string, Schema.Json> = { _tag: 'Thrown', message: textOf(message ?? error) };
-    if (typeof number === 'number' && isFinite(number)) {
-        thrown['number'] = number;
-    }
-    if (isSafeInt(at)) {
-        thrown['line'] = at;
-    }
-    return thrown;
-};
-const store = (target: object, key: string, value: unknown, path: string): readonly string[] => {
+const store = ({ target, key, value, path }: Pick<Write, 'target' | 'key' | 'value' | 'path'>): readonly string[] => {
     if (key === '__proto__') {
         return [`${path}: forbidden property`];
     }
-    const readOnly = safe(() => {
-        let owner: unknown = target;
-        while (isObject(owner)) {
-            const descriptor = Object.getOwnPropertyDescriptor(owner, key);
-            if (descriptor !== undefined) {
-                return descriptor.set === undefined && descriptor.writable !== true;
-            }
-            const next: unknown = Object.getPrototypeOf(owner);
-            owner = next === owner ? null : next;
-        }
-        return false;
-    }, false);
-    if (readOnly) {
+    if (!safe(() => writable(target, key), true)) {
         return [`${path}: property is read-only`];
     }
     try {
@@ -141,31 +100,46 @@ const ExtendScriptHost = {
             const value = encode(answer(), encoder);
             return stringify(value === undefined ? { _tag: 'Value' } : { _tag: 'Value', value });
         } catch (error) {
-            return stringify(toFailure(error));
+            const tag = read(error, '_tag');
+            const message = read(error, 'message');
+            if (tag === 'IllegalArgument' && typeof message === 'string') {
+                return stringify({ _tag: 'IllegalArgument', message });
+            }
+            if (tag === 'Unmatched') {
+                const subject = read(error, 'subject');
+                const listed = read(error, 'candidates');
+                const query = read(error, 'query');
+                const candidates = isArray(listed) ? listed.filter((candidate): candidate is string => typeof candidate === 'string') : [];
+                if (typeof subject === 'string' && isArray(listed) && candidates.length === listed.length && (query === undefined || typeof query === 'string')) {
+                    return stringify(encode({ _tag: 'Unmatched', subject, query, candidates }));
+                }
+            }
+            const number = read(error, 'number');
+            const line = read(error, 'line');
+            const at = isSafeInt(line) ? line : read(error, 'lineNumber');
+            return stringify(encode({ _tag: 'Thrown', message: textOf(message ?? error), number: typeof number === 'number' && isFinite(number) ? number : undefined, line: isSafeInt(at) ? at : undefined }));
         }
     },
     preserve: <A>(target: object, values: Readonly<Record<string, unknown>>, body: () => A): A => {
-        const applied = collect(target, values, '').map((write) => ({ write, refused: store(write.target, write.key, write.value, write.path) }));
-        const restore = () => applied.reduceRight<readonly string[]>((all, { write, refused }) => (refused.length > 0 || !write.prior.readable ? all : all.concat(store(write.target, write.key, write.prior.value, write.path))), []);
+        const applied = collect(target, values, '').map((write) => ({ write, refused: store(write) }));
+        const restore = () => applied.reduceRight<readonly string[]>((all, { write, refused }) => (refused.length > 0 || !write.prior.readable ? all : all.concat(store({ target: write.target, key: write.key, value: write.prior.value, path: write.path }))), []);
         const refused = applied.reduce<readonly string[]>((all, step) => all.concat(step.refused), []);
         if (refused.length > 0) {
             throw { _tag: 'IllegalArgument', message: `${tagOf(target)} refused ${refused.concat(restore()).join(', ')}` };
         }
-        let restored = false;
-        try {
-            const result = body();
-            const failed = restore();
-            restored = true;
-            if (failed.length > 0) {
-                throw new Error(`${tagOf(target)} refused ${failed.join(', ')}`);
-            }
-            return result;
-        } catch (error) {
-            if (!restored) {
+        const result = ((): A => {
+            try {
+                return body();
+            } catch (error) {
                 restore();
+                throw error;
             }
-            throw error;
+        })();
+        const failed = restore();
+        if (failed.length > 0) {
+            throw new Error(`${tagOf(target)} refused ${failed.join(', ')}`);
         }
+        return result;
     },
 } as const;
 

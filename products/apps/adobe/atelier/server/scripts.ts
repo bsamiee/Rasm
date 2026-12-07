@@ -114,7 +114,7 @@ const scripts = Effect.fnUntraced(function* (links: { readonly peers: Effect.Eff
             Unlinked: () => Stream.succeed(new Report({ rows: [{ head: [row.name, 'plugin'], value: 'unlinked', facts: ['script pending'] }] }).render()).pipe(returnEarly, Effect.andThen(awaited), Effect.raceFirst(exited), Effect.flatMap(evaluate)),
             Uxp: ({ parameter, script }) => execute({ direct: script.wrap(lowered, HOST, label), [parameter]: { _tag: 'enumerator', name: script.language } }),
             Acrobat: () => execute({ direct: AcrobatEnvelope.wrap(lowered, HOST, DIALOGS) }),
-            Script: () => execute({ direct: ExtendScript.wrap(lowered, HOST, SHIM, SHAM) }),
+            Script: () => execute({ direct: ExtendScript.wrap(lowered, { host: HOST, shim: SHIM, sham: SHAM }) }),
         });
         return yield* Effect.catchTag(
             sent,
