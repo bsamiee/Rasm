@@ -719,7 +719,8 @@ const expand = (
         },
     });
 };
-const Expansion = Object.assign(Data.taggedEnum<Expansion>(), { expand, text, binding, matches });
+const { Expanded, Refused, $is, $match } = Data.taggedEnum<Expansion>();
+const Expansion = { Expanded, Refused, $is, $match, expand, text, binding, matches };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

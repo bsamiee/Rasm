@@ -176,7 +176,8 @@ const evaluate = (expression: ArithmExpr | null, scope: Scope, at: { readonly di
             }),
         ),
     });
-const Integer = Object.assign(Data.taggedEnum<Integer>(), { evaluate });
+const { Known, Unknown, Refused, $is, $match } = Data.taggedEnum<Integer>();
+const Integer = { Known, Unknown, Refused, $is, $match, evaluate };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
