@@ -1,21 +1,29 @@
-import { Function, Match, Option, Result, Schema, Struct } from 'effect';
+import { Function, Match, Number, Option, Result, Schema, Struct } from 'effect';
 import { applyToPoint, applyToPoints, compose, decomposeTSR, flipOrigin, flipX, flipY, fromDefinition, fromTransformAttribute, fromTriangles, identity, inverse, rotate, rotateDEG, scale, shear, skew, toCSS, toSVG, translate } from 'transformation-matrix';
 import { Box } from '#/box';
 import { VectorError } from '#/error';
 import { Point } from '#/point';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type AlignX = 'xMin' | 'xMid' | 'xMax';
+type AlignY = 'YMin' | 'YMid' | 'YMax';
+type MeetOrSlice = 'meet' | 'slice';
+type PreserveAspectRatio = 'none' | `${AlignX}${AlignY}` | `${AlignX}${AlignY} ${MeetOrSlice}`;
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ALIGN_X = { xMin: 0, xMid: 0.5, xMax: 1 } as const;
-const ALIGN_Y = { YMin: 0, YMid: 0.5, YMax: 1 } as const;
-const SCALE_MODE = { meet: Math.min, slice: Math.max } as const;
+const ALIGN_X: Record<AlignX, number> = { xMin: 0, xMid: 0.5, xMax: 1 };
+const ALIGN_Y: Record<AlignY, number> = { YMin: 0, YMid: 0.5, YMax: 1 };
+const SCALE_MODE: Record<MeetOrSlice, (a: number, b: number) => number> = { meet: Math.min, slice: Math.max };
+
+// --- [MODELS] --------------------------------------------------------------------------
+
 const AlignX = Schema.Literals(Struct.keys(ALIGN_X));
 const AlignY = Schema.Literals(Struct.keys(ALIGN_Y));
 const MeetOrSlice = Schema.Literals(Struct.keys(SCALE_MODE));
 const Align = Schema.TemplateLiteral([AlignX, AlignY]);
 const ParsedAspectRatio = Schema.Union([Schema.TemplateLiteralParser([AlignX, AlignY, ' ', MeetOrSlice]), Schema.TemplateLiteralParser([AlignX, AlignY])]);
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 class Transform extends Schema.Class<Transform, { readonly brand: unique symbol }>('Transform')({
     a: Schema.Finite,
@@ -57,7 +65,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
                   catch: fail,
               }).pipe(Result.flatMap(Function.flow(Schema.decodeResult(Transform), Result.mapError(fail))));
     };
-    static readonly viewport = (viewBox: Box, viewport: Box | typeof Box.Size.Type, preserveAspectRatio: typeof Transform.PreserveAspectRatio.Type = 'xMidYMid meet'): Transform => {
+    static readonly viewport = (viewBox: Box, viewport: Box | Box['size'], preserveAspectRatio: PreserveAspectRatio = 'xMidYMid meet'): Transform => {
         const target = 'x' in viewport ? viewport : Box.of(0, 0, viewport.width, viewport.height);
         return viewBox.isEmpty ? Transform.translate(target.x - viewBox.x, target.y - viewBox.y) : viewportTransform(viewBox, target, preserveAspectRatio);
     };
@@ -71,7 +79,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
         return this.a === 1 && this.b === 0 && this.c === 0 && this.d === 1 && this.e === 0 && this.f === 0;
     }
     get isInvertible(): boolean {
-        return this.determinant !== 0 && Number.isFinite(this.determinant);
+        return this.determinant !== 0 && Number.Number.isFinite(this.determinant);
     }
 
     // --- [OPERATIONS]
@@ -94,8 +102,8 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
     applyBox(box: Box): Box {
         return Option.getOrElse(Box.fromPoints(this.applyPoints(box.corners())), () => Box.zero);
     }
-    decompose(flipHorizontal = false, flipVertical = false): { readonly translate: Point; readonly scale: { readonly x: number; readonly y: number }; readonly rotation: number } {
-        const { translate: t, scale: s, rotation } = decomposeTSR(this, flipHorizontal, flipVertical);
+    decompose(flipHorizontal = false, flipVertical = false) {
+        const { translate: t, scale: s, rotation } = decomposeTSR(this, flipVertical, flipHorizontal);
         return { translate: Point.of(t.tx, t.ty), scale: { x: s.sx, y: s.sy }, rotation: rotation.angle };
     }
     toRowMajor(): readonly [readonly [number, number, number], readonly [number, number, number]] {
@@ -114,7 +122,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const viewportTransform = (viewBox: Box, target: Box, preserveAspectRatio: typeof Transform.PreserveAspectRatio.Type): Transform => {
+const viewportTransform = (viewBox: Box, target: Box, preserveAspectRatio: PreserveAspectRatio): Transform => {
     const scaleX = target.width / viewBox.width;
     const scaleY = target.height / viewBox.height;
     return Match.value(preserveAspectRatio).pipe(

@@ -1,4 +1,4 @@
-import { Schema, String } from 'effect';
+import { ErrorReporter, type LogLevel, Schema, String } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -13,6 +13,8 @@ class VectorError extends Schema.TaggedError<VectorError, { readonly brand: uniq
     cause: Schema.optionalKey(Schema.Defect()),
     message: Schema.String,
 }) {
+    // --- [CONSTRUCTORS]
+
     static readonly of = (reason: VectorError['reason']['_tag'], subject: string) => (cause?: unknown) =>
         VectorError.make({
             reason: { _tag: reason },
@@ -20,6 +22,13 @@ class VectorError extends Schema.TaggedError<VectorError, { readonly brand: uniq
             ...(cause === undefined ? {} : { cause }),
             message: `${subject} ${String.toLowerCase(reason)}`,
         });
+
+    // --- [REPORTING]
+
+    override readonly [ErrorReporter.severity]: LogLevel.Severity = this.reason._tag === 'InvalidBuffer' ? 'Warn' : 'Info';
+    override get [ErrorReporter.attributes](): Record<string, unknown> {
+        return { reason: this.reason._tag, subject: this.subject };
+    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

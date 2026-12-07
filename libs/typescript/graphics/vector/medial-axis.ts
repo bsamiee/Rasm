@@ -1,17 +1,12 @@
 import { Array, Number, Schema, Struct } from 'effect';
 import { maxAbsCoordinate } from 'flo-bezier3';
-import { type Circle, type CpNode, findMats, getAllVertices, getBranches, getMatCurveToNext } from 'flo-mat';
+import { type Circle, type CpNode, findMats, getAllVertices, getBranches, getMatCurveToNext, type Mat, type MatOptions } from 'flo-mat';
 import { Path } from '#/path';
 import { Point } from '#/point';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Disk extends Schema.Opaque<Disk>()(
-    Schema.Struct({
-        center: Point,
-        radius: Schema.Finite,
-    }),
-) {}
+class Disk extends Schema.Opaque<Disk>()(Schema.Struct({ center: Point, radius: Schema.Finite })) {}
 
 class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbol }>('MedialAxis')({
     skeleton: Path,
@@ -27,18 +22,7 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
 
     // --- [CONSTRUCTORS]
 
-    static readonly of = (
-        path: Path,
-        options?: {
-            readonly maxCurviness?: number;
-            readonly maxLength?: number;
-            readonly applySat?: boolean;
-            readonly satScale?: number;
-            readonly simplify?: boolean;
-            readonly simplifyTolerance?: number;
-            readonly angleIncrement?: number;
-        },
-    ): MedialAxis => {
+    static readonly of = (path: Path, options?: MatOptions): MedialAxis => {
         const loops = path.toBeziers(true);
         const maxCoordinate = loops.flat().reduce((max, curve) => Math.max(max, maxAbsCoordinate(curve)), 0);
         const mats = loops.length === 0 || maxCoordinate === 0 ? [] : findMats(loops, options);
@@ -60,7 +44,7 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const buildMedialAxis = (mats: ReturnType<typeof findMats>): MedialAxis => {
+const buildMedialAxis = (mats: readonly Mat[]): MedialAxis => {
     const disks = new Set(mats.flatMap((mat) => getAllVertices(mat.cpNode)).map((vertex) => vertex.pointOnShape.circle)).values().map(circleToDisk).toArray();
     const branches = mats
         .flatMap((mat) => getBranches(mat.cpNode))

@@ -1,22 +1,18 @@
-import { booleanOpDWithPolyTree, ClipType, type PolyPathD, PolyTreeD } from 'clipper2-ts';
+import { booleanOpDWithPolyTree, ClipType, type FillRule, type PolyPathD, PolyTreeD } from 'clipper2-ts';
 import earcut, * as Earcut from 'earcut';
 import { Array, Number, Option, Result, Schema, Struct } from 'effect';
 import { Clipper } from '#/clipper';
-import { Path } from '#/path';
+import type { Path } from '#/path';
 import { Point } from '#/point';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface TriangulationOptions {
-    readonly fillRule?: typeof Path.FillRule.Type;
+    readonly fillRule?: keyof typeof Clipper.fillRules;
     readonly tolerance?: number;
     readonly precision?: number;
     readonly refine?: boolean;
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const FILL_RULES = Struct.pick(Clipper.fillRules, Path.FillRule.literals);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -26,7 +22,6 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
     deviation: Schema.Finite,
 }) {
     static readonly empty = Triangulation.make({ vertices: [], indices: [], deviation: 0 });
-
     static readonly of = (path: Path, options?: TriangulationOptions): Triangulation => (path.isEmpty ? Triangulation.empty : triangulatePath(path, options));
 }
 
@@ -34,18 +29,18 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
 
 const childrenOf = (node: PolyPathD): readonly PolyPathD[] => (node.count === 0 ? [] : Array.makeBy(node.count, (index) => node.child(index)));
 
-const refineTriangles = (triangles: number[], vertices: number[], dimensions: number): number[] => {
-    Earcut.refine(triangles, vertices, dimensions);
+const refineTriangles = (triangles: number[], coords: number[]): number[] => {
+    Earcut.refine(triangles, coords, 2);
     return triangles;
 };
 
 const triangulatePath = (path: Path, options?: TriangulationOptions): Triangulation => {
     const metrics = Clipper.adaptiveMetrics([path]);
     const closedPolygons = Clipper.toPaths(path, options?.tolerance ?? metrics.tolerance, true);
-    return closedPolygons.length === 0 ? Triangulation.empty : triangulatePolygons(closedPolygons, FILL_RULES[options?.fillRule ?? 'nonzero'], options?.precision ?? metrics.precision, options?.refine ?? false);
+    return closedPolygons.length === 0 ? Triangulation.empty : triangulatePolygons(closedPolygons, Clipper.fillRules[options?.fillRule ?? 'nonzero'], options?.precision ?? metrics.precision, options?.refine ?? false);
 };
 
-const triangulatePolygons = (closedPolygons: ReturnType<typeof Clipper.toPaths>, fillRule: (typeof FILL_RULES)[typeof Path.FillRule.Type], precision: number, shouldRefine: boolean): Triangulation => {
+const triangulatePolygons = (closedPolygons: Point[][], fillRule: FillRule, precision: number, shouldRefine: boolean): Triangulation => {
     const polyTree = new PolyTreeD();
     booleanOpDWithPolyTree(ClipType.Union, closedPolygons, null, polyTree, fillRule, precision);
     const meshes = childrenOf(polyTree).flatMap((node) => triangulateNode(node, shouldRefine));
@@ -65,14 +60,12 @@ const triangulateNode = (outerNode: PolyPathD, shouldRefine: boolean): readonly 
             onSome: (outerPolygon) => {
                 const holeNodes = childrenOf(outerNode);
                 const holeRings = Array.filterMap(holeNodes, ({ poly }) => (poly !== null && poly.length >= 3 ? Result.succeed(poly) : Result.failVoid));
-                const flattened = Earcut.flatten([outerPolygon, ...holeRings].map((ring) => ring.map(Point.toTuple)));
-                const triangles = earcut(flattened.vertices, flattened.holes, flattened.dimensions);
-                const refined = shouldRefine && triangles.length >= 3 ? refineTriangles(triangles, flattened.vertices, flattened.dimensions) : triangles;
-                const mesh = {
-                    vertices: Array.chunksOf(flattened.vertices, 2).map(Point.fromTuple),
-                    indices: refined,
-                    deviation: Earcut.deviation(flattened.vertices, flattened.holes, flattened.dimensions, refined),
-                };
+                const vertices = [outerPolygon, ...holeRings].flat();
+                const coords = vertices.flatMap(({ x, y }) => [x, y]);
+                const [, holes] = Array.mapAccum(holeRings, outerPolygon.length, (offset, ring) => [offset + ring.length, offset] as const);
+                const triangles = earcut(coords, holes, 2);
+                const refined = shouldRefine && triangles.length >= 3 ? refineTriangles(triangles, coords) : triangles;
+                const mesh = { vertices, indices: refined, deviation: Earcut.deviation(coords, holes, 2, refined) };
                 return [mesh, ...holeNodes.flatMap(childrenOf).flatMap((island) => triangulateNode(island, shouldRefine))];
             },
         }),

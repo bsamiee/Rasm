@@ -4,7 +4,6 @@ import { Point } from '#/point';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const SVG_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu;
 const EXTENTS_REDUCER = Struct.makeReducer({
     minX: Number.ReducerMin,
@@ -14,6 +13,8 @@ const EXTENTS_REDUCER = Struct.makeReducer({
 });
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 class Size extends Schema.Opaque<Size>()(Schema.Struct({ width: NonNegative, height: NonNegative })) {}
 
@@ -90,12 +91,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
         return maxX < minX || maxY < minY ? Option.none() : Option.some(Box.fromBounds(minX, minY, maxX, maxY));
     }
     pad(horizontal: number, vertical = horizontal): Box {
-        return Box.make({
-            x: this.x - horizontal,
-            y: this.y - vertical,
-            width: Math.max(0, this.width + 2 * horizontal),
-            height: Math.max(0, this.height + 2 * vertical),
-        });
+        return Box.centered(this, Math.max(0, this.width + 2 * horizontal), Math.max(0, this.height + 2 * vertical));
     }
     inset(horizontal: number, vertical = horizontal): Option.Option<Box> {
         const width = this.width - 2 * horizontal;

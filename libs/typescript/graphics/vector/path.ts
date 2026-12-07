@@ -1,5 +1,6 @@
-import { Array, Chunk, Match, Number, Option, Order, Predicate, Result, Schema, Struct } from 'effect';
+import { Array, Match, Number, Option, Order, Predicate, Result, Schema, Struct } from 'effect';
 import * as FloBezier from 'flo-bezier3';
+import type { EqualizeOptions, NormalSegment, PathArray, PathSegment } from 'svg-path-commander';
 import { arcToCubic, equalize, isPointInPath, normalizePath, parsePathString, pathToString, resamplePath, reversePath, shapeToPathArray, simplifyPath } from 'svg-path-commander/util';
 import { Box } from '#/box';
 import { VectorError } from '#/error';
@@ -9,13 +10,11 @@ import type { Transform } from '#/transform';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type PathArray = ReturnType<typeof parsePathString>;
-type PathSegment = PathArray[number];
-type Segment = typeof Segment.Type;
+type Segment = Contour['segments'][number];
 type Command = typeof Command.Type;
 type ArcToCommand = Extract<Command, { readonly _tag: 'ArcTo' }>;
 type Shape = typeof Shape.Type;
-type FillRule = typeof Path.FillRule.Type;
+type FillRule = 'nonzero' | 'evenodd';
 
 interface Pen {
     moveTo(x: number, y: number): Pen;
@@ -37,20 +36,26 @@ interface Intersection {
 }
 
 interface CommandState {
-    readonly contours: Chunk.Chunk<Contour>;
-    readonly current: { readonly start: Point; readonly segments: Chunk.Chunk<Segment>; readonly closed: boolean } | undefined;
+    readonly contours: readonly Contour[];
+    readonly current: Contour | undefined;
     readonly cursor: Point;
 }
 
 interface IndexedCurve {
     readonly contourIndex: number;
     readonly segmentIndex: number;
+    readonly orderIndex: number;
+    readonly orderCount: number;
+    readonly closed: boolean;
     readonly points: number[][];
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CLOSE_SEGMENT: PathSegment = ['Z'];
+const ENDPOINT_EPSILON = 1e-9;
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 const Segment = Schema.TaggedUnion({
     Line: { to: Point },
@@ -63,26 +68,12 @@ const Command = Schema.TaggedUnion({
     LineTo: { to: Point },
     QuadTo: { control: Point, to: Point },
     CubicTo: { control1: Point, control2: Point, to: Point },
-    ArcTo: {
-        rx: Schema.Finite,
-        ry: Schema.Finite,
-        rotation: Schema.Finite,
-        largeArc: Schema.Boolean,
-        sweep: Schema.Boolean,
-        to: Point,
-    },
+    ArcTo: { rx: Schema.Finite, ry: Schema.Finite, rotation: Schema.Finite, largeArc: Schema.Boolean, sweep: Schema.Boolean, to: Point },
     Close: {},
 });
 
 const Shape = Schema.TaggedUnion({
-    Rect: {
-        x: Schema.Finite,
-        y: Schema.Finite,
-        width: Schema.Finite,
-        height: Schema.Finite,
-        rx: Schema.optionalKey(Schema.Finite),
-        ry: Schema.optionalKey(Schema.Finite),
-    },
+    Rect: { x: Schema.Finite, y: Schema.Finite, width: Schema.Finite, height: Schema.Finite, rx: Schema.optionalKey(Schema.Finite), ry: Schema.optionalKey(Schema.Finite) },
     Circle: { cx: Schema.Finite, cy: Schema.Finite, r: Schema.Finite },
     Ellipse: { cx: Schema.Finite, cy: Schema.Finite, rx: Schema.Finite, ry: Schema.Finite },
     Line: { x1: Schema.Finite, y1: Schema.Finite, x2: Schema.Finite, y2: Schema.Finite },
@@ -90,25 +81,19 @@ const Shape = Schema.TaggedUnion({
     Polygon: { points: Schema.Array(Point) },
 });
 
-// --- [MODELS] --------------------------------------------------------------------------
+const FillRule = Schema.Literals(['nonzero', 'evenodd']);
 
-class Contour extends Schema.Opaque<Contour>()(
-    Schema.Struct({
-        start: Point,
-        segments: Schema.Array(Segment),
-        closed: Schema.Boolean,
-    }),
-) {}
+class Contour extends Schema.Opaque<Contour>()(Schema.Struct({ start: Point, segments: Schema.Array(Segment), closed: Schema.Boolean })) {}
 
 class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')({
     contours: Schema.Array(Contour),
 }) {
     // --- [SCHEMAS]
 
-    static readonly Segment: typeof Segment = Segment;
-    static readonly FillRule = Schema.Literals(['nonzero', 'evenodd']);
-    static readonly Command: typeof Command = Command;
-    static readonly Shape: typeof Shape = Shape;
+    static readonly Segment = Segment;
+    static readonly FillRule = FillRule;
+    static readonly Command = Command;
+    static readonly Shape = Shape;
     static readonly empty = Path.make({ contours: [] });
 
     // --- [CONSTRUCTORS]
@@ -123,7 +108,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
               });
     };
 
-    static readonly fromCommands = (commands: readonly Command[]): Path => Path.make({ contours: Chunk.toReadonlyArray(flushCommandState(commands.reduce(stepCommand, { contours: Chunk.empty(), current: undefined, cursor: Point.zero }))) });
+    static readonly fromCommands = (commands: readonly Command[]): Path => Path.make({ contours: flushState(commands.reduce(stepCommand, { contours: [], current: undefined, cursor: Point.zero })) });
 
     static readonly build = (draw: (pen: Pen) => void): Path => {
         const commands: Command[] = [];
@@ -159,7 +144,12 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     static readonly fromShape = (shape: Shape): Path => {
         const fromClosedArray = (array: false | PathArray) => (array === false ? Path.empty : Path.make({ contours: fromPathArray(array).contours.map((contour) => ({ ...contour, closed: true })) }));
         return Shape.match(shape, {
-            Rect: ({ x, y, width, height, rx, ry }) => (rx === undefined && ry === undefined ? Path.fromBox(Box.of(x, y, Math.max(0, width), Math.max(0, height))) : fromClosedArray(shapeToPathArray({ type: 'rect', x, y, width, height, rx, ry }))),
+            Rect: ({ x, y, width, height, rx, ry }) =>
+                Match.value({ degenerate: width <= 0 || height <= 0, rounded: rx !== undefined || ry !== undefined }).pipe(
+                    Match.when({ degenerate: true }, () => Path.empty),
+                    Match.when({ rounded: true }, () => fromClosedArray(shapeToPathArray({ type: 'rect', x, y, width, height, rx, ry }))),
+                    Match.orElse(() => Path.fromBox(Box.of(x, y, width, height))),
+                ),
             Circle: ({ cx, cy, r }) => (r <= 0 ? Path.empty : fromClosedArray(shapeToPathArray({ type: 'circle', cx, cy, r }))),
             Ellipse: ({ cx, cy, rx, ry }) => (rx <= 0 || ry <= 0 ? Path.empty : fromClosedArray(shapeToPathArray({ type: 'ellipse', cx, cy, rx, ry }))),
             Line: ({ x1, y1, x2, y2 }) => Path.fromPolygon([Point.of(x1, y1), Point.of(x2, y2)], false),
@@ -171,20 +161,13 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     static readonly concat = (...paths: readonly Path[]): Path => Path.make({ contours: paths.flatMap(Struct.get('contours')) });
 
     static readonly intersections = (a: Path, b: Path): readonly Intersection[] => {
-        const itemsA = indexedCurves(a).map((curve) => ({ curve, box: curveBox(curve.points) }));
-        const itemsB = indexedCurves(b).map((curve) => ({ curve, box: curveBox(curve.points) }));
+        const itemsA = indexedBoxes(a);
+        const itemsB = indexedBoxes(b);
         const indexB = SpatialIndex.of(itemsB.map(Struct.get('box')));
-        return itemsA.flatMap((first) =>
-            indexB.search(first.box).flatMap((secondIndex) =>
-                Option.match(Array.get(itemsB, secondIndex), {
-                    onNone: Array.empty<Intersection>,
-                    onSome: (second) => pairIntersections(first.curve, second.curve, false),
-                }),
-            ),
-        );
+        return itemsA.flatMap((first) => Array.getSomes(indexB.search(first.box).map((i) => Array.get(itemsB, i))).flatMap((second) => pairIntersections(first.curve, second.curve, false)));
     };
 
-    static readonly equalize = (a: Path, b: Path, options?: Pick<NonNullable<Parameters<typeof equalize>[2]>, 'points' | 'strategy' | 'align' | 'reverse' | 'mode' | 'close'>): readonly [Path, Path] => {
+    static readonly equalize = (a: Path, b: Path, options?: Pick<EqualizeOptions, 'points' | 'strategy' | 'align' | 'reverse' | 'mode' | 'close'>): readonly [Path, Path] => {
         const equalized = a.isEmpty || b.isEmpty ? undefined : equalize(toPathArray(a), toPathArray(b), options);
         return equalized === undefined ? ([a, b] as const) : ([fromPathArray(equalized[0]), fromPathArray(equalized[1])] as const);
     };
@@ -199,48 +182,21 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
 
     bounds(): Option.Option<Box> {
         const emptyBoxes = this.contours.filter((contour) => contour.segments.length === 0).map(({ start }) => Box.of(start.x, start.y, 0, 0));
-        const curveBoxes = this.contours.flatMap(contourCurves).map(curveBox);
-        return Box.unionAll([...emptyBoxes, ...curveBoxes]);
+        return Box.unionAll([...emptyBoxes, ...this.contours.flatMap(contourCurves).map(curveBox)]);
     }
-
     length(): number {
         return Math.sumPrecise(this.contours.flatMap(contourCurves).map((curve) => FloBezier.totalLength(curve)));
     }
-
     signedArea(): number {
-        return Math.sumPrecise(
-            this.contours
-                .filter((contour) => contour.closed)
-                .flatMap(contourCurves)
-                .map(FloBezier.area),
-        );
+        return Math.sumPrecise(this.contours.filter(Struct.get('closed')).flatMap(contourCurves).map(FloBezier.area));
     }
-
     area(): number {
         return Math.abs(this.signedArea());
     }
-
-    atLength(distance: number): Option.Option<{
-        readonly point: Point;
-        readonly tangent: Option.Option<Point>;
-        readonly normal: Option.Option<Point>;
-        readonly curvature: Option.Option<number>;
-        readonly t: number;
-        readonly contourIndex: number;
-        readonly segmentIndex: number;
-    }> {
+    atLength(distance: number) {
         const [total, spans] = arcSpans(this);
         return Array.match(spans, {
-            onEmpty: () =>
-                Option.map(Array.head(this.contours), ({ start }) => ({
-                    point: start,
-                    tangent: Option.none(),
-                    normal: Option.none(),
-                    curvature: Option.none(),
-                    t: 0,
-                    contourIndex: 0,
-                    segmentIndex: 0,
-                })),
+            onEmpty: () => Option.map(Array.head(this.contours), ({ start }) => ({ point: start, tangent: Option.none<Point>(), normal: Option.none<Point>(), curvature: Option.none<number>(), t: 0, contourIndex: 0, segmentIndex: 0 })),
             onNonEmpty: (nonEmptySpans) => {
                 const clamped = Number.clamp(distance, { minimum: 0, maximum: total });
                 const { points, start, length, contourIndex, segmentIndex } = Option.getOrElse(
@@ -260,62 +216,31 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             },
         });
     }
-
-    closestPoint(target: Point): Option.Option<{
-        readonly point: Point;
-        readonly distance: number;
-        readonly t: number;
-        readonly contourIndex: number;
-        readonly segmentIndex: number;
-    }> {
-        const targetTuple = [target.x, target.y];
+    closestPoint(target: Point) {
+        const targetTuple = toXY(target);
         const curveHits = indexedCurves(this).map(({ contourIndex, segmentIndex, points }) => {
             const { p, d, t } = FloBezier.closestPointOnBezier(points, targetTuple);
             return { point: Point.fromTuple(p), distance: d, t, contourIndex, segmentIndex };
         });
         const pointHits = Array.filterMap(this.contours, ({ start, segments }, contourIndex) => (segments.length === 0 ? Result.succeed({ point: start, distance: Point.distance(start, target), t: 0, contourIndex, segmentIndex: 0 }) : Result.failVoid));
         const all = [...curveHits, ...pointHits];
-        return Array.isReadonlyArrayNonEmpty(all)
-            ? Option.some(
-                  Array.min(
-                      all,
-                      Order.mapInput(Number.Order, ({ distance }: { readonly distance: number }) => distance),
-                  ),
-              )
-            : Option.none();
+        return Array.isReadonlyArrayNonEmpty(all) ? Option.some(Array.min(all, Order.mapInput(Number.Order, Struct.get('distance')))) : Option.none();
     }
-
     containsPoint(point: Point, fillRule: FillRule = 'nonzero'): boolean {
-        return !this.isEmpty && isPointInPath(toPathArray(this), point, { fillRule });
+        return Option.exists(this.bounds(), (box) => {
+            const span = Math.max(box.width, box.height);
+            return isPointInPath(toPathArray(this), point, { fillRule, tolerance: span > 0 ? Number.clamp(span * 1e-3, { minimum: 1e-9, maximum: 0.1 }) : 1e-6 });
+        });
     }
-
     selfIntersections(): readonly Intersection[] {
-        const items = indexedCurves(this).map((curve, index) => ({ curve, box: curveBox(curve.points), index }));
+        const items = indexedBoxes(this);
         const index = SpatialIndex.of(items.map(Struct.get('box')));
         const cubicSelfHits = Array.filterMap(items, ({ curve }) => {
             const [t1, t2] = curve.points.length === 4 ? FloBezier.bezierSelfIntersection(curve.points) : [];
-            return t1 !== undefined && t2 !== undefined
-                ? Result.succeed({
-                      point: Point.fromTuple(FloBezier.evalDeCasteljau(curve.points, t1)),
-                      t1,
-                      t2,
-                      contourIndex1: curve.contourIndex,
-                      segmentIndex1: curve.segmentIndex,
-                      contourIndex2: curve.contourIndex,
-                      segmentIndex2: curve.segmentIndex,
-                  })
-                : Result.failVoid;
+            const isClosedSeam = t1 !== undefined && t2 !== undefined && curve.closed && curve.orderCount === 1 && Math.min(t1, t2) <= ENDPOINT_EPSILON && Math.max(t1, t2) >= 1 - ENDPOINT_EPSILON;
+            return t1 !== undefined && t2 !== undefined && !isClosedSeam ? Result.succeed(hitOf(FloBezier.evalDeCasteljau(curve.points, t1), t1, t2, curve, curve)) : Result.failVoid;
         });
-        const crossHits = items.flatMap((first) =>
-            index
-                .search(first.box, (secondIndex) => secondIndex > first.index)
-                .flatMap((secondIndex) =>
-                    Option.match(Array.get(items, secondIndex), {
-                        onNone: Array.empty<Intersection>,
-                        onSome: (second) => pairIntersections(first.curve, second.curve, first.curve.contourIndex === second.curve.contourIndex),
-                    }),
-                ),
-        );
+        const crossHits = items.flatMap((first, firstIndex) => Array.getSomes(index.search(first.box, (secondIndex) => secondIndex > firstIndex).map((i) => Array.get(items, i))).flatMap((second) => pairIntersections(first.curve, second.curve, first.curve.contourIndex === second.curve.contourIndex)));
         return [...cubicSelfHits, ...crossHits];
     }
 
@@ -325,33 +250,34 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         const transformSegment = Segment.match({
             Line: ({ to }): Segment => ({ _tag: 'Line', to: matrix.applyPoint(to) }),
             Quad: ({ control, to }): Segment => ({ _tag: 'Quad', control: matrix.applyPoint(control), to: matrix.applyPoint(to) }),
-            Cubic: ({ control1, control2, to }): Segment => ({
-                _tag: 'Cubic',
-                control1: matrix.applyPoint(control1),
-                control2: matrix.applyPoint(control2),
-                to: matrix.applyPoint(to),
-            }),
+            Cubic: ({ control1, control2, to }): Segment => ({ _tag: 'Cubic', control1: matrix.applyPoint(control1), control2: matrix.applyPoint(control2), to: matrix.applyPoint(to) }),
         });
         return Path.make({
-            contours: this.contours.map((contour) => ({
-                start: matrix.applyPoint(contour.start),
-                segments: contour.segments.map(transformSegment),
-                closed: contour.closed,
-            })),
+            contours: this.contours.map((contour) => ({ start: matrix.applyPoint(contour.start), segments: contour.segments.map(transformSegment), closed: contour.closed })),
         });
     }
-
     reversed(): Path {
         return this.isEmpty ? Path.empty : fromPathArray(reversePath(toPathArray(this)));
     }
-
     slice(startDistance: number, endDistance: number): Path {
         const [total, spans] = arcSpans(this);
         const rangeStart = Number.clamp(startDistance, { minimum: 0, maximum: total });
         const rangeEnd = Number.clamp(endDistance, { minimum: 0, maximum: total });
-        return rangeEnd <= rangeStart ? Path.empty : sliceSpans(spans, rangeStart, rangeEnd);
+        const pieces = spans
+            .filter(({ length, start, end }) => rangeEnd > rangeStart && length > 0 && end > rangeStart && start < rangeEnd)
+            .map(({ contourIndex, points, start, length }) => {
+                const t0 = Number.clamp(FloBezier.getTAtLength(points, Math.max(0, rangeStart - start)), { minimum: 0, maximum: 1 });
+                const t1 = Number.clamp(FloBezier.getTAtLength(points, Math.min(length, rangeEnd - start)), { minimum: t0, maximum: 1 });
+                return { contourIndex, piece: FloBezier.fromTo(points, t0, t1) };
+            });
+        return Path.fromBeziers(
+            Map.groupBy(pieces, Struct.get('contourIndex'))
+                .values()
+                .map((group) => group.map(Struct.get('piece')))
+                .toArray(),
+            false,
+        );
     }
-
     flatten(tolerance = 0.25): readonly { readonly points: readonly Point[]; readonly closed: boolean }[] {
         const maxDeviation = Math.max(1e-6, tolerance);
         return this.contours.map((contour) => {
@@ -368,13 +294,12 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             return { points: trimmed, closed: contour.closed };
         });
     }
-
     resample(count: number, mode: 'line' | 'curve' = 'curve'): Path {
-        return this.isEmpty ? Path.empty : fromPathArray(resamplePath(toPathArray(this), count, mode));
+        return this.isEmpty ? Path.empty : Path.make({ contours: fromPathArray(resamplePath(toPathArray(this), count, mode)).contours.map((contour, index) => ({ ...contour, closed: this.contours[index]?.closed ?? contour.closed })) });
     }
-
     simplify(tolerance = 1): Path {
-        return this.isEmpty ? Path.empty : fromPathArray(simplifyPath(toPathArray(this), { tolerance }));
+        const safeTolerance = Number.Number.isFinite(tolerance) ? Math.max(1e-6, tolerance) : 1;
+        return this.isEmpty ? Path.empty : fromPathArray(simplifyPath(toPathArray(this), { tolerance: safeTolerance }));
     }
 
     // --- [SERIALIZATION]
@@ -382,7 +307,6 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     toBeziers(closedOnly = false): number[][][][] {
         return this.contours.filter((contour) => (!closedOnly || contour.closed) && contour.segments.length > 0).map(contourCurves);
     }
-
     toSvg(precision?: number): string {
         return this.isEmpty ? '' : pathToString(toPathArray(this), precision ?? 'off');
     }
@@ -390,12 +314,26 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const toXY = ({ x, y }: Point): number[] => [x, y];
+
 const curveBox = (curve: number[][]): Box => {
     const [[minX = 0, minY = 0] = [], [maxX = 0, maxY = 0] = []] = FloBezier.getBoundingBox(curve);
     return Box.fromBounds(minX, minY, maxX, maxY);
 };
 
+const indexedBoxes = (path: Path) => indexedCurves(path, true).map((curve) => ({ curve, box: curveBox(curve.points) }));
+
 const finitePoint = (tuple: readonly number[] | undefined): Option.Option<Point> => (tuple === undefined ? Option.none() : Schema.decodeUnknownOption(Point)({ x: tuple[0], y: tuple[1] }));
+
+const hitOf = (point: readonly number[], t1: number, t2: number, a: IndexedCurve, b: IndexedCurve): Intersection => ({
+    point: Point.fromTuple(point),
+    t1,
+    t2,
+    contourIndex1: a.contourIndex,
+    segmentIndex1: a.segmentIndex,
+    contourIndex2: b.contourIndex,
+    segmentIndex2: b.segmentIndex,
+});
 
 const lowerArc = (start: Point, { rx, ry, rotation, largeArc, sweep, to: end }: ArcToCommand): readonly Segment[] =>
     Match.value({ degenerate: start.x === end.x && start.y === end.y, flat: rx === 0 || ry === 0 }).pipe(
@@ -404,33 +342,28 @@ const lowerArc = (start: Point, { rx, ry, rotation, largeArc, sweep, to: end }: 
         Match.orElse(() =>
             Array.chunksOf(arcToCubic(start.x, start.y, rx, ry, rotation, largeArc ? 1 : 0, sweep ? 1 : 0, end.x, end.y), 6)
                 .filter(Predicate.isTupleOf(6))
-                .map(([c1x, c1y, c2x, c2y, x, y]): Segment => ({
-                    _tag: 'Cubic',
-                    control1: Point.of(c1x, c1y),
-                    control2: Point.of(c2x, c2y),
-                    to: Point.of(x, y),
-                })),
+                .map(([c1x, c1y, c2x, c2y, x, y]): Segment => ({ _tag: 'Cubic', control1: Point.of(c1x, c1y), control2: Point.of(c2x, c2y), to: Point.of(x, y) })),
         ),
     );
 
-const flushCommandState = ({ contours, current }: CommandState) => (current === undefined ? contours : Chunk.append(contours, { start: current.start, segments: Chunk.toReadonlyArray(current.segments), closed: current.closed }));
+const flushState = ({ contours, current }: CommandState, closed?: boolean): readonly Contour[] => (current === undefined ? contours : [...contours, { ...current, closed: closed ?? current.closed }]);
 
-const appendCommandSegments = (state: CommandState, added: readonly Segment[], to: Point): CommandState => {
-    const active = state.current ?? { start: state.cursor, segments: Chunk.empty<Segment>(), closed: false };
-    return { contours: state.contours, current: { ...active, segments: Chunk.appendAll(active.segments, Chunk.fromIterable(added)) }, cursor: to };
+const appendSegments = (state: CommandState, added: readonly Segment[], to: Point): CommandState => {
+    const active = state.current ?? { start: state.cursor, segments: [], closed: false };
+    return { contours: state.contours, current: { ...active, segments: [...active.segments, ...added] }, cursor: to };
 };
 
 const stepCommand = (state: CommandState, command: Command): CommandState =>
     Command.match(command, {
-        MoveTo: ({ to }) => ({ contours: flushCommandState(state), current: { start: to, segments: Chunk.empty(), closed: false }, cursor: to }),
-        LineTo: ({ to }) => appendCommandSegments(state, [{ _tag: 'Line', to }], to),
-        QuadTo: ({ control, to }) => appendCommandSegments(state, [{ _tag: 'Quad', control, to }], to),
-        CubicTo: ({ control1, control2, to }) => appendCommandSegments(state, [{ _tag: 'Cubic', control1, control2, to }], to),
-        ArcTo: (arc) => appendCommandSegments(state, lowerArc(state.cursor, arc), arc.to),
-        Close: () => (state.current === undefined ? state : { ...state, current: { ...state.current, closed: true }, cursor: state.current.start }),
+        MoveTo: ({ to }) => ({ contours: flushState(state), current: { start: to, segments: [], closed: false }, cursor: to }),
+        LineTo: ({ to }) => appendSegments(state, [{ _tag: 'Line', to }], to),
+        QuadTo: ({ control, to }) => appendSegments(state, [{ _tag: 'Quad', control, to }], to),
+        CubicTo: ({ control1, control2, to }) => appendSegments(state, [{ _tag: 'Cubic', control1, control2, to }], to),
+        ArcTo: (arc) => appendSegments(state, lowerArc(state.cursor, arc), arc.to),
+        Close: () => (state.current === undefined ? state : { contours: flushState(state, true), current: undefined, cursor: state.current.start }),
     });
 
-const normalSegmentToCommand = Match.type<ReturnType<typeof normalizePath>[number]>().pipe(
+const normalSegmentToCommand = Match.type<NormalSegment>().pipe(
     Match.discriminatorsExhaustive('0')({
         M: ([, x, y]): Command => ({ _tag: 'MoveTo', to: Point.of(x, y) }),
         L: ([, x, y]): Command => ({ _tag: 'LineTo', to: Point.of(x, y) }),
@@ -443,36 +376,21 @@ const normalSegmentToCommand = Match.type<ReturnType<typeof normalizePath>[numbe
 
 const fromPathArray = (pathArray: PathArray): Path => Path.fromCommands(normalizePath(pathArray).map(normalSegmentToCommand));
 
-const pairIntersections = (curveA: IndexedCurve, curveB: IndexedCurve, skipEndpoints: boolean): readonly Intersection[] =>
-    FloBezier.bezierBezierIntersection(curveA.points, curveB.points)
-        .filter((hit) => !skipEndpoints || hit.kind !== 4)
-        .map((hit) => ({
-            point: Point.fromTuple(hit.p),
-            t1: hit.t1,
-            t2: hit.t2,
-            contourIndex1: curveA.contourIndex,
-            segmentIndex1: curveA.segmentIndex,
-            contourIndex2: curveB.contourIndex,
-            segmentIndex2: curveB.segmentIndex,
-        }));
+const isNearEndpoint = (t: number, target: number): boolean => Math.abs(t - target) <= ENDPOINT_EPSILON;
+
+const pairIntersections = (curveA: IndexedCurve, curveB: IndexedCurve, sameContour: boolean): readonly Intersection[] => {
+    const adjacentForward = sameContour && curveB.orderIndex === curveA.orderIndex + 1;
+    const adjacentWrap = sameContour && curveA.closed && curveA.orderIndex === 0 && curveB.orderIndex === curveA.orderCount - 1;
+    return FloBezier.bezierBezierIntersection(curveA.points, curveB.points)
+        .filter((hit) => hit.kind !== 6 && !(adjacentForward && isNearEndpoint(hit.t1, 1) && isNearEndpoint(hit.t2, 0)) && !(adjacentWrap && isNearEndpoint(hit.t1, 0) && isNearEndpoint(hit.t2, 1)))
+        .map((hit) => hitOf(hit.p, hit.t1, hit.t2, curveA, curveB));
+};
 
 const segmentToCurve = (from: Point, segment: Segment): number[][] =>
     Segment.match(segment, {
-        Line: ({ to }) => [
-            [from.x, from.y],
-            [to.x, to.y],
-        ],
-        Quad: ({ control, to }) => [
-            [from.x, from.y],
-            [control.x, control.y],
-            [to.x, to.y],
-        ],
-        Cubic: ({ control1, control2, to }) => [
-            [from.x, from.y],
-            [control1.x, control1.y],
-            [control2.x, control2.y],
-            [to.x, to.y],
-        ],
+        Line: ({ to }) => [toXY(from), toXY(to)],
+        Quad: ({ control, to }) => [toXY(from), toXY(control), toXY(to)],
+        Cubic: ({ control1, control2, to }) => [toXY(from), toXY(control1), toXY(control2), toXY(to)],
     });
 
 const curveToSegment = (curve: readonly (readonly number[])[]): Segment =>
@@ -486,18 +404,16 @@ const curveToSegment = (curve: readonly (readonly number[])[]): Segment =>
 
 const contourCurves = (contour: Contour): number[][][] => {
     const [end, curves] = Array.mapAccum(contour.segments, contour.start, (from, segment) => [segment.to, segmentToCurve(from, segment)]);
-    return contour.closed && (end.x !== contour.start.x || end.y !== contour.start.y)
-        ? [
-              ...curves,
-              [
-                  [end.x, end.y],
-                  [contour.start.x, contour.start.y],
-              ],
-          ]
-        : curves;
+    return contour.closed && (end.x !== contour.start.x || end.y !== contour.start.y) ? [...curves, [toXY(end), toXY(contour.start)]] : curves;
 };
 
-const indexedCurves = (path: Path): readonly IndexedCurve[] => path.contours.flatMap((contour, contourIndex) => contourCurves(contour).map((points, segmentIndex) => ({ contourIndex, segmentIndex, points })));
+const indexedCurves = (path: Path, skipZero = false): readonly IndexedCurve[] =>
+    path.contours.flatMap((contour, contourIndex) => {
+        const entries = contourCurves(contour)
+            .map((points, segmentIndex) => ({ points, segmentIndex }))
+            .filter(({ points }) => !skipZero || !FloBezier.isReallyPoint(points));
+        return entries.map(({ points, segmentIndex }, orderIndex) => ({ contourIndex, segmentIndex, orderIndex, orderCount: entries.length, closed: contour.closed, points }));
+    });
 
 const arcSpans = (path: Path) =>
     Array.mapAccum(indexedCurves(path), 0, (start, curve) => {
@@ -515,23 +431,6 @@ const toPathArray = (path: Path): PathArray => {
     const segments: PathSegment[] = path.contours.flatMap((contour): PathSegment[] => [['M', contour.start.x, contour.start.y], ...contour.segments.map(toSvgSegment), ...(contour.closed ? [CLOSE_SEGMENT] : [])]);
     const [first, ...rest] = segments;
     return first?.[0] === 'M' ? [first, ...rest] : [['M', 0, 0]];
-};
-
-const sliceSpans = (spans: ReturnType<typeof arcSpans>[1], rangeStart: number, rangeEnd: number): Path => {
-    const pieces = spans
-        .filter(({ length, start, end }) => length > 0 && end > rangeStart && start < rangeEnd)
-        .map(({ contourIndex, points, start, length }) => {
-            const t0 = Number.clamp(FloBezier.getTAtLength(points, Math.max(0, rangeStart - start)), { minimum: 0, maximum: 1 });
-            const t1 = Number.clamp(FloBezier.getTAtLength(points, Math.min(length, rangeEnd - start)), { minimum: t0, maximum: 1 });
-            return { contourIndex, piece: FloBezier.fromTo(points, t0, t1) };
-        });
-    return Path.fromBeziers(
-        Map.groupBy(pieces, Struct.get('contourIndex'))
-            .values()
-            .map((group) => group.map(Struct.get('piece')))
-            .toArray(),
-        false,
-    );
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

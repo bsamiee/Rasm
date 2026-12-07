@@ -4,6 +4,10 @@ import { Box } from '#/box';
 import { VectorError } from '#/error';
 import type { Point } from '#/point';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type BoxFilter = (index: number, x0: number, y0: number, x1: number, y1: number) => boolean;
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class SpatialIndex {
@@ -43,21 +47,18 @@ class SpatialIndex {
     get size(): number {
         return this.#tree?.numItems ?? 0;
     }
-
     get bounds(): Option.Option<Box> {
         return Option.map(Option.fromUndefinedOr(this.#tree), ({ minX, minY, maxX, maxY }) => Box.fromBounds(minX, minY, maxX, maxY));
     }
 
     // --- [QUERIES]
 
-    search(box: Box, filter?: (index: number) => boolean): readonly number[] {
+    search(box: Box, filter?: BoxFilter): readonly number[] {
         return this.#tree?.search(box.minX, box.minY, box.maxX, box.maxY, filter) ?? [];
     }
-
-    collides(box: Box, filter?: (index: number) => boolean): boolean {
+    collides(box: Box, filter?: BoxFilter): boolean {
         return this.#tree?.collides(box.minX, box.minY, box.maxX, box.maxY, filter) ?? false;
     }
-
     nearest(point: Point, maxResults?: number, maxDistance?: number, filter?: (index: number) => boolean): readonly number[] {
         return this.#tree?.neighbors(point.x, point.y, maxResults, maxDistance, filter) ?? [];
     }
@@ -65,9 +66,20 @@ class SpatialIndex {
     // --- [SERIALIZATION]
 
     toBuffer(): ArrayBuffer {
-        return this.#tree === undefined ? new ArrayBuffer(0) : new Uint8Array(this.#tree.data, this.#tree.byteOffset).slice().buffer;
+        return this.#tree === undefined ? new ArrayBuffer(0) : new Uint8Array(this.#tree.data, this.#tree.byteOffset, treeByteLength(this.#tree)).slice().buffer;
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const treeByteLength = (tree: Flatbush): number => {
+    const parents = Array.unfold(Math.ceil(tree.numItems / tree.nodeSize), (n) => {
+        const next = n === 1 ? 0 : Math.ceil(n / tree.nodeSize);
+        return n === 0 ? Option.none() : Option.some([n, next] as const);
+    });
+    const numNodes = Math.sumPrecise([tree.numItems, ...parents]);
+    return 8 + numNodes * (4 * tree.ArrayType.BYTES_PER_ELEMENT + tree.IndexArrayType.BYTES_PER_ELEMENT);
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
