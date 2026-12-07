@@ -3,7 +3,7 @@ import { BinCmdOperator, type CallExpr, CaseOperator, type Command, type Lit, ty
 import { Arguments } from '#/analysis/arguments';
 import { Invocation } from '#/analysis/invocation';
 import { State } from '#/analysis/state';
-import type { ShellError } from '#/error';
+import type { ShellError } from '#/errors';
 import { Binding } from '#/evaluation/binding';
 import { Expansion } from '#/evaluation/expansion';
 import { Field } from '#/evaluation/field';

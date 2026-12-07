@@ -2,7 +2,7 @@ import { Array, Data, Effect, Equal, Function, Match, Number, Option, Order, pip
 import { CommandLine } from 'effect/process';
 import { type Assign, BinTestOperator, type File, type Lit, type Node, type Redirect, RedirOperator, type SglQuoted, type Stmt, UnTestOperator, type Word, type WordPart } from 'sh-syntax';
 import { Arguments } from '#/analysis/arguments';
-import { ShellError } from '#/error';
+import { ShellError } from '#/errors';
 import { Expansion } from '#/evaluation/expansion';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';

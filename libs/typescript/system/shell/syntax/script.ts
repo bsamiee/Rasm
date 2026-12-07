@@ -2,7 +2,7 @@ import { Array, Data, type Effect, Formatter, Inspectable, Option, Redactable, R
 import type { CommandLine } from 'effect/process';
 import type { DblQuoted, Word } from 'sh-syntax';
 import type { Invocation } from '#/analysis/invocation';
-import type { ShellError } from '#/error';
+import type { ShellError } from '#/errors';
 import { Expansion } from '#/evaluation/expansion';
 import type { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';

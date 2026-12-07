@@ -1,6 +1,6 @@
 import { run } from '@rasm/process/run';
 import { Array, Effect, flow, Option, Order, pipe, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
-import { ShellError } from '#/error';
+import { ShellError } from '#/errors';
 import { Usage } from '#/programs/usage';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

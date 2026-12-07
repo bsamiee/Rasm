@@ -22,7 +22,7 @@
     "exports": {
         "./dialect": "./syntax/dialect.ts",
         "./edit": "./syntax/edit.ts",
-        "./error": "./error.ts",
+        "./errors": "./errors.ts",
         "./invocation": "./analysis/invocation.ts",
         "./package.json": "./package.json",
         "./script": "./syntax/script.ts",
@@ -38,7 +38,7 @@
         "exports": {
             "./dialect": "./dist/syntax/dialect.js",
             "./edit": "./dist/syntax/edit.js",
-            "./error": "./dist/error.js",
+            "./errors": "./dist/errors.js",
             "./invocation": "./dist/analysis/invocation.js",
             "./package.json": "./package.json",
             "./script": "./dist/syntax/script.js",

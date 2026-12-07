@@ -2,7 +2,7 @@ import { run } from '@rasm/process/run';
 import { Array, Data, type Duration, Effect, Function, Match, Option, pipe, Predicate, Record, String, Struct } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { type CallExpr, type CmdSubst, type DblQuoted, type File, LangVariant, type ParamExp, walk, type Word, type WordPart } from 'sh-syntax';
-import { ShellError } from '#/error';
+import { ShellError } from '#/errors';
 import { Expansion } from '#/evaluation/expansion';
 
 // --- [TYPES] ---------------------------------------------------------------------------

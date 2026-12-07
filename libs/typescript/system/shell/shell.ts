@@ -3,7 +3,7 @@ import { ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { createSourceIndex, type DblQuoted, ErrorCode, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
 import { analyze } from '#/analysis/analyze';
-import { ShellError } from '#/error';
+import { ShellError } from '#/errors';
 import { Scope } from '#/evaluation/scope';
 import { Carapace } from '#/programs/carapace';
 import { signatures } from '#/programs/signatures';
