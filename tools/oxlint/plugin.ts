@@ -1,5 +1,13 @@
 import { definePlugin, defineRule, type ESTree } from '@oxlint/plugins';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface ExportedEntry {
+    readonly name: string;
+    readonly kind: 'type' | 'value';
+    readonly node: ESTree.Node;
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ALLOWED_STRUCT_CHAINS = new Set(['annotate', 'check', 'mapFields']);
@@ -110,8 +118,8 @@ const collectBindingNames = (pattern: ESTree.BindingPattern | ESTree.BindingRest
 
 const exportedIdentifierName = (node: ESTree.IdentifierName | ESTree.StringLiteral): string => (node.type === 'Identifier' ? node.name : node.value);
 
-const collectExportedEntries = (statements: readonly ESTree.Statement[]): readonly { readonly name: string; readonly kind: 'type' | 'value'; readonly node: ESTree.Node }[] =>
-    statements.flatMap((statement) => {
+const collectExportedEntries = (statements: readonly ESTree.Statement[]): readonly ExportedEntry[] =>
+    statements.flatMap<ExportedEntry>((statement): readonly ExportedEntry[] => {
         if (statement.type === 'ExportDefaultDeclaration') {
             return [{ name: 'default', kind: 'value' as const, node: statement }];
         }
@@ -142,7 +150,7 @@ const collectExportedEntries = (statements: readonly ESTree.Statement[]): readon
         return [...fromSpecifiers, ...(declaration.id === null ? [] : [{ name: declaration.id.name, kind, node: declaration.id }])];
     });
 
-const reportExtraExports = (entries: readonly { readonly name: string; readonly node: ESTree.Node }[], report: (first: string, name: string, node: ESTree.Node) => void) => {
+const reportExtraExports = (entries: readonly ExportedEntry[], report: (first: string, name: string, node: ESTree.Node) => void) => {
     const seen = new Set<string>();
     const unique = entries.filter(({ name }) => {
         if (seen.has(name)) {
