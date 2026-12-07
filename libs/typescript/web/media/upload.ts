@@ -7,6 +7,8 @@ import { MediaError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Event = typeof Event.Type;
+
 interface Options<E = never, R = never> {
     readonly key: string;
     readonly file: Blob;
@@ -35,7 +37,7 @@ const Event = Schema.TaggedUnion({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const stream = <E = never, R = never>({ key, file, sign, contentType, partSize = multipartThreshold, concurrency = 3, retry, resume, abortOnError = resume === undefined }: Options<E, R>) =>
-    Stream.callback<typeof Event.Type, MediaError | HtmlFiles.FileReadError | HttpClientError.HttpClientError | E, HttpClient.HttpClient | R>((queue) =>
+    Stream.callback<Event, MediaError | HtmlFiles.FileReadError | HttpClientError.HttpClientError | E, HttpClient.HttpClient | R>((queue) =>
         Effect.gen(function* () {
             const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk, HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false)));
             const retrying = HttpClient.retry(client, retry ?? Schedule.exponential(Duration.millis(250)).pipe(Schedule.jittered, Schedule.upTo({ times: 3 })));
@@ -120,7 +122,7 @@ const stream = <E = never, R = never>({ key, file, sign, contentType, partSize =
         }).pipe(Queue.into(queue)),
     );
 
-const send = <E = never, R = never>(options: Options<E, R> & { readonly onEvent?: ((event: typeof Event.Type) => void) | undefined }) => stream(options).pipe(Stream.runForEach((event) => Effect.sync(() => options.onEvent?.(event))));
+const send = <E = never, R = never>(options: Options<E, R> & { readonly onEvent?: ((event: Event) => void) | undefined }) => stream(options).pipe(Stream.runForEach((event) => Effect.sync(() => options.onEvent?.(event))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -1,6 +1,10 @@
 import { Gesture } from '@use-gesture/vanilla';
-import { Effect, Function, Number, Option, Queue, Schema, Stream } from 'effect';
+import { Boolean, Effect, Function, Number, Queue, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Action = typeof Action.Type;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -12,15 +16,9 @@ const defaultBounds = Bounds.make({ minScale: 1, maxScale: 4 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const offerWhen = <A>(queue: Queue.Enqueue<A>, condition: boolean, make: () => A): void =>
-    Option.match(Option.liftPredicate(condition, Function.identity), {
-        onNone: Function.constVoid,
-        onSome: () => {
-            Queue.offerUnsafe(queue, make());
-        },
-    });
+const offerWhen = <A>(queue: Queue.Enqueue<A>, condition: boolean, make: () => A) => Boolean.match(condition, { onFalse: Function.constVoid, onTrue: () => Queue.offerUnsafe(queue, make()) });
 
-const reduce = (state: State, action: typeof Action.Type, bounds: Bounds = defaultBounds): State =>
+const reduce = (state: State, action: Action, bounds: Bounds = defaultBounds): State =>
     Action.match(action, {
         Pan: ({ dx, dy }) => State.make({ scale: state.scale, x: state.x + dx, y: state.y + dy }),
         Scale: ({ factor }) => State.make({ ...state, scale: Number.clamp(state.scale * factor, { minimum: bounds.minScale, maximum: bounds.maxScale }) }),
@@ -33,8 +31,8 @@ const style = (state: State, options: { readonly reducedMotion?: boolean | undef
     ...(options.reducedMotion === true ? {} : { transition: 'transform 120ms ease-out' }),
 });
 
-const gestures = (node: HTMLElement): Stream.Stream<typeof Action.Type> =>
-    Stream.callback<typeof Action.Type>((queue) =>
+const gestures = (node: HTMLElement) =>
+    Stream.callback<Action>((queue) =>
         Effect.acquireRelease(
             Effect.sync(
                 () =>
