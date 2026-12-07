@@ -1,4 +1,3 @@
-import type { findSourceMap } from 'node:module';
 import { isValidSpanId, isValidTraceId, SeverityNumber, TraceFlags } from '@opentelemetry/api';
 import { ATTR_CODE_FUNCTION_NAME, ATTR_CODE_STACKTRACE, ATTR_EXCEPTION_MESSAGE, ATTR_EXCEPTION_STACKTRACE, ATTR_EXCEPTION_TYPE, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
 import { Array, Cause, Context, Effect, ErrorReporter, Formatter, Function, Layer, Logger, LogLevel, Match, Option, Order, Predicate, Record, Redactable, References, Schema, String, Struct, Tracer } from 'effect';
@@ -12,78 +11,70 @@ const INVALID_KEY_CHAR = new RegExp(NEEDS_QUOTING.source, 'gu');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class SourceOrigin extends Schema.Opaque<SourceOrigin>()(Schema.Struct({ fileName: Schema.NonEmptyString, lineNumber: Schema.Int, columnNumber: Schema.Int })) {}
+const SourceOrigin = Schema.Struct({ fileName: Schema.NonEmptyString, lineNumber: Schema.Int, columnNumber: Schema.Int });
 
 const ConcreteSeverity = Schema.Literals(LogLevel.values.filter((level) => level !== 'All' && level !== 'None'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const sourceMaps = Option.liftThrowable(() => globalThis.process.getBuiltinModule('node:module').findSourceMap)();
 
 const formatValue = (value: unknown) => {
     const redacted = Redactable.redact(value);
     return Predicate.isString(redacted) ? redacted : Formatter.format(redacted);
 };
 
-const resolveTraceContext = (span: Tracer.AnySpan | undefined): { readonly trace_id: string; readonly span_id: string; readonly trace_flags: string } | undefined =>
-    Option.fromUndefinedOr(span).pipe(
-        Option.flatMap((active) => {
-            const traceId = Context.get(active.annotations, Tracer.DisablePropagation) ? '' : active.traceId.padStart(32, '0');
-            const current = isValidTraceId(traceId) && isValidSpanId(active.spanId) ? Option.some({ trace_id: traceId, span_id: active.spanId, trace_flags: (active.sampled ? TraceFlags.SAMPLED : TraceFlags.NONE).toString(16).padStart(2, '0') }) : Option.none();
-            return Option.orElse(current, () => (active._tag === 'Span' ? Option.fromUndefinedOr(active.parent.pipe(Option.getOrUndefined, resolveTraceContext)) : Option.none()));
-        }),
-        Option.getOrUndefined,
+const traceContext = (span: Tracer.AnySpan): Option.Option<{ readonly trace_id: string; readonly span_id: string; readonly trace_flags: string }> =>
+    Option.some({ trace_id: span.traceId.padStart(32, '0'), span_id: span.spanId, trace_flags: (span.sampled ? TraceFlags.SAMPLED : TraceFlags.NONE).toString(16).padStart(2, '0') }).pipe(
+        Option.filter(({ trace_id, span_id }) => !Context.get(span.annotations, Tracer.DisablePropagation) && isValidTraceId(trace_id) && isValidSpanId(span_id)),
+        Option.orElse(() => Option.liftPredicate(span, (current) => current._tag === 'Span').pipe(Option.flatMap(Struct.get('parent')), Option.flatMap(traceContext))),
     );
 
-const isFindSourceMap = (value: unknown): value is typeof findSourceMap => Predicate.isFunction(value);
-
-const getFindSourceMap = (): Option.Option<typeof findSourceMap> => {
-    const runtime = globalThis.process;
-    return Predicate.isObject(runtime) && Predicate.isFunction(runtime.getBuiltinModule) ? Option.liftThrowable(() => runtime.getBuiltinModule('node:module').findSourceMap)().pipe(Option.filter(isFindSourceMap)) : Option.none();
-};
-
 const resolveStack = (stack: string) =>
-    Option.match(getFindSourceMap(), {
-        onNone: Function.constant(stack),
-        onSome: (lookupSourceMap) =>
+    sourceMaps.pipe(
+        Option.map((lookup) =>
             stack.replaceAll(STACK_FRAME, (location, file: string, line: string, column: string) =>
-                Option.liftThrowable(() => lookupSourceMap(file))().pipe(
-                    Option.flatMap(Option.fromUndefinedOr),
-                    Option.flatMap((sourceMap) => Option.liftThrowable(() => sourceMap.findOrigin(Number(line), Number(column)))()),
-                    Option.flatMap(Schema.decodeUnknownOption(SourceOrigin)),
-                    Option.map(({ fileName, lineNumber, columnNumber }) => `${fileName}:${lineNumber}:${columnNumber}`),
-                    Option.getOrElse(Function.constant(location)),
-                ),
+                Option.liftThrowable(() => lookup(file)?.findOrigin(Number(line), Number(column)))().pipe(Option.flatMap(Schema.decodeUnknownOption(SourceOrigin)), Option.match({ onNone: Function.constant(location), onSome: ({ fileName, lineNumber, columnNumber }) => `${fileName}:${lineNumber}:${columnNumber}` })),
             ),
-    });
+        ),
+        Option.getOrElse(Function.constant(stack)),
+    );
 
 const make = (resource: Parameters<typeof OtlpResource.make>[0] = {}) => {
-    const resourceAttributes = {
-        ...resource.attributes,
-        ...(resource.serviceName !== undefined && resource.serviceName !== '' ? { [ATTR_SERVICE_NAME]: resource.serviceName } : undefined),
-        ...(resource.serviceVersion !== undefined && resource.serviceVersion !== '' ? { [ATTR_SERVICE_VERSION]: resource.serviceVersion } : undefined),
-    };
-    const defaultScope = Predicate.isString(resourceAttributes[ATTR_SERVICE_NAME]) && resourceAttributes[ATTR_SERVICE_NAME] !== '' ? resourceAttributes[ATTR_SERVICE_NAME] : undefined;
+    const resourceAttributes = { ...resource.attributes, ...Record.filter({ [ATTR_SERVICE_NAME]: resource.serviceName, [ATTR_SERVICE_VERSION]: resource.serviceVersion }, Predicate.isTruthy) };
+    const serviceScope = Option.fromUndefinedOr(resourceAttributes[ATTR_SERVICE_NAME]).pipe(Option.filter(Predicate.isString), Option.filter(String.isNonEmpty));
     return Logger.make(({ cause, date, fiber, logLevel, message }: Logger.Options<unknown>) => {
-        const span = Context.getOrUndefined(fiber.context, Tracer.ParentSpan);
-        const errors = Array.isReadonlyArrayNonEmpty(cause.reasons) ? Cause.prettyErrors(cause, { includeCauseInStack: true }) : [];
+        const span = Context.getOption(fiber.context, Tracer.ParentSpan);
+        const errors = Cause.prettyErrors(cause, { includeCauseInStack: true });
         const text = Array.map(Array.ensure(message), formatValue);
-        const frame = LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn') ? fiber.getRef(References.CurrentStackFrame) : undefined;
-        const frameStack = frame?.stack();
+        const frame = Option.fromUndefinedOr(fiber.getRef(References.CurrentStackFrame)).pipe(Option.filter(() => LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn')));
         const eventMillis = date.getTime();
-        const scope = (span?._tag === 'Span' && span.name !== '' ? span.name : undefined) ?? defaultScope;
         return {
             timestamp: date.toISOString().replace('Z', '000Z'),
             severity_text: String.toUpperCase(logLevel),
             severity_number: logLevel === 'All' || logLevel === 'None' ? SeverityNumber.UNSPECIFIED : SeverityNumber[String.toUpperCase(logLevel)],
             body: (Array.isReadonlyArrayNonEmpty(text) ? text : Array.map(errors, Struct.get('message'))).join(' '),
-            ...(scope === undefined ? undefined : { scope }),
-            ...resolveTraceContext(span),
+            ...span.pipe(
+                Option.filter((current) => current._tag === 'Span'),
+                Option.map(Struct.get('name')),
+                Option.filter(String.isNonEmpty),
+                Option.orElse(() => serviceScope),
+                Option.bindTo('scope'),
+                Option.getOrUndefined,
+            ),
+            ...span.pipe(Option.flatMap(traceContext), Option.getOrUndefined),
             attributes: {
                 ...fiber.getRef(References.CurrentLogAnnotations),
                 'effect.fiberId': fiber.id,
                 ...Record.fromIterableWith(fiber.getRef(References.CurrentLogSpans), ([label, startTime]) => [`effect.log_span.${label}`, eventMillis - startTime]),
-                ...(Array.isReadonlyArrayNonEmpty(errors) ? { [ATTR_EXCEPTION_TYPE]: errors[0].name, [ATTR_EXCEPTION_MESSAGE]: errors[0].message, [ATTR_EXCEPTION_STACKTRACE]: resolveStack(Array.map(errors, (error) => error.stack ?? error.message).join('\n')) } : undefined),
-                ...(frame === undefined ? undefined : { [ATTR_CODE_FUNCTION_NAME]: frame.name }),
-                ...(frameStack === undefined ? undefined : { [ATTR_CODE_STACKTRACE]: resolveStack(frameStack) }),
+                ...Array.head(errors).pipe(
+                    Option.map((first) => ({ [ATTR_EXCEPTION_TYPE]: first.name, [ATTR_EXCEPTION_MESSAGE]: first.message, [ATTR_EXCEPTION_STACKTRACE]: resolveStack(errors.map((error) => error.stack ?? error.message).join('\n')) })),
+                    Option.getOrUndefined,
+                ),
+                ...frame.pipe(
+                    Option.map((current) => ({ [ATTR_CODE_FUNCTION_NAME]: current.name, ...Option.fromUndefinedOr(current.stack()).pipe(Option.map(resolveStack), Option.bindTo(ATTR_CODE_STACKTRACE), Option.getOrUndefined) })),
+                    Option.getOrUndefined,
+                ),
             },
             resource: resourceAttributes,
         };
@@ -92,7 +83,7 @@ const make = (resource: Parameters<typeof OtlpResource.make>[0] = {}) => {
 
 const formatText = ({ body, attributes }: { readonly body: string; readonly attributes: Record.ReadonlyRecord<string, unknown> }) =>
     [
-        ...(body === '' ? [] : [body]),
+        body,
         ...Record.keys(attributes)
             .filter((key) => attributes[key] !== undefined)
             .toSorted(Order.String)
@@ -100,43 +91,43 @@ const formatText = ({ body, attributes }: { readonly body: string; readonly attr
                 const text = formatValue(attributes[key]);
                 return `${(key === '' ? '_' : key).replaceAll(INVALID_KEY_CHAR, '_')}=${text === '' || NEEDS_QUOTING.test(text) ? Formatter.formatJson(text) : text}`;
             }),
-    ].join(' ');
+    ]
+        .filter(String.isNonEmpty)
+        .join(' ');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const reportedErrors = new WeakSet<Cause.Cause<unknown> | object>();
-
-const emitReason = (context: Context.Context<never>, reason: Cause.Reason<unknown>, original: unknown, objectEntry: object | undefined): void => {
-    const track = objectEntry === undefined ? Function.constVoid : () => reportedErrors.add(objectEntry);
-    track();
-    const rawSeverity = Predicate.hasProperty(original, ErrorReporter.severity) ? original[ErrorReporter.severity] : undefined;
-    const severity = Schema.is(ConcreteSeverity)(rawSeverity) ? rawSeverity : 'Error';
-    const attributes = objectEntry === undefined ? {} : ErrorReporter.getAttributes(objectEntry);
-    Cause.fromReasons([reason]).pipe(Effect.logWithLevel(severity), Effect.annotateLogs(attributes), Effect.runSyncExitWith(context));
-};
-
-const reportReason =
-    (context: Context.Context<never>) =>
-    (reason: Cause.Reason<unknown>): void => {
-        const original = Match.value(reason).pipe(
-            Match.tag('Fail', ({ error }) => error),
-            Match.tag('Die', ({ defect }) => defect),
-            Match.orElse(Function.constUndefined),
-        );
-        const objectEntry = Predicate.isObjectOrArray(original) ? original : undefined;
-        const alreadyReported = objectEntry !== undefined && reportedErrors.has(objectEntry);
-        const shouldReport = reason._tag !== 'Interrupt' && !alreadyReported && !ErrorReporter.isIgnored(original);
-        (shouldReport ? emitReason : Function.constVoid)(context, reason, original, objectEntry);
-    };
-
-const emitCause = (cause: Cause.Cause<unknown>, context: Context.Context<never>): void => {
-    reportedErrors.add(cause);
-    cause.reasons.forEach(reportReason(context));
-};
+const reported = new WeakSet<object>();
 
 const errorReporter: ErrorReporter.ErrorReporter = {
     [ErrorReporter.TypeId]: ErrorReporter.TypeId,
-    report: ({ cause, fiber }) => (reportedErrors.has(cause) ? undefined : emitCause(cause, fiber.context)),
+    report: ({ cause, fiber }) => {
+        const fresh = !reported.has(cause);
+        reported.add(cause);
+        cause.reasons
+            .values()
+            .filter(() => fresh)
+            .flatMap((reason) =>
+                Match.value(reason).pipe(
+                    Match.tag('Fail', ({ error }) => error),
+                    Match.tag('Die', ({ defect }) => defect),
+                    Match.option,
+                    Option.map((original) => ({ reason, original, entry: Option.liftPredicate(original, Predicate.isObjectOrArray) })),
+                    Option.toArray,
+                ),
+            )
+            .filter(({ original, entry }) => !Option.exists(entry, (value) => reported.has(value)) && !ErrorReporter.isIgnored(original))
+            .forEach(({ reason, entry }) => {
+                Option.toArray(entry).forEach((value) => {
+                    reported.add(value);
+                });
+                Cause.fromReasons([reason]).pipe(
+                    Effect.logWithLevel(entry.pipe(Option.filter(Predicate.hasProperty(ErrorReporter.severity)), Option.map(Struct.get(ErrorReporter.severity)), Option.filter(Schema.is(ConcreteSeverity)), Option.getOrElse(Function.constant<LogLevel.Severity>('Error')))),
+                    Effect.annotateLogs(entry.pipe(Option.map(ErrorReporter.getAttributes), Option.getOrElse(Record.empty<string, unknown>))),
+                    Effect.runSyncExitWith(fiber.context),
+                );
+            });
+    },
 };
 
 const withoutDefaultLogger = Effect.map(Logger.CurrentLoggers, (loggers) => new Set(loggers).difference(new Set([Logger.defaultLogger]))).pipe(Layer.effect(Logger.CurrentLoggers));
