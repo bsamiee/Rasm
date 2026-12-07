@@ -1,5 +1,5 @@
 import { layerNet } from '@effect/platform-node/NodeSocket';
-import { make as makeSocketServer } from '@effect/platform-node/NodeSocketServer';
+import { make } from '@effect/platform-node/NodeSocketServer';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { Duplex } from '@rasm/rpc/duplex';
@@ -36,31 +36,29 @@ const makeSocketPair = Effect.fnUntraced(function* () {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(Duplex.connect, () => {
-    for (const [label, serialization] of [
-        ['ndjson', RpcSerialization.layerNdjson],
-        ['ndJsonRpc', RpcSerialization.layerNdJsonRpc({ controlMessages: true })],
-        ['msgpack', Serialization.layerMsgpack()],
-        ['contentLength', Serialization.layerContentLength({ controlMessages: true })],
-        ['schemaBinary', RpcSerialization.layerSchemaBinary()],
-    ] as const) {
-        it.live(
-            `supports simultaneous bidirectional RPC calls over ${label}`,
-            Effect.fnUntraced(function* () {
-                const [leftSocket, rightSocket, closePair] = yield* makeSocketPair();
-                const leftHandlers = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(`left:${text}`) });
-                const rightHandlers = ServerRpcs.toLayer({ greet: ({ name }) => Effect.succeed(`hello:${name}`) });
+    it.live.each([
+        { label: 'ndjson', serialization: RpcSerialization.layerNdjson },
+        { label: 'ndJsonRpc', serialization: RpcSerialization.layerNdJsonRpc({ controlMessages: true }) },
+        { label: 'msgpack', serialization: Layer.succeed(RpcSerialization.RpcSerialization, Serialization.msgpack()) },
+        { label: 'contentLength', serialization: Layer.succeed(RpcSerialization.RpcSerialization, Serialization.contentLength({ controlMessages: true })) },
+        { label: 'schemaBinary', serialization: RpcSerialization.layerSchemaBinary() },
+    ])(
+        'supports simultaneous bidirectional RPC calls over $label',
+        Effect.fnUntraced(function* ({ serialization }) {
+            const [leftSocket, rightSocket, closePair] = yield* makeSocketPair();
+            const leftHandlers = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(`left:${text}`) });
+            const rightHandlers = ServerRpcs.toLayer({ greet: ({ name }) => Effect.succeed(`hello:${name}`) });
 
-                const left = yield* Duplex.connect(leftSocket, { local: ClientRpcs, remote: ServerRpcs }).pipe(Effect.provide([leftHandlers, serialization]));
-                const right = yield* Duplex.connect(rightSocket, { local: ServerRpcs, remote: ClientRpcs }).pipe(Effect.provide([rightHandlers, serialization]));
+            const left = yield* Duplex.connect(leftSocket, { local: ClientRpcs, remote: ServerRpcs }).pipe(Effect.provide([leftHandlers, serialization]));
+            const right = yield* Duplex.connect(rightSocket, { local: ServerRpcs, remote: ClientRpcs }).pipe(Effect.provide([rightHandlers, serialization]));
 
-                const [fromRight, fromLeft] = yield* Effect.all([left.client.greet({ name: 'world' }), right.client.notify({ text: 'ping' })], { concurrency: 2 });
-                assert.deepStrictEqual([fromRight, fromLeft], ['hello:world', 'left:ping']);
-                yield* closePair();
-                yield* left.closed;
-                yield* right.closed;
-            }, Effect.scoped),
-        );
-    }
+            const [fromRight, fromLeft] = yield* Effect.all([left.client.greet({ name: 'world' }), right.client.notify({ text: 'ping' })], { concurrency: 2 });
+            assert.deepStrictEqual([fromRight, fromLeft], ['hello:world', 'left:ping']);
+            yield* closePair();
+            yield* left.closed;
+            yield* right.closed;
+        }, Effect.scoped),
+    );
 
     it.effect(
         'times out silent peers via TestClock pingInterval and pingTimeout',
@@ -93,10 +91,10 @@ describe(Duplex.listen, () => {
             const received = yield* Deferred.make<string>();
             const serverHandlers = ServerRpcs.toLayer({ greet: ({ name }) => Effect.succeed(`tcp:${name}`) });
             const clientHandlers = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(`ack:${text}`) });
-            const server = yield* makeSocketServer({ port: 0, host: '127.0.0.1' });
+            const server = yield* make({ port: 0, host: '127.0.0.1' });
             assertTrue(server.address._tag !== 'UnixPathAddress', 'the duplex listener must bind to an IP address');
 
-            const serverEnv = yield* Layer.build(Layer.mergeAll(serverHandlers, Serialization.layerMsgpack()));
+            const serverEnv = yield* Layer.build(Layer.mergeAll(serverHandlers, Layer.succeed(RpcSerialization.RpcSerialization, Serialization.msgpack())));
             yield* Duplex.listen({
                 local: ServerRpcs,
                 remote: ClientRpcs,
@@ -107,7 +105,7 @@ describe(Duplex.listen, () => {
                     ),
             }).pipe(Effect.provide(serverEnv), Effect.provideService(SocketServer.SocketServer, server), Effect.forkScoped({ startImmediately: true }));
 
-            const clientEnv = yield* Layer.build(Layer.mergeAll(layerNet({ host: '127.0.0.1', port: server.address.port }), clientHandlers, Serialization.layerMsgpack()));
+            const clientEnv = yield* Layer.build(Layer.mergeAll(layerNet({ host: '127.0.0.1', port: server.address.port }), clientHandlers, Layer.succeed(RpcSerialization.RpcSerialization, Serialization.msgpack())));
             const peer = yield* Duplex.dial({ local: ClientRpcs, remote: ServerRpcs }).pipe(Effect.provide(clientEnv));
             const [greeted, pushed] = yield* Effect.all([peer.client.greet({ name: 'duplex' }), Deferred.await(received)], { concurrency: 2 }).pipe(Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, 'TCP duplex round-trip timed out')) }));
             assert.deepStrictEqual([greeted, pushed], ['tcp:duplex', 'ack:welcome']);

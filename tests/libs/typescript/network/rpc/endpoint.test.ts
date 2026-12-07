@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { layerFetch } from '@effect/platform-node/NodeHttpClient';
-import { layer as served } from '@effect/platform-node/NodeHttpServer';
+import { layer } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { Endpoint } from '@rasm/rpc/endpoint';
@@ -55,7 +55,7 @@ describe(Endpoint, () => {
                 telemetry: true,
             });
             const routes = api.serveHttp({ path: '/rpc', discoveryPath: '/openrpc.json', discoverMethod: true }).pipe(Layer.provide(ApiHandlers));
-            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port: 0 })), Layer.build);
+            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port: 0 })), Layer.build);
             const { address } = Context.get(services, HttpServer.HttpServer);
             assertTrue(NetAddress.isInetAddress(address), 'the HTTP RPC listener must bind to an IP address');
 
@@ -78,9 +78,9 @@ describe(Endpoint, () => {
     it.live(
         'serves WebSocket RPC over MessagePack and connects via clientWebSocket',
         Effect.fnUntraced(function* () {
-            const api = Endpoint.make(ApiRpcs, { serialization: Serialization.layerMsgpack(), telemetry: true });
+            const api = Endpoint.make(ApiRpcs, { serialization: Layer.succeed(RpcSerialization.RpcSerialization, Serialization.msgpack()), telemetry: true });
             const routes = api.serveHttp({ path: '/ws', protocol: 'websocket' }).pipe(Layer.provide(ApiHandlers));
-            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port: 0 })), Layer.build);
+            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port: 0 })), Layer.build);
             const { address } = Context.get(services, HttpServer.HttpServer);
             assertTrue(NetAddress.isInetAddress(address), 'the WebSocket RPC listener must bind to an IP address');
 
