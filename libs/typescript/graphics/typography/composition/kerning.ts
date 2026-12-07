@@ -66,11 +66,11 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
         const run = Array.getUnsafe(this.runs, index);
         const bidi = this.bidi(run.settings.direction);
         const { offset } = this.rewritten(index);
-        return bidi.splitRuns(run.span).flatMap(({ span: item, level }) => {
-            const scriptFamily = ScriptFamily.of(item.slice(this.text));
-            const clusters = new Set(this.shape(index, item, level).glyphs.map(Struct.get('cluster')));
-            const covered = new Set(Span.numerals(this.text, item).flatMap(({ start, end }) => Array.range(start, end - 1)));
-            const spans = Span.words(this.text, item).flatMap((word) =>
+        return bidi.splitRuns(run.span).flatMap((split) => {
+            const scriptFamily = ScriptFamily.of(split.span.slice(this.text));
+            const clusters = new Set(this.shape(index, split.span, split.level).glyphs.map(Struct.get('cluster')));
+            const covered = new Set(Span.numerals(this.text, split.span).flatMap(({ start, end }) => Array.range(start, end - 1)));
+            const spans = Span.words(this.text, split.span).flatMap((word) =>
                 Array.sortWith([...Span.numerals(this.text, word), ...Option.match(scriptFamily, { onNone: Array.empty, onSome: (each) => ScriptKerning[each].units(this.text, word) }).filter(({ start }) => !covered.has(start))], Struct.get('start'), Order.Number).map((span) => ({ span, word })),
             );
             const [, grouped] = Array.mapAccum(spans, { group: 0, end: -1 }, (open, { span, word }) => {
@@ -85,8 +85,8 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
                 word: Array.headNonEmpty(joined).word,
                 face: run.face,
                 run: index,
-                item,
-                level,
+                item: split.span,
+                level: split.level,
                 bidi,
                 scriptFamily,
             }));
@@ -126,7 +126,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
         );
     }
     kernRun(index: number, candidates: readonly { readonly following: Placed; readonly adjacent: boolean; readonly facing: Option.Option<Facing> }[]) {
-        const [faced, unfaced] = Array.partition(candidates, ({ following: { span: point }, adjacent, facing }) => Option.match(facing, { onNone: () => Result.failVoid, onSome: (found) => Result.succeed({ ...found, point, adjacent }) }));
+        const [faced, unfaced] = Array.partition(candidates, (candidate) => Option.match(candidate.facing, { onNone: () => Result.failVoid, onSome: (found) => Result.succeed({ ...found, point: candidate.following.span, adjacent: candidate.adjacent }) }));
         return Effect.forEach(faced, (pair) => this.kern(pair)).pipe(
             Effect.map((kerned) => ({ span: Array.getUnsafe(this.runs, index).span, rows: Array.getSomes(kerned.map(Struct.get('row'))), across: unfaced.length + kerned.filter(Struct.get('across')).length, calibrated: Array.getSomes(kerned.map(Struct.get('calibrated'))) })),
         );
@@ -134,9 +134,16 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     kern({ preceding, following, direction, scriptFamily, size, point, adjacent }: Facing & { readonly point: Span; readonly adjacent: boolean }) {
         const seen = this.#seen.getOrInsertComputed(following.face, () => new Set());
         const fresh = !seen.has(scriptFamily);
-        return Effect.map(calibrationOf(following.face, scriptFamily), (held) => {
+        const calibration = Option.match(Option.fromUndefinedOr(CALIBRATIONS.get(following.face)?.get(scriptFamily)), {
+            onSome: Effect.succeed,
+            onNone: () => Effect.map(ScriptKerning[scriptFamily].calibrate(following.face), (calibrated) => CALIBRATIONS.getOrInsertComputed(following.face, () => new Map()).getOrInsertComputed(scriptFamily, () => calibrated)),
+        });
+        return Effect.map(calibration, (held) => {
             seen.add(scriptFamily);
-            const pair = this.pair(preceding, following, direction, adjacent);
+            const bandsPerEm = Math.max(preceding.face.unitsPerEm, following.face.unitsPerEm);
+            const scale = Array.getUnsafe(this.runs, preceding.run).size / Array.getUnsafe(this.runs, following.run).size;
+            const [left, right] = Direction.toVisual(direction, this.profile(preceding, bandsPerEm, scale), this.profile(following, bandsPerEm, 1));
+            const pair: Pair = { text: this.text, preceding, following, left, right, side: Direction.toPhysical(direction, 'end'), stated: adjacent && preceding.face === following.face && scale === 1 ? this.readStated(preceding, following) : 0, scale };
             const em = Array.getUnsafe(this.runs, following.run).size / size;
             const applied = preceding.run === following.run ? pair.stated : 0;
             const fitted = held.kern(pair, this.settings).pipe(
@@ -151,12 +158,6 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
                 calibrated: fresh ? Option.map(held.fit, (fit) => ({ face: following.face, scriptFamily, ...fit })) : Option.none(),
             };
         });
-    }
-    pair(preceding: Placed, following: Placed, direction: Direction, adjacent: boolean): Pair {
-        const bandsPerEm = Math.max(preceding.face.unitsPerEm, following.face.unitsPerEm);
-        const scale = Array.getUnsafe(this.runs, preceding.run).size / Array.getUnsafe(this.runs, following.run).size;
-        const [left, right] = Direction.toVisual(direction, this.profile(preceding, bandsPerEm, scale), this.profile(following, bandsPerEm, 1));
-        return { text: this.text, preceding, following, left, right, side: Direction.toPhysical(direction, 'end'), stated: adjacent && preceding.face === following.face && scale === 1 ? this.readStated(preceding, following) : 0, scale };
     }
     readStated(preceding: Placed, following: Placed) {
         const [, placed] = Array.mapAccum(Array.range(preceding.run, following.run), 0, (at, index) => {
@@ -185,8 +186,8 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
         return this.#profiles.getOrInsertComputed(`${unit.run} ${unit.span.start} ${unit.span.end} ${bandsPerEm} ${scale}`, () => Profile.of(this.shape(unit.run, unit.span, unit.level), unit.face, { bandsPerEm, scale }));
     }
     shape(index: number, span: Span, level: number) {
-        const { span: within, face, settings } = Array.getUnsafe(this.runs, index);
-        return ShapedText.of(face, ShapedText.Run.make({ text: within.slice(this.text), item: Option.some(Span.make({ start: span.start - within.start, end: span.end - within.start })), direction: Option.some(Bidi.directionOf(level)) }), settings);
+        const run = Array.getUnsafe(this.runs, index);
+        return ShapedText.of(run.face, ShapedText.Run.make({ text: run.span.slice(this.text), item: Option.some(Span.make({ start: span.start - run.span.start, end: span.end - run.span.start })), direction: Option.some(Bidi.directionOf(level)) }), run.settings);
     }
 }
 
@@ -197,8 +198,6 @@ const carry = (items: readonly Option.Option<OwnedAt>[]) =>
         const found = Option.orElse(held, () => last);
         return [found, found] as const;
     })[1];
-const calibrationOf = (face: Face, family: ScriptFamily) =>
-    Option.match(Option.fromUndefinedOr(CALIBRATIONS.get(face)?.get(family)), { onSome: Effect.succeed, onNone: () => Effect.map(ScriptKerning[family].calibrate(face), (held) => CALIBRATIONS.getOrInsertComputed(face, () => new Map()).getOrInsertComputed(family, () => held)) });
 const familyOf = (preceding: Placed, following: Placed, separator: string) =>
     Option.firstSomeOf([preceding.scriptFamily, following.scriptFamily]).pipe(Option.filter((family) => ScriptKerning[family].separators.test(separator) && (separator.length === 0 || Equal.equals(preceding.scriptFamily, following.scriptFamily))));
 
