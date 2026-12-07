@@ -1,5 +1,5 @@
 import { Endian, type ReadonlyUint8Array, addCodecSizePrefix, fixCodecSize, getArrayCodec, getBytesCodec, getConstantCodec, getF32Codec, getHiddenPrefixCodec, getStructCodec, getTupleCodec, getU16Codec, getU32Codec, getUtf8Codec, transformCodec } from '@solana/codecs';
-import { Bytes, Number as EffectNumber, Option, Result } from 'effect';
+import { Boolean, Bytes, Match, Number, Option, Result, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/error';
 import { Palette } from '#/palette';
@@ -75,19 +75,20 @@ const EMPTY_STATE: DecodeState = { swatches: [], groups: [], currentGroup: Optio
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const clampUnit = EffectNumber.clamp({ minimum: 0, maximum: 1 });
+const clampUnit = Number.clamp({ minimum: 0, maximum: 1 });
 
 const codecFail = (detail: string, subject: string) => ColorError.of({ _tag: 'Codec', format: 'ase', detail }, subject);
 
 const encodeSwatchBlock = (swatch: (typeof Palette.Swatch)['Type']) => {
     const [model, values] = Palette.Value.match(swatch.value, {
-        Color: ({ color }) => {
-            if (color.space === 'lab') {
-                return ['LAB ', Float3Codec.encode([(color.coords[0] ?? 0) / 100, color.coords[1] ?? 0, color.coords[2] ?? 0])] as const;
-            }
-            const srgb = color.to('srgb');
-            return ['RGB ', Float3Codec.encode([srgb.coords[0] ?? 0, srgb.coords[1] ?? 0, srgb.coords[2] ?? 0])] as const;
-        },
+        Color: ({ color }) =>
+            Boolean.match(color.space === 'lab', {
+                onTrue: () => ['LAB ', Float3Codec.encode([(color.coords[0] ?? 0) / 100, color.coords[1] ?? 0, color.coords[2] ?? 0])] as const,
+                onFalse: () => {
+                    const srgb = color.to('srgb');
+                    return ['RGB ', Float3Codec.encode([srgb.coords[0] ?? 0, srgb.coords[1] ?? 0, srgb.coords[2] ?? 0])] as const;
+                },
+            }),
         Cmyk: ({ c, m, y, k }) => ['CMYK', Float4Codec.encode([c, m, y, k])] as const,
         Gray: ({ gray }) => ['GRAY', Float1Codec.encode([gray])] as const,
     });
@@ -121,7 +122,7 @@ const MODEL_DECODERS = {
     },
 } as const;
 
-const isModelTag = (model: string): model is keyof typeof MODEL_DECODERS => Object.hasOwn(MODEL_DECODERS, model);
+const ModelTag = Schema.Literals(Struct.keys(MODEL_DECODERS));
 
 const decodeColorBody = (body: ReadonlyUint8Array, subject: string): Result.Result<(typeof Palette.Swatch)['Type'], ColorError> =>
     Result.gen(function* () {
@@ -129,54 +130,49 @@ const decodeColorBody = (body: ReadonlyUint8Array, subject: string): Result.Resu
             try: () => ColorPrefixCodec.read(body, 0),
             catch: codecFail('truncated ASE color block prefix', subject),
         });
-        if (!isModelTag(model)) {
-            return yield* Result.fail(codecFail(`unsupported ASE color model ${model}`, subject)());
-        }
+        const modelKey = yield* Result.fromOption(Schema.decodeUnknownOption(ModelTag)(model), codecFail(`unsupported ASE color model ${model}`, subject));
         const [channels, value, end] = yield* Result.try({
-            try: () => MODEL_DECODERS[model](body, valuesOffset),
+            try: () => MODEL_DECODERS[modelKey](body, valuesOffset),
             catch: codecFail(`truncated ASE ${model.trim()} channels`, subject),
         });
-        if (!channels.every(Number.isFinite)) {
-            return yield* Result.fail(codecFail(`non-finite ${model.trim()} components`, subject)());
-        }
+        yield* Result.filterOrFail(Result.succeed(channels), (items) => items.every(Number.Number.isFinite), codecFail(`non-finite ${model.trim()} components`, subject));
         const [kindCode, finalOffset] = yield* Result.try({
             try: () => U16_BE.read(body, end),
             catch: codecFail('missing ASE swatch kind', subject),
         });
-        if (finalOffset !== body.byteLength) {
-            return yield* Result.fail(codecFail('unexpected ASE color block length', subject)());
-        }
-        const kind = Palette.Kind.literals[kindCode];
-        return kind === undefined ? yield* Result.fail(codecFail(`invalid ASE swatch kind ${kindCode}`, subject)()) : Palette.Swatch.make({ name, value, kind });
+        yield* Result.filterOrFail(Result.succeed(finalOffset), (offset) => offset === body.byteLength, codecFail('unexpected ASE color block length', subject));
+        const kind = yield* Result.fromOption(Option.fromUndefinedOr(Palette.Kind.literals[kindCode]), codecFail(`invalid ASE swatch kind ${kindCode}`, subject));
+        return Palette.Swatch.make({ name, value, kind });
     });
 
-const stepBlock = (state: DecodeState, block: Readonly<ReturnType<typeof FileCodec.decode>['blocks'][number]>, subject: string): Result.Result<DecodeState, ColorError> => {
-    if (block.type === BLOCK_GROUP_START) {
-        return Option.match(state.currentGroup, {
-            onSome: () => Result.fail(codecFail('nested ASE groups are invalid', subject)()),
-            onNone: () =>
-                Result.try({
-                    try: () => Utf16BeZCodec.decode(block.body),
-                    catch: codecFail('truncated UTF-16BE string', subject),
-                }).pipe(Result.map((name) => ({ ...state, currentGroup: Option.some({ name, swatches: [] }) }))),
-        });
-    }
-    if (block.type === BLOCK_GROUP_END) {
-        return Option.match(state.currentGroup, {
-            onNone: () => Result.fail(codecFail('unmatched ASE group end block', subject)()),
-            onSome: (group) => Result.succeed({ ...state, groups: [...state.groups, Palette.Group.make(group)], currentGroup: Option.none() }),
-        });
-    }
-    if (block.type === BLOCK_COLOR) {
-        return Result.map(decodeColorBody(block.body, subject), (swatch) =>
+const stepBlock = (state: DecodeState, block: Readonly<ReturnType<typeof FileCodec.decode>['blocks'][number]>, subject: string): Result.Result<DecodeState, ColorError> =>
+    Match.value(block.type).pipe(
+        Match.when(BLOCK_GROUP_START, () =>
             Option.match(state.currentGroup, {
-                onNone: () => ({ ...state, swatches: [...state.swatches, swatch] }),
-                onSome: (group) => ({ ...state, currentGroup: Option.some({ ...group, swatches: [...group.swatches, swatch] }) }),
+                onSome: () => Result.fail(codecFail('nested ASE groups are invalid', subject)()),
+                onNone: () =>
+                    Result.try({
+                        try: () => Utf16BeZCodec.decode(block.body),
+                        catch: codecFail('truncated UTF-16BE string', subject),
+                    }).pipe(Result.map((name) => ({ ...state, currentGroup: Option.some({ name, swatches: [] }) }))),
             }),
-        );
-    }
-    return Result.fail(codecFail(`unknown ASE block type 0x${block.type.toString(16)}`, subject)());
-};
+        ),
+        Match.when(BLOCK_GROUP_END, () =>
+            Option.match(state.currentGroup, {
+                onNone: () => Result.fail(codecFail('unmatched ASE group end block', subject)()),
+                onSome: (group) => Result.succeed({ ...state, groups: [...state.groups, Palette.Group.make(group)], currentGroup: Option.none() }),
+            }),
+        ),
+        Match.when(BLOCK_COLOR, () =>
+            Result.map(decodeColorBody(block.body, subject), (swatch) =>
+                Option.match(state.currentGroup, {
+                    onNone: () => ({ ...state, swatches: [...state.swatches, swatch] }),
+                    onSome: (group) => ({ ...state, currentGroup: Option.some({ ...group, swatches: [...group.swatches, swatch] }) }),
+                }),
+            ),
+        ),
+        Match.orElse((type) => Result.fail(codecFail(`unknown ASE block type 0x${type.toString(16)}`, subject)())),
+    );
 
 const decode = (bytes: Uint8Array, subject = 'ase'): Result.Result<Palette, ColorError> =>
     Result.gen(function* () {
@@ -184,17 +180,13 @@ const decode = (bytes: Uint8Array, subject = 'ase'): Result.Result<Palette, Colo
             try: () => FileCodec.decode(bytes),
             catch: codecFail('invalid or truncated ASE binary', subject),
         });
-        if (file.major !== 1 || file.minor !== 0) {
-            return yield* Result.fail(codecFail(`unsupported ASE version ${file.major}.${file.minor}`, subject)());
-        }
-        let state = EMPTY_STATE;
-        for (const block of file.blocks) {
-            state = yield* stepBlock(state, block, subject);
-        }
-        if (Option.isSome(state.currentGroup)) {
-            return yield* Result.fail(codecFail('unclosed ASE group at end of file', subject)());
-        }
-        return Palette.make({ groups: state.groups, swatches: state.swatches });
+        yield* Result.filterOrFail(Result.succeed(file), ({ major, minor }) => major === 1 && minor === 0, codecFail(`unsupported ASE version ${file.major}.${file.minor}`, subject));
+        const finalState = yield* file.blocks.reduce<Result.Result<DecodeState, ColorError>>((acc, block) => Result.flatMap(acc, (state) => stepBlock(state, block, subject)), Result.succeed(EMPTY_STATE));
+        yield* Option.match(finalState.currentGroup, {
+            onNone: () => Result.void,
+            onSome: () => Result.fail(codecFail('unclosed ASE group at end of file', subject)()),
+        });
+        return Palette.make({ groups: finalState.groups, swatches: finalState.swatches });
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -1,11 +1,11 @@
 import { A98RGBGamut, DisplayP3Gamut, OKHSLToOKLab, OKHSVToOKLab, OKLabToOKHSL, OKLabToOKHSV, Rec2020Gamut, sRGBGamut } from '@texel/color';
 import cctDuv from 'color-space/cct-duv.js';
-import ciecam16 from 'color-space/ciecam16.js';
 import wavelength from 'color-space/wavelength.js';
 import colorSpaceXyz from 'color-space/xyz.js';
-import { ColorSpace, type PlainColorObject, deltaE as colorJsDeltaE, equals as colorJsEquals, getLuminance, inGamut as colorJsInGamut, parse as colorJsParse, serialize as colorJsSerialize, to as colorJsTo, uv as colorJsUv, xy as colorJsXy } from 'colorjs.io/fn';
-import { Effect, Number as EffectNumber, Option, Predicate, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import * as ColorJs from 'colorjs.io/fn';
+import { Boolean, Effect, Option, Predicate, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { ColorError } from '#/error';
+import { Plain } from '#/plain';
 import { Space } from '#/space';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -63,7 +63,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return Color.make({ space: 'oklab', coords: [lab[0] ?? 0, lab[1] ?? 0, lab[2] ?? 0], alpha });
     };
 
-    static readonly fromCiecam16 = (jmh: readonly [number, number, number], alpha: number | null = 1) => fromXyz100(ciecam16.xyz(jmh[0], jmh[1], jmh[2]), alpha);
+    static readonly fromCiecam16 = (jmh: readonly [number, number, number], alpha: number | null = 1) => Color.of('cam16-jmh', [jmh[0], jmh[1], jmh[2]], alpha).to('xyz-d65');
 
     static readonly fromCctDuv = (cct: number, duv = 0, alpha: number | null = 1) => fromXyz100(cctDuv.xyz(cct, duv), alpha);
 
@@ -72,15 +72,14 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     // --- [CONVERSIONS]
 
     to(space: (typeof Space.Id)['Type']): Color {
-        if (this.space === space) {
-            return this;
-        }
-        Space.ensureRegistered();
-        return fromPlain(colorJsTo(toPlain(this), space));
+        return Boolean.match(this.space === space, {
+            onTrue: () => this,
+            onFalse: () => Color.make(Plain.fromPlain(ColorJs.to(Plain.toPlain(this), space))),
+        });
     }
 
     toCss(options?: { readonly format?: string; readonly precision?: number; readonly collapse?: boolean; readonly inGamut?: boolean }): string {
-        return colorJsSerialize(toPlain(this), options);
+        return ColorJs.serialize(Plain.toPlain(this), options);
     }
 
     toHex(options?: { readonly collapse?: boolean }): string {
@@ -100,8 +99,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     }
 
     toCiecam16(): readonly [number, number, number] {
-        const out = convertXyzWithColorSpace('ciecam16', this);
-        return [out[0] ?? 0, out[1] ?? 0, out[2] ?? 0];
+        const cam = this.to('cam16-jmh');
+        return [cam.coords[0] ?? 0, cam.coords[1] ?? 0, cam.coords[2] ?? 0];
     }
 
     toCctDuv(): { readonly cct: number; readonly duv: number } {
@@ -116,24 +115,24 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     // --- [MEASUREMENTS]
 
     inGamut(space?: (typeof Space.Id)['Type'], epsilon?: number): boolean {
-        return colorJsInGamut(toPlain(this), space ?? this.space, epsilon === undefined ? undefined : { epsilon });
+        return ColorJs.inGamut(Plain.toPlain(this), space ?? this.space, epsilon === undefined ? undefined : { epsilon });
     }
 
     deltaE(other: Color, method: (typeof Color.DeltaEMethod)['Type'] = '2000'): number {
-        return colorJsDeltaE(toPlain(this), toPlain(other), method);
+        return ColorJs.deltaE(Plain.toPlain(this), Plain.toPlain(other), method);
     }
 
     luminance(): number {
-        return getLuminance(toPlain(this));
+        return ColorJs.getLuminance(Plain.toPlain(this));
     }
 
     chromaticity(): { readonly xy: readonly [number, number]; readonly uv: readonly [number, number] } {
-        const plain = toPlain(this);
-        return { xy: colorJsXy(plain), uv: colorJsUv(plain) };
+        const plain = Plain.toPlain(this);
+        return { xy: ColorJs.xy(plain), uv: ColorJs.uv(plain) };
     }
 
     equals(other: Color): boolean {
-        return colorJsEquals(toPlain(this), toPlain(other));
+        return ColorJs.equals(Plain.toPlain(this), Plain.toPlain(other));
     }
 
     // --- [TRANSITIONS]
@@ -149,42 +148,17 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sanitizeCoord = (value: number | null | undefined): number | null => (Predicate.isNumber(value) && Number.isFinite(value) ? value : null);
-
-const sanitizeAlpha = (value: number | null | undefined): number | null => {
-    if (value === null) {
-        return null;
-    }
-    return Predicate.isNumber(value) && Number.isFinite(value) ? EffectNumber.clamp(value, { minimum: 0, maximum: 1 }) : 1;
-};
-
 const makeSanitized = (space: (typeof Space.Id)['Type'], coords: readonly (number | null | undefined)[], alpha: number | null | undefined): Color =>
     Color.make({
         space,
-        coords: [sanitizeCoord(coords[0]), sanitizeCoord(coords[1]), sanitizeCoord(coords[2])],
-        alpha: sanitizeAlpha(alpha),
+        coords: Plain.sanitizeCoords(coords),
+        alpha: Plain.sanitizeAlpha(alpha),
     });
-
-const toPlain = (color: Color): PlainColorObject => {
-    Space.ensureRegistered();
-    return {
-        space: ColorSpace.get(color.space),
-        coords: [color.coords[0], color.coords[1], color.coords[2]],
-        alpha: color.alpha,
-    };
-};
-
-const fromPlain = (plain: PlainColorObject): Color =>
-    makeSanitized(
-        Option.getOrElse(Space.resolve(plain.space.id), () => 'srgb' as const),
-        plain.coords,
-        plain.alpha,
-    );
 
 const parseCss = (input: string): Result.Result<Color, ColorError> => {
     Space.ensureRegistered();
     return Result.try({
-        try: () => colorJsParse(input.trim()),
+        try: () => ColorJs.parse(input.trim()),
         catch: ColorError.of({ _tag: 'Parse', detail: 'invalid CSS color syntax' }, input),
     }).pipe(
         Result.flatMap((parsed) =>
@@ -198,14 +172,15 @@ const parseCss = (input: string): Result.Result<Color, ColorError> => {
 
 const fromXyz100 = (xyz: readonly number[], alpha: number | null): Color => Color.make({ space: 'xyz-d65', coords: [(xyz[0] ?? 0) / 100, (xyz[1] ?? 0) / 100, (xyz[2] ?? 0) / 100], alpha });
 
-const convertXyzWithColorSpace = (name: 'ciecam16' | 'cct-duv' | 'wavelength', color: Color): readonly number[] => {
+const convertXyzWithColorSpace = (name: 'cct-duv' | 'wavelength', color: Color): readonly number[] => {
     const xyz = color.to('xyz-d65');
-    const converter = colorSpaceXyz[name];
-    if (!Predicate.isFunction(converter)) {
-        return [];
-    }
-    const raw: unknown = Reflect.apply(converter, undefined, [(xyz.coords[0] ?? 0) * 100, (xyz.coords[1] ?? 0) * 100, (xyz.coords[2] ?? 0) * 100]);
-    return Option.getOrElse(Schema.decodeUnknownOption(FiniteArray)(raw), () => []);
+    return Option.liftPredicate(colorSpaceXyz[name], Predicate.isFunction).pipe(
+        Option.flatMap((converter) => {
+            const raw: unknown = Reflect.apply(converter, undefined, [(xyz.coords[0] ?? 0) * 100, (xyz.coords[1] ?? 0) * 100, (xyz.coords[2] ?? 0) * 100]);
+            return Schema.decodeUnknownOption(FiniteArray)(raw);
+        }),
+        Option.getOrElse(() => []),
+    );
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

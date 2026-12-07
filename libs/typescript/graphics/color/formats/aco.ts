@@ -1,5 +1,5 @@
 import { Endian, addCodecSizePrefix, getArrayCodec, getBytesCodec, getConstantCodec, getHiddenPrefixCodec, getStructCodec, getU16Codec, getU32Codec, transformCodec } from '@solana/codecs';
-import { Bytes, Match, Number as EffectNumber, Result } from 'effect';
+import { Boolean, Bytes, Match, Number, Result } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/error';
 import { Palette } from '#/palette';
@@ -65,21 +65,22 @@ const V2SectionCodec = getHiddenPrefixCodec(V2EntriesCodec, [getConstantCodec(U1
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const clampUnit = EffectNumber.clamp({ minimum: 0, maximum: 1 });
-const clampU16 = (value: number) => Math.round(EffectNumber.clamp(value, { minimum: 0, maximum: U16_MAX }));
-const signedToU16 = (value: number) => Math.round(EffectNumber.clamp(value, { minimum: -32_768, maximum: 32_767 })) & 0xff_ff;
+const clampUnit = Number.clamp({ minimum: 0, maximum: 1 });
+const clampU16 = (value: number) => Math.round(Number.clamp(value, { minimum: 0, maximum: U16_MAX }));
+const signedToU16 = (value: number) => Math.round(Number.clamp(value, { minimum: -32_768, maximum: 32_767 })) & 0xff_ff;
 const u16ToSigned = (value: number) => (value << 16) >> 16;
 const codecFail = (detail: string, subject: string) => ColorError.of({ _tag: 'Codec', format: 'aco', detail }, subject);
 
 const encodeEntry = (swatch: (typeof Palette.Swatch)['Type']) =>
     Palette.Value.match(swatch.value, {
-        Color: ({ color }) => {
-            if (color.space === 'lab') {
-                return { space: ACO_SPACE_LAB, w: clampU16((color.coords[0] ?? 0) * 100), x: signedToU16((color.coords[1] ?? 0) * 100), y: signedToU16((color.coords[2] ?? 0) * 100), z: 0 };
-            }
-            const srgb = color.to('srgb');
-            return { space: ACO_SPACE_RGB, w: clampU16((srgb.coords[0] ?? 0) * U16_MAX), x: clampU16((srgb.coords[1] ?? 0) * U16_MAX), y: clampU16((srgb.coords[2] ?? 0) * U16_MAX), z: 0 };
-        },
+        Color: ({ color }) =>
+            Boolean.match(color.space === 'lab', {
+                onTrue: () => ({ space: ACO_SPACE_LAB, w: clampU16((color.coords[0] ?? 0) * 100), x: signedToU16((color.coords[1] ?? 0) * 100), y: signedToU16((color.coords[2] ?? 0) * 100), z: 0 }),
+                onFalse: () => {
+                    const srgb = color.to('srgb');
+                    return { space: ACO_SPACE_RGB, w: clampU16((srgb.coords[0] ?? 0) * U16_MAX), x: clampU16((srgb.coords[1] ?? 0) * U16_MAX), y: clampU16((srgb.coords[2] ?? 0) * U16_MAX), z: 0 };
+                },
+            }),
         Cmyk: ({ c, m, y, k }) => ({ space: ACO_SPACE_CMYK, w: clampU16((1 - c) * U16_MAX), x: clampU16((1 - m) * U16_MAX), y: clampU16((1 - y) * U16_MAX), z: clampU16((1 - k) * U16_MAX) }),
         Gray: ({ gray }) => ({ space: ACO_SPACE_GRAY, w: clampU16(gray * GRAY_SCALE), x: 0, y: 0, z: 0 }),
     });
@@ -97,54 +98,46 @@ const decodeSwatch = (entry: Readonly<ReturnType<typeof EntryCodec.decode>>, nam
 
 const encode = (palette: Palette, options?: { readonly version?: 1 | 2 }): Result.Result<Uint8Array, ColorError> => {
     const swatches = palette.allSwatches;
-    if (swatches.length > U16_MAX) {
-        return Result.fail(codecFail(`ACO supports at most ${U16_MAX} swatches`, 'aco')());
-    }
-    const entries = swatches.map(encodeEntry);
-    const v1 = new Uint8Array(V1SectionCodec.encode(entries));
-    if (options?.version === 1) {
-        return Result.succeed(v1);
-    }
-    const v2 = new Uint8Array(V2SectionCodec.encode(entries.map((entry, index) => ({ entry, name: swatches[index]?.name ?? '' }))));
-    return Result.succeed(Bytes.concat([v1, v2]));
+    return Boolean.match(swatches.length > U16_MAX, {
+        onTrue: () => Result.fail(codecFail(`ACO supports at most ${U16_MAX} swatches`, 'aco')()),
+        onFalse: () => {
+            const entries = swatches.map(encodeEntry);
+            const v1 = new Uint8Array(V1SectionCodec.encode(entries));
+            return options?.version === 1 ? Result.succeed(v1) : Result.succeed(Bytes.concat([v1, new Uint8Array(V2SectionCodec.encode(entries.map((entry, index) => ({ entry, name: swatches[index]?.name ?? '' }))))]));
+        },
+    });
 };
 
-const decodeV2 = (codec: typeof V2EntriesCodec, bytes: Uint8Array, offset: number, subject: string): Result.Result<Palette, ColorError> => {
-    const read = Result.try({
+const decodeV2 = (codec: typeof V2EntriesCodec, bytes: Uint8Array, offset: number, subject: string): Result.Result<Palette, ColorError> =>
+    Result.try({
         try: () => codec.read(bytes, offset),
         catch: codecFail('invalid or truncated ACO v2 section', subject),
-    });
-    if (Result.isFailure(read)) {
-        return Result.fail(read.failure);
-    }
-    return Result.map(Result.all(read.success[0].map(({ entry, name }) => decodeSwatch(entry, name, subject))), (swatches) => Palette.make({ groups: [], swatches }));
-};
+    }).pipe(Result.flatMap(([entries]) => Result.map(Result.all(entries.map(({ entry, name }) => decodeSwatch(entry, name, subject))), (swatches) => Palette.make({ groups: [], swatches }))));
 
-const decode = (bytes: Uint8Array, subject = 'aco'): Result.Result<Palette, ColorError> => {
-    const versionRead = Result.try({
-        try: () => U16_BE.read(bytes, 0),
-        catch: codecFail('truncated ACO section header', subject),
+const decodeV1 = (bytes: Uint8Array, afterVersion: number, subject: string): Result.Result<Palette, ColorError> =>
+    Result.gen(function* () {
+        const [v1Entries, nextOffset] = yield* Result.try({
+            try: () => V1EntriesCodec.read(bytes, afterVersion),
+            catch: codecFail('truncated ACO v1 section', subject),
+        });
+        return yield* Boolean.match(nextOffset < bytes.byteLength, {
+            onTrue: () => decodeV2(V2SectionCodec, bytes, nextOffset, subject),
+            onFalse: () => Result.map(Result.all(v1Entries.map((entry) => decodeSwatch(entry, '', subject))), (swatches) => Palette.make({ groups: [], swatches })),
+        });
     });
-    if (Result.isFailure(versionRead)) {
-        return Result.fail(versionRead.failure);
-    }
-    const [version, afterVersion] = versionRead.success;
-    if (version === 2) {
-        return decodeV2(V2EntriesCodec, bytes, afterVersion, subject);
-    }
-    if (version !== 1) {
-        return Result.fail(codecFail(`unsupported ACO version ${version}`, subject)());
-    }
-    const v1Read = Result.try({
-        try: () => V1EntriesCodec.read(bytes, afterVersion),
-        catch: codecFail('truncated ACO v1 section', subject),
+
+const decode = (bytes: Uint8Array, subject = 'aco'): Result.Result<Palette, ColorError> =>
+    Result.gen(function* () {
+        const [version, afterVersion] = yield* Result.try({
+            try: () => U16_BE.read(bytes, 0),
+            catch: codecFail('truncated ACO section header', subject),
+        });
+        return yield* Match.value(version).pipe(
+            Match.when(2, () => decodeV2(V2EntriesCodec, bytes, afterVersion, subject)),
+            Match.when(1, () => decodeV1(bytes, afterVersion, subject)),
+            Match.orElse((unsupported) => Result.fail(codecFail(`unsupported ACO version ${unsupported}`, subject)())),
+        );
     });
-    if (Result.isFailure(v1Read)) {
-        return Result.fail(v1Read.failure);
-    }
-    const [v1Entries, nextOffset] = v1Read.success;
-    return nextOffset < bytes.byteLength ? decodeV2(V2SectionCodec, bytes, nextOffset, subject) : Result.map(Result.all(v1Entries.map((entry) => decodeSwatch(entry, '', subject))), (swatches) => Palette.make({ groups: [], swatches }));
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

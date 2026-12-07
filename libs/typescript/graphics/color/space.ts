@@ -1,9 +1,9 @@
-import { gamut as colorSpaceGamuts, matrix as colorSpaceGamutMatrix } from 'color-space/gamuts.js';
-import { whitepoint as colorSpaceWhitepoints } from 'color-space/whitepoints.js';
+import * as ColorSpaceGamuts from 'color-space/gamuts.js';
+import * as ColorSpaceWhitepoints from 'color-space/whitepoints.js';
 import { ColorSpace, spaces } from 'colorjs.io/fn';
 import adaptXyz from 'colorjs.io/src/adapt.js';
 import { CATs } from 'colorjs.io/src/CATs.js';
-import { Option, Record, Schema, Struct } from 'effect';
+import { Boolean, Function, Option, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -73,18 +73,17 @@ const Observer = Schema.Literals([2, 10]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-let registered = false;
-
 const ensureRegistered = () => {
-    if (registered) {
-        return;
-    }
-    Record.values(SPACES)
-        .filter((space) => !Record.has(ColorSpace.registry, space.id))
-        .forEach((space) => {
-            ColorSpace.register(space);
-        });
-    registered = true;
+    Boolean.match(Record.has(ColorSpace.registry, 'helmgenlch'), {
+        onTrue: Function.constVoid,
+        onFalse: () => {
+            Record.values(SPACES)
+                .filter((space) => !Record.has(ColorSpace.registry, space.id))
+                .forEach((space) => {
+                    ColorSpace.register(space);
+                });
+        },
+    });
 };
 
 const resolve = (name: string): Option.Option<(typeof Id)['Type']> => {
@@ -109,16 +108,16 @@ const describe = (id: (typeof Id)['Type']) => {
 };
 
 const whitepoint = (illuminant: (typeof Illuminant)['Type'], observer: (typeof Observer)['Type'] = 2): readonly [number, number, number] => {
-    const [x, y, z] = colorSpaceWhitepoints[observer][illuminant] ?? [95.047, 100, 108.883];
+    const [x, y, z] = ColorSpaceWhitepoints.whitepoint[observer][illuminant] ?? [95.047, 100, 108.883];
     return [x / 100, y / 100, z / 100];
 };
 
 const adapt = (xyz: readonly [number, number, number], from: readonly [number, number, number], to: readonly [number, number, number], method: (typeof CatMethod)['Type'] = 'Bradford'): readonly [number, number, number] =>
     adaptXyz([from[0], from[1], from[2]], [to[0], to[1], to[2]], [xyz[0], xyz[1], xyz[2]], { method: CATs[method]?.id ?? method });
 
-const gamutPrimaries = (name: string) => Option.fromUndefinedOr(colorSpaceGamuts[name]);
+const gamutPrimaries = (name: string) => Option.fromUndefinedOr(ColorSpaceGamuts.gamut[name]);
 
-const gamutMatrix = (name: string) => Option.fromUndefinedOr(colorSpaceGamuts[name]).pipe(Option.map((entry): readonly number[] => colorSpaceGamutMatrix(entry)));
+const gamutMatrix = (name: string) => Option.fromUndefinedOr(ColorSpaceGamuts.gamut[name]).pipe(Option.map((entry): readonly number[] => ColorSpaceGamuts.matrix(entry)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

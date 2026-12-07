@@ -1,4 +1,4 @@
-import { Option, Result, Schema } from 'effect';
+import { Boolean, Function, Match, Option, Result, Schema } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { ColorError } from '#/error';
 import type { IccProfile } from '#/icc/profile';
@@ -118,34 +118,39 @@ class IccTransform {
     #ensureLut(is16: boolean, allowFallback: boolean, subject: string): Result.Result<jsColorEngine.Transform, ColorError> {
         const primary = is16 ? this.#int16Transform : this.#int8Transform;
         const fallback = is16 ? this.#int8Transform : this.#int16Transform;
-        const existing = primary ?? (allowFallback ? fallback : undefined);
-        if (existing !== undefined) {
-            return Result.succeed(existing);
-        }
-        if (this.#plan === undefined) {
-            return Result.fail(ColorError.of({ _tag: 'Transform', detail: `no ${is16 ? '16-bit' : '8-bit'} LUT kernel available` }, subject)());
-        }
-        return Result.map(buildEngineTransform(this.#plan, is16 ? 'int16' : 'int8', true, subject), (built) => {
-            if (is16) {
-                this.#int16Transform = built;
-            } else {
-                this.#int8Transform = built;
-            }
-            return built;
+        return Option.match(Option.fromUndefinedOr(primary ?? (allowFallback ? fallback : undefined)), {
+            onSome: Result.succeed,
+            onNone: () =>
+                Option.match(Option.fromUndefinedOr(this.#plan), {
+                    onNone: () => Result.fail(ColorError.of({ _tag: 'Transform', detail: `no ${is16 ? '16-bit' : '8-bit'} LUT kernel available` }, subject)()),
+                    onSome: (plan) =>
+                        Result.map(buildEngineTransform(plan, is16 ? 'int16' : 'int8', true, subject), (built) => {
+                            Boolean.match(is16, {
+                                onTrue: () => {
+                                    this.#int16Transform = built;
+                                },
+                                onFalse: () => {
+                                    this.#int8Transform = built;
+                                },
+                            });
+                            return built;
+                        }),
+                }),
         });
     }
 
     convertColor(channels: readonly number[]): Result.Result<readonly number[], ColorError> {
-        if (this.#deviceTransform === undefined) {
-            return Result.fail(ColorError.of({ _tag: 'Transform', detail: 'device f64 pipeline unavailable on portable LUT transform' }, 'convertColor')());
-        }
-        if (channels.length !== this.inputChannels) {
-            return Result.fail(ColorError.of({ _tag: 'Range', detail: `expected ${this.inputChannels} channels, received ${channels.length}` }, 'convertColor')());
-        }
-        const transform = this.#deviceTransform;
-        return Result.try({
-            try: () => transform.transform<number[]>([...channels]),
-            catch: ColorError.of({ _tag: 'Transform', detail: 'color conversion failed' }, 'convertColor'),
+        return Option.match(Option.fromUndefinedOr(this.#deviceTransform), {
+            onNone: () => Result.fail(ColorError.of({ _tag: 'Transform', detail: 'device f64 pipeline unavailable on portable LUT transform' }, 'convertColor')()),
+            onSome: (transform) =>
+                Boolean.match(channels.length === this.inputChannels, {
+                    onFalse: () => Result.fail(ColorError.of({ _tag: 'Range', detail: `expected ${this.inputChannels} channels, received ${channels.length}` }, 'convertColor')()),
+                    onTrue: () =>
+                        Result.try({
+                            try: () => transform.transform<number[]>([...channels]),
+                            catch: ColorError.of({ _tag: 'Transform', detail: 'color conversion failed' }, 'convertColor'),
+                        }),
+                }),
         });
     }
 
@@ -161,64 +166,66 @@ class IccTransform {
         const inputHasAlpha = options?.inputHasAlpha ?? false;
         const outputHasAlpha = options?.outputHasAlpha ?? inputHasAlpha;
         const preserveAlpha = options?.preserveAlpha ?? (inputHasAlpha && outputHasAlpha);
-        const lut = this.#ensureLut(is16, false, 'convertBuffer');
-        if (Result.isFailure(lut)) {
-            return Result.fail(lut.failure);
-        }
-        return Result.try({
-            try: () => {
-                const out = lut.success.array<Uint8ClampedArray | Uint16Array>(pixels, inputHasAlpha, outputHasAlpha, preserveAlpha);
-                if (out instanceof Uint8ClampedArray || out instanceof Uint16Array) {
-                    return out;
-                }
-                return is16 ? new Uint16Array(out) : new Uint8ClampedArray(out);
-            },
-            catch: ColorError.of({ _tag: 'Transform', detail: 'buffer conversion failed' }, 'convertBuffer'),
-        });
+        return Result.flatMap(this.#ensureLut(is16, false, 'convertBuffer'), (lut) =>
+            Result.try({
+                try: () => {
+                    const out = lut.array<Uint8ClampedArray | Uint16Array>(pixels, inputHasAlpha, outputHasAlpha, preserveAlpha);
+                    return Boolean.match(out instanceof Uint8ClampedArray || out instanceof Uint16Array, {
+                        onTrue: () => out,
+                        onFalse: () => (is16 ? new Uint16Array(out) : new Uint8ClampedArray(out)),
+                    });
+                },
+                catch: ColorError.of({ _tag: 'Transform', detail: 'buffer conversion failed' }, 'convertBuffer'),
+            }),
+        );
     }
 
     toPortableLut(options?: { readonly dataType?: 'u8' | 'u16' }): Result.Result<string, ColorError> {
         const dataType = options?.dataType ?? 'u16';
-        const lut = this.#ensureLut(dataType === 'u16', true, 'toPortableLut');
-        if (Result.isFailure(lut)) {
-            return Result.fail(lut.failure);
-        }
-        return Result.try({
-            try: () => lut.success.toJSON({ dataType }),
-            catch: ColorError.of({ _tag: 'Transform', detail: 'failed to serialize portable LUT' }, 'toPortableLut'),
-        }).pipe(Result.flatMap((jsonObject) => Schema.encodeResult(JsonString)(jsonObject).pipe(Result.mapError(ColorError.of({ _tag: 'Transform', detail: 'failed to encode portable LUT JSON' }, 'toPortableLut')))));
+        return Result.flatMap(this.#ensureLut(dataType === 'u16', true, 'toPortableLut'), (lut) =>
+            Result.try({
+                try: () => lut.toJSON({ dataType }),
+                catch: ColorError.of({ _tag: 'Transform', detail: 'failed to serialize portable LUT' }, 'toPortableLut'),
+            }).pipe(Result.flatMap((jsonObject) => Schema.encodeResult(JsonString)(jsonObject).pipe(Result.mapError(ColorError.of({ _tag: 'Transform', detail: 'failed to encode portable LUT JSON' }, 'toPortableLut'))))),
+        );
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const resolveEngineProfile = (profile: IccProfile): Result.Result<jsColorEngine.Profile, ColorError> => {
-    const cached = ENGINE_CACHE.get(profile);
-    if (cached !== undefined) {
-        return Result.succeed(cached);
-    }
-    return Result.try({
-        try: () => {
-            const raw = new jsColorEngine.Profile();
-            if (Option.isSome(profile.bytes)) {
-                raw.loadBinary(profile.bytes.value, null, true);
-            } else if (Option.isSome(profile.virtualName)) {
-                raw.loadVirtualProfile(profile.virtualName.value);
-            }
-            return raw;
-        },
-        catch: ColorError.of({ _tag: 'Profile', detail: 'failed to load ICC profile handle' }, profile.name),
-    }).pipe(
-        Result.filterOrFail(
-            (raw) => raw.loaded && !raw.loadError && raw.lastError.err === 0,
-            (raw) => ColorError.of({ _tag: 'Profile', detail: raw.lastError.err !== 0 && raw.lastError.text.trim().length > 0 ? raw.lastError.text.trim() : 'profile is not loaded' }, profile.name)(),
-        ),
-        Result.map((raw) => {
-            ENGINE_CACHE.set(profile, raw);
-            return raw;
-        }),
-    );
-};
+const resolveEngineProfile = (profile: IccProfile): Result.Result<jsColorEngine.Profile, ColorError> =>
+    Option.match(Option.fromUndefinedOr(ENGINE_CACHE.get(profile)), {
+        onSome: Result.succeed,
+        onNone: () =>
+            Result.try({
+                try: () => {
+                    const raw = new jsColorEngine.Profile();
+                    Option.match(profile.bytes, {
+                        onSome: (bytes) => {
+                            raw.loadBinary(bytes, null, true);
+                        },
+                        onNone: () =>
+                            Option.match(profile.virtualName, {
+                                onSome: (virtualName) => {
+                                    raw.loadVirtualProfile(virtualName);
+                                },
+                                onNone: Function.constVoid,
+                            }),
+                    });
+                    return raw;
+                },
+                catch: ColorError.of({ _tag: 'Profile', detail: 'failed to load ICC profile handle' }, profile.name),
+            }).pipe(
+                Result.filterOrFail(
+                    (raw) => raw.loaded && !raw.loadError && raw.lastError.err === 0,
+                    (raw) => ColorError.of({ _tag: 'Profile', detail: raw.lastError.err !== 0 && raw.lastError.text.trim().length > 0 ? raw.lastError.text.trim() : 'profile is not loaded' }, profile.name)(),
+                ),
+                Result.map((raw) => {
+                    ENGINE_CACHE.set(profile, raw);
+                    return raw;
+                }),
+            ),
+    });
 
 const createEngineTransform = (options: jsColorEngine.TransformOptions, wire: (transform: jsColorEngine.Transform) => void, subject: string): Result.Result<jsColorEngine.Transform, ColorError> =>
     Result.try({
@@ -238,17 +245,16 @@ const buildEngineTransform = (plan: TransformPlan, dataFormat: 'device' | 'int8'
         roundOutput: dataFormat !== 'device',
         ...(plan.kind._tag !== 'DeviceLink' && plan.lutGridPoints3D !== undefined ? { lutGridPoints3D: plan.lutGridPoints3D } : {}),
     };
-    const { kind } = plan;
-    if (kind._tag === 'DeviceLink') {
-        const resolved = resolveEngineProfile(kind.profile);
-        return Result.isFailure(resolved) ? Result.fail(resolved.failure) : createEngineTransform(options, (transform) => transform.create(resolved.success), subject);
-    }
-    if (kind._tag === 'Pair') {
-        const resolved = Result.all([resolveEngineProfile(kind.input), resolveEngineProfile(kind.output)]);
-        return Result.isFailure(resolved) ? Result.fail(resolved.failure) : createEngineTransform(options, (transform) => transform.create(resolved.success[0], resolved.success[1], jsColorEngine.eIntent[kind.intent]), subject);
-    }
-    const resolved = Result.all([resolveEngineProfile(kind.source), resolveEngineProfile(kind.target), resolveEngineProfile(kind.display)]);
-    return Result.isFailure(resolved) ? Result.fail(resolved.failure) : createEngineTransform(options, (transform) => transform.createMultiStage([resolved.success[0], jsColorEngine.eIntent[kind.renderingIntent], resolved.success[1], jsColorEngine.eIntent[kind.proofingIntent], resolved.success[2]]), subject);
+    return Match.value(plan.kind).pipe(
+        Match.tagsExhaustive({
+            DeviceLink: ({ profile }) => Result.flatMap(resolveEngineProfile(profile), (resolved) => createEngineTransform(options, (transform) => transform.create(resolved), subject)),
+            Pair: ({ input, output, intent }) => Result.flatMap(Result.all([resolveEngineProfile(input), resolveEngineProfile(output)]), ([inProfile, outProfile]) => createEngineTransform(options, (transform) => transform.create(inProfile, outProfile, jsColorEngine.eIntent[intent]), subject)),
+            Proof: ({ source, target, display, renderingIntent, proofingIntent }) =>
+                Result.flatMap(Result.all([resolveEngineProfile(source), resolveEngineProfile(target), resolveEngineProfile(display)]), ([srcProfile, dstProfile, dispProfile]) =>
+                    createEngineTransform(options, (transform) => transform.createMultiStage([srcProfile, jsColorEngine.eIntent[renderingIntent], dstProfile, jsColorEngine.eIntent[proofingIntent], dispProfile]), subject),
+                ),
+        }),
+    );
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

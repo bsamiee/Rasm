@@ -29,10 +29,10 @@
         "./icc/transform": "./icc/transform.ts",
         "./mix": "./mix.ts",
         "./palette": "./palette.ts",
+        "./pigment": "./pigment.ts",
         "./scale": "./scale.ts",
         "./scheme": "./scheme.ts",
         "./space": "./space.ts",
-        "./terminal": "./terminal.ts",
         "./vision": "./vision.ts",
         "./package.json": "./package.json"
     },
@@ -52,10 +52,10 @@
             "./icc/transform": "./dist/icc/transform.js",
             "./mix": "./dist/mix.js",
             "./palette": "./dist/palette.js",
+            "./pigment": "./dist/pigment.js",
             "./scale": "./dist/scale.js",
             "./scheme": "./dist/scheme.js",
             "./space": "./dist/space.js",
-            "./terminal": "./dist/terminal.js",
             "./vision": "./dist/vision.js",
             "./package.json": "./package.json"
         },
@@ -66,12 +66,10 @@
         "@texel/color": "catalog:",
         "color-space": "catalog:",
         "colorjs.io": "catalog:",
-        "culori": "catalog:",
         "jscolorengine": "catalog:",
         "spectral.js": "catalog:"
     },
     "devDependencies": {
-        "@types/culori": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {

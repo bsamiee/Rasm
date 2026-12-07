@@ -1,6 +1,6 @@
 import a98rgbLinear from 'color-space/a98rgb-linear.js';
 import a98rgb from 'color-space/a98rgb.js';
-import { profile as synthesizeIcc } from 'color-space/icc';
+import * as ColorSpaceIcc from 'color-space/icc';
 import lrgb from 'color-space/lrgb.js';
 import p3Linear from 'color-space/p3-linear.js';
 import p3 from 'color-space/p3.js';
@@ -9,7 +9,7 @@ import prophoto from 'color-space/prophoto.js';
 import rec2020Linear from 'color-space/rec2020-linear.js';
 import rec2020 from 'color-space/rec2020.js';
 import rgb from 'color-space/rgb.js';
-import { Option, Predicate, Result, Schema, Struct } from 'effect';
+import { Boolean, Option, Predicate, Result, Schema, Struct } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { ColorError } from '#/error';
 
@@ -85,35 +85,36 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
         },
     ): Result.Result<IccProfile, ColorError> =>
         Result.try({
-            try: () => synthesizeIcc(SYNTHESIZABLE_SPACES[space], options),
+            try: () => ColorSpaceIcc.profile(SYNTHESIZABLE_SPACES[space], options),
             catch: ColorError.of({ _tag: 'Profile', detail: 'failed to synthesize ICC v2.4 profile' }, space),
         }).pipe(Result.flatMap((bytes) => decodeBytes(bytes, false, options?.description ?? space)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const buildProfile = (raw: jsColorEngine.Profile, subject: string, rawBytes?: Uint8Array): Result.Result<IccProfile, ColorError> => {
-    if (!raw.loaded || raw.loadError || raw.lastError.err !== 0) {
-        return Result.fail(ColorError.of({ _tag: 'Profile', detail: raw.lastError.text.trim() || 'failed to load ICC profile' }, subject)());
-    }
-    const versionMajor = Number.isInteger(raw.version) ? raw.version : 2;
-    return Result.succeed(
-        IccProfile.make({
-            name: raw.name,
-            description: raw.description,
-            version: Predicate.isString(raw.header.version) ? raw.header.version : `${versionMajor}.0.0`,
-            versionMajor,
-            profileClass: (raw.header.pClass ?? '').trim(),
-            colorSpace: raw.colorSpace.trim(),
-            pcs: Predicate.isString(raw.pcs) ? raw.pcs.trim() : '',
-            channels: raw.outputChannels,
-            sizeBytes: raw.sizeBytes,
-            fingerprint: Predicate.isString(raw.profileFingerprint) ? raw.profileFingerprint : '',
-            virtualName: Predicate.isString(raw.virtualName) ? Option.some(raw.virtualName) : Option.none(),
-            bytes: rawBytes === undefined ? Option.none() : Option.some(new Uint8Array(rawBytes)),
-        }),
-    );
-};
+const buildProfile = (raw: jsColorEngine.Profile, subject: string, rawBytes?: Uint8Array): Result.Result<IccProfile, ColorError> =>
+    Boolean.match(raw.loaded && !raw.loadError && raw.lastError.err === 0, {
+        onFalse: () => Result.fail(ColorError.of({ _tag: 'Profile', detail: raw.lastError.text.trim() || 'failed to load ICC profile' }, subject)()),
+        onTrue: () => {
+            const versionMajor = Number.isInteger(raw.version) ? raw.version : 2;
+            return Result.succeed(
+                IccProfile.make({
+                    name: raw.name,
+                    description: raw.description,
+                    version: Predicate.isString(raw.header.version) ? raw.header.version : `${versionMajor}.0.0`,
+                    versionMajor,
+                    profileClass: (raw.header.pClass ?? '').trim(),
+                    colorSpace: raw.colorSpace.trim(),
+                    pcs: Predicate.isString(raw.pcs) ? raw.pcs.trim() : '',
+                    channels: raw.outputChannels,
+                    sizeBytes: raw.sizeBytes,
+                    fingerprint: Predicate.isString(raw.profileFingerprint) ? raw.profileFingerprint : '',
+                    virtualName: Predicate.isString(raw.virtualName) ? Option.some(raw.virtualName) : Option.none(),
+                    bytes: rawBytes === undefined ? Option.none() : Option.some(new Uint8Array(rawBytes)),
+                }),
+            );
+        },
+    });
 
 const decodeBytes = (bytes: Uint8Array, searchForProfile: boolean, subject: string): Result.Result<IccProfile, ColorError> =>
     Result.try({

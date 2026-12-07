@@ -1,9 +1,10 @@
-import { ColorSpace, type PlainColorObject, contrast as colorJsContrast } from 'colorjs.io/fn';
-import { Array as EffectArray, Number as EffectNumber, Option, Order, Schema, Struct } from 'effect';
+import * as ColorJs from 'colorjs.io/fn';
+import { Array, Boolean, Match, Number, Option, Order, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { Gamut } from '#/gamut';
 import { Mix } from '#/mix';
-import { Space } from '#/space';
+import { Plain } from '#/plain';
+import type { Space } from '#/space';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -25,27 +26,26 @@ const Direction = Schema.Literals(['auto', 'lighter', 'darker']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toPlain = (color: Color): PlainColorObject => {
-    Space.ensureRegistered();
-    return {
-        space: ColorSpace.get(color.space),
-        coords: [color.coords[0], color.coords[1], color.coords[2]],
-        alpha: color.alpha,
-    };
-};
-
 const measure = (foreground: Color, background: Color, algorithm: (typeof Algorithm)['Type'] = 'wcag'): number => {
-    const [fg, bg] = (foreground.alpha ?? 1) >= 1 && (background.alpha ?? 1) >= 1 ? ([foreground, background] as const) : ([Mix.blend(background, foreground).withAlpha(1), background.withAlpha(1)] as const);
-    return colorJsContrast(toPlain(bg), toPlain(fg), ALGORITHMS[algorithm]);
+    const fg = Mix.compositeOver(foreground, background);
+    const bg = background.withAlpha(1);
+    return ColorJs.contrast(Plain.toPlain(bg), Plain.toPlain(fg), ALGORITHMS[algorithm]);
 };
 
 const wcagLevel = (foreground: Color, background: Color, size: (typeof TextSize)['Type'] = 'normal'): (typeof WcagLevel)['Type'] => {
     const ratio = measure(foreground, background, 'wcag');
     const [aa, aaa] = size === 'large' ? [3, 4.5] : [4.5, 7];
-    if (ratio >= aaa) {
-        return 'AAA';
-    }
-    return ratio >= aa ? 'AA' : 'fail';
+    return Match.value(ratio).pipe(
+        Match.when(
+            (value) => value >= aaa,
+            () => 'AAA' as const,
+        ),
+        Match.when(
+            (value) => value >= aa,
+            () => 'AA' as const,
+        ),
+        Match.orElse(() => 'fail' as const),
+    );
 };
 
 const solve = (
@@ -63,42 +63,70 @@ const solve = (
     const prefer = options.prefer ?? 'auto';
     const targetMagnitude = Math.abs(options.target);
     const [rawL, rawC, hue] = foreground.to('oklch').coords;
-    const startL = EffectNumber.clamp(rawL ?? 0.5, { minimum: 0, maximum: 1 });
+    const startL = Number.clamp(rawL ?? 0.5, { minimum: 0, maximum: 1 });
     const chroma = rawC ?? 0;
 
     const candidateAt = (l: number) => Gamut.map(Color.of('oklch', [l, chroma, hue], foreground.alpha), { space, method: 'css' });
     const satisfies = (color: Color) => Math.abs(measure(color, background, algorithm)) >= targetMagnitude;
-
-    const initial = candidateAt(startL);
-    if (satisfies(initial)) {
-        return Option.some(initial);
-    }
-
     const searchBound = (extreme: number): Option.Option<{ readonly l: number; readonly color: Color }> => {
         const edge = candidateAt(extreme);
-        if (!satisfies(edge)) {
-            return Option.none();
-        }
-        const state = EffectArray.range(1, 28).reduce<{ readonly pass: number; readonly fail: number; readonly color: Color }>(
-            (acc) => {
-                const mid = (acc.pass + acc.fail) / 2;
-                const probe = candidateAt(mid);
-                return satisfies(probe) ? { pass: mid, fail: acc.fail, color: probe } : { pass: acc.pass, fail: mid, color: acc.color };
+        return Boolean.match(satisfies(edge), {
+            onFalse: Option.none,
+            onTrue: () => {
+                const state = Array.range(1, 28).reduce<{ readonly pass: number; readonly fail: number; readonly color: Color }>(
+                    (acc) => {
+                        const mid = (acc.pass + acc.fail) / 2;
+                        const probe = candidateAt(mid);
+                        return satisfies(probe) ? { pass: mid, fail: acc.fail, color: probe } : { pass: acc.pass, fail: mid, color: acc.color };
+                    },
+                    { pass: extreme, fail: startL, color: edge },
+                );
+                return Option.some({ l: state.pass, color: state.color });
             },
-            { pass: extreme, fail: startL, color: edge },
-        );
-        return Option.some({ l: state.pass, color: state.color });
+        });
     };
 
-    const candidates = EffectArray.getSomes([prefer === 'lighter' ? Option.none() : searchBound(0), prefer === 'darker' ? Option.none() : searchBound(1)]);
-    return EffectArray.isReadonlyArrayNonEmpty(candidates)
-        ? Option.some(
-              EffectArray.min(
-                  candidates,
-                  Order.mapInput(EffectNumber.Order, ({ l }) => Math.abs(l - startL)),
-              ).color,
-          )
-        : Option.none();
+    const initial = candidateAt(startL);
+    return Boolean.match(satisfies(initial), {
+        onTrue: () => Option.some(initial),
+        onFalse: () => {
+            const candidates = Array.getSomes([prefer === 'lighter' ? Option.none() : searchBound(0), prefer === 'darker' ? Option.none() : searchBound(1)]);
+            return Array.isReadonlyArrayNonEmpty(candidates)
+                ? Option.some(
+                      Array.min(
+                          candidates,
+                          Order.mapInput(Number.Order, ({ l }) => Math.abs(l - startL)),
+                      ).color,
+                  )
+                : Option.none();
+        },
+    });
+};
+
+const pickBestExtreme = (background: Color, algorithm: 'wcag' | 'apca', space: (typeof Space.Id)['Type']): Color => {
+    const black = Gamut.map(Color.of('oklch', [0, 0, null]), { space, method: 'css' });
+    const white = Gamut.map(Color.of('oklch', [1, 0, null]), { space, method: 'css' });
+    return Math.abs(measure(black, background, algorithm)) >= Math.abs(measure(white, background, algorithm)) ? black : white;
+};
+
+const ensure = (
+    foreground: Color,
+    background: Color,
+    options: {
+        readonly target: number;
+        readonly algorithm?: 'wcag' | 'apca';
+        readonly space?: (typeof Space.Id)['Type'];
+        readonly prefer?: (typeof Direction)['Type'];
+        readonly fallback?: 'keep' | 'extreme';
+    },
+): Color => {
+    const algorithm = options.algorithm ?? 'wcag';
+    const space = options.space ?? 'srgb';
+    const mapped = Gamut.map(Mix.compositeOver(foreground, background), { space, method: 'css' });
+    return Boolean.match(Math.abs(measure(mapped, background, algorithm)) >= Math.abs(options.target), {
+        onTrue: () => mapped,
+        onFalse: () => Option.getOrElse(solve(mapped, background, { target: options.target, algorithm, space, ...(options.prefer === undefined ? {} : { prefer: options.prefer }) }), () => (options.fallback === 'extreme' ? pickBestExtreme(background, algorithm, space) : mapped)),
+    });
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -111,6 +139,7 @@ const Contrast = {
     measure,
     wcagLevel,
     solve,
+    ensure,
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

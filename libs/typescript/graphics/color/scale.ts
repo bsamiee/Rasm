@@ -1,6 +1,6 @@
-import { samples as culoriSamples } from 'culori/fn';
-import { Array, Number as EffectNumber, Order, Schema } from 'effect';
+import { Array, Boolean, Number, Option, Order, Schema } from 'effect';
 import { Color } from '#/color';
+import { Contrast } from '#/contrast';
 import { Gamut } from '#/gamut';
 import { Mix } from '#/mix';
 import type { Space } from '#/space';
@@ -40,12 +40,13 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
         const maxL = options?.maxLightness ?? 0.98;
         const [, rawChroma, hue] = seed.to('oklch').coords;
         const baseChroma = rawChroma ?? 0;
-        const minStep = Array.min(steps, EffectNumber.Order);
-        const span = Array.max(steps, EffectNumber.Order) - minStep;
+        const minStep = Array.min(steps, Number.Order);
+        const span = Array.max(steps, Number.Order) - minStep;
 
         return Scale.make({
             stops: Array.map(steps, (step) => {
-                const lightness = maxL - (span === 0 ? 0.5 : (step - minStep) / span) * (maxL - minL);
+                const ratio = Number.divide(step - minStep, span).pipe(Option.getOrElse(() => 0.5));
+                const lightness = maxL - ratio * (maxL - minL);
                 const chroma = Math.min(baseChroma, hue === null ? 0 : Gamut.maxChroma(lightness, hue, targetGamut));
                 const mapped = Gamut.map(Color.of('oklch', [lightness, chroma, hue], seed.alpha), { space: targetGamut, method: 'css' });
                 return Stop.make({
@@ -65,7 +66,11 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
             readonly space?: (typeof Mix.InterpolationSpace)['Type'];
             readonly spline?: (typeof Mix.Spline)['Type'];
         },
-    ): readonly Color[] => culoriSamples(Math.max(1, Math.floor(count))).map(Mix.interpolate(stops, options));
+    ): readonly Color[] => {
+        const total = Math.max(1, Math.floor(count));
+        const points = total === 1 ? [0.5] : Array.makeBy(total, (index) => index / (total - 1));
+        return points.map(Mix.interpolate(stops, options));
+    };
 
     static readonly nearest = (
         candidates: Array.NonEmptyReadonlyArray<Color>,
@@ -78,13 +83,50 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
     ): readonly Color[] => {
         const count = Math.max(1, Math.floor(options?.count ?? 1));
         const method = options?.method ?? '2000';
-        const maxDeltaE = options?.maxDeltaE ?? Number.POSITIVE_INFINITY;
+        const maxDeltaE = options?.maxDeltaE ?? Number.Number.POSITIVE_INFINITY;
         return candidates
             .map((color) => ({ color, distance: target.deltaE(color, method) }))
             .filter(({ distance }) => distance <= maxDeltaE)
-            .toSorted(Order.mapInput(EffectNumber.Order, ({ distance }) => distance))
+            .toSorted(Order.mapInput(Number.Order, ({ distance }) => distance))
             .slice(0, count)
             .map(({ color }) => color);
+    };
+
+    static readonly match = (
+        palette: Array.NonEmptyReadonlyArray<Color>,
+        target: Color,
+        options?: {
+            readonly method?: (typeof Color.DeltaEMethod)['Type'];
+            readonly background?: Color;
+            readonly minContrast?: number;
+            readonly algorithm?: 'wcag' | 'apca';
+        },
+    ): { readonly color: Color; readonly index: number } => {
+        const method = options?.method ?? '2000';
+        const algorithm = options?.algorithm ?? 'wcag';
+        const background = options?.background;
+        const minContrast = options?.minContrast;
+        const effective = background === undefined ? target : Mix.compositeOver(target, background);
+        const indexed = Array.map(palette, (color, index) => ({ color, index }));
+        const closest = (pool: Array.NonEmptyReadonlyArray<{ readonly color: Color; readonly index: number }>) =>
+            Array.min(
+                pool,
+                Order.mapInput(Number.Order, ({ color }) => effective.deltaE(color, method)),
+            );
+        return Boolean.match(background !== undefined && minContrast !== undefined, {
+            onFalse: () => closest(indexed),
+            onTrue: () => {
+                const bg = background ?? effective;
+                const threshold = Math.abs(minContrast ?? 0);
+                const passing = indexed.filter(({ color }) => Math.abs(Contrast.measure(color, bg, algorithm)) >= threshold);
+                return Array.isReadonlyArrayNonEmpty(passing)
+                    ? closest(passing)
+                    : Array.max(
+                          indexed,
+                          Order.mapInput(Number.Order, ({ color }) => Math.abs(Contrast.measure(color, bg, algorithm))),
+                      );
+            },
+        });
     };
 }
 

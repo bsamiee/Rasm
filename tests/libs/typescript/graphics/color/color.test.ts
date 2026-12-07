@@ -10,8 +10,9 @@ import { IccProfile } from '@rasm/color/icc/profile';
 import { IccTransform } from '@rasm/color/icc/transform';
 import { Mix } from '@rasm/color/mix';
 import { Palette } from '@rasm/color/palette';
+import { Pigment } from '@rasm/color/pigment';
+import { Scale } from '@rasm/color/scale';
 import { ColorScheme } from '@rasm/color/scheme';
-import { TerminalColor } from '@rasm/color/terminal';
 import { Vision } from '@rasm/color/vision';
 import conformance from 'color-space/conformance.json' with { type: 'json' };
 import { Effect, Option, Result, Schema } from 'effect';
@@ -158,6 +159,12 @@ describe('@rasm/color', () => {
             const simulatedSrgb = Vision.simulate(sample, 'tritanopia', { severity: 1 }).to('srgb').coords;
             const maxDiff = Math.max(Math.abs((simulatedSrgb[0] ?? 0) - (gammaMachado[0] ?? 0)), Math.abs((simulatedSrgb[1] ?? 0) - (gammaMachado[1] ?? 0)), Math.abs((simulatedSrgb[2] ?? 0) - (gammaMachado[2] ?? 0)));
             assert.isAbove(maxDiff, 0.05);
+
+            const halfSimulated = Vision.simulate(sample, 'protanopia', { severity: 0.55 });
+            const lowerStep = Vision.simulate(sample, 'protanopia', { severity: 0.5 });
+            const upperStep = Vision.simulate(sample, 'protanopia', { severity: 0.6 });
+            assert.isAbove(halfSimulated.deltaE(lowerStep, '2000'), 0);
+            assert.isAbove(halfSimulated.deltaE(upperStep, '2000'), 0);
         }),
     );
 
@@ -312,7 +319,7 @@ describe('@rasm/color', () => {
 
             const yellow = yield* Effect.fromResult(Color.parse('#ffff00'));
             const blue = yield* Effect.fromResult(Color.parse('#0000ff'));
-            const mixed = Mix.pigment([
+            const mixed = Pigment.mix([
                 [yellow, 0.5],
                 [blue, 0.5],
             ]);
@@ -324,12 +331,18 @@ describe('@rasm/color', () => {
     );
 
     it.effect(
-        'derives contrast-verified ColorScheme CSS/palettes and quantizes colors across terminal depths with contrast preservation',
+        'derives contrast-verified ColorScheme CSS/palettes/tokens and supports backdrop compositing, contrast enforcement, and contrast-constrained palette matching',
         Effect.fnUntraced(function* () {
             const scheme = ColorScheme.default;
             assert.isTrue(scheme.verify());
             assert.strictEqual(scheme.forMode('light'), scheme.light);
             assert.strictEqual(scheme.forMode('dark'), scheme.dark);
+
+            const canvasToken = scheme.token('canvas');
+            assert.strictEqual(canvasToken.role, 'canvas');
+            assert.isTrue(canvasToken.adaptive);
+            assert.strictEqual(canvasToken.lightHex, scheme.light.canvas.toHex({ collapse: false }));
+            assert.strictEqual(canvasToken.darkHex, scheme.dark.canvas.toHex({ collapse: false }));
 
             const vars = scheme.toCssVariables();
             assert.include(vars['--color-canvas'] ?? '', 'light-dark(');
@@ -343,22 +356,21 @@ describe('@rasm/color', () => {
             const schemePalette = scheme.toPalette('Default');
             assert.strictEqual(schemePalette.groups.length, 2);
 
-            const darkPanel = Option.getOrThrow(TerminalColor.quantize(scheme.dark.panel, 'ansi16'));
-            const darkFg = Option.getOrThrow(TerminalColor.quantize(scheme.dark.foreground, 'ansi16', { background: darkPanel.color, minContrast: 4.5 }));
-            assert.isTrue(Option.isNone(TerminalColor.quantize(scheme.dark.foreground, 'none')));
-            assert.isDefined(darkFg.index);
-            assert.isAtLeast(Contrast.measure(darkFg.color, darkPanel.color, 'wcag'), 4.5);
+            const samplePalette = [Color.of('srgb', [0, 0, 0]), Color.of('srgb', [0.5, 0.5, 0.5]), Color.of('srgb', [0.85, 0.25, 0.15]), Color.of('srgb', [0.15, 0.65, 0.9]), Color.of('srgb', [1, 1, 1])] as const;
 
-            const ansi256Accent = Option.getOrThrow(TerminalColor.quantize(scheme.dark.accent, 'ansi256', { background: darkPanel.color, minContrast: 4.5 }));
-            assert.isDefined(ansi256Accent.index);
-            assert.isAtLeast(Contrast.measure(ansi256Accent.color, darkPanel.color, 'wcag'), 4.5);
+            const composited = Mix.compositeOver(Color.of('srgb', [0, 0, 0], 0.5), Color.of('srgb', [1, 1, 1]));
+            assert.strictEqual(composited.alpha, 1);
+            approx(composited.coords[0] ?? Number.NaN, 0.5, 1e-6, 'compositeOver sRGB R');
 
-            const truecolorFg = Option.getOrThrow(TerminalColor.quantize(scheme.light.foreground, 'truecolor', { background: scheme.light.panel, minContrast: 4.5 }));
-            assert.isUndefined(truecolorFg.index);
-            assert.isAtLeast(Contrast.measure(truecolorFg.color, scheme.light.panel, 'wcag'), 4.5);
+            const ensuredFg = Contrast.ensure(scheme.light.foreground, scheme.light.panel, { target: 4.5, algorithm: 'wcag', space: 'srgb' });
+            assert.isAtLeast(Contrast.measure(ensuredFg, scheme.light.panel, 'wcag'), 4.5);
+
+            const darkPanelMatch = Scale.match(samplePalette, scheme.dark.panel);
+            const darkFgMatch = Scale.match(samplePalette, scheme.dark.foreground, { background: darkPanelMatch.color, minContrast: 4.5 });
+            assert.isAtLeast(Contrast.measure(darkFgMatch.color, darkPanelMatch.color, 'wcag'), 4.5);
 
             const midGray = Color.of('srgb', [0.5, 0.5, 0.5]);
-            const impossible = Option.getOrThrow(TerminalColor.quantize(midGray, 'ansi16', { background: midGray, minContrast: 10 }));
+            const impossible = Scale.match(samplePalette, midGray, { background: midGray, minContrast: 10 });
             assert.isAbove(Contrast.measure(impossible.color, midGray, 'wcag'), 3.5);
             yield* Effect.void;
         }),
