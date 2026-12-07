@@ -37,7 +37,6 @@ import { call } from '#/host/call';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Failure = Error | { readonly _tag: string };
-type ElementMap = Partial<Record.ReadonlyRecord<ElementName, { make(props: object): RenderElement }['make']>>;
 type RenderNext<C extends RenderComponent> = ((e: Frozen<RenderInput<C>>) => Promise<RenderElement>) & Pick<Next, 'signal'>;
 type Runner<R> = <X, Y>(effect: Effect.Effect<X, Y, R>) => Promise<X>;
 type Row<C extends RenderComponent, S, R> = (e: Frozen<RenderInput<C>>, state: S, next: (rewrite?: Partial<Frozen<RenderPropsOf[C]>>) => Effect.Effect<RenderElement, PlatformError.PlatformError>) => Effect.Effect<Element<R> | RenderElement, Failure, R>;
@@ -100,7 +99,7 @@ const Quoted = Schema.fromJsonString(Schema.String);
 const isElement = <T>(value: T): value is Extract<T, Element<unknown>> => Predicate.isReadonlyObject(value) && Predicate.hasProperty(value, '_tag') && Predicate.isString(value._tag) && !Predicate.hasProperty(value, 'type');
 const runHandler = <R, E>(run: Runner<R>, e: UiPressArgument | UiInputArgument | UiSelectArgument, handled: Effect.Effect<unknown, E, R>) =>
     run(Effect.catchCause(handled, (cause) => Effect.logWarning('element handler failed', cause).pipe(Effect.annotateLogs(Struct.pick(e, ['element', 'component', 'requestId', 'surface'])))));
-const lowerElement = <R>(table: ElementMap, run: Runner<R>, node: Element<R>): RenderElement => {
+const lowerElement = <R>(table: Partial<Record.ReadonlyRecord<ElementName, { make(props: object): RenderElement }['make']>>, run: Runner<R>, node: Element<R>): RenderElement => {
     const children = node.children === undefined ? undefined : Array.ensure(node.children).map((child) => (isElement(child) ? lowerElement(table, run, child) : child));
     const build = table[node._tag];
     const fire = (e: UiInputArgument | UiSelectArgument, handled: Effect.Effect<unknown, Failure, R>) => {
@@ -309,7 +308,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
                     Layer.effectDiscard,
                 ),
         }),
-        draw: Effect.fnUntraced(function* (table: ElementMap, e: Frozen<RenderInput>, next: RenderNext<RenderComponent>) {
+        draw: Effect.fnUntraced(function* (e: Frozen<RenderInput>, next: RenderNext<RenderComponent>) {
             yield* Match.value(e).pipe(
                 Match.when({ component: 'Placed', props: { plugin } }, (placed) =>
                     updatePlacedRow(placed.props.id, placed.requestId, (row) => ({
@@ -332,7 +331,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
                         return row === undefined
                             ? redraw()
                             : row(drawing, state, redraw).pipe(
-                                  Effect.map((tree) => (isElement(tree) ? lowerElement(table, run, tree) : tree)),
+                                  Effect.map((tree) => (isElement(tree) ? lowerElement($.ui.resolve(e), run, tree) : tree)),
                                   Effect.catchCause((cause) => Effect.andThen(Effect.logWarning('component render failed', cause).pipe(Effect.annotateLogs({ component: drawing.component, request: drawing.requestId })), redraw())),
                               );
                     };
@@ -346,7 +345,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
                 },
             }).pipe(Effect.ensuring(announcePane));
         }),
-        drawBand: Effect.fnUntraced(function* (table: ElementMap, e: Frozen<RenderInput<'AbovePrompt'>>, next: RenderNext<'AbovePrompt'>) {
+        drawBand: Effect.fnUntraced(function* (e: Frozen<RenderInput<'AbovePrompt'>>, next: RenderNext<'AbovePrompt'>) {
             const fallback = () => call('ui.render', e.requestId, () => next(e));
             return yield* band === undefined || e.props.hasSurvey
                 ? fallback()
@@ -355,7 +354,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
                       Effect.flatMap((held) =>
                           Array.match(
                               Record.toEntries(Record.fromEntries(Record.values(held).flatMap(Record.toEntries))).map(([key, label]): Element<R> => ({ _tag: 'Button', key, label, onPress: () => band.press(key) })),
-                              { onEmpty: fallback, onNonEmpty: (children) => Effect.succeed(lowerElement(table, run, { _tag: 'Box', flexDirection: 'column', children })) },
+                              { onEmpty: fallback, onNonEmpty: (children) => Effect.succeed(lowerElement($.ui.resolve(e), run, { _tag: 'Box', flexDirection: 'column', children })) },
                           ),
                       ),
                   );

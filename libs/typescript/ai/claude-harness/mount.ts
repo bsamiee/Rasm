@@ -537,7 +537,7 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
             register: () => {
                 on('ui.render', { component: renderComponents }, ($, e, next) => {
                     const active = startRuntime($, state);
-                    return settle(active.runtime, active.ui.draw($.ui.resolve(e), e, next), next.signal);
+                    return settle(active.runtime, active.ui.draw(e, next), next.signal);
                 }).catch(recoverHook);
             },
         },
@@ -559,7 +559,7 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
         {
             enabled: state.band !== undefined,
             register: () => {
-                on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => state.live.pipe(MutableRef.get, Option.match({ onNone: () => next(e), onSome: ({ runtime, ui }) => settle(runtime, ui.drawBand($.ui.resolve(e), e, next), next.signal) }))).catch(recoverHook);
+                on('ui.render', { component: 'AbovePrompt' }, (_, e, next) => state.live.pipe(MutableRef.get, Option.match({ onNone: () => next(e), onSome: ({ runtime, ui }) => settle(runtime, ui.drawBand(e, next), next.signal) }))).catch(recoverHook);
             },
         },
     ]
