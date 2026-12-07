@@ -4,7 +4,6 @@
         "lib": ["es5"]
     },
     "include": ["**/*.es5.ts"],
-    "exclude": ["dist"],
     "references": [
         {
             "path": "../../platform/extendscript/tsconfig.extendscript.json"

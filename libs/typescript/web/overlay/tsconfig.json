@@ -3,6 +3,5 @@
     "compilerOptions": {
         "types": ["chrome", "vite/client", "web"]
     },
-    "include": ["**/*.ts"],
-    "exclude": ["dist"]
+    "include": ["**/*.ts"]
 }

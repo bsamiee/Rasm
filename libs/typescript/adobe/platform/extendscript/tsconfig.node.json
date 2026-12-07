@@ -4,6 +4,5 @@
         "types": ["node"]
     },
     "include": ["**/*.node.ts"],
-    "exclude": ["dist"],
     "references": [{ "path": "../object-model/tsconfig.lib.json" }, { "path": "../../../system/process" }, { "path": "../../../developer/vite" }]
 }

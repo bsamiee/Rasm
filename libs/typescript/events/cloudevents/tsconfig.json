@@ -3,6 +3,5 @@
     "compilerOptions": {
         "lib": ["esnext", "dom"]
     },
-    "include": ["**/*.ts"],
-    "exclude": ["dist"]
+    "include": ["**/*.ts"]
 }

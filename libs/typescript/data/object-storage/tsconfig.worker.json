@@ -4,7 +4,6 @@
         "types": ["@cloudflare/workers-types"]
     },
     "include": ["providers/r2.ts"],
-    "exclude": ["dist"],
     "references": [
         {
             "path": "./tsconfig.lib.json"

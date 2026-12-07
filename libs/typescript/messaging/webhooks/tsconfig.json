@@ -4,7 +4,6 @@
         "lib": ["esnext", "dom"]
     },
     "include": ["**/*.ts"],
-    "exclude": ["dist"],
     "references": [
         {
             "path": "../../observability/telemetry"

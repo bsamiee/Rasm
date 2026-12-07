@@ -5,6 +5,5 @@
         "types": []
     },
     "include": ["**/*.shared.ts"],
-    "exclude": ["dist"],
     "references": [{ "path": "../../../data/search" }, { "path": "../../../graphics/color" }, { "path": "../object-model/tsconfig.lib.json" }]
 }

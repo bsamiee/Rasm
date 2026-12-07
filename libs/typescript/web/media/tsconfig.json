@@ -5,6 +5,5 @@
         "lib": ["esnext", "dom"],
         "types": ["node", "vite/client"]
     },
-    "include": ["**/*.ts", "**/*.tsx"],
-    "exclude": ["dist"]
+    "include": ["**/*.ts", "**/*.tsx"]
 }
