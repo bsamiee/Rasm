@@ -8,7 +8,6 @@ import { call } from '#/host/call';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type PlatformHost = HttpClient.HttpClient | FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner | KeyValueStore.KeyValueStore | Path.Path;
 type OutputQueues = Record.ReadonlyRecord<'stdout' | 'stderr', Option.Option<Queue.Queue<Uint8Array, PlatformError.PlatformError | Cause.Done>>>;
 type EncodedBody = { readonly body?: string | FsBytes | undefined; readonly contentType?: string | undefined };
 type StdinMode = { readonly _tag: 'Pipe'; readonly endOnDone: boolean } | { readonly _tag: 'Ignore' } | { readonly _tag: 'Stream'; readonly stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>; readonly endOnDone: boolean };
@@ -69,7 +68,7 @@ const decodePage =
         return [[piece], piece.byteLength < CHUNK_LIMIT ? Option.none<number>() : Option.some(offset + piece.byteLength)] as const;
     };
 const notFound = (method: string, pathOrDescriptor: string) => PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method, pathOrDescriptor });
-const maybeFound = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>, force: boolean) => effect.pipe(Effect.asSome, force ? Effect.catchIf(isNotFound, () => Effect.succeedNone) : Function.identity);
+const tolerate = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>, force: boolean) => (force ? Effect.catchIf(effect, isNotFound, () => Effect.void) : effect);
 const toFileInfo = ({ kind, mtimeMs, size, isLink }: FsStat, follow: boolean): FileSystem.File.Info => ({ ...EMPTY_FILE_INFO, type: !follow && isLink ? 'SymbolicLink' : KINDS[kind], mtime: DateTime.make(mtimeMs).pipe(Option.map(DateTime.toDateUtc)), size: ByteSize.bytes(size) });
 const encodeRequestBody = (request: HttpClientRequest.HttpClientRequest): Effect.Effect<EncodedBody, HttpClientError.HttpClientError> => {
     const encodeError = (cause: unknown) => new HttpClientError.HttpClientError({ reason: new HttpClientError.EncodeError({ request, cause }) });
@@ -110,9 +109,11 @@ const resolveOutput = (output: ChildProcess.CommandOptions['stdout']): Effect.Ef
     );
 };
 const finishQueues = (exit: Deferred.Deferred<ProcessSpawnResult, PlatformError.PlatformError>, queues: OutputQueues, done: Exit.Exit<unknown, PlatformError.PlatformError>) => {
-    const failed = Exit.isFailure(done);
-    const closeQueue = (queue: Queue.Queue<Uint8Array, PlatformError.PlatformError | Cause.Done>) => (failed && !Cause.hasInterruptsOnly(done.cause) ? Queue.failCause(queue, done.cause) : Queue.end(queue));
-    return Effect.andThen(failed ? Deferred.failCause(exit, done.cause) : Effect.void, Effect.forEach(Array.getSomes(Record.values(queues)), closeQueue, { discard: true }));
+    const cause = Exit.getCause(done);
+    return Effect.andThen(
+        Effect.transposeOption(Option.map(cause, (failure) => Deferred.failCause(exit, failure))),
+        Effect.forEach(Array.getSomes(Record.values(queues)), (queue) => Option.match(Option.filter(cause, Predicate.not(Cause.hasInterruptsOnly)), { onNone: () => Queue.end(queue), onSome: (failure) => Queue.failCause(queue, failure) }), { discard: true }),
+    );
 };
 const buildOpenRequest = (program: string, args: readonly CommandLine.Word[], options: ChildProcess.CommandOptions) => {
     const [set, unset] = Record.partition(options.env ?? {}, (value) => (value === undefined ? Result.failVoid : Result.succeed(revealWord(value))));
@@ -128,7 +129,7 @@ const buildOpenRequest = (program: string, args: readonly CommandLine.Word[], op
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function make($: EngineInterface) {
+function makePlatform($: EngineInterface) {
     const stat = (path: string, options?: FsStatOptions) => call('fs.stat', path, () => $.fs.stat(path, options));
     const list = (path: string) => call('fs.list', path, () => $.fs.list(path));
     const readChunk = (path: string, range: { readonly offset?: number; readonly length?: number }) => call('fs.read', path, () => $.fs.read(path, { as: 'bytes', ...range }));
@@ -148,30 +149,25 @@ function make($: EngineInterface) {
     const writeData = (path: string, payload: string | FsBytes, options?: Parameters<FileSystem.FileSystem['writeFile']>[2]) =>
         Match.value({ flag: options?.flag ?? 'w', mode: options?.mode }).pipe(
             Match.when({ flag: 'w', mode: undefined }, () => call('fs.write', path, () => $.fs.write(path, payload))),
-            Match.when({ flag: 'wx', mode: undefined }, () =>
-                Effect.flatMap(
-                    call('fs.write', path, () => $.fs.write(path, payload, { ifVersion: 0 })),
-                    ({ isSet }) => (isSet ? Effect.void : PlatformError.systemError({ _tag: 'AlreadyExists', module: 'FileSystem', method: 'writeFile', pathOrDescriptor: path })),
-                ),
-            ),
+            Match.when({ flag: 'wx', mode: undefined }, () => call('fs.write', path, () => $.fs.write(path, payload, { ifVersion: 0 })).pipe(Effect.filterOrFail(Struct.get('isSet'), () => PlatformError.systemError({ _tag: 'AlreadyExists', module: 'FileSystem', method: 'writeFile', pathOrDescriptor: path })))),
             Match.orElse(() => unsupportedOption('FileSystem', 'writeFile', 'flag or mode')),
         );
-    const removeOne = (target: string, force: boolean) => {
-        const deleted = call('fs.remove', target, () => $.fs.remove(target));
-        return force ? Effect.catchIf(deleted, isNotFound, () => Effect.void) : deleted;
-    };
+    const removeOne = (target: string, force: boolean) =>
+        tolerate(
+            call('fs.remove', target, () => $.fs.remove(target)),
+            force,
+        );
     const removeDirectory = (folder: string, force: boolean): Effect.Effect<void, PlatformError.PlatformError> =>
-        maybeFound(list(folder), force).pipe(
-            Effect.flatMap(
-                Option.match({
-                    onNone: () => Effect.void,
-                    onSome: (entries) => Effect.forEach(entries, ({ name, kind, isLink }) => (!isLink && kind === 'dir' ? removeDirectory(joinPath(folder, name), force) : removeOne(joinPath(folder, name), force)), { discard: true }).pipe(Effect.andThen(removeOne(folder, force))),
-                }),
-            ),
+        tolerate(
+            Effect.flatMap(list(folder), (entries) => Effect.forEach(entries, ({ name, kind, isLink }) => (!isLink && kind === 'dir' ? removeDirectory(joinPath(folder, name), force) : removeOne(joinPath(folder, name), force)), { discard: true }).pipe(Effect.andThen(removeOne(folder, force)))),
+            force,
         );
     const removeTree = (rawPath: string, force: boolean) => {
         const target = stripTrailingSlashes(rawPath);
-        return maybeFound(stat(target), force).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: ({ isLink, kind }) => (!isLink && kind === 'dir' ? removeDirectory(target, force) : removeOne(target, force)) })));
+        return tolerate(
+            Effect.flatMap(stat(target), ({ isLink, kind }) => (!isLink && kind === 'dir' ? removeDirectory(target, force) : removeOne(target, force))),
+            force,
+        );
     };
     const readFileBytes = (path: string, kind: FsStat['kind']) =>
         kind === 'file' ? Stream.paginate(0, (offset) => Effect.map(readChunk(path, { offset, length: CHUNK_LIMIT }), decodePage(offset))).pipe(Stream.runCollect, Effect.map(Bytes.concat)) : Effect.map(readChunk(path, {}), ({ base64 }) => Uint8Array.fromBase64(base64));
@@ -213,14 +209,6 @@ function make($: EngineInterface) {
     });
     const readFileString = (path: string, encoding?: string) =>
         isUtf8(encoding) ? Effect.flatMap(stat(path), ({ kind, size }) => (kind !== 'file' || size <= CHUNK_LIMIT ? call('fs.read', path, () => $.fs.read(path)) : Effect.map(readFileBytes(path, kind), (bytes) => new TextDecoder('utf-8').decode(bytes)))) : baseFs.readFileString(path, encoding);
-    const sendBytes = (token: Child, program: string) => (bytes: Uint8Array) =>
-        bytes.byteLength === 0
-            ? Effect.void
-            : Effect.forEach(
-                  Array.makeBy(Math.ceil(bytes.byteLength / CHUNK_LIMIT), (index) => bytes.subarray(index * CHUNK_LIMIT, (index + 1) * CHUNK_LIMIT)),
-                  (slice) => call('process.send', program, () => $.process.send({ token, base64: slice.toBase64() })),
-                  { discard: true },
-              );
     const httpClient = HttpClient.make(
         Effect.fnUntraced(function* (request, url, signal) {
             const transportError = (cause: unknown) => new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, cause }) });
@@ -246,8 +234,8 @@ function make($: EngineInterface) {
     const spawner = ChildProcessSpawner.make(
         Effect.fnUntraced(function* (command: ChildProcess.Command) {
             const { command: program, args, options } = ChildProcess.isStandardCommand(command) ? command : yield* unsupportedOption('ChildProcess', 'spawn', 'pipeline');
-            yield* (options.shell ?? false) === false ? Effect.void : unsupportedOption('ChildProcess', 'spawn', 'shell');
-            yield* options.additionalFds === undefined ? Effect.void : unsupportedOption('ChildProcess', 'spawn', 'descriptors past stderr');
+            yield* Effect.when(unsupportedOption('ChildProcess', 'spawn', 'shell'), Effect.succeed((options.shell ?? false) !== false));
+            yield* Effect.when(unsupportedOption('ChildProcess', 'spawn', 'descriptors past stderr'), Effect.succeed(options.additionalFds !== undefined));
             const [stdinMode, stdout, stderr] = yield* Effect.all([resolveStdin(options.stdin), resolveOutput(options.stdout), resolveOutput(options.stderr)]);
             const queues: OutputQueues = { stdout, stderr };
             const opened = yield* Effect.acquireRelease(
@@ -255,7 +243,12 @@ function make($: EngineInterface) {
                 ({ token }) => Effect.ignore(call('process.close', program, () => $.process.close({ token }))),
             );
             const { token } = opened;
-            const send = sendBytes(token, program);
+            const send = (bytes: Uint8Array) =>
+                Effect.forEach(
+                    Array.makeBy(Math.ceil(bytes.byteLength / CHUNK_LIMIT), (index) => bytes.subarray(index * CHUNK_LIMIT, (index + 1) * CHUNK_LIMIT)),
+                    (slice) => call('process.send', program, () => $.process.send({ token, base64: slice.toBase64() })),
+                    { discard: true },
+                ).pipe(Effect.when(Effect.succeed(bytes.byteLength > 0)));
             const endInput = call('process.end', program, () => $.process.end({ token }));
             const readNext = call('process.read', program, () => $.process.read({ token, as: 'bytes' }));
             const exit = yield* Deferred.make<ProcessSpawnResult, PlatformError.PlatformError>();
@@ -270,8 +263,8 @@ function make($: EngineInterface) {
                 Ignore: () => Effect.ignore(endInput),
                 Stream: ({ stream, endOnDone }) =>
                     Stream.runForEach(stream, send).pipe(
-                        Effect.ensuring(endOnDone ? Effect.ignore(endInput) : Effect.void),
-                        Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : Deferred.failCause(exit, cause))),
+                        Effect.ensuring(Effect.when(Effect.ignore(endInput), Effect.succeed(endOnDone))),
+                        Effect.catchCause((cause) => Effect.when(Deferred.failCause(exit, cause), Effect.succeed(!Cause.hasInterruptsOnly(cause)))),
                         Effect.forkScoped({ startImmediately: true }),
                         Effect.asVoid,
                     ),
@@ -282,13 +275,8 @@ function make($: EngineInterface) {
             const kill = (killOptions?: ChildProcess.KillOptions) => {
                 const requested = killOptions?.killSignal ?? 'SIGTERM';
                 const forceKillAfter = killOptions?.forceKillAfter;
-                const waitStop = forceKillAfter === undefined ? awaitExit : awaitExit.pipe(Effect.timeoutOption(forceKillAfter), Effect.flatMap(Option.match({ onSome: () => Effect.void, onNone: () => Effect.andThen(signalChild(token, program, 'SIGKILL', exit), awaitExit) })));
-                return isSendableSignal(requested)
-                    ? exit.pipe(
-                          Deferred.isDone,
-                          Effect.flatMap((done) => (done ? Effect.void : Effect.andThen(signalChild(token, program, requested, exit), waitStop))),
-                      )
-                    : unsupportedOption('ChildProcess', 'kill', `signal ${requested}`);
+                const waitStop = forceKillAfter === undefined ? awaitExit : awaitExit.pipe(Effect.timeoutOrElse({ duration: forceKillAfter, orElse: () => Effect.andThen(signalChild(token, program, 'SIGKILL', exit), awaitExit) }));
+                return isSendableSignal(requested) ? Effect.andThen(signalChild(token, program, requested, exit), waitStop).pipe(Effect.when(exit.pipe(Deferred.isDone, Effect.map(Boolean.not))), Effect.asVoid) : unsupportedOption('ChildProcess', 'kill', `signal ${requested}`);
             };
             const pipeSink = stdinMode._tag === 'Pipe' && stdinMode.endOnDone ? Sink.ensuring(Sink.forEach(send), Effect.ignore(endInput)) : Sink.forEach(send);
             return ChildProcessSpawner.makeHandle({
@@ -333,8 +321,6 @@ function make($: EngineInterface) {
     );
 }
 
-const PlatformHost = { make } as const;
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { PlatformHost };
+export { makePlatform };

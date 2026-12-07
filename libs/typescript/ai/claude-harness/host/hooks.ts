@@ -1,14 +1,14 @@
 import type { Args, Chunk, EngineInterface, EventName, EventResult, Frozen, Next, StreamingEventName, StreamNext, TurnStepResult } from 'claude-code';
 import { type Cause, type Channel, type Effect, Formatter, type Layer, PlatformError, type Record, type Schema } from 'effect';
 import type { Engine } from '#/engine';
-import type { PlatformHost } from '#/host/platform';
+import type { makePlatform } from '#/host/platform';
 import type { Mod } from '#/mod';
 import type { Ledger } from '#/session/ledger';
 import type { Ui } from '#/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Provided = PlatformHost | Engine | Ui | Ledger;
+type Provided = Layer.Success<ReturnType<typeof makePlatform>> | Engine | Ui | Ledger;
 type Failure = Error | { readonly _tag: string };
 type Meta = 'budget' | 'signal' | 'origin';
 type NonStreamingEvent = Exclude<EventName, StreamingEventName>;

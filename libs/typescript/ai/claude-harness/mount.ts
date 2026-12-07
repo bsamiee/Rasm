@@ -4,8 +4,9 @@ import { Tool } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
 import { Engine } from '#/engine';
 import { call } from '#/host/call';
+import { makeEngine } from '#/host/engine';
 import { Hooks } from '#/host/hooks';
-import { PlatformHost } from '#/host/platform';
+import { makePlatform } from '#/host/platform';
 import { makeUi } from '#/host/ui';
 import { Mod } from '#/mod';
 import { Ledger } from '#/session/ledger';
@@ -173,7 +174,7 @@ function startRuntime<R, S>($: EngineInterface, state: MountState<R, S>): Live<R
             run: (effect) => startRuntime($, state).runtime.runPromise(effect),
         });
         const toolSpecs = Record.map(state.tools, Struct.get('spec'));
-        const made = ui.follow.pipe(Layer.provideMerge(state.layer), Layer.provideMerge(Layer.mergeAll(Layer.effect(Engine, Engine.make($, turns, bandRows, toolSpecs, state.agents)), Ledger.layer, Layer.succeed(Ui)(ui.service))), Layer.provideMerge(PlatformHost.make($)), ManagedRuntime.make);
+        const made = ui.follow.pipe(Layer.provideMerge(state.layer), Layer.provideMerge(Layer.mergeAll(Layer.effect(Engine, makeEngine($, { turns, band: bandRows, tools: toolSpecs, agents: state.agents })), Ledger.layer, Layer.succeed(Ui)(ui.service))), Layer.provideMerge(makePlatform($)), ManagedRuntime.make);
         const entry: Live<R, S> = { runtime: made, ui, turns };
         MutableRef.set(state.live, Option.some(entry));
         made.runPromise(Effect.void)
