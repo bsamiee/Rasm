@@ -1,4 +1,4 @@
-import { Boolean, Cause, Duration, Effect, Function, Match, type PlatformError, Stream } from 'effect';
+import { Cause, Duration, Effect, Function, Match, type PlatformError, Stream } from 'effect';
 import { ChildProcess, type ChildProcessSpawner, CommandLine } from 'effect/process';
 import { ExitError } from '#/error';
 import { spawn } from '#/spawn';
@@ -48,10 +48,7 @@ const makeRunner = <A>(spanName: string, readStdout: (stream: Stream.Stream<Uint
         const command = formatCommand(base);
         const handle = yield* spawn(applyDefaults(base, bounded, true));
         const collected = Effect.all([readStdout(handle.stdout), handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitStatus], { concurrency: 'unbounded' });
-        const [stdout, stderr, status] = yield* Boolean.match(bounded, {
-            onFalse: () => collected,
-            onTrue: () => collected.pipe(Effect.timeoutOrElse({ duration: deadline, orElse: () => new Cause.TimeoutError(`${command} timed out after ${Duration.format(deadline)}`) })),
-        });
+        const [stdout, stderr, status] = yield* bounded ? collected.pipe(Effect.timeoutOrElse({ duration: deadline, orElse: () => new Cause.TimeoutError(`${command} timed out after ${Duration.format(deadline)}`) })) : collected;
         return yield* Match.value(status).pipe(
             Match.when({ _tag: 'Exited', code: 0 }, () => Effect.succeed({ command, stdout, stderr })),
             Match.orElse((reason) => ExitError.of({ command, reason, stdout: toFailureStdout(stdout), stderr })),

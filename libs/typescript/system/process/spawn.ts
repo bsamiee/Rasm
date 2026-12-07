@@ -30,20 +30,13 @@ const traceEnv = Effect.fnUntraced(function* () {
 
 const injectStandardTrace = (stage: ChildProcess.StandardCommand, traced: Record.ReadonlyRecord<string, string>): ChildProcess.Command => {
     const inherits = stage.options.extendEnv === true || (stage.options.extendEnv === undefined && stage.options.env === undefined);
-    return Boolean.match(inherits, {
-        onFalse: () => stage,
-        onTrue: () => ChildProcess.make(stage.command, stage.args, { ...stage.options, extendEnv: true, env: { ...traced, ...stage.options.env } }),
-    });
+    return inherits ? ChildProcess.make(stage.command, stage.args, { ...stage.options, extendEnv: true, env: { ...traced, ...stage.options.env } }) : stage;
 };
 
 const injectTraceStage = (command: ChildProcess.Command, traced: Record.ReadonlyRecord<string, string>): ChildProcess.Command =>
     ChildProcess.isStandardCommand(command) ? injectStandardTrace(command, traced) : ChildProcess.pipeTo(injectTraceStage(command.left, traced), injectTraceStage(command.right, traced), command.options);
 
-const injectTrace = (command: ChildProcess.Command, traced: Record.ReadonlyRecord<string, string>): ChildProcess.Command =>
-    Boolean.match(Record.isEmptyReadonlyRecord(traced), {
-        onTrue: () => command,
-        onFalse: () => injectTraceStage(command, traced),
-    });
+const injectTrace = (command: ChildProcess.Command, traced: Record.ReadonlyRecord<string, string>): ChildProcess.Command => (Record.isEmptyReadonlyRecord(traced) ? command : injectTraceStage(command, traced));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
