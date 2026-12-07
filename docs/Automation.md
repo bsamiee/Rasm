@@ -101,7 +101,7 @@ Key files in `libs/typescript/ai/mcp`:
 - `server.ts` (`Server`) gives every tool call a handle, holds notices per handle, and returns calls early after `answer-within` (50s default)
 - `store.ts` (`HandleStore`) saves handle state to `handles.sqlite`, so a server restart keeps it
 - `handles.ts` (`HandlesApi`) declares the HTTP API risman calls
-- `tool-call.ts` (`ToolCall`) registers toolkits with strict validation, nearest-parameter hints, progress reporting, and extra content blocks
+- `tool-call.ts` (`ToolCall`) registers toolkits with strict validation, TOON result text, nearest-parameter hints, progress reporting, and extra content blocks
 - `peer-tools.ts` (`PeerTools`) defines the peer RPC group for forwarding tool calls to connected plug-ins
 - `resource.ts` (`Resource`) registers schema-backed static and templated resources with change tracking
 - `upstream.ts` (`Upstream`) forwards external MCP servers and peer plug-ins, which Atelier uses for Adobe's native servers and UXP plug-ins
@@ -144,7 +144,7 @@ Handles keep each agent's state apart:
 - Server restarts keep the target, the attached applications, waiting notices, and band rows, and drop interface reads
 - Attached instances that exit while the server restarts report their exit once it is back
 - Handles live while a poll or tool call holds them and expire one idle hour after the last (`retention` setting), so a crashed session's handle goes
-- Calls answer `early: call <n> <tool> keeps running` past `answer-within` or when an app prompts, hangs, or exits, sending results as notices
+- Calls past `answer-within`, or whose app prompts, hangs, or exits, answer with `early` naming the call, its result following as a `finished` notice
 - Results lead with the notices that arrived since the last call
 
 ## [07]-[TARGET_AND_ATTACHMENT]

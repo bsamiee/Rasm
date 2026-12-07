@@ -1,9 +1,8 @@
 import { ATTR_ERROR_TYPE, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_PROMPT_NAME, ATTR_GEN_AI_TOOL_NAME, ATTR_MCP_METHOD_NAME, ATTR_MCP_RESOURCE_URI, GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL, METRIC_MCP_SERVER_OPERATION_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { Report } from '@rasm/agent-report';
 import { Column } from '@rasm/database/column';
 import { Query } from '@rasm/search/query';
 import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
-import { Array, Boolean, Cause, Context, Data, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Function, Layer, Number, Option, Order, Predicate, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Boolean, Cause, Context, Data, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Number, Option, Order, Predicate, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, type Tool, type Toolkit } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -107,7 +106,7 @@ class Server extends Context.Service<
     static readonly Visibility = Context.Reference<Effect.Effect<boolean, Error>>('@rasm/mcp/server/Visibility', { defaultValue: () => Effect.succeed(true) });
     static readonly RowChange = RowChange;
     static readonly orInternalError = Effect.mapError(({ message }: Error) => McpSchema.InternalError.make({ message }));
-    static readonly toolkit = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown> }>>(toolkit: Toolkit.Toolkit<Tools>, options?: Parameters<typeof ToolCall.register<Tools>>[1]) =>
+    static readonly toolkit = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown>; readonly successSchema: Schema.Encoder<unknown> }>>(toolkit: Toolkit.Toolkit<Tools>, options?: Parameters<typeof ToolCall.register<Tools>>[1]) =>
         Server.pipe(Effect.andThen(ToolCall.register(toolkit, options)), Layer.effectDiscard, Layer.provide(handleMiddleware.layer));
     static readonly layer = Effect.fnUntraced(function* (options: Parameters<typeof openServerState>[0]) {
         const state = yield* openServerState(options);
@@ -225,10 +224,9 @@ const flattenContent = ({ content, structuredContent }: McpSchema.CallToolResult
     if (structuredContent === undefined) {
         return content;
     }
-    const shown = Predicate.isString(structuredContent) ? structuredContent : Report.of(structuredContent).render();
-    return [...content.filter((block) => !(block.type === 'text' && (block.text === shown || block.text === JSON.stringify(structuredContent)))), textBlock(shown)];
+    const shown = ToolCall.stringify(structuredContent);
+    return [...content.filter((block) => !(block.type === 'text' && (block.text === shown || block.text === Formatter.formatJson(structuredContent)))), textBlock(shown)];
 };
-const partitionContent = ({ content }: McpSchema.CallToolResult) => Array.partition(content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.fail(block)));
 const invalidParamsResult = ({ message }: McpSchema.InvalidParams) => Effect.succeed(McpSchema.CallToolResult.make({ isError: true, content: [textBlock(message)] }));
 const formatCallExit = (exit: CallExit) =>
     Exit.match(exit, {
@@ -290,12 +288,11 @@ const recordCompletion =
     (limit: number, sequence: number, { call, tool }: Pick<RunningCall, 'call' | 'tool'>, exit: CallExit) =>
     (slot: HandleState): HandleState => {
         const result = formatCallExit(exit);
-        const [texts, blocks] = partitionContent(result);
-        const line = { head: ['finished'], value: `call ${call} ${tool}`, facts: [...(blocks.length > 0 ? [Report.format.count(blocks.length, { one: 'block', other: 'blocks' })] : []), ...(result.isError === true ? ['failed'] : []), ...texts] };
+        const [text, blocks] = Array.partition(result.content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.fail(block)));
         return applyRoute(
             limit,
             sequence,
-            Option.some({ notice: { text: new Report({ rows: [line], budget: globalThis.Number.POSITIVE_INFINITY }).render(), push: true } }),
+            Option.some({ notice: { text: ToolCall.stringify({ finished: { call, tool, isError: result.isError === true, blocks: blocks.length, text } }), push: true } }),
             true,
         )({
             ...removeRunning(call)(slot),
@@ -324,41 +321,42 @@ const endCall = (row: TxSubscriptionRef.TxSubscriptionRef<HandleState>, limit: n
             }
         }),
     );
-const takePending = (budget: number) => (held: HandleState) => {
+const takePending = (held: HandleState) => {
     const slot = flushHeld(held);
-    const runs = Array.match(slot.notices, { onEmpty: Array.empty, onNonEmpty: (all) => Array.groupWith(all, (left, right) => left.text === right.text) });
-    const [, fitted] = Array.mapAccum(runs, budget, (left, run, index) => {
-        const line = [Array.headNonEmpty(run).text, ...(run.length > 1 ? [Report.format.count(run.length, { other: 'times' })] : [])].join(', ').replaceAll('\n', '\n  ');
-        return [left - line.length - 1, index === 0 || left > line.length ? Result.succeed(line) : Result.fail(run)];
-    });
-    const [shown, deferred] = Array.separate(fitted);
-    const later = deferred.flat();
-    return Tuple.make({ dropped: slot.dropped, shown, later: later.length, blocks: slot.blocks, notices: Array.difference(slot.notices, later), running: slot.running }, { ...slot, dropped: 0, notices: later, blocks: [] });
+    return Tuple.make(Struct.pick(slot, ['dropped', 'notices', 'blocks', 'running']), { ...slot, dropped: 0, notices: [], blocks: [] });
 };
 const restoreTaken =
-    (taken: ReturnType<ReturnType<typeof takePending>>[0]) =>
+    (taken: ReturnType<typeof takePending>[0]) =>
     (slot: HandleState): HandleState => ({
         ...slot,
         dropped: slot.dropped + taken.dropped,
         notices: Array.sortWith([...taken.notices, ...slot.notices], Struct.get('sequence'), Number.Order),
         blocks: [...taken.blocks, ...slot.blocks],
     });
-const noticeCount = (amount: number) => Report.format.count(amount, { one: 'notice', other: 'notices' });
-const buildCallResult = Effect.fnUntraced(function* (outcome: McpSchema.CallToolResult, { row, issued, started, budget }: { readonly row: TxSubscriptionRef.TxSubscriptionRef<HandleState>; readonly issued: Option.Option<Report['rows'][number]>; readonly started: RunningCall; readonly budget: number }) {
-    const taken = yield* TxSubscriptionRef.modify(row, takePending(budget));
-    yield* Effect.addFinalizer((exit) => (Exit.hasInterrupts(exit) ? TxSubscriptionRef.update(row, restoreTaken(taken)) : Effect.void));
-    const [texts, blocks] = partitionContent(outcome);
-    const otherRunning = Array.filter(taken.running, (each) => each !== started);
-    const leading: readonly Report['rows'][number][] = [
-        ...Option.toArray(issued),
-        ...(taken.dropped > 0 ? [{ head: ['dropped'], value: noticeCount(taken.dropped) }] : []),
-        ...taken.shown.map((shown) => ({ head: [shown] })),
-        ...(taken.later > 0 ? [{ head: ['more'], value: noticeCount(taken.later) }] : []),
-        ...(taken.running.includes(started) ? [{ head: ['early'], value: `call ${started.call} ${started.tool} keeps running` }] : []),
-        ...(Array.isReadonlyArrayNonEmpty(otherRunning) ? [{ head: ['pending'], value: Report.format.list(Array.map(otherRunning, (each) => `call ${each.call} ${each.tool}`)) }] : []),
-    ];
-    const text = [...(Array.isReadonlyArrayNonEmpty(leading) ? [new Report({ rows: leading, budget: globalThis.Number.POSITIVE_INFINITY }).render()] : []), ...(Array.isReadonlyArrayNonEmpty(leading) && Array.isReadonlyArrayNonEmpty(texts) ? [''] : []), ...texts];
-    return McpSchema.CallToolResult.make({ ...outcome, content: [...(Array.isReadonlyArrayNonEmpty(text) ? [textBlock(text.join('\n'))] : []), ...blocks, ...taken.blocks] });
+const buildCallResult = Effect.fnUntraced(function* (outcome: McpSchema.CallToolResult, { row, issued, started }: { readonly row: TxSubscriptionRef.TxSubscriptionRef<HandleState>; readonly issued: Option.Option<string>; readonly started: RunningCall }) {
+    const taken = yield* TxSubscriptionRef.modify(row, takePending);
+    yield* Effect.addFinalizer((exit) => TxSubscriptionRef.update(row, restoreTaken(taken)).pipe(Effect.when(exit.pipe(Exit.hasInterrupts, Effect.succeed)), Effect.asVoid));
+    const leading = Option.liftPredicate(
+        Record.getSomes<string, unknown>({
+            handle: issued,
+            dropped: Option.liftPredicate(taken.dropped, Number.isGreaterThan(0)),
+            notices: Option.liftPredicate(taken.notices, Array.isReadonlyArrayNonEmpty).pipe(
+                Option.map((notices) =>
+                    Array.map(
+                        Array.groupWith(notices, (left, right) => left.text === right.text),
+                        (run) => ({ text: Array.headNonEmpty(run).text, times: run.length }),
+                    ),
+                ),
+            ),
+            early: Option.liftPredicate(started, (each) => taken.running.includes(each)).pipe(Option.map(Struct.pick(['call', 'tool']))),
+            pending: Option.liftPredicate(
+                Array.filter(taken.running, (each) => each !== started),
+                Array.isReadonlyArrayNonEmpty,
+            ).pipe(Option.map(Array.map(Struct.pick(['call', 'tool'])))),
+        }),
+        Predicate.not(Record.isEmptyReadonlyRecord),
+    ).pipe(Option.map((held) => textBlock(ToolCall.stringify(held))));
+    return McpSchema.CallToolResult.make({ ...outcome, content: [...Option.toArray(leading), ...outcome.content, ...taken.blocks] });
 });
 
 // --- [SERVER_LIFECYCLE]
@@ -392,7 +390,6 @@ const openServerState = Effect.fnUntraced(function* ({
     scheme,
     retention,
     limit,
-    budget,
     within,
     state: folder,
     draining: signal,
@@ -400,7 +397,6 @@ const openServerState = Effect.fnUntraced(function* ({
     readonly scheme: Effect.Success<ReturnType<typeof Server.scheme>>;
     readonly retention: Duration.Duration;
     readonly limit: number;
-    readonly budget: number;
     readonly within: Duration.Duration;
     readonly state?: string;
     readonly draining?: Deferred.Deferred<void>;
@@ -428,7 +424,7 @@ const openServerState = Effect.fnUntraced(function* ({
     const retentionText = Duration.format(retention);
     const handleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle a result gave, omit to start one; a handle idle for ${retentionText} ends` })) });
     const handleProperties = Record.map(handleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
-    return { scheme, limit, budget, within, retentionText, server, scope, live, handles, nextSequence, random, crypto, key, draining, persisted, pressers, visibilitySnapshot, handleArgument, handleProperties };
+    return { scheme, limit, within, retentionText, server, scope, live, handles, nextSequence, random, crypto, key, draining, persisted, pressers, visibilitySnapshot, handleArgument, handleProperties };
 });
 const findHandle = (state: ServerState, known: string) => state.handles.pipe(RcMap.getOption(known), Effect.flatMap(Effect.fromOption));
 const issueHandle = (state: ServerState) => Effect.flatMap(state.random.uuidV7(), (id) => RcMap.get(state.handles, id));
@@ -449,12 +445,13 @@ const admitTool = (state: ServerState) => (tool: McpSchema.Tool) => {
     return Array.isReadonlyArrayNonEmpty(reserved) ? Effect.logError(`unregistered, server adds ${reserved.join(', ')} to every tool`).pipe(Effect.annotateLogs({ [ATTR_GEN_AI_TOOL_NAME]: tool.name }), Effect.as(false)) : Effect.succeed(true);
 };
 const rollbackMissingCall = (state: ServerState, id: string, row: TxSubscriptionRef.TxSubscriptionRef<HandleState>, wanted: Option.Option<string>) => (error: unknown) =>
-    Cause.isNoSuchElementError(error)
-        ? Option.match(wanted, {
-              onNone: () => releaseHandle(state, id).pipe(Effect.ignore),
-              onSome: () => TxSubscriptionRef.update(row, (slot) => ({ ...slot, calls: Math.max(slot.calls - 1, 0) })),
-          })
-        : Effect.void;
+    wanted.pipe(
+        Option.match({
+            onNone: () => releaseHandle(state, id).pipe(Effect.ignore),
+            onSome: () => TxSubscriptionRef.update(row, (slot) => ({ ...slot, calls: Math.max(slot.calls - 1, 0) })),
+        }),
+        Effect.when(Effect.succeed(Cause.isNoSuchElementError(error))),
+    );
 const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementError>(
     state: ServerState,
     toolName: string,
@@ -472,7 +469,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
             onNone: () => issueHandle(state),
             onSome: (known) => Effect.mapError(findHandle(state, known), () => McpSchema.InvalidParams.make({ message: `handle ${known}: ${isUuidV7(known) ? `expired after ${state.retentionText} idle` : 'not issued here'}, omit handle for a new one` })),
         });
-        const issued: Option.Option<Report['rows'][number]> = Option.isNone(wanted) || Option.exists(resumed, Struct.get('issued')) ? Option.some({ head: ['handle'], value: id, facts: ['pass on later calls'] }) : Option.none();
+        const issued = Option.liftPredicate(id, () => Option.isNone(wanted) || Option.exists(resumed, Struct.get('issued')));
         const release = TxSubscriptionRef.update(row, leaveHandle);
         const call = yield* Effect.acquireRelease(
             TxSubscriptionRef.modify(row, (slot): [number, HandleState] => [slot.calls + 1, { ...slot, calls: slot.calls + 1, inProgress: slot.inProgress + 1 }]),
@@ -487,11 +484,20 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
         ]);
         const token = Schema.decodeUnknownOption(McpSchema.ProgressToken)(request.requestMetadata?.progressToken);
         const ends = SubscriptionRef.changes(early).pipe(Stream.switchMap((streams) => Stream.mergeAll(streams, { concurrency: 'unbounded' })));
-        const notify = (report: Parameters<(typeof ToolCall)['Service']['progress']>[0]) => Option.match(token, { onNone: () => Effect.void, onSome: (progressToken) => state.server.notifications['notifications/progress']({ progressToken, ...report }) });
+        const notify = (report: Parameters<(typeof ToolCall)['Service']['progress']>[0]) =>
+            token.pipe(
+                Option.map((progressToken) => state.server.notifications['notifications/progress']({ progressToken, ...report })),
+                Effect.transposeOption,
+                Effect.asVoid,
+            );
         const tick = SubscriptionRef.updateAndGet(pace, Struct.evolve({ last: Number.increment, offset: Number.increment })).pipe(Effect.flatMap(({ last }) => notify({ progress: last })));
         const keepAlive = Option.match(token, { onNone: () => Stream.empty, onSome: () => pace.pipe(SubscriptionRef.changes, Stream.debounce(Duration.minutes(1)), Stream.mapEffect(Function.constant(tick)), Stream.drain) });
         const ended = Stream.runHead(Stream.mergeAll([Stream.map(ends, Option.some), Effect.sleep(state.within).pipe(Effect.as(Option.none<string>()), Stream.fromEffect), keepAlive], { concurrency: 'unbounded' }));
-        const awaitRunning = row.pipe(TxSubscriptionRef.get, Effect.map(Struct.get('running')), Effect.flatMap(Effect.forEach((each) => (each.call < call ? each.fiber.pipe(Fiber.await, Effect.raceFirst(Stream.runHead(each.ends))) : Effect.void), { concurrency: 'unbounded', discard: true })));
+        const awaitRunning = row.pipe(
+            TxSubscriptionRef.get,
+            Effect.map(({ running }) => Array.filter(running, (each) => each.call < call)),
+            Effect.flatMap(Effect.forEach((each) => each.fiber.pipe(Fiber.await, Effect.raceFirst(Stream.runHead(each.ends))), { concurrency: 'unbounded', discard: true })),
+        );
         const answer = Effect.zipWith(invoke(Record.remove(payload, 'handle')), Ref.get(blocks), (outcome, more) => (isInputRequired(outcome) ? outcome : McpSchema.CallToolResult.make({ ...Struct.omit(outcome, ['structuredContent']), content: [...flattenContent(outcome), ...more] }))).pipe(
             Effect.raceFirst(Deferred.await(asked)),
             Effect.provideService(ToolCall, {
@@ -512,7 +518,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
         );
         const started: RunningCall = { call, tool: toolName, fiber, ends };
         const detach = endCall(row, state.limit, state.nextSequence, callEnd, { detached: Option.some(started) });
-        yield* Effect.addFinalizer((exit) => (Exit.hasInterrupts(exit) ? Effect.andThen(detach, fiber.pipe(Fiber.interrupt, Effect.when(Deferred.isDone(state.draining)), Effect.asVoid)) : Effect.void));
+        yield* Effect.addFinalizer((exit) => Effect.andThen(detach, fiber.pipe(Fiber.interrupt, Effect.when(Deferred.isDone(state.draining)))).pipe(Effect.when(exit.pipe(Exit.hasInterrupts, Effect.succeed)), Effect.asVoid));
         const returned = yield* Fiber.await(fiber).pipe(Effect.as(Option.none<Option.Option<string>>()), Effect.raceFirst(Effect.filterOrElse(ended, Option.isSome, () => Effect.never)), Effect.interruptible);
         yield* Effect.when(detach, Effect.succeed(Option.isSome(returned)));
         const outcome = yield* Option.match(returned, {
@@ -523,7 +529,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
             const sealed = yield* Jwt.encrypt(ResumedState, { handle: id, issued: Option.isSome(issued), state: Option.fromUndefinedOr(outcome.requestState), aud: toolName }, state.key).pipe(Effect.provideContext(state.crypto), Effect.orDie);
             return McpSchema.InputRequired.make({ inputRequests: outcome.inputRequests, requestState: Redacted.value(sealed) });
         }
-        return yield* buildCallResult(outcome, { row, budget: state.budget, issued, started });
+        return yield* buildCallResult(outcome, { row, issued, started });
     }).pipe(Effect.catchIf(isInvalidParams, invalidParamsResult), Effect.uninterruptible, Effect.scoped);
 const wrapServer = (state: ServerState): McpServer.McpServer['Service'] =>
     McpServer.McpServer.of({
@@ -594,7 +600,11 @@ const notifyVisibilityChanges = Effect.fnUntraced(function* (state: ServerState)
         prompts: Effect.all(Record.fromIterableWith(state.server.prompts, ({ prompt, annotations }) => [prompt.name, Context.get(annotations, Server.Visibility)])),
     });
     const before = yield* Ref.getAndSet(state.visibilitySnapshot, current);
-    yield* Effect.forEach(Record.keys(current), (kind) => (Record.some(Record.intersection(current[kind], before[kind], Boolean.xor), Function.identity) ? state.server.notifications[`notifications/${kind}/list_changed`]({}) : Effect.void), { discard: true });
+    yield* Effect.forEach(
+        Array.filter(Record.keys(current), (kind) => Record.some(Record.intersection(current[kind], before[kind], Boolean.xor), Function.identity)),
+        (kind) => state.server.notifications[`notifications/${kind}/list_changed`]({}),
+        { discard: true },
+    );
 });
 const drainHandles = Effect.fnUntraced(function* (state: ServerState) {
     yield* Deferred.succeed(state.draining, undefined);

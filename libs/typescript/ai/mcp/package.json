@@ -49,11 +49,12 @@
         "@effect/platform-node": "catalog:",
         "@effect/sql-sqlite-node": "catalog:",
         "@opentelemetry/semantic-conventions": "catalog:",
-        "@rasm/agent-report": "workspace:*",
         "@rasm/database": "workspace:*",
+        "@rasm/format": "workspace:*",
         "@rasm/rpc": "workspace:*",
         "@rasm/search": "workspace:*",
-        "@rasm/telemetry": "workspace:*"
+        "@rasm/telemetry": "workspace:*",
+        "@toon-format/toon": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",

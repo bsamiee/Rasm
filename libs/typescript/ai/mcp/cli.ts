@@ -34,7 +34,6 @@ const Settings = {
     hosts: option('allowed-hosts', (flag, path) => Flag.String(flag).pipe(Flag.map(String.split(',')), Flag.withFallbackConfig(Config.Array(Schema.String, path)), Flag.withDefault(Array.empty<string>()), Flag.map(trimHosts)), 'Comma-separated Host headers accepted beyond loopback and the bound address'),
     retention: schemaOption('retention', Flag.String, Schema.DurationFromString, Duration.hours(1), 'How long an idle handle stays'),
     limit: schemaOption('notices', Flag.Int, PositiveInt, 256, 'Notices a handle keeps before the oldest drop'),
-    budget: schemaOption('notice-characters', Flag.Int, PositiveInt, 8000, 'Characters of notices leading a result, the rest waiting for the next call'),
     within: schemaOption('answer-within', Flag.String, Schema.DurationFromString, Duration.seconds(50), 'How long a call runs before it returns early, its result leading a later one'),
 };
 const CallArguments = {

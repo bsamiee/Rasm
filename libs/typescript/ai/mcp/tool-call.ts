@@ -1,6 +1,7 @@
-import { Report } from '@rasm/agent-report';
+import { Format } from '@rasm/format/format';
 import { Query } from '@rasm/search/query';
-import { Array, Context, Effect, Formatter, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaAST, SchemaIssue, Stream, Struct } from 'effect';
+import { encode } from '@toon-format/toon';
+import { Array, Context, Effect, Formatter, Function, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaAST, SchemaIssue, Stream, Struct } from 'effect';
 import { McpSchema, McpServer, Tool, Toolkit } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,6 +31,8 @@ const CurrentToolCall = Context.Reference<{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const standardIssues = SchemaIssue.makeFormatterStandardSchemaV1();
+const format = new Format({ locales: 'en', listFormat: { style: 'narrow' } });
+const stringify = (value: unknown) => (Predicate.isString(value) ? value : encode(value));
 const parameterPath = (segments: readonly (PropertyKey | { readonly key: PropertyKey })[]) =>
     Array.reduce(segments, '', (text, segment) =>
         Match.value(typeof segment === 'object' ? segment.key : segment).pipe(
@@ -46,14 +49,9 @@ const nearestForms = (query: string, ast: SchemaAST.AST) => {
     ]);
     const nearest = Query.default.index(forms, (form) => [form.name]).rank(query);
     if (Array.isReadonlyArrayNonEmpty(nearest)) {
-        return `not a parameter, nearest ${Report.format.list(Array.map(Array.take(nearest, 3), Struct.get('form')), 'conjunction')}`;
+        return `not a parameter, nearest ${format.list(Array.map(Array.take(nearest, 3), Struct.get('form')))}`;
     }
-    return Array.isReadonlyArrayNonEmpty(declared)
-        ? `not a parameter, takes ${Report.format.list(
-              Array.map(declared, ({ name }) => String(name)),
-              'conjunction',
-          )}`
-        : 'not a parameter, takes none';
+    return Array.isReadonlyArrayNonEmpty(declared) ? `not a parameter, takes ${format.list(Array.map(declared, ({ name }) => String(name)))}` : 'not a parameter, takes none';
 };
 const countKeyErrors = (member: SchemaIssue.Issue): number =>
     Match.value(member).pipe(
@@ -89,7 +87,7 @@ const progress =
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const register = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown> }>>(
+const register = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown>; readonly successSchema: Schema.Encoder<unknown> }>>(
     toolkit: Toolkit.Toolkit<Tools>,
     { descriptions = {}, annotations = Context.empty(), alwaysLoad = [] }: { readonly descriptions?: { readonly [Name in keyof Tools]?: string }; readonly annotations?: Context.Context<never>; readonly alwaysLoad?: readonly (keyof Tools & string)[] } = {},
 ): Effect.Effect<void, never, McpServer.McpServer | McpServer.ToolkitRequirements<Tools>> => {
@@ -99,7 +97,11 @@ const register = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { reado
             Toolkit.make(...Record.collect(held.tools, (name, tool) => (alwaysLoad.includes(name) ? tool.annotate(Tool.Meta, { ...Context.getOrUndefined(tool.annotations, Tool.Meta), 'anthropic/alwaysLoad': true }) : tool).annotate(Tool.Strict, true))),
         ),
     );
-    return McpServer.registerToolkit(configured).pipe(
+    const content = Record.map(
+        Record.filter(configured.tools, ({ successSchema }) => !Predicate.or(SchemaAST.isVoid, SchemaAST.isUndefined)(SchemaAST.toEncoded(successSchema.ast))),
+        ({ successSchema }) => Function.flow(Schema.encodeUnknownSync(Schema.toCodecJson(successSchema)), stringify, (text) => [McpSchema.TextContent.make({ text })]),
+    );
+    return McpServer.registerToolkit(configured, { content }).pipe(
         Effect.updateService(McpServer.McpServer, (server) =>
             McpServer.McpServer.of({
                 ...server,
@@ -123,7 +125,7 @@ const register = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { reado
         ),
     );
 };
-const ToolCall = Object.assign(CurrentToolCall, { invalidParams, progress, register });
+const ToolCall = Object.assign(CurrentToolCall, { format, invalidParams, progress, register, stringify });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

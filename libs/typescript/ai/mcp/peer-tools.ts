@@ -13,7 +13,7 @@ const Rpcs = RpcGroup.make(McpSchema.ListTools, McpSchema.CallTool.setPayload(Sc
 
 const PeerTools = {
     Rpcs,
-    toLayer: <Served extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown> }>>(toolkit: Toolkit.Toolkit<Served>) =>
+    toLayer: <Served extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown>; readonly successSchema: Schema.Encoder<unknown> }>>(toolkit: Toolkit.Toolkit<Served>) =>
         Rpcs.toLayer(
             Effect.gen(function* () {
                 const [server, registered] = yield* Effect.all([McpServer.McpServer.make, Ref.make<Record.ReadonlyRecord<string, Parameters<McpServer.McpServer['Service']['addTool']>[0]>>({})]);

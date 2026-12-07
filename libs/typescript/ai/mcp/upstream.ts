@@ -1,5 +1,4 @@
 import { createRequire } from 'node:module';
-import { Report } from '@rasm/agent-report';
 import type { Peer } from '@rasm/rpc/peer';
 import { Array, Cause, Context, Data, Duration, Effect, Equal, FiberMap, Function, Match, Option, Predicate, pipe, Queue, RcRef, Record, Ref, Result, Schedule, Schema, Stream, Struct, Tuple } from 'effect';
 import { McpClient, McpClientError, McpProtocol, McpSchema, McpServer } from 'effect/ai';
@@ -8,6 +7,7 @@ import type { HttpClient } from 'effect/http';
 import { Rpc, RpcClientError, type RpcGroup } from 'effect/rpc';
 import { PeerTools } from '#/peer-tools';
 import { Server } from '#/server';
+import { ToolCall } from '#/tool-call';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -107,10 +107,9 @@ class Upstream<P = unknown> extends Data.Class<
         );
         const liveStream = Effect.gen(function* () {
             const [connection, stale, services] = yield* Effect.all([RcRef.make({ acquire: connect, idleTimeToLive: Duration.infinity }), Queue.dropping<void>(1), Effect.context<SecureRandom.SecureRandom>()]);
-            const invalidateDisconnected = ({ reason }: McpClientError.McpClientError) => (isDisconnected(reason) ? RcRef.invalidate(connection) : Effect.void);
             const run = <A>(use: (session: Parameters<typeof list>[0]) => Effect.Effect<A, McpClientError.McpClientError, SecureRandom.SecureRandom>) =>
                 RcRef.get(connection).pipe(
-                    Effect.flatMap((session) => Effect.tapError(use(session), invalidateDisconnected)),
+                    Effect.flatMap((session) => Effect.tapError(use(session), ({ reason }) => connection.pipe(RcRef.invalidate, Effect.when(reason.pipe(isDisconnected, Effect.succeed))))),
                     Effect.scoped,
                     Effect.retry({ times: 1, while: (error) => McpClientError.isMcpClientError(error) && isSessionExpired(error.reason) }),
                     Effect.updateContext((requestContext: Context.Context<never>) => Context.merge(services, requestContext)),
@@ -204,7 +203,7 @@ const forwardToSource = <P>(route: Route<P>, routes: Ref.Ref<Record.ReadonlyReco
         const target = yield* Array.isReadonlyArrayNonEmpty(Array.tailNonEmpty(peers)) ? route(peers, given) : Effect.succeed(Array.headNonEmpty(peers));
         const source = yield* Effect.fromOption(
             Array.findFirst(rows, ({ peer }) => Equal.equals(peer, target)),
-            () => McpSchema.InvalidParams.make({ message: `${at}: not served by target, served by ${Report.format.list(Array.map(rows, Struct.get('label')))}` }),
+            () => McpSchema.InvalidParams.make({ message: `${at}: not served by target, served by ${ToolCall.format.list(Array.map(rows, Struct.get('label')))}` }),
         );
         return yield* use(source);
     });
@@ -217,7 +216,7 @@ const reconcilePrimitive = <A, P>({ items, key, current, add }: Primitive<A, P>,
             Array.groupBy(([, item]) => key(item)),
             Record.partition((rows, at) => (localKeys.has(at) ? Result.fail(rows) : Result.succeed(rows))),
         );
-        yield* Record.isEmptyRecord(conflicts) ? Effect.void : Effect.logError(`${Report.format.list(Record.keys(conflicts))}: unregistered, held by this server`);
+        yield* Effect.logError('unregistered, held by this server').pipe(Effect.annotateLogs({ conflicts: Record.keys(conflicts) }), Effect.when(Effect.succeed(!Record.isEmptyRecord(conflicts))));
         const fresh = Record.filterMap(byKey, ([[source, item]], at) =>
             Record.get(previous, at).pipe(Option.map(Struct.get('item')), Option.contains(item)) ? Result.failVoid : Result.succeed({ item, annotations: Context.merge(source.annotations, Context.make(Server.Visibility, routes.pipe(Ref.get, Effect.map(Record.has(at))))) }),
         );
@@ -295,8 +294,8 @@ const reconcileUpstreams = <Target>(
             yield* notifyListChanged;
             const now = Record.fromIterableWith(current, (source) => Tuple.make(source.key, source));
             const before = yield* Ref.getAndSet(activeSources, now);
-            yield* Effect.forEach(Record.keys(before), (key) => (Record.has(now, key) ? Effect.void : FiberMap.remove(following, key)), { discard: true });
-            yield* Effect.forEach(Record.toEntries(now), ([key, source]) => (before[key] === source ? Effect.void : FiberMap.run(following, key, follow(source))), { discard: true });
+            yield* Effect.forEach(Record.keys(Record.filter(before, (_, key) => !Record.has(now, key))), (key) => FiberMap.remove(following, key), { discard: true });
+            yield* Effect.forEach(Record.toEntries(Record.filter(now, (source, key) => before[key] !== source)), ([key, source]) => FiberMap.run(following, key, follow(source)), { discard: true });
         },
         Effect.catchCauseIf(Predicate.not(Cause.hasInterruptsOnly), (cause) => Effect.logError('upstream registration failed', cause)),
     );
@@ -313,9 +312,12 @@ const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: Array.No
             Option.some({
                 notice: {
                     push: false,
-                    text: Result.match(event, {
-                        onSuccess: ({ name, target, detail }) => new Report({ rows: [{ head: [label, name, ...Option.toArray(target)], rows: Option.match(detail, { onNone: Array.empty, onSome: (data) => Report.of(data).rows }) }] }).render(),
-                        onFailure: ({ message }) => `${label}: events ended, ${message}`,
+                    text: ToolCall.stringify({
+                        upstream: label,
+                        ...Result.match(event, {
+                            onSuccess: ({ name, target, detail }) => ({ event: name, ...Record.getSomes({ target, detail }) }),
+                            onFailure: ({ message }) => ({ events: 'ended', failure: message }),
+                        }),
                     }),
                 },
             }),

@@ -35,7 +35,7 @@ const linked = Effect.fnUntraced(function* (silent: readonly Stream.Stream<reado
     const offers = (name: string) => relisted(mcp, names(mcp), Array.contains(name));
     yield* offers('unique');
     const [issued] = lines(yield* mcp.callTool({ name: 'test_simple_text', arguments: {} }));
-    const handle = yield* Effect.fromNullishOr(issued?.match(/^handle: (?<id>[^,]+), /u)?.groups?.['id']);
+    const handle = yield* Effect.fromNullishOr(issued?.match(/^handle: (?<id>\S+)$/u)?.groups?.['id']);
     return { client: mcp, handle, offers };
 });
 

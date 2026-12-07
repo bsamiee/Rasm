@@ -6,16 +6,16 @@ import { Called, lines, opened, STATE } from '#/fixtures';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROTOCOL = McpProtocol.v2026_07_28;
-const ISSUED = /^handle: (?<handle>[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}), pass on later calls$/u;
+const ISSUED = /^handle: (?<handle>[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/u;
 const INVALID_PARAMS = -32_602;
 const CALLS = {
-    test_simple_text: [{}, ['text']],
-    test_value: [{ value: 'kept' }, ['text']],
+    test_simple_text: [{}, ['text', 'text']],
+    test_value: [{ value: 'kept' }, ['text', 'text']],
     test_image_content: [{}, ['text', 'image']],
     test_embedded_resource: [{}, ['text', 'resource']],
-    test_structured: [{}, ['text']],
-    test_error_handling: [{}, ['text']],
-    test_multiple_content_types: [{}, ['text', 'image', 'resource']],
+    test_structured: [{}, ['text', 'text']],
+    test_error_handling: [{}, ['text', 'text']],
+    test_multiple_content_types: [{}, ['text', 'text', 'image', 'resource']],
 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -33,7 +33,7 @@ const named = (line: string | undefined) => ISSUED.exec(line ?? '')?.groups?.['h
 
 describe.each([McpProtocol.v2025_11_25, McpProtocol.v2026_07_28])('results speaking $protocolVersion', (protocol) => {
     it.live(
-        'lists no tool with an output schema, and answers every call with no structured content and one text block leading the blocks the tool adds',
+        'lists no tool with an output schema, and answers every call with no structured content and the handle text block leading the blocks of the tool',
         Effect.fnUntraced(function* () {
             const { called, answer } = yield* opened(protocol);
             const { result } = yield* Effect.flatMap(answer('tools/list'), Schema.decodeUnknownEffect(Listed));
@@ -81,7 +81,7 @@ describe('client input of a stateless client', () => {
             const { tool, called } = yield* opened(PROTOCOL);
             const { result: asked } = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
             const { result: answered } = yield* Effect.flatMap(tool('test_input', {}, { requestState: asked.requestState }), Schema.decodeUnknownEffect(Called));
-            const [line, , body] = lines(answered);
+            const [line, body] = lines(answered);
             const resumed = yield* called('test_value', { value: 'kept', handle: named(line) });
             assert.deepStrictEqual([asked.requestState.split('.').some((part) => new TextDecoder().decode(Uint8Array.fromBase64(part, { alphabet: 'base64url' })).includes(STATE)), answered.isError, ISSUED.test(line ?? ''), body, resumed.isError, lines(resumed)], [false, false, true, STATE, false, ['kept']]);
         }),

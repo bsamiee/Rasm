@@ -291,6 +291,9 @@ catalogs:
     '@texel/color':
       specifier: 1.1.11
       version: 1.1.11
+    '@toon-format/toon':
+      specifier: 4.4.0
+      version: 4.4.0
     '@types/chrome':
       specifier: 0.3.10
       version: 0.3.10
@@ -1299,12 +1302,12 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
-      '@rasm/agent-report':
-        specifier: workspace:*
-        version: link:../protocol/report
       '@rasm/database':
         specifier: workspace:*
         version: link:../../data/database
+      '@rasm/format':
+        specifier: workspace:*
+        version: link:../../data/format
       '@rasm/rpc':
         specifier: workspace:*
         version: link:../../network/rpc
@@ -1314,6 +1317,9 @@ importers:
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../observability/telemetry
+      '@toon-format/toon':
+        specifier: 'catalog:'
+        version: 4.4.0
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -7989,6 +7995,9 @@ packages:
 
   '@thednp/dommatrix@3.1.7':
     resolution: {integrity: sha512-T9Q9+y6p546o5k6vUG+XgSjhKqlm3wPd9OxtS+HhvorJTes0Gev7Bm3jduE/TxoMJGtpXo7o7j7FVUW2MF+v6g==}
+
+  '@toon-format/toon@4.4.0':
+    resolution: {integrity: sha512-A6UcsVoWbNdhdLNhJbe6JpRlocmf/DZGG57fur3bd8oQtsjBaKWo2hHbOU2zTuy+byUmLIOyP1xJeitopCZzpQ==}
 
   '@tsrs/darwin-arm64@7.1.0-beta.tsrs9':
     resolution: {integrity: sha512-YeIoghmK7gQRonpAInC5ahdaWc3PQHphj9UHHq5HWQpdam0L/zN1cnX0q8gW2SZcyLSpLePC8HXS6TkZA4woHw==}
@@ -15245,6 +15254,8 @@ snapshots:
   '@texel/color@1.1.11': {}
 
   '@thednp/dommatrix@3.1.7': {}
+
+  '@toon-format/toon@4.4.0': {}
 
   '@tsrs/darwin-arm64@7.1.0-beta.tsrs9':
     optional: true

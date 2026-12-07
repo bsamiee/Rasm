@@ -40,7 +40,7 @@ const MANIFEST = { name: 'test', version: '1.2.3', description: 'Conformance fix
 const INSTRUCTIONS = { stated: 'Specifiers come from results', shown: 'Simple text answers at once', hidden: 'Hidden tools stay unmentioned' } as const;
 const CLIENT = { name: 'conformance-client', version: '1.0.0' } as const;
 const SESSION = 'Mcp-Session-Id';
-const SETTINGS = { retention: Duration.minutes(1), limit: 64, budget: 8000, within: Duration.minutes(1) } as const;
+const SETTINGS = { retention: Duration.minutes(1), limit: 64, within: Duration.minutes(1) } as const;
 const SETTLED = Duration.seconds(5);
 const PEER = 'Upstream';
 const PEER_LABEL = 'mcp in Upstream';
@@ -220,7 +220,7 @@ const relisted = <A, E>(client: McpTest.Client, read: Effect.Effect<A, E>, done:
         Effect.flatMap(Effect.fromOption),
         Effect.timeoutOrElse({ duration: SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(undefined, `no list change brings the awaited list after ${Duration.format(SETTLED)}`)) }),
     );
-const lines = ({ content }: { readonly content: readonly unknown[] }) => Array.head(content).pipe(Option.flatMap(Schema.decodeUnknownOption(Lined)), Option.match({ onNone: () => [], onSome: ({ text }) => text.split('\n') }));
+const lines = ({ content }: { readonly content: readonly unknown[] }) => Array.flatMap(Array.getSomes(Array.map(content, (block) => Schema.decodeUnknownOption(Lined)(block))), ({ text }) => text.split('\n'));
 
 const connected = Effect.fnUntraced(function* <E, R>(beside: Layer.Layer<never, E, R>) {
     const [probe, scheme] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name)]);
