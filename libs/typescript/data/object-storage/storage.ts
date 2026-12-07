@@ -35,7 +35,7 @@ interface Backend {
     readonly copy?: (sourceKey: string, destinationKey: string, options: { readonly contentType?: string | undefined; readonly ifNoneMatch?: '*' | undefined; readonly metadata?: Record.ReadonlyRecord<string, string> | undefined }) => Effect.Effect<ObjectInfo, StorageError>;
     readonly list: (options: { readonly prefix?: string | undefined; readonly delimiter?: string | undefined; readonly limit: number }) => Stream.Stream<{ readonly _tag: 'Object'; readonly info: ObjectInfo } | { readonly _tag: 'Prefix'; readonly prefix: string }, StorageError>;
     readonly abortUpload?: (key: string, uploadId: string) => Effect.Effect<void, StorageError>;
-    readonly sign?: (request: (typeof Request)['Type'], options: { readonly expiresIn?: Duration.Input | undefined; readonly size?: ByteSize.ByteSize | undefined; readonly contentType?: string | undefined }) => Effect.Effect<Signed, StorageError>;
+    readonly sign?: (request: Request, options: { readonly expiresIn?: Duration.Input | undefined; readonly size?: ByteSize.ByteSize | undefined; readonly contentType?: string | undefined }) => Effect.Effect<Signed, StorageError>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -62,6 +62,7 @@ const UploadRequest = Schema.Union([
     Schema.Struct({ _tag: Schema.tagDefaultOmit('AbortMultipartUpload'), method: Schema.tag('DELETE'), key: Schema.String, uploadId: Schema.String }),
 ]).pipe(Schema.toTaggedUnion('_tag'));
 const Request = Schema.Union([...UploadRequest.members, Schema.Struct({ _tag: Schema.tagDefaultOmit('GetObject'), method: Schema.tag('GET'), key: Schema.String })]).pipe(Schema.toTaggedUnion('_tag'));
+type Request = typeof Request.Type;
 class Signed extends Schema.Opaque<Signed>()(Schema.Struct({ url: Schema.String, headers: Schema.Record(Schema.String, Schema.String) })) {}
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -92,7 +93,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                 }).pipe(Effect.mapError(({ reason, key, cause }) => StorageError.of(reason, 'copy', Option.getOrUndefined(key))(cause))),
             endpoint: endpoint ?? StorageError.of({ _tag: 'Unsupported' }, 'endpoint')(),
             abortUpload: (key: string, uploadId: string) => abortUpload?.(key, uploadId) ?? StorageError.of({ _tag: 'Unsupported' }, 'abort', key)(),
-            sign: (target: (typeof Request)['Type'], options: Parameters<NonNullable<Backend['sign']>>[1] = {}) => sign?.(target, options) ?? StorageError.of({ _tag: 'Unsupported' }, 'sign', target.key)(),
+            sign: (target: Request, options: Parameters<NonNullable<Backend['sign']>>[1] = {}) => sign?.(target, options) ?? StorageError.of({ _tag: 'Unsupported' }, 'sign', target.key)(),
             serve: Effect.fn('ObjectStorage.serve')(function* (object: ServeContext, options: Omit<ServeObjectOptions, 'onError'> = {}) {
                 const [request, context] = yield* Effect.all([HttpServerRequest.HttpServerRequest, Effect.context<never>()]);
                 const requestSignal = Predicate.hasProperty(request.source, 'signal') && request.source.signal instanceof AbortSignal ? request.source.signal : undefined;
