@@ -4,20 +4,22 @@ Schema-driven HTTP contracts, parse options, security middleware, RFC 9457 error
 
 ## [01]-[MODULES]
 
-| [INDEX] | [MODULE]                                     | [ROLE]                                                                           |
-| :-----: | :------------------------------------------- | :------------------------------------------------------------------------------- |
-|  [01]   | `HttpApi`, `HttpApiGroup`, `HttpApiEndpoint` | Composable API root, endpoint groups, path/query/header/body/response specs      |
-|  [02]   | `HttpApiSchema`                              | Status annotations, headers, streams, SSE, NDJSON, multipart, upgrade codecs     |
-|  [03]   | `HttpApiError`, `HttpApiClientError`         | Standard HTTP error schemas and `HttpApiClientError.wrap` client error mapper    |
-|  [04]   | `HttpApiSecurity`, `HttpApiMiddleware`       | Bearer/basic/API-key security schemes, server and client middleware layers       |
-|  [05]   | `HttpApiBuilder`, `HttpApiClient`            | Router handler layers (`group`, `handle`, `layer`) and typed `make` clients      |
-|  [06]   | `OpenApi`, `HttpApiScalar`, `HttpApiSwagger` | OpenAPI document generation with Scalar and Swagger UI router layers             |
-|  [07]   | `HttpApiTest`, `@effect/openapi-generator`   | In-memory test client layers and OpenAPI-to-Effect client codegen (`openapigen`) |
+| [INDEX] | [MODULE]                                     | [ROLE]                                                                        |
+| :-----: | :------------------------------------------- | :---------------------------------------------------------------------------- |
+|  [01]   | `HttpApi`, `HttpApiGroup`, `HttpApiEndpoint` | Composable API root, endpoint groups, path/query/header/body/response specs   |
+|  [02]   | `HttpApiSchema`                              | Status annotations, headers, streams, SSE, NDJSON, multipart, upgrade codecs  |
+|  [03]   | `HttpApiError`, `HttpApiClientError`         | Standard HTTP error schemas and `HttpApiClientError.wrap` client error mapper |
+|  [04]   | `HttpApiSecurity`, `HttpApiMiddleware`       | Bearer/basic/API-key security schemes, server and client middleware layers    |
+|  [05]   | `HttpApiBuilder`, `HttpApiClient`            | Router handler layers (`group`, `handle`, `layer`) and typed `make` clients   |
+|  [06]   | `OpenApi`, `HttpApiScalar`, `HttpApiSwagger` | OpenAPI document generation with Scalar and Swagger UI router layers          |
+|  [07]   | `HttpApiTest`                                | In-memory router-backed test client layers                                    |
 
 ## [02]-[DECLARATION_AND_PARSE_OPTIONS]
 
-- Compose endpoints with `HttpApiEndpoint.get`/`post`/`put`/`patch`/`del` and status codecs (`status`, `Empty`, `NoContent`, `Created`, `Accepted`)
+- Compose endpoints via `HttpApiEndpoint` (`get`, `post`, `put`, `patch`, `delete`, `query`, `head`, `options`) and `HttpApiSchema.status`
 - Use `HttpApiSchema` framing helpers: `WithHeaders`, `withHeaders`, `encodeToWithHeaders`, `StreamUint8Array`, `StreamNdjson`, `StreamSse`, `Upgrade`
+- Pass `{ keepAlive }` on `HttpApiSchema.StreamSse` for SSE heartbeats
+- `Sse.decode` emits `Sse.Retry` as a channel failure; `Sse.encode` serializes upstream `Sse.Retry` failures as `retry:` directives
 - Use `HttpApiSchema` codecs: `asMultipart`, `asMultipartStream`, `asJson`, `asFormUrlEncoded`, `asText`, `asUint8Array`, `asNoContent`, `asProblem`
 - Tune decoding through `HttpApi.ParseOptions` and per-part keys (`Params`, `Query`, `Headers`, `Payload`, `Success`, `Error` `*ParseOptions`)
 - Configure redaction and extra OpenAPI components via `HttpApi.RedactedNames` and `HttpApi.AdditionalSchemas`
@@ -65,4 +67,3 @@ export { CatalogApi };
 
 - Implement handlers with `HttpApiBuilder.group(api, 'documents', (h) => h.handle('find', ...))`, combine via `HttpApiBuilder.layer(api)`
 - Derive OpenAPI documents via `OpenApi.fromApi(api)` and mount docs with `HttpApiScalar.layer` or `HttpApiSwagger.layer`
-- Generate Effect clients from external OpenAPI specs with `@effect/openapi-generator` (`openapigen`) rather than writing DTO copies by hand

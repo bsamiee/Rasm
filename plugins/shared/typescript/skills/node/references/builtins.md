@@ -4,12 +4,12 @@ Built-in `node:*` modules covering embedded databases, virtual filesystems, comp
 
 ## [01]-[DATA_AND_STORAGE]
 
-| [INDEX] | [MODULE]      | [EXPORTS]                                                     | [NOTES]                                         |
-| :-----: | :------------ | :------------------------------------------------------------ | :---------------------------------------------- |
-|  [01]   | `node:sqlite` | `Database`, `DatabaseSync`, `Statement*`, `Session`, `backup` | Async `Database` offloads queries; `Disposable` |
-|  [02]   | `node:vfs`    | `VirtualFileSystem`, `MemoryProvider`, `RealFSProvider`       | Includes `ZipProvider`, `ComposableProvider`    |
-|  [03]   | `node:zlib`   | `ZipFile`, `ZipEntry`, `ZipBuffer`, `createZipArchive*`       | Includes `zipFiles`; `ZipFile` is disposable    |
-|  [04]   | `node:zlib`   | `ZstdCompress`, `zstdCompress*`, `zstdDecompress*`, `crc32*`  | Streaming/one-shot Zstd and hardware CRC32C     |
+| [INDEX] | [MODULE]      | [EXPORTS]                                                     | [NOTES]                                                  |
+| :-----: | :------------ | :------------------------------------------------------------ | :------------------------------------------------------- |
+|  [01]   | `node:sqlite` | `DatabaseSync`, `Database`, `Statement*`, `Session`, `backup` | Sync (`Database` aliases `DatabaseSync`); `backup` async |
+|  [02]   | `node:vfs`    | `VirtualFileSystem`, `MemoryProvider`, `RealFSProvider`       | Includes `ZipProvider`, `ComposableProvider`             |
+|  [03]   | `node:zlib`   | `ZipFile`, `ZipEntry`, `ZipBuffer`, `createZipArchive*`       | Includes `zipFiles`; `ZipFile` is disposable             |
+|  [04]   | `node:zlib`   | `ZstdCompress`, `zstdCompress*`, `zstdDecompress*`, `crc32*`  | Streaming/one-shot Zstd and hardware CRC32C              |
 
 ## [02]-[CRYPTO_AND_NET]
 
@@ -32,16 +32,16 @@ Built-in `node:*` modules covering embedded databases, virtual filesystems, comp
 
 ## [04]-[NATIVE_STREAMS_BENCH_WORKERS]
 
-| [INDEX] | [MODULE]           | [EXPORTS]                                                                 | [GATE]                       |
-| :-----: | :----------------- | :------------------------------------------------------------------------ | :--------------------------- |
-|  [01]   | `node:ffi`         | `DynamicLibrary`, `dlopen`, `dlsym`, `dlclose`, typed memory views        | `--allow-ffi`                |
-|  [02]   | `node:stream/iter` | `Stream`, `Broadcast`, `Share`, `pull`, `push`, `pipeTo`, `text`, `bytes` | `--experimental-stream-iter` |
-|  [03]   | `node:stream/iter` | `from`, `fromReadable`, `toReadable`                                      | `--experimental-stream-iter` |
-|  [04]   | `node:bench`       | `bench`, `suite`, `describe`, `doNotOptimize`, `createRunner`             | `--experimental-bench`       |
-|  [05]   | `node:sea`         | `isSea`, `getAsset`, `getAssetAsBlob`, `getAssetKeys`, `getRawAsset`      | Built via `--build-sea`      |
+| [INDEX] | [MODULE]           | [EXPORTS]                                                            | [GATE]                                       |
+| :-----: | :----------------- | :------------------------------------------------------------------- | :------------------------------------------- |
+|  [01]   | `node:ffi`         | `DynamicLibrary`, `dlopen`, `dlsym`, `dlclose`, typed memory views   | Default on (`--allow-ffi` if `--permission`) |
+|  [02]   | `node:stream/iter` | `Stream`, `Broadcast`, `Share`, `pull`, `push`, `pipeTo`, `text`     | `--experimental-stream-iter`                 |
+|  [03]   | `node:stream/iter` | `bytes`, `from`, `fromReadable`, `toReadable`                        | `--experimental-stream-iter`                 |
+|  [04]   | `node:bench`       | `bench`, `suite`, `describe`, `doNotOptimize`, `createRunner`        | `--experimental-bench`                       |
+|  [05]   | `node:sea`         | `isSea`, `getAsset`, `getAssetAsBlob`, `getAssetKeys`, `getRawAsset` | Built via `--build-sea`                      |
 
-- Acquire disposable handles (`Database`, `ZipFile`, `mkdtempDisposableSync`, `DynamicLibrary`) with `Effect.acquireDisposable` inside `Effect.scoped`
-- Wrap fallible async built-in calls (`node:sqlite`, `node:net/promises`) with `Effect.tryPromise` into a typed `Schema.TaggedError`
+- Acquire disposable handles (`DatabaseSync`, `ZipFile`, `mkdtempDisposableSync`, `DynamicLibrary`) via `Effect.acquireDisposable` in `Effect.scoped`
+- Wrap sync calls (`node:sqlite` `exec`, `prepare`, `get`) via `Effect.try`, and async calls (`backup`, `node:net/promises`) via `Effect.tryPromise`
 - Wrap raw `node:worker_threads` `Worker` and `node:child_process.fork` handles in `Effect.acquireRelease` when `effect/workers` does not fit
 
 ```ts
@@ -49,7 +49,7 @@ import { Effect, Schema } from 'effect';
 import { mkdtempDisposableSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Database } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 
 class DatabaseError extends Schema.TaggedError<DatabaseError, { readonly brand: unique symbol }>('DatabaseError')('DatabaseError', {
     operation: Schema.String,
@@ -58,16 +58,16 @@ class DatabaseError extends Schema.TaggedError<DatabaseError, { readonly brand: 
 
 const countDocuments = Effect.fnUntraced(function* () {
     const directory = yield* Effect.acquireDisposable(Effect.sync(() => mkdtempDisposableSync(join(tmpdir(), 'doc-'))));
-    const database = yield* Effect.acquireDisposable(Effect.sync(() => new Database(join(directory.path, 'index.db'))));
-    yield* Effect.tryPromise({
+    const database = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(join(directory.path, 'index.db'))));
+    yield* Effect.try({
         try: () => database.exec('CREATE TABLE docs (id TEXT PRIMARY KEY)'),
         catch: (cause) => new DatabaseError({ operation: 'exec', cause }),
     });
-    const statement = yield* Effect.tryPromise({
+    const statement = yield* Effect.try({
         try: () => database.prepare('SELECT count(*) AS total FROM docs'),
         catch: (cause) => new DatabaseError({ operation: 'prepare', cause }),
     });
-    return yield* Effect.tryPromise({
+    return yield* Effect.try({
         try: () => statement.get(),
         catch: (cause) => new DatabaseError({ operation: 'get', cause }),
     });

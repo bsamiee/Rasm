@@ -1,17 +1,18 @@
 # [UI_OPENTUI_AND_DEVTOOLS]
 
-Terminal UI applications with `@effect/ui-opentui` and live inspection, time travel, workbench, and MCP tooling with `@effect/ui-devtools`.
+Terminal UI applications with `@effect/ui-opentui` and DevTools overlay, headless forwarding, workbench, and MCP setup with `@effect/ui-devtools`.
 
 ## [01]-[OPENTUI_TERMINAL_HOST]
 
-| [INDEX] | [MODULE]              | [CAPABILITY]                                                                                    |
-| :-----: | :-------------------- | :---------------------------------------------------------------------------------------------- |
-|  [01]   | `OpenTui`             | `component`, `vocabulary`, `ref`, layout (`box`, `scrollbox`, `lineNumber`), text               |
-|  [02]   | `OpenTui` (tags)      | `span`, `b`, `i`, `u`, `a`, `input`, `textarea`, `select`, `slider`, `code`, `diff`, `markdown` |
-|  [03]   | `OpenTuiHost`         | `run`, `mount`, `mountEffect`, `makeHost`, `layer`, `layerFromRenderer`                         |
-|  [04]   | `OpenTuiCommand`      | `focus`, `blur`, `scrollTo`, `scrollBy`, `measure`, `quit`, clipboard commands                  |
-|  [05]   | `OpenTuiKeyboard`     | `shortcuts` declarative key-binding table mapper                                                |
-|  [06]   | `OpenTuiSubscription` | Global `onKey`, `onPaste`, `onResize`, and `shortcuts` subscriptions                            |
+| [INDEX] | [MODULE]              | [CAPABILITY]                                                                                     |
+| :-----: | :-------------------- | :----------------------------------------------------------------------------------------------- |
+|  [01]   | `OpenTui`             | `component`, `vocabulary`, `ref`, layout (`box`, `scrollbox`, `lineNumber`), text                |
+|  [02]   | `OpenTui` (tags)      | `span`, `b`, `i`, `u`, `a`, `input`, `textarea`, `select`, `tabSelect`, `slider`, `code`, `diff` |
+|  [03]   | `OpenTui` (extra)     | `markdown`, `asciiFont`, `br` void elements                                                      |
+|  [04]   | `OpenTuiHost`         | `run`, `mount`, `mountEffect`, `makeHost`, `layer`, `layerFromRenderer`                          |
+|  [05]   | `OpenTuiCommand`      | `focus`, `blur`, `scrollTo`, `scrollBy`, `measure`, `quit`, clipboard commands                   |
+|  [06]   | `OpenTuiKeyboard`     | `shortcuts` declarative key-binding table mapper                                                 |
+|  [07]   | `OpenTuiSubscription` | Global `onKeyPress`, `onKeyRelease`, `onPaste`, `onResize`, and `shortcuts` subscriptions        |
 
 - Build terminal applications with `OpenTui.component` and run the root via `OpenTuiHost.run(App, props)` piped into `NodeRuntime.runMain`
 
@@ -28,8 +29,9 @@ Terminal UI applications with `@effect/ui-opentui` and live inspection, time tra
 - `DevToolsVite.plugin` serves `/__workbench/` for isolated `Case` views, preserves compatible Models across reloads, and exposes `/mcp`
 - Import headless forwarding exclusively from `@effect/ui-devtools/DevToolsHeadless`, avoiding browser overlay imports on non-DOM hosts
 - `DevToolsServer` binds strictly to `127.0.0.1`, rejects `/mcp` requests with an `Origin` header, and leaves `dispatch` disabled by default
-- Browser WebMCP (`document.modelContext`) registers tools prefixed `effect_ui_` when enabled on `DevTools.layer`
+- `DevTools.layer` registers WebMCP (`document.modelContext`) read tools (`effect_ui_*`) by default; pass `webMcp: false` or `{ dispatch: true }`
 - Protect tokens, passwords, and PII inside Models and messages with `Schema.Redacted`; `exclude` hides rows without redacting later Model diffs
+- Use `typescript:debugging` for live timeline inspection, time travel, and MCP troubleshooting workflows
 
 ```ts
 import * as NodeRuntime from '@effect/platform-node/NodeRuntime';

@@ -46,14 +46,15 @@ Source-first ESM package manifests, multi-`extends` `tsconfig` presets, Rolldown
 - Run `.ts` sources directly under Node `amaro` type stripping; omit `enum`, runtime `namespace`, parameter properties, and `@decorator` syntax
 - Omit `isolatedDeclarations` (breaks Effect inference), `declarationMap`, `rewriteRelativeImportExtensions`, `baseUrl`, and `outFile`
 - Omit removed options (`importsNotUsedAsValues`, `preserveValueImports`) and resolve internal paths via `#/*` in `package.json` `imports`
+- Drive programmatic compiler tooling via `typescript/{sync,async,ast,ast/factory,ast/scanner,ast/visitor,wasm,fs,path}`
+- Use `typescript:debugging` for `--pprofDir`, `--extendedDiagnostics`, and `--generateTrace` compiler profiling
 
-| [INDEX] | [FLAG]                                     | [PURPOSE]                                                      |
-| :-----: | :----------------------------------------- | :------------------------------------------------------------- |
-|  [01]   | `--checkers <n>`                           | Tune parallel type-checker worker count on large workspaces    |
-|  [02]   | `--builders <n>`                           | Tune parallel project-reference build workers under `-b`       |
-|  [03]   | `--stopBuildOnErrors`                      | Halt composite `-b` graph immediately on first failing project |
-|  [04]   | `--pprofDir <dir>`                         | Emit CPU and memory pprof profiles for compiler hotspots       |
-|  [05]   | `--disableDynamicImportExtensionRewriting` | Preserve specifier text inside dynamic `import()` expressions  |
+| [INDEX] | [FLAG]                                     | [PURPOSE]                                                                           |
+| :-----: | :----------------------------------------- | :---------------------------------------------------------------------------------- |
+|  [01]   | `--checkers <n>`                           | Tune parallel type-checker worker count on large workspaces                         |
+|  [02]   | `--builders <n>`                           | Tune parallel project-reference build workers under `-b`                            |
+|  [03]   | `--stopBuildOnErrors`                      | Halt composite `-b` graph immediately on first failing project                      |
+|  [04]   | `--disableDynamicImportExtensionRewriting` | Suppresses dynamic `import()` rewrites when `rewriteRelativeImportExtensions` is on |
 
 ```json
 {
@@ -65,9 +66,9 @@ Source-first ESM package manifests, multi-`extends` `tsconfig` presets, Rolldown
 
 ## [03]-[BUNDLING_AND_SEA]
 
-- Use Vite with Rolldown (`build.rolldownOptions`) and Oxc transforms for browser bundles, worker bundles, or standalone Node binaries
+- Configure Vite with Rolldown (`build.rolldownOptions` and `optimizeDeps.rolldownOptions`, replacing `rollupOptions`) and Oxc transforms
 - Keep workspace libraries unbundled through `tsc -b` unless a target host requires a single bundle
-- Mark `node:*` specifiers and runtime peer dependencies external in library bundles to prevent duplicate Effect instances
+- Keep `effect` and `node:*` external in library and SSR builds; placing `effect` in `ssr.noExternal` duplicates `Context.Service` keys
 - Build standalone single-executable Node binaries with `--build-sea <config.json>` targeting one bundled ESM or CJS entry
 - Read embedded assets at runtime through `node:sea` (`isSea`, `getAsset`, `getAssetAsBlob`, `getAssetKeys`, `getRawAsset`)
 - Set `disableExperimentalSEAWarning: true` and `useCodeCache: true` in SEA configuration files when distributing CLI binaries

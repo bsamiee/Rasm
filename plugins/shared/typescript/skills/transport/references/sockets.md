@@ -6,8 +6,10 @@ Bidirectional byte and text sockets, socket servers, Cloudflare Workers WebSocke
 
 - Drive `Socket` from `effect/socket` via `reader`, `readerBytes`, `readerString`, `writer`, `toChannel`, `toChannelString`, `toStream`, `makeChannel`
 - Construct sockets from native handles via `Socket.makeWebSocket`, `Socket.fromWebSocket`, or `Socket.fromTransformStream`
+- Upgrade plain sockets to TLS in place via `Socket.Reader.upgrade(options)`; missing credentials or unsupported hosts fail with `SocketUpgradeError`
 - Inspect termination codes with `Socket.CloseEvent` and handle failures through `Socket.SocketError`
-- Accept TCP, TLS, or Unix domain connections with `SocketServer` from `effect/socket` (backed by `NodeSocketServer.layer`) inside scoped fibers
+- Use `NodeSocket.makeTls`/`layerTls` and `NodeSocketServer.layerTls` for TLS, and `NodeSocket.fromDuplex(..., { chunkSize })` (default `4096`)
+- Provide `NodeWS.layerWebSocketConstructor` when WebSocket read backpressure, custom `Host` headers, or per-message compression is required
 
 ## [02]-[FETCH_AND_WORKERS_WEBSOCKETS]
 
@@ -54,7 +56,8 @@ export { handleFetch };
 
 - Open UDPv4 or UDPv6 endpoints with `DatagramSocket` from `effect/socket` (`make`, `makeFromBackingSocket`), backed by `NodeDatagramSocket.layer`
 - Exchange packets through `Reader` and `Writer` interfaces with `Datagram` / `OutgoingDatagram` values and bounded `ReceiveBufferOptions`
-- Match `DatagramSocketErrorReason` across `DatagramSocketOpenError`, `ReadError`, `WriteError`, `ClosedError`, and `UnsupportedError`
+- Match `DatagramSocketErrorReason` across `DatagramSocketOpenError`, `DatagramSocketReadError`, `DatagramSocketWriteError`
+- Handle lifecycle and host failures via `DatagramSocketClosedError` and `DatagramSocketUnsupportedError`
 - Narrow OS error details via `IoErrorKind`: `'MessageTooLarge'`, `'Unreachable'`, `'ConnectionRefused'`, `'PermissionDenied'`, or `'Unknown'`
 
 ## [04]-[NET_PRIMITIVES]

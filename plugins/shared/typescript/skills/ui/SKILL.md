@@ -7,14 +7,14 @@ description: Use when building Model-View-Update interfaces with effect/ui, HTML
 
 Model-View-Update components, HTML server rendering and hydration, accessible component kits, reactive atoms, terminal hosts, and DevTools in Effect UI.
 
-Use `typescript:coding` for Effect and Schema patterns, `typescript:transport` for HTTP API and RPC contracts, and `typescript:testing` for UI stories, scenes, and browser tests.
+Use `typescript:coding` for Effect and Schema patterns, `typescript:transport` for HTTP API and RPC contracts, `typescript:testing` for UI stories and scenes, and `typescript:debugging` for runtime DevTools triage.
 
 [REFERENCES]:
 - [01]-[MVU](references/mvu.md): `effect/ui` modules covering `Component`, `View`, `Command`, `Query`, and `Router`
 - [02]-[HTML_SSR](references/html-ssr.md): `effect/ui/html` modules, SSR, hydration, strict CSP3 nonces, Vite limits
 - [03]-[KIT_CSS](references/kit-css.md): `effect/ui/kit` components, behavior primitives, `data-*` hooks, `@layer` and `@scope`
 - [04]-[REACTIVITY](references/reactivity.md): `effect/reactivity` modules and `UiAtom` SSR boundaries
-- [05]-[NATIVE_AND_DEVTOOLS](references/native-and-devtools.md): `@effect/ui-opentui` terminal apps and `@effect/ui-devtools` MCP server
+- [05]-[OPENTUI_AND_DEVTOOLS](references/opentui-and-devtools.md): `@effect/ui-opentui` terminal apps and `@effect/ui-devtools` setup
 
 ## [01]-[STATE_SELECTION]
 
@@ -32,6 +32,6 @@ Use `typescript:coding` for Effect and Schema patterns, `typescript:transport` f
 | :-----: | :----------------------- | :-------------------- | :----------------------------------------------------------- |
 |  [01]   | Host-neutral component   | `effect/ui`           | `Component.define`, `Feature.Service`, `Command.Service`     |
 |  [02]   | Browser and HTML SSR     | `effect/ui/html`      | `Html.component`, `BrowserHost`, `HtmlServer`, `HtmlHydrate` |
-|  [03]   | Accessible web controls  | `effect/ui/kit`       | Accessible kit components styled via `data-*` and `@layer`   |
+|  [03]   | Accessible web controls  | `effect/ui/kit`       | Parts-builder components styled via `data-*` and `@layer`    |
 |  [04]   | Terminal interface       | `@effect/ui-opentui`  | `OpenTui.component`, `OpenTuiHost.run`                       |
 |  [05]   | Live timeline, workbench | `@effect/ui-devtools` | `DevTools.layer`, `DevToolsHeadless`, `DevToolsVite`         |

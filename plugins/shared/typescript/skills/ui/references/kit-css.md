@@ -4,7 +4,7 @@
 
 ## [01]-[COMPONENTS]
 
-Import components from the `effect/ui/kit` barrel and call each directly in views as `Switch(h, props)`.
+Import components from the `effect/ui/kit` barrel. Controls use single-builder (`Button`), stateless parts-builder (`Switch(h, { props, onToggle, view: (parts) => ... })` wrapping `parts.root(h.button)` and `parts.thumb(h.span)`), or keyed stateful parts-builder (`Dialog` with `parts.{trigger,portal,backdrop,viewport,popup}` and `holdExit`).
 
 | [INDEX] | [CATEGORY]     | [COMPONENTS]                                                                                        |
 | :-----: | :------------- | :-------------------------------------------------------------------------------------------------- |
@@ -15,7 +15,7 @@ Import components from the `effect/ui/kit` barrel and call each directly in view
 |  [05]   | Overlays       | `Dialog`, `AlertDialog`, `Drawer`, `Popover`, `Tooltip`, `PreviewCard`                              |
 |  [06]   | Menus          | `Menu`, `Menubar`, `ContextMenu`, `NavigationMenu`, `NavigationLinks`                               |
 |  [07]   | Disclosure     | `Accordion`, `Collapsible`, `Tabs`                                                                  |
-|  [08]   | Feedback       | `Progress`, `Meter`, `Toast`, `Toaster`, `Avatar`, `Separator`                                      |
+|  [08]   | Feedback       | `Progress`, `Meter`, `ToastProvider`, `Toaster`, `ToasterRelay`, `Avatar`, `Separator`              |
 |  [09]   | Collections    | `ScrollArea`, `SortableList`, `SortableGroup`, `VirtualList`, `VirtualGrid`                         |
 |  [10]   | Layout context | `DirectionProvider`                                                                                 |
 
@@ -33,13 +33,14 @@ Import components from the `effect/ui/kit` barrel and call each directly in view
 
 ## [03]-[DATA_HOOKS_AND_NATIVE_CSS]
 
-`effect/ui/kit` exposes `data-*` slot and state attributes (slot markers, open/closed/starting/ending transitions, checked, indeterminate, pressed, selected, disabled, invalid, required, highlighted, active, dragging, side, align, orientation, dir, swipe, scroll, and calendar states).
+Kit components emit state attributes (`data-checked`, `data-unchecked`, `data-open`, `data-closed`, `data-starting-style`, `data-ending-style`, `data-disabled`, `data-readonly`, `data-required`, `data-invalid`, `data-highlighted`, `data-selected`, `data-pressed`, `data-direction`) and never emit `data-slot`.
 
-- Style components solely via `data-*` selectors inside `@layer` and `@scope` rules; omit class-prop bags and CSS-in-JS helpers
-- Declare explicit cascade layers at the stylesheet root (`@layer reset, tokens, kit, app;`) to layer overrides without `!important`
+- Attach part hooks (`parts.popup(h.div.attr('data-dialog-popup', ''))`) and pair them with kit state attributes inside `@layer` and `@scope`
+- Declare explicit cascade layers (`@layer reset, tokens, kit, app;`) to layer overrides without `!important` or class-prop bags
 - Define color tokens with `color-scheme: light dark` and `light-dark(oklch(...), oklch(...))` without duplicating theme blocks
-- Use logical properties (`inline-size`, `block-size`, `padding-inline`, `margin-block`, `inset-inline-start`) for automatic `DirectionProvider` RTL
-- Animate overlays with `@starting-style`, `transition-behavior: allow-discrete`, and native CSS `anchor-name` / `position-anchor` positioning
+- Use logical properties (`inline-size`, `block-size`, `padding-inline`, `margin-block`, `inset-inline-start`) for RTL layouts
+- `DirectionProvider` adjusts kit keyboard navigation only without setting DOM `dir`; set DOM `dir` via `HtmlHead.dir('rtl')` or `.attr('dir', ...)`
+- Animate overlays via `[data-starting-style]`, `[data-ending-style]`, `Dialog` `holdExit`, `@starting-style`, and `anchor-name` / `position-anchor`
 
 ```css
 @layer reset, tokens, kit, app;
@@ -54,7 +55,7 @@ Import components from the `effect/ui/kit` barrel and call each directly in view
 }
 
 @layer kit {
-    @scope ([data-slot='switch']) {
+    @scope ([data-switch]) {
         :scope {
             inline-size: 2.5rem;
             block-size: 1.5rem;
@@ -67,13 +68,14 @@ Import components from the `effect/ui/kit` barrel and call each directly in view
         }
     }
 
-    [data-slot='dialog-content'] {
+    [data-dialog-popup] {
         opacity: 1;
         transition: opacity 150ms ease, display 150ms allow-discrete;
+    }
 
-        @starting-style {
-            opacity: 0;
-        }
+    [data-dialog-popup][data-starting-style],
+    [data-dialog-popup][data-ending-style] {
+        opacity: 0;
     }
 }
 ```

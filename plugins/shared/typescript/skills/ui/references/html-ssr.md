@@ -11,7 +11,7 @@
 |  [03]   | Rendering extras | `Canvas`, `Markdown`, `MarkdownParser`                                                          |
 |  [04]   | Server barrel    | `HtmlServer` (`renderToHtml`, `document`, `serializeState`, `Static`, `Nonce`)                  |
 |  [05]   | Subpath runtime  | `effect/ui/html/HtmlServerHttp`, `effect/ui/html/HtmlServerVite`, `effect/ui/html/MarkdownVite` |
-|  [06]   | Types-only       | `effect/ui/html/MarkdownContent`, `effect/ui/html/HtmlServerViteDocument`                       |
+|  [06]   | Ambient types    | `effect/ui/html/MarkdownContent`, `effect/ui/html/HtmlServerViteDocument`                       |
 
 ## [02]-[SSR_HYDRATION_AND_HEAD]
 
@@ -22,10 +22,13 @@
 - Hydrate via `HtmlHydrate.hydrate` or `hydrateEffect`; decode root props via `HtmlHydrate.decodeProps` when `includeProps: true` is set
 - Keep `HtmlHead` (`lang`, `dir`, `meta`, `link`, `style`, `jsonLd`, `htmlClass`, `bodyClass`, `htmlData`, `bodyData`) as sole `<html lang>` owner
 - Omit `lang` from the static HTML template when `HtmlHead.lang` sets it; otherwise `HtmlServer.document` emits duplicate attributes
+- Add `effect/ui/html/MarkdownContent` and `HtmlServerViteDocument` to `compilerOptions.types` when importing Markdown or Vite document modules
+- Enable the `production` export condition in production builds to resolve `#ui/dev` and `#ui/hot` to their disabled stubs
 
 ## [03]-[CSP3_NONCES_AND_VITE_CAVEATS]
 
 - Provide a fresh cryptographic nonce per request via `HtmlServer.Nonce` (or `options.nonce`) and pass `{ noncePlaceholder }` to `HtmlServer.document`
+- `HtmlServer.Nonce` stamps head `<style>`, state `<script>`, and `noncePlaceholder`; HTTP middleware must send the `Content-Security-Policy` header
 - `HtmlServer.document` substitutes `noncePlaceholder` in the template before inserting rendered HTML and state, blocking user-content nonce forgery
 - Pass `nonce: ''` to suppress nonce injection when a response intentionally disables nonce headers
 - Omit `'unsafe-inline'` in `script-src`; bind the nonce to `script-src` and `style-src-elem`, keeping `style-src-attr 'unsafe-inline'` for layout

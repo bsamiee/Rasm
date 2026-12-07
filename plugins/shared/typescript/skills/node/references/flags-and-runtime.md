@@ -4,16 +4,17 @@ CLI flags, process timeout guards, configuration files, permission gates, and so
 
 ## [01]-[TIMEOUT_AND_REPORTS]
 
-| [INDEX] | [FLAG]                            | [EFFECT]                                                         |
-| :-----: | :-------------------------------- | :--------------------------------------------------------------- |
-|  [01]   | `--process-timeout=<ms>`          | Prints active handles blocking exit after `<ms>` and exits `124` |
-|  [02]   | `--process-timeout-worker-stacks` | Prints worker thread stacks when `--process-timeout` expires     |
-|  [03]   | `--report-on-process-timeout`     | Writes diagnostic JSON report when `--process-timeout` expires   |
-|  [04]   | `--report-on-fatalerror`          | Writes diagnostic report on V8 OOM or native fatal errors        |
-|  [05]   | `--report-directory=<dir>`        | Routes diagnostic JSON reports into dedicated output directory   |
+| [INDEX] | [FLAG]                            | [EFFECT]                                                             |
+| :-----: | :-------------------------------- | :------------------------------------------------------------------- |
+|  [01]   | `--process-timeout=<duration>`    | Prints active handles after duration (`30s`, `60000ms`), exits `124` |
+|  [02]   | `--process-timeout-worker-stacks` | Prints worker thread stacks when `--process-timeout` expires         |
+|  [03]   | `--report-on-process-timeout`     | Writes diagnostic JSON report when `--process-timeout` expires       |
+|  [04]   | `--report-on-fatalerror`          | Writes diagnostic report on V8 OOM or native fatal errors            |
+|  [05]   | `--report-directory=<dir>`        | Routes diagnostic JSON reports into dedicated output directory       |
 
+- Supply an explicit unit (`ms`, `s`, `m`, `h`) to `--process-timeout=<duration>`; unitless integers exit with code `9`
 - Never combine `--process-timeout` with `--inspect-publish-uid`; Node refuses startup when both flags appear together
-- Pair `--process-timeout` with `--report-on-process-timeout` in batch jobs to capture active handles, timers, and JS stacks on disk
+- Use `typescript:debugging` for hang, crash, and diagnostic report triage workflows
 
 ## [02]-[CONFIG_AND_GATES]
 
@@ -33,15 +34,16 @@ CLI flags, process timeout guards, configuration files, permission gates, and so
 {
     "nodeOptions": {
         "enable-source-maps": true,
-        "process-timeout": 60000,
-        "report-on-process-timeout": true
+        "report-on-fatalerror": true,
+        "permission": true
     }
 }
 ```
 
 ## [03]-[PLACEMENT_AND_MAPS]
 
-- Pass `--config-file=<path>` on the command line only; Node rejects `--config-file` when supplied inside `NODE_OPTIONS`
-- Pass `--permission`, `--allow-*`, `--vfs-load`, and `--build-sea` on the command line rather than `NODE_OPTIONS`
+- Pass CLI-only flags (`--config-file`, `--process-timeout*`, `--report-on-process-timeout`, `--vfs-load`, `--build-sea`) on the command line
+- Node exits with code `9` when CLI-only flags appear in `NODE_OPTIONS` or inside `nodeOptions` in a `--config-file` JSON file
+- Node accepts `--permission` and `--allow-*` in both CLI and `NODE_OPTIONS`; prefer CLI arguments to prevent environment tampering
 - Enable `--enable-source-maps` or `setSourceMapsSupport` from `node:module` to resolve ECMA-426 scope names in stacks and `findSourceMap`
 - Set `NODE_COMPILE_CACHE=<dir>` or call `enableCompileCache()` from `node:module` at CLI startup to reuse V8 bytecode across runs

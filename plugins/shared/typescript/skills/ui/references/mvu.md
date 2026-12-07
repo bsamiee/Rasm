@@ -14,19 +14,23 @@
 
 ## [02]-[COMPONENTS_COMMANDS_AND_SHARED_STATE]
 
-- Define schemas with `UiSchema.TaggedEnum` and `UiStruct`, then construct components via `Component.define(...).make({ init, update, view })`
+- Define tagged message and event unions with `UiSchema.TaggedEnum`, and build components with `Component.define` or host-typed `Html.component`
+- Update plain-struct models with `UiStruct.evolve`; avoid `UiStruct.evolve` on `Schema.Class` models (drops prototypes) and use `$.set` instead
 - Keep `init`, `update`, and `view` pure; declare side effects via `Command.Service` or `Command.make` and event streams via `Subscription`
 - Declare child instances directly inside views by calling `Child(h, { key, props })`
 - Convert silent commands with `Command.asNoop` (or return `Component.noop`) instead of dummy message variants, and test with `Component.isNoop`
-- React to prop changes via `onPropsChange`; commands returned there defer until reconcile finishes, and chains over 100 updates throw
+- React to prop updates via `onPropsChange(props, previous)` returning `Msg | undefined`; resulting `update` commands defer until reconcile ends
+- Chains exceeding 100 `onPropsChange` messages or 100 `$.send` rounds throw to stop infinite loops
 - Share state downward with headless providers declaring `shares` (and optional `Component.sharedKey` for decoupled reader imports)
 - Read shared state via `reads` and message providers upward with `$.send(Provider, message)`, tracked statically in `R` via `Component.Shared<Name>`
 - Group domain commands, queries, and subscriptions into a `Feature.Service` capability to isolate components from transport clients
-- Attach post-commit hooks via `Renderer.onFlush({ before, after })` and inspect causal trails via `MessageLog` (`noop`, `makeEncoded`, `fanout`)
+- Call `Renderer.onFlush({ before, after })` inside `Mount.make` (`before` pre-commit, `after` post-commit, scoped); calls outside a tree no-op
+- Inspect causal event trails via `MessageLog` (`noop`, `makeEncoded`, `fanout`, `socket`)
 
 ```ts
-import { Schema } from 'effect';
-import { Command, Component, UiSchema } from 'effect/ui';
+import { Boolean, Schema } from 'effect';
+import { Command, UiSchema } from 'effect/ui';
+import { Html } from 'effect/ui/html';
 
 class Item extends Schema.Class<Item, { readonly brand: unique symbol }>('Item')({
     id: Schema.String,
@@ -42,7 +46,7 @@ class SaveItem extends Command.Service<SaveItem>()('items/SaveItem', {
     success: Schema.Void,
 }) {}
 
-const ItemRow = Component.define({
+const ItemRow = Html.component({
     name: 'ItemRow',
     props: Schema.Struct({ item: Item }),
     model: Schema.Struct({}),
@@ -56,11 +60,10 @@ const ItemRow = Component.define({
             Save: () => $.run(SaveItem.make({ item: $.props.item }).pipe(Command.asNoop)),
         }),
     view: (h) =>
-        h.el(
-            'li',
-            h.el('button').on('click', ItemMessage.Toggle()).children(h.props.item.done ? '[x]' : '[ ]'),
-            h.el('span', h.props.item.title),
-            h.el('button').on('click', ItemMessage.Save()).children('save'),
+        h.li(
+            h.button.on('click', ItemMessage.Toggle()).children(Boolean.match(h.props.item.done, { onTrue: () => '[x]', onFalse: () => '[ ]' })),
+            h.span(h.props.item.title),
+            h.button.on('click', ItemMessage.Save()).children('save'),
         ),
 });
 
@@ -70,8 +73,9 @@ export { ItemRow };
 ## [03]-[QUERIES_ROUTING_VALIDATION_AND_VIRTUALIZATION]
 
 - Model cached remote reads with `Query` (including infinite lists and `QueryPersistence` storage)
-- Bind endpoints via `UiHttpApi` (`QueryService`, `CommandService`, `schemas`) or `UiRpc` (`QueryService`, `StreamService`, `CommandService`)
-- Normalize RPC transport failures using `UiRpc.UiRpcError`, `UiRpc.wrap`, and `UiRpc.wrapStream`
+- Bind HTTP endpoints via `UiHttpApi` (`QueryService`, `CommandService`, `schemas`); `Supported` rejects `StreamSchema`, `Upgrade`, and `WithHeaders`
+- `UiHttpApi` wraps `HttpApiClientError` automatically for supported endpoints
+- Bind RPC via `UiRpc`: `QueryService` and `CommandService` use `NonStreamingTag`, `StreamService` uses `StreamingTag`, `schemas`/`wrap*` map errors
 - Define typed URLs with `Route` and `Router` (`Router.props`, `Router.static`, `Router.subscription`)
 - Manage multi-screen history stacks with `RouterStack` (`Entry`, `Stack`, `Navigation`, `layer`, `props`, `subscription`, `follow`, `Screens`)
 - Run schema-backed form checks with `Validation`, window large lists with `Virtualizer`, and bind DOM observers through `Mount`
