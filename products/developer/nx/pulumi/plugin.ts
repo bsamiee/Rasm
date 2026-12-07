@@ -1,5 +1,4 @@
 import { join, posix } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { createPlugin } from '@rasm/nx/plugin';
@@ -38,8 +37,6 @@ interface HostInfo extends ClosureInspection {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST_GLOB = '**/package.json';
-const WORKER_SPECIFIER = import.meta.resolve('#/worker');
-const WORKER_PATH = fileURLToPath(WORKER_SPECIFIER);
 const COMPILER_PACKAGES = ['@typescript/native', '@effect/tsgo', 'typescript'] as const;
 const EXPORT_CONDITIONS = ['node', 'import', 'default'] as const;
 const RUN_CONFIGURATIONS = { release: { args: '--production' }, converged: { args: '--expect-no-changes' } };
@@ -127,8 +124,8 @@ const inspectClosure = Effect.fnUntraced(function* ({
     readonly seedPackages: readonly string[];
     readonly task: Record.ReadonlyRecord<string, unknown>;
 }) {
-    const closure = yield* evaluate(WORKER_PATH, workspaceRoot, entry, ClosureReply, task);
-    const found = evaluate.findPackages(workspaceRoot, entry, seedPackages, closure.loaded);
+    const closure = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: ClosureReply, workspaceRoot, file: entry, task });
+    const found = evaluate.findPackages({ workspaceRoot, file: entry, specifiers: seedPackages, loaded: closure.loaded });
     const packages = Array.dedupe([...closure.packages, ...found.packages]);
     const config = yield* evaluate.configInputs({ workspaceRoot, root, input, loaded: closure.loaded, packages, codegen });
     return { closure: { ...closure, packages }, config, installed: found.installed };
@@ -352,7 +349,6 @@ const preparePrograms = Effect.fnUntraced(function* (missed: Array.NonEmptyReado
 
 const plugin = createPlugin({
     module: import.meta.url,
-    worker: WORKER_SPECIFIER,
     glob: MANIFEST_GLOB,
     technology: 'pulumi',
     options: Options,

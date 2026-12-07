@@ -3,7 +3,7 @@ import { dirname, parse, resolve } from 'node:path';
 import { env } from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { retryOnRequireEsmRace } from '@nx/devkit/internal';
-import * as NxWorker from '@rasm/nx/worker';
+import { evaluate } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { configDefaults } from 'vitest/config';
 import type { resolveConfig, Vite } from 'vitest/node';
@@ -34,7 +34,7 @@ class ReporterOptions extends Schema.Opaque<ReporterOptions>()(
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const bustCache = NxWorker.evaluate.createCacheBuster('nx-vitest-run');
+const bustCache = evaluate.createCacheBuster('nx-vitest-run');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -103,14 +103,14 @@ const resolveVitestSuite = Effect.fnUntraced(function* (entry: string, folder: s
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const evaluate = Effect.fnUntraced(function* ({ entry, workspaceRoot, pluginName }: Task) {
+const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, pluginName }: Task) {
     Reflect.set(env, 'NODE_ENV', env['NODE_ENV'] ?? 'test');
     Reflect.set(env, 'TEST', 'true');
     Reflect.set(env, 'VITEST', 'true');
     const folder = dirname(entry);
     const loader = createRequire(entry);
     const require: VitestRequire = loader;
-    yield* bustCache(workspaceRoot, loader.cache);
+    yield* bustCache({ workspaceRoot, cache: loader.cache });
     const plainDeps = yield* parse(entry).name === 'vite.config'
         ? Effect.tryPromise({
               try: () => retryOnRequireEsmRace(() => require('vite').resolveConfig({ configFile: entry, configLoader: 'native', root: folder, logLevel: 'silent' }, 'serve', 'test')),
@@ -125,4 +125,4 @@ const evaluate = Effect.fnUntraced(function* ({ entry, workspaceRoot, pluginName
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { evaluate };
+export { handle };

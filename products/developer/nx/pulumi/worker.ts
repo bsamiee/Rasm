@@ -226,8 +226,8 @@ const inspectExisting = Effect.fnUntraced(function* ({ entry, workspaceRoot, pro
     };
 }, Effect.scoped);
 
-const evaluate = (task: Task) => (existsSync(task.entry) ? inspectExisting(task) : Effect.succeed({ exists: false, needsSelfBuild: true, needsDepBuild: false, packages: Array.empty<string>(), loaded: Array.empty<string>() }));
+const handle = (task: Task) => (existsSync(task.entry) ? inspectExisting(task) : Effect.succeed({ exists: false, needsSelfBuild: true, needsDepBuild: false, packages: Array.empty<string>(), loaded: Array.empty<string>() }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { evaluate };
+export { handle };

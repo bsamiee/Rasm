@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import process, { env } from 'node:process';
 import { paths } from '@rasm/nx/paths';
-import * as NxWorker from '@rasm/nx/worker';
+import { evaluate } from '@rasm/nx/worker';
 import { Array, Cause, Effect, MutableRef, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
 
@@ -27,7 +27,7 @@ const Builds = Schema.Array(Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String }))
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const bustCache = NxWorker.evaluate.createCacheBuster('nx-vite-run');
+const bustCache = evaluate.createCacheBuster('nx-vite-run');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -54,7 +54,8 @@ const resolveMode = Effect.fnUntraced(function* ({ vite, entry, outDir, command,
         ...(outDir !== undefined && { build: { outDir } }),
     } satisfies InlineConfig;
     const mode = command === 'build' ? 'production' : undefined;
-    yield* bustCache(workspaceRoot, undefined, include);
+    yield* evaluate.env({ ...env });
+    yield* bustCache({ workspaceRoot, include });
     const config = yield* Effect.tryPromise({
         try: () =>
             vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
@@ -88,7 +89,7 @@ const resolveMode = Effect.fnUntraced(function* ({ vite, entry, outDir, command,
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const evaluate = Effect.fnUntraced(function* ({ entry, workspaceRoot, outDir }: Task, edges: () => readonly (readonly [url: string, specifier: string])[]) {
+const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, outDir }: Task, edges: () => readonly (readonly [url: string, specifier: string])[]) {
     const require: (specifier: 'vite') => ViteModule = createRequire(entry);
     const vite = yield* Effect.try({
         try: () => require('vite'),
@@ -96,18 +97,11 @@ const evaluate = Effect.fnUntraced(function* ({ entry, workspaceRoot, outDir }: 
     });
     const viteDir = UndefinedOr.map(paths.findManifest('vite', entry), (manifest) => safeRealpath(dirname(manifest)) ?? dirname(manifest));
     const include = (real: string) => (viteDir === undefined || !paths.isContained(relative(viteDir, real))) && !real.split(sep).includes('.pnpm');
-    const baseEnv = { ...env };
     const priorCwd = process.cwd;
     return yield* Effect.gen(function* () {
         Object.assign(process, { cwd: () => dirname(entry) });
         const build = yield* resolveMode({ vite, entry, outDir, command: 'build', workspaceRoot, include });
-        const serve =
-            build.buildable && !build.served
-                ? yield* Effect.gen(function* () {
-                      NxWorker.evaluate.applyEnv(baseEnv);
-                      return yield* resolveMode({ vite, entry, outDir, command: 'serve', workspaceRoot, include });
-                  }).pipe(Effect.option)
-                : Option.none();
+        const serve = build.buildable && !build.served ? yield* resolveMode({ vite, entry, outDir, command: 'serve', workspaceRoot, include }).pipe(Effect.option) : Option.none();
         const loads = [build, ...Option.toArray(serve)];
         const allEdges = edges();
         const cloudflareUrls = Array.dedupe(allEdges.filter(([, specifier]) => specifier === '@cloudflare/build-output-utils').map(([url]) => url));
@@ -132,7 +126,6 @@ const evaluate = Effect.fnUntraced(function* ({ entry, workspaceRoot, outDir }: 
     }).pipe(
         Effect.ensuring(
             Effect.sync(() => {
-                NxWorker.evaluate.applyEnv(baseEnv);
                 Object.assign(process, { cwd: priorCwd });
             }),
         ),
@@ -141,4 +134,4 @@ const evaluate = Effect.fnUntraced(function* ({ entry, workspaceRoot, outDir }: 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { evaluate };
+export { handle };

@@ -127,7 +127,6 @@ type PluginBase<Options> = PluginIdentity & {
     readonly glob: string;
     readonly technology?: string;
     readonly versionActions?: string | true;
-    readonly worker?: string;
     readonly dependencies?: boolean;
     readonly hooks?: {
         readonly preTasksExecution?: (options: Options, context: Parameters<PreTasksExecution>[1]) => MaybeAsync<void>;
@@ -194,7 +193,7 @@ const resolveImports = (files: readonly string[], follow: (at: string) => boolea
     return [...files, ...packages.filter(follow).map((folder) => join(folder, '**/*')), ...rest];
 };
 
-const readCodeDigest = (name: string, moduleUrl: string | undefined, workerUrl: string | undefined) => {
+const readCodeDigest = (name: string, moduleUrl: string | undefined) => {
     const cached = codeDigests.getOrInsertComputed(moduleUrl ?? name, () =>
         Option.fromUndefinedOr(moduleUrl).pipe(
             Option.match({
@@ -203,7 +202,7 @@ const readCodeDigest = (name: string, moduleUrl: string | undefined, workerUrl: 
                     const entry = fileURLToPath(url);
                     const ownerManifest = paths.findManifest(url);
                     const ownerDir = ownerManifest === undefined ? undefined : dirname(ownerManifest);
-                    const siblingWorker = workerUrl === undefined ? Array.fromNullishOr(UndefinedOr.liftThrowable(createRequire(url).resolve)('#/worker')) : [fileURLToPath(workerUrl)];
+                    const siblingWorker = Array.fromNullishOr(UndefinedOr.liftThrowable(createRequire(url).resolve)('#/worker'));
                     const followCode = (at: string) => {
                         const real = UndefinedOr.liftThrowable((file: string) => realpathSync(file))(at) ?? at;
                         return !real.split(sep).includes('node_modules') || (ownerDir !== undefined && paths.isContained(relative(ownerDir, at)));
@@ -538,7 +537,7 @@ const buildPlugin = <Options, Prepared>(spec: PluginSpec<Options, Prepared>, dec
         const { workspaceRoot } = context;
         const options = decodeOptions(raw);
         const evaluateNonEmpty = () => {
-            const { code, current } = readCodeDigest(pluginName, spec.module, spec.worker);
+            const { code, current } = readCodeDigest(pluginName, spec.module);
             const cache = new PluginCache<readonly CacheEntry[]>(join(workspaceDataDirectoryForWorkspace(workspaceRoot), `${pluginName.replace(/^@/u, '').replaceAll('/', '-')}.hash`));
             const envGeneration = getDaemonClientEnvGeneration();
             const keyFor = (file: string) => hashObject({ file, options, workspaceRoot });

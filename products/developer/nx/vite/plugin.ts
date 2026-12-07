@@ -1,6 +1,6 @@
 import { findPackageJSON } from 'node:module';
 import { join, posix } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getServerAddress, quoteShellArg } from '@nx/devkit/internal';
 import { createPlugin } from '@rasm/nx/plugin';
@@ -42,11 +42,6 @@ const Reply = Schema.Struct({
     }),
 });
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const WORKER_URL = import.meta.resolve('#/worker');
-const WORKER = fileURLToPath(WORKER_URL);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readyWhenFor = (signals: boolean, endpoint: ServerEndpoint): NonNullable<TargetConfiguration['readyWhen']> => {
@@ -58,8 +53,8 @@ const readyWhenFor = (signals: boolean, endpoint: ServerEndpoint): NonNullable<T
 
 const evaluateProject = Effect.fnUntraced(function* (file: string, root: string, options: Options, { workspaceRoot, exec, targetName, isContained, ancestors, input, relativize, resolveOutput }: createPlugin<Options>) {
     const outDir = UndefinedOr.map(options.outputPath, (template) => posix.relative(root, resolveOutput(template, root)) || '.');
-    const resolved = yield* evaluate(WORKER, workspaceRoot, file, Reply, { ...(outDir !== undefined && { outDir }) });
-    const { packages, installed } = evaluate.findPackages(workspaceRoot, file, ['vite'], resolved.loaded);
+    const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, workspaceRoot, file, task: { ...(outDir !== undefined && { outDir }) } });
+    const { packages, installed } = evaluate.findPackages({ workspaceRoot, file, specifiers: ['vite'], loaded: resolved.loaded });
     const sourceInput = input(root);
     const configInput = yield* evaluate.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages });
     const contained = (at: string) => Option.liftPredicate(relativize(at), isContained);
@@ -134,7 +129,6 @@ const evaluateProject = Effect.fnUntraced(function* (file: string, root: string,
 
 const plugin = createPlugin({
     module: import.meta.url,
-    worker: WORKER_URL,
     glob: '**/vite.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vite',
     options: Options,

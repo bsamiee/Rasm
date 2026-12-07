@@ -1,5 +1,4 @@
 import { isAbsolute, join, posix } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { escapeGlob, normalizePath, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
 import { createPlugin } from '@rasm/nx/plugin';
@@ -20,7 +19,6 @@ interface SuiteEvaluation {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WORKER = fileURLToPath(import.meta.resolve('#/worker'));
 const PLATFORM_RUNTIME = { runtime: 'node -p process.platform+process.arch' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -164,7 +162,7 @@ const evaluateSuiteNodes = Effect.fnUntraced(function* ({ file, folder, suite, l
             const globs = Array.dedupe([...homes.map((home) => posix.join(escapeGlob(home), '**/*')), ...triggers]).map((at) => posix.join('{workspaceRoot}', at));
             const existingConfigFiles = loadedConfigFiles.filter((at) => existingFiles.has(at));
             const packagesKey = existingConfigFiles.toSorted().join('\0');
-            const packages = packagesByFiles.getOrInsertComputed(packagesKey, () => evaluate.findPackages(workspaceRoot, file, ['vitest'], existingConfigFiles).packages);
+            const packages = packagesByFiles.getOrInsertComputed(packagesKey, () => evaluate.findPackages({ workspaceRoot, file, specifiers: ['vitest'], loaded: existingConfigFiles }).packages);
             const configInput = yield* evaluate.configInputs({
                 workspaceRoot,
                 root,
@@ -239,7 +237,7 @@ const evaluateSuiteNodes = Effect.fnUntraced(function* ({ file, folder, suite, l
     const manifests = ['.', folder, ...projects.flatMap(Struct.get('folders'))].flatMap((at) => [escapeGlob(posix.join(at, 'package.json')), escapeGlob(posix.join(at, 'project.json'))]);
     return {
         projects: projectsWithClean,
-        installed: evaluate.findPackages(workspaceRoot, file, ['vitest', 'vite'], loaded).installed,
+        installed: evaluate.findPackages({ workspaceRoot, file, specifiers: ['vitest', 'vite'], loaded }).installed,
         sources: Array.dedupe([...baseSources, ...evaluatedSuites.flatMap(Struct.get('tsconfigs')).map(escapeGlob), 'pnpm-workspace.yaml', 'lerna.json', ...workspaces, ...manifests]),
         listings: Array.dedupe(evaluatedSuites.flatMap(Struct.get('benchListings'))),
         environment: ['NODE_ENV'],
@@ -250,7 +248,6 @@ const evaluateSuiteNodes = Effect.fnUntraced(function* ({ file, folder, suite, l
 
 const plugin = createPlugin({
     module: import.meta.url,
-    worker: import.meta.resolve('#/worker'),
     glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vitest',
     options: Options,
@@ -261,12 +258,12 @@ const plugin = createPlugin({
         const siblingVitest = posix.join(escapeGlob(folder), 'vitest.config.{js,mjs,ts,cjs,mts,cts}');
         const shadowedByVitest = !isVitestFile && configFiles.some((other) => posix.dirname(other) === folder && posix.parse(other).name === 'vitest.config');
         const runEvaluation = () =>
-            Effect.flatMap(evaluate(WORKER, workspaceRoot, file, Reply, { pluginName }), ({ suite, loaded }) => {
+            Effect.flatMap(evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, workspaceRoot, file, task: { pluginName } }), ({ suite, loaded }) => {
                 const baseSources = isVitestFile ? loaded.map(escapeGlob) : [...loaded.map(escapeGlob), siblingVitest];
                 return suite === undefined
                     ? Effect.succeed({
                           sources: Array.dedupe(baseSources),
-                          installed: evaluate.findPackages(workspaceRoot, file, ['vite'], loaded).installed,
+                          installed: evaluate.findPackages({ workspaceRoot, file, specifiers: ['vite'], loaded }).installed,
                           environment: ['NODE_ENV'],
                       })
                     : evaluateSuiteNodes({ file, folder, suite, loaded, baseSources, options, context });

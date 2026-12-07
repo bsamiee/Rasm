@@ -122,7 +122,7 @@ const createEnvProxy = (originalEnv: NodeJS.ProcessEnv, environment: Set<string 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const evaluate = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly entry: string; readonly outputPath?: string }) {
+const handle = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly entry: string; readonly outputPath?: string }) {
     const pwEntry = yield* Effect.try({
         try: () => createRequire(entry).resolve('@playwright/test'),
         catch: (cause) => new Cause.UnknownError(cause, `${entry} resolves no @playwright/test package`),
@@ -174,4 +174,4 @@ const evaluate = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { evaluate };
+export { handle };

@@ -1,5 +1,4 @@
 import { posix } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { escapeGlob, normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
@@ -90,10 +89,10 @@ const evaluateProjectConfig = Effect.fnUntraced(function* (file: string, home: s
     });
     const outputTemplate = normalizeOutputTemplate(options.outputPath);
     const resolvedOutput = UndefinedOr.map(outputTemplate, (template) => resolveOutput(template, home));
-    const resolved = yield* evaluate(WORKER_PATH, workspaceRoot, file, Reply, { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput }) }, { fresh: true });
+    const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, workspaceRoot, file, task: { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput }) }, fresh: true });
     const scripts = resolved.scripts.map(relativize).filter(isContained);
     const loadedWithScripts = Array.dedupe([...resolved.loaded, ...scripts]);
-    const { packages, installed } = evaluate.findPackages(workspaceRoot, file, ['@playwright/test', ...declaredPackages], loadedWithScripts);
+    const { packages, installed } = evaluate.findPackages({ workspaceRoot, file, specifiers: ['@playwright/test', ...declaredPackages], loaded: loadedWithScripts });
     const [tasks, unparsed] = Array.partition(resolved.commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(NX_RUN.exec(command)?.groups), () => command));
     const testName = targetName('test');
     const packName = targetName('pack');
@@ -204,12 +203,8 @@ const evaluateProjectConfig = Effect.fnUntraced(function* (file: string, home: s
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const WORKER_SPECIFIER = import.meta.resolve('#/worker');
-const WORKER_PATH = fileURLToPath(WORKER_SPECIFIER);
-
 const plugin = createPlugin({
     module: import.meta.url,
-    worker: WORKER_SPECIFIER,
     glob: PLAYWRIGHT_CONFIG_GLOB,
     technology: 'playwright',
     options: Options,
