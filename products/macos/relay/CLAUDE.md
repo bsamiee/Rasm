@@ -5,7 +5,8 @@ Relay shows Claude, OpenAI, and Antigravity subscription usage in the menu bar. 
 ## [01]-[STATE]
 
 One store owns every trigger and account state change, views call it and provider clients return results to it:
-- Views hold presentation state alone, sign-in and login item state outlive the Settings window
+- Views hold presentation state alone, the store holds sign-in state
+- Sign-in takes no pasted code: Claude Code, `codex app-server`, and `agy` each catch their browser callback on a loopback port
 - Credential reads and writes reserve each active and private store they touch for the whole operation
 - Active accounts follow each provider's active store, actions re-read them in place of setting them
 - Account identity is account id with organization id, every identity check compares both
@@ -13,8 +14,8 @@ One store owns every trigger and account state change, views call it and provide
 - Accounts marked for sign-in read no usage until their own store holds a matching login that has not expired
 - Store reads alone mark an account for sign-in: no login, a login its tool ended, a past end date, or another account in an inactive store
 - Active stores holding another account move the active account and mark none
-- Launches under another accounts directory rename Claude logins' Keychain items before any read, then record the directory in `accounts.json` once all succeed
-- Claude and OpenAI read usage at most every 3 minutes for active accounts, every 30 minutes for inactive accounts, and at each account's next window reset
+- Launches under a moved accounts directory rename Claude Keychain items before any read and record the directory in `accounts.json` after all succeed
+- Claude and OpenAI read usage at most every 3 minutes when active and 30 minutes when inactive, and at each account's next window reset
 - Log metadata marks account ids public and emails and paths private, errors pass as `error:`, failures hold no token
 - Pending and failed `accounts.json` loads start no trigger, a failed load leaves the file unwritten
 
@@ -32,7 +33,7 @@ Claude stores are Claude Code config directories, each with an account file and 
 - Usage reads run one `claude` at a time and pass `disableClaudeAiConnectors`, skipping the claude.ai connector fetch
 - Claude Code refreshes a token within 5 minutes of expiry and waits 2 seconds for a refresh in progress at `SIGTERM`
 - Usage reads starting on a token expiring within 10 minutes run under a 180-second limit, every other read under 60 seconds
-- Cancel and quit signal a running usage read only while its token expires more than 10 minutes out, and a canceled read waiting its turn starts no `claude`
+- Cancel and quit signal a running usage read only while its token expires over 10 minutes out, and a canceled queued read starts no `claude`
 - `/usage` rows are the usage endpoint reply or Claude Code's snapshot under 60 seconds old, and null while the fetch fails
 - Print-mode runs fill a missing account entry from Claude Code's profile fetch
 - Switches first read usage on a store missing its account entry
@@ -68,12 +69,17 @@ Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_
 ## [04]-[ANTIGRAVITY]
 
 Antigravity supplies the email, plan and quota together through the CLI status line:
-- Track Current Antigravity Account enrolls the signed-in email. Refresh Current Account reads the shared CLI login and updates its existing account
-- Opening the menu checks the current CLI login once, then uses recent live readings. Later opens recheck when the current reading is due or the last login check is 30 minutes old. Automatic checks are at least three minutes apart
-- Add Account and Use Account run `agy acp --login` and read the signed-in CLI after Google completes sign-in
-- The native CLI identifies the active account. Interactive sessions report their own email and quota through the capture helper and can keep reporting after an account switch
-- Changed quota reaches Relay immediately. Repeated reports matching the displayed quota advance its observation time at most once a minute per account
-- If the native read times out or yields no usable quota, Relay asks the CLI to list sessions in its temporary directory. ACP's authentication-required response identifies a missing login. The CLI handles credential renewal
+- Readings of a CLI login Relay does not track register its account, as active stores do for Claude and OpenAI
+- First menu open checks the CLI login, and later opens use recent live readings
+- Later opens recheck once a reading is due or the last login check is 30 minutes old, at most every 3 minutes
+- Sign-in sends ACP `logout` then `authenticate` with `oauth-personal`, and `agy` opens Google sign-in and replies once its callback arrives
+- `agy acp --login` waits for a pasted code from a terminal without a browser, so Relay never runs it
+- Failed and canceled sign-ins leave the CLI signed out, and Relay reads its login again
+- Native CLI identifies the active account
+- Interactive sessions report their own email and quota through the capture helper and can keep reporting after an account switch
+- Changed quota reaches Relay at once, and repeats of the displayed quota advance its observation time at most once a minute per account
+- When a native read times out or yields no usable quota, Relay asks the CLI to list sessions in its temporary directory
+- ACP's authentication-required response identifies a missing login, and the CLI renews credentials
 - Each model group's five-hour and weekly gauges show the percentage used. An epoch reset timestamp means no reset is scheduled
 - Remove Account stops tracking that email in Relay. Google owns the shared sign-in
 
@@ -82,16 +88,20 @@ Antigravity supplies the email, plan and quota together through the CLI status l
 Relay spawns one login shell at launch and drives each provider through its native tools:
 - Every child except `codex app-server` runs under a timeout, the server puts one on each request
 - Later children and file locations take the login shell's exports in place of the launch environment
-- Failed login shell reads stop launch and show in the menu bar extra and Settings
+- Failed login shell reads stop launch and show in the menu bar extra
+- Launch registers Relay as a login item while `SMAppService` reports it unregistered, so a login item turned off stays off
 
 ## [06]-[INTERFACE]
 
-Menu bar extra and Settings use system controls, semantic colors, and fonts:
+Menu bar extra uses system controls, semantic colors, and fonts:
 - Cards name their provider after the email, as one email can hold a Claude and an OpenAI account
 - Gauges dim after a failed usage read. A stored reading loads as current unless the account requires sign-in
 - Windows past their reset show no reading and block nothing until the next read
 - Past sign-in expiry shows as the card note, a future one as the card date
 - Cards marked for sign-in state the cause: no login, a login the tool ended, or another account
+- Cards marked for sign-in or past sign-in expiry swap the provider glyph for an account symbol that starts browser sign-in
+- Status row below the cards shows a pending or refused sign-in and the last Antigravity notice
+- Context menus end with Add Account and Quit Relay below a divider, cards adding reorder and removal above it
 
 ## [07]-[TELEMETRY]
 
@@ -99,9 +109,9 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - File records are OpenTelemetry log records as JSON lines, `info` and above for `Relay` scopes and `warn` and above for every other scope
 - Files rotate to `.1` through `.7` at 8 MiB or 45 days, and a rotated file older than 45 days is deleted, as a login lasts 30
 - Launch logs each Claude account's store by Keychain service, login state, token expiry, and login end, and each login moved from another directory
-- `Account marked for sign-in` and `Account connected` state each sign-in change with its cause
+- `account marked for sign-in` and `account connected` state each sign-in change with its cause
 - Records hold every value whole in a file readable by its owner alone, and OTLP log export writes `<private>` for each value not marked public
-- Failed account operations log once per account, operation, and cause, and `Account failure cleared` states repeats once a usage read succeeds
+- Failed account operations log once per account, operation, and cause, and `account failure cleared` states repeats once a usage read succeeds
 - Account operations run in a span and an Instruments signpost interval named by the operation
 - MetricKit hang, CPU exception, disk write, and launch reports log pid, bundle id, and version
 - MetricKit crash and daily metric reports log those fields and the whole report under `report`
@@ -109,7 +119,8 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - `codex app-server` standard error logs at `debug` under `Relay.CodexClient`, drained after the connection ends to keep a failing server's last lines
 - Account state sits in `Application Support/app.rasm.relay`, named by the bundle identifier
 - Defaults keys `log.level`, `log.filter`, `log.target`, `output.dir`, `log.size`, `log.age`, `log.backups`, and `state.dir` set each value
-- `defaults write app.rasm.relay <key> <value>` sets a key, with `-int` before the value of `log.size`, `log.age`, and `log.backups` and `-array` before the values of `log.filter`, or environment variable `RELAY_<KEY>` (`RELAY_LOG_LEVEL`) sets it
+- `defaults write app.rasm.relay <key> <value>` sets a key, or environment variable `RELAY_<KEY>` (`RELAY_LOG_LEVEL`) sets it
+- `log.size`, `log.age`, and `log.backups` values take `-int`, and `log.filter` values take `-array`
 - `log.level` and `log.filter` apply while Relay runs
 - `OTEL_LOGS_EXPORTER`, `OTEL_METRICS_EXPORTER`, and `OTEL_TRACES_EXPORTER` in the environment or defaults each start one signal's OTLP export
 - Quitting waits 1 second for the last OTLP batch

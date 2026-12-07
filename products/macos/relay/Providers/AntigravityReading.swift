@@ -32,10 +32,10 @@ nonisolated struct AntigravityReading: Sendable {
 
         var label: String {
             switch self {
-                case .geminiWeekly: "Gemini Weekly"
+                case .geminiWeekly: "Gemini weekly"
                 case .geminiFiveHour: "Gemini 5h"
-                case .thirdPartyWeekly: "Claude & GPT Weekly"
-                case .thirdPartyFiveHour: "Claude & GPT 5h"
+                case .thirdPartyWeekly: "Claude and GPT weekly"
+                case .thirdPartyFiveHour: "Claude and GPT 5h"
             }
         }
 

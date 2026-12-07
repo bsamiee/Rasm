@@ -111,7 +111,7 @@ actor ClaudeClient: ProviderClient {
             let store = privateStore(id)
             do throws(AccountFailure) {
                 let moved = try await ClaudeCredentialStore.withLock(directories: [store.directory]) { () async throws(AccountFailure) in try await source.moveItems(to: store) }
-                if moved { logger.notice("Moved Claude login", metadata: Provider.claude.metadata(id, ["from": "\(source.service, privacy: .public)", "to": "\(store.service, privacy: .public)"])) }
+                if moved { logger.notice("moved Claude login", metadata: Provider.claude.metadata(id, ["from": "\(source.service, privacy: .public)", "to": "\(store.service, privacy: .public)"])) }
             } catch {
                 settled = false
                 logger.error("Claude login move failed", error: error, metadata: Provider.claude.metadata(id, ["from": "\(source.service, privacy: .public)"]))
@@ -129,7 +129,7 @@ actor ClaudeClient: ProviderClient {
                     "tokenExpires": content.token?.expires.map { (expiry: Date) -> Logger.MetadataValue in "\(expiry.formatted(.iso8601), privacy: .public)" },
                     "loginEnds": content.token?.loginEnds.map { (end: Date) -> Logger.MetadataValue in "\(end.formatted(.iso8601), privacy: .public)" },
                 ]
-                logger.info("Read Claude store", metadata: fields.merging(facts.compactMapValues(\.self)) { stated, _ in stated })
+                logger.info("read Claude store", metadata: fields.merging(facts.compactMapValues(\.self)) { stated, _ in stated })
             } catch {
                 logger.error("Claude store read failed", error: error, metadata: fields)
             }
@@ -152,7 +152,7 @@ actor ClaudeClient: ProviderClient {
                 return true
             }
             logger.notice(
-                written ? "Saved credential to private store after outside sign-in" : "Kept newer private store credential after outside sign-in",
+                written ? "saved credential to private store after outside sign-in" : "kept newer private store credential after outside sign-in",
                 metadata: Provider.claude.metadata(account.id, ["service": "\(store.service, privacy: .public)"]),
             )
         }
@@ -179,7 +179,7 @@ actor ClaudeClient: ProviderClient {
             if let duplicate = try await copy.read()[case: \.credential], duplicate.token.accessToken == current {
                 try await active.writeAccount(duplicate.account)
                 try await copy.deleteItem()
-                logger.notice("Restored active account file from duplicate and deleted it", metadata: Provider.claude.metadata(id))
+                logger.notice("restored active account file from duplicate, deleted duplicate", metadata: Provider.claude.metadata(id))
             }
         }
         try await writePendingSwitch(nil)
@@ -230,7 +230,7 @@ actor ClaudeClient: ProviderClient {
                 throw error.releasing(await Result { () async throws(AccountFailure) in try await self.finish(pending) })
             }
             self.logger.notice(
-                "Switched active store to account",
+                "switched active store to account",
                 metadata: Provider.claude.metadata(account.id, ["outgoingSaved": .stringConvertible(outgoingCredential != nil), "activeItemReplaced": .stringConvertible(activeCredential == nil)]),
             )
             return entering
@@ -241,20 +241,14 @@ actor ClaudeClient: ProviderClient {
 
     // --- [SIGN_IN]
 
-    func signIn(_ target: SignInTarget, codes: AsyncStream<String>) async throws(AccountFailure) -> AccountIdentity {
+    func signIn(_ target: SignInTarget) async throws(AccountFailure) -> AccountIdentity {
         let (store, expected): (ClaudeCredentialStore, AccountIdentity?) =
             switch target {
                 case .newAccount(let id): (privateStore(id), nil)
                 case .account(let account, let isActive): (store(for: account, isActive: isActive), account.identity)
             }
         let email: [String] = expected.map { identity in ["--email", identity.email] } ?? []
-        try await run(
-            Arguments(["auth", "login", "--claudeai"] + email),
-            store: store,
-            within: .seconds(300),
-            output: .discarded,
-            input: .sequence(codes.prefix(1).map { code in Data((code + "\n").utf8) }),
-        )
+        try await run(Arguments(["auth", "login", "--claudeai"] + email), store: store, within: .seconds(300), output: .discarded)
         let held = try await credential(in: store)
         guard expected.map(held.identity.isSameAccount(as:)) ?? true else {
             throw AccountFailure(subject: store.service, reason: .signInRequired(.otherAccount)).releasing(
@@ -326,7 +320,7 @@ actor ClaudeClient: ProviderClient {
         return try await withTaskCancellationHandler {
             await read.value
         } onCancel: { [logger] in
-            if token.refreshesSoon { logger.debug("Usage read near token expiry runs past cancel", metadata: ["service": "\(store.service, privacy: .public)"]) } else { read.cancel() }
+            if token.refreshesSoon { logger.debug("usage read near token expiry runs past cancel", metadata: ["service": "\(store.service, privacy: .public)"]) } else { read.cancel() }
         }
         .get()
     }
@@ -337,7 +331,6 @@ actor ClaudeClient: ProviderClient {
         store: ClaudeCredentialStore,
         within timeout: Duration,
         output: Output,
-        input: some InputProtocol = .none,
     ) async throws(AccountFailure) -> Output.OutputType {
         try store.directory.createDirectory()
         let invocation = Configuration(
@@ -347,7 +340,7 @@ actor ClaudeClient: ProviderClient {
             platformOptions: .session(shutDownWithin: .seconds(2)),
         )
         do throws(ProcessFailure) {
-            return try await invocation.run(input: input, output: output, error: .string(limit: 1 << 20), within: timeout) { _ in }.standardOutput
+            return try await invocation.run(input: .none, output: output, error: .string(limit: 1 << 20), within: timeout) { _ in }.standardOutput
         } catch {
             throw AccountFailure(.claude, child: error)
         }

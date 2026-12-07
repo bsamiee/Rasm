@@ -1,8 +1,6 @@
 import AppKit
 import CasePathsCore
-import Logging
 import Processes
-import Sparkle
 import SwiftUI
 
 // --- [VIEWS] ---------------------------------------------------------------------------
@@ -15,7 +13,7 @@ struct AccountRemovalAlert: ViewModifier {
 
     static func canRemove(_ model: AccountModel?, store: AccountStore) -> Bool {
         guard let model, !model.isBusy else { return false }
-        return model.account.provider != .antigravity || (!store.isReadingAntigravity && store.authentication?.provider != .antigravity)
+        return model.account.provider != .antigravity || (!store.isReadingAntigravity && store.signingIn != .antigravity)
     }
 
     func body(content: Content) -> some View {
@@ -27,13 +25,43 @@ struct AccountRemovalAlert: ViewModifier {
             let email = model.account.identity.email
             let tool = model.account.provider.tool
             if model.account.provider == .antigravity {
-                Text("Relay will stop tracking usage for \(email).")
+                Text("Relay stops tracking \(email).")
             } else if model.isActive {
-                Text("Removal deletes \(email) credential and signs \(tool) out")
+                Text("Relay deletes the credential for \(email) and signs \(tool) out.")
             } else {
-                Text("Removal deletes \(email) credential")
+                Text("Relay deletes the credential for \(email).")
             }
         }
+    }
+}
+
+struct AddAccountMenu: View {
+    let store: AccountStore
+
+    var body: some View {
+        Menu("Add Account") {
+            ForEach(Provider.allCases, id: \.self) { provider in
+                Button {
+                    store.addAccount(provider)
+                } label: {
+                    Label(provider.name, image: provider.symbol)
+                }
+            }
+        }
+        .disabled(!store.canAddAccount)
+    }
+}
+
+struct RelayMenuItems: View {
+    let store: AccountStore?
+
+    var body: some View {
+        if let store {
+            AddAccountMenu(store: store)
+            Divider()
+        }
+        Button("Quit Relay") { NSApplication.shared.terminate(nil) }
+            .keyboardShortcut("q", modifiers: .command)
     }
 }
 
@@ -52,17 +80,15 @@ struct AccountMenuItems: View {
         Divider()
         Button(AccountRemovalAlert.title, role: .destructive, action: remove)
             .disabled(!AccountRemovalAlert.canRemove(model, store: store))
+        Divider()
+        RelayMenuItems(store: store)
     }
 }
 
 struct MenuBarExtraContent: View {
     let store: Result<AccountStore, ProcessFailure>?
-    let updater: SPUUpdater
 
-    @Environment(\.openWindow) private var openWindow: OpenWindowAction
-    @Environment(\.dismiss) private var dismiss: DismissAction
     @State private var accountToRemove: AccountModel?
-    @State private var canCheckForUpdates: Bool = false
 
     var body: some View {
         VStack(spacing: 8) {
@@ -74,30 +100,13 @@ struct MenuBarExtraContent: View {
             .fixedSize(horizontal: false, vertical: true)
             .scrollBounceBehavior(.basedOnSize)
 
-            HStack {
-                Spacer()
-                Menu {
-                    Button("Settings", action: showSettings)
-                        .keyboardShortcut(",", modifiers: .command)
-                    Button("Check for Updates…", action: updater.checkForUpdates)
-                        .disabled(!canCheckForUpdates)
-                    Divider()
-                    Button("Quit Relay") { NSApplication.shared.terminate(nil) }
-                        .keyboardShortcut("q", modifiers: .command)
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.body)
-                }
-                .menuIndicator(.hidden)
-                .buttonStyle(.accessoryBar)
-                .accessibilityLabel("Relay menu")
-            }
-            .padding(.horizontal, 16)
+            if let store = store?[case: \.success] { StatusRow(store: store) }
         }
         .padding(.vertical, 16)
         .frame(width: 384)
+        .contentShape(.interaction, .rect)
+        .contextMenu { RelayMenuItems(store: store?[case: \.success]) }
         .background { MenuBarExtraToolTips() }
-        .onReceive(updater.publisher(for: \.canCheckForUpdates)) { canCheck in canCheckForUpdates = canCheck }
     }
 
     private func accounts(at now: Date) -> some View {
@@ -106,12 +115,12 @@ struct MenuBarExtraContent: View {
                 case .success(let store) where store.storageState != .loading:
                     VStack {
                         if store.accounts.isEmpty {
-                            Button("Add Account", action: showSettings)
-                                .disabled(!store.canAddAccount)
+                            AddAccountMenu(store: store)
+                                .fixedSize()
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
                         } else {
-                            AccountCards(store: store, now: now, showSettings: showSettings, accountToRemove: $accountToRemove)
+                            AccountCards(store: store, now: now, accountToRemove: $accountToRemove)
                         }
                     }
                     .onAppear { store.setMenuBarExtraVisible(true) }
@@ -125,17 +134,55 @@ struct MenuBarExtraContent: View {
             }
         }
     }
+}
 
-    private func showSettings() {
-        dismiss()
-        openWindow(id: RelayApp.settingsWindow)
-        Task(name: "Activate Relay") {
-            let reopened = await Result {
-                try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
+private struct StatusRow: View {
+    let store: AccountStore
+
+    var body: some View {
+        Group {
+            if let pending = store.authentication {
+                HStack(spacing: 8) {
+                    switch pending.phase {
+                        case .pending, .cancelling: ProgressView().controlSize(.small)
+                        case .refused: Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
+                    }
+                    Text(description(of: pending))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    let refused = pending.phase.is(\.refused)
+                    let help: LocalizedStringKey = refused ? "Dismiss" : "Cancel sign-in"
+                    Button {
+                        if refused { store.dismissAuthentication() } else { store.cancelAuthentication() }
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.accessoryBar)
+                    .disabled(pending.phase.is(\.cancelling))
+                    .accessibilityLabel(Text(help))
+                    .help(Text(help))
+                }
+            } else if let notice = store.antigravityNotice {
+                Label(notice, systemImage: "exclamationmark.circle")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if case .failure(let error) = reopened {
-                Logger(label: String(reflecting: Self.self)).error("Relay activation failed", error: error)
-            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
+    }
+
+    private func description(of pending: AuthenticationPresentation) -> String {
+        switch pending.phase {
+            case .pending:
+                store.accounts.first { model in model.account.id == pending.id }
+                    .map { model in "Sign in as \(model.account.identity.email) in browser" } ?? "Sign in to \(pending.provider.name) in browser"
+            case .cancelling: "Canceling sign-in"
+            case .refused(.differentAccount(let email, .none)): "Signed-in account is not \(email)"
+            case .refused(.differentAccount(let email, let actual?)): "Signed in as \(actual), not \(email)"
+            case .refused(.alreadyConnected(let email)): "\(email) is already connected"
+            case .refused(.failure(let error)): error.localizedDescription
         }
     }
 }
@@ -160,7 +207,6 @@ private struct AccountCards: View {
 
     let store: AccountStore
     let now: Date
-    let showSettings: () -> Void
     @Binding var accountToRemove: AccountModel?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion: Bool
@@ -178,7 +224,7 @@ private struct AccountCards: View {
                 let id = model.account.id
                 let lifted = drag?.id == id
                 let displacement = drag?.offset(at: index) ?? 0
-                AccountCard(model: model, store: store, now: now, showSettings: showSettings, remove: { accountToRemove = model })
+                AccountCard(model: model, store: store, now: now, remove: { accountToRemove = model })
                     .background {
                         if lifted {
                             RoundedRectangle(cornerRadius: 8)
@@ -235,16 +281,18 @@ private struct AccountCard: View {
     let model: AccountModel
     let store: AccountStore
     let now: Date
-    let showSettings: () -> Void
     let remove: () -> Void
 
+    private var expiredSignIn: Date? {
+        model.usage.usage?.signInExpiresAt.flatMap { expiry in expiry <= now ? expiry : nil }
+    }
+
     private var note: String? {
-        let expired = model.usage.usage?.signInExpiresAt.flatMap { expiry in expiry <= now ? expiry : nil }
         let parts: [String?] =
-            switch (model.signIn, model.usage.usage, expired) {
+            switch (model.signIn, model.usage.usage, expiredSignIn) {
                 case (_, _, .some(let expiry)), (.expired(let expiry), _, .none): ["Sign-in expired \(expiry.formatted(.monthDay))"]
-                case (.missing, _, .none): ["Sign in required"]
-                case (.ended, _, .none): ["Login ended by \(model.account.provider.tool)"]
+                case (.missing, _, .none): ["Signed out"]
+                case (.ended, _, .none): ["Signed out by \(model.account.provider.tool)"]
                 case (.otherAccount, _, .none): ["Signed in to another account"]
                 case (.none, .none, .none): []
                 case (.none, .some(let reading), .none):
@@ -289,30 +337,40 @@ private struct AccountCard: View {
     }
 
     private var providerGlyph: some View {
-        let isAntigravity = model.account.provider == .antigravity
-        let canActivate = model.canActivate && (!isAntigravity || store.canAddAccount)
-        let help: LocalizedStringKey =
-            switch (model.isActive, isAntigravity) {
-                case (true, _): "Active account"
-                case (false, true): "Switch account with Google sign-in"
-                case (false, false): "Switch account"
+        let requiresSignIn = model.signIn != nil || expiredSignIn != nil
+        let (help, action): (LocalizedStringKey, (@MainActor () -> Void)?) =
+            switch (requiresSignIn, model.isActive, model.account.provider) {
+                case (true, _, _): ("Sign in", store.canSignIn(model) ? signIn : nil)
+                case (false, true, _): ("Active account", {})
+                case (false, false, .antigravity): ("Switch account with Google sign-in", store.canActivate(model) ? activate : nil)
+                case (false, false, .claude), (false, false, .openAI): ("Switch account", store.canActivate(model) ? activate : nil)
             }
         return Button {
-            guard !model.isActive, canActivate else { return }
-            store.activate(model.account.id)
-            if isAntigravity { showSettings() }
+            action?()
         } label: {
-            Image(model.account.provider.symbol)
+            if requiresSignIn {
+                Image(systemName: "person.crop.circle").imageScale(.large)
+            } else {
+                Image(model.account.provider.symbol)
+            }
         }
         .buttonStyle(.accessoryBar)
         .foregroundStyle(model.isActive ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-        .disabled(!model.isActive && !canActivate)
+        .disabled(action == nil)
         .overlay(alignment: .center) {
-            if model.running?.kind == .activate { ProgressView().controlSize(.mini) }
+            if let kind = model.running?.kind, [.activate, .signIn].contains(kind) { ProgressView().controlSize(.mini) }
         }
         .accessibilityLabel(model.account.provider.name)
         .accessibilityAddTraits(model.isActive ? .isSelected : [])
         .help(Text(help))
+    }
+
+    private func activate() {
+        store.activate(model.account.id)
+    }
+
+    private func signIn() {
+        store.signIn(model.account.id)
     }
 
     @ViewBuilder

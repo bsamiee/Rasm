@@ -244,12 +244,12 @@ nonisolated enum AntigravitySettingsFailure: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-            case .disabled: "The Antigravity CLI status line is disabled in its settings."
-            case .changed(nil): "Antigravity CLI settings changed during setup. Try again."
-            case .changed(let backup?): "Antigravity CLI settings changed during setup. The displaced settings are saved at \(backup.path(percentEncoded: false))."
-            case .helperMissing: "Relay’s Antigravity capture helper is missing."
-            case .invalidDocument: "Antigravity CLI settings must be a JSON object."
-            case .invalidStatusLine: "Antigravity CLI status line settings are unreadable."
+            case .disabled: "Antigravity CLI status line is disabled in its settings"
+            case .changed(nil): "Antigravity CLI settings changed during setup, try again"
+            case .changed(let backup?): "Antigravity CLI settings changed during setup, displaced settings saved at \(backup.path(percentEncoded: false))"
+            case .helperMissing: "Relay’s Antigravity capture helper is missing"
+            case .invalidDocument: "Antigravity CLI settings must be a JSON object"
+            case .invalidStatusLine: "Antigravity CLI status line settings are unreadable"
         }
     }
 }

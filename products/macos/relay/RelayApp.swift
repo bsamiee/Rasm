@@ -5,6 +5,7 @@ import Logging
 import Observation
 import Processes
 import ServiceLifecycle
+import ServiceManagement
 import Subprocess
 import SwiftUI
 import Telemetry
@@ -13,37 +14,17 @@ import Telemetry
 
 @main
 struct RelayApp: App {
-    static let settingsWindow: String = "settings"
-
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate: AppDelegate
-    @SwiftUI.Environment(\.openWindow) private var openWindow: OpenWindowAction
     private let updater = SoftwareUpdate()
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarExtraContent(store: delegate.store, updater: updater.updater)
+            MenuBarExtraContent(store: delegate.store)
         } label: {
             Image(.mark)
                 .accessibilityLabel("Relay")
         }
         .menuBarExtraStyle(.window)
-
-        Window("Settings", id: Self.settingsWindow) {
-            switch delegate.store {
-                case .success(let store): SettingsView(store: store)
-                case .failure(let error): ContentUnavailableView("Relay Could Not Start", systemImage: "exclamationmark.triangle", description: Text(error.localizedDescription))
-                case .none: ProgressView().controlSize(.small)
-            }
-        }
-        .defaultSize(width: 680, height: 460)
-        .windowResizability(.contentMinSize)
-        .windowToolbarStyle(.unified)
-        .commands {
-            CommandGroup(replacing: .appSettings) {
-                Button("Settings") { openWindow(id: Self.settingsWindow) }
-                    .keyboardShortcut(",", modifiers: .command)
-            }
-        }
     }
 }
 
@@ -64,15 +45,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_: Notification) {
         NSApplication.shared.unhideWithoutActivation()
+        if SMAppService.mainApp.status == .notRegistered {
+            switch Result(catching: SMAppService.mainApp.register) {
+                case .success: logger.notice("registered login item")
+                case .failure(let error): logger.error("login item register failed", error: error)
+            }
+        }
         running = Task(name: "Telemetry") { [services, logger] in
-            do { try await services.run() } catch { logger.error("Telemetry services failed", error: error) }
+            do { try await services.run() } catch { logger.error("telemetry services failed", error: error) }
         }
         launch = Task(name: "Launch Relay") { [self] in
             switch await Result(catching: { () async throws(ProcessFailure) in try await Subprocess.Environment.loginShell(within: .seconds(5)) }).map(AccountStore.init(environment:)) {
-                case .failure(let failure) where failure.reason.is(\.cancelled): logger.info("Quit canceled launch during login shell read")
+                case .failure(let failure) where failure.reason.is(\.cancelled): logger.info("quit canceled launch during login shell read")
                 case .failure(let failure):
                     store = .failure(failure)
-                    logger.error("Login shell environment read failed", error: failure)
+                    logger.error("login shell environment read failed", error: failure)
                 case .success(let started):
                     store = .success(started)
                     started.start()

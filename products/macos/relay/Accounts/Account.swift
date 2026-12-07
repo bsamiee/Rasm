@@ -48,7 +48,6 @@ enum AccountOperation: Sendable {
     case refresh
     case activate
     case signIn
-    case signOut
     case remove
 
     var name: StaticString {
@@ -56,7 +55,6 @@ enum AccountOperation: Sendable {
             case .refresh: "Refreshing usage"
             case .activate: "Switching account"
             case .signIn: "Signing in"
-            case .signOut: "Signing out"
             case .remove: "Removing account"
         }
     }
@@ -64,7 +62,7 @@ enum AccountOperation: Sendable {
     var level: Logger.Level {
         switch self {
             case .refresh: .debug
-            case .activate, .signIn, .signOut, .remove: .notice
+            case .activate, .signIn, .remove: .notice
         }
     }
 }
@@ -72,7 +70,7 @@ enum AccountOperation: Sendable {
 nonisolated protocol ProviderClient: Actor {
     func activeIdentity(active: Account?) async throws(AccountFailure) -> AccountIdentity?
     func activate(_ account: Account, outgoing: Account?) async throws(AccountFailure) -> AccountIdentity
-    func signIn(_ target: SignInTarget, codes: AsyncStream<String>) async throws(AccountFailure) -> AccountIdentity
+    func signIn(_ target: SignInTarget) async throws(AccountFailure) -> AccountIdentity
     func signOut(_ account: Account, isActive: Bool) async throws(AccountFailure)
     func deletePrivateStore(id: UUID) async throws(AccountFailure)
     func usage(for account: Account, isActive: Bool) async throws(AccountFailure) -> AccountUsage
@@ -160,17 +158,14 @@ enum AuthenticationRefusal: Sendable {
 @CasePathable
 enum AuthenticationPhase: Sendable {
     case pending
-    case completing
     case refused(AuthenticationRefusal)
     case cancelling
 }
 
-struct AuthenticationPresentation: Identifiable, Sendable {
+struct AuthenticationPresentation: Sendable {
     let id: UUID
     let provider: Provider
     var phase: AuthenticationPhase
-    let startedAt: Date
-    let codes: AsyncStream<String>.Continuation
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -249,24 +244,24 @@ nonisolated struct AccountFailure: LocalizedError, CustomNSError, LockFailure {
             case .missing: "\(subject) missing"
             case .outOfRange: "\(subject) out of range"
             case .invalid(let causes): "\(subject) invalid: \(causes.errors.map(\.localizedDescription).joined(separator: ", "))"
-            case .unreadable: "Unreadable \(subject)"
+            case .unreadable: "\(subject) unreadable"
             case .filesystem(let error): "\(subject) access failed: \(error.localizedDescription)"
             case .notInstalled: "\(subject) not installed"
             case .process(let failure): failure.localizedDescription
             case .rpc(let failure): "\(subject) failed: \(failure.localizedDescription)"
-            case .lock(let failure) where failure.reason.is(\.alreadyLocked): "Credential update in progress, retry after it finishes"
+            case .lock(let failure) where failure.reason.is(\.alreadyLocked): "Credential update in progress, retry when finished"
             case .lock(let failure): failure.localizedDescription
             case .timedOut(let timeout): "\(subject) timed out after \(timeout.formatted(.units(width: .wide)))"
             case .cancelled: "\(subject) canceled"
             case .interactionNotAllowed: SecCopyErrorMessageString(errSecInteractionNotAllowed, nil) as String?
-            case .signInRequired(.missing): "\(subject) holds no login"
-            case .signInRequired(.ended): "\(subject) login ended"
-            case .signInRequired(.expired(let end)): "\(subject) login expired \(end.formatted(.iso8601))"
+            case .signInRequired(.missing): "\(subject) sign-in missing"
+            case .signInRequired(.ended): "\(subject) sign-in ended"
+            case .signInRequired(.expired(let end)): "\(subject) sign-in expired \(end.formatted(.iso8601))"
             case .signInRequired(.otherAccount): "\(subject) holds another account"
-            case .sealed: "\(subject) login sealed in overflow Keychain items"
+            case .sealed: "\(subject) sign-in sealed in overflow Keychain items"
             case .signInPageUnopened: "Could not open \(subject) sign-in page"
             case .signInRefused(let detail): ["\(subject) sign-in failed", detail].compactMap(\.self).joined(separator: ". ")
-            case .accountOnHold(let appeal): "\(subject) account on hold, view details or appeal at \(appeal.absoluteString)"
+            case .accountOnHold(let appeal): "\(subject) account on hold. View details or appeal at \(appeal.absoluteString)"
             case .activeAccountChanged: "Active \(subject) account changed"
             case .antigravitySettings(let error): error.localizedDescription
             case .usageUnavailable: "\(subject) could not fetch usage"

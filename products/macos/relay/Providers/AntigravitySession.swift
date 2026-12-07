@@ -1,5 +1,5 @@
-import AppKit
 import Applications
+import CasePathsCore
 import Concurrency
 import Darwin
 import Encoding
@@ -8,7 +8,6 @@ import Foundation
 import Processes
 import RPC
 import Subprocess
-import Synchronization
 import System
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -143,10 +142,12 @@ nonisolated struct AntigravitySession: Sendable {
         return (FileDescriptor(rawValue: master), FileDescriptor(rawValue: slave))
     }
 
-    // --- [AUTHENTICATION_STATUS]
+    // --- [ACP]
 
     private enum ACPMethod: String, Sendable {
         case initialize
+        case logout
+        case authenticate
         case listSessions = "session/list"
     }
 
@@ -179,30 +180,41 @@ nonisolated struct AntigravitySession: Sendable {
         let agentCapabilities: AgentCapabilities
     }
 
-    private typealias ACPConnection = RPCConnection<ACPMethod, RPCFailure>
+    private struct ACPAuthenticateParams: Encodable, Sendable {
+        let methodId = "oauth-personal"
+    }
+
+    private typealias ACPConnection = RPCConnection<ACPMethod, AccountFailure>
+
+    private func acp<Value: Sendable>(in directory: URL, timeout: Duration, _ body: (ACPConnection) async -> Value) async throws(AccountFailure) -> Value {
+        do {
+            return try await Subprocess.run(invocation(["acp"], in: directory), input: .inputWriter, output: .sequence, error: .discarded) { execution in
+                let input = execution.standardInputWriter
+                let value = await ACPConnection.run(
+                    reading: execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).map { line in Data(line.utf8) },
+                    writing: { line in _ = try await input.write(line) },
+                    timeout: timeout,
+                    handler: { _, _ throws(RPCError) in throw RPCError(code: ACPErrorCode.methodNotFound.rawValue, message: "Unsupported client method") },
+                    failure: { failure in AccountFailure(subject: Provider.antigravity.tool, reason: failure.reason.is(\.cancelled) ? .cancelled : .rpc(failure)) },
+                    body,
+                )
+                try await input.finish()
+                return value
+            }
+            .closureResult
+        } catch {
+            throw Self.processFailure(error)
+        }
+    }
+
+    // --- [AUTHENTICATION_STATUS]
 
     private static let authenticationCheckLimit: Duration = .seconds(4)
 
     private func requiresSignIn(in directory: URL) async -> Bool {
-        let invocation = invocation(["acp"], in: directory)
         let path = directory.path(percentEncoded: false)
-        let required = try? await Task.withTimeout(Self.authenticationCheckLimit) {
-            try Task.checkCancellation()
-            let result = try await Subprocess.run(invocation, input: .inputWriter, output: .sequence, error: .discarded) { execution in
-                let input = execution.standardInputWriter
-                return await ACPConnection.run(
-                    reading: execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).map { line in Data(line.utf8) },
-                    writing: { line in _ = try await input.write(line) },
-                    timeout: Self.authenticationCheckLimit,
-                    handler: { _, _ throws(RPCError) in throw RPCError(code: ACPErrorCode.methodNotFound.rawValue, message: "Unsupported client method") },
-                    failure: { $0 },
-                ) { connection in
-                    let missingSignIn = await Self.requiresSignIn(over: connection, matching: path)
-                    try? await input.finish()
-                    return missingSignIn
-                }
-            }
-            return result.terminationStatus.isSuccess && result.closureResult
+        let required = try? await Task.withTimeout(Self.authenticationCheckLimit) { () async throws(AccountFailure) in
+            try await acp(in: directory, timeout: Self.authenticationCheckLimit) { connection in await Self.requiresSignIn(over: connection, matching: path) }
         }
         return required ?? false
     }
@@ -212,80 +224,29 @@ nonisolated struct AntigravitySession: Sendable {
         guard let initialization = try? await connection.request(.initialize, params: params, returning: ACPInitialization.self),
             initialization.protocolVersion == params.protocolVersion, initialization.agentCapabilities.sessionCapabilities?.list != nil, !Task.isCancelled
         else { return false }
-        do throws(RPCFailure) {
+        do throws(AccountFailure) {
             try await connection.request(.listSessions, params: ["cwd": path])
             return false
         } catch {
-            guard error.subject == ACPMethod.listSessions.rawValue,
-                case .refused(let refusal) = error.reason
-            else { return false }
+            guard case .rpc(let failure) = error.reason, failure.subject == ACPMethod.listSessions.rawValue, case .refused(let refusal) = failure.reason else { return false }
             return refusal.code == ACPErrorCode.authenticationRequired.rawValue
         }
     }
 
     // --- [SIGN_IN]
 
-    func signIn(codes: AsyncStream<String>) async throws(AccountFailure) -> AntigravityReading {
+    func signIn() async throws(AccountFailure) -> AntigravityReading {
         try await inTemporaryDirectory { (directory: URL) async throws(AccountFailure) in
-            let invocation = invocation(["acp", "--login"], in: directory)
-            try await Task.withTimeout(Self.signInLimit, expired: AccountFailure(.antigravity, .timedOut(Self.signInLimit))) { () async throws(AccountFailure) in
-                do {
-                    let result = try await Subprocess.run(invocation, input: .inputWriter, output: .sequence, error: .discarded) { execution in
-                        try await Self.authorize(from: execution.standardOutput, writing: execution.standardInputWriter, codes: codes)
-                    }
-                    try Task.checkCancellation()
-                    guard result.terminationStatus.isSuccess else { throw AccountFailure(.antigravity, .signInRefused(reason: nil)) }
-                } catch {
-                    throw Self.processFailure(error)
+            try await acp(in: directory, timeout: Self.signInLimit) { connection in
+                await Result { () async throws(AccountFailure) in
+                    try await connection.request(.initialize, params: ACPInitializeParams())
+                    try await connection.request(.logout)
+                    try await connection.request(.authenticate, params: ACPAuthenticateParams())
                 }
             }
+            .get()
         }
         return try await reading()
-    }
-
-    private static func authorize(from output: SubprocessOutputSequence, writing input: StandardInputWriter, codes: AsyncStream<String>) async throws {
-        let (pages, page) = AsyncStream<URL>.makeStream(bufferingPolicy: .bufferingOldest(1))
-        let submitting = Mutex(false)
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask {
-                defer { page.finish() }
-                var offeredPage = false
-                for try await line in output.strings() {
-                    if !offeredPage, let url = Self.googleSignInPage(from: line) {
-                        offeredPage = true
-                        page.yield(url)
-                        page.finish()
-                    }
-                }
-                guard submitting.withLock({ $0 }) else {
-                    throw AccountFailure(.antigravity, Task.isCancelled ? .cancelled : .signInRefused(reason: nil))
-                }
-            }
-            group.addTask {
-                guard let url = await pages.first(where: { _ in true }) else { throw AccountFailure(.antigravity, Task.isCancelled ? .cancelled : .signInRefused(reason: nil)) }
-                try Task.checkCancellation()
-                guard await MainActor.run(body: { NSWorkspace.shared.open(url) }) else { throw AccountFailure(.antigravity, .signInPageUnopened) }
-                let code = await codes.first { value in
-                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return !trimmed.isEmpty && trimmed.utf8.count <= 8192 && trimmed.rangeOfCharacter(from: .controlCharacters) == nil
-                }
-                guard let code else { throw AccountFailure(.antigravity, .cancelled) }
-                try Task.checkCancellation()
-                submitting.withLock { $0 = true }
-                _ = try await input.write(code.trimmingCharacters(in: .whitespacesAndNewlines) + "\n")
-                try await input.finish()
-            }
-            for try await _ in group {}
-        }
-    }
-
-    private static func googleSignInPage(from line: String) -> URL? {
-        guard let url = URL(string: line.trimmingCharacters(in: .whitespaces)),
-            url.scheme == "https", url.host(percentEncoded: false) == "accounts.google.com",
-            url.user(percentEncoded: false) == nil, url.password(percentEncoded: false) == nil,
-            url.port == nil || url.port == 443
-        else { return nil }
-        return url
     }
 
     // --- [PROCESSES]

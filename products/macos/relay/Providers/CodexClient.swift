@@ -79,7 +79,7 @@ actor CodexClient: ProviderClient {
             guard active?.identity.map({ identity in outgoing?.identity.isSameAccount(as: identity) == true }) ?? (outgoing == nil) else { throw AccountFailure(.openAI, .activeAccountChanged) }
             if let outgoing, let active { try await active.data.write(to: CodexAuthFile.file(in: locations.codexHome(outgoing.id))) }
             try await saved.data.write(to: activeAuthFile)
-            logger.notice("Installed account auth file in active CODEX_HOME", metadata: Provider.openAI.metadata(account.id, ["outgoingSaved": .stringConvertible(outgoing != nil && active != nil)]))
+            logger.notice("installed account auth file in active CODEX_HOME", metadata: Provider.openAI.metadata(account.id, ["outgoingSaved": .stringConvertible(outgoing != nil && active != nil)]))
         }
         try CodexAuthFile.file(in: incoming).remove()
         return identity
@@ -87,7 +87,7 @@ actor CodexClient: ProviderClient {
 
     // --- [SIGN_IN]
 
-    func signIn(_ target: SignInTarget, codes _: AsyncStream<String>) async throws(AccountFailure) -> AccountIdentity {
+    func signIn(_ target: SignInTarget) async throws(AccountFailure) -> AccountIdentity {
         let (home, expected): (URL, AccountIdentity?) =
             switch target {
                 case .newAccount(let id): (locations.codexHome(id), nil)
@@ -99,7 +99,7 @@ actor CodexClient: ProviderClient {
             let started = try await connection.request(.accountLoginStart, params: CodexProtocol.LoginStartParams(), returning: CodexProtocol.LoginStarted.self)
             guard started.authUrl.scheme == "https", started.authUrl.host(percentEncoded: false) != nil else { throw AccountFailure(subject: "OpenAI sign-in page", reason: .missing) }
             guard NSWorkspace.shared.open(started.authUrl) else { throw AccountFailure(.openAI, .signInPageUnopened) }
-            self.logger.info("Opened OpenAI sign-in page", metadata: ["home": "\(home.path(percentEncoded: false), privacy: .private)"])
+            self.logger.info("opened OpenAI sign-in page", metadata: ["home": "\(home.path(percentEncoded: false), privacy: .private)"])
             let completion = await completions.first { received in received[case: \.success].map { completed in completed.loginId == started.loginId } ?? true }
             guard let completed = try completion?.get() else { throw AccountFailure(subject: "OpenAI sign-in", reason: .cancelled) }
             guard completed.success else { throw AccountFailure(.openAI, .signInRefused(reason: completed.error)) }
@@ -176,7 +176,7 @@ actor CodexClient: ProviderClient {
             let fields: Logger.Metadata = ["home": "\(home.path(percentEncoded: false), privacy: .private)", "executable": "\(executable.string, privacy: .private)"]
             do {
                 let status = try await Subprocess.run(invocation, input: .inputWriter, output: .sequence, error: .sequence) { execution in
-                    logger.info("Started codex app-server", metadata: fields.merging(["pid": "\(execution.processIdentifier, privacy: .public)"]) { _, stated in stated })
+                    logger.info("started codex app-server", metadata: fields.merging(["pid": "\(execution.processIdentifier, privacy: .public)"]) { _, stated in stated })
                     async let standardError: Void = {
                         do {
                             for try await line in execution.standardError.strings(separatedBy: .unicodeScalarSequence(["\n"]), bufferingPolicy: .unbounded) {
@@ -232,7 +232,7 @@ actor CodexClient: ProviderClient {
 
     private func stopServer(_ home: URL) async {
         guard let server = servers.removeValue(forKey: home) else { return }
-        logger.info("Stopping codex app-server", metadata: ["home": "\(home.path(percentEncoded: false), privacy: .private)"])
+        logger.info("stopping codex app-server", metadata: ["home": "\(home.path(percentEncoded: false), privacy: .private)"])
         server.task.cancel()
         await server.task.value
     }
