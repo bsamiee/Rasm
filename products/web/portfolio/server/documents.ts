@@ -1,17 +1,18 @@
 import { Engine } from '@rasm/database/engine';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
+import { Renderer } from '@rasm/web-hosting/html/renderer';
 import { Security } from '@rasm/web-hosting/http/security';
-import { Renderer } from '@rasm/web-hosting/react/renderer';
 import { Array, Effect, Match, Schema, SchemaGetter } from 'effect';
 import { HttpEffect, HttpRouter } from 'effect/http';
 import { HttpApiBuilder, HttpApiSchema } from 'effect/http-api';
+import { AtomRegistry } from 'effect/reactivity';
 import { SqlClient, SqlSchema } from 'effect/sql';
 import { Api, PlacementConflict, PreconditionFailed } from '#/model/api';
 import type { ImageAsset } from '#/model/asset';
 import { PortfolioData } from '#/model/portfolio';
 import { documents, generatedPaths, references, unavailable } from '#/server/catalog';
-import { sitePage } from '#/site/page.tsx';
+import { Site } from '#/site/site';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -135,7 +136,7 @@ const page = HttpRouter.add(
         function* () {
             const [{ data: published }, session] = yield* Effect.all([readDocument('published'), Identity.session], { concurrency: 'unbounded' });
             const csp = yield* resolvePageCsp(session);
-            return yield* Renderer.render(sitePage, { published, session }, csp === undefined ? {} : { csp });
+            return yield* Renderer.render(Site, { published, session }, { includeProps: true, ...(csp === undefined ? {} : { csp }) }).pipe(Effect.provide(AtomRegistry.layer));
         },
         Effect.catchTag('StorageError', unavailable),
         HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(Security.noStore(response))),

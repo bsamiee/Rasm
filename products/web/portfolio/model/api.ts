@@ -74,4 +74,4 @@ const assetUrl = (id: keyof Assets['Service'], width?: number) => urls.assets.re
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Api, assetUrl, Bootstrap, PlacementConflict, PreconditionFailed, Recovery, Upload, UploadRefused };
+export { Api, assetUrl, Bootstrap, PlacementConflict, PreconditionFailed, Recovery, UploadRefused };

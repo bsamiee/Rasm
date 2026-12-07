@@ -1,8 +1,8 @@
-import { Array, Data, Effect, Equal, Function, Option, Queue, Schema, Stream, Struct } from 'effect';
-import { Atom, type AtomRegistry } from 'effect/reactivity';
+import { Array, type Cause, Data, Effect, Equal, Option, Queue, Schema, Stream, Struct } from 'effect';
+import { Mount } from 'effect/ui';
 import { Composition } from '#/model/placement';
 import { Entry } from '#/model/portfolio';
-import { editor, shown } from '#/site/state';
+import { SiteState } from '#/site/state';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,14 +20,38 @@ const Place = Data.taggedEnum<Place>();
 const top = Place.Anchor({ id: 'top' });
 const work = Place.Anchor({ id: 'work' });
 
+const NavigationAction = Schema.TaggedUnion({
+    JumpToEntry: { project: Entry.fields.id, composition: Schema.optional(Composition.fields.id) },
+    SelectComposition: { project: Entry.fields.id, composition: Schema.optional(Composition.fields.id) },
+});
+
+const NavigationEvent = Schema.TaggedUnion({
+    EditRequested: {},
+    HashChanged: { project: Schema.NullOr(Entry.fields.id), composition: Schema.optional(Composition.fields.id) },
+});
+
+const navigationMountArgs = {
+    entryIds: Schema.Array(Entry.fields.id),
+    editorOpen: Schema.Boolean,
+    selections: Schema.Record(Entry.fields.id, Composition.fields.id),
+    navSeq: Schema.Int,
+    navAction: Schema.NullOr(NavigationAction),
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const href = Place.$match({ Anchor: ({ id }) => `#${id}`, Project: ({ project, composition }) => Option.match(Schema.encodeOption(Position)({ project, composition }), { onNone: () => `#${work.id}`, onSome: (params) => `#${params}` }) });
+const href = Place.$match({
+    Anchor: ({ id }) => `#${id}`,
+    Project: ({ project, composition }) => Option.match(Schema.encodeOption(Position)({ project, composition }), { onNone: () => `#${work.id}`, onSome: (params) => `#${params}` }),
+});
+
 const read = (hash: string): Option.Option<Place> => {
     const text = hash.slice(1) || top.id;
     return Array.findFirst([top, work], ({ id }) => id === text).pipe(Option.orElse(() => Option.map(Schema.decodeOption(Position)(new URLSearchParams(text)), Place.Project)));
 };
+
 const project = (place: Option.Option<Place>) => place.pipe(Option.filter(Place.$is('Project')), Option.map(Struct.get('project')));
+
 const visit = (place: Place, mode: NavigationHistoryBehavior) => {
     const target = href(place);
     history.scrollRestoration = Place.$is('Project')(place) ? 'manual' : 'auto';
@@ -35,53 +59,32 @@ const visit = (place: Place, mode: NavigationHistoryBehavior) => {
         navigation.navigate(target, { history: mode, info: silent });
     }
 };
-const line = () => Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop);
-const observed = <A>(observe: (emit: (value: A) => void) => { readonly disconnect: () => void }) =>
-    Stream.callback<A>((queue) =>
-        Effect.acquireRelease(
-            Effect.sync(() => observe(Function.flow((value: A) => Queue.offerUnsafe(queue, value), Function.constVoid))),
-            (observer) => Effect.sync(() => observer.disconnect()),
-        ),
-    );
-const resized = (bar: HTMLElement) =>
-    Stream.merge(
-        observed<unknown>((emit) => {
-            const sized = new ResizeObserver(emit);
-            sized.observe(bar);
-            return sized;
-        }),
-        Stream.fromEventListener(globalThis, 'resize'),
-    );
-const crossed = (bar: HTMLElement, targets: readonly HTMLElement[]) =>
-    observed<readonly IntersectionObserverEntry[]>((emit) => {
-        document.documentElement.style.setProperty('--sticky-height', `${bar.getBoundingClientRect().height}px`);
-        const margin = line();
-        const crossing = new IntersectionObserver(emit, { rootMargin: `${-margin}px 0px ${margin + 1 - globalThis.innerHeight}px 0px` });
-        targets.forEach((target) => crossing.observe(target));
-        return crossing;
-    }).pipe(
-        Stream.scan(
-            () => new Set<Element>(),
-            (held, records) => held.union(new Set(records.filter(({ isIntersecting }) => isIntersecting).map(({ target }) => target))).difference(new Set(records.filter(({ isIntersecting }) => !isIntersecting).map(({ target }) => target))),
-        ),
-        Stream.drop(1),
+
+const line = () => Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+
+const shownComposition = (entry: Entry | undefined, stated: Composition['id'] | undefined) =>
+    Array.findFirst(entry?.compositions ?? [], ({ id }) => id === stated).pipe(
+        Option.orElse(() => Array.head(entry?.compositions ?? [])),
+        Option.map(Struct.get('id')),
     );
 
-// --- [SERVICES] ------------------------------------------------------------------------
+const toHashEvent = (hash: string, entryIds: readonly Entry['id'][]): typeof NavigationEvent.Type => {
+    const parsed = read(hash).pipe(
+        Option.filter(Place.$is('Project')),
+        Option.filter(({ project: id }) => entryIds.includes(id)),
+    );
+    return Option.match(parsed, {
+        onNone: () => ({ _tag: 'HashChanged', project: null }),
+        onSome: ({ project: id, composition }) => ({ _tag: 'HashChanged', project: id, ...(composition === undefined ? {} : { composition }) }),
+    });
+};
 
-const element = () =>
-    Atom.writable(
-        () => Option.none<HTMLElement>(),
-        (context, mounted: HTMLElement | null) => context.setSelf(Option.map(Option.fromNullOr(mounted), Equal.byReferenceUnsafe)),
-    ).pipe(Atom.keepAlive);
-const stickyBar = element();
-const workSection = element();
-const chapterSection = Atom.family((_: Entry['id']) => element());
-const selections = Atom.make<Readonly<Partial<Record<Entry['id'], Composition['id']>>>>({});
-const settle = (registry: AtomRegistry.AtomRegistry, from: Option.Option<Place>) => {
+const findChapter = (root: HTMLElement, id: Entry['id']): HTMLElement | null => root.querySelector<HTMLElement>(`[data-chapter-id="${CSS.escape(id)}"]`);
+
+const settleScroll = (root: HTMLElement, from: Option.Option<Place>) => {
     const destination = read(location.hash);
     const arrived = project(destination);
-    const mounted = Option.flatMap(arrived, (id) => registry.get(chapterSection(id)));
+    const mounted = Option.flatMap(arrived, (id) => Option.fromNullOr(findChapter(root, id)));
     Option.match(mounted, {
         onSome: (chapter) => {
             history.scrollRestoration = 'manual';
@@ -92,84 +95,188 @@ const settle = (registry: AtomRegistry.AtomRegistry, from: Option.Option<Place>)
         onNone: () => {
             if (!Option.exists(destination, Place.$is('Anchor'))) {
                 visit(work, 'replace');
-                Option.match(registry.get(workSection), { onNone: Function.constVoid, onSome: (section) => section.scrollIntoView(instant) });
+                root.querySelector<HTMLElement>(`#${work.id}`)?.scrollIntoView(instant);
             }
         },
     });
 };
-const fragment = Atom.make((get) => {
-    const listeners = new AbortController();
-    const settled = ({ from }: NavigationCurrentEntryChangeEvent) => settle(get.registry, read(new URL(from.url ?? location.href).hash));
-    navigation.addEventListener('currententrychange', () => get.setSelf(location.hash), { signal: listeners.signal });
-    navigation.addEventListener(
-        'navigate',
-        (event) => {
-            if (event.info === silent && event.canIntercept) {
-                event.intercept(silent);
-            }
-            if (event.info !== silent && event.hashChange) {
-                navigation.addEventListener('currententrychange', settled, { once: true, signal: listeners.signal });
-            }
+
+const disconnectObserver = (observer: IntersectionObserver) => {
+    observer.disconnect();
+};
+
+const makeSettledListener =
+    (root: HTMLElement) =>
+    ({ from }: NavigationCurrentEntryChangeEvent) =>
+        settleScroll(root, read(new URL(from.url ?? location.href).hash));
+
+const sameEntryIds = (next: readonly Entry['id'][], prev: readonly Entry['id'][]): boolean => next.length === prev.length && next.every((id, index) => id === prev[index]);
+
+const runNavigationAction = (root: HTMLElement, action: typeof NavigationAction.Type) => {
+    NavigationAction.match(action, {
+        SelectComposition: ({ project: id, composition }) => {
+            visit(Place.Project({ project: id, composition }), 'push');
         },
-        { signal: listeners.signal },
-    );
-    get.addFinalizer(() => listeners.abort());
-    return location.hash;
-}).pipe(Atom.withServerValue(() => ''));
-const entries = Atom.make((get) => new Map(get(shown).entries.map((entry) => [entry.id, entry] as const)));
-const position = Atom.make((get) => Option.filter(read(get(fragment)), Place.$is('Project')).pipe(Option.filter(({ project: id }) => get(entries).has(id))));
-const activeEntry = Atom.make((get) => Option.map(get(position), Struct.get('project'))).pipe(Atom.withServerValue(() => Option.none()));
-const shownComposition = (entry: Entry | undefined, stated: Composition['id'] | undefined) =>
-    Array.findFirst(entry?.compositions ?? [], ({ id }) => id === stated).pipe(
-        Option.orElse(() => Array.head(entry?.compositions ?? [])),
-        Option.map(Struct.get('id')),
-    );
-const selectedComposition = Atom.family((id: Entry['id']) =>
-    Atom.make((get) => shownComposition(get(entries).get(id), Option.filter(get(position), ({ project: current }) => current === id).pipe(Option.getOrUndefined)?.composition ?? get(selections)[id])).pipe(Atom.withServerValue((get) => shownComposition(get(entries).get(id), undefined))),
-);
-const selectComposition = Atom.writable(Function.constVoid, (context, { project: id, composition }: Position) => {
-    visit(Place.Project({ project: id, composition }), 'push');
-    context.set(selections, { ...context.get(selections), ...(composition !== undefined && { [id]: composition }) });
-});
-const jumpToEntry = Atom.writable(Function.constVoid, (context, { id }: Entry) => {
-    context.set(selectComposition, { project: id, composition: Option.getOrUndefined(context.get(selectedComposition(id))) });
-    Option.match(context.get(chapterSection(id)), {
-        onNone: Function.constVoid,
-        onSome: (chapter) => {
-            (chapter.ariaLabelledByElements ?? []).filter((heading) => heading instanceof HTMLElement).forEach((heading) => heading.focus({ preventScroll: true }));
-            chapter.scrollIntoView();
+        JumpToEntry: ({ project: id, composition }) => {
+            visit(Place.Project({ project: id, composition }), 'push');
+            const chapter = findChapter(root, id);
+            if (chapter !== null) {
+                chapter.querySelector<HTMLElement>('.chapter-title')?.focus({ preventScroll: true });
+                chapter.scrollIntoView();
+            }
         },
     });
-});
-const track = (registry: AtomRegistry.AtomRegistry, section: HTMLElement, held: ReadonlySet<Element>) => {
-    const current = Option.flatMap(registry.get(position), ({ project: id }) => registry.get(chapterSection(id)));
-    const pinned = Option.exists(current, (chapter) => chapter.getBoundingClientRect().top < globalThis.innerHeight && Math.ceil(globalThis.scrollY + globalThis.innerHeight) >= document.documentElement.scrollHeight);
-    if (registry.get(editor) !== 'open' && !pinned) {
-        const reached = Array.findLast(registry.get(shown).entries, (entry) => Option.exists(registry.get(chapterSection(entry.id)), (chapter) => held.has(chapter)));
-        visit(Option.match(reached, { onNone: () => (section.getBoundingClientRect().top > line() ? top : work), onSome: (entry) => Place.Project({ project: entry.id, composition: Option.getOrUndefined(registry.get(selectedComposition(entry.id))) }) }), 'replace');
-    }
 };
-const follow =
-    (registry: AtomRegistry.AtomRegistry, section: HTMLElement) =>
-    ([held, index]: readonly [ReadonlySet<Element>, number]) =>
-        Effect.sync(() => (index === 0 ? settle(registry, Option.none()) : track(registry, section, held)));
-const scrollTracking = Atom.make((get) =>
-    Option.match(Option.all({ bar: get(stickyBar), section: get(workSection) }), {
-        onNone: () => Effect.void,
-        onSome: ({ bar, section }) => {
-            const targets = [section, ...Array.getSomes(get(shown).entries.map((entry) => get(chapterSection(entry.id))))];
-            return resized(bar).pipe(
-                Stream.switchMap(() => crossed(bar, targets)),
-                Stream.zipWithIndex,
-                Stream.runForEach(follow(get.registry, section)),
+
+const MountSiteNavigation = Mount.makeStream('SiteNavigation', { args: navigationMountArgs }, (root: HTMLDivElement, initialArgs, changes) =>
+    Stream.unwrap(
+        Effect.gen(function* () {
+            const events = yield* Effect.acquireRelease(Queue.make<typeof NavigationEvent.Type, Cause.Done>(), Queue.shutdown);
+            const signal = yield* Effect.abortSignal;
+            const runtime = {
+                entryIds: initialArgs.entryIds,
+                editorOpen: initialArgs.editorOpen,
+                selections: initialArgs.selections,
+                lastNavSeq: initialArgs.navSeq,
+                held: new Set<Element>(),
+                crossing: Option.none<IntersectionObserver>(),
+                settledInitial: false,
+            };
+            const publishHash = () => {
+                Queue.offerUnsafe(events, toHashEvent(location.hash, runtime.entryIds));
+            };
+            if (new URLSearchParams(location.search).get(SiteState.edit.name) === SiteState.edit.value) {
+                Queue.offerUnsafe(events, { _tag: 'EditRequested' });
+            }
+            publishHash();
+            const onSettled = makeSettledListener(root);
+            navigation.addEventListener('currententrychange', publishHash, { signal });
+            navigation.addEventListener(
+                'navigate',
+                (event) => {
+                    if (event.info === silent && event.canIntercept) {
+                        event.intercept(silent);
+                    }
+                    if (event.info !== silent && event.hashChange) {
+                        navigation.addEventListener('currententrychange', onSettled, { once: true, signal });
+                    }
+                },
+                { signal },
             );
-        },
-    }),
+            const trackVisible = () => {
+                const section = root.querySelector<HTMLElement>(`#${work.id}`);
+                if (section === null || runtime.editorOpen) {
+                    return;
+                }
+                const currentProject = project(read(location.hash));
+                const currentChapter = Option.flatMap(currentProject, (id) => Option.fromNullOr(findChapter(root, id)));
+                const pinned = Option.exists(currentChapter, (chapter) => chapter.getBoundingClientRect().top < globalThis.innerHeight && Math.ceil(globalThis.scrollY + globalThis.innerHeight) >= document.documentElement.scrollHeight);
+                if (pinned) {
+                    return;
+                }
+                const reached = Array.findLast(runtime.entryIds, (id) => {
+                    const chapter = findChapter(root, id);
+                    return chapter !== null && runtime.held.has(chapter);
+                });
+                visit(
+                    Option.match(reached, {
+                        onNone: () => (section.getBoundingClientRect().top > line() ? top : work),
+                        onSome: (id) => Place.Project({ project: id, composition: runtime.selections[id] }),
+                    }),
+                    'replace',
+                );
+            };
+            const rebuildCrossing = () => {
+                Option.map(runtime.crossing, disconnectObserver);
+                runtime.crossing = Option.none();
+                runtime.held = new Set();
+                const bar = root.querySelector<HTMLElement>('.sticky-bar');
+                const section = root.querySelector<HTMLElement>(`#${work.id}`);
+                if (bar === null || section === null) {
+                    return;
+                }
+                document.documentElement.style.setProperty('--sticky-height', `${bar.getBoundingClientRect().height}px`);
+                const margin = line();
+                let seenInitial = false;
+                const observer = new IntersectionObserver(
+                    (records) => {
+                        for (const record of records) {
+                            if (record.isIntersecting) {
+                                runtime.held.add(record.target);
+                            } else {
+                                runtime.held.delete(record.target);
+                            }
+                        }
+                        if (!seenInitial) {
+                            seenInitial = true;
+                            if (!runtime.settledInitial) {
+                                runtime.settledInitial = true;
+                                settleScroll(root, Option.none());
+                            }
+                            return;
+                        }
+                        trackVisible();
+                    },
+                    { rootMargin: `${-margin}px 0px ${margin + 1 - globalThis.innerHeight}px 0px` },
+                );
+                observer.observe(section);
+                for (const id of runtime.entryIds) {
+                    const chapter = findChapter(root, id);
+                    if (chapter !== null) {
+                        observer.observe(chapter);
+                    }
+                }
+                runtime.crossing = Option.some(observer);
+            };
+            const releaseObservers = (sized: ResizeObserver) =>
+                Effect.sync(() => {
+                    sized.disconnect();
+                    Option.map(runtime.crossing, disconnectObserver);
+                });
+            const applyChange = (next: typeof initialArgs) =>
+                Effect.sync(() => {
+                    const entriesChanged = !sameEntryIds(next.entryIds, runtime.entryIds);
+                    runtime.entryIds = next.entryIds;
+                    runtime.editorOpen = next.editorOpen;
+                    runtime.selections = next.selections;
+                    if (entriesChanged) {
+                        rebuildCrossing();
+                    }
+                    if (next.navSeq > runtime.lastNavSeq && next.navAction !== null) {
+                        runtime.lastNavSeq = next.navSeq;
+                        runNavigationAction(root, next.navAction);
+                    }
+                });
+            yield* Effect.acquireRelease(
+                Effect.sync(() => {
+                    const bar = root.querySelector<HTMLElement>('.sticky-bar');
+                    const sized = new ResizeObserver(rebuildCrossing);
+                    if (bar !== null) {
+                        sized.observe(bar);
+                    }
+                    globalThis.addEventListener('resize', rebuildCrossing, { signal });
+                    rebuildCrossing();
+                    return sized;
+                }),
+                releaseObservers,
+            );
+            yield* changes.pipe(Stream.runForEach(applyChange), Effect.forkScoped);
+            return Stream.fromQueue(events);
+        }),
+    ),
 );
-const topHref = href(top);
-const workAnchor = { id: work.id, href: href(work) } as const;
-const entryHref = ({ id }: Entry) => href(Place.Project({ project: id }));
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const SiteNavigation = Object.assign(MountSiteNavigation, {
+    Action: NavigationAction,
+    Event: NavigationEvent,
+    shownComposition,
+    topHref: href(top),
+    workAnchor: { id: work.id, href: href(work) } as const,
+    entryHref: ({ id }: Entry) => href(Place.Project({ project: id })),
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { activeEntry, chapterSection, entryHref, jumpToEntry, scrollTracking, selectComposition, selectedComposition, stickyBar, topHref, workAnchor, workSection };
+export { SiteNavigation };

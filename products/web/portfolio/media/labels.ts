@@ -7,8 +7,17 @@ import type { Entry } from '#/model/portfolio';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const format = new Format({ locales: 'en' });
-const choiceLayout = { orientation: 'horizontal', radios: 3 } as const;
-const confirmation = { cancel: 'Keep', description: 'Source files stay in library. Published work changes on next publish', trigger: { className: 'button button-ghost' } } as const;
+const confirmation = {
+    cancelLabel: 'Keep',
+    description: 'Source files stay in library. Published work changes on next publish',
+    triggerClass: 'button button-ghost',
+    backdropClass: 'modal-backdrop',
+    viewportClass: 'modal-viewport',
+    popupClass: 'confirm-dialog',
+    actionsClass: 'confirm-actions',
+    cancelClass: 'button button-outline',
+    confirmClass: 'button',
+} as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,6 +31,22 @@ const descriptionLabel = ({ kind }: Composition['items'][number]) => (kind === '
 const compositionLabel = ({ items }: Composition) => format.list(items.map(placementTitle));
 const compositionCaption = ({ items }: Composition) => Option.liftPredicate(format.list(Array.filterMap(items, ({ caption }) => Result.fromNullishOr(caption, Function.constVoid))), String.isNonEmpty);
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Labels = {
+    confirmation,
+    compositionCaption,
+    compositionLabel,
+    descriptionLabel,
+    entryTitle,
+    format,
+    joinDetails,
+    literalOptions,
+    placementAlt,
+    placementTitle,
+    sheetLabel,
+} as const;
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { choiceLayout, compositionCaption, compositionLabel, confirmation, descriptionLabel, entryTitle, format, joinDetails, literalOptions, placementAlt, placementTitle, sheetLabel };
+export { Labels };

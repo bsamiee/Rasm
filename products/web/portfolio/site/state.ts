@@ -1,26 +1,61 @@
-import { Option, Schema } from 'effect';
-import { Atom } from 'effect/reactivity';
-import type { Bootstrap } from '#/model/api';
-import { Portfolio } from '#/model/portfolio';
+import { Session } from '@rasm/web-hosting/auth/session';
+import { Schema } from 'effect';
+import { Component, UiSchema } from 'effect/ui';
+import { Html } from 'effect/ui/html';
+import { PortfolioData } from '#/model/portfolio';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const edit = { name: 'edit', value: 'true' } as const;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-const bootstrap = Atom.make<Bootstrap>({ published: { portfolio: Portfolio.make({}), assets: {} }, session: 'signedOut' });
-const editing = Atom.searchParam(edit.name, { schema: Schema.Literal(edit.value) }).pipe(Atom.withServerValue(() => Option.none()));
-const requested = Atom.make((get) => get(bootstrap).session === 'allowed' && Option.isSome(get(editing))).pipe(Atom.withServerValue(() => false));
-const editor = Atom.writable<'idle' | 'open' | 'closed', 'open' | 'closed'>(
-    (get) => (get(requested) ? 'open' : 'idle'),
-    (context, view) => context.setSelf(view),
-).pipe(Atom.withServerValue(() => 'idle'));
-const revised = Atom.make(Option.none<Bootstrap['published']>());
-const preview = Atom.make(Option.none<Bootstrap['published']>());
-const published = Atom.make((get) => Option.getOrElse(get(revised), () => get(bootstrap).published));
-const shown = Atom.make((get) => Option.getOrElse(get(preview), () => get(published)).portfolio);
+const EditorView = Schema.Literals(['idle', 'open', 'closed']);
+
+const Shared = Schema.Struct({
+    published: PortfolioData,
+    session: Session,
+    reducedMotion: Schema.Boolean,
+});
+
+const SharedMessage = UiSchema.TaggedEnum({
+    PublishedRevised: { published: PortfolioData },
+    SetPreview: { preview: Schema.NullOr(PortfolioData) },
+    ClosedEditor: {},
+});
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const key = Component.sharedKey({
+    name: 'Site',
+    schema: Shared,
+    message: SharedMessage,
+    receives: ['PublishedRevised', 'SetPreview', 'ClosedEditor'],
+});
+
+const Provider = Html.component({
+    name: 'Site',
+    props: Shared,
+    model: Schema.Struct({}),
+    message: SharedMessage,
+    events: SharedMessage,
+    shares: {
+        key,
+        schema: Shared,
+        value: ({ props }) => props,
+        receives: ['PublishedRevised', 'SetPreview', 'ClosedEditor'],
+    },
+}).make({
+    init: () => ({}),
+    update: {
+        PublishedRevised: ($, message) => $.set($.model).emit(message),
+        SetPreview: ($, message) => $.set($.model).emit(message),
+        ClosedEditor: ($) => $.set($.model).emit(SharedMessage.ClosedEditor()),
+    },
+});
+
+const SiteState = { edit, EditorView, Shared, SharedMessage, key, Provider } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { bootstrap, edit, editor, preview, published, requested, revised, shown };
+export { SiteState };

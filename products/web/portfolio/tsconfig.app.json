@@ -5,7 +5,7 @@
         "lib": ["esnext", "dom"],
         "types": ["vite/client"]
     },
-    "include": ["site", "editor", "media", "model", ".storybook/preview.ts"],
+    "include": ["site", "editor", "media", "model"],
     "references": [
         {
             "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
@@ -14,7 +14,7 @@
             "path": "../../../libs/typescript/observability/telemetry"
         },
         {
-            "path": "../../../libs/typescript/web/react-controls/tsconfig.lib.json"
+            "path": "../../../libs/typescript/web/ui"
         },
         {
             "path": "../../../libs/typescript/data/object-storage/tsconfig.lib.json"
@@ -27,9 +27,6 @@
         },
         {
             "path": "../../../libs/typescript/developer/vite"
-        },
-        {
-            "path": "../../../tests/support/typescript"
         },
         {
             "path": "../../../libs/typescript/graphics/iconography"
