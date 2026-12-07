@@ -6,7 +6,7 @@ import docker from '@rasm/nx-docker';
 import { execute as clean } from '@rasm/nx/executors/clean';
 import { it, prependPath, taskGraph } from '@rasm/testing/nx';
 import { runCommands } from 'nx/src/executors/run-commands/run-commands.impl';
-import { describe, expect, onTestFinished, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -36,9 +36,6 @@ const SUITE = (folder: string, required: object, targets: readonly string[] = ['
 const homed = (home: string | undefined, cache?: string) => {
     vi.stubEnv('COLIMA_HOME', home);
     vi.stubEnv('CACHE_DIR', cache);
-    onTestFinished(() => {
-        vi.unstubAllEnvs();
-    });
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

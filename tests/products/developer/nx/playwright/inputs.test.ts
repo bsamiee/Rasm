@@ -67,11 +67,8 @@ describe('what test hashes', () => {
         await expect(hashed(workspace, graph)).resolves.toBeTypeOf('string');
     });
 
-    it('hashes a variable the config reads, and neither CI, which --forbid-only pins, nor a variable it never reads', async ({ workspace, onTestFinished }) => {
+    it('hashes a variable the config reads, and neither CI, which --forbid-only pins, nor a variable it never reads', async ({ workspace }) => {
         vi.stubEnv('PW_BASE_URL', 'http://one.example');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': 'module.exports = { forbidOnly: !!process.env.CI, use: { baseURL: process.env.PW_BASE_URL } };\n' }).graph(plugin);
 
         const [before, after, outside, unread] = await Promise.all([

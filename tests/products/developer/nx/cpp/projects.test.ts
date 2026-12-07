@@ -9,7 +9,7 @@ import { refused } from '@rasm/testing/errors';
 import { it as nx, replacePath, targetOptions } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
-import { describe, expect, onTestFinished, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import { configuredGraph, configureTrees, hostToolchain, presets, tree } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -174,9 +174,6 @@ describe('graph cache', () => {
 
     it('keys configure records by [tree, preset, $env] and prunes records of deleted presets', async ({ workspace }) => {
         vi.stubEnv('FIXTURE_VARIANT', 'one');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         const envPresets = JSON.stringify({
             version: 10,
             configurePresets: [

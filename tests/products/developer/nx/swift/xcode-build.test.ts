@@ -39,12 +39,9 @@ describe('live SwiftPM build and workspace scheme test execution', () => {
         }).toStrictEqual({ success: true, declared: 1, missing: [], files: before, hasCheck: false });
     });
 
-    it('passes every test the scheme lists through the run executor', async ({ ready: { root, graph, workspace }, onTestFinished }) => {
+    it('passes every test the scheme lists through the run executor', async ({ ready: { root, graph, workspace } }) => {
         vi.stubEnv('CFFIXED_USER_HOME', root);
         vi.stubEnv('XDG_CONFIG_HOME', join(root, '.config'));
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
 
         const { success } = await workspace.execute(runExecutor, graph, 'Fixture-Package', 'test');
 

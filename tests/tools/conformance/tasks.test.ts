@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import type { ProjectNodesWithFiles } from '@nx/conformance/testing';
 import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
 import rule from '@rasm/conformance/tasks';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { project, reported, violations } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -20,9 +20,6 @@ const checked = (...projects: readonly ProjectNodesWithFiles[]) => violations(ru
 
 const stubbed = (variable: string, value: string) => {
     vi.stubEnv(variable, value);
-    onTestFinished(() => {
-        vi.unstubAllEnvs();
-    });
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -18,17 +18,6 @@ import packageJson from '#/package.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ProfileEntry = typeof ProfileEntry.Type;
-type ProfileReport = typeof ProfileReport.Type;
-type ProfileTimings = typeof ProfileTimings.Type;
-type GraphRunMetrics = typeof GraphRunMetrics.Type;
-type AffectedMetrics = typeof AffectedMetrics.Type;
-type BatchMetrics = typeof BatchMetrics.Type;
-type Budgets = typeof Budgets.Type;
-type Baseline = typeof Baseline.Type;
-type Comparison = typeof Comparison.Type;
-type BenchmarkReport = typeof BenchmarkReport.Type;
-
 interface BatchSuite {
     readonly id: string;
     readonly executor: string;
@@ -59,23 +48,27 @@ const ComparisonTier = Schema.Literals(['deterministic', 'timing']);
 const ComparisonStatus = Schema.Literals(['pass', 'warn', 'fail']);
 const TaskStatus = Schema.Literals(['success', 'failure', 'skipped', 'local-cache-kept-existing', 'local-cache', 'remote-cache', 'stopped']);
 
-const ProfileEntry = Schema.Struct({
-    name: Schema.String,
-    durationMs: Schema.Finite,
-    source: Schema.Literals(['js', 'native']),
-    startTime: Schema.optionalKey(Schema.Finite),
-});
+class ProfileEntry extends Schema.Opaque<ProfileEntry>()(
+    Schema.Struct({
+        name: Schema.String,
+        durationMs: Schema.Finite,
+        source: Schema.Literals(['js', 'native']),
+        startTime: Schema.optionalKey(Schema.Finite),
+    }),
+) {}
 
-const ProfileReport = Schema.Struct({
-    pid: Schema.Int,
-    role: Schema.Literals(['main', 'plugin-worker', 'task-worker', 'daemon']),
-    command: Schema.String,
-    timestamp: Schema.String,
-    wallClockMs: Schema.Finite,
-    entries: Schema.Array(ProfileEntry),
-    gc: Schema.optionalKey(Schema.Struct({ totalMs: Schema.Finite, majorMs: Schema.Finite, count: Schema.Int })),
-    eventLoopDelay: Schema.optionalKey(Schema.Struct({ p50Ms: Schema.NullOr(Schema.Finite), p99Ms: Schema.NullOr(Schema.Finite), maxMs: Schema.NullOr(Schema.Finite) })),
-});
+class ProfileReport extends Schema.Opaque<ProfileReport>()(
+    Schema.Struct({
+        pid: Schema.Int,
+        role: Schema.Literals(['main', 'plugin-worker', 'task-worker', 'daemon']),
+        command: Schema.String,
+        timestamp: Schema.String,
+        wallClockMs: Schema.Finite,
+        entries: Schema.Array(ProfileEntry),
+        gc: Schema.optionalKey(Schema.Struct({ totalMs: Schema.Finite, majorMs: Schema.Finite, count: Schema.Int })),
+        eventLoopDelay: Schema.optionalKey(Schema.Struct({ p50Ms: Schema.NullOr(Schema.Finite), p99Ms: Schema.NullOr(Schema.Finite), maxMs: Schema.NullOr(Schema.Finite) })),
+    }),
+) {}
 
 const ProfileReportJson = Schema.fromJsonString(ProfileReport);
 
@@ -119,141 +112,159 @@ const HyperfineReport = Schema.fromJsonString(
     }),
 );
 
-const ProfileTimings = Schema.Struct({
-    jsWallClockMs: Schema.Finite,
-    codeLoading: Schema.Finite,
-    loadDefaultNxPlugins: Schema.Finite,
-    loadSpecifiedNxPlugins: Schema.Finite,
-    createProjectGraphAsync: Schema.Finite,
-    retrieveProjectConfigurations: Schema.Finite,
-    buildProjectConfigs: Schema.Finite,
-    createNodesMerge: Schema.Finite,
-    createDependencies: Schema.Finite,
-    writeCache: Schema.Finite,
-    hashMultipleTasks: Schema.Finite,
-    taskOrchestratorRunBatch: Schema.Finite,
-    taskExecution: Schema.Finite,
-    batchInvocations: Schema.Int,
-    gcTotalMs: Schema.Finite,
-    gcMajorMs: Schema.Finite,
-    gcCount: Schema.Int,
-    eldP99Ms: Schema.Finite,
-    pluginsLoad: Schema.Record(Schema.String, Schema.Finite),
-    pluginsCreateNodes: Schema.Record(Schema.String, Schema.Finite),
-    nativeSpans: Schema.Record(Schema.String, Schema.Finite),
-});
-
-const GraphRunMetrics = Schema.Struct({
-    command: Schema.String,
-    wallSeconds: Schema.Finite,
-    medianSeconds: Schema.Finite,
-    minSeconds: Schema.Finite,
-    maxSeconds: Schema.Finite,
-    stddevSeconds: Schema.Finite,
-    runs: Schema.Int,
-    userSeconds: Schema.Finite,
-    sysSeconds: Schema.Finite,
-    maxRssBytes: Schema.Int,
-    timingsMs: ProfileTimings,
-});
-
-const AffectedMetrics = Schema.Struct({
-    probeFile: Schema.String,
-    warmWallSeconds: Schema.Finite,
-    medianSeconds: Schema.Finite,
-    minSeconds: Schema.Finite,
-    maxSeconds: Schema.Finite,
-    runs: Schema.Int,
-    timingsMs: ProfileTimings,
-});
-
-const BatchMetrics = Schema.Struct({
-    id: Schema.String,
-    executor: Schema.String,
-    target: Schema.String,
-    projects: Schema.Array(Schema.String),
-    projectCount: Schema.Int,
-    wallSeconds: Schema.Finite,
-    medianSeconds: Schema.Finite,
-    tasksPerSecond: Schema.Finite,
-    batchInvocations: Schema.Int,
-    batchCollapseRatio: Schema.Finite,
-    taskOrchestratorRunBatchMs: Schema.Finite,
-    hashMultipleTasksMs: Schema.Finite,
-    maxRssBytes: Schema.Int,
-    criticalPathMs: Schema.optionalKey(Schema.Finite),
-    coordinatorOverheadMs: Schema.optionalKey(Schema.Finite),
-    unbatchedWallSeconds: Schema.optionalKey(Schema.Finite),
-    batchSpeedupRatio: Schema.optionalKey(Schema.Finite),
-});
-
-const Budgets = Schema.Struct({
-    schemaVersion: Schema.Int,
-    deterministic: Schema.Struct({
-        maxFalseInvalidations: Schema.Int,
-        maxReadmeAffectedTasks: Schema.Int,
-        minSingleLeafCacheHitRatePct: Schema.Finite,
-        maxOxlintBatchInvocations: Schema.Int,
+class ProfileTimings extends Schema.Opaque<ProfileTimings>()(
+    Schema.Struct({
+        jsWallClockMs: Schema.Finite,
+        codeLoading: Schema.Finite,
+        loadDefaultNxPlugins: Schema.Finite,
+        loadSpecifiedNxPlugins: Schema.Finite,
+        createProjectGraphAsync: Schema.Finite,
+        retrieveProjectConfigurations: Schema.Finite,
+        buildProjectConfigs: Schema.Finite,
+        createNodesMerge: Schema.Finite,
+        createDependencies: Schema.Finite,
+        writeCache: Schema.Finite,
+        hashMultipleTasks: Schema.Finite,
+        taskOrchestratorRunBatch: Schema.Finite,
+        taskExecution: Schema.Finite,
+        batchInvocations: Schema.Int,
+        gcTotalMs: Schema.Finite,
+        gcMajorMs: Schema.Finite,
+        gcCount: Schema.Int,
+        eldP99Ms: Schema.Finite,
+        pluginsLoad: Schema.Record(Schema.String, Schema.Finite),
+        pluginsCreateNodes: Schema.Record(Schema.String, Schema.Finite),
+        nativeSpans: Schema.Record(Schema.String, Schema.Finite),
     }),
-    timing: Schema.Struct({
-        maxRegressionMultiplier: Schema.Finite,
-        nxShowProjectsWarmMaxSeconds: Schema.Finite,
-        nxShowProjectsColdMaxSeconds: Schema.Finite,
-        nxShowProjectsColdMaxRssBytes: Schema.Int,
-        nxAffectedWarmMaxSeconds: Schema.Finite,
-        checkOxlintSample20MaxSeconds: Schema.Finite,
+) {}
+
+class GraphRunMetrics extends Schema.Opaque<GraphRunMetrics>()(
+    Schema.Struct({
+        command: Schema.String,
+        wallSeconds: Schema.Finite,
+        medianSeconds: Schema.Finite,
+        minSeconds: Schema.Finite,
+        maxSeconds: Schema.Finite,
+        stddevSeconds: Schema.Finite,
+        runs: Schema.Int,
+        userSeconds: Schema.Finite,
+        sysSeconds: Schema.Finite,
+        maxRssBytes: Schema.Int,
+        timingsMs: ProfileTimings,
     }),
-});
+) {}
+
+class AffectedMetrics extends Schema.Opaque<AffectedMetrics>()(
+    Schema.Struct({
+        probeFile: Schema.String,
+        warmWallSeconds: Schema.Finite,
+        medianSeconds: Schema.Finite,
+        minSeconds: Schema.Finite,
+        maxSeconds: Schema.Finite,
+        runs: Schema.Int,
+        timingsMs: ProfileTimings,
+    }),
+) {}
+
+class BatchMetrics extends Schema.Opaque<BatchMetrics>()(
+    Schema.Struct({
+        id: Schema.String,
+        executor: Schema.String,
+        target: Schema.String,
+        projects: Schema.Array(Schema.String),
+        projectCount: Schema.Int,
+        wallSeconds: Schema.Finite,
+        medianSeconds: Schema.Finite,
+        tasksPerSecond: Schema.Finite,
+        batchInvocations: Schema.Int,
+        batchCollapseRatio: Schema.Finite,
+        taskOrchestratorRunBatchMs: Schema.Finite,
+        hashMultipleTasksMs: Schema.Finite,
+        maxRssBytes: Schema.Int,
+        criticalPathMs: Schema.optionalKey(Schema.Finite),
+        coordinatorOverheadMs: Schema.optionalKey(Schema.Finite),
+        unbatchedWallSeconds: Schema.optionalKey(Schema.Finite),
+        batchSpeedupRatio: Schema.optionalKey(Schema.Finite),
+    }),
+) {}
+
+class Budgets extends Schema.Opaque<Budgets>()(
+    Schema.Struct({
+        schemaVersion: Schema.Int,
+        deterministic: Schema.Struct({
+            maxFalseInvalidations: Schema.Int,
+            maxReadmeAffectedTasks: Schema.Int,
+            minSingleLeafCacheHitRatePct: Schema.Finite,
+            maxOxlintBatchInvocations: Schema.Int,
+        }),
+        timing: Schema.Struct({
+            maxRegressionMultiplier: Schema.Finite,
+            nxShowProjectsWarmMaxSeconds: Schema.Finite,
+            nxShowProjectsColdMaxSeconds: Schema.Finite,
+            nxShowProjectsColdMaxRssBytes: Schema.Int,
+            nxAffectedWarmMaxSeconds: Schema.Finite,
+            checkOxlintSample20MaxSeconds: Schema.Finite,
+        }),
+    }),
+) {}
 
 const BudgetsJson = Schema.fromJsonString(Budgets);
 
-const Baseline = Schema.Struct({
-    nxShowProjects: Schema.optionalKey(
-        Schema.Struct({
-            warm: Schema.optionalKey(Schema.Struct({ wallSeconds: Schema.Finite })),
-            cold: Schema.optionalKey(Schema.Struct({ wallSeconds: Schema.Finite, maxRssBytes: Schema.optionalKey(Schema.Int) })),
-        }),
-    ),
-    affected: Schema.optionalKey(Schema.Struct({ warmWallSeconds: Schema.Finite })),
-    checkOxlintSample20: Schema.optionalKey(Schema.Struct({ projects: Schema.String.pipe(Schema.Array, Schema.optionalKey), wallSeconds: Schema.Finite })),
-    batchExecutors: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ wallSeconds: Schema.Finite }))),
-});
+class Baseline extends Schema.Opaque<Baseline>()(
+    Schema.Struct({
+        nxShowProjects: Schema.optionalKey(
+            Schema.Struct({
+                warm: Schema.optionalKey(Schema.Struct({ wallSeconds: Schema.Finite })),
+                cold: Schema.optionalKey(Schema.Struct({ wallSeconds: Schema.Finite, maxRssBytes: Schema.optionalKey(Schema.Int) })),
+            }),
+        ),
+        affected: Schema.optionalKey(Schema.Struct({ warmWallSeconds: Schema.Finite })),
+        checkOxlintSample20: Schema.optionalKey(Schema.Struct({ projects: Schema.String.pipe(Schema.Array, Schema.optionalKey), wallSeconds: Schema.Finite })),
+        batchExecutors: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ wallSeconds: Schema.Finite }))),
+    }),
+) {}
 
 const BaselineJson = Schema.fromJsonString(Baseline);
 
-const Comparison = Schema.Struct({
-    metric: Schema.String,
-    tier: ComparisonTier,
-    unit: Schema.String,
-    current: Schema.Finite,
-    baseline: Schema.optionalKey(Schema.Finite),
-    budget: Schema.Finite,
-    direction: Schema.Literals(['max', 'min']),
-    deltaPct: Schema.optionalKey(Schema.Finite),
-    status: ComparisonStatus,
-});
-
-const BenchmarkReport = Schema.Struct({
-    schemaVersion: Schema.Int,
-    capturedAt: Schema.String,
-    git: Schema.Struct({ head: Schema.String }),
-    machine: Schema.Struct({
-        platform: Schema.String,
-        release: Schema.String,
-        nodeVersion: Schema.String,
-        cpuModel: Schema.String,
-        cpuCores: Schema.Int,
-        totalMemoryBytes: Schema.Int,
+class Comparison extends Schema.Opaque<Comparison>()(
+    Schema.Struct({
+        metric: Schema.String,
+        tier: ComparisonTier,
+        unit: Schema.String,
+        current: Schema.Finite,
+        baseline: Schema.optionalKey(Schema.Finite),
+        budget: Schema.Finite,
+        direction: Schema.Literals(['max', 'min']),
+        deltaPct: Schema.optionalKey(Schema.Finite),
+        status: ComparisonStatus,
     }),
-    projectGraph: Schema.Struct({ projects: Schema.Int, edges: Schema.Int, uniqueTargets: Schema.Int, targetInstances: Schema.Int }),
-    nxShowProjects: Schema.optionalKey(Schema.Struct({ warm: GraphRunMetrics, cold: GraphRunMetrics })),
-    affected: Schema.optionalKey(AffectedMetrics),
-    cacheInvalidation: Schema.optionalKey(invalidation.InvalidationSummary),
-    checkOxlintSample20: Schema.optionalKey(Schema.Struct({ projects: Schema.Array(Schema.String), wallSeconds: Schema.Finite, maxRssBytes: Schema.Int })),
-    batchExecutors: Schema.Record(Schema.String, BatchMetrics),
-    comparisons: Schema.Array(Comparison),
-    gatePassed: Schema.Boolean,
-});
+) {}
+
+const opaqueCodec = <A, E>(schema: Schema.Codec<A, E>): Schema.Codec<A, E> => schema;
+
+class BenchmarkReport extends Schema.Opaque<BenchmarkReport>()(
+    Schema.Struct({
+        schemaVersion: Schema.Int,
+        capturedAt: Schema.String,
+        git: Schema.Struct({ head: Schema.String }),
+        machine: Schema.Struct({
+            platform: Schema.String,
+            release: Schema.String,
+            nodeVersion: Schema.String,
+            cpuModel: Schema.String,
+            cpuCores: Schema.Int,
+            totalMemoryBytes: Schema.Int,
+        }),
+        projectGraph: Schema.Struct({ projects: Schema.Int, edges: Schema.Int, uniqueTargets: Schema.Int, targetInstances: Schema.Int }),
+        nxShowProjects: Schema.optionalKey(Schema.Struct({ warm: opaqueCodec(GraphRunMetrics), cold: opaqueCodec(GraphRunMetrics) })),
+        affected: AffectedMetrics.pipe(opaqueCodec, Schema.optionalKey),
+        cacheInvalidation: invalidation.InvalidationSummary.pipe(opaqueCodec, Schema.optionalKey),
+        checkOxlintSample20: Schema.optionalKey(Schema.Struct({ projects: Schema.Array(Schema.String), wallSeconds: Schema.Finite, maxRssBytes: Schema.Int })),
+        batchExecutors: Schema.Record(Schema.String, opaqueCodec(BatchMetrics)),
+        comparisons: Comparison.pipe(opaqueCodec, Schema.Array),
+        gatePassed: Schema.Boolean,
+    }),
+) {}
 
 const BenchmarkReportJson = Schema.fromJsonString(BenchmarkReport, { space: 4 });
 

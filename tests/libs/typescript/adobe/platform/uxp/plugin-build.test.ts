@@ -21,7 +21,7 @@ const LINK = { url: 'http://localhost:8080/', domain: 'ws://localhost:8080' } as
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Side = Schema.Union([Schema.Literals([23, 24]), Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))]);
-const Row = Schema.Struct({ path: Schema.String, scale: Schema.Array(Schema.Int), theme: Schema.NonEmptyArray(Schema.Literals(Struct.keys(TONES))), species: Schema.Tuple([Schema.Literals(['toolbar', 'pluginList'])]) });
+class Row extends Schema.Opaque<Row>()(Schema.Struct({ path: Schema.String, scale: Schema.Array(Schema.Int), theme: Schema.NonEmptyArray(Schema.Literals(Struct.keys(TONES))), species: Schema.Tuple([Schema.Literals(['toolbar', 'pluginList'])]) })) {}
 const Written = Schema.fromJsonString(
     Schema.Struct({
         main: Schema.String,
@@ -51,10 +51,10 @@ const built = Effect.fnUntraced(function* (manifest: object, main: string) {
 const tones = (data: Uint8Array) => Array.dedupe(Array.filterMap(Array.chunksOf(Array.fromIterable(data), 4), ([red, green, blue, alpha = 0]) => (alpha > 0 ? Result.succeed(`${red},${green},${blue}`) : Result.failVoid)));
 const scaled =
     (folder: string, join: (...parts: string[]) => string) =>
-    ({ path: file, theme, species: [species] }: typeof Row.Type) =>
+    ({ path: file, theme, species: [species] }: Row) =>
         Array.map(SCALES, (scale) => ({ file: join(folder, file.replace(/\.png$/u, `@${scale}x.png`)), side: ADOBE[species] * scale, tone: Array.dedupe(Array.map(theme, (each) => TONES[each])) }));
 const drawn = (file: string) => Effect.promise(() => sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true }));
-const misdrawn = (out: string, rows: readonly (typeof Row.Type)[]) =>
+const misdrawn = (out: string, rows: readonly Row[]) =>
     Effect.flatMap(Path.Path, (path) => Effect.forEach(Array.flatMap(rows, scaled(out, path.join)), ({ file, side, tone }) => Effect.map(drawn(file), ({ data, info: { width, height } }) => ({ file, drawn: [width, height, tones(data)], expected: [side, side, tone] }))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

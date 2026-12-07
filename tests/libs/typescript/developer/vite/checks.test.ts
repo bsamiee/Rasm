@@ -99,11 +99,13 @@ describe('rolldown warnings the checks refuse', () => {
         await expect(built(modules, options, [checks()]).result).rejects.toMatchObject({ errors: [{ code }] });
     });
 
-    it('keeps EVAL a warning and emits the chunk', async () => {
-        const { result, logged } = built({ entry: "console.log(eval('1'));\n" }, { output: { format: 'es' } }, [checks()]);
+    it('refuses direct eval in local modules while silencing eval inside node_modules', async () => {
+        const local = built({ [LOCAL_ENTRY]: "console.log(eval('1'));\n" }, { output: { format: 'es' } }, [checks()], LOCAL_ENTRY);
+        const vendor = built({ [VENDOR_ENTRY]: "console.log(eval('1'));\n" }, { output: { format: 'es' } }, [checks()], VENDOR_ENTRY);
 
-        await expect(result).resolves.toMatchObject({ output: [{ type: 'chunk' }] });
-        expect(logged).toContain('EVAL');
+        await expect(local.result).rejects.toMatchObject({ errors: [{ code: 'EVAL' }] });
+        await expect(vendor.result).resolves.toMatchObject({ output: [{ type: 'chunk' }] });
+        expect(vendor.logged).not.toContain('EVAL');
     });
 
     it('refuses circular dependencies among local modules while silencing cycles inside node_modules', async () => {

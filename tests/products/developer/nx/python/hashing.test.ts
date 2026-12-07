@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import python from '@rasm/nx-python';
 import { targetOptions } from '@rasm/testing/nx';
-import { Array, Record, Schema } from 'effect';
+import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { APPLICATION, BUILT, it as base, LIBRARY, locked, runCheck, TESTED, workspacedUv } from '#/fixtures';
 
@@ -133,11 +133,13 @@ describe('python task hashing', () => {
         const graph = await workspace.graph(python);
 
         const options = await Promise.all(Record.keys(ranges).map((name) => targetOptions(BatchedCommands, graph, name, 'check')));
-        const floors = Array.zipWith(Record.keys(ranges), options, (name, { commands }) => {
-            const words = commands[0]?.command ?? [];
-            const index = words.indexOf('--python-version');
-            return [name, index === -1 ? undefined : words[index + 1]] as const;
-        });
+        const floors = Iterator.zip([Record.keys(ranges), options])
+            .map(([name, { commands }]) => {
+                const words = commands[0]?.command ?? [];
+                const index = words.indexOf('--python-version');
+                return [name, index === -1 ? undefined : words[index + 1]] as const;
+            })
+            .toArray();
 
         expect(Record.fromEntries(floors)).toStrictEqual({ floored: '3.13', wildcard: '3.13', compatible: '3.13', above: '3.12', bounded: '3.13', excluding: '3.13' });
     });
@@ -162,10 +164,7 @@ describe('python task hashing', () => {
         { variable: 'PYTEST_ADDOPTS', value: '-k smoke', project: 'library', target: 'test' },
         { variable: 'MYPYPATH', value: 'stubs', project: 'library', target: 'check' },
         { variable: 'TY_CONFIG_FILE', value: 'other.toml', project: 'uv-tutorial', target: 'check--python' },
-    ])('changes the hash of $project:$target once $variable is set', async ({ variable, value, project, target }, { allTools: { workspace, graph }, onTestFinished }) => {
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
+    ])('changes the hash of $project:$target once $variable is set', async ({ variable, value, project, target }, { allTools: { workspace, graph } }) => {
         const before = await workspace.hashed(graph, project, target);
         vi.stubEnv(variable, value);
 

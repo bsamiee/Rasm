@@ -101,7 +101,7 @@ describe('nx-release-publish', () => {
         expect(ran).toStrictEqual([PUBLISHED]);
     });
 
-    it('preserves the final path segment of a custom sparse registry index URL lacking a trailing slash', async ({ workspace, onTestFinished }) => {
+    it('preserves the final path segment of a custom sparse registry index URL lacking a trailing slash', async ({ workspace }) => {
         const urls: string[] = [];
         const custom = '[package]\nname = "app"\nversion = "0.2.0"\nedition = "2024"\ndescription = "Prints"\nlicense = "MIT"\nrepository = "https://example.com/fixture"\npublish = ["private"]\n\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n';
         workspace
@@ -120,10 +120,6 @@ describe('nx-release-publish', () => {
             return Promise.resolve(new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status: 200 }));
         });
         vi.stubEnv('CARGO_REGISTRIES_PRIVATE_TOKEN', 'token');
-        onTestFinished(() => {
-            vi.unstubAllGlobals();
-            vi.unstubAllEnvs();
-        });
 
         await workspace.execute(publish, graph, 'app', 'nx-release-publish');
 

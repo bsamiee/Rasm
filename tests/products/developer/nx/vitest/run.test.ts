@@ -104,7 +104,9 @@ describe('test runs', () => {
     it('states the error a test file fails to load with', async ({ workspace }) => {
         const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': "throw new Error('absent fixture');\n" }).graph(plugin);
 
-        await expect(workspace.batch(execute, graph, ['a'], 'test')).resolves.toMatchObject({ 'a:test': { success: false, terminalOutput: expect.stringContaining('absent fixture') as unknown } });
+        const terminalOutput: unknown = expect.stringContaining('absent fixture');
+
+        await expect(workspace.batch(execute, graph, ['a'], 'test')).resolves.toMatchObject({ 'a:test': { success: false, terminalOutput } });
     });
 
     it('prints the reason Vitest refuses to start a task run outside a batch', async ({ workspace }) => {

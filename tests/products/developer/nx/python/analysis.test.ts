@@ -114,13 +114,10 @@ describe('uv workspace metadata', () => {
         await expect(graphed).rejects.toHaveProperty(['partialProjectConfigurationsResult', 'projects', 'nested/proj/library', 'name'], 'library');
     });
 
-    it('isolates each uv workspace even when UV_PROJECT points to another workspace', async ({ workspace, onTestFinished }) => {
+    it('isolates each uv workspace even when UV_PROJECT points to another workspace', async ({ workspace }) => {
         locked(workspace.write({ ...ROOTED, ...OTHER }), '.');
         locked(workspace, 'nested/other');
         vi.stubEnv('UV_PROJECT', join(workspace.root, 'nested/other'));
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
 
         const graph = await workspace.graph(python);
         workspace.write({

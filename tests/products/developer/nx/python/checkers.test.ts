@@ -23,13 +23,10 @@ describe('checker targets', () => {
     it.for([
         { case: 'at the Nx workspace root', folder: '.', repeats: true },
         { case: 'in a nested folder, below the pytest configuration', folder: 'nested', repeats: false },
-    ])('runs member check and test of a uv root $case in one environment per dependency group under environmentPath, each tool cache beside them, and reuses each', async ({ folder, repeats }, { workspace, onTestFinished }) => {
+    ])('runs member check and test of a uv root $case in one environment per dependency group under environmentPath, each tool cache beside them, and reuses each', async ({ folder, repeats }, { workspace }) => {
         workspace.write({ ...Record.mapKeys({ ...workspacedUv(['mypy'], [], ['pytest>=8']), ...TESTED }, (file) => posix.join(folder, file)), 'pytest.toml': '[pytest]\n' });
         execFileSync(...workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) }));
         vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });
 
         const [firstCheck, firstTest] = [await runCheck(workspace, graph, 'library', 'check'), await workspace.run(graph, 'library', 'test')];

@@ -25,12 +25,9 @@ const PREVIEW_COMMAND = String.raw`printf '%s|%s|%s\n' preview {args.file} {args
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('baseGraph', { scope: 'file' }, ({ fileWorkspace }) => fileWorkspace.write(registry).graph({}))
-    .extend('released', ({ workspace, baseGraph, onTestFinished }) => (files: Readonly<Record<string, string>>, tags: readonly string[], release?: object) => {
+    .extend('released', ({ workspace, baseGraph }) => (files: Readonly<Record<string, string>>, tags: readonly string[], release?: object) => {
         vi.stubEnv('LIB_SECRET', 'token-value');
         vi.stubEnv('BLANK_TOKEN', '');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         workspace.write({ '.gitignore': '.artifacts\n*.txt\n', 'nx.json': JSON.stringify({ release: release ?? { projects: ['*'], projectsRelationship: 'independent' } }), ...files }).committed(...tags);
         return { graph: baseGraph, recorded: (file: string) => (existsSync(join(workspace.root, file)) ? readFileSync(join(workspace.root, file), 'utf-8').trim().split('\n') : []) };
     });

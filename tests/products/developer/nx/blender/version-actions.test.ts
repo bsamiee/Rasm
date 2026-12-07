@@ -46,7 +46,7 @@ const packArchive = (workspace: Workspace, directory: string, archiveName: strin
 
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
-    .extend('store', ({}, { onCleanup }) => {
+    .extend('store', ({}) => {
         const asked = new Array<string>();
         const answers = new Map<string, Response>();
         vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
@@ -54,9 +54,6 @@ const it = workspaced
             const key = `${request.method} ${request.url}`;
             asked.push(key);
             return Promise.resolve(answers.get(key)?.clone() ?? Response.json({ error: `${key} is unknown` }, { status: 404 }));
-        });
-        onCleanup(() => {
-            vi.unstubAllGlobals();
         });
         return { asked: () => [...asked], answer: (key: string, response: Response) => answers.set(key, response) };
     });
@@ -112,13 +109,10 @@ describe('@rasm/nx-blender/version-actions', () => {
         await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/not-a-zip.zip' })).rejects.toThrow(/does not read as a zip archive/u);
     });
 
-    it('integrates with @rasm/nx:release-publish to skip published archives, upload unpublished ones, and gate on HEAD tags and credentials', async ({ workspace, store, log, onTestFinished }) => {
+    it('integrates with @rasm/nx:release-publish to skip published archives, upload unpublished ones, and gate on HEAD tags and credentials', async ({ workspace, store, log }) => {
         const curlLog = join(workspace.root, 'curl.log');
         prependPath(join(workspace.root, '.bin'), { curl: `printf '%s\\n' "$*" >> "${curlLog}"` });
         vi.stubEnv('BLENDER_EXTENSIONS_TOKEN', 'secret-token');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         workspace
             .install(import.meta.resolve('@rasm/nx-blender/package.json'))
             .install(import.meta.resolve('@rasm/nx/package.json'))

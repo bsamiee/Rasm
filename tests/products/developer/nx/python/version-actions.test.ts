@@ -67,7 +67,7 @@ describe('project version', () => {
 
         const refusals = await Promise.all(versions.map(read));
 
-        expect(refusals).toMatchObject(versions.map((version) => ({ message: expect.stringContaining(version) as unknown })));
+        expect(refusals).toMatchObject(versions.map((version): { readonly message: unknown } => ({ message: expect.stringContaining(version) })));
     });
 });
 

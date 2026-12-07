@@ -69,12 +69,7 @@ const prepareClipper = (workspace: Workspace, stated: { readonly item?: string }
 
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
-    .extend('store', ({}, { onCleanup }) => {
-        onCleanup(() => {
-            vi.unstubAllGlobals();
-        });
-        return createStore();
-    })
+    .extend('store', ({}) => createStore())
     .extend('credentials', { auto: true }, ({}) => {
         vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
         vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');

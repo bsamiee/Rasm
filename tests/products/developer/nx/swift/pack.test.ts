@@ -16,12 +16,9 @@ const ARCHIVE = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('pack', () => {
-    it('zips the application an archive states with the bundle at the root of the zip by default', async ({ workspace, onTestFinished }) => {
+    it('zips the application an archive states with the bundle at the root of the zip by default', async ({ workspace }) => {
         ['ASC_API_KEY_P8', 'ASC_API_KEY_ID', 'ASC_API_ISSUER_ID'].forEach((key) => {
             vi.stubEnv(key, undefined);
-        });
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
         });
         workspace.write(ARCHIVE);
 
@@ -45,7 +42,6 @@ describe('pack', () => {
         });
         onTestFinished(() => {
             log.mockRestore();
-            vi.unstubAllEnvs();
         });
         workspace.write({
             ...ARCHIVE,
@@ -95,7 +91,6 @@ printf 'dmg\n' > "$last"
         });
         onTestFinished(() => {
             log.mockRestore();
-            vi.unstubAllEnvs();
         });
 
         const { success } = await execute({ release: true, dryRun: true, exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] }, workspace.context({ nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} }, 'Viewer', 'pack', 'release'));

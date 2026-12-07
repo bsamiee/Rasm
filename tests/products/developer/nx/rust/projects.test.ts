@@ -118,12 +118,9 @@ describe('task hashes', () => {
         { case: 'workspace unification under its unstable gate', written: { '.cargo/config.toml': '[unstable]\nfeature-unification = true\n\n[resolver]\nfeature-unification = "workspace"\n' }, stated: {}, unified: true },
         { case: 'workspace unification from the environment over a selected row', written: { '.cargo/config.toml': '[unstable]\nfeature-unification = true\n\n[resolver]\nfeature-unification = "selected"\n' }, stated: { CARGO_RESOLVER_FEATURE_UNIFICATION: 'workspace' }, unified: true },
         { case: 'a workspace row cargo ignores without its unstable gate', written: { '.cargo/config.toml': '[resolver]\nfeature-unification = "workspace"\n' }, stated: {}, unified: false },
-    ])('changes the hash of a crate ($unified) when a member it never reaches drops a feature of their shared dependency, under $case', async ({ written, stated, unified }, { workspace, onTestFinished }) => {
+    ])('changes the hash of a crate ($unified) when a member it never reaches drops a feature of their shared dependency, under $case', async ({ written, stated, unified }, { workspace }) => {
         Object.entries(stated).forEach(([name, value]) => {
             vi.stubEnv(name, value);
-        });
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
         });
         const compiles = () => spawnSync(...workspace.spawned('cargo', ['check', '--package', 'a', '--quiet'])).status === 0;
         workspace.write({ ...shared, ...written });
@@ -141,12 +138,9 @@ describe('task hashes', () => {
         { case: 'an [env] row alone', row: '{ value = ".config", relative = true }', stated: {}, read: '.config/clippy.toml', skipped: 'other/clippy.toml' },
         { case: 'a process variable over an [env] row', row: '{ value = ".config", relative = true }', stated: { CLIPPY_CONF_DIR: 'other' }, read: 'other/clippy.toml', skipped: '.config/clippy.toml' },
         { case: 'a forced [env] row over a process variable', row: '{ value = ".config", relative = true, force = true }', stated: { CLIPPY_CONF_DIR: 'other' }, read: '.config/clippy.toml', skipped: 'other/clippy.toml' },
-    ])('changes the check hash of a crate after an edit to the clippy.toml clippy reads alone, under $case', async ({ row, stated, read, skipped }, { workspace, onTestFinished }) => {
+    ])('changes the check hash of a crate after an edit to the clippy.toml clippy reads alone, under $case', async ({ row, stated, read, skipped }, { workspace }) => {
         Object.entries(stated).forEach(([name, value]) => {
             vi.stubEnv(name, value);
-        });
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
         });
         const before = await workspace.hashed(await workspace.write({ ...crates, '.cargo/config.toml': `[env]\nCLIPPY_CONF_DIR = ${row}\n`, '.config/clippy.toml': 'too-many-arguments-threshold = 7\n', 'other/clippy.toml': 'too-many-arguments-threshold = 7\n' }).graph(rust), 'cli', 'check');
         const unread = await workspace.hashed(await workspace.write({ [skipped]: 'too-many-arguments-threshold = 1\n' }).graph(rust), 'cli', 'check');
@@ -156,11 +150,8 @@ describe('task hashes', () => {
         expect([unread === before, edited === unread]).toStrictEqual([true, false]);
     });
 
-    it('lists the clippy.toml a relative process CLIPPY_CONF_DIR names from the root of the nested Cargo workspace clippy runs in', async ({ workspace, onTestFinished }) => {
+    it('lists the clippy.toml a relative process CLIPPY_CONF_DIR names from the root of the nested Cargo workspace clippy runs in', async ({ workspace }) => {
         vi.stubEnv('CLIPPY_CONF_DIR', 'other');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
 
         const graph = await workspace
             .write({
@@ -223,24 +214,18 @@ describe('stored readings', () => {
         expect([before, after].map(({ nodes }) => [Object.hasOwn(nodes, 'core_kit'), target in (nodes['core_kit']?.data.targets ?? {})])).toStrictEqual(held.map((holds) => [true, holds]));
     });
 
-    it('reads the workspace again once CARGO_TARGET_DIR names another target folder, no file changing', async ({ workspace, onTestFinished }) => {
+    it('reads the workspace again once CARGO_TARGET_DIR names another target folder, no file changing', async ({ workspace }) => {
         await workspace.write(crates).graph(rust);
         vi.stubEnv('CARGO_TARGET_DIR', join(workspace.root, 'elsewhere'));
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
 
         const graph = await workspace.graph(rust);
 
         expect(outputs(graph, 'cli', 'build')).toStrictEqual(['elsewhere/debug/cli']);
     });
 
-    it('reads the workspace again once CLIPPY_CONF_DIR names another clippy folder over an unforced [env] row, no file changing', async ({ workspace, onTestFinished }) => {
+    it('reads the workspace again once CLIPPY_CONF_DIR names another clippy folder over an unforced [env] row, no file changing', async ({ workspace }) => {
         await workspace.write({ ...crates, '.cargo/config.toml': '[env]\nCLIPPY_CONF_DIR = { value = ".config", relative = true }\n', '.config/clippy.toml': 'too-many-arguments-threshold = 7\n', 'other/clippy.toml': 'too-many-arguments-threshold = 1\n' }).graph(rust);
         vi.stubEnv('CLIPPY_CONF_DIR', 'other');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
 
         const graph = await workspace.graph(rust);
 
@@ -257,12 +242,9 @@ describe('stored readings', () => {
         expect(outputs(graph, 'cli', 'build')).toStrictEqual([`target/${host}/debug/cli`]);
     });
 
-    it('ignores empty CLIPPY_CONF_DIR and CARGO_BUILD_TARGET environment variables instead of shadowing cargo config', async ({ workspace, onTestFinished }) => {
+    it('ignores empty CLIPPY_CONF_DIR and CARGO_BUILD_TARGET environment variables instead of shadowing cargo config', async ({ workspace }) => {
         vi.stubEnv('CLIPPY_CONF_DIR', '');
         vi.stubEnv('CARGO_BUILD_TARGET', '');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
 
         const graph = await workspace.write({ ...crates, '.cargo/config.toml': '[env]\nCLIPPY_CONF_DIR = { value = ".config", relative = true }\n', '.config/clippy.toml': 'too-many-arguments-threshold = 7\n' }).graph(rust);
 

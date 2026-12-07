@@ -167,14 +167,11 @@ describe('executor inputs', () => {
 });
 
 describe('cache passes', () => {
-    it.for(['shared', 'relative'] as const)('keeps cache entries for each Nx context root under a %s data directory, skipping disk writes on warm hits', async (location, { workspace, onTestFinished }) => {
+    it.for(['shared', 'relative'] as const)('keeps cache entries for each Nx context root under a %s data directory, skipping disk writes on warm hits', async (location, { workspace }) => {
         const [first, second] = [join(workspace.root, 'first'), join(workspace.root, 'second')];
         workspace.write({ 'first/nx.json': '{}', 'first/read.txt': 'first', 'first/tool.lock': '1', 'second/nx.json': '{}', 'second/read.txt': 'second', 'second/tool.lock': '1' });
         const directory = 'tmp/project-graph-cache';
         vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', location === 'shared' ? join(workspace.root, directory) : directory);
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         const read = reading(['tool.lock']).createNodes?.[1];
 
         expect(read).toBeDefined();
@@ -199,13 +196,10 @@ describe('cache passes', () => {
         expect([workspace.root, first, second].map((root) => existsSync(join(root, directory, 'test-nx.hash')))).toStrictEqual(location === 'shared' ? [true, false, false] : [false, true, true]);
     });
 
-    it('invalidates cached entries when an exact or prefix-wildcard environment variable changes', async ({ workspace, onTestFinished }) => {
+    it('invalidates cached entries when an exact or prefix-wildcard environment variable changes', async ({ workspace }) => {
         workspace.write({ 'nx.json': '{}', 'tool.lock': '1', 'read.txt': 'first' });
         vi.stubEnv('PLUGIN_MODE', 'dev');
         vi.stubEnv('PLUGIN_EXTRA_A', '1');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         const read = reading(['tool.lock'], import.meta.url, ['PLUGIN_MODE', 'PLUGIN_EXTRA_*']).createNodes?.[1];
         const call = () => read?.(['tool.lock'], {}, { workspaceRoot: workspace.root, nxJsonConfiguration: {} }) ?? Promise.resolve([]);
 
@@ -388,7 +382,7 @@ describe('inferred projects', () => {
         const failure = await Promise.resolve(nodes?.(['lib/project.json', 'broken/project.json', 'refused/project.json'], {}, { workspaceRoot: join(workspace.root, 'nested'), nxJsonConfiguration: {} })).catch((error: unknown) => error);
 
         expect(failure).toMatchObject({
-            errors: ['broken', 'refused'].map((at) => [`${at}/project.json`, { message: expect.stringContaining(join(at, 'project.json')) as unknown }]),
+            errors: ['broken', 'refused'].map((at): readonly [string, { readonly message: unknown }] => [`${at}/project.json`, { message: expect.stringContaining(join(at, 'project.json')) }]),
             partialResults: [['lib/project.json', { projects: { lib: { metadata: { description: 'production' } } } }]],
         });
     });

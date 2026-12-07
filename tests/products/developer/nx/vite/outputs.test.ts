@@ -14,10 +14,7 @@ const it = nx.extend('modules', { auto: true }, ({ workspace }) => {
 describe('declared outputs of build', () => {
     const lib = "lib: { entry: 'index.ts', formats: ['es'] }";
 
-    it('infers the output Vite selects after NODE_ENV changes', async ({ workspace, onTestFinished }) => {
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
+    it('infers the output Vite selects after NODE_ENV changes', async ({ workspace }) => {
         workspace.write({ 'apps/web/vite.config.ts': `export default { build: { ${lib}, outDir: process.env.NODE_ENV === 'production' ? 'production' : 'other' } };\n` });
 
         vi.stubEnv('NODE_ENV', 'production');

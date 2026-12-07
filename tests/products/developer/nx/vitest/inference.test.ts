@@ -117,10 +117,7 @@ describe('test mode', () => {
         ]);
     });
 
-    it('infers the projects selected by NODE_ENV again after it changes', async ({ workspace, onTestFinished }) => {
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
+    it('infers the projects selected by NODE_ENV again after it changes', async ({ workspace }) => {
         workspace.write({
             ...ROOT,
             'libs/a/package.json': '{"name":"a"}',
@@ -141,13 +138,10 @@ describe('test mode', () => {
     it.for([
         { case: 'keeping a stated NODE_ENV', stated: 'production', seen: ['true', 'true', 'production'] },
         { case: 'setting NODE_ENV test where none is stated', stated: undefined, seen: ['true', 'true', 'test'] },
-    ])('loads the configuration under the TEST, VITEST, and NODE_ENV values vitest sets, $case', async ({ stated, seen }, { workspace, onTestFinished }) => {
+    ])('loads the configuration under the TEST, VITEST, and NODE_ENV values vitest sets, $case', async ({ stated, seen }, { workspace }) => {
         vi.stubEnv('TEST', undefined);
         vi.stubEnv('VITEST', 'outer');
         vi.stubEnv('NODE_ENV', stated);
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a"}', 'libs/a/vitest.config.ts': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(new URL('seen.json', import.meta.url), JSON.stringify([process.env.TEST, process.env.VITEST, process.env.NODE_ENV]));\n\nexport default {};\n" });
 
         await workspace.graph(plugin);

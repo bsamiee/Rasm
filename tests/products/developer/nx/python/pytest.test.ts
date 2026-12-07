@@ -66,16 +66,13 @@ describe('pytest and benchmark targets', () => {
         expect(result.success).toBe(false);
     });
 
-    it.for(['.', 'nested'])('infers uncached bench under benchmarkPath, excludes hosted blender members from pytest targets, and separates tests from benchmarks with a uv root at %s', async (folder, { workspace, onTestFinished }) => {
+    it.for(['.', 'nested'])('infers uncached bench under benchmarkPath, excludes hosted blender members from pytest targets, and separates tests from benchmarks with a uv root at %s', async (folder, { workspace }) => {
         const graph = await benchmarked(workspace, folder);
         const { command } = await targetOptions(Commanded, graph, 'library', 'bench');
         const hostedTargets = graph.nodes['hosted']?.data.targets ?? {};
 
         const test = await workspace.run(graph, 'library', 'test');
         vi.stubEnv('PYTEST_ADDOPTS', '--benchmark-disable');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         const bench = await workspace.run(graph, 'library', 'bench');
 
         expect({

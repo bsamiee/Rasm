@@ -253,7 +253,8 @@ describe(InterfaceMap, () => {
         Effect.fnUntraced(function* (truth) {
             const world = app(truth);
             const reads = yield* Effect.forEach(world.readings, (read) => Schema.decodeEffect(Element.Observation)(world.observation(read)));
-            const states = Array.scan(reads, [[], InterfaceMap.empty] as ReturnType<InterfaceMap['observe']>, ([, map], read) => map.observe(read, world.user));
+            const initial: ReturnType<InterfaceMap['observe']> = [[], InterfaceMap.empty];
+            const states = Array.scan(reads, initial, ([, map], read) => map.observe(read, world.user));
             const allChanges = states.flatMap(([changes]) => changes);
             const final = Array.lastNonEmpty(world.readings);
             const [, last] = Array.lastNonEmpty(states);

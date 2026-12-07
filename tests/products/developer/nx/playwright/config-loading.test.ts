@@ -8,12 +8,9 @@ import { it as installed } from '#/fixtures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = installed.extend('e2e', { auto: true }, ({ workspace, onTestFinished }) => {
+const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
     workspace.write({ 'docs/guide.md': '# Guide\n', 'apps/e2e/package.json': '{"name":"e2e"}' });
     vi.stubEnv('PW_TARGET', 'serve');
-    onTestFinished(() => {
-        vi.unstubAllEnvs();
-    });
 });
 
 describe('inferred Playwright targets across graph passes', () => {

@@ -31,9 +31,11 @@ describe('one MSBuild run per batch', () => {
 
         const ran = await Array.fromAsync(execute(taskGraph(graph, ['lib', 'bad'], ['build']), { 'lib:build': { project: 'lib/lib.csproj', command: DEBUG }, 'bad:build': { project: 'bad/bad.csproj', command: DEBUG } }, {}, workspace.context(graph, 'bad', 'build')));
 
+        const terminalOutput: unknown = expect.stringMatching(/Linked\.cs\(1,\d+\): (?:warning|error) CS1030: .*diagnostic from linked compilation/u);
+
         expect(Record.fromIterableWith(ran, ({ task, result }) => [task, result] as const)).toMatchObject({
             'lib:build': { success: true, terminalOutput: '' },
-            'bad:build': { success: false, terminalOutput: expect.stringMatching(/Linked\.cs\(1,\d+\): (?:warning|error) CS1030: .*diagnostic from linked compilation/u) as unknown },
+            'bad:build': { success: false, terminalOutput },
         });
     });
 

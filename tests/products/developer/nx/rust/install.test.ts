@@ -20,11 +20,8 @@ const crates = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('install', () => {
-    it('installs every binary of the crate into bin of the Cargo install root, built in the release profile', async ({ workspace, onTestFinished }) => {
+    it('installs every binary of the crate into bin of the Cargo install root, built in the release profile', async ({ workspace }) => {
         vi.stubEnv('CARGO_INSTALL_ROOT', join(workspace.root, '.install'));
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         prependPath(join(workspace.root, '.install/bin'), {});
         const graph = await workspace.install(rustPackage).write(crates).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
@@ -35,11 +32,8 @@ describe('install', () => {
         expect([execFileSync(...workspace.spawned(join(workspace.root, '.install/bin/cli'), [], { encoding: 'utf-8' })), execFileSync(...workspace.spawned(join(workspace.root, '.install/bin/second'), [], { encoding: 'utf-8' }))]).toStrictEqual(['checked\n', '']);
     });
 
-    it('fails when cargo install fails after its build, a file standing where the bin folder of the install root goes', async ({ workspace, onTestFinished }) => {
+    it('fails when cargo install fails after its build, a file standing where the bin folder of the install root goes', async ({ workspace }) => {
         vi.stubEnv('CARGO_INSTALL_ROOT', join(workspace.root, '.install'));
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         const graph = await workspace
             .install(rustPackage)
             .write({ ...crates, '.install/bin': '' })

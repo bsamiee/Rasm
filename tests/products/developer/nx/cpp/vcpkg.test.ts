@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { it, outputs } from '@rasm/testing/nx';
 import { Schema } from 'effect';
-import { describe, expect, onTestFinished, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import { configuredGraph } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -41,9 +41,6 @@ describe('vcpkg overlay ports', () => {
         vi.stubEnv('VCPKG_BINARY_SOURCES', 'clear');
         vi.stubEnv('VCPKG_DISABLE_METRICS', '1');
         vi.stubEnv('VCPKG_OVERLAY_PORTS', environment ? join(workspace.root, 'ports') : undefined);
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
 
         const graph = await configuredGraph(workspace.write(ported(cacheVariables, configuration)));
 
@@ -53,9 +50,6 @@ describe('vcpkg overlay ports', () => {
     it('maps imported targets owned by an overlay port to a static edge, hashes active overlay triplets, and wires upgrade--vcpkg with install root and lock wait', async ({ workspace }) => {
         vi.stubEnv('VCPKG_BINARY_SOURCES', 'clear');
         vi.stubEnv('VCPKG_DISABLE_METRICS', '1');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         const files = {
             ...ported({ VCPKG_TARGET_TRIPLET: 'custom', VCPKG_HOST_TRIPLET: 'custom' }, { configuration: { 'overlay-ports': ['ports'], 'overlay-triplets': ['triplets'] } }),
             'triplets/custom.cmake': '# include(unused.cmake)\nset(VCPKG_TARGET_ARCHITECTURE arm64)\nset(VCPKG_CRT_LINKAGE dynamic)\nset(VCPKG_LIBRARY_LINKAGE static)\nif(NOT CMAKE_HOST_WIN32)\n    set(VCPKG_CMAKE_SYSTEM_NAME "${CMAKE_HOST_SYSTEM_NAME}")\nendif()\n',

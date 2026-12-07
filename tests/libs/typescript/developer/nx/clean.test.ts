@@ -132,7 +132,7 @@ describe('clean executor', () => {
         expect(['lib/packed/lib.tgz', 'lib/staged/built.txt'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/packed/lib.tgz']);
     });
 
-    it('keeps the Nx data of the executor workspace until the post-task reset', async ({ workspace, onTestFinished }) => {
+    it('keeps the Nx data of the executor workspace until the post-task reset', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'lib/project.json': JSON.stringify({ name: 'lib' }),
@@ -143,9 +143,6 @@ describe('clean executor', () => {
         const root = join(workspace.root, 'nested');
         vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', 'cache/nx/workspace-data');
         vi.stubEnv('CLEAN_FIXTURE_CACHE', join(root, 'cache'));
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
 
         await execute({ folders: [{ variable: 'CLEAN_FIXTURE_CACHE' }] }, { ...workspace.context(graph, 'lib', 'clean'), root });
 
@@ -176,7 +173,7 @@ describe('clean executor', () => {
         expect([readFileSync(join(workspace.root, 'lib/cleaned.txt'), 'utf-8'), readFileSync(join(workspace.root, 'other/nested.txt'), 'utf-8')]).toStrictEqual(['swept\n--verbose\nall', 'scoped\n--verbose\nall']);
     });
 
-    it('runs cacheCommands, cacheFolders, and cachePatterns only when cache is true', async ({ workspace, onTestFinished }) => {
+    it('runs cacheCommands, cacheFolders, and cachePatterns only when cache is true', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 '.gitignore': 'cached.txt\n*.tmp\n',
@@ -187,9 +184,6 @@ describe('clean executor', () => {
             })
             .graph({});
         vi.stubEnv('CLEAN_CACHE_DIR', join(workspace.root, 'ext-cache'));
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         const cacheOptions = {
             cacheCommands: [[execPath, join(workspace.root, 'tools/record.mjs'), 'cached.txt', 'purged']],
             cacheFolders: [{ variable: 'CLEAN_CACHE_DIR' }],

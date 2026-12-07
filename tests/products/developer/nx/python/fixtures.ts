@@ -40,13 +40,10 @@ const runCheck = (workspace: Workspace, graph: ProjectGraph, project: string, ta
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced.extend('temporary', { auto: true }, ({ workspace }, { onCleanup }) => {
+const it = workspaced.extend('temporary', { auto: true }, ({ workspace }) => {
     const folder = join(workspace.root, 'tmp', 'temporary');
     mkdirSync(folder, { recursive: true });
     vi.stubEnv('TMPDIR', folder);
-    onCleanup(() => {
-        vi.unstubAllEnvs();
-    });
     return folder;
 });
 

@@ -105,12 +105,9 @@ describe('@rasm/nx-chrome version actions', () => {
         expect(tree.read(file, 'utf-8')).toBe(input);
     });
 
-    it('reads live crxVersion from :fetchStatus and matches prerelease version_name to local integer version', async ({ versioned, onTestFinished }) => {
+    it('reads live crxVersion from :fetchStatus and matches prerelease version_name to local integer version', async ({ versioned }) => {
         vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
         vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         const expectedUrl = `https://chromewebstore.googleapis.com/v2/publishers/publisher-7/items/${ITEM}:fetchStatus`;
         vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
             const request = new Request(input, init);
@@ -147,12 +144,9 @@ describe('@rasm/nx-chrome version actions', () => {
         expect([missingStore?.currentVersion, missingItem?.currentVersion]).toStrictEqual([null, null]);
     });
 
-    it('refuses a corrupt archive when reading registry status for a release file', async ({ workspace, onTestFinished }) => {
+    it('refuses a corrupt archive when reading registry status for a release file', async ({ workspace }) => {
         vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
         vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         workspace.write({
             'clipper/manifest.json': manifestText('1.0.0'),
             'clipper/store.json': JSON.stringify({ item: ITEM, ...LISTING }),

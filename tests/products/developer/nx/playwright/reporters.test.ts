@@ -20,11 +20,8 @@ const it = installed.extend('e2e', { auto: true }, ({ workspace }) => {
 });
 
 describe('clean', () => {
-    it('keeps the transform cache a passing run wrote under a plain clean and empties it under configuration cache', async ({ workspace, scratch, onTestFinished }) => {
+    it('keeps the transform cache a passing run wrote under a plain clean and empties it under configuration cache', async ({ workspace, scratch }) => {
         const cache = scratch('playwright-transform-');
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         vi.stubEnv('PLAYWRIGHT_TRANSFORM_CACHE_DIR', cache);
         vi.stubEnv('PATH', environment(workspace.root).PATH);
         const graph = await workspace.write({ 'apps/e2e/typed.spec.ts': "import { test } from '@playwright/test';\n\ntest('typed', () => {});\n", 'apps/e2e/playwright.config.js': config('media') }).graph(plugin);

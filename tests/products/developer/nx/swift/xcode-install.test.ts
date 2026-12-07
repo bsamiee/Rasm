@@ -18,13 +18,10 @@ const it = nx.extend('ready', { scope: 'file' }, async ({ fileWorkspace }, { onC
 });
 
 describe('live Xcode application archive and install', () => {
-    it('installs the application into the applications folder xcodebuild names, its bundle identifier approved for screen capture in the replayd ledger under the home xcodebuild states', async ({ ready: { root, graph, workspace }, onTestFinished }) => {
+    it('installs the application into the applications folder xcodebuild names, its bundle identifier approved for screen capture in the replayd ledger under the home xcodebuild states', async ({ ready: { root, graph, workspace } }) => {
         const applications = join(root, 'installed');
         vi.stubEnv('CFFIXED_USER_HOME', root);
         vi.stubEnv('XDG_CONFIG_HOME', join(root, '.config'));
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
 
         const { success } = await workspace.execute(installExecutor, graph, 'Viewer', 'install', undefined, { __unparsed__: [`LOCAL_APPS_DIR=${applications}`] });
 

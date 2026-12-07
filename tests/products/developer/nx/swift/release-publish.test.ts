@@ -43,15 +43,12 @@ const relayApp = (feedUrl: string) => ({
 
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
-    .extend('sparkle', { auto: true }, ({}, { onCleanup }) => {
+    .extend('sparkle', { auto: true }, ({}) => {
         vi.stubEnv('SPARKLE_ED_PRIVATE_KEY', 'fixture-key');
         vi.stubEnv('SPARKLE_FEED_BUCKET', 'feeds');
         vi.stubEnv('RCLONE_S3_ENDPOINT', 'https://r2.example.com');
         vi.stubEnv('RCLONE_S3_ACCESS_KEY_ID', 'key-id');
         vi.stubEnv('RCLONE_S3_SECRET_ACCESS_KEY', 'secret');
-        onCleanup(() => {
-            vi.unstubAllEnvs();
-        });
     })
     .extend('tagged', ({ workspace }) => (files: Readonly<Record<string, string>>, tags: readonly string[]) => {
         workspace

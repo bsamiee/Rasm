@@ -21,13 +21,10 @@ const kept = (file: string) => file.startsWith('tmp/environments/library/') || (
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('python clean', () => {
-    it('keeps what the checkers and tests of a member wrote under plain clean, and removes its environments, tool caches, and __pycache__ folders under configuration cache', async ({ workspace, onTestFinished }) => {
+    it('keeps what the checkers and tests of a member wrote under plain clean, and removes its environments, tool caches, and __pycache__ folders under configuration cache', async ({ workspace }) => {
         execFileSync(...workspace.write(TESTED).spawned('uv', ['lock', '--quiet']));
         vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
         vi.stubEnv('PYTHONPYCACHEPREFIX', undefined);
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });
         const before = workspace.files();
         const checked = await workspace.execute(runExecutor, graph, 'library', 'check');

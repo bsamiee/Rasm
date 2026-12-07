@@ -97,11 +97,8 @@ describe('projects the Vite targets join', () => {
     it.for([
         { case: 'the config', source: 'const mode = process.env.NODE_ENV;\n' },
         { case: 'an imported module', source: "import { mode } from 'fixture-environment';\n" },
-    ])('infers a library server under Vite default NODE_ENV when $case reads it', async ({ source }, { workspace, onTestFinished }) => {
+    ])('infers a library server under Vite default NODE_ENV when $case reads it', async ({ source }, { workspace }) => {
         vi.stubEnv('NODE_ENV', undefined);
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
         const graph = await workspace
             .write({
                 'apps/web/package.json': '{"name":"web","type":"module"}',

@@ -48,12 +48,9 @@ const report = (nodes: readonly ReturnType<typeof node>[]) => ({ [STUB.report]: 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced.extend('serverless', { auto: true }, ({}, { onCleanup }) => {
+const it = workspaced.extend('serverless', { auto: true }, ({}) => {
     Record.toEntries(SERVERLESS).forEach(([name, value]) => {
         vi.stubEnv(name, value);
-    });
-    onCleanup(() => {
-        vi.unstubAllEnvs();
     });
     return SERVERLESS;
 });

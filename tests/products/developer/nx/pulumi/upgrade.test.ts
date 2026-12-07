@@ -44,18 +44,13 @@ const program = (metadata: string) => `{\n  "name": "infra", "bin": "./stacks.mj
 
 const it = workspaced
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
-    .extend('upgraded', ({ workspace }, { onCleanup }) => {
-        onCleanup(() => {
-            vi.unstubAllGlobals();
-        });
-        return async (metadata: string, served: Readonly<Record<string, readonly object[]>>, options: { readonly dryRun?: boolean } = {}, meanwhile = '') => {
-            const documents = serializeServed(served);
-            const graph = await workspace.write({ ...documents, 'package.json': '{"name":"root","workspaces":["packages/*"]}', 'packages/infra/package.json': program(metadata), 'packages/infra/stacks.mjs': 'export {};\n' }).graph(pulumi);
-            prependPath(join(workspace.root, '.bin'), { gh: `${meanwhile}\nexec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"` });
-            vi.stubGlobal('fetch', ({ host, pathname }: URL) => Promise.resolve(new Response(documents[`${host}${pathname}`], { status: `${host}${pathname}` in documents ? 200 : 404 })));
-            const [ended] = await Promise.allSettled([workspace.execute(pulumiUpgrade, graph, 'infra', 'upgrade--pulumi', undefined, options)]);
-            return { ...ended, written: readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8') };
-        };
+    .extend('upgraded', ({ workspace }) => async (metadata: string, served: Readonly<Record<string, readonly object[]>>, options: { readonly dryRun?: boolean } = {}, meanwhile = '') => {
+        const documents = serializeServed(served);
+        const graph = await workspace.write({ ...documents, 'package.json': '{"name":"root","workspaces":["packages/*"]}', 'packages/infra/package.json': program(metadata), 'packages/infra/stacks.mjs': 'export {};\n' }).graph(pulumi);
+        prependPath(join(workspace.root, '.bin'), { gh: `${meanwhile}\nexec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"` });
+        vi.stubGlobal('fetch', ({ host, pathname }: URL) => Promise.resolve(new Response(documents[`${host}${pathname}`], { status: `${host}${pathname}` in documents ? 200 : 404 })));
+        const [ended] = await Promise.allSettled([workspace.execute(pulumiUpgrade, graph, 'infra', 'upgrade--pulumi', undefined, options)]);
+        return { ...ended, written: readFileSync(join(workspace.root, 'packages/infra/package.json'), 'utf-8') };
     });
 
 describe('pulumi upgrade', () => {
@@ -135,9 +130,11 @@ describe('pulumi upgrade', () => {
     it('fails the run where a source refuses its listing, still moving the pins every other source lists', async ({ upgraded }) => {
         const result = await upgraded('{ "packages": { "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.23"] } } }', HOSTINGER);
 
+        const message: unknown = expect.stringContaining('pulumi/pulumi-random/releases');
+
         expect(result).toMatchObject({
             status: 'rejected',
-            reason: { message: expect.stringContaining('pulumi/pulumi-random/releases') as unknown },
+            reason: { message },
             written: program('{ "packages": { "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.25"] } } }'),
         });
     });

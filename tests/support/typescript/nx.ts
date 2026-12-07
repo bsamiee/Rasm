@@ -345,9 +345,12 @@ class Workspace {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const workspaces = {
-    active: [] as Workspace[],
-    origin: undefined as { readonly cwd: string; readonly root: string; readonly pixi: Readonly<Record<string, string>> } | undefined,
+const workspaces: {
+    readonly active: Workspace[];
+    origin: { readonly cwd: string; readonly root: string; readonly pixi: Readonly<Record<string, string>> } | undefined;
+} = {
+    active: [],
+    origin: undefined,
 };
 
 const enterWorkspace = (shared = false) => {
