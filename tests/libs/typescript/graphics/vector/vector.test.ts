@@ -3,7 +3,6 @@ import { Box } from '@rasm/vector/box';
 import { MedialAxis } from '@rasm/vector/medial-axis';
 import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/point';
-import { Region } from '@rasm/vector/region';
 import { SpatialIndex } from '@rasm/vector/spatial-index';
 import { Stroke } from '@rasm/vector/stroke';
 import { Transform } from '@rasm/vector/transform';
@@ -89,10 +88,10 @@ describe('@rasm/vector', () => {
         const circleA = Path.fromShape({ _tag: 'Circle', cx: 0, cy: 0, r: radius });
         const circleB = Path.fromShape({ _tag: 'Circle', cx: separation, cy: 0, r: radius });
 
-        const unionPath = Region.combineCurves(circleA, circleB, { operation: ClipType.Union });
-        const intersectPath = Region.combineCurves(circleA, circleB, { operation: ClipType.Intersection });
-        const diffPath = Region.combineCurves(circleA, circleB, { operation: ClipType.Difference });
-        const xorPath = Region.combineCurves(circleA, circleB, { operation: ClipType.Xor });
+        const unionPath = circleA.combineCurves(circleB, { operation: ClipType.Union });
+        const intersectPath = circleA.combineCurves(circleB, { operation: ClipType.Intersection });
+        const diffPath = circleA.combineCurves(circleB, { operation: ClipType.Difference });
+        const xorPath = circleA.combineCurves(circleB, { operation: ClipType.Xor });
 
         const circleArea = Math.PI * radius * radius;
         const lensArea = 2 * radius * radius * Math.acos(separation / (2 * radius)) - (separation / 2) * Math.sqrt(4 * radius * radius - separation * separation);
@@ -108,22 +107,22 @@ describe('@rasm/vector', () => {
         assert.closeTo(xorPath.area(), 2 * analyticCrescent, 0.6, 'curved xor area');
 
         const figure8 = Path.fromShape({ _tag: 'Polygon', points: [Point.of(0, 0), Point.of(10, 10), Point.of(10, 0), Point.of(0, 10)] });
-        const simplified = Region.simplify(figure8);
+        const simplified = figure8.simplifyCurves();
         assert.strictEqual(simplified.contours.length, 2);
         const totalLobeArea = Math.sumPrecise(simplified.contours.map((contour) => Path.make({ contours: [contour] }).area()));
         assert.closeTo(totalLobeArea, 50, 1e-4, 'figure-8 simplified lobe areas');
 
         const composite = Path.concat(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 10, height: 10 }), Path.fromShape({ _tag: 'Rect', x: 20, y: 0, width: 10, height: 20 }));
-        const moments = Option.getOrThrow(Region.moments(composite));
+        const moments = Option.getOrThrow(composite.moments());
         assert.closeTo(Math.abs(moments.area), 300, 1e-6, 'multi-loop moments area');
         assert.closeTo(moments.centroid.x, 55 / 3, 1e-6, 'multi-loop weighted centroid x');
         assert.closeTo(moments.centroid.y, 25 / 3, 1e-6, 'multi-loop weighted centroid y');
 
         const emA = Path.fromShape({ _tag: 'Rect', x: 0.001, y: 0.001, width: 0.004, height: 0.004 });
         const emB = Path.fromShape({ _tag: 'Rect', x: 0.003, y: 0.001, width: 0.004, height: 0.004 });
-        assert.closeTo(Region.combine(emA, emB, { operation: ClipType.Union }).area(), 2.4e-5, 1e-8, 'em-scale union area');
-        assert.closeTo(Region.offset(emA, 0.0005, { join: JoinType.Miter }).area(), 2.5e-5, 1e-8, 'em-scale offset area');
-        assert.closeTo(Region.clipRect(emA, Box.make({ x: 0.002, y: 0.002, width: 0.002, height: 0.002 })).area(), 4e-6, 1e-8, 'em-scale clipRect area');
+        assert.closeTo(emA.combine(emB, { operation: ClipType.Union }).area(), 2.4e-5, 1e-8, 'em-scale union area');
+        assert.closeTo(emA.offset(0.0005, { join: JoinType.Miter }).area(), 2.5e-5, 1e-8, 'em-scale offset area');
+        assert.closeTo(emA.clipRect(Box.make({ x: 0.002, y: 0.002, width: 0.002, height: 0.002 })).area(), 4e-6, 1e-8, 'em-scale clipRect area');
     });
 
     it('expands closed and capped open strokes, dashes paths, and triangulates nested holes with islands', () => {

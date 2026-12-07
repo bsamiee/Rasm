@@ -1,11 +1,14 @@
-import { Array, Data, Match, Number, Option, Order, pipe, Predicate, Result, Schema, String, Struct, Tuple } from 'effect';
-import { area, bezierBezierIntersection, bezierSelfIntersection, closestPointOnBezier, curvature, evalDeCasteljau, fromTo, getBoundingBox, getTAtLength, isReallyPoint, splitByDeviationFromStraightLine, totalLength, unitNormal, unitTangent } from 'flo-bezier3';
-import type { EqualizeOptions, FillRule, NormalSegment, PathArray, PathSegment } from 'svg-path-commander';
+import { booleanOpD, ClipType, EndType, FillRule, inflatePathsD, JoinType, minkowskiSumD, rectClipD, rectClipLinesD } from 'clipper2-ts';
+import { Array, Data, Function, Match, Number, Option, Order, pipe, Predicate, Result, Schema, String, Struct, Tuple } from 'effect';
+import { area, bezierBezierIntersection, bezierSelfIntersection, closestPointOnBezier, curvature, evalDeCasteljau, fromTo, getBoundingBox, getTAtLength, isReallyPoint, maxAbsCoordinate, rotate90, splitByDeviationFromStraightLine, totalLength, unitNormal, unitTangent } from 'flo-bezier3';
+import { get2ndMomentOfInertia, getCentroidOfWeightedPoints, getProdMomentOfInertia, getShapeArea, getShapeCentroid, isLoopInLoop, reverseShapeOrientation, type SimplifyOptions, simplifyPaths } from 'flo-boolean';
+import type { EqualizeOptions, NormalSegment, PathArray, PathSegment, PointInPathOptions } from 'svg-path-commander';
 import { arcToCubic, equalize, isPointInPath, normalizePath, parsePathString, pathToString, resamplePath, reversePath, shapeToPathArray, simplifyPath } from 'svg-path-commander/util';
 import { applyToPoint, applyToPoints } from 'transformation-matrix';
 import { Box } from '#/box';
 import { VectorError } from '#/errors';
 import { Point } from '#/point';
+import { polygons } from '#/polygons';
 import { SpatialIndex } from '#/spatial-index';
 import type { Transform } from '#/transform';
 
@@ -101,8 +104,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
 
     static readonly concat = (...paths: readonly Path[]): Path => Path.make({ contours: paths.flatMap(Struct.get('contours')) });
 
-    static readonly equalize = (a: Path, b: Path, options?: Pick<EqualizeOptions, 'points' | 'strategy' | 'align' | 'reverse' | 'mode' | 'close'>): readonly [Path, Path] =>
-        a.isEmpty || b.isEmpty ? [a, b] : pipe(equalize(toPathArray(a), toPathArray(b), options), ([left, right]) => Tuple.make(fromPathArray(left), fromPathArray(right)));
+    static readonly equalize = (a: Path, b: Path, options?: EqualizeOptions): readonly [Path, Path] => (a.isEmpty || b.isEmpty ? [a, b] : pipe(equalize(toPathArray(a), toPathArray(b), options), ([left, right]) => Tuple.make(fromPathArray(left), fromPathArray(right))));
 
     // --- [PROPERTIES]
 
@@ -154,8 +156,8 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         ];
         return Option.map(Option.liftPredicate(hits, Array.isArrayNonEmpty), Array.min(Order.mapInput(Number.Order, Struct.get('distance'))));
     }
-    containsPoint(point: Point, fillRule: FillRule = 'nonzero'): boolean {
-        return Option.exists(this.bounds(), ({ width, height }) => isPointInPath(toPathArray(this), point, { fillRule, tolerance: Number.clamp(Math.max(width, height) * 1e-3, { minimum: 1e-9, maximum: 0.1 }) }));
+    containsPoint(point: Point, options?: Pick<PointInPathOptions, 'fillRule'>): boolean {
+        return Option.exists(this.bounds(), ({ width, height }) => isPointInPath(toPathArray(this), point, { ...options, tolerance: Number.clamp(Math.max(width, height) * 1e-3, { minimum: 1e-9, maximum: 0.1 }) }));
     }
     intersections(other: Path = this) {
         const boxed = (path: Path) => indexedCurves(path).map((curve) => ({ ...curve, box: Option.getOrElse(Box.fromPoints(getBoundingBox(curve.points).map(Point.fromTuple)), () => Box.zero) }));
@@ -178,6 +180,42 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
                 return hits.map(({ p, t1, t2 }) => ({ point: Point.fromTuple(p), t1, t2, contourIndex1: a.contourIndex, segmentIndex1: a.segmentIndex, contourIndex2: b.contourIndex, segmentIndex2: b.segmentIndex }));
             }),
         );
+    }
+    moments() {
+        const loops = this.toBeziers(true)
+            .map((loop) => ({ loop, area: getShapeArea(loop) }))
+            .filter((entry) => Math.abs(entry.area) > 0 && Number.Number.isFinite(entry.area));
+        return Option.liftPredicate(Math.sumPrecise(loops.map(Struct.get('area'))), (total) => total !== 0 && Number.Number.isFinite(total)).pipe(
+            Option.map((total) => {
+                const secondMoments = loops.map(({ loop }) => get2ndMomentOfInertia(loop));
+                const ixx = Math.sign(total) * Math.sumPrecise(secondMoments.map(([x = 0]) => x));
+                const iyy = Math.sign(total) * Math.sumPrecise(secondMoments.map(([, y = 0]) => y));
+                const ixy = Math.sign(total) * Math.sumPrecise(loops.map(({ loop }) => getProdMomentOfInertia(loop)));
+                const radius = Math.hypot((ixx - iyy) / 2, ixy);
+                const angle = Math.atan2(2 * ixy, iyy - ixx) / 2;
+                return {
+                    area: Math.abs(total),
+                    centroid: Point.fromTuple(
+                        getCentroidOfWeightedPoints(
+                            loops.map(({ loop }) => getShapeCentroid(loop)),
+                            loops.map(Struct.get('area')),
+                        ),
+                    ),
+                    ixx,
+                    iyy,
+                    ixy,
+                    principalAxes: { eigenValues: Tuple.make((ixx + iyy) / 2 - radius, (ixx + iyy) / 2 + radius), eigenVectors: Tuple.make(Point.of(Math.cos(angle), Math.sin(angle)), Point.of(-Math.sin(angle) + 0, Math.cos(angle))) },
+                };
+            }),
+        );
+    }
+    containsPath(inner: Path): boolean {
+        const innerLoops = inner.toBeziers(true);
+        const outerLoops = this.toBeziers(true);
+        const reach = Number.ReducerMax.combineAll([0, ...[...innerLoops, ...outerLoops].flat().map((curve) => maxAbsCoordinate(curve))]);
+        const expMax = Math.ceil(Math.log2(reach));
+        const containers = (loop: number[][][], loops: readonly number[][][][]) => loops.filter((candidate) => isLoopInLoop(expMax, loop, candidate)).length;
+        return innerLoops.length > 0 && outerLoops.length > 0 && reach > 0 && Path.fromBeziers(innerLoops).intersections(Path.fromBeziers(outerLoops)).length === 0 && innerLoops.every((loop) => containers(loop, outerLoops) % 2 === 1) && outerLoops.every((loop) => containers(loop, innerLoops) % 2 === 0);
     }
 
     // --- [TRANSFORMS]
@@ -220,11 +258,62 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             return { points: contour.closed && points.length > 1 && Option.exists(Array.last(points), (last) => Point.distance(last, contour.start) === 0) ? points.slice(0, -1) : points, closed: contour.closed };
         });
     }
-    resample(count: number, mode: 'line' | 'curve' = 'curve'): Path {
+    resample(count: number, mode: Parameters<typeof resamplePath>[2] = 'curve'): Path {
         return Path.make({ contours: fromPathArray(resamplePath(toPathArray(this), count, mode)).contours.map((contour, index) => ({ ...contour, closed: this.contours[index]?.closed ?? contour.closed })) });
     }
     simplify(tolerance = 1): Path {
         return fromPathArray(simplifyPath(toPathArray(this), { tolerance: Number.Number.isFinite(tolerance) ? Math.max(1e-6, tolerance) : 1 }));
+    }
+
+    // --- [REGIONS]
+
+    simplifyCurves(options?: SimplifyOptions): Path {
+        return Path.fromBeziers(simplifyGroups(this.toBeziers(true), options).flat());
+    }
+    combineCurves(clip: Path, { operation, ...options }: Pick<SimplifyOptions, 'minLoopArea'> & { readonly operation: Exclude<ClipType, ClipType.NoClip> }): Path {
+        const { booleanOp, orientClip } = (
+            {
+                [ClipType.Union]: { booleanOp: 'OR', orientClip: reverseShapeOrientation },
+                [ClipType.Intersection]: { booleanOp: 'AND', orientClip: reverseShapeOrientation },
+                [ClipType.Difference]: { booleanOp: 'OR', orientClip: Function.identity<number[][][]> },
+                [ClipType.Xor]: { booleanOp: 'XOR', orientClip: reverseShapeOrientation },
+            } satisfies Record<Exclude<ClipType, ClipType.NoClip>, Pick<SimplifyOptions, 'booleanOp'> & { readonly orientClip: (loop: number[][][]) => number[][][] }>
+        )[operation];
+        return Path.fromBeziers(
+            simplifyGroups(
+                [Tuple.make(this, reverseShapeOrientation), Tuple.make(clip, orientClip)].flatMap(([path, orient]) => simplifyGroups(path.toBeziers(true), { forceOrientationNegative: true }).flat().map(orient)),
+                { ...options, booleanOp },
+            )
+                .filter(([outer]) => outer !== undefined && getShapeArea(outer) > 0)
+                .flat(),
+        );
+    }
+    combine(clip: Path, { operation, fillRule = FillRule.NonZero, ...options }: { readonly operation: ClipType; readonly fillRule?: FillRule; readonly tolerance?: number; readonly precision?: number }): Path {
+        const { precision, rings } = polygons([this, clip], options);
+        return Path.fromPolygons(booleanOpD(operation, rings(this).closed, rings(clip).closed, fillRule, precision));
+    }
+    offset(delta: number, { join = JoinType.Miter, miterLimit, arcTolerance, ...options }: { readonly join?: JoinType; readonly miterLimit?: number; readonly tolerance?: number; readonly precision?: number; readonly arcTolerance?: number } = {}): Path {
+        const { precision, rings } = polygons([this], { ...options, pad: Math.abs(delta), minFeature: Math.abs(delta) });
+        return Path.fromPolygons(inflatePathsD(rings(this).closed, delta, join, EndType.Polygon, miterLimit, precision, arcTolerance));
+    }
+    minkowski(pattern: Path, { operation = minkowskiSumD, closed = true, ...options }: { readonly operation?: typeof minkowskiSumD; readonly closed?: boolean; readonly tolerance?: number; readonly precision?: number } = {}): Path {
+        const { precision, rings } = polygons([pattern, this], options);
+        const targets = rings(this, closed ? 3 : 2);
+        return Path.fromPolygons(
+            booleanOpD(
+                ClipType.Union,
+                Array.cartesian(rings(pattern).closed, closed ? targets.closed : [...targets.closed, ...targets.open]).flatMap(([ring, target]) => operation(ring, target, closed, precision)),
+                null,
+                FillRule.NonZero,
+                precision,
+            ),
+        );
+    }
+    clipRect(rect: Box, options?: { readonly tolerance?: number; readonly precision?: number }): Path {
+        const { precision, rings } = polygons([this], { ...options, extraBox: rect });
+        const { closed, open } = rings(this);
+        const bounds = { left: rect.minX, top: rect.minY, right: rect.maxX, bottom: rect.maxY };
+        return Path.concat(Path.fromPolygons(rectClipD(bounds, closed, precision)), Path.fromPolygons(rectClipLinesD(bounds, open, precision), false));
     }
 
     // --- [SERIALIZATION]
@@ -305,6 +394,19 @@ const toPathArray = (path: Path): PathArray => {
     ]);
     return first?.[0] === 'M' ? [first, ...rest] : parsePathString('');
 };
+
+const rotated = (loops: number[][][][], quarterTurns: number): number[][][][] =>
+    quarterTurns > 0
+        ? rotated(
+              loops.map((loop) => loop.map(rotate90)),
+              quarterTurns - 1,
+          )
+        : loops;
+
+const simplifyGroups = (loops: number[][][][], options?: SimplifyOptions): number[][][][][] =>
+    loops.flat().some((curve) => maxAbsCoordinate(curve) > 0)
+        ? Option.getOrElse(Option.firstSomeOf(Iterator.from([0, 1, 3, 2]).map((quarterTurns) => Option.map(Option.liftThrowable(simplifyPaths)(rotated(loops, quarterTurns), options), (groups) => groups.map((group) => rotated(group.map(Struct.get('beziers')), (4 - quarterTurns) % 4))))), Array.empty)
+        : [];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
