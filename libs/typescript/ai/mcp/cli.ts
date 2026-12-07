@@ -16,12 +16,14 @@ import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag, type HelpDoc 
 import { HttpBody, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, Mime } from 'effect/http';
 import { AddressResolver, Host, NetAddress } from 'effect/net';
 import { UserDirectories } from 'effect/persistence';
+import { type RpcMessage, RpcSerialization } from 'effect/rpc';
 import { Server } from '#/server';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 const Subscription = Schema.Struct({ method: Schema.Literal('subscriptions/listen') });
+const Called = Schema.Struct({ _tag: Schema.tag('Request'), id: Schema.Union([Schema.String, Schema.Finite]), isNotification: Schema.optionalKey(Schema.Never) });
 const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapter): adapter is Extract<typeof adapter, { readonly runtime: McpProtocol.StatelessRuntimeDescriptor }> => adapter.runtime._tag === 'Stateless'));
 const option = <const Name extends string, A>(name: Name, build: (flag: Name, path: readonly string[]) => Flag.Flag<A>, description: string) => GlobalFlag.Setting(name)({ flag: build(name, String.split(name, '-')).pipe(Flag.withDescription(description)) });
 const schemaOption = <const Name extends string, A, I>(name: Name, base: (flag: Name) => Flag.Flag<I>, schema: Schema.Codec<A, I>, fallback: A, description: string) =>
@@ -203,7 +205,28 @@ const inetListenOption = (address: NetAddress.InetAddress & { readonly port: num
 const closeStoppedIdle = (servers: readonly { readonly server: NodeHttpServer }[]) => () => servers.filter(({ server }) => !server.listening).forEach(({ server }) => server.closeIdleConnections());
 const serveHttp = Effect.fnUntraced(function* <E, R>(manifest: Parameters<typeof Server.layerHttp>[0], settings: Omit<Parameters<typeof Server.layerHttp>[1], 'draining'>, appLayer: Layer.Layer<never, E, R>, descriptors: Option.Option<readonly number[]>, gracefulShutdownTimeout: Option.Option<Duration.Duration>) {
     const [httpServices, draining] = yield* Effect.all([Layer.build(layerHttpServices), Deferred.make<void>()]);
-    const handler = yield* HttpRouter.toHttpEffect(Server.layerHttp(manifest, { ...settings, draining }, appLayer)).pipe(Effect.provideContext(httpServices));
+    const building = HttpRouter.toHttpEffect(Server.layerHttp(manifest, { ...settings, draining }, appLayer)).pipe(
+        Effect.provideContext(httpServices),
+        Effect.catchCause((cause) => {
+            const message = Cause.pretty(cause);
+            const serialization = RpcSerialization.jsonRpc({ strict: true });
+            const parser = serialization.makeUnsafe();
+            const unavailable = HttpServerResponse.text(message, { status: 503 });
+            const exit: RpcMessage.ResponseExitEncoded['exit'] = { _tag: 'Failure', cause: [{ _tag: 'Fail', error: McpSchema.InternalError.make({ message }) }] };
+            const answered = Effect.gen(function* () {
+                const request = yield* HttpServerRequest.HttpServerRequest;
+                const body = yield* request.text;
+                const messages = yield* Effect.try({ try: () => parser.decode(body), catch: (error) => new Cause.UnknownError(error, `${request.method} ${request.url} holds no JSON-RPC message`) });
+                const encoded = parser.encode(messages.filter(Schema.is(Called)).map(({ id }): RpcMessage.ResponseExitEncoded => ({ _tag: 'Exit', requestId: id, exit })));
+                return encoded === undefined ? HttpServerResponse.empty({ status: 202 }) : HttpServerResponse.raw(encoded, { contentType: serialization.contentType });
+            });
+            return Effect.andThen(
+                Effect.logError('application failed to start', cause),
+                HttpRouter.toHttpEffect(Layer.mergeAll(HttpRouter.add('POST', '/', answered), HttpRouter.add('GET', '/', unavailable), HttpRouter.add('DELETE', '/', unavailable), HttpRouter.add('*', '/handles/*', unavailable))),
+            );
+        }),
+    );
+    const handler = yield* Deferred.make<Effect.Success<typeof building>>();
     const listening = yield* Option.filter(descriptors, Array.isReadonlyArrayNonEmpty).pipe(
         Option.match({
             onSome: (fds) => Effect.succeed(Array.map(fds, fdListenOption)),
@@ -217,7 +240,7 @@ const serveHttp = Effect.fnUntraced(function* <E, R>(manifest: Parameters<typeof
         Function.constant(Effect.sync(() => unsubscribe('http.server.response.finish', closeIdle))),
     );
     const handleRequest = Effect.gen(function* () {
-        const response = yield* handler;
+        const response = yield* yield* Deferred.await(handler);
         const { body } = response;
         if (body._tag === 'Stream' && (yield* HttpServerRequest.schemaBodyJson(Subscription).pipe(Effect.isSuccess))) {
             return HttpServerResponse.setBody(response, HttpBody.stream(Stream.interruptWhen(body.stream, Deferred.await(draining)), body.contentType, body.contentLength));
@@ -231,6 +254,7 @@ const serveHttp = Effect.fnUntraced(function* <E, R>(manifest: Parameters<typeof
     });
     yield* Effect.forEach(servers, startServer, { discard: true });
     yield* Effect.addFinalizer(() => Deferred.succeed(draining, undefined).pipe(Effect.asVoid));
+    yield* Deferred.succeed(handler, yield* building);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
