@@ -81,7 +81,7 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
     readonly name: string;
     readonly renamedFrom: Option.Option<string>;
     readonly key: Array.NonEmptyReadonlyArray<string>;
-    readonly columns: Record.ReadonlyRecord<keyof Shape & string, Column>;
+    readonly columns: Record.ReadonlyRecord<string, Column>;
     readonly indexes: readonly {
         readonly keys: Array.NonEmptyReadonlyArray<{ readonly column: string; readonly casefold: boolean }>;
         readonly unique: boolean;
@@ -241,7 +241,7 @@ const invalidateNonEmpty = (name: string) => (rows: readonly unknown[]) => (Arra
 const writeRows = <A, E, R>(name: string, effect: Effect.Effect<A, E | Cause.NoSuchElementError, R>) => effect.pipe(Effect.catchTag('NoSuchElementError', Effect.die), Effect.tap(invalidate(name)));
 const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, declaredDocuments: Record.ReadonlyRecord<string, readonly Schema.Decoder<unknown>[] | undefined>) => {
     const fragments = Engine.fragments(table);
-    const columns: Table['columns'] = table.columns;
+    const { columns } = table;
     const keyNames = new Set(table.key);
     const wired = Record.toEntries(columns).map(([field, entry]) => ({ field, entry, wire: entry.kind === 'blob' ? Schema.encodeTo(Schema.NullOr(Schema.Uint8ArrayFromHex))(entry.schema) : Schema.encodeTo(WireValue)(entry.schema) }));
     const writableEntries = wired.filter(({ entry }) => Option.isNone(entry.generated));
