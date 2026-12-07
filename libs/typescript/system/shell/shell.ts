@@ -32,13 +32,16 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
         const { version, groups } = Array.headNonEmpty(carried);
         const live = yield* Carapace.release.pipe(Effect.map(Option.filter((installed: Pick<Carapace, 'version' | 'groups'>) => installed.version !== version || !Equal.equals(installed.groups, groups))), Effect.cachedWithTTL(cacheOnSuccess));
         const usages = yield* Cache.makeWith(
-            Effect.fnUntraced(function* (program: string) {
-                const exported = yield* Option.match(yield* live, {
-                    onSome: ({ completers }) => (Record.has(completers, program) ? Carapace.describe(program) : Effect.succeedNone),
-                    onNone: () => Array.findFirst(carried, flow(Struct.get('programs'), Record.get(program))).pipe(Option.map(Schema.decodeUnknownEffect(Usage)), Effect.transposeOption, Effect.orDie),
-                });
-                return Option.makeReducer(merging).combine(exported, Record.get(named, program));
-            }),
+            Effect.fnUntraced(
+                function* (program: string) {
+                    const exported = yield* Option.match(yield* live, {
+                        onSome: ({ completers }) => (Record.has(completers, program) ? Carapace.describe(program) : Effect.succeedNone),
+                        onNone: () => Array.findFirst(carried, flow(Struct.get('programs'), Record.get(program))).pipe(Option.map(Schema.decodeUnknownEffect(Usage)), Effect.transposeOption, Effect.orDie),
+                    });
+                    return Option.makeReducer(merging).combine(exported, Record.get(named, program));
+                },
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            ),
             { capacity: Number.POSITIVE_INFINITY, timeToLive: cacheOnSuccess },
         );
         const programs = (program: string) => Cache.get(usages, program);
