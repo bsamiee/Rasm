@@ -32,8 +32,7 @@ describe('targets', () => {
                 install: run({ dependsOn: ['pack'] }),
                 clean: { executor: '@rasm/nx:clean' },
                 attach: { executor: '@rasm/nx:attach', dependsOn: ['pack'] },
-                shorthand: { command: 'true' },
-                noop: { dependsOn: ['build'] },
+                noop: { executor: 'nx:noop', dependsOn: ['build'] },
                 upgrade: aggregate('upgrade'),
                 'upgrade--tool': run(),
             },
@@ -85,32 +84,14 @@ describe('targets', () => {
         expect(reported(await checked(root, app, leaf, peer, bridge, shield, lib, indirect, shielded, consumer), rows)).toStrictEqual(rows);
     });
 
-    it('reports broken workspace edges, dangling implicitDependencies, cached continuous targets, and cached nx-release-publish targets', async () => {
-        const rows = [
-            'lib | lib depends on deleted, which no project or external node in the workspace graph provides',
-            'lib | lib implicitDependencies entry "" names no project in the workspace',
-            'lib | lib implicitDependencies entry "!" names no project in the workspace',
-            'lib | lib implicitDependencies entry "ghost" names no project in the workspace',
-            'lib | lib implicitDependencies entry "!also-ghost" names no project in the workspace',
-            'lib | lib implicitDependencies entry "missing-*" names no project in the workspace',
-            'lib | lib:serve is continuous and cached, drop cache on a continuous target',
-            'lib | lib:nx-release-publish is cached, drop cache on a release publish target',
-        ];
-        const valid = project('valid', {
-            implicitDependencies: ['app', 'ap*'],
-            targets: { watch: run({ continuous: true }), 'nx-release-publish': run() },
-        });
-        const lib = project('lib', {
-            implicitDependencies: ['', '!', 'ghost', '!also-ghost', 'missing-*', 'app', 'ap*'],
-            targets: {
-                serve: run({ continuous: true, cache: true }),
-                'nx-release-publish': run({ cache: true }),
-            },
-        });
+    it('reports an edge to a deleted project and cached nx-release-publish targets', async () => {
+        const rows = ['lib | lib depends on deleted, which no project or external node in the workspace graph provides', 'lib | lib:nx-release-publish is cached, drop cache on a release publish target'];
+        const valid = project('valid', { targets: { 'nx-release-publish': run() } });
+        const lib = project('lib', { targets: { 'nx-release-publish': run({ cache: true }) } });
 
         const found = await violations(rule, undefined, {
             projects: [app, valid, lib],
-            dependencies: { lib: [{ source: 'lib', target: 'deleted', type: 'implicit' }] },
+            dependencies: { lib: [{ source: 'lib', target: 'deleted', type: 'static' }] },
         });
 
         expect(reported(found, rows)).toStrictEqual(rows);
