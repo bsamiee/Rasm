@@ -114,9 +114,9 @@ const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<
     return { script, exec: opened.exec, cwd, refused, files, command: Option.filter(invoked, () => Array.isReadonlyArrayEmpty(refused)) };
 });
 const launch = Effect.fnUntraced(function* (run: Run, e: Frozen<ToolCallInput>) {
-    const [engine, { agent: runner }] = yield* Effect.all([Engine, Runner]);
+    const [engine, { agent }] = yield* Effect.all([Engine, Runner]);
     const [{ command, refused }, prompt] = yield* Effect.all([read(run.command, Option.fromUndefinedOr(e.agentId)), Schema.encodeEffect(Prompt)(run)]);
-    const started = Effect.all([engine.callTool({ tool: 'Agent', input: { subagent_type: runner, prompt, description: run.description }, ...Struct.pick(e, ['agentId']) }), engine.limits, engine.agents]);
+    const started = Effect.all([engine.callTool({ tool: 'Agent', input: { subagent_type: agent, prompt, description: run.description }, ...Struct.pick(e, ['agentId']) }), engine.limits, engine.agents]);
     return yield* Option.match(command, {
         onNone: () => Effect.succeed<ToolCallResult>({ deny: `run refuses the command: ${FORMAT.list(refused)}` }),
         onSome: ({ label }) =>
@@ -250,8 +250,8 @@ function register(on: On) {
                     return yield* Option.match(yield* Runner.use(({ runner }) => runner(Option.fromUndefinedOr(e.agentId))), { onNone: () => Effect.succeed(next(e)), onSome: (agent) => Effect.map(answer(e, agent), next.reply) });
                 }).pipe(Channel.unwrap),
             'agent.report': (e, next) =>
-                Effect.flatMap(Runner, ({ agent: runner }) =>
-                    e.subagentType === runner
+                Effect.flatMap(Runner, ({ agent }) =>
+                    e.subagentType === agent
                         ? Effect.flatMap(closeRecord(e.agentId), (verdict) =>
                               verdict.pipe(
                                   Option.filter(() => e.status === 'stopped' && e.text === ''),
