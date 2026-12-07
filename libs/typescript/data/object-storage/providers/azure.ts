@@ -8,12 +8,7 @@ import { ObjectStorage } from '#/storage';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface AzureConfig {
-    readonly container: string;
-    readonly containerClient?: ContainerClient;
-    readonly connectionString?: Redacted.Redacted<string>;
-    readonly options?: StoragePipelineOptions;
-}
+type AzureConfig = { readonly containerClient: ContainerClient } | { readonly container: string; readonly connectionString: Redacted.Redacted<string>; readonly options?: StoragePipelineOptions };
 type Backend = Effect.Success<Parameters<typeof ObjectStorage.layer>[0]>;
 type ListEntry = Stream.Success<ReturnType<Backend['list']>>;
 
@@ -52,15 +47,8 @@ const blobInfo = (
     contentEncoding: data.contentEncoding,
     metadata: data.metadata,
 });
-const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError> = Effect.fnUntraced(function* ({ connectionString, container, containerClient: existing, options: pipelineOptions }: AzureConfig) {
-    const containerClient =
-        existing ??
-        (yield* connectionString === undefined
-            ? StorageError.of({ _tag: 'Unsupported' }, 'endpoint')()
-            : Effect.try({
-                  try: () => BlobServiceClient.fromConnectionString(Redacted.value(connectionString), pipelineOptions).getContainerClient(container),
-                  catch: fail('endpoint'),
-              }));
+const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError> = Effect.fnUntraced(function* (config: AzureConfig) {
+    const containerClient = 'containerClient' in config ? config.containerClient : yield* Effect.try({ try: () => BlobServiceClient.fromConnectionString(Redacted.value(config.connectionString), config.options).getContainerClient(config.container), catch: fail('endpoint') });
     const head: Backend['head'] = (key) =>
         Effect.tryPromise({
             try: (abortSignal) => containerClient.getBlobClient(key).getProperties({ abortSignal }),
@@ -139,7 +127,7 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
                         abortSignal,
                     }),
                 catch: fail('put', key),
-            }).pipe(Effect.map((uploaded) => blobInfo(key, { contentLength: bytes.byteLength, contentType: options.contentType, etag: uploaded.etag, lastModified: uploaded.lastModified, contentEncoding: options.contentEncoding, metadata: options.metadata }))),
+            }).pipe(Effect.map((uploaded) => blobInfo(key, { ...options, ...uploaded, contentLength: bytes.byteLength }))),
         delete: (key) =>
             Effect.tryPromise({
                 try: (abortSignal) => containerClient.getBlobClient(key).deleteIfExists({ abortSignal }),
@@ -165,7 +153,7 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
                           catch: fail('copy', sourceKey),
                       }).pipe(Effect.map((token) => (token === null ? undefined : { scheme: 'Bearer', value: token.token })))
                     : undefined;
-            const copied = yield* Effect.tryPromise({
+            yield* Effect.tryPromise({
                 try: (abortSignal) =>
                     containerClient.getBlockBlobClient(destinationKey).syncUploadFromURL(sourceUrl, {
                         ...(options.ifNoneMatch === undefined ? {} : { conditions: { ifNoneMatch: options.ifNoneMatch } }),
@@ -176,7 +164,7 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
                     }),
                 catch: fail('copy', destinationKey),
             });
-            return Option.getOrElse(yield* head(destinationKey), () => blobInfo(destinationKey, { etag: copied.etag, lastModified: copied.lastModified, contentType: options.contentType, metadata: options.metadata }));
+            return yield* head(destinationKey).pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'Unavailable' }, 'copy', destinationKey))));
         }),
         list: ({ delimiter, limit, prefix }) => {
             const pageOptions = { maxPageSize: Math.min(limit, 5000) };
