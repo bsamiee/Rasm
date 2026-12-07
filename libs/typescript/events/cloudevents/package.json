@@ -26,7 +26,6 @@
         "./avro": "./avro.ts",
         "./binding": "./binding.ts",
         "./http": "./http.ts",
-        "./websocket": "./websocket.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -42,7 +41,6 @@
             "./avro": "./dist/avro.js",
             "./binding": "./dist/binding.js",
             "./http": "./dist/http.js",
-            "./websocket": "./dist/websocket.js",
             "./package.json": "./package.json"
         },
         "access": "public"
