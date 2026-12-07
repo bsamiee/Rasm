@@ -34,10 +34,12 @@ const cusp = (hue: number, gamut: (typeof Space.GamutId)['Type'] = 'srgb'): { re
     return { l: out[0] ?? 0, c: out[1] ?? 0 };
 };
 
-const maxChroma = (lightness: number, hue: number, gamut: (typeof Space.GamutId)['Type'] = 'srgb'): number => {
+const maxChromaAt = (lightness: number, hue: number, gamut: (typeof Space.GamutId)['Type']): number => {
     const { l, c } = cusp(hue, gamut);
-    return lightness <= 0 || lightness >= 1 ? 0 : Math.max(0, gamutMapOKLCH([lightness, c, hue], Plain.texelGamuts[gamut].gamut, OKLCH, [0, 0, 0], MapToL, [l, c])[1] ?? 0);
+    return Math.max(0, gamutMapOKLCH([lightness, c, hue], Plain.texelGamuts[gamut].gamut, OKLCH, [0, 0, 0], MapToL, [l, c])[1] ?? 0);
 };
+
+const maxChroma = (lightness: number, hue: number, gamut: (typeof Space.GamutId)['Type'] = 'srgb'): number => (lightness <= 0 || lightness >= 1 ? 0 : maxChromaAt(lightness, hue, gamut));
 
 const map = (
     color: Color,

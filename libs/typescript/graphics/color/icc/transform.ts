@@ -5,6 +5,8 @@ import type { IccProfile } from '#/icc/profile';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type LutFormat = 'int8' | 'int16';
+
 interface PipelineOptions {
     readonly bpc?: boolean;
     readonly buildLut?: boolean;
@@ -57,24 +59,22 @@ class IccTransform {
 
     readonly #plan: TransformPlan | undefined;
     readonly #deviceTransform: jsColorEngine.Transform | undefined;
-    #int8Transform: jsColorEngine.Transform | undefined;
-    #int16Transform: jsColorEngine.Transform | undefined;
+    readonly #luts: Map<LutFormat, jsColorEngine.Transform>;
 
     readonly inputChannels: number;
     readonly outputChannels: number;
     readonly usesBpc: boolean;
     readonly hasLut: boolean;
 
-    private constructor(plan: TransformPlan | undefined, deviceTransform: jsColorEngine.Transform | undefined, int8Transform: jsColorEngine.Transform | undefined, int16Transform: jsColorEngine.Transform | undefined) {
-        const primary = deviceTransform ?? int8Transform ?? int16Transform;
+    private constructor(plan: TransformPlan | undefined, deviceTransform: jsColorEngine.Transform | undefined, luts: ReadonlyMap<LutFormat, jsColorEngine.Transform>) {
+        const primary = deviceTransform ?? luts.get('int8') ?? luts.get('int16');
         this.#plan = plan;
         this.#deviceTransform = deviceTransform;
-        this.#int8Transform = int8Transform;
-        this.#int16Transform = int16Transform;
+        this.#luts = new Map(luts);
         this.inputChannels = primary?.inputChannels ?? 0;
         this.outputChannels = primary?.outputChannels ?? 0;
         this.usesBpc = primary?.usesBPC ?? false;
-        this.hasLut = int8Transform?.hasLut() === true || int16Transform?.hasLut() === true || deviceTransform?.hasLut() === true;
+        this.hasLut = [...this.#luts.values()].some((lut) => lut.hasLut()) || deviceTransform?.hasLut() === true;
     }
 
     // --- [CONSTRUCTORS]
@@ -87,8 +87,8 @@ class IccTransform {
                 ...(options.lutGridPoints3D === undefined ? {} : { lutGridPoints3D: options.lutGridPoints3D }),
             };
             const device = yield* buildEngineTransform(plan, 'device', false, subject);
-            const int8 = options.buildLut === true ? yield* buildEngineTransform(plan, 'int8', true, subject) : undefined;
-            return new IccTransform(plan, device, int8, undefined);
+            const luts = new Map<LutFormat, jsColorEngine.Transform>(options.buildLut === true ? [['int8', yield* buildEngineTransform(plan, 'int8', true, subject)]] : []);
+            return new IccTransform(plan, device, luts);
         });
 
     static readonly create = (input: IccProfile, output: IccProfile, options?: PipelineOptions & { readonly intent?: (typeof Intent)['Type'] }): Result.Result<IccTransform, ColorError> =>
@@ -111,26 +111,21 @@ class IccTransform {
         Result.try({
             try: () => jsColorEngine.Transform.fromJSON(json, options?.verify === undefined ? undefined : { verify: options.verify }),
             catch: ColorError.of({ _tag: 'Transform', detail: 'failed to restore portable LUT transform' }, 'portable-lut'),
-        }).pipe(Result.map((restored) => new IccTransform(undefined, undefined, restored.dataFormat === 'int16' ? undefined : restored, restored.dataFormat === 'int16' ? restored : undefined)));
+        }).pipe(Result.map((restored) => new IccTransform(undefined, undefined, new Map([[restored.dataFormat === 'int16' ? 'int16' : 'int8', restored]]))));
 
     // --- [OPERATIONS]
 
-    #ensureLut(is16: boolean, allowFallback: boolean, subject: string): Result.Result<jsColorEngine.Transform, ColorError> {
-        const primary = is16 ? this.#int16Transform : this.#int8Transform;
-        const fallback = is16 ? this.#int8Transform : this.#int16Transform;
-        return Option.match(Option.fromUndefinedOr(primary ?? (allowFallback ? fallback : undefined)), {
+    #ensureLut(format: LutFormat, allowFallback: boolean, subject: string): Result.Result<jsColorEngine.Transform, ColorError> {
+        const fallbackFormat: LutFormat = format === 'int16' ? 'int8' : 'int16';
+        return Option.match(Option.fromUndefinedOr(this.#luts.get(format) ?? (allowFallback ? this.#luts.get(fallbackFormat) : undefined)), {
             onSome: Result.succeed,
             onNone: () =>
                 Option.match(Option.fromUndefinedOr(this.#plan), {
-                    onNone: () => Result.fail(ColorError.of({ _tag: 'Transform', detail: `no ${is16 ? '16-bit' : '8-bit'} LUT kernel available` }, subject)()),
+                    onNone: () => Result.fail(ColorError.of({ _tag: 'Transform', detail: `no ${format === 'int16' ? '16-bit' : '8-bit'} LUT kernel available` }, subject)()),
                     onSome: (plan) =>
-                        Result.map(buildEngineTransform(plan, is16 ? 'int16' : 'int8', true, subject), (built) => {
-                            const key = is16 ? 'int16' : 'int8';
-                            return Match.value(key).pipe(
-                                Match.when('int16', () => (this.#int16Transform = built)),
-                                Match.when('int8', () => (this.#int8Transform = built)),
-                                Match.exhaustive,
-                            );
+                        Result.map(buildEngineTransform(plan, format, true, subject), (built) => {
+                            this.#luts.set(format, built);
+                            return built;
                         }),
                 }),
         });
@@ -161,7 +156,7 @@ class IccTransform {
         const inputHasAlpha = options?.inputHasAlpha ?? false;
         const outputHasAlpha = options?.outputHasAlpha ?? inputHasAlpha;
         const preserveAlpha = options?.preserveAlpha ?? (inputHasAlpha && outputHasAlpha);
-        return Result.flatMap(this.#ensureLut(is16, false, 'convertBuffer'), (lut) =>
+        return Result.flatMap(this.#ensureLut(is16 ? 'int16' : 'int8', false, 'convertBuffer'), (lut) =>
             Result.try({
                 try: () => {
                     const out = lut.array<Uint8ClampedArray | Uint16Array>(pixels, inputHasAlpha, outputHasAlpha, preserveAlpha);
@@ -175,7 +170,7 @@ class IccTransform {
 
     toPortableLut(options?: { readonly dataType?: 'u8' | 'u16' }): Result.Result<string, ColorError> {
         const dataType = options?.dataType ?? 'u16';
-        return Result.flatMap(this.#ensureLut(dataType === 'u16', true, 'toPortableLut'), (lut) =>
+        return Result.flatMap(this.#ensureLut(dataType === 'u16' ? 'int16' : 'int8', true, 'toPortableLut'), (lut) =>
             Result.try({
                 try: () => lut.toJSON({ dataType }),
                 catch: ColorError.of({ _tag: 'Transform', detail: 'failed to serialize portable LUT' }, 'toPortableLut'),
