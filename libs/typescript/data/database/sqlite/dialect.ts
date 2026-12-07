@@ -17,6 +17,7 @@ type TablePlan = ReturnType<typeof planTable>;
 
 const columnTypes = { text: 'TEXT', uuid: 'TEXT', json: 'TEXT', instant: 'TEXT', integer: 'INTEGER', decimal: 'TEXT', real: 'REAL', boolean: 'INTEGER', blob: 'BLOB' } as const satisfies Record.ReadonlyRecord<Column['kind'], string>;
 const rowidAliases: ReadonlySet<string> = new Set(['rowid', 'oid', '_rowid_']);
+const persistent = /^(?!:memory:$)./u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -479,7 +480,7 @@ const openConnection: NonNullable<Engine['Service']['open']> = (sql) =>
     readAutoVacuum(undefined).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
         Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die),
-        Effect.flatMap(({ incremental }) => (incremental ? Effect.void : Effect.andThen(sql`PRAGMA auto_vacuum = INCREMENTAL`, sql`VACUUM`))),
+        Effect.flatMap(({ incremental }) => sql`PRAGMA auto_vacuum = INCREMENTAL`.pipe(Effect.andThen(sql`VACUUM`), Effect.when(Effect.succeed(!incremental)))),
         Effect.andThen(sql`PRAGMA incremental_vacuum`),
         Effect.andThen(sql`PRAGMA synchronous = NORMAL`),
         Effect.andThen(sql`PRAGMA optimize = 0x10002`),
@@ -489,8 +490,27 @@ const openConnection: NonNullable<Engine['Service']['open']> = (sql) =>
 
 const sqliteDialect = (
     names: Engine['Service']['names'],
-    { reserved = [], open = false, streaming = false, transactional = true, batchAtomic = false, fulltext = true }: { readonly reserved?: readonly string[]; readonly open?: boolean; readonly streaming?: boolean; readonly transactional?: boolean; readonly batchAtomic?: boolean; readonly fulltext?: boolean } = {},
+    {
+        reserved = [],
+        file,
+        streaming = false,
+        transactional = true,
+        batchAtomic = false,
+        fulltext = true,
+    }: { readonly reserved?: readonly string[]; readonly file?: { readonly filename: string; readonly readonly?: boolean | undefined; readonly readwrite?: boolean | undefined }; readonly streaming?: boolean; readonly transactional?: boolean; readonly batchAtomic?: boolean; readonly fulltext?: boolean } = {},
 ): Engine['Service'] => {
+    const open = Option.exists(
+        Option.fromUndefinedOr(file),
+        ({ filename, readonly, readwrite }) =>
+            readonly !== true &&
+            readwrite !== false &&
+            persistent.test(filename.trim()) &&
+            (!filename.trim().startsWith('file:') ||
+                Option.exists(
+                    Option.fromNullOr(URL.parse(filename.trim())),
+                    ({ pathname, searchParams }) => pathname !== '/' && pathname !== '/:memory:' && searchParams.get('vfs') !== 'memdb' && !/^(?:ro|memory)$/u.test(searchParams.get('mode') ?? '') && !/^(?:[1-9]|true$|yes$|on$)/iu.test(searchParams.get('immutable') ?? ''),
+                )),
+    );
     const ddl: Omit<Engine['Service'], 'names' | 'plan'> = {
         ...baseDialect,
         ...(fulltext ? { fulltext: buildFulltext } : {}),

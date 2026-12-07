@@ -84,7 +84,7 @@ const runtime: MountRuntime = {
     sqlite: (variable) =>
         Effect.map(
             Effect.promise(() => import('@rasm/database/sqlite-node')),
-            ({ SqliteNode }) => SqliteNode.layerConfig({ filename: Config.NonEmptyString(variable) }).pipe(Layer.provide(fileSystem)),
+            ({ SqliteNode }) => SqliteNode.layerConfig(Config.all({ filename: Config.NonEmptyString(variable) })).pipe(Layer.provide(fileSystem)),
         ),
     bucket: Effect.fnUntraced(function* (variable: string) {
         const bucket = yield* Config.NonEmptyString(variable);

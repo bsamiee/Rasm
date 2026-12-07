@@ -5,15 +5,15 @@ import { SqliteWasm } from '@rasm/database/sqlite-wasm';
 import { Table } from '@rasm/database/table';
 import { Config, Effect, Function, Layer, Predicate, Schema } from 'effect';
 import { SqlError } from 'effect/sql';
-import { declared, reconciling } from '#/reconciling';
-import { type Relational, rows } from '#/rows';
-import { storage, tables } from '#/storage.sqlite';
+import { Store } from '#/reconciling';
+import { Relational } from '#/rows';
+import { Sqlite } from '#/storage.sqlite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const failed = /(?<kind>CHECK|UNIQUE|FOREIGN KEY) constraint failed/u;
 const store: Relational = {
-    tables,
+    tables: Sqlite.tables,
     fault: (error) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'message') && Predicate.isString(error.reason.cause.message) ? (failed.exec(error.reason.cause.message)?.groups?.['kind'] ?? error) : error),
     check: 'CHECK',
     unique: 'UNIQUE',
@@ -48,15 +48,15 @@ const wasmFetch = Layer.effectDiscard(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(SqliteWasm.layerMemory().pipe(Layer.provide(wasmFetch)), { buildPerTest: true, excludeTestServices: true })('sqlite-wasm', (it) => {
-    reconciling(it, store);
-    rows(it, store, { fulltext: false, exactReal: false });
-    storage(it, store, { fulltext: false });
+layer(SqliteWasm.memory.layer({}).pipe(Layer.provide(wasmFetch)), { buildPerTest: true, excludeTestServices: true })('sqlite-wasm', (it) => {
+    Store.reconciling(it, store);
+    Relational.rows(it, store, { fulltext: false, exactReal: false });
+    Sqlite.storage(it, store, { fulltext: false });
 
     it.effect(
-        'opens an in-memory database via SqliteWasm.layerMemoryConfig',
+        'opens an in-memory database via SqliteWasm.memory.layerConfig',
         Effect.fnUntraced(function* () {
-            const inserted = yield* Effect.andThen(Catalog.reconcile(declared([records])), Table.insert(records, [{ id: 'a', label: 'One' }])).pipe(Effect.provide(SqliteWasm.layerMemoryConfig({ installReactivityHooks: Config.succeed(false) })));
+            const inserted = yield* Effect.andThen(Catalog.reconcile(Store.declared([records])), Table.insert(records, [{ id: 'a', label: 'One' }])).pipe(Effect.provide(SqliteWasm.memory.layerConfig(Config.all({ installReactivityHooks: Config.succeed(false) }))));
             assert.deepStrictEqual(inserted, [{ id: 'a', label: 'One' }]);
         }),
     );

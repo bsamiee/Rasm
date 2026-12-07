@@ -5,8 +5,8 @@ import type { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/table';
 import { Array, Effect, Schema, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
-import { declared, pending, type Store, stored } from '#/reconciling';
-import { values } from '#/rows';
+import { Store } from '#/reconciling';
+import { Relational } from '#/rows';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
         'stores each schema kind in a STRICT column of the SQLite type that holds it, and a declared table without rowid',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(declared([values, keyed]));
+            yield* Catalog.reconcile(Store.declared([Relational.values, keyed]));
             assert.deepStrictEqual(
                 yield* Effect.all({
                     columns: sql`SELECT name, type, "notnull" AS required FROM pragma_table_xinfo('values') ORDER BY cid`,
@@ -75,16 +75,16 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
         'refuses $refused as $field',
         Effect.fnUntraced(function* ({ field, refused }) {
             const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(declared([settings]));
+            yield* Catalog.reconcile(Store.declared([settings]));
             yield* sql`INSERT INTO settings ${sql.insert(whole)}`;
             const error = yield* Effect.flip(sql`UPDATE settings SET ${sql.update({ [field]: refused })}`);
-            assert.deepStrictEqual({ fault: store.fault(error), stored: yield* stored('settings') }, { fault: store.check, stored: [whole] });
+            assert.deepStrictEqual({ fault: store.fault(error), stored: yield* Store.stored('settings') }, { fault: store.check, stored: [whole] });
         }),
     );
     it.effect.each(activeRefusals)(
         'refuses $label',
         Effect.fnUntraced(function* ({ table, finding }) {
-            const refused = yield* Effect.flip(Catalog.reconcile(declared([table])));
+            const refused = yield* Effect.flip(Catalog.reconcile(Store.declared([table])));
             assert.deepStrictEqual({ refused: refused._tag === 'ReconciliationError' ? refused.findings : refused, tables: yield* store.tables }, { refused: [finding], tables: [] });
         }),
     );
@@ -96,9 +96,9 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
             yield* sql`CREATE TABLE loose (id TEXT NOT NULL PRIMARY KEY, count INTEGER NOT NULL)`;
             yield* sql`INSERT INTO legacy ${sql.insert({ id: 'l', count: 7, body: '{"camelKey":1}' })}`;
             yield* sql`INSERT INTO loose ${sql.insert({ id: 'k', count: 3 })}`;
-            yield* Catalog.reconcile(declared([legacy, loose]));
+            yield* Catalog.reconcile(Store.declared([legacy, loose]));
             assert.deepStrictEqual(
-                { rows: yield* Table.select(legacy, { id: ['l'] }), loose: yield* stored('loose'), columns: yield* sql`SELECT name, type FROM pragma_table_xinfo('legacy') ORDER BY cid`, strict: yield* sql`SELECT name, strict FROM pragma_table_list WHERE name IN ('legacy', 'loose') ORDER BY name` },
+                { rows: yield* Table.select(legacy, { id: ['l'] }), loose: yield* Store.stored('loose'), columns: yield* sql`SELECT name, type FROM pragma_table_xinfo('legacy') ORDER BY cid`, strict: yield* sql`SELECT name, strict FROM pragma_table_list WHERE name IN ('legacy', 'loose') ORDER BY name` },
                 {
                     rows: [{ id: 'l', count: 7, body: { camelKey: 1 } }],
                     loose: [{ id: 'k', count: 3 }],
@@ -119,7 +119,7 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
         'keeps AUTOINCREMENT and the highest key ever used when it rebuilds a table',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            const catalog = declared([emptied, used]);
+            const catalog = Store.declared([emptied, used]);
             yield* sql`CREATE TABLE empty_legacy (id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, amount INTEGER NOT NULL) STRICT`;
             yield* sql`CREATE TABLE used_legacy (id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, amount INTEGER NOT NULL) STRICT`;
             yield* sql`INSERT INTO used_legacy (id, amount) VALUES (7, 42), (90, 12)`;
@@ -130,7 +130,7 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
             yield* sql`INSERT INTO empty_legacy (amount) VALUES (2.5)`;
             yield* sql`INSERT INTO used (amount) VALUES (3.5)`;
             assert.deepStrictEqual(
-                { emptied: yield* stored('empty_legacy'), used: yield* stored('used'), pending: yield* pending(catalog) },
+                { emptied: yield* Store.stored('empty_legacy'), used: yield* Store.stored('used'), pending: yield* Store.pending(catalog) },
                 {
                     emptied: [{ id: 2, amount: 2.5 }],
                     used: [
@@ -150,15 +150,15 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
             const guarded = Table.make('guarded_table', { id: Schema.String });
             yield* sql`CREATE TABLE old_auto /* user note */ /* {"origin":"named_auto","generation":0} */ (id INTEGER NOT NULL PRIMARY KEY, "autoincrement" TEXT NOT NULL)`;
             yield* sql`INSERT INTO old_auto (id, "autoincrement") VALUES (1, 'v')`;
-            yield* Catalog.reconcile(declared([named]));
+            yield* Catalog.reconcile(Store.declared([named]));
             yield* sql`DELETE FROM named_auto`;
             yield* sql`INSERT INTO named_auto ("autoincrement") VALUES ('next')`;
             const sequenceRows = yield* sql`SELECT name FROM sqlite_schema WHERE name = 'sqlite_sequence'`;
             yield* sql`CREATE TABLE guarded_table (id TEXT NOT NULL PRIMARY KEY, length TEXT, extra TEXT, alias TEXT, CHECK (length(EXTRA) > 0), UNIQUE (Alias COLLATE NOCASE))`;
-            const refused = yield* Effect.flip(Catalog.reconcile(declared([guarded])));
+            const refused = yield* Effect.flip(Catalog.reconcile(Store.declared([guarded])));
             assert.deepStrictEqual(
                 {
-                    rebuilt: yield* stored('named_auto'),
+                    rebuilt: yield* Store.stored('named_auto'),
                     sequenceRows,
                     refused: refused._tag === 'ReconciliationError' ? refused.findings : refused,
                 },
@@ -171,7 +171,8 @@ const storage = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store:
         }),
     );
 };
+const Sqlite = { storage, tables };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { storage, tables };
+export { Sqlite };

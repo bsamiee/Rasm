@@ -1,5 +1,5 @@
 import { ClickhouseClient } from '@effect/sql-clickhouse';
-import { Array, type Config, Duration, Effect, Equal, Formatter, HashSet, Option, Order, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
+import { Array, Duration, Effect, Equal, Formatter, HashSet, Option, Order, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { SqlClient, type SqlConnection, SqlSchema, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import { Column } from '#/column';
@@ -10,7 +10,6 @@ import type { Table } from '#/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ClickhouseConfig = Omit<ClickhouseClient.ClickhouseClientConfig, keyof Engine['Service']['names']>;
 type CompiledPart = Effect.Success<ReturnType<typeof compileParts>>[number];
 type MatchedTable = Reconciliation<ObservedTable & { readonly references: readonly never[] }>['matched'][number];
 
@@ -372,16 +371,7 @@ const clickhouseDialect = (client: ClickhouseClient.ClickhouseClient, names: Eng
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Clickhouse = {
-    layer: (config: ClickhouseConfig, names: Engine['Service']['names'] = Engine.names.snake) => Engine.provide(ClickhouseClient.ClickhouseClient, ClickhouseClient.make({ ...config, ...names }), (client) => clickhouseDialect(client, names)),
-    layerConfig: (config: Config.Wrap<ClickhouseConfig>, names: Engine['Service']['names'] = Engine.names.snake) =>
-        Engine.provideConfig(
-            ClickhouseClient.ClickhouseClient,
-            config,
-            (settings) => ClickhouseClient.make({ ...settings, ...names }),
-            (client) => clickhouseDialect(client, names),
-        ),
-} as const;
+const Clickhouse = Engine.driver(ClickhouseClient.ClickhouseClient, (config: ClickhouseClient.ClickhouseClientConfig) => ClickhouseClient.make(config), clickhouseDialect);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

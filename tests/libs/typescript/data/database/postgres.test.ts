@@ -7,8 +7,8 @@ import { containers } from '@rasm/testing/containers';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { Array, Cause, Config, Context, Deferred, Duration, Effect, Fiber, Function, Layer, Number, Option, Predicate, Redacted, Ref, Schedule, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlError, SqlResolver, SqlSchema, type Statement } from 'effect/sql';
-import { declared, pending, reconciling, stored } from '#/reconciling';
-import { type Relational, rows, values } from '#/rows';
+import { Store } from '#/reconciling';
+import { Relational } from '#/rows';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -129,13 +129,13 @@ const mapped = SqlSchema.findAll({
 })(undefined);
 
 const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database> | Postgres>) => {
-    reconciling(it, store);
-    rows(it, store);
+    Store.reconciling(it, store);
+    Relational.rows(it, store);
 
     it.effect(
         'stores each schema kind in the PostgreSQL type that holds every value of it',
         Effect.fnUntraced(function* () {
-            yield* Catalog.reconcile(declared([values]));
+            yield* Catalog.reconcile(Store.declared([Relational.values]));
             assert.deepStrictEqual((yield* columns('values')).map(Struct.pick(['name', 'type', 'required'])), [
                 { name: 'id', type: 'uuid', required: 'true' },
                 { name: 'count', type: 'bigint', required: 'true' },
@@ -155,7 +155,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
         'refuses $refused as $field',
         Effect.fnUntraced(function* ({ field, refused }) {
             const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(declared([measured]));
+            yield* Catalog.reconcile(Store.declared([measured]));
             yield* sql`INSERT INTO measured ${sql.insert(finite)}`;
             const error = yield* Effect.flip(sql`INSERT INTO measured ${sql.insert({ ...finite, id: 'b', [field]: refused })}`);
             assert.deepStrictEqual({ fault: store.fault(error), stored: yield* sql`SELECT id FROM measured` }, { fault: store.check, stored: [{ id: 'a' }] });
@@ -166,10 +166,10 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
         'keeps one handle per Unicode full case folding',
         Effect.fnUntraced(function* () {
             const kept = Array.make({ id: 'a', handle: 'Maße' }, { id: 'b', handle: 'masse2' });
-            yield* Catalog.reconcile(declared([handles]));
+            yield* Catalog.reconcile(Store.declared([handles]));
             yield* Table.insert(handles, kept);
             const folded = yield* Effect.flip(Table.insert(handles, [{ id: 'c', handle: 'MASSE' }]));
-            assert.deepStrictEqual({ fault: store.fault(folded), stored: yield* stored('handles') }, { fault: store.unique, stored: kept });
+            assert.deepStrictEqual({ fault: store.fault(folded), stored: yield* Store.stored('handles') }, { fault: store.unique, stored: kept });
         }),
     );
 
@@ -177,7 +177,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
         'builds partial, covering, JSON path, trigram, and block range indexes with their extension, and computed columns as virtual',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(declared([indexed]));
+            yield* Catalog.reconcile(Store.declared([indexed]));
             assert.deepStrictEqual(
                 yield* Effect.all({
                     indexes: sql`SELECT am.amname AS method, (SELECT string_agg(o.opcname, ',' ORDER BY u.position) FROM unnest(x.indclass) WITH ORDINALITY u(oid, position) JOIN pg_opclass o ON o.oid = u.oid) AS classes, x.indisunique::text AS unique, x.indisvalid::text AS valid,
@@ -209,9 +209,9 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
         'refuses a retype that would change a stored value and applies it once every value survives',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            const retyped = declared([counted]);
-            const seen = Effect.all({ types: Effect.map(columns('scores'), Array.map(Struct.get('type'))), stored: stored('scores') });
-            yield* Catalog.reconcile(declared([scores]));
+            const retyped = Store.declared([counted]);
+            const seen = Effect.all({ types: Effect.map(columns('scores'), Array.map(Struct.get('type'))), stored: Store.stored('scores') });
+            yield* Catalog.reconcile(Store.declared([scores]));
             yield* Table.insert(scores, [{ id: 'a', score: 1.5 }]);
             const lossy = yield* Effect.flip(Catalog.reconcile(retyped));
             const kept = yield* seen;
@@ -225,15 +225,15 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
         'leaves a tightened column unvalidated while a row violates it and validates it once none does',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            const tightened = declared([finals]);
-            yield* Catalog.reconcile(declared([drafts]));
+            const tightened = Store.declared([finals]);
+            yield* Catalog.reconcile(Store.declared([drafts]));
             yield* Table.insert(drafts, [{ id: 'a', note: null }]);
             const violated = yield* Effect.flip(Catalog.reconcile(tightened));
             const unvalidated = yield* constraints('drafts');
             yield* sql`UPDATE drafts SET note = 'written'`;
             yield* Catalog.reconcile(tightened);
             assert.deepStrictEqual(
-                { fault: store.fault(violated), unvalidated, validated: yield* constraints('drafts'), pending: yield* pending(tightened), stored: yield* stored('drafts') },
+                { fault: store.fault(violated), unvalidated, validated: yield* constraints('drafts'), pending: yield* Store.pending(tightened), stored: yield* Store.stored('drafts') },
                 {
                     fault: '23502',
                     unvalidated: [
@@ -255,9 +255,9 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
         '$label once across concurrent reconciles, outside the transaction and with no deadlock',
         Effect.fnUntraced(function* ({ labels, arranged, before, planned }) {
             const sql = yield* SqlClient.SqlClient;
-            const catalog = declared([sought]);
+            const catalog = Store.declared([sought]);
             const indexes = sql`SELECT x.indisvalid::text AS valid, x.indisunique::text AS unique FROM pg_index x WHERE x.indrelid = 'lookups'::regclass AND NOT x.indisprimary`;
-            yield* Catalog.reconcile(declared([lookups]));
+            yield* Catalog.reconcile(Store.declared([lookups]));
             const seeds = Array.map(labels, (label, index) => ({ id: `${index}`, label }));
             yield* Table.insert(lookups, seeds);
             yield* arranged;
@@ -265,7 +265,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             yield* sql`CREATE TABLE built (tag text NOT NULL, identity text NOT NULL)`;
             yield* sql`CREATE FUNCTION logged() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO built (tag, identity) SELECT c.command_tag, c.object_identity FROM pg_event_trigger_ddl_commands() c WHERE c.object_type = ''index'' AND c.schema_name = current_schema(); END'`;
             yield* sql`CREATE EVENT TRIGGER logged ON ddl_command_end WHEN TAG IN ('CREATE INDEX') EXECUTE FUNCTION logged()`;
-            const pended = yield* pending(catalog);
+            const pended = yield* Store.pending(catalog);
             const settled = yield* Effect.all(Catalog.reconcile(catalog).pipe(Effect.result, Array.replicate(4)), { concurrency: 'unbounded' });
             assert.deepStrictEqual<unknown>(
                 {
@@ -273,9 +273,9 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
                     planned: { statements: pended.statements, concurrent: pended.concurrent.map((text) => text.split(' ').slice(0, 3).join(' ')) },
                     raised: Array.map(Array.getFailures(settled), store.fault),
                     deadlocks: yield* sql`SELECT d.deadlocks::int AS deadlocks FROM pg_stat_database d WHERE d.datname = current_database()`,
-                    built: yield* stored('built'),
+                    built: yield* Store.stored('built'),
                     indexes: yield* indexes,
-                    pending: yield* pending(catalog),
+                    pending: yield* Store.pending(catalog),
                 },
                 {
                     seeded: before,
@@ -294,7 +294,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
         'copies a text search configuration with its filter dictionary and repairs a changed mapping',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            const catalog = declared([articles]);
+            const catalog = Store.declared([articles]);
             const dictionaries = Effect.map(mapped, Array.map(Struct.get('dictionary')));
             yield* Catalog.reconcile(catalog);
             const copied = yield* dictionaries;
@@ -318,7 +318,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
                 { id: 'a', tenant: 'north', amount: 1 },
                 { id: 'b', tenant: 'south', amount: 2 },
             ];
-            yield* Catalog.reconcile(declared([ledgers]), Option.some(runtime.role));
+            yield* Catalog.reconcile(Store.declared([ledgers]), Option.some(runtime.role));
             const observed = yield* Effect.all({
                 written: Effect.forEach([north, south], (row) => Table.withTenant(ledgers, row.tenant, Table.insert(ledgers, [row]))),
                 crossed: Table.withTenant(ledgers, north.tenant, Table.insert(ledgers, [{ id: 'c', tenant: south.tenant, amount: 3 }])).pipe(Effect.flip, Effect.map(store.fault)),
@@ -349,7 +349,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
         Effect.fnUntraced(function* () {
             const [{ connected }, { container }] = yield* Effect.all([Database, Postgres]);
             const [locked, released] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
-            yield* Catalog.reconcile(declared([lookups]));
+            yield* Catalog.reconcile(Store.declared([lookups]));
             yield* SqlClient.SqlClient.use((holder) => holder.withTransaction(holder`LOCK TABLE lookups IN ACCESS EXCLUSIVE MODE`.pipe(Effect.andThen(Deferred.succeed(locked, undefined)), Effect.andThen(Deferred.await(released))))).pipe(
                 Effect.provide(Pg.layer({ url: connected(container.getUsername(), container.getPassword()) })),
                 Effect.forkScoped,
@@ -366,19 +366,19 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
         Effect.fnUntraced(function* () {
             const [sql, { connected }, { container }] = yield* Effect.all([SqlClient.SqlClient, Database, Postgres]);
             const [locked, released] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
-            yield* Catalog.reconcile(declared([lookups]));
+            yield* Catalog.reconcile(Store.declared([lookups]));
             yield* SqlClient.SqlClient.use((holder) => holder.withTransaction(holder`LOCK TABLE lookups IN ACCESS EXCLUSIVE MODE`.pipe(Effect.andThen(Deferred.succeed(locked, undefined)), Effect.andThen(Deferred.await(released))))).pipe(
                 Effect.provide(Pg.layer({ url: connected(container.getUsername(), container.getPassword()) })),
                 Effect.forkScoped,
             );
             yield* Deferred.await(locked);
-            const patient = yield* Catalog.reconcile(declared([lookups])).pipe(Effect.result, Effect.forkScoped);
+            const patient = yield* Catalog.reconcile(Store.declared([lookups])).pipe(Effect.result, Effect.forkScoped);
             yield* polled('reconcile waiting on lookups lock', sql`EXISTS (SELECT 1 FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND l.relation = 'lookups'::regclass AND NOT l.granted)`);
             const brief = yield* Catalog.reconcile(Catalog.make({ tables: [lookups], timeouts: { lock: '100 millis', transaction: '1 minute' } })).pipe(Effect.result, Effect.provide(Pg.layer({ url: connected(container.getUsername(), container.getPassword()), applicationName: 'brief' })), Effect.forkScoped);
             yield* Effect.raceFirst(brief.pipe(Fiber.join, Effect.asVoid), polled('brief reconcile idling past its lock limit', sql`EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'brief' AND a.state = 'idle' AND a.query <> '')`));
             yield* Deferred.succeed(released, undefined);
             const settled = yield* Effect.all([Fiber.join(patient), Fiber.join(brief)]);
-            assert.deepStrictEqual<unknown>({ raised: Array.map(Array.getFailures(settled), store.fault), pending: yield* pending(declared([lookups])) }, { raised: [], pending: { statements: [], concurrent: [] } });
+            assert.deepStrictEqual<unknown>({ raised: Array.map(Array.getFailures(settled), store.fault), pending: yield* Store.pending(Store.declared([lookups])) }, { raised: [], pending: { statements: [], concurrent: [] } });
         }),
     );
 
@@ -394,7 +394,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
                 yield* Deferred.await(locked);
                 return released;
             });
-            yield* Catalog.reconcile(declared([lookups]));
+            yield* Catalog.reconcile(Store.declared([lookups]));
             yield* Effect.all([sql`CREATE SCHEMA gates`, sql`CREATE TABLE gates.gate (id text)`, sql`CREATE TABLE other (id text NOT NULL PRIMARY KEY)`], { discard: true });
             yield* sql`CREATE FUNCTION gated() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN IF current_query() LIKE ''CREATE INDEX CONCURRENTLY%'' THEN PERFORM set_config(''lock_timeout'', ''0'', true); LOCK TABLE gates.gate IN SHARE MODE; END IF; END'`;
             yield* sql`CREATE EVENT TRIGGER gated ON ddl_command_start WHEN TAG IN ('CREATE INDEX') EXECUTE FUNCTION gated()`;
@@ -402,14 +402,14 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             const building = yield* Catalog.reconcile(Catalog.make({ tables: [sought], timeouts: { lock: '100 millis', transaction: '1 minute' } })).pipe(Effect.result, Effect.forkScoped);
             yield* polled('index build waiting on gates.gate', waited('gates.gate'));
             const freed = yield* holding('other');
-            const queued = yield* Catalog.reconcile(declared([sought])).pipe(Effect.result, Effect.provide(client('peer')), Effect.forkScoped);
+            const queued = yield* Catalog.reconcile(Store.declared([sought])).pipe(Effect.result, Effect.provide(client('peer')), Effect.forkScoped);
             yield* polled('peer reconcile waiting behind index build', sql`${waited('other')} OR EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = current_database() AND a.application_name = 'peer' AND a.state = 'idle' AND a.query <> '')`);
             yield* Deferred.succeed(opened, undefined);
             const built = yield* Fiber.join(building);
             yield* Deferred.succeed(freed, undefined);
             const settled = [built, yield* Fiber.join(queued)];
             assert.deepStrictEqual<unknown>(
-                { raised: Array.map(Array.getFailures(settled), store.fault), indexes: yield* sql`SELECT x.indisvalid::text AS valid FROM pg_index x WHERE x.indrelid = 'lookups'::regclass AND NOT x.indisprimary`, pending: yield* pending(declared([sought])) },
+                { raised: Array.map(Array.getFailures(settled), store.fault), indexes: yield* sql`SELECT x.indisvalid::text AS valid FROM pg_index x WHERE x.indrelid = 'lookups'::regclass AND NOT x.indisprimary`, pending: yield* Store.pending(Store.declared([sought])) },
                 { raised: [], indexes: [{ valid: 'true' }], pending: { statements: [], concurrent: [] } },
             );
         }),
@@ -421,10 +421,10 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             const sql = yield* SqlClient.SqlClient;
             yield* sql`CREATE TABLE legacy (id text NOT NULL PRIMARY KEY, lower text NOT NULL CHECK (lower(lower) = lower), state text NOT NULL CHECK (state IN ('lower', 'upper')))`;
             yield* sql`INSERT INTO legacy (id, lower, state) VALUES ('a', 'kept', 'lower')`;
-            const changed = yield* Effect.flip(Catalog.reconcile(declared([restated])));
-            yield* Catalog.reconcile(declared([slugged]));
+            const changed = yield* Effect.flip(Catalog.reconcile(Store.declared([restated])));
+            yield* Catalog.reconcile(Store.declared([slugged]));
             assert.deepStrictEqual(
-                { changed: changed._tag === 'ReconciliationError' ? changed.findings : changed, adopted: yield* stored('legacy'), pending: yield* pending(declared([slugged])) },
+                { changed: changed._tag === 'ReconciliationError' ? changed.findings : changed, adopted: yield* Store.stored('legacy'), pending: yield* Store.pending(Store.declared([slugged])) },
                 { changed: [{ table: 'legacy', columns: ['state'], reason: { _tag: 'Retype' } }], adopted: [{ id: 'a', slug: 'kept', state: 'lower' }], pending: { statements: [], concurrent: [] } },
             );
         }),
@@ -434,7 +434,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
         'connects via Pg.layerConfig, defers Table.watch invalidation until commit, streams rows, resolves keys in batch, and rejects non-finite timestamptz',
         Effect.fnUntraced(function* () {
             const [sql, { connected }, { container }] = yield* Effect.all([SqlClient.SqlClient, Database, Postgres]);
-            yield* Catalog.reconcile(declared([lookups]));
+            yield* Catalog.reconcile(Store.declared([lookups]));
             const firstSeen = yield* Deferred.make<void>();
             const watcher = yield* Effect.forkChild(
                 Table.watch(lookups, {}, { order: ['id'] }).pipe(
@@ -449,14 +449,14 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Postgres.database>
             yield* sql.withTransaction(Table.insert(lookups, kept));
             const snapshots = yield* Fiber.join(watcher).pipe(Effect.timeoutOption(Duration.seconds(2)));
             const resolver = Table.resolver(lookups);
-            const configured = Pg.layerConfig({ url: Config.succeed(connected(container.getUsername(), container.getPassword())) });
-            const single = Pg.layerClient({ url: connected(container.getUsername(), container.getPassword()) });
-            const singleConfigured = Pg.layerClientConfig({ url: Config.succeed(connected(container.getUsername(), container.getPassword())) });
+            const configured = Pg.layerConfig(Config.all({ url: Config.succeed(connected(container.getUsername(), container.getPassword())) }));
+            const single = Pg.client.layer({ url: connected(container.getUsername(), container.getPassword()) });
+            const singleConfigured = Pg.client.layerConfig(Config.all({ url: Config.succeed(connected(container.getUsername(), container.getPassword())) }));
             const [streamed, resolved, infinite, fromSingle, fromSingleConfig] = yield* Effect.all([
                 Stream.runCollect(Table.stream(lookups, {}, { order: ['id'] })),
                 Effect.all([SqlResolver.request({ id: 'a' }, resolver), SqlResolver.request({ id: 'b' }, resolver)], { concurrency: 'unbounded' }),
                 SqlClient.SqlClient.use((client) => Effect.flip(client`SELECT 'infinity'::timestamptz AS at`)),
-                Effect.andThen(Catalog.reconcile(declared([lookups])), Table.select(lookups, {}, { order: ['id'] })).pipe(Effect.provide(single)),
+                Effect.andThen(Catalog.reconcile(Store.declared([lookups])), Table.select(lookups, {}, { order: ['id'] })).pipe(Effect.provide(single)),
                 Table.select(lookups, {}, { order: ['id'] }).pipe(Effect.provide(singleConfigured)),
             ]).pipe(Effect.provide(configured));
             assert.deepStrictEqual({ rolled: rolled._tag, snapshots, streamed, resolved, infinite: infinite._tag, fromSingle, fromSingleConfig }, { rolled: 'IllegalArgumentError', snapshots: Option.some([[], kept]), streamed: kept, resolved: kept, infinite: 'SqlError', fromSingle: kept, fromSingleConfig: kept });

@@ -116,16 +116,16 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
         const written = yield* upsert({ rows, kept });
         const offeredByKey = HashMap.fromIterable(rows.map((row) => [pickKey(row), row] as const));
         const result = yield* Option.all(written.map(({ key, inserted }) => HashMap.get(offeredByKey, key).pipe(Option.map((row) => ({ row, inserted }))))).pipe(Effect.fromOption, Effect.orDie);
-        yield* invalidateNonEmpty(table.name)(result);
+        yield* invalidate(table.name)(result);
         return result;
     });
     static readonly ensure = Effect.fn('Table.ensure')(<F extends Fields, C extends TableCapabilities = object>(table: Table<F, C>, rows: Array.NonEmptyReadonlyArray<InsertRow<F, C>>) => writeRows(table.name, table.#compiled.ensure(rows)));
-    static readonly update = Effect.fn('Table.update')(<F extends Fields, C extends TableCapabilities = object>(table: Table<F, C>, where: Selection<F>, patch: Partial<InsertRow<F, C>>) => table.#compiled.update({ where, patch }).pipe(Effect.tap(invalidateNonEmpty(table.name))));
+    static readonly update = Effect.fn('Table.update')(<F extends Fields, C extends TableCapabilities = object>(table: Table<F, C>, where: Selection<F>, patch: Partial<InsertRow<F, C>>) => table.#compiled.update({ where, patch }).pipe(Effect.tap(invalidate(table.name))));
     static readonly get = Effect.fn('Table.get')(<F extends Fields, C extends TableCapabilities & { readonly key: keyof F & string }>(table: Table<F, C>, key: KeyRecord<F, C>) => table.#compiled.get(key));
     static readonly select = Effect.fn('Table.select')(<F extends Fields>(table: Table<F>, where: Selection<F> = {}, options: SelectParams<F> = {}) => table.#compiled.select({ where, ...options }));
     static readonly count = Effect.fn('Table.count')(<F extends Fields>(table: Table<F>, where: Selection<F> = {}) => table.#compiled.count(where));
     static readonly exists = Effect.fn('Table.exists')(<F extends Fields>(table: Table<F>, where: Selection<F> = {}) => table.#compiled.exists(where));
-    static readonly remove = Effect.fn('Table.remove')(<F extends Fields>(table: Table<F>, where: Selection<F>) => table.#compiled.remove(where).pipe(Effect.tap(invalidateNonEmpty(table.name))));
+    static readonly remove = Effect.fn('Table.remove')(<F extends Fields>(table: Table<F>, where: Selection<F>) => table.#compiled.remove(where).pipe(Effect.tap(invalidate(table.name))));
     static readonly stream = <F extends Fields>(table: Table<F>, where: Selection<F> = {}, options: SelectParams<F> = {}) => table.#compiled.stream({ where, ...options });
     static readonly watch = <F extends Fields>(table: Table<F>, where: Selection<F> = {}, options: SelectParams<F> = {}) => Stream.unwrap(SqlClient.SqlClient.useSync((sql) => sql.reactive([table.name], Table.select(table, where, options))));
     static readonly search = Effect.fn('Table.search')(<F extends Fields, C extends TableCapabilities & { readonly search: true }>(table: Table<F, C>, text: string, limit: number, marks?: NonNullable<Search['marks']>) =>
@@ -228,17 +228,17 @@ const define = <F extends Fields>(fields: F, options: TableOptions<F>, rename: (
 
 // --- [QUERIES]
 
-const invalidate = (name: string) =>
+const invalidate = (name: string) => (rows: readonly unknown[]) =>
     Effect.serviceOption(Reactivity.Reactivity).pipe(
+        Effect.map(Option.filter(() => Array.isReadonlyArrayNonEmpty(rows))),
         Effect.flatMap(
-            Option.match({
-                onNone: () => Effect.void,
-                onSome: (reactivity) => reactivity.invalidate([name]),
-            }),
+            Function.flow(
+                Option.map((reactivity) => reactivity.invalidate([name])),
+                Effect.transposeOption,
+            ),
         ),
     );
-const invalidateNonEmpty = (name: string) => (rows: readonly unknown[]) => (Array.isReadonlyArrayNonEmpty(rows) ? invalidate(name) : Effect.void);
-const writeRows = <A, E, R>(name: string, effect: Effect.Effect<A, E | Cause.NoSuchElementError, R>) => effect.pipe(Effect.catchTag('NoSuchElementError', Effect.die), Effect.tap(invalidate(name)));
+const writeRows = <A extends readonly unknown[], E, R>(name: string, effect: Effect.Effect<A, E | Cause.NoSuchElementError, R>) => effect.pipe(Effect.catchTag('NoSuchElementError', Effect.die), Effect.tap(invalidate(name)));
 const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, declaredDocuments: Record.ReadonlyRecord<string, readonly Schema.Decoder<unknown>[] | undefined>) => {
     const fragments = Engine.fragments(table);
     const { columns } = table;
@@ -326,15 +326,11 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
     });
     const executeGet = (key: (typeof Key)['Encoded']) => Effect.flatMap(fragments, (parts) => parts.select({ where: keyWhere([key]), order: [], limit: Option.some(1), offset: Option.none(), per: Option.none() }));
     const persistMigrated = (decoded: readonly { readonly upgraded: boolean; readonly row: Schema.Struct.Type<F> }[], persist: boolean) =>
-        persist
-            ? Array.match(
-                  Array.filterMap(decoded, ({ upgraded, row }) => (upgraded ? Result.succeed(row) : Result.failVoid)),
-                  {
-                      onEmpty: () => Effect.void,
-                      onNonEmpty: (migrated) => Effect.asVoid(upsert({ rows: migrated, kept: [] })),
-                  },
-              )
-            : Effect.void;
+        Option.liftPredicate(Array.filter(decoded, Struct.get('upgraded')).map(Struct.get('row')), Array.isReadonlyArrayNonEmpty).pipe(
+            Option.filter(() => persist),
+            Option.map((rows) => upsert({ rows, kept: [] })),
+            Effect.transposeOption,
+        );
     const queryAll = <Req extends Schema.Constraint, E, R>(Request: Req, execute: (request: Req['Encoded']) => Effect.Effect<readonly SqlConnection.Row[], E, R>, persist: boolean) =>
         Option.match(upgrader, {
             onNone: () => SqlSchema.findAll({ Request, Result: table.schema, execute }),

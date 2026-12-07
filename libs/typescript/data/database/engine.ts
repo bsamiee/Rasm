@@ -1,4 +1,4 @@
-import { Array, Cause, Config, Context, Effect, Filter, Layer, Match, Option, Predicate, Record, Result, type Schema, String, Struct } from 'effect';
+import { Array, Cause, type Config, Context, Effect, Filter, Layer, Match, Option, Predicate, Record, Result, type Schema, String, Struct } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { SqlClient, type SqlConnection, type SqlError, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
@@ -103,12 +103,11 @@ interface Dialect {
     readonly role?: (sql: SqlClient.SqlClient) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError>;
     readonly open?: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError.SqlError>;
     readonly plan: (sql: SqlClient.SqlClient, catalog: Catalog, runtime: Option.Option<string>) => Effect.Effect<Effect.Success<ReturnType<Reconciliation['plan']>>, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError | ReconciliationError>;
-    readonly execute?: (statements: Array.NonEmptyReadonlyArray<Statement.Statement<object>>) => Effect.Effect<unknown, SqlError.SqlError>;
+    readonly execute?: (statements: readonly Statement.Statement<object>[]) => Effect.Effect<unknown, SqlError.SqlError>;
     readonly transactional: boolean;
     readonly exclusive?: <A, E, R>(sql: SqlClient.SqlClient, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | SqlError.SqlError, R>;
     readonly rows?: RowDialect;
 }
-type DialectSource<S, E, R> = Dialect | Effect.Effect<Dialect, E, R> | ((client: S) => Dialect | Effect.Effect<Dialect, E, R>);
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -120,16 +119,20 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
     // --- [CONSTRUCTORS]
 
     static readonly names = { snake: { transformQueryNames: String.camelToSnake, transformResultNames: String.snakeToCamel }, verbatim: {} } as const satisfies Record.ReadonlyRecord<string, Dialect['names']>;
-    static readonly provide = <I, S extends SqlClient.SqlClient, E, R, E2 = never, R2 = never>(tag: Context.Key<I, S>, acquire: Effect.Effect<S, E, R>, dialect: DialectSource<S, E2, R2>) =>
-        Layer.effectContext(
-            Effect.gen(function* () {
-                const client = yield* acquire;
-                const resolved = Predicate.isFunction(dialect) ? dialect(client) : dialect;
-                const service = Effect.isEffect(resolved) ? yield* resolved : resolved;
-                return Context.make(tag, client).pipe(Context.add(SqlClient.SqlClient, client), Context.add(Engine, service));
-            }),
-        ).pipe(Layer.provideMerge(Reactivity.layer));
-    static readonly provideConfig = <I, S extends SqlClient.SqlClient, C, E, R, E2 = never, R2 = never>(tag: Context.Key<I, S>, config: Config.Wrap<C>, acquire: (config: C) => Effect.Effect<S, E, R>, dialect: DialectSource<S, E2, R2>) => Engine.provide(tag, Config.unwrap(config).pipe(Effect.flatMap(acquire)), dialect);
+    static readonly driver = <I, S extends SqlClient.SqlClient, C, E, R, E2 = never, R2 = never>(tag: Context.Key<I, S>, make: (config: C) => Effect.Effect<S, E, R>, dialect: (client: S, names: Dialect['names']) => Dialect | Effect.Effect<Dialect, E2, R2>) => {
+        const layer = <E3, R3>(config: Effect.Effect<C, E3, R3>, names: Dialect['names']) =>
+            Layer.effectContext(
+                Effect.gen(function* () {
+                    const client = yield* Effect.flatMap(config, (settings) => make({ ...settings, ...names }));
+                    const resolved = dialect(client, names);
+                    return Context.make(tag, client).pipe(Context.add(SqlClient.SqlClient, client), Context.add(Engine, Effect.isEffect(resolved) ? yield* resolved : resolved));
+                }),
+            ).pipe(Layer.provideMerge(Reactivity.layer));
+        return {
+            layer: (config: C, names: Dialect['names'] = Engine.names.snake) => layer(Effect.succeed(config), names),
+            layerConfig: (config: Config.Config<C>, names: Dialect['names'] = Engine.names.snake) => layer(config, names),
+        };
+    };
 
     // --- [OPERATIONS]
 

@@ -182,7 +182,7 @@ const exclusive =
     (singleConnection: boolean): NonNullable<Engine['Service']['exclusive']> =>
     (sql, effect) =>
         (singleConnection ? acquireAdvisoryLock(sql, (statement) => statement.unprepared) : Effect.flatMap(sql.reserve, (connection) => acquireAdvisoryLock(sql, runOnConnection(connection)))).pipe(Effect.andThen(effect), Effect.scoped);
-const runConcurrently = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, session: readonly { readonly name: string; readonly value: string }[], steps: Array.NonEmptyReadonlyArray<{ readonly statement: Statement.Statement<object>; readonly observed: readonly Statement.Statement<object>[] }>) {
+const runConcurrently = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, session: readonly { readonly name: string; readonly value: string }[], steps: readonly { readonly statement: Statement.Statement<object>; readonly observed: readonly Statement.Statement<object>[] }[]) {
     const names = session.map(Struct.get('name'));
     const connection = yield* sql.reserve;
     const run = runOnConnection(connection);
@@ -586,7 +586,10 @@ const planPg: Engine['Service']['plan'] = Effect.fnUntraced(function* (sql: SqlC
     const resolved = Reconciliation.diff(sql, pgDdl, catalog, ddl, live.tables);
     const populated = yield* resolved.populated;
     const needsParser = resolved.matched.some(({ owned: tableOwned, fields }) => tableOwned && fields.some(({ owned: fieldOwned, definition, found, recordedDigest }) => fieldOwned && !definition.column.retype && Option.isSome(found) && Option.isNone(recordedDigest)));
-    yield* needsParser ? Effect.promise(() => loadModule()) : Effect.void;
+    yield* Effect.when(
+        Effect.promise(() => loadModule()),
+        Effect.succeed(needsParser),
+    );
     const grantees = [...Option.toArray(runtime).map((grantee) => ({ grantee, privileges: privileges.runtime })), ...Option.toArray(catalog.reader).map((grantee) => ({ grantee, privileges: privileges.reader }))].filter(({ grantee }) => grantee !== environment.migrator);
     const drifted = environment.configurations.filter(({ drift }) => Array.isReadonlyArrayNonEmpty(drift)).map(Struct.get('name'));
     const planning: PlanContext = { sql, role, resolved, grantees, drifted };
@@ -619,7 +622,7 @@ const planPg: Engine['Service']['plan'] = Effect.fnUntraced(function* (sql: SqlC
         ],
         statements: [...altered.flatMap(Struct.get('renames')), ...createdStatements, ...resolved.created.flatMap(({ ddl: created, deferred }) => deferred.map((link) => sql`ALTER TABLE ${created.table} ADD ${formatConstraint(sql, link.name, link.text)}`)), ...altered.flatMap(Struct.get('statements'))],
         concurrent: concurrent.map(Struct.get('statement')),
-        concurrently: Array.match(concurrent, { onEmpty: () => Effect.void, onNonEmpty: (steps) => runConcurrently(sql, session, steps) }),
+        concurrently: Effect.when(runConcurrently(sql, session, concurrent), Effect.succeed(Array.isReadonlyArrayNonEmpty(concurrent))),
         undeclared: { indexes: altered.flatMap(({ undeclared }) => undeclared.indexes), references: altered.flatMap(({ undeclared }) => undeclared.references) },
     });
 });

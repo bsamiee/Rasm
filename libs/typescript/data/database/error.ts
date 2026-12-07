@@ -1,4 +1,4 @@
-import { Array, Effect, ErrorReporter, Schema, Struct } from 'effect';
+import { Array, Effect, ErrorReporter, Option, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -37,23 +37,23 @@ class ReconciliationError extends Schema.TaggedError<ReconciliationError, { read
     findings: Schema.NonEmptyArray(Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), reason: Reason })),
     message: Schema.String,
 }) {
-    // --- [CONSTRUCTORS]
-
     static readonly unsupported = (table: string, refusal: keyof typeof refusals, columns: readonly string[]) => ReconciliationError.#finding(table, columns, { _tag: 'Unsupported', refusal });
     static readonly required = (table: string, columns: readonly string[]) => ReconciliationError.#finding(table, columns, { _tag: 'Required' });
     static readonly retype = (table: string, columns: readonly string[]) => ReconciliationError.#finding(table, columns, { _tag: 'Retype' });
     static readonly retainedReference = (table: string, columns: readonly string[], target: string) => ReconciliationError.#finding(table, columns, { _tag: 'RetainedReference', target });
     static readonly raise = (findings: readonly ReconciliationError['findings'][number][]): Effect.Effect<void, ReconciliationError> =>
-        Array.isReadonlyArrayNonEmpty(findings) ? ReconciliationError.make({ findings, message: findings.map(({ table, columns, reason }) => `${table} (${columns.join(', ')}) ${ReconciliationError.#describe(reason)}`).join('\n') }) : Effect.void;
+        Option.liftPredicate(findings, Array.isReadonlyArrayNonEmpty).pipe(
+            Option.map((nonEmpty) => Effect.fail(ReconciliationError.make({ findings: nonEmpty, message: nonEmpty.map(({ table, columns, reason }) => `${table} (${columns.join(', ')}) ${ReconciliationError.#describe(reason)}`).join('\n') }))),
+            Effect.transposeOption,
+            Effect.asVoid,
+        );
     static readonly #describe = Reason.match({
         Unsupported: ({ refusal }) => refusals[refusal],
         Required: () => 'required column needs a default for existing rows',
         Retype: () => 'stored definition differs; declare retype',
         RetainedReference: ({ target }) => `references dropped table ${target}`,
     });
-    static readonly #finding = (table: string, columns: readonly string[], reason: ReconciliationError['findings'][number]['reason']): readonly ReconciliationError['findings'][number][] => (Array.isReadonlyArrayNonEmpty(columns) ? [{ table, columns: Array.dedupe(columns), reason }] : []);
-
-    // --- [REPORTING]
+    static readonly #finding = (table: string, columns: readonly string[], reason: ReconciliationError['findings'][number]['reason']): readonly ReconciliationError['findings'][number][] => Array.match(columns, { onEmpty: Array.empty, onNonEmpty: (nonEmpty) => [{ table, columns: Array.dedupe(nonEmpty), reason }] });
 
     override readonly [ErrorReporter.severity] = 'Error';
     override get [ErrorReporter.attributes]() {

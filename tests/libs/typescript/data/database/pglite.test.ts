@@ -4,8 +4,8 @@ import { Pglite } from '@rasm/database/pglite';
 import { Table } from '@rasm/database/table';
 import { Array, Cause, Config, Deferred, Duration, Effect, Fiber, Function, Option, Predicate, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
-import { declared, pending, reconciling } from '#/reconciling';
-import { type Relational, rows } from '#/rows';
+import { Store } from '#/reconciling';
+import { Relational } from '#/rows';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -28,19 +28,19 @@ const handles = Table.make('handles', { id: Schema.String, handle: Schema.String
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(Pglite.layer(), { buildPerTest: true, excludeTestServices: true })('pglite', (it) => {
-    reconciling(it, store);
-    rows(it, store);
+layer(Pglite.layer({}), { buildPerTest: true, excludeTestServices: true })('pglite', (it) => {
+    Store.reconciling(it, store);
+    Relational.rows(it, store);
 
     it.effect(
         'enforces Unicode casefold, validates retyped columns, defers Table.watch invalidation, opens via Pglite.layerConfig, and rejects non-finite timestamptz',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(declared([lookups, scores, handles]));
+            yield* Catalog.reconcile(Store.declared([lookups, scores, handles]));
             yield* Table.insert(handles, [{ id: 'a', handle: 'straße' }]);
             const duplicateHandle = yield* Effect.flip(Table.insert(handles, [{ id: 'b', handle: 'STRASSE' }]));
             yield* Table.insert(scores, [{ id: 's', score: 1 }]);
-            yield* Catalog.reconcile(declared([lookups, counted, handles]));
+            yield* Catalog.reconcile(Store.declared([lookups, counted, handles]));
             const firstSeen = yield* Deferred.make<void>();
             const watcher = yield* Effect.forkChild(
                 Table.watch(lookups, {}, { order: ['id'] }).pipe(
@@ -55,12 +55,12 @@ layer(Pglite.layer(), { buildPerTest: true, excludeTestServices: true })('pglite
             yield* sql.withTransaction(Table.insert(lookups, kept));
             const snapshots = yield* Fiber.join(watcher).pipe(Effect.timeoutOption(Duration.seconds(2)));
             const infinite = yield* Effect.flip(sql`SELECT 'infinity'::timestamptz AS at`);
-            const fromConfig = yield* Effect.andThen(Catalog.reconcile(declared([lookups])), Table.insert(lookups, [{ id: 'c', label: 'Cfg' }])).pipe(Effect.provide(Pglite.layerConfig({ relaxedDurability: Config.succeed(true) })));
+            const fromConfig = yield* Effect.andThen(Catalog.reconcile(Store.declared([lookups])), Table.insert(lookups, [{ id: 'c', label: 'Cfg' }])).pipe(Effect.provide(Pglite.layerConfig(Config.all({ relaxedDurability: Config.succeed(true) }))));
             assert.deepStrictEqual(
                 {
                     duplicateHandle: store.fault(duplicateHandle),
                     retyped: yield* Table.select(counted),
-                    retypedPending: yield* pending(declared([lookups, counted, handles])),
+                    retypedPending: yield* Store.pending(Store.declared([lookups, counted, handles])),
                     rolled: rolled._tag,
                     snapshots,
                     infinite: infinite._tag,

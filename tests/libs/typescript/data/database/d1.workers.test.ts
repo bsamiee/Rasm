@@ -7,9 +7,9 @@ import { reset } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { Array, Effect, Layer, Predicate, Schema } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
-import { declared, pending, stored } from '#/reconciling';
-import { featured } from '#/rows';
-import { tables } from '#/storage.sqlite';
+import { Store } from '#/reconciling';
+import { Relational } from '#/rows';
+import { Sqlite } from '#/storage.sqlite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ const ranked = Table.make('people', { id: Schema.String, label: Schema.Literals(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fault = (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'message') && Predicate.isString(error.reason.cause.message) ? failed.exec(error.reason.cause.message)?.groups?.['kind'] : error);
-const seeded = Effect.andThen(Catalog.reconcile(declared([people])), Table.insert(people, written));
+const seeded = Effect.andThen(Catalog.reconcile(Store.declared([people])), Table.insert(people, written));
 const schema = SqlClient.SqlClient.use((sql) => sql`SELECT type, name, sql FROM sqlite_schema ORDER BY name`);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -39,9 +39,9 @@ layer(D1.layer({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.pro
         'renames a table and its column keeping rows',
         Effect.fnUntraced(function* () {
             yield* seeded;
-            yield* Catalog.reconcile(declared([persons]));
+            yield* Catalog.reconcile(Store.declared([persons]));
             assert.deepStrictEqual(
-                { tables: yield* tables, stored: yield* stored('persons') },
+                { tables: yield* Sqlite.tables, stored: yield* Store.stored('persons') },
                 {
                     tables: ['persons'],
                     stored: [
@@ -58,8 +58,8 @@ layer(D1.layer({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.pro
         Effect.fnUntraced(function* () {
             yield* seeded;
             const before = yield* schema;
-            const refused = yield* Effect.flip(Catalog.reconcile(declared([ranked])));
-            assert.deepStrictEqual({ refused: fault(refused), schema: yield* schema, stored: yield* stored('people') }, { refused: 'CHECK', schema: before, stored: written });
+            const refused = yield* Effect.flip(Catalog.reconcile(Store.declared([ranked])));
+            assert.deepStrictEqual({ refused: fault(refused), schema: yield* schema, stored: yield* Store.stored('people') }, { refused: 'CHECK', schema: before, stored: written });
         }),
     );
 
@@ -67,18 +67,18 @@ layer(D1.layer({ db: env.DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.pro
         'writes none of a statement batch whose last statement fails',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(declared([people]));
+            yield* Catalog.reconcile(Store.declared([people]));
             const refused = yield* Effect.flip(Engine.atomic([sql`INSERT INTO people ${sql.insert(parent)}`, sql`INSERT INTO people ${sql.insert(second)}`, sql`INSERT INTO people ${sql.insert({ ...second, label: 'Repeated' })}`]));
-            assert.deepStrictEqual({ refused: fault(refused), stored: yield* stored('people') }, { refused: 'UNIQUE', stored: [] });
+            assert.deepStrictEqual({ refused: fault(refused), stored: yield* Store.stored('people') }, { refused: 'UNIQUE', stored: [] });
         }),
     );
 
     it.effect(
         'reconciles references, partial, covering, and case-insensitive indexes, computed columns, and text search in the SQLite of workerd with nothing left to plan',
         Effect.fnUntraced(function* () {
-            const catalog = declared(featured);
+            const catalog = Store.declared(Relational.featured);
             yield* Catalog.reconcile(catalog);
-            assert.deepStrictEqual(yield* pending(catalog), { statements: [], concurrent: [] });
+            assert.deepStrictEqual(yield* Store.pending(catalog), { statements: [], concurrent: [] });
         }),
     );
 });

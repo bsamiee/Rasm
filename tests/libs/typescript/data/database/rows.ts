@@ -5,7 +5,7 @@ import { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/table';
 import { Array, BigDecimal, DateTime, Effect, Exit, Option, Order, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlResolver } from 'effect/sql';
-import { declared, pending, sampled, type Store, stored } from '#/reconciling';
+import { Store } from '#/reconciling';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -91,7 +91,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         'maps camelCase fields to snake_case columns in every statement form',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(declared([parents, children]));
+            yield* Catalog.reconcile(Store.declared([parents, children]));
             yield* Engine.atomic([sql`INSERT INTO parents ${sql.insert({ id: 'p', label: 'Parent' })}`, sql`INSERT INTO children ${sql.insert({ id: 'a', parentId: 'p', rank: 1 })}`]);
             yield* sql`UPDATE children SET ${sql.update({ parentId: 'p', rank: 2 })} WHERE ${sql('parentId')} = ${'p'}`;
             assert.deepStrictEqual({ decoded: yield* Table.select(children, { parentId: ['p'] }), raw: yield* sql.withoutTransforms()`SELECT parent_id FROM children` }, { decoded: [{ id: 'a', parentId: 'p', rank: 2 }], raw: [{ parent_id: 'p' }] });
@@ -101,42 +101,45 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         'refuses a row whose reference has no target and deletes rows with the target they cascade from',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(declared([parents, children]));
+            yield* Catalog.reconcile(Store.declared([parents, children]));
             yield* Table.insert(parents, [{ id: 'p', label: 'Parent' }]);
             yield* Table.insert(children, [{ id: 'a', parentId: 'p', rank: 1 }]);
             const orphan = yield* Effect.flip(sql`INSERT INTO children ${sql.insert({ id: 'b', parentId: 'missing', rank: 2 })}`);
             yield* Table.remove(parents, { id: ['p'] });
-            assert.deepStrictEqual({ fault: store.fault(orphan), children: yield* stored('children') }, { fault: store.reference, children: [] });
+            assert.deepStrictEqual({ fault: store.fault(orphan), children: yield* Store.stored('children') }, { fault: store.reference, children: [] });
         }),
     );
     it.effect(
         'reconciles tables that reference each other and enforces both references',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            const catalog = declared([readers, books]);
+            const catalog = Store.declared([readers, books]);
             yield* Catalog.reconcile(catalog);
             yield* Table.insert(readers, [{ id: 'a', favorite: null }]);
             yield* Table.insert(books, [{ id: 'b', authorId: 'a' }]);
             const faults = yield* Effect.forEach([sql`INSERT INTO books ${sql.insert({ id: 'c', authorId: 'missing' })}`, sql`UPDATE authors SET favorite = 'missing' WHERE id = 'a'`], (write) => write.pipe(Effect.flip, Effect.map(store.fault)));
-            assert.deepStrictEqual({ faults, pending: yield* pending(catalog) }, { faults: [store.reference, store.reference], pending: { statements: [], concurrent: [] } });
+            assert.deepStrictEqual({ faults, pending: yield* Store.pending(catalog) }, { faults: [store.reference, store.reference], pending: { statements: [], concurrent: [] } });
         }),
     );
     it.effect(
         'keeps rows when concurrent catalogs extend and retype one table',
         Effect.fnUntraced(function* () {
-            yield* Catalog.reconcile(declared([parents, children]));
+            yield* Catalog.reconcile(Store.declared([parents, children]));
             yield* Table.insert(parents, [{ id: 'p', label: 'Parent' }]);
             yield* Table.insert(children, [{ id: 'a', parentId: 'p', rank: 1 }]);
-            const [extended, retyped] = yield* Effect.all([Effect.exit(Catalog.reconcile(declared([annotated, children]))), Effect.exit(Catalog.reconcile(declared([ranked, children])))], { concurrency: 'unbounded' });
-            assert.deepStrictEqual({ settled: Exit.isSuccess(extended) || Exit.isSuccess(retyped), parents: (yield* stored('parents')).map(Struct.pick(['id', 'label'])), children: yield* stored('children') }, { settled: true, parents: [{ id: 'p', label: 'Parent' }], children: [{ id: 'a', parentId: 'p', rank: 1 }] });
+            const [extended, retyped] = yield* Effect.all([Effect.exit(Catalog.reconcile(Store.declared([annotated, children]))), Effect.exit(Catalog.reconcile(Store.declared([ranked, children])))], { concurrency: 'unbounded' });
+            assert.deepStrictEqual(
+                { settled: Exit.isSuccess(extended) || Exit.isSuccess(retyped), parents: (yield* Store.stored('parents')).map(Struct.pick(['id', 'label'])), children: yield* Store.stored('children') },
+                { settled: true, parents: [{ id: 'p', label: 'Parent' }], children: [{ id: 'a', parentId: 'p', rank: 1 }] },
+            );
         }),
     );
     it.effect(
         'plans nothing after reconciling references, partial, covering, and case-insensitive indexes, computed columns, and text search',
         Effect.fnUntraced(function* () {
-            const catalog = declared(supportsFulltext ? featured : featuredNoSearch);
+            const catalog = Store.declared(supportsFulltext ? featured : featuredNoSearch);
             yield* Catalog.reconcile(catalog);
-            assert.deepStrictEqual({ pending: yield* pending(catalog), undeclared: yield* Catalog.reconcile(catalog) }, { pending: { statements: [], concurrent: [] }, undeclared: { tables: [], columns: [], indexes: [], references: [] } });
+            assert.deepStrictEqual({ pending: yield* Store.pending(catalog), undeclared: yield* Catalog.reconcile(catalog) }, { pending: { statements: [], concurrent: [] }, undeclared: { tables: [], columns: [], indexes: [], references: [] } });
         }),
     );
     it.effect(
@@ -169,7 +172,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
                 },
             );
             const encoded = Schema.encodeEffect(Written);
-            yield* Catalog.reconcile(declared([values]));
+            yield* Catalog.reconcile(Store.declared([values]));
             yield* Table.insert(values, limits);
             assert.deepStrictEqual(yield* Effect.flatMap(Table.select(values, { count: [int64.minimum, int64.maximum] }, { order: ['id'] }), encoded), yield* encoded(limits));
         }),
@@ -180,7 +183,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         Effect.fnUntraced(function* ({ generated }) {
             const batch = Array.zipWith(generated, ids, (row, id) => ({ ...row, id }));
             const encoded = Schema.encodeEffect(Written);
-            yield* Catalog.reconcile(declared([values]));
+            yield* Catalog.reconcile(Store.declared([values]));
             const inserted = yield* Table.insert(values, batch);
             const selected = yield* Table.select(values, { id: Array.map(batch, Struct.get('id')) });
             if (exactReal) {
@@ -195,13 +198,13 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
                 assert.isAtMost(Math.abs(actual.ratio - expected.ratio), Math.max(Number.MIN_VALUE, Math.abs(expected.ratio) * Number.EPSILON));
             }
         }),
-        sampled(store, 12),
+        Store.sampled(store, 12),
     );
     it.effect(
         'writes and selects more rows than a statement takes parameters',
         Effect.fnUntraced(function* () {
             const batch = Array.makeBy(volume, (index) => event(`e${index}`, index % 3, index));
-            yield* Catalog.reconcile(declared([events]));
+            yield* Catalog.reconcile(Store.declared([events]));
             const inserted = yield* Table.insert(events, batch);
             const selected = yield* Table.select(events, { id: Array.map(batch, Struct.get('id')) }, { order: ['at'] });
             assert.deepStrictEqual({ inserted: inserted.length, selected }, { inserted: volume, selected: batch });
@@ -212,7 +215,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         Effect.fnUntraced(function* () {
             const [stays, changes, arrives] = [event('a', 0, 1), event('b', 0, 2), event('c', 1, 3)];
             const changed = { ...changes, kind: 'buy' as const, at: DateTime.add(epoch, { days: 1 }) };
-            yield* Catalog.reconcile(declared([events]));
+            yield* Catalog.reconcile(Store.declared([events]));
             const first = yield* Table.upsert(events, [stays, changes]);
             const second = yield* Table.upsert(events, [stays, changed, arrives], 'at');
             const repeated = yield* Effect.flip(Table.upsert(events, [stays, stays]));
@@ -237,7 +240,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         'ensures a missing row by inserting it and a stored row by returning it unchanged, once for a repeated key',
         Effect.fnUntraced(function* () {
             const [kept, added] = [event('a', 0, 1), event('b', 0, 2)];
-            yield* Catalog.reconcile(declared([events]));
+            yield* Catalog.reconcile(Store.declared([events]));
             yield* Table.insert(events, [kept]);
             const ensured = yield* Table.ensure(events, [{ ...kept, kind: 'buy' }, added]);
             const repeated = yield* Table.ensure(events, [event('c', 1, 3), event('c', 1, 4, 'buy')]);
@@ -249,7 +252,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         'selects by listed, excluded, and null values, ordered, limited, and newest per group',
         Effect.fnUntraced(function* () {
             const batch = Array.make(event('a', 0, 1), event('b', 0, 2), event('c', 0, 3), event('d', 1, 4), event('e', 1, 5, 'buy', 'kept'), event('f', 2, 6));
-            yield* Catalog.reconcile(declared([events]));
+            yield* Catalog.reconcile(Store.declared([events]));
             yield* Table.insert(events, batch);
             assert.deepStrictEqual(
                 yield* Effect.all({
@@ -269,7 +272,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         'gets, updates, counts, checks existence, filters ranges, paginates with offset, and streams rows',
         Effect.fnUntraced(function* () {
             const batch = Array.make(event('a', 0, 1), event('b', 0, 2), event('c', 1, 3), event('d', 1, 4), event('e', 2, 5));
-            yield* Catalog.reconcile(declared([events]));
+            yield* Catalog.reconcile(Store.declared([events]));
             yield* Table.insert(events, batch);
             const updated = yield* Table.update(events, { tenant: [1] }, { kind: 'buy', note: 'promoted' });
             const emptyPatch = yield* Effect.flip(Table.update(events, { id: ['a'] }, {}));
@@ -320,7 +323,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         Effect.fnUntraced(function* () {
             const batch = Array.make(event('a', 0, 1), event('b', 1, 2));
             const composite = Array.make({ parentId: 'p1', childId: 'c1', label: 'one' }, { parentId: 'p1', childId: 'c2', label: 'distractor' }, { parentId: 'p2', childId: 'c2', label: 'two' });
-            yield* Catalog.reconcile(declared([events, pairs]));
+            yield* Catalog.reconcile(Store.declared([events, pairs]));
             yield* Table.insert(events, batch);
             yield* Table.insert(pairs, composite);
             const resolver = Table.resolver(events);
@@ -347,7 +350,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         'removes matching rows and returns them',
         Effect.fnUntraced(function* () {
             const batch = Array.make(event('a', 0, 1), event('b', 1, 2), event('c', 0, 3));
-            yield* Catalog.reconcile(declared([events]));
+            yield* Catalog.reconcile(Store.declared([events]));
             yield* Table.insert(events, batch);
             const removed = yield* Table.remove(events, { tenant: [0] });
             assert.deepStrictEqual({ removed: Array.sortWith(removed, Struct.get('id'), Order.String), stored: yield* Table.select(events, { tenant: [0, 1] }) }, { removed: [batch[0], batch[2]], stored: [batch[1]] });
@@ -356,7 +359,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
     it.effect(
         'keeps one live account per email ignoring ASCII case and computes columns from JSON and predicates',
         Effect.fnUntraced(function* () {
-            yield* Catalog.reconcile(declared([accounts]));
+            yield* Catalog.reconcile(Store.declared([accounts]));
             yield* Table.insert(accounts, [account(ids[0], 'A@example.com', true), account(ids[1], 'a@example.com', false)]);
             const duplicate = yield* Effect.flip(Table.insert(accounts, [account(ids[2], 'A@EXAMPLE.COM', false)]));
             assert.deepStrictEqual(
@@ -375,7 +378,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         it.effect.each(searches)(
             'finds $titles for $text',
             Effect.fnUntraced(function* ({ table, text, titles }) {
-                yield* Catalog.reconcile(declared([notes, fragments]));
+                yield* Catalog.reconcile(Store.declared([notes, fragments]));
                 yield* Table.insert(table, written);
                 assert.deepStrictEqual(yield* Table.search(table, text, written.length).pipe(Effect.map(Array.map(({ row }) => row.title))), titles);
             }),
@@ -384,7 +387,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
             'marks each matched word and fragment in its own column and follows updates',
             Effect.fnUntraced(function* () {
                 const sql = yield* SqlClient.SqlClient;
-                yield* Catalog.reconcile(declared([notes, fragments]));
+                yield* Catalog.reconcile(Store.declared([notes, fragments]));
                 yield* Table.insert(notes, written);
                 yield* Table.insert(fragments, written);
                 const highlights = yield* Effect.all({
@@ -399,7 +402,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         it.effect(
             'highlights short trigram queries and returns no matches for empty or whitespace queries',
             Effect.fnUntraced(function* () {
-                yield* Catalog.reconcile(declared([notes, fragments]));
+                yield* Catalog.reconcile(Store.declared([notes, fragments]));
                 yield* Table.insert(notes, written);
                 yield* Table.insert(fragments, written);
                 const results = yield* Effect.all({
@@ -420,7 +423,8 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
         );
     }
 };
+const Relational = { featured, rows, values };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { featured, type Relational, rows, values };
+export { Relational };

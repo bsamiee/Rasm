@@ -1,18 +1,18 @@
 import { join } from 'node:path';
-import { layer as services } from '@effect/platform-node/NodeServices';
+import * as NodeServices from '@effect/platform-node/NodeServices';
 import { assert, layer } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/sqlite-node';
 import { Table } from '@rasm/database/table';
 import { Cause, Config, Deferred, Duration, Effect, Equal, Fiber, FileSystem, Function, Layer, Predicate, Schema, Stream } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
-import { pending, reconciling } from '#/reconciling';
-import { type Relational, rows } from '#/rows';
-import { storage, tables } from '#/storage.sqlite';
+import { Store } from '#/reconciling';
+import { Relational } from '#/rows';
+import { Sqlite } from '#/storage.sqlite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const store: Relational = { tables, fault: (error) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'errcode') ? error.reason.cause.errcode : error), check: 275, unique: 2067, reference: 787, command: Function.identity, isolated: 4 };
+const store: Relational = { tables: Sqlite.tables, fault: (error) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'errcode') ? error.reason.cause.errcode : error), check: 275, unique: 2067, reference: 787, command: Function.identity, isolated: 4 };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,10 +20,10 @@ const records = Table.make('_cf_records', { id: Schema.String });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(services)), { buildPerTest: true, excludeTestServices: true })('sqlite', (it) => {
-    reconciling(it, store);
-    rows(it, store);
-    storage(it, store);
+layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(NodeServices.layer)), { buildPerTest: true, excludeTestServices: true })('sqlite', (it) => {
+    Store.reconciling(it, store);
+    Relational.rows(it, store);
+    Sqlite.storage(it, store);
 
     it.effect(
         'reopens a database file in a created folder with its rows and a table named under the prefix D1 reserves',
@@ -39,7 +39,7 @@ layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(services)), 
             const readonlyRows = yield* Table.select(records, { id: ['saved'] }).pipe(Effect.provide(Catalog.layer(catalog, SqliteNode.layer({ filename, readonly: true }))));
             assert.deepStrictEqual<unknown>(
                 {
-                    ...(yield* Effect.all({ rows: Table.select(records, { id: ['saved'] }), pending: pending(catalog) }).pipe(Effect.provide(Layer.fresh(opened)))),
+                    ...(yield* Effect.all({ rows: Table.select(records, { id: ['saved'] }), pending: Store.pending(catalog) }).pipe(Effect.provide(Layer.fresh(opened)))),
                     readonlyRows,
                     readonlyError: readonlyFailed._tag,
                     missingCreated,
@@ -54,7 +54,7 @@ layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(services)), 
                     tableEqual: true,
                 },
             );
-        }, Effect.provide(services)),
+        }, Effect.provide(NodeServices.layer)),
     );
 
     it.effect(
@@ -128,9 +128,9 @@ layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(services)), 
             const rolled = yield* Effect.flip(sql.withTransaction(Effect.andThen(Table.insert(records, [{ id: 'rolled' }]), Effect.fail(new Cause.IllegalArgumentError('abort')))));
             yield* sql.withTransaction(Table.insert(records, [{ id: 'kept' }]));
             const snapshots = yield* Fiber.join(watcher);
-            const tempOpened = yield* Table.insert(records, [{ id: 'tmp' }]).pipe(Effect.provide(Catalog.layer(catalog, SqliteNode.layerConfig({ filename: Config.succeed('') }))));
+            const tempOpened = yield* Table.insert(records, [{ id: 'tmp' }]).pipe(Effect.provide(Catalog.layer(catalog, SqliteNode.layerConfig(Config.all({ filename: Config.succeed('') })))));
             const uriOpened = yield* Table.insert(records, [{ id: 'uri' }]).pipe(Effect.provide(Catalog.layer(catalog, SqliteNode.layer({ filename: 'file:sqlite_node_uri?mode=memory&cache=shared' }))));
             assert.deepStrictEqual<unknown>({ rolled: rolled._tag, snapshots, tempOpened, uriOpened }, { rolled: 'IllegalArgumentError', snapshots: [[], [{ id: 'kept' }]], tempOpened: [{ id: 'tmp' }], uriOpened: [{ id: 'uri' }] });
-        }, Effect.provide(services)),
+        }, Effect.provide(NodeServices.layer)),
     );
 });

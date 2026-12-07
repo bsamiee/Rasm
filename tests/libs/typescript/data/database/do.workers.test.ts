@@ -8,8 +8,8 @@ import { env } from 'cloudflare:workers';
 import { Cause, Config, Deferred, Effect, Fiber, Option, Schema, Stream } from 'effect';
 import type { Reactivity } from 'effect/reactivity';
 import { SqlClient } from 'effect/sql';
-import { declared, pending } from '#/reconciling';
-import { featured } from '#/rows';
+import { Store } from '#/reconciling';
+import { Relational } from '#/rows';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -17,14 +17,15 @@ const items = Table.make('items', { id: Schema.String, title: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const runInObject = <A, E>(name: string, effect: Effect.Effect<A, E, Engine | SqlClient.SqlClient | Reactivity.Reactivity>) => runInDurableObject(env.DO.get(env.DO.idFromName(name)), (_instance, state) => effect.pipe(Effect.provide(SqliteDo.layerConfig({ storage: Config.succeed(state.storage) })), Effect.runPromise));
+const runInObject = <A, E>(name: string, effect: Effect.Effect<A, E, Engine | SqlClient.SqlClient | Reactivity.Reactivity>) =>
+    runInDurableObject(env.DO.get(env.DO.idFromName(name)), (_instance, state) => effect.pipe(Effect.provide(SqliteDo.layerConfig(Config.all({ storage: Config.succeed(state.storage) }))), Effect.runPromise));
 
 const exercise = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const featuredCatalog = declared(featured);
+    const featuredCatalog = Store.declared(Relational.featured);
     yield* Catalog.reconcile(featuredCatalog);
-    const afterFeatured = yield* pending(featuredCatalog);
-    yield* Catalog.reconcile(declared([items]));
+    const afterFeatured = yield* Store.pending(featuredCatalog);
+    yield* Catalog.reconcile(Store.declared([items]));
     const firstSeen = yield* Deferred.make<void>();
     const watcher = yield* Effect.forkChild(
         Table.watch(items, {}, { order: ['id'] }).pipe(

@@ -8,7 +8,7 @@ import { containers } from '@rasm/testing/containers';
 import { ClickHouseContainer, type StartedClickHouseContainer } from '@testcontainers/clickhouse';
 import { Array, BigDecimal, Context, DateTime, Duration, Effect, Layer, Number, Option, Predicate, Ref, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
-import { declared, pending, reconciling, sampled, type Store, stored } from '#/reconciling';
+import { Store } from '#/reconciling';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -166,18 +166,18 @@ const surviving = Effect.fnUntraced(function* (ages: readonly number[]) {
 });
 
 const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> | Server>) => {
-    reconciling(it, store);
+    Store.reconciling(it, store);
 
     it.effect(
         'stores each schema kind in the ClickHouse type that holds every value of it, collections included',
         Effect.fnUntraced(function* () {
             const [sql, client] = yield* Effect.all([SqlClient.SqlClient, ClickhouseClient.ClickhouseClient]);
-            yield* Catalog.reconcile(declared([measures]));
+            yield* Catalog.reconcile(Store.declared([measures]));
             yield* client.insertQuery({ table: 'measures', values: [measured] });
             assert.deepStrictEqual(
                 yield* Effect.all({
                     types: sql`SELECT name, type FROM system.columns WHERE database = currentDatabase() AND table = 'measures' ORDER BY position`,
-                    stored: stored('measures'),
+                    stored: Store.stored('measures'),
                 }),
                 {
                     types: [
@@ -216,7 +216,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
             const bounded = Table.make('bounded', { id: Schema.String, value: Schema.BigIntFromString.check(Schema.isBetweenBigInt({ minimum, maximum })) });
             const written = (id: string, value: bigint) => store.command(sql`INSERT INTO bounded ${sql.insert({ id, value: value.toString() })}`);
             const past = [minimum - 1n, maximum + 1n].filter((value) => value >= range.minimum && value <= range.maximum);
-            yield* Catalog.reconcile(declared([bounded]));
+            yield* Catalog.reconcile(Store.declared([bounded]));
             yield* Effect.all([written('low', minimum), written('high', maximum)]);
             const refused = yield* Effect.forEach(past, (value) => written('past', value).pipe(Effect.flip, Effect.map(store.fault)));
             assert.deepStrictEqual(
@@ -224,14 +224,14 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
                 { stored: [{ type: range.type, low: minimum.toString(), high: maximum.toString(), rows: 2 }], refused: past.map(() => store.check) },
             );
         }),
-        sampled(store, 24),
+        Store.sampled(store, 24),
     );
 
     it.effect(
         'builds a table as MergeTree keyed and sorted by its key, and versions, expiry, partitions, and codecs as declared',
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(declared([people, readings]));
+            yield* Catalog.reconcile(Store.declared([people, readings]));
             yield* Effect.forEach(
                 [
                     { id: 'a', at: '2099-01-01 00:00:00.000', version: 2, value: 2.5 },
@@ -254,13 +254,13 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             const row = { id: 'a', at: '2099-01-01 00:00:00.000', version: 1, value: 1.5 };
-            yield* Catalog.reconcile(declared([readings]));
+            yield* Catalog.reconcile(Store.declared([readings]));
             yield* store.command(sql`INSERT INTO readings ${sql.insert(row)}`);
             const before = yield* surviving([10]);
-            yield* Catalog.reconcile(declared([relaxed]));
+            yield* Catalog.reconcile(Store.declared([relaxed]));
             const changed = yield* described('readings');
             assert.deepStrictEqual(
-                { before, codecs: changed.codecs, after: yield* surviving([5]), stored: yield* sql`SELECT * FROM readings WHERE id = 'a'`, pending: yield* pending(declared([relaxed])) },
+                { before, codecs: changed.codecs, after: yield* surviving([5]), stored: yield* sql`SELECT * FROM readings WHERE id = 'a'`, pending: yield* Store.pending(Store.declared([relaxed])) },
                 { before: ['10 days', 'a'], codecs: [], after: ['5 days', 'a'], stored: [row], pending: { statements: [], concurrent: [] } },
             );
         }),
@@ -271,13 +271,13 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             const row = { id: 'a', tenant: 1, at: '2026-01-01 00:00:00.000', email: 'a@example.com', version: 1 };
-            yield* Catalog.reconcile(declared([visits]));
+            yield* Catalog.reconcile(Store.declared([visits]));
             yield* store.command(sql`INSERT INTO visits ${sql.insert(row)}`);
-            yield* Catalog.reconcile(declared([sought]));
+            yield* Catalog.reconcile(Store.declared([sought]));
             const added = yield* Effect.map(described('visits'), Struct.pick(['skipping', 'projections']));
-            yield* Catalog.reconcile(declared([unsought]));
+            yield* Catalog.reconcile(Store.declared([unsought]));
             assert.deepStrictEqual(
-                { added, retired: yield* Effect.map(described('visits'), Struct.pick(['skipping', 'projections'])), stored: yield* stored('visits'), pending: yield* pending(declared([unsought])) },
+                { added, retired: yield* Effect.map(described('visits'), Struct.pick(['skipping', 'projections'])), stored: yield* Store.stored('visits'), pending: yield* Store.pending(Store.declared([unsought])) },
                 {
                     added: {
                         skipping: [
@@ -297,7 +297,7 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
     it.effect.each(refusals)(
         'refuses $label',
         Effect.fnUntraced(function* ({ table, finding }) {
-            const refused = yield* Effect.flip(Catalog.reconcile(declared([people, table])));
+            const refused = yield* Effect.flip(Catalog.reconcile(Store.declared([people, table])));
             assert.deepStrictEqual({ refused: refused._tag === 'ReconciliationError' ? refused.findings : refused, tables: yield* store.tables }, { refused: [finding], tables: [] });
         }),
     );
@@ -307,12 +307,12 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
         Effect.fnUntraced(function* () {
             const sql = yield* SqlClient.SqlClient;
             const row = { id: 'p', label: 'Parent', rank: 1 };
-            yield* Catalog.reconcile(declared([people]));
+            yield* Catalog.reconcile(Store.declared([people]));
             yield* store.command(sql`INSERT INTO people ${sql.insert(row)}`);
-            const failed = yield* Effect.flip(Catalog.reconcile(declared([numbered])));
-            const left = yield* stored('people');
-            yield* Catalog.reconcile(declared([people]));
-            assert.deepStrictEqual({ failed: store.fault(failed), left, settled: yield* Effect.all({ tables: store.tables, stored: stored('people') }) }, { failed: '6', left: [row], settled: { tables: ['people'], stored: [row] } });
+            const failed = yield* Effect.flip(Catalog.reconcile(Store.declared([numbered])));
+            const left = yield* Store.stored('people');
+            yield* Catalog.reconcile(Store.declared([people]));
+            assert.deepStrictEqual({ failed: store.fault(failed), left, settled: yield* Effect.all({ tables: store.tables, stored: Store.stored('people') }) }, { failed: '6', left: [row], settled: { tables: ['people'], stored: [row] } });
         }),
     );
 
@@ -390,10 +390,10 @@ const cases = (it: Vitest.MethodsNonLive<Layer.Success<typeof Server.database> |
                     note: 'other',
                 },
             );
-            yield* Catalog.reconcile(declared([metrics]));
+            yield* Catalog.reconcile(Store.declared([metrics]));
             const inserted = yield* Table.insert(metrics, batch);
-            const infiniteError = yield* Effect.flip(Catalog.reconcile(declared([infinite])));
-            const zeroError = yield* Effect.flip(Catalog.reconcile(declared([zeroed])));
+            const infiniteError = yield* Effect.flip(Catalog.reconcile(Store.declared([infinite])));
+            const zeroError = yield* Effect.flip(Catalog.reconcile(Store.declared([zeroed])));
             assert.deepStrictEqual(
                 {
                     inserted,

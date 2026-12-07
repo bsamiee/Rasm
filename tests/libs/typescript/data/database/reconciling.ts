@@ -316,7 +316,8 @@ const reconciling = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, st
         sampled(store, 12),
     );
 };
+const Store = { declared, pending, reconciling, sampled, stored };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { declared, pending, reconciling, sampled, type Store, stored };
+export { Store };
