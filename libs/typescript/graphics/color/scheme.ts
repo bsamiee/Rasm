@@ -6,7 +6,7 @@ import { Scale } from '#/scale';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Targets {
-    readonly algorithm?: 'WCAG21' | 'APCA';
+    readonly algorithm?: keyof typeof TARGETS;
     readonly text?: number;
     readonly muted?: number;
     readonly ui?: number;
