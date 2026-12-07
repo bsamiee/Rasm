@@ -2,6 +2,12 @@
 id: effect-ui-callback
 language: tsxlang
 arguments: [name]
+utils:
+    ui-builder:
+        any:
+            - matches: { effect-module-member: { module: { regex: '(?-u:\b)Component$' }, member: { regex: '^define$' } } }
+            - matches: { effect-module-member: { module: { regex: '(?-u:\b)Html$' }, member: { regex: '^component$' } } }
+            - matches: { effect-module-member: { module: { regex: '(?-u:\b)OpenTui$' }, member: { regex: '^component$' } } }
 rule:
     inside:
         stopBy: end
@@ -25,9 +31,4 @@ rule:
                                   - has:
                                         field: object
                                         kind: call_expression
-                                        has:
-                                            field: function
-                                            any:
-                                                - matches: { effect-module-member: { module: { regex: '(?-u:\b)Component$' }, member: { regex: '^define$' } } }
-                                                - matches: { effect-module-member: { module: { regex: '(?-u:\b)Html$' }, member: { regex: '^component$' } } }
-                                                - matches: { effect-module-member: { module: { regex: '(?-u:\b)OpenTui$' }, member: { regex: '^component$' } } }
+                                        has: { field: function, matches: ui-builder }

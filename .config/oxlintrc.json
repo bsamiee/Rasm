@@ -33,6 +33,7 @@
         "effecttsgo/prefer-effect-number": "off", // [WAVE_8_STAGING] Enforced as `error` in `tools/**` and `libs/typescript/documents/pdf/**`; flip to global `error` in Wave 8 after Waves 2-7 clear 37 prod + 10 test hits
         "effecttsgo/prefer-effect-record": "off", // [WAVE_8_STAGING] Enforced as `error` in `tools/**` and `libs/typescript/documents/pdf/**`; flip to global `error` in Wave 8 after Waves 2-7 clear 60 prod + 100 test hits
         "effecttsgo/prefer-effect-string": "off", // Native `String` methods stay idiomatic for plain string operations
+        "effecttsgo/prefer-namespace-import": "off", // [WAVE_8_STAGING] Enforced as `error` in `tools/**` and `libs/typescript/documents/pdf/**`; flip to global `error` in Wave 8 after Waves 2-7 migrate 49 prod + 47 test hits to `import * as ...`
         "effecttsgo/strict-effect-provide": "off", // [WAVE_8_STAGING] Enforced as `error` in `tools/**` and `libs/typescript/documents/pdf/**`; flip to global `error` in Wave 8 after Waves 2-7 clear 25 non-entry-point hits across 17 files
         "effecttsgo/yield-in-call-argument": "off", // Inline `yield*` arguments stay idiomatic in expression-oriented Effect generators
 
@@ -81,8 +82,8 @@
                     { "name": "@uppy/dashboard", "message": "Upload files through `FileDrop` from `effect/ui/kit` and `Uploader` from `@rasm/media/uploader`" },
                     { "name": "@uppy/react", "message": "Upload files through `FileDrop` from `effect/ui/kit` and `Uploader` from `@rasm/media/uploader`" },
                     { "name": "@use-gesture/react", "message": "Handle pointer gestures through `@use-gesture/vanilla` and `Mount` from `effect/ui`" },
-                    { "name": "adm-zip", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
-                    { "name": "archiver", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                    { "name": "adm-zip", "message": "Build and read ZIP archives through `node:zlib` on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                    { "name": "archiver", "message": "Build and read ZIP archives through `node:zlib` on Node, or `Zip` from `effect/encoding` on web/Workers" },
                     { "name": "big.js", "message": "Represent exact decimal numbers through `BigDecimal` from `effect`" },
                     { "name": "bignumber.js", "message": "Represent exact decimal numbers through `BigDecimal` from `effect`" },
                     { "name": "botbuilder", "message": "Build Teams bots through `@effect/chat-teams` and `effect/chat`" },
@@ -98,21 +99,21 @@
                     { "name": "embla-carousel-react", "message": "Mount vanilla `embla-carousel` through `Mount` from `effect/ui`" },
                     { "name": "env-paths", "message": "Resolve per-user directories through `UserDirectories` from `effect/persistence`" },
                     { "name": "eventsource-parser", "message": "Parse Server-Sent Events through `Sse` from `effect/encoding`" },
-                    { "name": "fast-glob", "message": "Match globs through `Glob` from `effect` or `fs.glob` from `node:fs`" },
+                    { "name": "fast-glob", "message": "Match globs through `FileSystem.glob` or `Glob` from `effect`, or `fs.glob` from `node:fs`" },
                     { "name": "fast-xml-builder", "message": "Encode XML through `Xml` from `effect/encoding`" },
                     { "name": "fast-xml-parser", "message": "Parse XML through `Xml` from `effect/encoding`" },
-                    { "name": "fflate", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                    { "name": "fflate", "message": "Build and read ZIP archives through `node:zlib` on Node, or `Zip` from `effect/encoding` on web/Workers" },
                     { "name": "fraction.js", "message": "Represent exact rational numbers through `Rational` from `effect`" },
-                    { "name": "globby", "message": "Match globs through `Glob` from `effect` or `fs.glob` from `node:fs`" },
+                    { "name": "globby", "message": "Match globs through `FileSystem.glob` or `Glob` from `effect`, or `fs.glob` from `node:fs`" },
                     { "name": "grammy", "message": "Build Telegram bots through `@effect/chat-telegram` and `effect/chat`" },
-                    { "name": "ignore", "message": "Match ignore patterns through `Glob` from `effect`" },
+                    { "name": "ignore", "message": "Match ignore patterns through `IgnoreFile` and `PathFilter` from `effect`" },
                     { "name": "ini", "message": "Parse INI through `Ini.parse` from `effect/encoding`" },
                     { "name": "ipaddr.js", "message": "Parse and inspect IP addresses through `NetAddress` from `effect/net`" },
                     { "name": "json-pointer", "message": "Evaluate JSON Pointers through `JsonPointer` from `effect`" },
                     { "name": "json5", "message": "Parse JSON5 through `Json5.parse` from `effect/encoding`" },
                     { "name": "jsonc-parser", "importNames": ["parse", "parseTree"], "message": "Parse JSONC through `Jsonc.parse` from `effect/encoding`" },
                     { "name": "jsonpointer", "message": "Evaluate JSON Pointers through `JsonPointer` from `effect`" },
-                    { "name": "jszip", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                    { "name": "jszip", "message": "Build and read ZIP archives through `node:zlib` on Node, or `Zip` from `effect/encoding` on web/Workers" },
                     { "name": "lucide-react", "message": "Render Lucide icons through `lucide` and `Lucide` from `@rasm/web-ui/icons/lucide`" },
                     { "name": "luxon", "message": "Represent and format dates through `DateTime` from `effect`" },
                     { "name": "micromatch", "message": "Match globs through `Glob` from `effect`" },
@@ -433,11 +434,13 @@
                 "effecttsgo/global-json": "error",
                 "effecttsgo/prefer-effect-number": "error",
                 "effecttsgo/prefer-effect-record": "error",
+                "effecttsgo/prefer-namespace-import": "error",
                 "effecttsgo/strict-effect-provide": "error",
                 "rasm/no-aliased-binding": "error",
                 "rasm/no-else-if": "error",
                 "rasm/no-trivial-const-alias": "error",
-                "rasm/prefer-schema-opaque": ["error", { "strict": true }]
+                "rasm/prefer-schema-opaque": ["error", { "strict": true }],
+                "rasm/single-export": "error"
             }
         },
         {
@@ -450,6 +453,12 @@
             "files": ["**/libs/typescript/events/contracts/registry.ts"], // [WAVE_8_STAGING] Remove once Wave 2-7 replaces `node:https` with `effect/http` `HttpClient`
             "rules": {
                 "effecttsgo/node-builtin-import": "off"
+            }
+        },
+        {
+            "files": ["**/libs/typescript/documents/pdf/document.ts"], // [WAVE_8_STAGING] Remove once Wave 2A Pass 2 replaces `range.start <= end && range.start >= 0` with `Number.between`
+            "rules": {
+                "effecttsgo/prefer-effect-number": "off"
             }
         }
     ]

@@ -11,7 +11,8 @@ interface ExportedEntry {
 interface SchemaBindings {
     readonly namespaces: ReadonlySet<string>;
     readonly structFunctions: ReadonlySet<string>;
-    readonly pipeFunctions: ReadonlySet<string>;
+    readonly pipeStepFunctions: ReadonlySet<string>;
+    readonly pipeCombinators: ReadonlySet<string>;
 }
 
 interface OpaquePendingEntry {
@@ -52,14 +53,19 @@ const collectSchemaBindings = (statements: readonly ESTree.Statement[], construc
     );
     const schemaSpecifiers = valueImports.filter((declaration) => declaration.source.value === 'effect/Schema').flatMap((declaration) => declaration.specifiers);
     const structFunctions = new Set(schemaSpecifiers.flatMap((specifier) => (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && specifier.imported.type === 'Identifier' && constructors.has(specifier.imported.name) ? [specifier.local.name] : [])));
-    const pipeFunctions = new Set(schemaSpecifiers.flatMap((specifier) => (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && specifier.imported.type === 'Identifier' && STRUCT_PRESERVING_PIPE_STEPS.has(specifier.imported.name) ? [specifier.local.name] : [])));
-    return { namespaces, structFunctions, pipeFunctions };
+    const pipeStepFunctions = new Set(schemaSpecifiers.flatMap((specifier) => (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && specifier.imported.type === 'Identifier' && STRUCT_PRESERVING_PIPE_STEPS.has(specifier.imported.name) ? [specifier.local.name] : [])));
+    const pipeCombinators = new Set(
+        valueImports
+            .filter((declaration) => declaration.source.value === 'effect' || declaration.source.value === 'effect/Function')
+            .flatMap((declaration) => declaration.specifiers.flatMap((specifier) => (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && specifier.imported.type === 'Identifier' && specifier.imported.name === 'pipe' ? [specifier.local.name] : []))),
+    );
+    return { namespaces, structFunctions, pipeStepFunctions, pipeCombinators };
 };
 
-const isStructPreservingPipeStep = (argument: ESTree.Argument, namespaces: ReadonlySet<string>, pipeFunctions: ReadonlySet<string>): boolean =>
+const isStructPreservingPipeStep = (argument: ESTree.Argument, namespaces: ReadonlySet<string>, pipeStepFunctions: ReadonlySet<string>): boolean =>
     argument.type === 'CallExpression' &&
     Match.value(argument.callee).pipe(
-        Match.when({ type: 'Identifier' }, (callee) => pipeFunctions.has(callee.name)),
+        Match.when({ type: 'Identifier' }, (callee) => pipeStepFunctions.has(callee.name)),
         Match.when({ type: 'MemberExpression', computed: false }, (callee) => callee.object.type === 'Identifier' && namespaces.has(callee.object.name) && callee.property.type === 'Identifier' && STRUCT_PRESERVING_PIPE_STEPS.has(callee.property.name)),
         Match.orElse(() => false),
     );
@@ -67,14 +73,23 @@ const isStructPreservingPipeStep = (argument: ESTree.Argument, namespaces: Reado
 const isPlainStructSchema = (expression: ESTree.Expression, bindings: SchemaBindings, constructors: ReadonlySet<string>): boolean =>
     expression.type === 'CallExpression' &&
     Match.value(expression.callee).pipe(
-        Match.when({ type: 'Identifier' }, (callee) => bindings.structFunctions.has(callee.name)),
+        Match.when(
+            { type: 'Identifier' },
+            (callee) =>
+                bindings.structFunctions.has(callee.name) ||
+                (bindings.pipeCombinators.has(callee.name) &&
+                    Array.matchLeft(expression.arguments, {
+                        onEmpty: Function.constFalse,
+                        onNonEmpty: (first, rest) => first.type !== 'SpreadElement' && isPlainStructSchema(first, bindings, constructors) && rest.every((argument) => isStructPreservingPipeStep(argument, bindings.namespaces, bindings.pipeStepFunctions)),
+                    })),
+        ),
         Match.when({ type: 'MemberExpression', computed: false, property: { type: 'Identifier' } }, (callee) =>
             Match.value(callee.property.name).pipe(
                 Match.when(
                     (method) => constructors.has(method),
                     () => callee.object.type === 'Identifier' && bindings.namespaces.has(callee.object.name),
                 ),
-                Match.when('pipe', () => expression.arguments.every((argument) => isStructPreservingPipeStep(argument, bindings.namespaces, bindings.pipeFunctions)) && isPlainStructSchema(callee.object, bindings, constructors)),
+                Match.when('pipe', () => expression.arguments.every((argument) => isStructPreservingPipeStep(argument, bindings.namespaces, bindings.pipeStepFunctions)) && isPlainStructSchema(callee.object, bindings, constructors)),
                 Match.when(
                     (method) => ALLOWED_STRUCT_CHAINS.has(method),
                     () => isPlainStructSchema(callee.object, bindings, constructors),
@@ -161,7 +176,7 @@ const collectExportedEntries = (statements: readonly ESTree.Statement[]): readon
     statements.flatMap((statement): readonly ExportedEntry[] =>
         Match.value(statement).pipe(
             Match.when({ type: 'ExportDefaultDeclaration' }, (node) => [{ name: 'default', node }]),
-            Match.when({ type: 'ExportAllDeclaration' }, (node) => [{ name: node.exported === null ? '*' : exportedIdentifierName(node.exported), node }]),
+            Match.when({ type: 'ExportAllDeclaration' }, (node) => [{ name: node.exported === null ? `*:${node.source.value}` : exportedIdentifierName(node.exported), node }]),
             Match.when({ type: 'ExportNamedDeclaration' }, ({ specifiers, declaration }) => {
                 const fromSpecifiers: readonly ExportedEntry[] = specifiers.map((specifier) => ({ name: exportedIdentifierName(specifier.exported), node: specifier }));
                 const fromDeclaration: readonly ExportedEntry[] =
@@ -184,6 +199,13 @@ const qualifiedNamePath = (name: ESTree.TSTypeName): Option.Option<string> =>
     Match.value(name).pipe(
         Match.when({ type: 'Identifier' }, (id) => Option.some(id.name)),
         Match.when({ type: 'TSQualifiedName' }, (qualified) => Option.map(qualifiedNamePath(qualified.left), (prefix) => `${prefix}.${qualified.right.name}`)),
+        Match.orElse(Option.none<string>),
+    );
+
+const memberExpressionPath = (node: ESTree.Expression | ESTree.Super): Option.Option<string> =>
+    Match.value(node).pipe(
+        Match.when({ type: 'Identifier' }, (id) => Option.some(id.name)),
+        Match.when({ type: 'MemberExpression', computed: false, property: { type: 'Identifier' } }, (member) => Option.map(memberExpressionPath(member.object), (prefix) => `${prefix}.${member.property.name}`)),
         Match.orElse(Option.none<string>),
     );
 
@@ -258,6 +280,7 @@ const preferSchemaOpaque = defineRule({
             const first: unknown = context.options[0];
             return !(Predicate.isReadonlyObject(first) && first['strict'] === false);
         };
+        const isKnownStruct = (name: string): boolean => structSchemas.has(name) || staticStructSchemas.has(name);
         const requireFields = (name: string) => {
             fieldsRequired.add(name);
         };
@@ -275,12 +298,10 @@ const preferSchemaOpaque = defineRule({
                 ({ structSchemas, staticStructSchemas } = collectModuleStructSchemas(program, isStrict()));
             },
             MemberExpression: (node) => {
-                const target = !node.computed && node.property.type === 'Identifier' && node.property.name === 'fields' && node.object.type === 'Identifier' && structSchemas.has(node.object.name) ? node.object.name : undefined;
-                whenSome(Option.fromUndefinedOr(target), requireFields);
+                whenSome(!node.computed && node.property.type === 'Identifier' && node.property.name === 'fields' ? Option.filter(memberExpressionPath(node.object), isKnownStruct) : Option.none(), requireFields);
             },
             TSQualifiedName: (node) => {
-                const target = node.left.type === 'Identifier' && node.right.name === 'fields' && structSchemas.has(node.left.name) ? node.left.name : undefined;
-                whenSome(Option.fromUndefinedOr(target), requireFields);
+                whenSome(node.right.name === 'fields' ? Option.filter(qualifiedNamePath(node.left), isKnownStruct) : Option.none(), requireFields);
             },
             CallExpression: (node) => {
                 const [first] = node.arguments;
@@ -339,7 +360,7 @@ const noPackageJsonImport = defineRule({
             ExportNamedDeclaration: (node) => reportIfManifest(node.source),
             ExportAllDeclaration: (node) => reportIfManifest(node.source),
             ImportExpression: (node) => {
-                whenSome(Option.fromUndefinedOr(node.source.type === 'Literal' && Predicate.isString(node.source.value) ? node.source : undefined).pipe(Option.filter(({ value }) => Predicate.isString(value) && isPackageJsonSpecifier(value))), (source) => context.report({ node: source, messageId: 'disallowed' }));
+                whenSome(Option.fromUndefinedOr(node.source.type === 'Literal' && Predicate.isString(node.source.value) && isPackageJsonSpecifier(node.source.value) ? node.source : undefined), (source) => context.report({ node: source, messageId: 'disallowed' }));
             },
         };
     },
@@ -390,6 +411,9 @@ const noAliasedBinding = defineRule({
             const local = exportedIdentifierName(node.local);
             const exported = exportedIdentifierName(node.exported);
             whenSome(Option.fromUndefinedOr(local === exported ? undefined : { local, exported }), (data) => context.report({ node, messageId: 'aliasedExport', data }));
+        },
+        ExportAllDeclaration: (node) => {
+            whenSome(Option.fromNullishOr(node.exported), (exported) => context.report({ node, messageId: 'aliasedExport', data: { local: '*', exported: exportedIdentifierName(exported) } }));
         },
     }),
 });
