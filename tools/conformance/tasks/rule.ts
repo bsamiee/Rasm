@@ -89,28 +89,18 @@ const selfContaminationViolations = (
     );
 };
 
-const collectCachedCleanDependents = (tasks: readonly Task[], graph: TaskGraph, cleaningIndices: Array.NonEmptyReadonlyArray<number>) => {
+const cachedCleanDependents = (tasks: readonly Task[], graph: TaskGraph, projectGraph: ProjectGraph) => {
     const indexes = new Map(tasks.map(({ id }, index) => [id, index]));
-    const taskDependencies = Graph.fromSnapshot({
+    return Graph.fromSnapshot({
         type: 'directed',
         nodes: tasks.map((data, index) => ({ index, data })),
         edges: tasks.flatMap(({ id }, source) => [...(graph.dependencies[id] ?? []), ...(graph.continuousDependencies[id] ?? [])].flatMap((edge) => Array.fromNullishOr(indexes.get(edge.id))).map((target) => ({ source, target, data: undefined }))).map((edge, index) => ({ ...edge, index })),
-    });
-    return taskDependencies.pipe(
-        Graph.dfs({ start: cleaningIndices, direction: 'incoming' }),
+    }).pipe(
+        Graph.dfs({ start: tasks.flatMap((task, index) => (getExecutorNameForTask(task, projectGraph) === CLEANER ? [index] : [])), direction: 'incoming' }),
         Graph.values,
         Array.filterMap(({ id, cache, target }) => (cache ? Result.succeed({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${CLEANER} task, drop the cache or that dependsOn entry` }) : Result.failVoid)),
     );
 };
-
-const cachedCleanDependents = (tasks: readonly Task[], graph: TaskGraph, projectGraph: ProjectGraph) =>
-    Array.match(
-        tasks.flatMap((task, index) => (getExecutorNameForTask(task, projectGraph) === CLEANER ? [index] : [])),
-        {
-            onEmpty: Array.empty<{ readonly sourceProject: string; readonly message: string }>,
-            onNonEmpty: (cleaningIndices) => collectCachedCleanDependents(tasks, graph, cleaningIndices),
-        },
-    );
 
 const inspectCacheable = (root: string, nxJson: NxJsonConfiguration, projectGraph: ProjectGraph, graph: TaskGraph, roots: ProjectRootMappings, cacheable: readonly Task[]) =>
     cacheable.length === 0

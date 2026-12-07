@@ -244,7 +244,9 @@ const rule = createConformanceRule({
                 ),
                 ...packageViolations(tree, nodes),
                 ...(error === null
-                    ? nodes.filter(({ name, data: { release = {} } }) => !selected.has(name) && Record.values(release).some(Predicate.isNotUndefined)).map(({ name }) => ({ sourceProject: name, message: `${name} holds release configuration outside nx.json release projects, select the project or drop it` }))
+                    ? nodes
+                          .filter(({ name, data: { release = {} } }) => !selected.has(name) && Record.values<string, unknown>(release).some(Predicate.isNotUndefined))
+                          .map(({ name }) => ({ sourceProject: name, message: `${name} holds release configuration outside nx.json release projects, select the project or drop it` }))
                     : [{ file: 'nx.json', message: `nx.json release ${error.code} ${Formatter.format(error.data)}` }]),
             ];
             return { severity: 'high' as const, details: { violations } };
