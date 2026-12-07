@@ -17,9 +17,9 @@ interface DecodeOptions {
 }
 
 interface AbuseProtectionOptions<ECallback = never, RCallback = never> {
-    readonly allowedOrigins: '*' | readonly string[] | ((origin: string) => boolean);
+    readonly allowedOrigins: Predicate.Predicate<string>;
     readonly allowedRate?: number | '*' | undefined;
-    readonly allowCallback?: boolean | ((callback: URL) => Effect.Effect<boolean, ECallback, RCallback>) | undefined;
+    readonly allowCallback?: ((callback: URL) => Effect.Effect<boolean, ECallback, RCallback>) | undefined;
     readonly allowMethods?: string | undefined;
 }
 
@@ -132,16 +132,14 @@ const HttpBinding = {
         ),
     handlePreflight: Effect.fnUntraced(function* <ECallback = never, RCallback = never>(request: HttpServerRequest.HttpServerRequest, options: AbuseProtectionOptions<ECallback, RCallback>) {
         const received = header(request.headers, 'webhook-request-origin');
-        const permitted = (origin: string) => (Predicate.isFunction(options.allowedOrigins) ? options.allowedOrigins(origin) : Array.ensure(options.allowedOrigins).some((allowed) => allowed === '*' || allowed === origin));
         const origin = yield* Effect.fromOption(
-            Option.filter(received, (value) => SINGLE_ORIGIN.test(value) && permitted(value)),
+            Option.filter(received, (value) => SINGLE_ORIGIN.test(value) && options.allowedOrigins(value)),
             denied('webhook-request-origin', received),
         );
-        const allowCallback = Predicate.isFunction(options.allowCallback) ? options.allowCallback : () => Effect.succeed(options.allowCallback !== false);
         yield* header(request.headers, 'webhook-request-callback').pipe(
             Option.map((callback) =>
                 Effect.fromResult(callbackUrl(callback)).pipe(
-                    Effect.flatMap(allowCallback),
+                    Effect.flatMap(options.allowCallback ?? (() => Effect.succeed(true))),
                     Effect.filterOrFail(Function.identity, () => denied('webhook-request-callback', Option.some(callback))()),
                 ),
             ),
@@ -169,13 +167,16 @@ const HttpBinding = {
             ),
         ),
     preflight: Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest, options: { readonly origin: string; readonly requestRate?: number | undefined; readonly callbackUrl?: string | URL | undefined }) {
-        const origin = yield* Effect.fromResult(matching(SINGLE_ORIGIN, 'webhook-request-origin')(String.trim(options.origin)));
-        const rate = yield* Option.fromUndefinedOr(options.requestRate).pipe(
-            Option.map((value) => `${value}`),
-            Result.transposeMapOption(matching(POSITIVE_INTEGER, 'webhook-request-rate')),
-            Effect.fromResult,
+        const { origin, rate, callback } = yield* Effect.fromResult(
+            Result.all({
+                origin: matching(SINGLE_ORIGIN, 'webhook-request-origin')(String.trim(options.origin)),
+                rate: Option.fromUndefinedOr(options.requestRate).pipe(
+                    Option.map((value) => `${value}`),
+                    Result.transposeMapOption(matching(POSITIVE_INTEGER, 'webhook-request-rate')),
+                ),
+                callback: Option.fromUndefinedOr(options.callbackUrl).pipe(Result.transposeMapOption(callbackUrl)),
+            }),
         );
-        const callback = yield* Option.fromUndefinedOr(options.callbackUrl).pipe(Result.transposeMapOption(callbackUrl), Effect.fromResult);
         const outgoing = request.pipe(HttpClientRequest.setMethod('OPTIONS'), HttpClientRequest.setHeaders(Record.getSomes({ 'webhook-request-origin': Option.some(origin), 'webhook-request-rate': rate, 'webhook-request-callback': Option.map(callback, (url) => url.href) })));
         const response = yield* execute(outgoing).pipe(
             Effect.flatMap(HttpClientResponse.filterStatusOk),
