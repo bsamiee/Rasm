@@ -1,4 +1,4 @@
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertNone, assertTrue } from '@effect/vitest/utils';
 import { ProcessTree } from '@rasm/process/tree';
@@ -59,7 +59,7 @@ describe(ProcessTree, () => {
                 'malformed line ignored',
                 '',
             ].join('\n');
-            const spawner = ChildProcessSpawner.make((command) => Effect.as(ChildProcess.isStandardCommand(command) ? Ref.update(seen, Array.append(command)) : Effect.void, makeHandle(psOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) })));
+            const spawner = ChildProcessSpawner.make((command) => Effect.as(Ref.update(seen, Array.appendAll(Array.filter([command], ChildProcess.isStandardCommand))), makeHandle(psOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) })));
             const tree = yield* ProcessTree.read.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
             const [psCommand] = yield* Ref.get(seen);
             assertDefined(psCommand);
@@ -119,7 +119,7 @@ describe(ProcessTree, () => {
                 '/tmp/shared.log': DateTime.toDate(DateTime.makeUnsafe('2026-01-01T00:00:10.000Z')),
                 '/tmp/newer.log': DateTime.toDate(DateTime.makeUnsafe('2026-01-01T00:00:20.000Z')),
             };
-            const spawner = ChildProcessSpawner.make((command) => Effect.as(ChildProcess.isStandardCommand(command) ? Ref.update(seen, Array.append(command)) : Effect.void, makeHandle(lsofOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) })));
+            const spawner = ChildProcessSpawner.make((command) => Effect.as(Ref.update(seen, Array.appendAll(Array.filter([command], ChildProcess.isStandardCommand))), makeHandle(lsofOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) })));
             const fs = FileSystem.makeNoop({
                 stat: (path) =>
                     Ref.update(stated, Array.append(path)).pipe(
@@ -164,10 +164,16 @@ describe(ProcessTree, () => {
                 '/tmp/a.log': DateTime.toDate(DateTime.makeUnsafe('2026-01-01T00:00:05.000Z')),
                 '/tmp/b.log': DateTime.toDate(DateTime.makeUnsafe('2026-01-01T00:00:15.000Z')),
             };
-            const spawner = ChildProcessSpawner.make((command) => Effect.as(ChildProcess.isStandardCommand(command) ? Ref.update(seen, Array.append(command)) : Effect.void, makeHandle(lsofOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) })));
+            const spawner = ChildProcessSpawner.make((command) => Effect.as(Ref.update(seen, Array.appendAll(Array.filter([command], ChildProcess.isStandardCommand))), makeHandle(lsofOutput, '', { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) })));
             const fs = FileSystem.make({
                 ...FileSystem.makeNoop({}),
-                access: (path) => Ref.update(checked, Array.append(path)).pipe(Effect.andThen(() => (path in mtimes ? Effect.void : Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'access', pathOrDescriptor: path }))))),
+                access: (path) =>
+                    Ref.update(checked, Array.append(path)).pipe(
+                        Effect.filterOrFail(
+                            () => path in mtimes,
+                            () => PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'access', pathOrDescriptor: path }),
+                        ),
+                    ),
                 stat: (path) => Effect.succeed(makeFileInfo(mtimes[path])),
             });
             const writes = yield* ProcessTree.openWrites(['/tmp/a.log', '/tmp/missing.log', '/tmp/a.log', '/tmp/b.log']).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.provideService(FileSystem.FileSystem, fs));
@@ -256,7 +262,7 @@ describe(ProcessTree, () => {
         }),
     );
 
-    it.layer(NodeServices.layer, { excludeTestServices: true })('live OS tree', (suite) => {
+    it.layer(layer, { excludeTestServices: true })('live OS tree', (suite) => {
         suite.effect(
             'finds the current process in the live OS process table',
             Effect.fnUntraced(function* () {

@@ -7,8 +7,7 @@ const PS_ROWS = /^[ \t]*(?<pid>\d+)[ \t]+(?<parent>\d+)[ \t]+(?:(?<days>\d+)-)?(
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const LsofProcess = Schema.Struct({ pid: Schema.FiniteFromString.check(Schema.isUint32()), parent: Schema.FiniteFromString.check(Schema.isUint32()) }).pipe(Schema.encodeKeys({ pid: 'p', parent: 'R' }));
-const LsofFile = Schema.Struct({ a: Schema.Literals(['w', 'u']), t: Schema.Literal('REG'), path: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ path: 'n' }));
+const LsofFile = Schema.Struct({ pid: Schema.FiniteFromString.check(Schema.isUint32()), parent: Schema.FiniteFromString.check(Schema.isUint32()), a: Schema.Literals(['w', 'u']), t: Schema.Literal('REG'), path: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ pid: 'p', parent: 'R', path: 'n' }));
 
 class ProcessTree extends Data.Class<{
     readonly processes: readonly { readonly pid: number; readonly parent: number; readonly cpu: Duration.Duration; readonly command: string }[];
@@ -58,19 +57,11 @@ class ProcessTree extends Data.Class<{
     }
 
     subtree(pid: number) {
-        const graph = indexOf(this);
-        return graph.pipe(
-            Graph.getNode(pid),
-            Option.map(() => new ProcessTree({ processes: graph.pipe(Graph.dfs({ start: [pid] }), Graph.values, Array.fromIterable) })),
-        );
+        return this.get(pid).pipe(Option.map(() => new ProcessTree({ processes: indexOf(this).pipe(Graph.dfs({ start: [pid] }), Graph.values, Array.fromIterable) })));
     }
 
     ancestor(pid: number, predicate: (process: ProcessTree['processes'][number]) => boolean) {
-        const graph = indexOf(this);
-        return graph.pipe(
-            Graph.getNode(pid),
-            Option.flatMap(() => graph.pipe(Graph.dfs({ start: [pid], direction: 'incoming' }), Graph.values, Iterable.drop(1), Iterable.findFirst(predicate))),
-        );
+        return this.get(pid).pipe(Option.flatMap(() => indexOf(this).pipe(Graph.dfs({ start: [pid], direction: 'incoming' }), Graph.values, Iterable.drop(1), Iterable.findFirst(predicate))));
     }
 }
 
@@ -97,7 +88,7 @@ const readOpenWrites = flow(
             const [, written] = Array.mapAccum(stdout.split('\n'), Record.empty<string, string>(), (owner, line) => {
                 const fields = Record.fromIterableWith(line.split('\0').filter(String.isNonEmpty), (field) => [field.charAt(0), field.slice(1)]);
                 const held = Record.has(fields, 'p') ? fields : owner;
-                return [held, Option.zipWith(Schema.decodeUnknownOption(LsofProcess)(held), Schema.decodeUnknownOption(LsofFile)(fields), (process, { path }) => ({ ...process, path }))];
+                return [held, Schema.decodeUnknownOption(LsofFile)({ ...held, ...fields }).pipe(Option.map(Struct.omit(['a', 't'])))];
             });
             const entries = Array.dedupe(Array.getSomes(written));
             const skipped = Function.constant(Effect.succeed(Result.failVoid));
