@@ -35,7 +35,7 @@ Type checking and linting split responsibilities with zero duplicate runs:
 - `typescript/consistent-type-assertions` enforces `assertionStyle: "never"` (off in `**/*.es5.ts`); `consistent-type-definitions` stays `"off"`
 - `max-depth` caps blocks at 3; `no-instanceof-builtins` includes DOM/Event with `useErrorIsError`
 - `rasm/max-nested-callbacks` caps callbacks at 3 and reads a generator its call binds or returns as its declaration's body
-- `rasm/max-params` caps signatures the repository owns at 3, counting rest tuples, and passes signatures a host fixes
+- `rasm/max-params` caps owned signatures at 3 with rest tuples, passing overrides, construct signatures, and callbacks a callee types
 - `import/no-nodejs-modules` blocks `node:*` imports across browser apps, Chrome extensions, `@rasm/web-ui`, `@rasm/media`, and `@rasm/overlay`
 - `vitest/no-standalone-expect` registers `it.effect`, `it.effect.each`, `it.live`, `it.live.each`, `it.scoped`, `it.scopedLive`, and `it.prop`
 - `rasm/single-export` allows one exported name per module, off in `version-actions.ts`, where Nx reads `afterAllProjectsVersioned`

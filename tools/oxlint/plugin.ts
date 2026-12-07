@@ -75,22 +75,17 @@ const plugin = definePlugin({
         'max-params': defineRule({
             meta: { messages: { maxParams: 'Take one record keyed by role in place of {{count}} positional parameters; a signature the repository owns takes three at most.' } },
             create: (context) => ({
-                ':matches(FunctionDeclaration, FunctionExpression, ArrowFunctionExpression, TSDeclareFunction, TSEmptyBodyFunctionExpression, TSFunctionType, TSConstructorType, TSMethodSignature, TSCallSignatureDeclaration, TSConstructSignatureDeclaration)': (
-                    node: Extract<ESTree.Node, { readonly params: readonly ESTree.ParamPattern[] }>,
-                ) => {
+                ':matches(FunctionDeclaration, FunctionExpression, ArrowFunctionExpression, TSDeclareFunction, TSEmptyBodyFunctionExpression, TSFunctionType, TSMethodSignature, TSCallSignatureDeclaration)': (node: Extract<ESTree.Node, { readonly params: readonly ESTree.ParamPattern[] }>) => {
                     const holder = Match.value(node.parent).pipe(
                         Match.when({ type: 'Property', parent: { type: 'ObjectExpression' } }, ({ parent }) => parent),
                         Match.orElse(() => node),
                     );
                     const fixed = Match.value({ member: node.parent, call: holder.parent }).pipe(
+                        Match.when({ member: { kind: 'constructor' } }, Function.constFalse),
                         Match.when({ member: { override: true } }, Function.constTrue),
-                        Match.when(
-                            { member: { type: Match.is('MethodDefinition', 'PropertyDefinition'), static: false, accessibility: Predicate.isNullish, key: { type: 'Identifier' }, parent: { parent: { implements: (list?: readonly unknown[]) => list !== undefined && Array.isReadonlyArrayNonEmpty(list) } } } },
-                            Function.constTrue,
-                        ),
-                        Match.when(
-                            { call: { type: Match.is('CallExpression', 'NewExpression'), arguments: (values: readonly unknown[]) => values.includes(holder) } },
-                            () => !node.params.some((param) => param.type === 'AssignmentPattern' || param.type === 'TSParameterProperty' || Predicate.isNotNullish(param.typeAnnotation)),
+                        Match.when({ member: { type: Match.is('MethodDefinition', 'PropertyDefinition'), static: false, accessibility: Predicate.isNullish, key: { type: 'Identifier' }, parent: { parent: { implements: (list: readonly unknown[] = []) => list.length > 0 } } } }, Function.constTrue),
+                        Match.when({ call: { type: Match.is('CallExpression', 'NewExpression'), arguments: (values: readonly unknown[]) => values.includes(holder) } }, () =>
+                            node.params.some((param) => param.type !== 'AssignmentPattern' && param.type !== 'TSParameterProperty' && Predicate.isNullish(param.typeAnnotation)),
                         ),
                         Match.orElse(Function.constFalse),
                     );
