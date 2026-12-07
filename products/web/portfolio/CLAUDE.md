@@ -80,15 +80,15 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [FIGURES]: `MediaFigure` renders placements from resolved assets, selecting loading, chrome, and expansion by presentation:
 - `Match.discriminatorsExhaustive` over placement `kind` selects each renderer
-- Labels derive in `media/labels.ts`, image source sets via `Inspection.sourceSet`, and asset URLs via `assetUrl` in `model/api.ts`
+- Labels derive in `media/labels.ts`, image source sets via `MediaAsset.srcSet`, and asset URLs via `assetUrl` in `model/api.ts`
 - Presentation, priority, and `@rasm/web-ui/interaction/observer` (`InView`) proximity decide media loading and video playback
 - Image renditions fill `srcSet` while expanded views load the original; renditions share source authorization, publication, and removal
 - Load failures render an original file link and retry action when a repeat can succeed
 - `media/media-figure.ts` and `media/pdf-sheet.ts` pair `kit.Dialog` with `$.viewTransition()`, keeping `view-transition-name: active-media` unique
-- Expanded views display the cached thumbnail while `Panzoom` or `PdfViewer` upgrades
-- `@rasm/media/panzoom` (`Panzoom`) owns image pan and zoom over `@use-gesture/vanilla` (`Gesture`)
-- `@rasm/media/pdf-document` shares one `pdfjs-dist` document across sheets with range requests (`disableStream`, `disableAutoFetch`)
-- `@rasm/media/pdf-viewer` mounts `PDFViewer`, `ResizeObserver`, and `@use-gesture/vanilla` in `Mount.makeStream` with `kit.Toolbar` controls
+- Expanded views display the cached thumbnail while `MediaViewport` or `Pdf.mount` upgrades
+- `@rasm/media/viewport` (`MediaViewport`) owns image pan and zoom over `@use-gesture/vanilla` (`Gesture`)
+- `@rasm/media/pdf` (`Pdf.mount`) opens each sheet's document, previews through range requests (`disableStream`, `disableAutoFetch`)
+- `Pdf.mount` mounts `PDFViewer`, `ResizeObserver`, and `@use-gesture/vanilla`, run by `Mount.makeStream` with `kit.Toolbar` controls
 - Sheet previews draw annotations without a text layer; videos carry no text track because owners burn captions in and write transcripts
 
 ## [06]-[EDITOR]
@@ -104,8 +104,8 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - ALWAYS map typed failures to owner copy stating what stayed kept and the next step
 - ALWAYS state consequences code cannot enforce (whole PDF public, captions burned in, keep tab open during uploads)
 
-[UPLOADS]: `@rasm/media/uploader` (`Uploader`) owns direct S3 multipart uploads over Effect `HttpClient` and `effect/encoding` `Xml`:
-- Preprocessing measures each file and renders image renditions through `Inspection`, decoding an `Asset` before beginning upload
+[UPLOADS]: `@rasm/media/upload` (`MediaUpload`) owns direct S3 multipart uploads over Effect `HttpClient` and `effect/encoding` `Xml`:
+- Preprocessing measures each file and renders image renditions through `MediaAsset`, decoding an `Asset` before beginning upload
 - Files up to 5 MiB run `PutObject`; larger files run multipart uploads (`UploadPart` retries via exponential jittered `Schedule`, `Abort` on failure)
 - Preprocessing failures name their remedy: unlocked export for protected PDFs, new export for refused files, or retry for failed loads
 - File destinations stay editable until processing starts; PDF sheets are chosen after upload, and successes insert compositions in queue order
