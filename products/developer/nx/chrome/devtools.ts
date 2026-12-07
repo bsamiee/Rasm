@@ -8,6 +8,7 @@ const DEVCONSOLE = new URLPattern({ pathname: '/webstore/devconsole/:publisher{/
 const LOAD = ['--timeout', `${Duration.toMillis(Duration.minutes(1))}`] as const;
 const MODAL = '[aria-modal=true]';
 const EXPANDED = '[role=combobox][aria-expanded=true]';
+const SETTLE_SLOT = 'rasm:chrome:devtools:settle';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,7 +47,7 @@ const alarms = () =>
         .map((node) => node.textContent.trim())
         .filter((text) => text.length > 0);
 
-const settle = (raised: typeof alarms, want: Want, key: string) => {
+const settle = (raised: () => readonly string[], want: Want, key: string) => {
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     const before = raised();
     const showing = () => new Set([...document.querySelectorAll('[role=status], [aria-live]')].filter((node) => node.textContent.trim() === want.value));
@@ -54,11 +55,11 @@ const settle = (raised: typeof alarms, want: Want, key: string) => {
     const shows = {
         said: () => {
             const shown = showing();
-            stale.forEach((node) => {
-                if (!shown.has(node)) {
+            [...stale]
+                .filter((node) => !shown.has(node))
+                .forEach((node) => {
                     stale.delete(node);
-                }
-            });
+                });
             return [...shown].some((node) => !stale.has(node));
         },
         present: () => document.querySelector(want.value) !== null,
@@ -67,20 +68,19 @@ const settle = (raised: typeof alarms, want: Want, key: string) => {
     };
     const check = (observer: MutationObserver) => {
         const alarm = raised().find((text) => !before.includes(text));
-        if (shows[want.kind]()) {
+        const settled = shows[want.kind]();
+        const actions = [...(settled ? [() => resolve()] : []), ...(!settled && alarm !== undefined ? [() => reject(new Error(alarm))] : [])];
+        actions.forEach((complete) => {
             observer.disconnect();
-            resolve();
-        } else if (alarm !== undefined) {
-            observer.disconnect();
-            reject(new Error(alarm));
-        }
+            complete();
+        });
     };
     const observer = new MutationObserver((_, self) => {
         check(self);
     });
     observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
     check(observer);
-    Reflect.set(globalThis, Symbol.for(key), promise);
+    Reflect.set(globalThis, key, promise);
 };
 
 const call = (...words: readonly [string, ...string[]]) =>
@@ -108,11 +108,11 @@ const named = (page: string, role: string, name: string) =>
         ),
     );
 
-const act = Effect.fnUntraced(function* (page: string, want: Want, trigger: ReturnType<typeof call>) {
-    const settling = yield* Schema.encodeEffect(Settling)([want, settle.name]);
+const act = Effect.fnUntraced(function* <A, E, R>(page: string, want: Want, trigger: Effect.Effect<A, E, R>) {
+    const settling = yield* Schema.encodeEffect(Settling)([want, SETTLE_SLOT]);
     yield* call('evaluate_script', `() => (${settle.toString()})(${alarms.toString()}, ...${settling})`, '--pageId', page, '--waitForStableDom', 'false');
     yield* trigger;
-    return yield* call('evaluate_script', `() => ((_, key) => Reflect.get(globalThis, Symbol.for(key)))(...${settling})`, '--pageId', page, '--waitForStableDom', 'false');
+    return yield* call('evaluate_script', `() => ((_, key) => Reflect.get(globalThis, key))(...${settling})`, '--pageId', page, '--waitForStableDom', 'false');
 });
 
 const press = (page: string, role: string, name: string, want?: Want) => Effect.flatMap(named(page, role, name), ({ id }) => (want === undefined ? call('click', page, id) : act(page, want, call('click', page, id))));
@@ -137,6 +137,8 @@ const openDashboard = Effect.acquireRelease(
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+type DevTools = { readonly Control: Control };
 
 const DevTools = {
     DEVCONSOLE,

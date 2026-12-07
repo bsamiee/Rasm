@@ -10,13 +10,7 @@ import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const VALID_STORE = JSON.stringify({
-    category: 'Tools',
-    description: 'Copies the current tab link',
-    purpose: 'Copy the current tab link',
-    justifications: {},
-    data: ['Web history'],
-});
+const VALID_STORE = '{"category":"Tools","description":"Copies the current tab link","purpose":"Copy the current tab link","justifications":{},"data":["Web history"]}';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -52,7 +46,7 @@ describe('@rasm/nx-chrome discovery', () => {
             technologies: node?.metadata?.technologies,
             released: (node?.tags ?? []).includes('release'),
             fabricatedTags: (node?.tags ?? []).filter(isFabricatedTag),
-            targets: Object.keys(node?.targets ?? {}).toSorted(),
+            targets: Record.keys(node?.targets ?? {}).toSorted(),
             releaseProjects: Record.values(nxReleaseConfig?.groups ?? {})
                 .flatMap(({ projects }) => projects)
                 .toSorted(),
@@ -75,7 +69,7 @@ describe('@rasm/nx-chrome discovery', () => {
             })
             .graph(chrome);
 
-        expect(Object.keys(graph.nodes).toSorted()).toStrictEqual(['@scope/clipper']);
+        expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['@scope/clipper']);
         expect(graph.nodes['@scope/clipper']?.data.root).toBe('extensions/clipper');
     });
 
@@ -87,7 +81,7 @@ describe('@rasm/nx-chrome discovery', () => {
         const badStore = workspace
             .write({
                 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }',
-                'clipper/store.json': JSON.stringify({ ...JSON.parse(VALID_STORE), unknownKey: true }),
+                'clipper/store.json': '{"category":"Tools","description":"Copies the current tab link","purpose":"Copy the current tab link","justifications":{},"data":["Web history"],"unknownKey":true}',
             })
             .graph(chrome);
 
@@ -105,7 +99,7 @@ describe('@rasm/nx-chrome discovery', () => {
 
         const targets = graph.nodes['clipper']?.data.targets ?? {};
 
-        expect(Object.keys(targets).toSorted()).toStrictEqual(['attach', 'clean', 'install', 'nx-release-publish', 'store-deploy', 'store-preview', 'zip']);
+        expect(Record.keys(targets).toSorted()).toStrictEqual(['attach', 'clean', 'install', 'nx-release-publish', 'store-deploy', 'store-preview', 'zip']);
         expect(targets['store-preview']?.options).toMatchObject({ dryRun: true, outputsOf: 'store-deploy' });
         expect(targets['nx-release-publish']?.executor).toBe('@rasm/nx-chrome:publish');
         expect(targets['nx-release-publish']?.options).toStrictEqual({ credential: 'CUSTOM_CWS_TOKEN', publisher: 'CUSTOM_CWS_PUB', deployTarget: 'store-deploy' });
@@ -132,7 +126,7 @@ describe('@rasm/nx-chrome discovery', () => {
         const readdirSpy = vi.spyOn(fs, 'readdir');
         const second = await createNodes?.(files, {}, context);
 
-        expect(first?.map(([file, result]) => [file, Object.keys(result.projects ?? {})])).toStrictEqual([
+        expect(first?.map(([file, result]) => [file, Record.keys(result.projects ?? {})])).toStrictEqual([
             ['clipper/manifest.json', ['clipper']],
             ['site/manifest.json', []],
         ]);

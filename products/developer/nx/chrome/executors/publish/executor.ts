@@ -1,69 +1,33 @@
 import { join, posix } from 'node:path';
-import type { ExecutorContext } from '@nx/devkit';
 import { executor } from '@rasm/nx/executor';
-import { run } from '@rasm/process/run';
-import { Array, Cause, Config, Console, Effect, FileSystem, Option, Predicate, Record, Schedule, Schema, String, Struct } from 'effect';
+import { releaseTag } from '@rasm/nx/release-tag';
+import { Cause, Config, Console, Effect, FileSystem, Option, Schedule, Schema, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { Chrome } from '#/manifest';
 
+// --- [ERRORS] --------------------------------------------------------------------------
+
+class PublishSkipped extends Schema.TaggedError<PublishSkipped, { readonly brand: unique symbol }>()('PublishSkipped', {
+    message: Schema.String,
+}) {}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readReleaseTag = Effect.fnUntraced(function* ({ nxJsonConfiguration, projectGraph, projectName, root }: ExecutorContext) {
-    const project = yield* Effect.fromNullishOr(projectName);
-    const [{ createNxReleaseConfig }, { getLatestGitTagForPattern, sanitizeProjectNameForGitTag }, { stdout }] = yield* Effect.all(
-        [
-            Effect.tryPromise({ try: () => import('nx/src/command-line/release/config/config'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load Nx release config module') }),
-            Effect.tryPromise({ try: () => import('nx/src/command-line/release/utils/git'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load Nx release git module') }),
-            run(['git', '-c', 'versionsort.suffix=-', 'tag', '--sort=-v:refname', '--points-at', 'HEAD'], { cwd: root }),
-        ],
-        { concurrency: 'unbounded' },
-    );
-    const { error, nxReleaseConfig } = yield* Effect.tryPromise({
-        try: () => createNxReleaseConfig(projectGraph, {}, nxJsonConfiguration.release),
-        catch: (cause) => new Cause.UnknownError(cause, 'Failed to resolve nx.json release configuration'),
-    });
-    if (error !== null) {
-        return yield* new Cause.UnknownError(error, `nx.json release: ${error.code}`);
-    }
-    const tags = stdout.split('\n').filter(String.isNonEmpty);
-    const sanitized = sanitizeProjectNameForGitTag(project);
-    const reads = Record.toEntries(nxReleaseConfig.groups)
-        .filter(([, { projects }]) => projects.includes(project))
-        .map(([releaseGroupName, { releaseTag }]) =>
-            Effect.tryPromise({
-                try: () => getLatestGitTagForPattern(releaseTag.pattern, { projectName: sanitized, releaseGroupName }, () => Promise.resolve(tags), releaseTag),
-                catch: (cause) => new Cause.UnknownError(cause, `Failed to read release tags of group ${releaseGroupName}`),
-            }),
-        );
-    return Array.findFirst(yield* Effect.all(reads, { concurrency: 'unbounded' }), Predicate.isNotNull);
-});
-
-const publishArchive = Effect.fnUntraced(function* (archive: string, projectDir: string, deployTarget: string, token: Option.Option<string>, publisher: Option.Option<string>, dryRun: boolean) {
+const runPublishArchive = Effect.fnUntraced(function* (archive: string, projectDir: string, deployTarget: string, token: Option.Option<string>, publisher: Option.Option<string>, dryRun: boolean) {
     const fs = yield* FileSystem.FileSystem;
     const storeFile = join(projectDir, Chrome.STORE_FILE);
-    const storeText = yield* fs.readFileString(storeFile).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined));
-    if (storeText === undefined) {
-        return yield* Console.log(`skipped ${archive} for ${Chrome.DASHBOARD}: ${storeFile} does not exist, which ${deployTarget} requires`);
-    }
+    const storeText = yield* fs.readFileString(storeFile).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.fail(PublishSkipped.make({ message: `skipped ${archive} for ${Chrome.DASHBOARD}: ${storeFile} does not exist, which ${deployTarget} requires` }))));
     const { item } = yield* Chrome.decodeStore(storeText, storeFile);
-    if (item === undefined) {
-        return yield* Console.log(`skipped ${archive} for ${Chrome.DASHBOARD}: ${storeFile} states no item, which ${deployTarget} creates`);
-    }
+    const itemId = yield* Effect.fromNullishOr(item).pipe(Effect.mapError(() => PublishSkipped.make({ message: `skipped ${archive} for ${Chrome.DASHBOARD}: ${storeFile} states no item, which ${deployTarget} creates` })));
     const { version } = yield* Chrome.readArchiveManifest(archive);
-    if (Option.isNone(token) || Option.isNone(publisher)) {
-        return yield* Console.log(`would publish ${archive} to ${Chrome.DASHBOARD}`);
-    }
+    const [tokenValue, publisherValue] = yield* Effect.fromOption(Option.all([token, publisher]), () => PublishSkipped.make({ message: `would publish ${archive} to ${Chrome.DASHBOARD}` }));
     const client = yield* HttpClient.HttpClient;
-    const api = client.pipe(HttpClient.mapRequest(HttpClientRequest.bearerToken(token.value)), HttpClient.filterStatusOk);
-    const path = `publishers/${encodeURIComponent(publisher.value)}/items/${encodeURIComponent(item)}`;
-    const status = Chrome.fetchStoreStatus(publisher.value, item, token.value);
+    const api = client.pipe(HttpClient.mapRequest(HttpClientRequest.bearerToken(tokenValue)), HttpClient.filterStatusOk);
+    const path = `publishers/${encodeURIComponent(publisherValue)}/items/${encodeURIComponent(itemId)}`;
+    const status = Chrome.fetchStoreStatus(publisherValue, itemId, tokenValue);
     const { liveVersions, state: summary } = Chrome.summarizeStatus(yield* status);
-    if (liveVersions.includes(version)) {
-        return yield* Console.log(`skipped ${archive} for ${Chrome.DASHBOARD}: ${summary}`);
-    }
-    if (dryRun) {
-        return yield* Console.log(`would publish ${archive} to ${Chrome.DASHBOARD}: ${summary}`);
-    }
+    yield* liveVersions.includes(version) ? Effect.fail(PublishSkipped.make({ message: `skipped ${archive} for ${Chrome.DASHBOARD}: ${summary}` })) : Effect.void;
+    yield* dryRun ? Effect.fail(PublishSkipped.make({ message: `would publish ${archive} to ${Chrome.DASHBOARD}: ${summary}` })) : Effect.void;
     const processed = Effect.repeat(status, {
         schedule: Schedule.spaced('2 seconds').pipe(Schedule.upTo({ duration: '5 minutes' })),
         until: ({ lastAsyncUploadState }) => lastAsyncUploadState !== 'IN_PROGRESS',
@@ -84,9 +48,12 @@ const publishArchive = Effect.fnUntraced(function* (archive: string, projectDir:
     yield* Console.log(`${archive} to ${Chrome.DASHBOARD}: ${answer.trim()}`);
 });
 
+const publishArchive = (archive: string, projectDir: string, deployTarget: string, token: Option.Option<string>, publisher: Option.Option<string>, dryRun: boolean) =>
+    runPublishArchive(archive, projectDir, deployTarget, token, publisher, dryRun).pipe(Effect.catchTag('PublishSkipped', ({ message }) => Console.log(message)));
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const publishExtension = executor(
     Schema.Struct({
         dryRun: Schema.Boolean.annotate({ description: 'Prints gate decisions and planned upload without uploading or submitting, default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
         credential: Schema.String.annotate({ description: 'Environment variable holding the Chrome Web Store OAuth access token', default: Chrome.DEFAULT_CREDENTIAL }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(Chrome.DEFAULT_CREDENTIAL))),
@@ -97,14 +64,10 @@ const execute = executor(
     }),
     function* ({ dryRun, credential, publisher, deployTarget }, context) {
         const { files, project, root } = context;
-        const [released, token, publisherId] = yield* Effect.all([readReleaseTag(context), Config.option(Config.NonEmptyString(credential)), Config.option(Config.NonEmptyString(publisher))], { concurrency: 'unbounded' });
+        const [released, token, publisherId] = yield* Effect.all([releaseTag(context), Config.option(Config.NonEmptyString(credential)), Config.option(Config.NonEmptyString(publisher))], { concurrency: 'unbounded' });
         const missing = [...(Option.isNone(token) ? [credential] : []), ...(Option.isNone(publisherId) ? [publisher] : [])];
-        const gate = (blocked: boolean, reason: string) => {
-            if (!blocked) {
-                return Effect.void;
-            }
-            return dryRun ? Console.log(`dry-run ${project.name}: ${reason}`) : Cause.done(`skipped ${project.name}: ${reason}`);
-        };
+        const stop = (reason: string) => (dryRun ? Console.log(`dry-run ${project.name}: ${reason}`) : Cause.done(`skipped ${project.name}: ${reason}`));
+        const gate = (blocked: boolean, reason: string) => (blocked ? stop(reason) : Effect.void);
         yield* gate(Option.isNone(released), 'no tag at HEAD');
         yield* gate(missing.length > 0, `${missing.join(', ')} not set`);
         const archives = (yield* files).filter((file) => file.endsWith('.zip') && !posix.basename(file).startsWith('.')).map((file) => join(root, file));
@@ -115,4 +78,4 @@ const execute = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { publishExtension };

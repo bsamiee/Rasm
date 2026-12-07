@@ -1,6 +1,6 @@
 import chrome from '@rasm/nx-chrome';
 import { it, unportable } from '@rasm/testing/nx';
-import { Record } from 'effect';
+import { Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:path'), async (actual) => {
@@ -9,6 +9,9 @@ vi.mock(import('node:path'), async (actual) => {
 });
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+const encodeJson = (value: unknown) => Option.getOrElse(Schema.encodeOption(Json)(value), () => '');
 
 const FILES = {
     'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }',
@@ -24,7 +27,7 @@ describe('@rasm/nx-chrome under Windows path separators', () => {
 
         const leaked = Record.keys(
             Record.filter(
-                Record.map(graph.nodes, ({ data }) => JSON.stringify(data.targets)),
+                Record.map(graph.nodes, ({ data }) => encodeJson(data.targets)),
                 (stated) => stated.includes(workspace.root),
             ),
         );

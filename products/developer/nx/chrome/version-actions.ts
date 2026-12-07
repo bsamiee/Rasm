@@ -13,6 +13,12 @@ const Options = Schema.Struct({
     publisher: Schema.optionalKey(Schema.NonEmptyString),
 });
 
+// --- [ERRORS] --------------------------------------------------------------------------
+
+class RegistryUnavailable extends Schema.TaggedError<RegistryUnavailable, { readonly brand: unique symbol }>()('RegistryUnavailable', {
+    logText: Schema.String,
+}) {}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const writeManifestVersion = Effect.fnUntraced(function* (text: string, next: string, file: string) {
@@ -37,41 +43,39 @@ const writeManifestVersion = Effect.fnUntraced(function* (text: string, next: st
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ChromeVersionActions: ReturnType<typeof versionActions> = versionActions({
+const ChromeVersionActions = versionActions({
     manifests: [Chrome.MANIFEST_FILE],
     options: Options,
     readVersion: (text, file) => Chrome.decodeManifest(text, file).pipe(Effect.map(Chrome.readDisplayVersion)),
-    writeVersion: (text, next, file) => writeManifestVersion(text, next, file),
+    writeVersion: writeManifestVersion,
     readRegistry: Effect.fnUntraced(function* ({ tree, root, options: { credential = Chrome.DEFAULT_CREDENTIAL, publisher = Chrome.DEFAULT_PUBLISHER }, manifestPath }, metadata) {
         const storePath = joinPathFragments(root, Chrome.STORE_FILE);
-        const storeText = tree.read(storePath, 'utf-8');
-        if (storeText === null) {
-            return { currentVersion: null, logText: `${storePath} does not exist` };
-        }
-        const { item } = yield* Chrome.decodeStore(storeText, storePath);
-        if (item === undefined) {
-            return { currentVersion: null, logText: `${storePath} states no item` };
-        }
-        const [token, publisherId] = yield* Effect.all([Config.option(Config.NonEmptyString(credential)), Config.option(Config.NonEmptyString(publisher))]);
-        if (Option.isNone(token) || Option.isNone(publisherId)) {
-            return { currentVersion: null, logText: `${credential} or ${publisher} not set` };
-        }
-        const archiveOption = metadata['file'];
-        const manifestFile = manifestPath(Chrome.MANIFEST_FILE);
-        const localManifest =
-            Predicate.isString(archiveOption) && String.isNonEmpty(archiveOption)
-                ? Option.some(yield* Chrome.readArchiveManifest(resolve(tree.root, archiveOption)))
-                : yield* versionActions.readText(tree, manifestFile).pipe(
-                      Effect.flatMap((text) => Chrome.decodeManifest(text, manifestFile)),
-                      Effect.option,
-                  );
-        const status = yield* Chrome.fetchStoreStatus(publisherId.value, item, token.value).pipe(Effect.provide(FetchHttpClient.layer));
-        const { liveVersions, latestVersion, state } = Chrome.summarizeStatus(status);
-        const currentVersion = localManifest.pipe(
-            Option.filter(({ version }) => liveVersions.includes(version)),
-            Option.match({ onNone: () => latestVersion, onSome: Chrome.readDisplayVersion }),
-        );
-        return { currentVersion, logText: `${Chrome.DASHBOARD}: ${state}` };
+        return yield* Effect.gen(function* () {
+            const storeText = yield* Effect.fromNullishOr(tree.read(storePath, 'utf-8')).pipe(Effect.mapError(() => RegistryUnavailable.make({ logText: `${storePath} does not exist` })));
+            const { item } = yield* Chrome.decodeStore(storeText, storePath);
+            const itemId = yield* Effect.fromNullishOr(item).pipe(Effect.mapError(() => RegistryUnavailable.make({ logText: `${storePath} states no item` })));
+            const [token, publisherId] = yield* Effect.all([Config.option(Config.NonEmptyString(credential)), Config.option(Config.NonEmptyString(publisher))]).pipe(
+                Effect.map(Option.all),
+                Effect.flatMap(Effect.fromOption),
+                Effect.mapError(() => RegistryUnavailable.make({ logText: `${credential} or ${publisher} not set` })),
+            );
+            const archiveOption = metadata['file'];
+            const manifestFile = manifestPath(Chrome.MANIFEST_FILE);
+            const localManifest =
+                Predicate.isString(archiveOption) && String.isNonEmpty(archiveOption)
+                    ? Option.some(yield* Chrome.readArchiveManifest(resolve(tree.root, archiveOption)))
+                    : yield* versionActions.readText(tree, manifestFile).pipe(
+                          Effect.flatMap((text) => Chrome.decodeManifest(text, manifestFile)),
+                          Effect.option,
+                      );
+            const status = yield* Chrome.fetchStoreStatus(publisherId, itemId, token).pipe(Effect.provide(FetchHttpClient.layer));
+            const { liveVersions, latestVersion, state } = Chrome.summarizeStatus(status);
+            const currentVersion = localManifest.pipe(
+                Option.filter(({ version }) => liveVersions.includes(version)),
+                Option.match({ onNone: () => latestVersion, onSome: Chrome.readDisplayVersion }),
+            );
+            return { currentVersion, logText: `${Chrome.DASHBOARD}: ${state}` };
+        }).pipe(Effect.catchTag('RegistryUnavailable', ({ logText }) => Effect.succeed({ currentVersion: null, logText })));
     }),
 });
 

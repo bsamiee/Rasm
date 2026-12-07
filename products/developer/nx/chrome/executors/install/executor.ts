@@ -16,10 +16,10 @@ const resolveUnpackedFolders = Effect.fnUntraced(function* (root: string, projec
             Effect.result,
         ),
     );
-    if (!Array.isReadonlyArrayNonEmpty(folders)) {
-        return yield* new Cause.NoSuchElementError(`${projectName}:${targetName} finds no ${Chrome.MANIFEST_FILE} it takes in what ${written.length > 0 ? 'its builds wrote' : 'its folder holds'}`);
-    }
-    return folders;
+    return yield* Array.match(folders, {
+        onEmpty: () => Effect.fail(new Cause.NoSuchElementError(`${projectName}:${targetName} finds no ${Chrome.MANIFEST_FILE} it takes in what ${written.length > 0 ? 'its builds wrote' : 'its folder holds'}`)),
+        onNonEmpty: Effect.succeed,
+    });
 });
 
 const installUnpacked = Effect.fnUntraced(function* (at: string) {
@@ -43,7 +43,7 @@ const installUnpacked = Effect.fnUntraced(function* (at: string) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const installExtension = executor(
     Schema.Struct({}).annotate({
         description: 'Installs an unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it',
     }),
@@ -56,4 +56,4 @@ const execute = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { installExtension };

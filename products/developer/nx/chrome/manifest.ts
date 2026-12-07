@@ -1,4 +1,4 @@
-import { ZipFile } from 'node:zlib';
+import { readZipEntry } from '@rasm/nx/zip';
 import { Array, Cause, Effect, Option, Order, Predicate, Schema, Struct } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 
@@ -16,14 +16,17 @@ const ORDER_PARTS = Order.Tuple([Order.Number, Order.Number, Order.Number, Order
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ManifestFields = Schema.Struct({
-    manifest_version: Schema.Literal(3),
-    version: Schema.String,
-    version_name: Schema.optionalKey(Schema.String),
-    icons: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-});
+class Manifest extends Schema.Opaque<Manifest>()(
+    Schema.Struct({
+        manifest_version: Schema.Literal(3),
+        version: Schema.String,
+        version_name: Schema.optionalKey(Schema.String),
+        icons: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    }),
+) {}
 
-const Manifest = Schema.fromJsonString(ManifestFields);
+const ManifestJson = Schema.fromJsonString(Manifest);
+const ChromePart = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_CHROME_PART }));
 
 const DataCategory = Schema.Literals(['Personally identifiable information', 'Health information', 'Financial and payment information', 'Authentication information', 'Personal communications', 'Location', 'Web history', 'User activity', 'Website content']);
 
@@ -69,44 +72,23 @@ const Submitted = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeManifest = (text: string, file: string) => Schema.decodeEffect(Manifest)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)));
+const decodeManifest = (text: string, file: string) => Schema.decodeEffect(ManifestJson)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)));
 
-const decodeManifestValue = (value: unknown, file: string) => Schema.decodeUnknownEffect(ManifestFields)(value).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)));
+const decodeManifestValue = (value: unknown, file: string) => Schema.decodeUnknownEffect(Manifest)(value).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)));
 
 const decodeStore = (text: string, file: string) => Schema.decodeEffect(Store, { onExcessProperty: 'error' })(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)));
 
-const parseChromeParts = (version: string): Option.Option<readonly [number, number, number, number]> => {
-    if (!CHROME_VERSION_PATTERN.test(version)) {
-        return Option.none();
-    }
-    const raw = version.split('.').map(Number);
-    if (raw.some((part) => !Number.isInteger(part) || part < 0 || part > MAX_CHROME_PART)) {
-        return Option.none();
-    }
-    const [a = 0, b = 0, c = 0, d = 0] = raw;
-    return Option.some([a, b, c, d] as const);
-};
+const parseChromeParts = (version: string): Option.Option<readonly [number, number, number, number]> =>
+    Option.liftPredicate(version, (value) => CHROME_VERSION_PATTERN.test(value)).pipe(
+        Option.map((value) => value.split('.').map(Number)),
+        Option.filter((raw) => raw.every(Schema.is(ChromePart))),
+        Option.map(([a = 0, b = 0, c = 0, d = 0]) => [a, b, c, d] as const),
+    );
 
-const readDisplayVersion = (manifest: typeof Manifest.Type): string => manifest.version_name ?? manifest.version;
-
-const normalizeArchivePath = (entry: string): string => entry.replaceAll('\\', '/').replace(/^(?:\.\/|\/)+/u, '');
-
-const matchesArchiveMember = (entryPath: string, member: string): boolean => {
-    const normalized = normalizeArchivePath(entryPath);
-    const target = normalizeArchivePath(member);
-    return normalized === target || (normalized.endsWith(`/${target}`) && !normalized.slice(0, -target.length - 1).includes('/'));
-};
-
-const extractArchiveEntry = Effect.fnUntraced(function* (archivePath: string, member: string) {
-    const unreadable = (cause: unknown) => new Cause.UnknownError(cause, `${archivePath} does not read as a zip archive`);
-    const archive = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => ZipFile.open(archivePath), catch: unreadable }));
-    const matched = yield* Effect.fromNullishOr(archive.keys().find((entryPath) => matchesArchiveMember(entryPath, member))).pipe(Effect.mapError(() => new Cause.NoSuchElementError(`${archivePath} contains no ${member}`)));
-    const entry = yield* Effect.try({ try: () => archive.getSync(matched), catch: unreadable });
-    return yield* Effect.tryPromise({ try: () => entry.content(), catch: unreadable });
-}, Effect.scoped);
+const readDisplayVersion = (manifest: Manifest): string => manifest.version_name ?? manifest.version;
 
 const readArchiveManifest = (archive: string) =>
-    extractArchiveEntry(archive, MANIFEST_FILE).pipe(
+    readZipEntry(archive, MANIFEST_FILE).pipe(
         Effect.map((bytes) => new TextDecoder().decode(bytes)),
         Effect.flatMap((text) => decodeManifest(text, `${archive}/${MANIFEST_FILE}`)),
     );
@@ -133,6 +115,8 @@ const summarizeStatus = ({ publishedItemRevisionStatus, submittedItemRevisionSta
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+type Chrome = { readonly Manifest: Manifest };
+
 const Chrome = {
     MANIFEST_FILE,
     STORE_FILE,
@@ -151,7 +135,6 @@ const Chrome = {
     decodeStore,
     parseChromeParts,
     readDisplayVersion,
-    extractArchiveEntry,
     readArchiveManifest,
     fetchStoreStatus,
     summarizeStatus,

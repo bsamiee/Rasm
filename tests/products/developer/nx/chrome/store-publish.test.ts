@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import chrome from '@rasm/nx-chrome';
-import { execute as publish } from '@rasm/nx-chrome/executors/publish';
-import { it as workspaced, type Workspace } from '@rasm/testing/nx';
+import { publishExtension } from '@rasm/nx-chrome/executors/publish';
+import * as NxTesting from '@rasm/testing/nx';
+import { Option, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -16,6 +17,9 @@ const UPLOAD_CALL = `POST ${MEDIA_API}:upload Bearer access-9`;
 const PUBLISH_CALL = `POST ${ROOT_API}:publish Bearer access-9`;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+const encodeJson = (value: unknown) => Option.getOrElse(Schema.encodeOption(Json)(value), () => '');
 
 const revision = (state: string, crxVersion: string) => ({ state, distributionChannels: [{ crxVersion }] });
 
@@ -51,12 +55,12 @@ const createStore = () => {
     };
 };
 
-const prepareClipper = (workspace: Workspace, stated: { readonly item?: string }, ...tags: readonly string[]) => {
+const prepareClipper = (workspace: NxTesting.Workspace, stated: { readonly item?: string }, ...tags: readonly string[]) => {
     workspace.install(import.meta.resolve('@rasm/nx-chrome/package.json')).write({
         '.gitignore': '*.zip\nnode_modules\n',
         'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }',
         'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }',
-        'clipper/store.json': JSON.stringify({ ...stated, ...LISTING }),
+        'clipper/store.json': encodeJson({ ...stated, ...LISTING }),
     });
     execFileSync(...workspace.spawned('zip', ['--quiet', 'clipper.zip', 'manifest.json'], { cwd: join(workspace.root, 'clipper') }));
     workspace.committed(...tags);
@@ -65,7 +69,7 @@ const prepareClipper = (workspace: Workspace, stated: { readonly item?: string }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced
+const it = NxTesting.it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('store', ({}) => createStore())
     .extend('credentials', { auto: true }, ({}) => {
@@ -77,7 +81,7 @@ describe('@rasm/nx-chrome publish to Chrome Web Store', () => {
     it('skips without calling the store when store.json states no item', async ({ workspace, store, log }) => {
         const graph = await prepareClipper(workspace, {}, 'clipper@1.2.3');
 
-        await workspace.execute(publish, graph, 'clipper', 'nx-release-publish');
+        await workspace.execute(publishExtension, graph, 'clipper', 'nx-release-publish');
 
         expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped \S+clipper\.zip for https:\/\/chrome\.google\.com\/webstore\/devconsole: \S+clipper\/store\.json states no item, which deploy creates$/u));
         expect(store.asked()).toStrictEqual([]);
@@ -95,7 +99,7 @@ describe('@rasm/nx-chrome publish to Chrome Web Store', () => {
         store.answer(`POST ${MEDIA_API}:upload`, Response.json({ itemId: ITEM, crxVersion: '1.2.3', uploadState: 'SUCCEEDED' }));
         store.answer(`POST ${ROOT_API}:publish`, Response.json({ itemId: ITEM, state: 'PENDING_REVIEW' }));
 
-        await workspace.execute(publish, graph, 'clipper', 'nx-release-publish');
+        await workspace.execute(publishExtension, graph, 'clipper', 'nx-release-publish');
 
         expect(store.asked()).toStrictEqual(asked);
     });
@@ -110,7 +114,7 @@ describe('@rasm/nx-chrome publish to Chrome Web Store', () => {
             vi.useRealTimers();
         });
 
-        const pending = workspace.execute(publish, graph, 'clipper', 'nx-release-publish');
+        const pending = workspace.execute(publishExtension, graph, 'clipper', 'nx-release-publish');
         await store.awaitRequest(3);
         await vi.advanceTimersByTimeAsync(2000);
         await pending;
@@ -123,7 +127,7 @@ describe('@rasm/nx-chrome publish to Chrome Web Store', () => {
         store.answer(`GET ${ROOT_API}:fetchStatus`, Response.json({ itemId: ITEM }));
         store.answer(`POST ${MEDIA_API}:upload`, Response.json({ itemId: ITEM, crxVersion: '1.2.3', uploadState: 'FAILED' }));
 
-        await expect(workspace.execute(publish, graph, 'clipper', 'nx-release-publish')).rejects.toThrow(/uploads to https:\/\/chrome\.google\.com\/webstore\/devconsole in state FAILED/u);
+        await expect(workspace.execute(publishExtension, graph, 'clipper', 'nx-release-publish')).rejects.toThrow(/uploads to https:\/\/chrome\.google\.com\/webstore\/devconsole in state FAILED/u);
         expect(store.asked()).not.toContain(PUBLISH_CALL);
     });
 
@@ -131,11 +135,11 @@ describe('@rasm/nx-chrome publish to Chrome Web Store', () => {
         const graph = await prepareClipper(workspace, { item: ITEM });
         store.answer(`GET ${ROOT_API}:fetchStatus`, Response.json({ itemId: ITEM }));
 
-        await workspace.execute(publish, graph, 'clipper', 'nx-release-publish');
+        await workspace.execute(publishExtension, graph, 'clipper', 'nx-release-publish');
 
         expect(log).toHaveBeenCalledWith('skipped clipper: no tag at HEAD');
 
-        await workspace.execute(publish, graph, 'clipper', 'nx-release-publish', undefined, { dryRun: true });
+        await workspace.execute(publishExtension, graph, 'clipper', 'nx-release-publish', undefined, { dryRun: true });
 
         expect(log).toHaveBeenCalledWith('dry-run clipper: no tag at HEAD');
         expect(log).toHaveBeenCalledWith(expect.stringMatching(/^would publish \S+clipper\.zip to https:\/\/chrome\.google\.com\/webstore\/devconsole: no version$/u));

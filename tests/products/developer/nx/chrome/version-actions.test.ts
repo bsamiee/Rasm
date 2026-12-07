@@ -4,8 +4,8 @@ import { effect } from '@effect/vitest';
 import type { ProjectGraph, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import ChromeVersionActions from '@rasm/nx-chrome/version-actions';
-import { versionActions, it as workspaced } from '@rasm/testing/nx';
-import { Effect, Schema } from 'effect';
+import * as NxTesting from '@rasm/testing/nx';
+import { Effect, Option, Record, Schema } from 'effect';
 import { FsTree } from 'nx/src/generators/tree';
 import { assert, describe, expect, vi } from 'vitest';
 
@@ -31,12 +31,14 @@ const manifestText = (version: string, versionName?: string) =>
 
 const revision = (state: string, crxVersion: string) => ({ state, distributionChannels: [{ crxVersion }] });
 
+const Json = Schema.fromJsonString(Schema.Unknown);
+const encodeJson = (value: unknown) => Option.getOrElse(Schema.encodeOption(Json)(value), () => '');
 const StoredManifest = Schema.fromJsonString(Schema.Struct({ version: Schema.String, version_name: Schema.optionalKey(Schema.String) }));
 
-const inMemory = Effect.fnUntraced(function* (files: Readonly<Record<string, string>>) {
+const inMemory = Effect.fnUntraced(function* (files: Record.ReadonlyRecord<string, string>) {
     const tree: Tree = createTreeWithEmptyWorkspace();
-    Object.entries(files).forEach(([path, text]) => tree.write(path, text));
-    const actions = yield* Effect.promise(() => versionActions(ChromeVersionActions, tree, GRAPH, 'clipper'));
+    Record.toEntries(files).forEach(([path, text]) => tree.write(path, text));
+    const actions = yield* Effect.promise(() => NxTesting.versionActions(ChromeVersionActions, tree, GRAPH, 'clipper'));
     return { actions, tree };
 });
 
@@ -49,10 +51,10 @@ const applyVersionStep = Effect.fnUntraced(function* (actions: InstanceType<type
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced.extend(
+const it = NxTesting.it.extend(
     'versioned',
     ({}) =>
-        (files: Readonly<Record<string, string>>) =>
+        (files: Record.ReadonlyRecord<string, string>) =>
             Effect.runPromise(inMemory(files)),
 );
 
@@ -123,7 +125,7 @@ describe('@rasm/nx-chrome version actions', () => {
         });
         const { actions, tree } = await versioned({
             'clipper/manifest.json': manifestText('0.1.0.1', '0.2.0-beta.0'),
-            'clipper/store.json': JSON.stringify({ item: ITEM, ...LISTING }),
+            'clipper/store.json': encodeJson({ item: ITEM, ...LISTING }),
         });
 
         const result = await actions.readCurrentVersionFromRegistry(tree, {});
@@ -135,7 +137,7 @@ describe('@rasm/nx-chrome version actions', () => {
         const withoutStore = await versioned({ 'clipper/manifest.json': manifestText('1.0.0') });
         const withoutItem = await versioned({
             'clipper/manifest.json': manifestText('1.0.0'),
-            'clipper/store.json': JSON.stringify(LISTING),
+            'clipper/store.json': encodeJson(LISTING),
         });
 
         const missingStore = await withoutStore.actions.readCurrentVersionFromRegistry(withoutStore.tree, {});
@@ -149,12 +151,12 @@ describe('@rasm/nx-chrome version actions', () => {
         vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');
         workspace.write({
             'clipper/manifest.json': manifestText('1.0.0'),
-            'clipper/store.json': JSON.stringify({ item: ITEM, ...LISTING }),
+            'clipper/store.json': encodeJson({ item: ITEM, ...LISTING }),
             'out/manifest.json': '{ "manifest_version": 3, "version":',
         });
         execFileSync(...workspace.spawned('zip', ['--quiet', 'clipper.zip', 'manifest.json'], { cwd: join(workspace.root, 'out') }));
         const tree = new FsTree(workspace.root, false);
-        const actions = await versionActions(ChromeVersionActions, tree, GRAPH, 'clipper');
+        const actions = await NxTesting.versionActions(ChromeVersionActions, tree, GRAPH, 'clipper');
 
         await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/clipper.zip' })).rejects.toThrow(/clipper\.zip\/manifest\.json does not decode/u);
     });

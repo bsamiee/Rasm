@@ -2,9 +2,9 @@ import { globSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import chrome from '@rasm/nx-chrome';
-import { execute as install } from '@rasm/nx-chrome/executors/install';
-import { execute as attach } from '@rasm/nx/executors/attach';
-import { execute as pack } from '@rasm/nx/executors/package';
+import { installExtension } from '@rasm/nx-chrome/executors/install';
+import { attach } from '@rasm/nx/executors/attach';
+import { packageArchive } from '@rasm/nx/executors/package';
 import { it, prependPath, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
@@ -19,7 +19,7 @@ const CLIPPER = {
     'clipper/project.json': '{ "name": "Clipper", "targets": { "build": { "executor": "nx:noop", "outputs": ["{workspaceRoot}/.artifacts/vite/clipper"] } } }',
 };
 
-const MEDIA_SUITE = (name: string) => JSON.stringify({ targets: { pack: { executor: 'nx:noop', outputs: [`{workspaceRoot}/.artifacts/playwright/${name}`] } } });
+const MEDIA_SUITE = (name: string) => `{"targets":{"pack":{"executor":"nx:noop","outputs":["{workspaceRoot}/.artifacts/playwright/${name}"]}}}`;
 
 const DELIVERABLE = {
     'package.json': '{ "name": "repo", "private": true, "workspaces": ["clipper", "suites/*"] }',
@@ -61,7 +61,7 @@ describe('@rasm/nx-chrome packaging and delivery', () => {
             })
             .graph(chrome, SETTINGS);
 
-        await workspace.execute(pack, graph, 'Clipper', 'pack');
+        await workspace.execute(packageArchive, graph, 'Clipper', 'pack');
 
         const files = readdirSync(join(workspace.root, '.artifacts/chrome/Clipper')).toSorted();
 
@@ -73,10 +73,10 @@ describe('@rasm/nx-chrome packaging and delivery', () => {
         vi.spyOn(console, 'log').mockReturnValue(undefined);
         const ghScript = [`if [ "$1 $2" = "api graphql" ]; then`, `  printf '{"data":{"repository":{"release":{"tagName":"clipper@1.2.4","releaseAssets":{"nodes":[]}}}}}\n'`, `  exit 0`, `fi`, `printf '%s\\n' "$@" > "$(dirname "$0")/../gh.txt"`].join('\n');
         prependPath(join(workspace.root, '.bin'), { gh: ghScript });
-        workspace.write({ '.gitignore': '.bin\n.artifacts\n*.txt\n', 'nx.json': JSON.stringify({ release: { projects: ['*'], projectsRelationship: 'independent' } }), ...DELIVERABLE }).committed('clipper@1.2.4');
+        workspace.write({ '.gitignore': '.bin\n.artifacts\n*.txt\n', 'nx.json': '{"release":{"projects":["*"],"projectsRelationship":"independent"}}', ...DELIVERABLE }).committed('clipper@1.2.4');
         const graph = await workspace.graph(chrome);
 
-        await workspace.execute(pack, graph, 'clipper', 'pack');
+        await workspace.execute(packageArchive, graph, 'clipper', 'pack');
         await attach({}, workspace.context(graph, 'clipper', 'attach'));
 
         expect(readFileSync(join(workspace.root, 'gh.txt'), 'utf-8').trim().split('\n')).toStrictEqual(['release', 'upload', 'clipper@1.2.4', '.artifacts/playwright/test-clipper/media/screenshot-copy.png', '.artifacts/playwright/test-clipper/media/small-promo-tile.png', 'clipper/clipper.zip']);
@@ -106,7 +106,7 @@ describe('@rasm/nx-chrome packaging and delivery', () => {
             })
             .graph(chrome);
 
-        await workspace.execute(install, graph, 'Clipper', 'install');
+        await workspace.execute(installExtension, graph, 'Clipper', 'install');
 
         const calls = readFileSync(log, 'utf-8').trim().split('\n');
 
@@ -120,7 +120,7 @@ describe('@rasm/nx-chrome packaging and delivery', () => {
             .write({ ...CLIPPER, '.artifacts/vite/clipper/worker.js': 'chrome.runtime.id;\n' })
             .graph(chrome);
 
-        await expect(workspace.execute(install, graph, 'Clipper', 'install')).rejects.toThrow('Clipper:install finds no manifest.json it takes in what its builds wrote');
+        await expect(workspace.execute(installExtension, graph, 'Clipper', 'install')).rejects.toThrow('Clipper:install finds no manifest.json it takes in what its builds wrote');
     });
 
     it('matches dependent media suites by package.json name when project.json renames the extension, and resolves unregistered outputPath with folderName', async ({ workspace }) => {
