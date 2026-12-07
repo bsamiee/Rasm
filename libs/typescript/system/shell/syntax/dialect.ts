@@ -13,7 +13,6 @@ type Pair = readonly [name: string, value: string];
 type ShellName = 'zsh' | 'bash' | 'sh';
 type ShellFamily = 'zsh' | 'sh';
 type Feature = 'casing' | 'steps' | 'padding' | 'unicode' | 'wide' | 'narrow' | 'negative' | 'transforms' | 'nulls' | 'leadingNulls' | 'adjacentNulls' | 'expandedNulls' | 'listNulls' | 'listSpaces' | 'ifsJoin' | 'quotedArithmetic' | 'commandQuotes' | 'parameterQuotes';
-type Listing = (call: CallExpr, literal: (word: Word | null | undefined) => Option.Option<string>) => readonly Pair[];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -155,13 +154,11 @@ esac`,
             const outputs = new Map((stated['feature'] ?? []).map(([, snippet, output]) => [snippet, output]));
             const measured = Struct.keys(features).filter((feature) => outputs.get(features[feature][0]) === features[feature][1]);
             const plain = new Dialect({ ...Dialect.posix(at.shell, at.environment), variant: shells[shell].variant, features: new Set(measured) });
-            const literal = (word: Word | null | undefined) => Option.flatMap(Option.fromNullishOr(word), (held) => Expansion.text(Expansion.expand(held, plain).expansion));
-            const list = (listing: Listing, file: File) => file.stmts.flatMap(({ cmd }) => (cmd?.type === 'CallExpr' ? listing(cmd, literal) : []));
             const listed = yield* Effect.forEach(records, ([kind, name, value]) => {
                 const fallback: readonly Pair[] = name === '' ? [] : [[name, value]];
                 return Option.match(name === '' && value !== '' ? Record.get(listings, kind) : Option.none(), {
                     onNone: () => Effect.succeed(fallback),
-                    onSome: (listing) => Effect.map(parse(value, plain), (file) => list(listing, file)),
+                    onSome: (listing) => Effect.map(parse(value, plain), (file) => file.stmts.flatMap(({ cmd }) => (cmd?.type === 'CallExpr' ? listing(cmd, plain) : []))),
                 });
             });
             const {
@@ -258,13 +255,14 @@ const substitution =
     (global: boolean) =>
     ([name, substitute]: Pair) =>
         [name, { text: substitute, global }] as const;
-const listings: Record.ReadonlyRecord<string, Listing> = {
-    builtin: ({ args }, literal) => (Predicate.isTupleOf(2)(args) && Option.contains(literal(args[0]), 'enable') ? Option.toArray(literal(args[1])).map((name): Pair => [name, '']) : []),
-    option: ({ args }, literal) => (Predicate.isTupleOf(2)(args) ? Option.toArray(Option.all([literal(args[0]), literal(args[1])])) : []),
+const literal = (word: Word | null | undefined, dialect: Dialect) => Option.flatMap(Option.fromNullishOr(word), (held) => Expansion.text(Expansion.expand(held, dialect).expansion));
+const listings: Record.ReadonlyRecord<string, (call: CallExpr, dialect: Dialect) => readonly Pair[]> = {
+    builtin: ({ args }, dialect) => (Predicate.isTupleOf(2)(args) && Option.contains(literal(args[0], dialect), 'enable') ? Option.toArray(literal(args[1], dialect)).map((name): Pair => [name, '']) : []),
+    option: ({ args }, dialect) => (Predicate.isTupleOf(2)(args) ? Option.toArray(Option.all([literal(args[0], dialect), literal(args[1], dialect)])) : []),
     variable: ({ assigns }) => assigns.flatMap(({ name }) => (name === null ? [] : [[name.value, '']])),
-    alias: ({ args, assigns }, literal) => {
-        const assigned = assigns.map(({ name, value }) => Option.map(literal(value), (written): Pair => [name?.value ?? '', written]));
-        const spelled = Option.flatMap(literal(args[1]), (pair) =>
+    alias: ({ args, assigns }, dialect) => {
+        const assigned = assigns.map(({ name, value }) => Option.map(literal(value, dialect), (written): Pair => [name?.value ?? '', written]));
+        const spelled = Option.flatMap(literal(args[1], dialect), (pair) =>
             String.indexOf(pair, '=').pipe(
                 Option.filter((cut) => cut > 0),
                 Option.map((cut): Pair => [pair.slice(0, cut), pair.slice(cut + 1)]),

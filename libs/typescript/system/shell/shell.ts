@@ -42,21 +42,6 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             { capacity: Number.POSITIVE_INFINITY, timeToLive: cacheOnSuccess },
         );
         const programs = (program: string) => Cache.get(usages, program);
-        const read = (path: string) =>
-            fs.readFileString(path).pipe(
-                Effect.map(Option.liftPredicate((body: string) => !body.includes('\0'))),
-                Effect.catchReason(
-                    'PlatformError',
-                    'NotFound',
-                    () => new Cause.NoSuchElementError(path),
-                    () => Effect.succeedNone,
-                ),
-            );
-        const directory = (path: string) =>
-            fs.stat(path).pipe(
-                Effect.map(({ type }) => type === 'Directory'),
-                Effect.orElseSucceed(() => false),
-            );
         const parse = (source: string, dialect: Dialect) =>
             Effect.try({
                 try: () => facts.processor(source, { variant: dialect.variant }),
@@ -72,29 +57,6 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             });
         const detect = flow(Dialect.probe(parse), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
         const dialects = yield* Cache.makeWith(detect, { capacity: Number.POSITIVE_INFINITY, timeToLive: cacheOnSuccess });
-        const locate = (dialect: Dialect, at: { readonly cwd?: string; readonly operands?: readonly string[] }) =>
-            Option.match(Option.fromUndefinedOr(at.cwd), {
-                onNone: () => Effect.succeed(Scope.start({ dialect, operands: at.operands ?? [], pwd: Option.none() })),
-                onSome: Effect.fnUntraced(function* (cwd: string) {
-                    const logical = Record.get(dialect.environment, 'PWD');
-                    const [physical, resolved] = yield* Effect.all(
-                        [
-                            Effect.option(fs.realPath(cwd)),
-                            logical.pipe(
-                                Option.map((path) => Effect.option(fs.realPath(path))),
-                                Effect.transposeOption,
-                                Effect.map(Option.flatten),
-                            ),
-                        ],
-                        { concurrency: 'unbounded' },
-                    );
-                    const pwd = logical.pipe(
-                        Option.filter(() => Option.isSome(physical) && Equal.equals(physical, resolved)),
-                        Option.orElse(() => physical),
-                    );
-                    return Scope.start({ dialect, operands: at.operands ?? [], pwd });
-                }),
-            });
         const assemble = Effect.fnUntraced(function* (text: Pick<Script, 'source' | 'redacted'>, dialect: Dialect, scope: Scope): Effect.fn.Return<Script, ShellError> {
             const tree = Tree.index(text.source, yield* parse(text.source, dialect));
             const words = dialect.options.braceexpand ? tree.nodes('Word') : [];
@@ -106,17 +68,58 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                 catch: ShellError.of({ _tag: 'Host' }, dialect.binary),
             });
             const invocations = yield* Effect.cachedWithTTL(
-                Effect.suspend(() => analyze(script, { parse: parseNested, programs, probe: (shell, environment) => Cache.get(dialects, { shell, environment }).pipe(Effect.option), read, directory })),
+                Effect.suspend(() =>
+                    analyze(script, {
+                        parse: (source, held) => assemble({ source, redacted: [] }, held, Scope.start({ dialect: held, operands: [], pwd: Option.none() })),
+                        programs,
+                        probe: (shell, environment) => Cache.get(dialects, { shell, environment }).pipe(Effect.option),
+                        read: (path) =>
+                            fs.readFileString(path).pipe(
+                                Effect.map(Option.liftPredicate((body: string) => !body.includes('\0'))),
+                                Effect.catchReason(
+                                    'PlatformError',
+                                    'NotFound',
+                                    () => new Cause.NoSuchElementError(path),
+                                    () => Effect.succeedNone,
+                                ),
+                            ),
+                        directory: (path) =>
+                            fs.stat(path).pipe(
+                                Effect.map(({ type }) => type === 'Directory'),
+                                Effect.orElseSucceed(() => false),
+                            ),
+                    }),
+                ),
                 cacheOnSuccess,
             );
             const script: Script = new Script({ source: text.source, redacted: text.redacted, dialect, scope, tree, braces, invocations });
             return script;
         });
-        const parseNested = (source: string, held: Dialect) => assemble({ source, redacted: [] }, held, Scope.start({ dialect: held, operands: [], pwd: Option.none() }));
         return {
             dialect: Effect.fn('Shell.dialect')(detect),
             read: Effect.fn('Shell.read')(function* (source: string, at: { readonly dialect: Dialect; readonly cwd?: string; readonly operands?: readonly string[] }) {
-                return yield* assemble({ source, redacted: [] }, at.dialect, yield* locate(at.dialect, at));
+                const pwd = yield* Option.match(Option.fromUndefinedOr(at.cwd), {
+                    onNone: () => Effect.succeedNone,
+                    onSome: Effect.fnUntraced(function* (cwd: string) {
+                        const logical = Record.get(at.dialect.environment, 'PWD');
+                        const [physical, resolved] = yield* Effect.all(
+                            [
+                                Effect.option(fs.realPath(cwd)),
+                                logical.pipe(
+                                    Option.map((path) => Effect.option(fs.realPath(path))),
+                                    Effect.transposeOption,
+                                    Effect.map(Option.flatten),
+                                ),
+                            ],
+                            { concurrency: 'unbounded' },
+                        );
+                        return logical.pipe(
+                            Option.filter(() => Option.isSome(physical) && Equal.equals(physical, resolved)),
+                            Option.orElse(() => physical),
+                        );
+                    }),
+                });
+                return yield* assemble({ source, redacted: [] }, at.dialect, Scope.start({ dialect: at.dialect, operands: at.operands ?? [], pwd }));
             }),
             edit: Effect.fn('Shell.edit')(function* (script: Script, edits: (editor: Editor, within: (nested: Script) => Editor) => readonly ReturnType<Editor['replace']>[]) {
                 const editor = new Editor(script);
