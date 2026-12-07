@@ -59,22 +59,6 @@ const caseOf = (text: string): Case => (UPPER.test(text) ? 'upper' : 'lower');
 const base = (unit: string) => unit.normalize('NFD').codePointAt(0) ?? 0;
 const compareSide = (sides: ReadonlyMap<number, number>, unit: string) => (LETTER.test(unit) ? Option.map(Option.all([Option.fromUndefinedOr(sides.get(base(unit))), Option.fromUndefinedOr(sides.get(base(reference(unit))))]), ([side, model]) => side - model) : Option.some(0));
 const sweep = (sides: Map<number, readonly OffsetRow[]>, partners: ReadonlyMap<number, number>, partner: (row: OffsetRow) => string) => new Map(sides.entries().map(([side, facing]) => [side, Math.sumPrecise(facing.map((row) => row.offset - (partners.get(base(partner(row))) ?? 0))) / facing.length] as const));
-const sidebearings = (rows: readonly { readonly first: string; readonly second: string; readonly offset: (depth: number) => number }[], depth: number, resolution: number): Sidebearing => {
-    const offsets = rows.map((row) => ({ ...row, offset: row.offset(depth) }));
-    const [byRight, byLeft] = [Map.groupBy(offsets, ({ first }) => base(first)), Map.groupBy(offsets, ({ second }) => base(second))];
-    const settle = (left: ReadonlyMap<number, number>, step = 0): readonly [ReadonlyMap<number, number>, ReadonlyMap<number, number>] => {
-        const right = sweep(byRight, left, Struct.get('second'));
-        const next = sweep(byLeft, right, Struct.get('first'));
-        const stopped = step >= SETTLE_LIMIT || next.values().some((value) => !globalThis.Number.isFinite(value)) || next.entries().every(([side, value]) => Math.abs(value - (left.get(side) ?? 0)) < resolution);
-        return stopped ? [right, next] : settle(next, step + 1);
-    };
-    const [right, left] = settle(new Map());
-    return (first, second, [leftScale, rightScale] = UNSCALED) =>
-        Option.map(
-            Option.all([compareSide(right, first), compareSide(left, second), LETTER.test(first) && LETTER.test(second) ? Option.zipWith(Option.fromUndefinedOr(right.get(base(reference(first)))), Option.fromUndefinedOr(left.get(base(reference(second)))), (model, modelled) => model + modelled) : Option.some(0)]),
-            ([trailing, leading, model]) => leftScale * trailing + rightScale * leading + model,
-        );
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -121,11 +105,30 @@ const LatinKerning: ScriptKerning = {
                 pairs.filter(([first, second]) => LETTER.test(first) && LETTER.test(second) && readStated(first, second) === 0 && !standards.some(([a, b]) => a === first && b === second)),
                 measure,
             );
-            const unkernedCases = Record.map(CASES, (_, kind) => unkerned.filter((row) => row.kind === kind));
+            const sidebearings = Record.map(CASES, (_, kind) => (depth: number): Sidebearing => {
+                const offsets = unkerned.filter((row) => row.kind === kind).map((row) => ({ ...row, offset: row.offset(depth) }));
+                const [byRight, byLeft] = [Map.groupBy(offsets, ({ first }) => base(first)), Map.groupBy(offsets, ({ second }) => base(second))];
+                const settle = (left: ReadonlyMap<number, number>, step = 0): readonly [ReadonlyMap<number, number>, ReadonlyMap<number, number>] => {
+                    const right = sweep(byRight, left, Struct.get('second'));
+                    const next = sweep(byLeft, right, Struct.get('first'));
+                    const stopped = step >= SETTLE_LIMIT || next.values().some((value) => !globalThis.Number.isFinite(value)) || next.entries().every(([side, value]) => Math.abs(value - (left.get(side) ?? 0)) < 1 / face.unitsPerEm);
+                    return stopped ? [right, next] : settle(next, step + 1);
+                };
+                const [right, left] = settle(new Map());
+                return (first, second, [leftScale, rightScale] = UNSCALED) =>
+                    Option.map(
+                        Option.all([
+                            compareSide(right, first),
+                            compareSide(left, second),
+                            LETTER.test(first) && LETTER.test(second) ? Option.zipWith(Option.fromUndefinedOr(right.get(base(reference(first)))), Option.fromUndefinedOr(left.get(base(reference(second)))), (model, modelled) => model + modelled) : Option.some(0),
+                        ]),
+                        ([trailing, leading, model]) => leftScale * trailing + rightScale * leading + model,
+                    );
+            });
             const errors = new Map<number, { readonly error: number; readonly scale: number; readonly sidebearing: Record.ReadonlyRecord<Case, Sidebearing> }>();
             const fit = (depth: number, prior?: number) =>
                 errors.getOrInsertComputed(depth, () => {
-                    const sidebearing = Record.map(unkernedCases, (offsets) => sidebearings(offsets, depth, 1 / face.unitsPerEm));
+                    const sidebearing = Record.map(sidebearings, (at) => at(depth));
                     const interactions = Array.filterMap(rows, ({ first, second, kind, kerning, offset }) => Option.match(sidebearing[kind](first, second), { onNone: () => Result.failVoid, onSome: (sides) => Result.succeed({ kerning, interaction: sides - offset(depth) }) }));
                     const scale = prior ?? Option.match(Number.divide(Math.sumPrecise(interactions.map(({ kerning, interaction }) => kerning * interaction)), Math.sumPrecise(interactions.map(({ interaction }) => interaction ** 2))), { onNone: () => 0, onSome: Number.clamp({ minimum: 0, maximum: 1 }) });
                     const error = Option.getOrElse(Number.divide(Math.sumPrecise(interactions.map(({ kerning, interaction }) => (kerning - scale * interaction) ** 2)), interactions.length), () => 0);

@@ -60,7 +60,7 @@ class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Qura
         Mushaf: { json: Schema.OptionFromOptionalKey(Schema.String.annotate({ description: '@quran.ws/text mushaf JSON, bundled Hafs when absent' })), render: Schema.optionalKey(Quran.Render) },
     });
     static readonly decode = Quran.Source.match({
-        Csv: Effect.fn('Quran.decode')(function* (csv: typeof Quran.Source.cases.Csv.Type) {
+        Csv: Effect.fn('Quran.decode')(function* (csv) {
             const { ayahs, surahs } = yield* Effect.all({ ayahs: Quran.#rows(AyahRow, csv.ayahs, csv.columns.ayahs), surahs: Quran.#rows(SurahRow, csv.surahs, csv.columns.surahs) });
             const ayahsBySurah = Map.groupBy(ayahs, Struct.get('surah'));
             const named = Array.dedupeWith(surahs, sameNumber);
@@ -76,7 +76,7 @@ class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Qura
                 })),
             });
         }),
-        Mushaf: Effect.fn('Quran.decode')(function* (source: typeof Quran.Source.cases.Mushaf.Type) {
+        Mushaf: Effect.fn('Quran.decode')(function* (source) {
             const mushaf = yield* Option.match(source.json, { onNone: () => Effect.tryPromise({ try: () => Mushaf.hafs(), catch: TypographyError.unreadable('bundled Hafs mushaf') }), onSome: (text) => Effect.try({ try: () => Mushaf.fromJson(text), catch: TypographyError.unreadable('mushaf JSON') }) });
             const [, riwayah] = yield* Unmatched.single(Record.toEntries({ bazzi: 'Bazzi', duri: 'Douri', hafs: 'Hafs', qalun: 'Qalun', qunbul: 'Qunbul', shubah: 'Shuba', susi: 'Sousi', warsh: 'Warsh' } as const satisfies Record.ReadonlyRecord<string, RiwayaName>), {
                 subject: 'mushaf key',
@@ -136,7 +136,7 @@ const spanned = (subject: string, { from, to }: Bounds, numbers: readonly number
     const range = { minimum: Option.getOrElse(from, () => 1), maximum: Option.getOrElse(to, () => end) };
     return range.maximum <= end && numbers.some(Number.between(range)) ? Effect.succeed(range) : Unmatched.of({ subject, query: Option.some(`${range.minimum}-${range.maximum}`), candidates: numbers.map(String) });
 };
-const counted = Effect.fnUntraced(function* (quran: Quran, { part, number, ...bounds }: Omit<typeof Quran.Selection.cases.Part.Type, '_tag'>) {
+const counted = Effect.fnUntraced(function* (quran: Quran, { part, number, ...bounds }: Omit<Extract<Selection, { readonly _tag: 'Part' }>, '_tag'>) {
     const data = getListsOfRiwaya(yield* Effect.fromOption(quran.riwayah, () => Unmatched.of({ subject: `riwayah counting ${part}`, candidates: Riwayah.literals })));
     const quarters = data.meta.numRubAlHizbs / data.meta.numHizbs;
     const references = yield* Effect.try({
