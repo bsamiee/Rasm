@@ -7,7 +7,7 @@ import { DependencyType, parseJson, type TargetConfiguration } from '@nx/devkit'
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { createPlugin } from '@rasm/nx/plugin';
 import { it } from '@rasm/testing/nx';
-import { Cause, Effect, Record, Schema } from 'effect';
+import { Cause, Effect, MutableRef, Record, Schema } from 'effect';
 import type { GraphJson } from 'nx/src/command-line/graph/graph';
 import { describe, expect, vi } from 'vitest';
 
@@ -73,18 +73,6 @@ const inferred = async ({ createNodes }: ReturnType<typeof stating>, workspaceRo
     return projects?.['app']?.targets ?? {};
 };
 
-const linking = (sourceFile: string) =>
-    createPlugin({
-        name: 'linker',
-        module: import.meta.url,
-        glob: '**/project.json',
-        dependencies: true,
-        nodes: (file) => ({
-            projects: { [dirname(file)]: {} },
-            edges: [{ source: 'lib', target: 'app', type: DependencyType.static, sourceFile }],
-        }),
-    });
-
 const refusing = createPlugin({
     name: 'refuser',
     module: import.meta.url,
@@ -94,23 +82,7 @@ const refusing = createPlugin({
 
 const linked = (scope: string) => `${LINKED_ROOT}/${scope}.txt`;
 
-const linkedFiles = (files: readonly string[]) => files.filter((file) => file.startsWith(`${LINKED_ROOT}/`)).toSorted();
-
-const scopedPlugin = (scope: string) => {
-    const targets = Record.fromIterableWith(AGGREGATES, (verb) => [`${verb}--${scope}`, { command: 'node --version', inputs: [`{workspaceRoot}/${linked(scope)}`], metadata: { standalone: scope === 'host' } }]);
-    return [
-        `./${scope}.mjs`,
-        `import { createPlugin } from ${JSON.stringify(import.meta.resolve('@rasm/nx/plugin'))};
-export const { name, createNodes } = createPlugin({
-    name: ${JSON.stringify(`fixture-${scope}`)},
-    module: import.meta.url,
-    glob: 'app/package.json',
-    nodes: () => ({ projects: { app: { targets: ${JSON.stringify(targets)} } } }),
-});\n`,
-    ] as const;
-};
-
-const mergedPluginSource = (pluginName: string, command: string, cachePattern: string, checkWord: string) =>
+const mergedPluginSource = (pluginName: string) =>
     `import { createPlugin } from ${JSON.stringify(import.meta.resolve('@rasm/nx/plugin'))};
 export const { name, createNodes } = createPlugin({
     name: ${JSON.stringify(pluginName)},
@@ -119,8 +91,8 @@ export const { name, createNodes } = createPlugin({
     nodes: () => ({
         projects: {
             app: {
-                clean: { commands: [['echo', ${JSON.stringify(command)}]], cachePatterns: [${JSON.stringify(cachePattern)}] },
-                targets: [{ verb: 'check', merge: true, target: { executor: '@rasm/nx:run', options: { commands: [['echo', ${JSON.stringify(checkWord)}]] } } }],
+                clean: { commands: [['echo', ${JSON.stringify(`clean-${pluginName}`)}]], cachePatterns: [${JSON.stringify(`app/*.${pluginName}`)}] },
+                targets: [{ verb: 'check', merge: true, target: { executor: '@rasm/nx:run', options: { commands: [['echo', ${JSON.stringify(`check-${pluginName}`)}]] } } }],
             },
         },
     }),
@@ -213,19 +185,16 @@ describe('cache passes', () => {
     });
 
     it('keeps warm cache hits when a listings-matched file content changes, and invalidates when a matching file is added or removed', async ({ workspace }) => {
-        let calls = 0;
+        const calls = MutableRef.make(0);
         const listed = createPlugin({
             name: 'test-listings',
             module: import.meta.url,
             glob: 'tool.lock',
-            nodes: () => {
-                calls += 1;
-                return {
-                    sources: ['tool.lock'],
-                    listings: ['specs/*.spec.ts'],
-                    projects: { lib: { name: 'lib', metadata: { description: `run:${calls}` } } },
-                };
-            },
+            nodes: () => ({
+                sources: ['tool.lock'],
+                listings: ['specs/*.spec.ts'],
+                projects: { lib: { name: 'lib', metadata: { description: `run:${MutableRef.incrementAndGet(calls)}` } } },
+            }),
         });
         workspace.write({ 'nx.json': '{}', 'tool.lock': '1', 'specs/a.spec.ts': 'export const a = 1;\n' });
 
@@ -347,7 +316,19 @@ describe('inferred projects', () => {
 
     it('plans ordinary tests, benchmarks and linked inputs across plugin scopes without a standalone task or input', async ({ workspace }) => {
         const scopes = ['first', 'host', 'second'];
-        const modules = Record.fromIterableWith(scopes, scopedPlugin);
+        const modules = Record.fromIterableWith(scopes, (scope) => {
+            const targets = Record.fromIterableWith(AGGREGATES, (verb) => [`${verb}--${scope}`, { command: 'node --version', inputs: [`{workspaceRoot}/${linked(scope)}`], metadata: { standalone: scope === 'host' } }]);
+            return [
+                `./${scope}.mjs`,
+                `import { createPlugin } from ${JSON.stringify(import.meta.resolve('@rasm/nx/plugin'))};
+export const { name, createNodes } = createPlugin({
+    name: ${JSON.stringify(`fixture-${scope}`)},
+    module: import.meta.url,
+    glob: 'app/package.json',
+    nodes: () => ({ projects: { app: { targets: ${JSON.stringify(targets)} } } }),
+});\n`,
+            ] as const;
+        });
         workspace.install(import.meta.resolve('nx/package.json')).write({
             ...provider,
             ...modules,
@@ -364,7 +345,7 @@ describe('inferred projects', () => {
 
         const inputs = await Promise.all(AGGREGATES.map((verb) => workspace.planned(graph, 'app', verb)));
 
-        expect(inputs.map(({ files }) => linkedFiles(files))).toStrictEqual([
+        expect(inputs.map(({ files }) => files.filter((file) => file.startsWith(`${LINKED_ROOT}/`)).toSorted())).toStrictEqual([
             ['linked/first.txt', 'linked/second.txt'],
             ['linked/first.txt', 'linked/second.txt'],
         ]);
@@ -392,7 +373,18 @@ describe('inferred projects', () => {
         { sourceFile: 'lib/ignored.ts', type: 'implicit' },
         { sourceFile: 'app/index.ts', type: 'implicit' },
     ])('links a project by its edge from $sourceFile as Nx accepts it: $type', async ({ sourceFile, type }, { workspace }) => {
-        const graph = await workspace.write({ '.gitignore': 'ignored.ts\n', 'app/project.json': '{ "name": "app" }', 'app/index.ts': '', 'lib/project.json': '{ "name": "lib" }', 'lib/index.ts': '', 'lib/ignored.ts': '' }).graph(linking(sourceFile));
+        const graph = await workspace.write({ '.gitignore': 'ignored.ts\n', 'app/project.json': '{ "name": "app" }', 'app/index.ts': '', 'lib/project.json': '{ "name": "lib" }', 'lib/index.ts': '', 'lib/ignored.ts': '' }).graph(
+            createPlugin({
+                name: 'linker',
+                module: import.meta.url,
+                glob: '**/project.json',
+                dependencies: true,
+                nodes: (file) => ({
+                    projects: { [dirname(file)]: {} },
+                    edges: [{ source: 'lib', target: 'app', type: DependencyType.static, sourceFile }],
+                }),
+            }),
+        );
 
         expect(graph.dependencies['lib']).toStrictEqual([{ source: 'lib', target: 'app', type }]);
     });
@@ -432,8 +424,8 @@ describe('inferred projects', () => {
     it('merges clean (-c cache) and @rasm/nx:run targets across multiple plugins through Nx target-merging', ({ workspace }) => {
         workspace.install(import.meta.resolve('nx/package.json')).write({
             ...provider,
-            './alpha.mjs': mergedPluginSource('alpha', 'clean-alpha', 'app/*.a', 'check-alpha'),
-            './beta.mjs': mergedPluginSource('beta', 'clean-beta', 'app/*.b', 'check-beta'),
+            './alpha.mjs': mergedPluginSource('alpha'),
+            './beta.mjs': mergedPluginSource('beta'),
             'nx.json': JSON.stringify({ plugins: ['./alpha.mjs', './beta.mjs'] }),
         });
 
@@ -448,7 +440,7 @@ describe('inferred projects', () => {
                     ['echo', 'clean-alpha'],
                     ['echo', 'clean-beta'],
                 ],
-                cachePatterns: ['app/*.a', 'app/*.b'],
+                cachePatterns: ['app/*.alpha', 'app/*.beta'],
             },
             configurations: { cache: { cache: true } },
         });

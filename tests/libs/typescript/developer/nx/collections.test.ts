@@ -19,7 +19,8 @@ describe('executor collection', () => {
     it.for(Record.keys(executors))('resolves %s through Nx to an implementation that loads and a schema of the options its module declares and the words after --', (executor) => {
         const { implementationFactory, schema } = getExecutorInformation(name, executor, workspaceRoot, PROJECTS);
         const options = Option.liftPredicate(implementationFactory(), Predicate.hasProperty('options')).pipe(
-            Option.flatMap(({ options: held }) => Option.liftPredicate(held, Schema.isSchema)),
+            Option.map(Struct.get('options')),
+            Option.filter(Schema.isSchema),
             Option.flatMap(({ ast }) => Option.liftPredicate(ast, SchemaAST.isObjects)),
             Option.map(({ propertySignatures }) => ['__unparsed__', ...propertySignatures.map(Struct.get('name')).map(String)].toSorted(Order.String)),
         );
