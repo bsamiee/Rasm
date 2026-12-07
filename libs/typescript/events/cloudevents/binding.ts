@@ -1,4 +1,4 @@
-import { Array, Data, Match, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Data, Function, Match, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
 
@@ -14,29 +14,25 @@ const BATCHED = /^application\/cloudevents-batch\+./u;
 
 class ProtocolBinding extends Data.Class<{
     readonly prefixes: Array.NonEmptyReadonlyArray<string>;
-    readonly caseInsensitive: boolean;
+    readonly normalize: (key: string) => string;
     readonly percentEncoded: boolean;
     readonly prefixedContentType: boolean;
     readonly nativeValues: boolean;
 }> {
     // --- [BINDINGS]
 
-    static readonly http = new ProtocolBinding({ prefixes: ['ce-'], caseInsensitive: true, percentEncoded: true, prefixedContentType: false, nativeValues: false });
-    static readonly kafka = new ProtocolBinding({ prefixes: ['ce_'], caseInsensitive: false, percentEncoded: false, prefixedContentType: false, nativeValues: false });
-    static readonly nats = new ProtocolBinding({ prefixes: ['ce-'], caseInsensitive: true, percentEncoded: false, prefixedContentType: true, nativeValues: false });
-    static readonly mqtt5 = new ProtocolBinding({ prefixes: [''], caseInsensitive: false, percentEncoded: false, prefixedContentType: false, nativeValues: false });
-    static readonly amqp = new ProtocolBinding({ prefixes: ['cloudEvents_', 'cloudEvents:'], caseInsensitive: false, percentEncoded: false, prefixedContentType: false, nativeValues: true });
+    static readonly http = new ProtocolBinding({ prefixes: ['ce-'], normalize: String.toLowerCase, percentEncoded: true, prefixedContentType: false, nativeValues: false });
+    static readonly kafka = new ProtocolBinding({ prefixes: ['ce_'], normalize: Function.identity, percentEncoded: false, prefixedContentType: false, nativeValues: false });
+    static readonly nats = new ProtocolBinding({ prefixes: ['ce-'], normalize: String.toLowerCase, percentEncoded: false, prefixedContentType: true, nativeValues: false });
+    static readonly mqtt5 = new ProtocolBinding({ prefixes: [''], normalize: Function.identity, percentEncoded: false, prefixedContentType: false, nativeValues: false });
+    static readonly amqp = new ProtocolBinding({ prefixes: ['cloudEvents_', 'cloudEvents:'], normalize: Function.identity, percentEncoded: false, prefixedContentType: false, nativeValues: true });
 
     static readonly Mode = Schema.TaggedUnion({ Binary: {}, Structured: {}, Batched: {}, Unknown: {} });
 
     // --- [HEADERS]
 
-    #normalize(key: string): string {
-        return this.caseInsensitive ? String.toLowerCase(key) : key;
-    }
-
     #header(headers: Record.ReadonlyRecord<string, unknown>, name: string): Option.Option<string> {
-        return Record.findFirst(headers, (value, key) => value !== undefined && this.#normalize(key) === name).pipe(
+        return Record.findFirst(headers, (value, key) => value !== undefined && this.normalize(key) === name).pipe(
             Option.map(([, value]) => value),
             Option.filter(Predicate.isString),
             Option.map(String.trim),
@@ -48,9 +44,9 @@ class ProtocolBinding extends Data.Class<{
         return Record.fromEntries(
             Record.toEntries(headers).flatMap(([key, raw]) =>
                 Option.toArray(
-                    Array.findFirst(this.prefixes, (prefix) => this.#normalize(key).startsWith(this.#normalize(prefix))).pipe(
-                        Option.filter(() => raw !== undefined && this.#normalize(key) !== 'content-type'),
-                        Option.map((prefix) => [this.#normalize(key).slice(prefix.length), raw] as const),
+                    Array.findFirst(this.prefixes, (prefix) => this.normalize(key).startsWith(this.normalize(prefix))).pipe(
+                        Option.filter(() => raw !== undefined && this.normalize(key) !== 'content-type'),
+                        Option.map((prefix) => [this.normalize(key).slice(prefix.length), raw] as const),
                     ),
                 ),
             ),
