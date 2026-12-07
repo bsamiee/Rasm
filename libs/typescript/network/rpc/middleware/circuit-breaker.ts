@@ -1,4 +1,4 @@
-import { Cause, Effect, Exit, Function, Option, Pull, Schema, Stream } from 'effect';
+import { Cause, Effect, Exit, Function, Match, Option, Pull, Schema, Stream } from 'effect';
 import { CircuitBreaker } from 'effect/persistence';
 import { RpcClientError } from 'effect/rpc';
 import { RpcError } from '#/error';
@@ -10,30 +10,28 @@ const isRpcError = Schema.is(RpcError);
 const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
 const isCircuitBreakerError = Schema.is(CircuitBreaker.CircuitBreakerError);
 
-const classifyClientExit: CircuitBreaker.Classifier<unknown, unknown> = (exit, { probe }) => {
-    if (Exit.isSuccess(exit)) {
-        return CircuitBreaker.success;
-    }
-    if (Cause.hasDies(exit.cause)) {
-        return CircuitBreaker.failure();
-    }
-    const failure = exit.cause.pipe(Cause.findErrorOption, Option.getOrUndefined);
-    if (isRpcClientError(failure)) {
-        return CircuitBreaker.failure();
-    }
-    if (!isRpcError(failure)) {
-        return CircuitBreaker.ignored;
-    }
-    return RpcError.fields.reason.matchOrElse(
-        failure.reason,
-        {
-            Unavailable: ({ retryAfter }) => CircuitBreaker.failure({ retryAfter }),
-            DeadlineExceeded: () => CircuitBreaker.failure(),
-            RateLimited: ({ retryAfter }) => (probe ? CircuitBreaker.failure({ retryAfter }) : CircuitBreaker.ignored),
-        },
-        () => CircuitBreaker.ignored,
+const classifyFailure = (failure: unknown, probe: boolean) =>
+    Match.value(failure).pipe(
+        Match.when(isRpcClientError, () => CircuitBreaker.failure()),
+        Match.when(isRpcError, ({ reason }) =>
+            RpcError.fields.reason.matchOrElse(
+                reason,
+                {
+                    Unavailable: ({ retryAfter }) => CircuitBreaker.failure({ retryAfter }),
+                    DeadlineExceeded: () => CircuitBreaker.failure(),
+                    RateLimited: ({ retryAfter }) => (probe ? CircuitBreaker.failure({ retryAfter }) : CircuitBreaker.ignored),
+                },
+                () => CircuitBreaker.ignored,
+            ),
+        ),
+        Match.orElse(() => CircuitBreaker.ignored),
     );
-};
+
+const classifyClientExit: CircuitBreaker.Classifier<unknown, unknown> = (exit, { probe }) =>
+    Exit.match(exit, {
+        onSuccess: () => CircuitBreaker.success,
+        onFailure: (cause) => (Cause.hasDies(cause) ? CircuitBreaker.failure() : classifyFailure(cause.pipe(Cause.findErrorOption, Option.getOrUndefined), probe)),
+    });
 
 const openStream = Effect.fnUntraced(function* <A, E, R>(stream: Stream.Stream<A, E, R>) {
     const pull = yield* Stream.toPull(stream);

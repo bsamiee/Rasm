@@ -1,5 +1,5 @@
 import { DecodeError, Decoder, type DecoderOptions, Encoder, type EncoderOptions } from '@msgpack/msgpack';
-import { Array, Bytes, Cause, Effect, Layer, Option, Predicate, Record, Schema, SchemaTransformation, String } from 'effect';
+import { Array, Bytes, Cause, Layer, MutableRef, Option, Predicate, Record, Result, Schema, SchemaTransformation, String } from 'effect';
 import { RpcSerialization } from 'effect/rpc';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,11 +13,17 @@ interface ContentLengthOptions {
     readonly maxFrameSize?: number | 'unbounded' | undefined;
     readonly maxHeaderSize?: number | undefined;
     readonly controlMessages?: boolean | undefined;
+    readonly strict?: boolean | undefined;
+}
+interface ParsedFrame {
+    readonly consumed: number;
+    readonly body: Uint8Array;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MAX_UINT32 = 0xff_ff_ff_ff;
+const SCHEMA_BINARY_CONTENT_TYPE = 'application/vnd.effect.rpc+schema-binary';
 const HEADER_LINE = /^(?<name>[A-Za-z0-9-]+):(?<value>[\t\u0020-\u007E]*)$/u;
 const EMPTY_BYTES: Uint8Array = new Uint8Array();
 const ENCODER = new TextEncoder();
@@ -26,24 +32,18 @@ const HEADER_DECODER = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeContentLength = Schema.decodeOption(Schema.String.check(Schema.isPattern(/^\d+$/u)).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.numberFromString)));
-
 const isPositiveInt = (value: number): boolean => Number.isSafeInteger(value) && value > 0;
-
-const validateFrameLimit = (limit: number | 'unbounded' = 16 * 1024 * 1024): number | 'unbounded' => {
-    if (limit !== 'unbounded' && !isPositiveInt(limit)) {
-        throw new Cause.IllegalArgumentError('maxFrameSize: expected a positive safe integer or "unbounded"');
-    }
-    return limit;
-};
-
 const boundLimit = (configured: number | undefined, cap: number): number => (configured === undefined ? cap : Math.min(configured, cap));
-
 const toBytes = (data: Uint8Array | string): Uint8Array => (Predicate.isString(data) ? ENCODER.encode(data) : data);
 
-const frameBytes = (payload: Uint8Array) => {
-    if (payload.byteLength > MAX_UINT32) {
-        throw new RpcSerialization.MaxBufferSizeExceeded({ maxBufferSize: MAX_UINT32 });
-    }
+const validateFrameLimit = (limit: number | 'unbounded' = 16 * 1024 * 1024): number | 'unbounded' => Result.getOrThrow(limit === 'unbounded' || isPositiveInt(limit) ? Result.succeed(limit) : Result.fail(new Cause.IllegalArgumentError('maxFrameSize: expected a positive safe integer or "unbounded"')));
+
+const validateHeaderLimit = (limit: number): number => Result.getOrThrow(isPositiveInt(limit) ? Result.succeed(limit) : Result.fail(new Cause.IllegalArgumentError('maxHeaderSize: expected a positive safe integer')));
+
+const checkFrameLength = (length: number, maxFrameSize: number | 'unbounded'): Result.Result<number, RpcSerialization.MaxBufferSizeExceeded> => (maxFrameSize !== 'unbounded' && length > maxFrameSize ? Result.fail(new RpcSerialization.MaxBufferSizeExceeded({ maxBufferSize: maxFrameSize })) : Result.succeed(length));
+
+const frameBytes = (payload: Uint8Array): Uint8Array => {
+    Result.getOrThrow(payload.byteLength > MAX_UINT32 ? Result.fail(new RpcSerialization.MaxBufferSizeExceeded({ maxBufferSize: MAX_UINT32 })) : Result.void);
     const framed = new Uint8Array(4 + payload.byteLength);
     new DataView(framed.buffer).setUint32(0, payload.byteLength);
     framed.set(payload, 4);
@@ -52,17 +52,8 @@ const frameBytes = (payload: Uint8Array) => {
 
 const findHeaderEnd = (buffer: Uint8Array, maxHeaderSize: number): Option.Option<number> => {
     const limit = Math.min(buffer.byteLength, maxHeaderSize + 4) - 4;
-    for (let pos = 0; pos <= limit;) {
-        const cr = buffer.indexOf(0x0d, pos);
-        if (cr === -1 || cr > limit) {
-            return Option.none();
-        }
-        if (buffer[cr + 1] === 0x0a && buffer[cr + 2] === 0x0d && buffer[cr + 3] === 0x0a) {
-            return Option.some(cr);
-        }
-        pos = cr + 1;
-    }
-    return Option.none();
+    const scan = (pos: number): Option.Option<number> => Option.liftPredicate(buffer.indexOf(0x0d, pos), (cr) => cr !== -1 && cr <= limit).pipe(Option.flatMap((cr) => (buffer[cr + 1] === 0x0a && buffer[cr + 2] === 0x0d && buffer[cr + 3] === 0x0a ? Option.some(cr) : scan(cr + 1))));
+    return limit >= 0 ? scan(0) : Option.none();
 };
 
 const parseContentLength = (rawBytes: Uint8Array): Option.Option<number> =>
@@ -79,48 +70,52 @@ const parseContentLength = (rawBytes: Uint8Array): Option.Option<number> =>
         Option.flatMap(([[, value]]) => decodeContentLength(value)),
     );
 
+const combineFrames = (held: Uint8Array, incoming: Uint8Array): Uint8Array => {
+    const append = () => (incoming.byteLength === 0 ? held : Bytes.concat([held, incoming]));
+    return held.byteLength === 0 ? incoming : append();
+};
+
+const retainTail = (combined: Uint8Array, incoming: Uint8Array, offset: number): Uint8Array => {
+    const slice = () => (offset > 0 || combined === incoming ? combined.slice(offset) : combined);
+    return offset >= combined.byteLength ? EMPTY_BYTES : slice();
+};
+
+const reportDecodeError = (report: (error: unknown) => void, error: unknown): Result.Result<readonly unknown[], unknown> => {
+    report(error);
+    return Result.succeed([]);
+};
+
 const makeFramedParser = (config: {
     readonly onDecodeError: ((error: unknown) => void) | undefined;
-    readonly readFrame: (view: Uint8Array) => Option.Option<{ readonly consumed: number; readonly body: Uint8Array }>;
-    readonly decodeBody: (body: Uint8Array) => readonly unknown[];
+    readonly readFrame: (view: Uint8Array) => Result.Result<Option.Option<ParsedFrame>, unknown>;
+    readonly decodeBody: (body: Uint8Array) => Result.Result<readonly unknown[], unknown>;
     readonly encode: RpcSerialization.Parser['encode'];
 }): RpcSerialization.Parser => {
-    let buffer: Uint8Array = EMPTY_BYTES;
-    const decodeOne = (body: Uint8Array): readonly unknown[] => {
-        try {
-            return config.decodeBody(body);
-        } catch (error) {
-            if (config.onDecodeError === undefined) {
-                throw error;
-            }
-            config.onDecodeError(error);
-            return [];
-        }
-    };
+    const bufferRef = MutableRef.make<Uint8Array>(EMPTY_BYTES);
+    const decodeOne = (body: Uint8Array): Result.Result<readonly unknown[], unknown> => Result.orElse(config.decodeBody(body), (error) => (config.onDecodeError === undefined ? Result.fail(error) : reportDecodeError(config.onDecodeError, error)));
+    const drainFrames = (combined: Uint8Array, offset = 0, chunks: readonly (readonly unknown[])[] = []): Result.Result<readonly [readonly unknown[], number], unknown> =>
+        Result.flatMap(config.readFrame(combined.subarray(offset)), (frame) =>
+            Option.match(frame, {
+                onNone: () => Result.succeed([chunks.flat(), offset] as const),
+                onSome: ({ consumed, body }) => Result.flatMap(decodeOne(body), (decoded) => drainFrames(combined, offset + consumed, [...chunks, decoded])),
+            }),
+        );
     return {
         decode: (data) => {
             const incoming = toBytes(data);
-            let combined = incoming;
-            if (buffer.byteLength > 0) {
-                combined = incoming.byteLength === 0 ? buffer : Bytes.concat([buffer, incoming]);
-            }
-            const items: unknown[] = [];
-            let offset = 0;
-            try {
-                for (let frame = config.readFrame(combined); Option.isSome(frame); frame = config.readFrame(combined.subarray(offset))) {
-                    offset += frame.value.consumed;
-                    items.push(...decodeOne(frame.value.body));
-                }
-            } catch (error) {
-                buffer = EMPTY_BYTES;
-                throw error;
-            }
-            if (offset >= combined.byteLength) {
-                buffer = EMPTY_BYTES;
-            } else {
-                buffer = offset > 0 || combined === incoming ? combined.slice(offset) : combined;
-            }
-            return items;
+            const combined = combineFrames(MutableRef.get(bufferRef), incoming);
+            return Result.getOrThrow(
+                drainFrames(combined).pipe(
+                    Result.mapError((error) => {
+                        MutableRef.set(bufferRef, EMPTY_BYTES);
+                        return error;
+                    }),
+                    Result.map(([items, offset]) => {
+                        MutableRef.set(bufferRef, retainTail(combined, incoming, offset));
+                        return items;
+                    }),
+                ),
+            );
         },
         encode: config.encode,
     };
@@ -131,42 +126,34 @@ const msgpack = (options?: MsgpackOptions): RpcSerialization.RpcSerialization['S
     return RpcSerialization.RpcSerialization.of({
         contentType: 'application/vnd.effect.rpc+msgpack',
         includesFraming: true,
+        supportsControlMessages: true,
         codecFor: RpcSerialization.json.codecFor,
         makeUnsafe: (parserOptions) => {
             const encoder = new Encoder({ ignoreUndefined: true, ...options?.encoder });
             const encodeFrame = (item: unknown) => frameBytes(encoder.encodeSharedRef(item));
             return makeFramedParser({
                 onDecodeError: parserOptions?.onDecodeError,
-                decodeBody: (body) => {
-                    if (body.byteLength === 0) {
-                        throw new DecodeError('Empty MessagePack RPC frame');
-                    }
-                    const maxLen = body.byteLength;
-                    const decoder = new Decoder({
-                        ...options?.decoder,
-                        maxStrLength: boundLimit(options?.decoder?.maxStrLength, maxLen),
-                        maxBinLength: boundLimit(options?.decoder?.maxBinLength, maxLen),
-                        maxExtLength: boundLimit(options?.decoder?.maxExtLength, maxLen),
-                        maxArrayLength: boundLimit(options?.decoder?.maxArrayLength, maxLen),
-                        maxMapLength: boundLimit(options?.decoder?.maxMapLength, Math.floor(maxLen / 2)),
-                    });
-                    return [decoder.decode(body)];
-                },
-                readFrame: (view) => {
-                    if (view.byteLength < 4) {
-                        return Option.none();
-                    }
-                    const length = new DataView(view.buffer, view.byteOffset, 4).getUint32(0);
-                    if (maxFrameSize !== 'unbounded' && length > maxFrameSize) {
-                        throw new RpcSerialization.MaxBufferSizeExceeded({ maxBufferSize: maxFrameSize });
-                    }
-                    return view.byteLength < 4 + length ? Option.none() : Option.some({ consumed: 4 + length, body: view.subarray(4, 4 + length) });
-                },
+                decodeBody: (body) =>
+                    body.byteLength === 0
+                        ? Result.fail(new DecodeError('Empty MessagePack RPC frame'))
+                        : Result.try(() => {
+                              const maxLen = body.byteLength;
+                              const decoder = new Decoder({
+                                  ...options?.decoder,
+                                  maxStrLength: boundLimit(options?.decoder?.maxStrLength, maxLen),
+                                  maxBinLength: boundLimit(options?.decoder?.maxBinLength, maxLen),
+                                  maxExtLength: boundLimit(options?.decoder?.maxExtLength, maxLen),
+                                  maxArrayLength: boundLimit(options?.decoder?.maxArrayLength, maxLen),
+                                  maxMapLength: boundLimit(options?.decoder?.maxMapLength, Math.floor(maxLen / 2)),
+                              });
+                              return [decoder.decode(body)];
+                          }),
+                readFrame: (view) =>
+                    view.byteLength < 4 ? Result.succeed(Option.none()) : checkFrameLength(new DataView(view.buffer, view.byteOffset, 4).getUint32(0), maxFrameSize).pipe(Result.map((length) => (view.byteLength < 4 + length ? Option.none() : Option.some({ consumed: 4 + length, body: view.subarray(4, 4 + length) })))),
                 encode: (response) => {
-                    if (!Array.isArray(response)) {
-                        return encodeFrame(response);
-                    }
-                    return response.length === 0 ? undefined : Bytes.concat(response.map(encodeFrame));
+                    const batch = Array.isArray(response) ? response : undefined;
+                    const encodedBatch = batch !== undefined && Array.isReadonlyArrayNonEmpty(batch) ? Bytes.concat(batch.map(encodeFrame)) : undefined;
+                    return batch === undefined ? encodeFrame(response) : encodedBatch;
                 },
             });
         },
@@ -175,52 +162,39 @@ const msgpack = (options?: MsgpackOptions): RpcSerialization.RpcSerialization['S
 
 const contentLength = (options?: ContentLengthOptions): RpcSerialization.RpcSerialization['Service'] => {
     const maxFrameSize = validateFrameLimit(options?.maxFrameSize);
-    const maxHeaderSize = options?.maxHeaderSize ?? 8 * 1024;
-    if (!isPositiveInt(maxHeaderSize)) {
-        throw new Cause.IllegalArgumentError('maxHeaderSize: expected a positive safe integer');
-    }
-    const inner = RpcSerialization.jsonRpc({ contentType: 'application/vscode-jsonrpc', controlMessages: options?.controlMessages });
+    const maxHeaderSize = validateHeaderLimit(options?.maxHeaderSize ?? 8 * 1024);
+    const inner = RpcSerialization.jsonRpc({ contentType: 'application/vscode-jsonrpc', controlMessages: options?.controlMessages, strict: options?.strict });
     return RpcSerialization.RpcSerialization.of({
         contentType: inner.contentType,
         includesFraming: true,
+        supportsControlMessages: options?.controlMessages === false ? false : inner.supportsControlMessages,
         codecFor: inner.codecFor,
         makeUnsafe: (parserOptions) => {
             const parser = inner.makeUnsafe(parserOptions);
             return makeFramedParser({
                 onDecodeError: parserOptions?.onDecodeError,
-                decodeBody: (body) => {
-                    try {
-                        return parser.decode(body);
-                    } catch (error) {
-                        throw error instanceof SyntaxError ? new RpcSerialization.NdjsonDecodeError({ cause: error }) : error;
-                    }
-                },
-                readFrame: (view) => {
-                    const end = findHeaderEnd(view, maxHeaderSize);
-                    if (Option.isNone(end) && view.byteLength >= maxHeaderSize + 4) {
-                        throw new RpcSerialization.MaxBufferSizeExceeded({ maxBufferSize: maxHeaderSize });
-                    }
-                    if (Option.isNone(end)) {
-                        return Option.none();
-                    }
-                    const length = parseContentLength(view.subarray(0, end.value));
-                    if (Option.isNone(length)) {
-                        throw new Cause.IllegalArgumentError('Invalid Content-Length RPC frame header');
-                    }
-                    if (maxFrameSize !== 'unbounded' && length.value > maxFrameSize) {
-                        throw new RpcSerialization.MaxBufferSizeExceeded({ maxBufferSize: maxFrameSize });
-                    }
-                    const bodyStart = end.value + 4;
-                    return bodyStart + length.value > view.byteLength ? Option.none() : Option.some({ consumed: bodyStart + length.value, body: view.subarray(bodyStart, bodyStart + length.value) });
-                },
-                encode: (response) => {
-                    const encoded = parser.encode(response);
-                    if (encoded === undefined) {
-                        return encoded;
-                    }
-                    const body = toBytes(encoded);
-                    return Bytes.concat([ENCODER.encode(`Content-Length: ${body.byteLength}\r\n\r\n`), body]);
-                },
+                decodeBody: (body) => Result.try({ try: () => parser.decode(body), catch: (error) => (error instanceof SyntaxError ? new RpcSerialization.NdjsonDecodeError({ cause: error }) : error) }),
+                readFrame: (view) =>
+                    Option.match(findHeaderEnd(view, maxHeaderSize), {
+                        onNone: () => (view.byteLength >= maxHeaderSize + 4 ? Result.fail(new RpcSerialization.MaxBufferSizeExceeded({ maxBufferSize: maxHeaderSize })) : Result.succeed(Option.none())),
+                        onSome: (end) =>
+                            parseContentLength(view.subarray(0, end)).pipe(
+                                Result.fromOption(() => new Cause.IllegalArgumentError('Invalid Content-Length RPC frame header')),
+                                Result.flatMap((length) => checkFrameLength(length, maxFrameSize)),
+                                Result.map((length) => {
+                                    const bodyStart = end + 4;
+                                    return bodyStart + length > view.byteLength ? Option.none() : Option.some({ consumed: bodyStart + length, body: view.subarray(bodyStart, bodyStart + length) });
+                                }),
+                            ),
+                    }),
+                encode: (response) =>
+                    Option.fromUndefinedOr(parser.encode(response)).pipe(
+                        Option.map((encoded) => {
+                            const body = toBytes(encoded);
+                            return Bytes.concat([ENCODER.encode(`Content-Length: ${body.byteLength}\r\n\r\n`), body]);
+                        }),
+                        Option.getOrUndefined,
+                    ),
             });
         },
     });
@@ -230,30 +204,21 @@ const contentLength = (options?: ContentLengthOptions): RpcSerialization.RpcSeri
 
 const layerMsgpack = (options?: MsgpackOptions) => Layer.succeed(RpcSerialization.RpcSerialization)(msgpack(options));
 const layerContentLength = (options?: ContentLengthOptions) => Layer.succeed(RpcSerialization.RpcSerialization)(contentLength(options));
-
-let serializersByContentType: Record.ReadonlyRecord<string, Layer.Layer<RpcSerialization.RpcSerialization>> | null = null;
+const SERIALIZERS_BY_CONTENT_TYPE: Record.ReadonlyRecord<string, Layer.Layer<RpcSerialization.RpcSerialization>> = {
+    [RpcSerialization.json.contentType]: RpcSerialization.layerJson,
+    [RpcSerialization.ndjson.contentType]: RpcSerialization.layerNdjson,
+    [RpcSerialization.ndJsonRpc().contentType]: RpcSerialization.layerNdJsonRpc(),
+    [SCHEMA_BINARY_CONTENT_TYPE]: RpcSerialization.layerSchemaBinary(),
+    'application/vnd.effect.rpc+msgpack': layerMsgpack(),
+    'application/vscode-jsonrpc': layerContentLength(),
+};
 
 const Serialization = {
     msgpack,
     layerMsgpack,
     contentLength,
     layerContentLength,
-    forContentType: (header: string) => {
-        if (serializersByContentType === null) {
-            const schemaBinary = RpcSerialization.layerSchemaBinary();
-            const msgpackService = msgpack();
-            const contentLengthService = contentLength();
-            serializersByContentType = {
-                [RpcSerialization.json.contentType]: RpcSerialization.layerJson,
-                [RpcSerialization.ndjson.contentType]: RpcSerialization.layerNdjson,
-                [RpcSerialization.ndJsonRpc().contentType]: RpcSerialization.layerNdJsonRpc(),
-                [RpcSerialization.RpcSerialization.pipe(Effect.provide(schemaBinary), Effect.runSync).contentType]: schemaBinary,
-                [msgpackService.contentType]: Layer.succeed(RpcSerialization.RpcSerialization)(msgpackService),
-                [contentLengthService.contentType]: Layer.succeed(RpcSerialization.RpcSerialization)(contentLengthService),
-            };
-        }
-        return Record.get(serializersByContentType, String.toLowerCase(String.trim(String.split(header, ';')[0])));
-    },
+    forContentType: (header: string) => Record.get(SERIALIZERS_BY_CONTENT_TYPE, String.toLowerCase(String.trim(String.split(header, ';')[0]))),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

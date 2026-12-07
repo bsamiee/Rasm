@@ -1,6 +1,6 @@
 import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM_NAME, METRIC_RPC_CLIENT_CALL_DURATION, METRIC_RPC_SERVER_CALL_DURATION } from '@opentelemetry/semantic-conventions';
 import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
-import { Cause, type Effect, Exit, Layer, type Metric, Predicate, Record, Result, Schema, String } from 'effect';
+import { Cause, type Effect, Exit, Layer, Match, type Metric, Predicate, Record, Result, Schema, String } from 'effect';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/error';
 import { ClientProxy } from '#/middleware/client-proxy';
@@ -9,6 +9,8 @@ import { ClientProxy } from '#/middleware/client-proxy';
 
 class Telemetry extends RpcMiddleware.Service<Telemetry>()('@rasm/rpc/middleware/telemetry/Telemetry') {
     static readonly server = Layer.succeed(Telemetry, (effect, { rpc }) => metrics.server.measure(effect, { [ATTR_RPC_METHOD]: rpc._tag }));
+
+    static readonly client = RpcMiddleware.layerClient(Telemetry, ({ rpc, request, next }) => metrics.client.measure(next(request), { [ATTR_RPC_METHOD]: rpc._tag }));
 
     static readonly onRequest = <X, E, R>(effect: Effect.Effect<X, E, R>, request: { readonly tag: string }): Effect.Effect<X, E, R> => metrics.server.measure(effect, { [ATTR_RPC_METHOD]: request.tag });
 
@@ -23,19 +25,18 @@ class Telemetry extends RpcMiddleware.Service<Telemetry>()('@rasm/rpc/middleware
 
 const isRpcError = Schema.is(RpcError);
 
-const rpcExitAttributes = (exit: Exit.Exit<unknown, unknown>): Metric.Metric.AttributeSet => {
-    if (Exit.isSuccess(exit)) {
-        return {};
-    }
-    const value = exit.cause.pipe(Cause.findError, Result.orElse(Cause.findDefect), Result.getOrUndefined);
-    if (isRpcError(value)) {
-        return { [ATTR_ERROR_TYPE]: value.reason._tag, [ATTR_RPC_STATUS_CODE]: `${value.code}` };
-    }
-    if (Predicate.hasProperty(value, 'reason') && Predicate.hasProperty(value.reason, '_tag') && Predicate.isString(value.reason._tag) && String.isNonEmpty(value.reason._tag)) {
-        return { [ATTR_ERROR_TYPE]: value.reason._tag };
-    }
-    return OperationMetrics.failureAttributes(exit);
-};
+const hasNonEmptyReasonTag = (value: unknown): value is { readonly reason: { readonly _tag: string } } => Predicate.hasProperty(value, 'reason') && Predicate.hasProperty(value.reason, '_tag') && Predicate.isString(value.reason._tag) && String.isNonEmpty(value.reason._tag);
+
+const rpcExitAttributes = (exit: Exit.Exit<unknown, unknown>): Metric.Metric.AttributeSet =>
+    Exit.match(exit, {
+        onSuccess: Record.empty,
+        onFailure: (cause) =>
+            Match.value(cause.pipe(Cause.findError, Result.orElse(Cause.findDefect), Result.getOrUndefined)).pipe(
+                Match.when(isRpcError, (value) => ({ [ATTR_ERROR_TYPE]: value.reason._tag, [ATTR_RPC_STATUS_CODE]: `${value.code}` })),
+                Match.when(hasNonEmptyReasonTag, ({ reason }) => ({ [ATTR_ERROR_TYPE]: reason._tag })),
+                Match.orElse(() => OperationMetrics.failureAttributes(exit)),
+            ),
+    });
 
 const metrics = Record.map(
     {

@@ -1,4 +1,4 @@
-import { Cause, Clock, Deferred, Duration, Effect, Function, Latch, Match, Option, Predicate, Queue, Result, Schedule, Schema, Struct } from 'effect';
+import { Cause, Clock, Deferred, Duration, Effect, Function, Latch, Match, MutableRef, Option, Predicate, Queue, Result, Schedule, Schema, Stream, Struct } from 'effect';
 import { type Rpc, RpcClient, RpcClientError, type RpcGroup, RpcMessage, RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
 
@@ -37,6 +37,7 @@ const CLIENT_TAGS: ReadonlySet<string> = new Set(Struct.keys({ Request: true, Ac
 const SERVER_TAGS: ReadonlySet<string> = new Set(Struct.keys({ Chunk: true, Exit: true, Defect: true, Pong: true } satisfies Record<Exclude<RpcMessage.FromServerEncoded, RpcMessage.ClientProtocolError | RpcMessage.RequestEncoded>['_tag'], true>));
 const SINGLE_CLIENT_IDS: ReadonlySet<number> = new Set([0]);
 const EMPTY_BYTES: Uint8Array = new Uint8Array();
+const NOOP_DELIVER = () => Effect.void;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,55 +45,57 @@ const isFrameLimitError = (value: unknown): value is Error => value instanceof R
 
 const isFromClientEncoded = (value: unknown): value is RpcMessage.FromClientEncoded => Predicate.hasProperty(value, '_tag') && Predicate.isString(value._tag) && CLIENT_TAGS.has(value._tag);
 
-const isFromServerEncoded = (value: unknown): value is RpcMessage.FromServerEncoded => {
-    if (!Predicate.hasProperty(value, '_tag') || !Predicate.isString(value._tag) || !SERVER_TAGS.has(value._tag)) {
-        return false;
-    }
-    return value._tag === 'Exit' ? Predicate.hasProperty(value, 'exit') && Predicate.isObject(value.exit) : value._tag !== 'Chunk' || (Predicate.hasProperty(value, 'values') && (Array.isArray(value.values) || ArrayBuffer.isView(value.values)));
-};
+const isFromServerEncoded = (value: unknown): value is RpcMessage.FromServerEncoded =>
+    Predicate.hasProperty(value, '_tag') &&
+    Predicate.isString(value._tag) &&
+    SERVER_TAGS.has(value._tag) &&
+    Match.value(value._tag).pipe(
+        Match.when('Exit', () => Predicate.hasProperty(value, 'exit') && Predicate.isObject(value.exit)),
+        Match.when('Chunk', () => Predicate.hasProperty(value, 'values') && (Array.isArray(value.values) || ArrayBuffer.isView(value.values))),
+        Match.orElse(Function.constTrue),
+    );
 
 const runHook = (name: string, hook: Effect.Effect<void> | undefined): Effect.Effect<void> => (hook === undefined ? Effect.void : Effect.catchCauseIf(hook, Predicate.not(Cause.hasInterruptsOnly), (cause) => Effect.ignoreCause(Effect.failCause(cause), { log: 'Unhandled', message: `Duplex ${name} failed` })));
 
 const socketErrorFromCause = (cause: Cause.Cause<Socket.SocketError>): RpcClientError.RpcClientError =>
     RpcClientError.RpcClientError.make({ reason: cause.pipe(Cause.findErrorOption, Option.match({ onSome: Struct.get('reason'), onNone: () => RpcClientError.RpcClientDefect.make({ message: 'Duplex socket error', cause: Cause.squash(cause) }) })) });
 
-const decodeChunk = (parser: RpcSerialization.Parser, frame: Uint8Array | string, includesFraming: boolean): Result.Result<{ readonly decoded: readonly unknown[]; readonly stashed: Option.Option<unknown> }, unknown> => {
-    const first = Result.try(() => parser.decode(frame));
-    if (Result.isFailure(first)) {
-        return Result.fail(first.failure);
-    }
-    if (first.success.length === 0 || !includesFraming) {
-        return Result.succeed({ decoded: first.success, stashed: Option.none() });
-    }
-    const trailing = Result.try(() => parser.decode(EMPTY_BYTES));
-    return Result.succeed({ decoded: first.success, stashed: Result.isFailure(trailing) ? Option.some(trailing.failure) : Option.none() });
-};
+const decodeChunk = (parser: RpcSerialization.Parser, frame: Uint8Array | string, includesFraming: boolean): Result.Result<{ readonly decoded: readonly unknown[]; readonly stashed: Option.Option<unknown> }, unknown> =>
+    Result.try(() => parser.decode(frame)).pipe(
+        Result.map((decoded) => ({
+            decoded,
+            stashed:
+                decoded.length > 0 && includesFraming
+                    ? Result.match(
+                          Result.try(() => parser.decode(EMPTY_BYTES)),
+                          { onSuccess: Option.none, onFailure: Option.some },
+                      )
+                    : Option.none(),
+        })),
+    );
 
 const makePinger = Effect.fnUntraced(function* <E>(writePing: Effect.Effect<void, E>, interval: Duration.Duration, timeoutInput?: Duration.Input) {
     const clock = yield* Clock.Clock;
     const timeoutMillis = Duration.toMillis(Duration.fromInputUnsafe(timeoutInput ?? interval));
-    let lastSeen = clock.currentTimeMillisUnsafe();
-    let awaitingResponse = false;
+    const state = MutableRef.make({ lastSeen: clock.currentTimeMillisUnsafe(), awaitingResponse: false });
     const latch = Latch.makeUnsafe();
     const sendPing = writePing.pipe(Effect.timeoutOption(interval), Effect.ignore, Effect.catchDefect(Function.constant(Effect.void)));
     yield* Effect.suspend(() => {
-        if (awaitingResponse && clock.currentTimeMillisUnsafe() - lastSeen >= timeoutMillis) {
-            return latch.open;
-        }
-        awaitingResponse = true;
-        return sendPing;
+        const current = MutableRef.get(state);
+        const expired = current.awaitingResponse && clock.currentTimeMillisUnsafe() - current.lastSeen >= timeoutMillis;
+        return expired ? latch.open : Effect.sync(() => MutableRef.set(state, { ...current, awaitingResponse: true })).pipe(Effect.andThen(sendPing));
     }).pipe(Effect.delay(interval), Effect.forever, Effect.interruptible, Effect.forkScoped);
     return {
         timeout: latch.await,
         onFrame: () => {
-            lastSeen = clock.currentTimeMillisUnsafe();
-            awaitingResponse = false;
+            MutableRef.set(state, { lastSeen: clock.currentTimeMillisUnsafe(), awaitingResponse: false });
         },
     };
 });
 
 const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote extends Rpc.Any, Flatten extends boolean>(socket: Socket.Socket, options: DialOptions<Local, Remote, Flatten>, reconnect: boolean) {
     const serialization = yield* RpcSerialization.RpcSerialization;
+    const supportsControlMessages = serialization.supportsControlMessages !== false;
     const encodeDefect = Schema.encodeEffect(serialization.codecFor(Schema.Defect()));
     const writer = yield* socket.writer;
     const closed = Latch.makeUnsafe();
@@ -100,71 +103,76 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
     const disconnects = yield* Queue.make<number>();
     const requestClientMap = new Map<string | number, number>();
     const pingDuration = options.pingInterval === undefined ? Duration.infinity : Duration.fromInputUnsafe(options.pingInterval);
-    const pingInterval = Duration.isFinite(pingDuration) && Duration.isGreaterThan(pingDuration, Duration.zero) ? pingDuration : undefined;
-    let currentError: RpcClientError.RpcClientError | null = null;
-    let connected = false;
-    let parser = serialization.makeUnsafe();
-    let deliverRequest: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void> = Function.constant(Effect.void);
-    let deliverResponse: (clientId: number, message: RpcMessage.FromServerEncoded) => Effect.Effect<void> = Function.constant(Effect.void);
-    let activeClientIds: ReadonlySet<number> = new Set();
+    const pingInterval = supportsControlMessages && Duration.isFinite(pingDuration) && Duration.isGreaterThan(pingDuration, Duration.zero) ? pingDuration : undefined;
+    const currentError = MutableRef.make<Option.Option<RpcClientError.RpcClientError>>(Option.none());
+    const connected = MutableRef.make(false);
+    const parserRef = MutableRef.make(serialization.makeUnsafe());
+    const deliverRequestRef = MutableRef.make<(clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>>(NOOP_DELIVER);
+    const deliverResponseRef = MutableRef.make<(clientId: number, message: RpcMessage.FromServerEncoded) => Effect.Effect<void>>(NOOP_DELIVER);
+    const activeClientIdsRef = MutableRef.make<ReadonlySet<number>>(new Set());
 
     const writeSafe = (chunk: Uint8Array | string | Socket.CloseEvent): Effect.Effect<void, Socket.SocketError> => terminal.pipe(Deferred.await, Effect.raceFirst(writer.write(chunk)));
 
     const writeDefect = (defect: unknown): Effect.Effect<void> =>
         encodeDefect(defect).pipe(
-            Effect.flatMap((encoded) => {
-                const framed = parser.encode(RpcMessage.ResponseDefectEncoded(encoded));
-                return framed === undefined ? Effect.void : writeSafe(framed);
-            }),
+            Effect.flatMap((encoded) => Option.fromUndefinedOr(MutableRef.get(parserRef).encode(RpcMessage.ResponseDefectEncoded(encoded))).pipe(Option.map(writeSafe), Effect.transposeOption)),
             Effect.ignore,
             Effect.catchDefect(Function.constant(Effect.void)),
         );
 
     const writeServerMessage = (response: RpcMessage.FromServerEncoded): Effect.Effect<void> =>
-        Effect.suspend(() => {
-            if (currentError !== null || Deferred.isDoneUnsafe(terminal)) {
-                return Effect.void;
-            }
-            try {
-                const encoded = parser.encode(response);
-                return encoded === undefined ? Effect.void : Effect.orDie(writeSafe(encoded));
-            } catch (error) {
-                return writeDefect(error);
-            }
-        });
+        Effect.suspend(() =>
+            currentError.pipe(MutableRef.get, Option.isSome) || Deferred.isDoneUnsafe(terminal)
+                ? Effect.void
+                : Result.match(
+                      Result.try(() => MutableRef.get(parserRef).encode(response)),
+                      {
+                          onFailure: writeDefect,
+                          onSuccess: (encoded) => (encoded === undefined ? Effect.void : Effect.orDie(writeSafe(encoded))),
+                      },
+                  ),
+        );
 
     const writeClientMessage = (request: RpcMessage.FromClientEncoded): Effect.Effect<void, RpcClientError.RpcClientError> =>
         Effect.suspend(() => {
-            const encoded = parser.encode(request);
+            const encoded = MutableRef.get(parserRef).encode(request);
             return encoded === undefined ? Effect.void : writeSafe(encoded);
         }).pipe(Effect.mapError(({ reason }) => RpcClientError.RpcClientError.make({ reason })));
 
-    const sendClientRequest = (clientId: number, request: RpcMessage.FromClientEncoded): Effect.Effect<void, RpcClientError.RpcClientError> => {
-        if (currentError !== null) {
-            return currentError;
-        }
-        if (request._tag === 'Interrupt') {
-            requestClientMap.delete(request.requestId);
-        }
-        if (request._tag !== 'Request') {
-            return writeClientMessage(request);
-        }
-        requestClientMap.set(request.id, clientId);
-        return Effect.onError(writeClientMessage(request), () => {
-            requestClientMap.delete(request.id);
-            return Effect.void;
-        });
-    };
+    const sendClientRequest = (clientId: number, request: RpcMessage.FromClientEncoded): Effect.Effect<void, RpcClientError.RpcClientError> =>
+        currentError.pipe(
+            MutableRef.get,
+            Option.match({
+                onSome: (error) => error,
+                onNone: () =>
+                    Match.valueTags(request, {
+                        Request: (req) => {
+                            requestClientMap.set(req.id, clientId);
+                            return Effect.onError(writeClientMessage(req), () => {
+                                requestClientMap.delete(req.id);
+                                return Effect.void;
+                            });
+                        },
+                        Interrupt: (interrupt) => {
+                            requestClientMap.delete(interrupt.requestId);
+                            return writeClientMessage(interrupt);
+                        },
+                        Ack: writeClientMessage,
+                        Ping: writeClientMessage,
+                        Eof: writeClientMessage,
+                    }),
+            }),
+        );
 
     const serverProtocol = yield* RpcServer.Protocol.make((writeRequest) => {
-        deliverRequest = writeRequest;
+        MutableRef.set(deliverRequestRef, writeRequest);
         return Effect.succeed({
             disconnects,
             send: (_clientId, response) => writeServerMessage(response),
             end: () => Effect.void,
             clientIds: Effect.succeed(SINGLE_CLIENT_IDS),
             initialMessage: Effect.succeedNone,
-            supportsAck: true,
+            supportsAck: supportsControlMessages,
             supportsTransferables: false,
             supportsSpanPropagation: true,
             supportsNotifications: true,
@@ -173,11 +181,11 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
     });
 
     const clientProtocol = yield* RpcClient.Protocol.make((writeResponse, clientIds) => {
-        deliverResponse = writeResponse;
-        activeClientIds = clientIds;
+        MutableRef.set(deliverResponseRef, writeResponse);
+        MutableRef.set(activeClientIdsRef, clientIds);
         return Effect.succeed({
             send: sendClientRequest,
-            supportsAck: true,
+            supportsAck: supportsControlMessages,
             supportsTransferables: false,
             codecFor: serialization.codecFor,
         });
@@ -186,15 +194,12 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
     const broadcastClient = (response: RpcMessage.FromServerEncoded): Effect.Effect<void> => {
         const terminalResponse = response._tag === 'Defect' || response._tag === 'ClientProtocolError';
         const targets = Effect.sync(() => {
-            const ids = terminalResponse ? activeClientIds.union(new Set(requestClientMap.values())) : activeClientIds;
-            if (terminalResponse) {
-                requestClientMap.clear();
-            }
-            return ids;
-        });
+            const active = MutableRef.get(activeClientIdsRef);
+            return terminalResponse ? active.union(new Set(requestClientMap.values())) : active;
+        }).pipe(Effect.tap(() => Effect.sync(() => requestClientMap.clear()).pipe(Effect.when(Effect.succeed(terminalResponse)))));
         const deliver = Effect.flatMap(
             targets,
-            Effect.forEach((clientId) => deliverResponse(clientId, response), { discard: true }),
+            Effect.forEach((clientId) => MutableRef.get(deliverResponseRef)(clientId, response), { discard: true }),
         );
         return terminalResponse ? Effect.uninterruptible(deliver) : deliver;
     };
@@ -205,16 +210,13 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
             error: RpcClientError.RpcClientError.make({ reason: RpcClientError.RpcClientDefect.make({ message: 'Error decoding message', cause }) }),
         });
 
-    const routeServerMessage = (message: RpcMessage.FromServerEncoded, requestId: string | number, remove: boolean): Effect.Effect<void> => {
-        const clientId = requestClientMap.get(requestId);
-        if (clientId === undefined) {
-            return broadcastClient(message);
-        }
-        if (remove) {
-            requestClientMap.delete(requestId);
-        }
-        return deliverResponse(clientId, message);
-    };
+    const routeServerMessage = (message: RpcMessage.FromServerEncoded, requestId: string | number, remove: boolean): Effect.Effect<void> =>
+        Option.fromUndefinedOr(requestClientMap.get(requestId)).pipe(
+            Option.match({
+                onNone: () => broadcastClient(message),
+                onSome: (clientId) => Effect.sync(() => requestClientMap.delete(requestId)).pipe(Effect.when(Effect.succeed(remove)), Effect.andThen(MutableRef.get(deliverResponseRef)(clientId, message))),
+            }),
+        );
 
     const dispatchServerMessage = (message: RpcMessage.FromServerEncoded): Effect.Effect<void> =>
         Match.valueTags(message, {
@@ -226,49 +228,40 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
             Request: broadcastClient,
         });
 
-    const dispatchDecoded = (message: unknown): Effect.Effect<void> => {
-        if (isFromClientEncoded(message)) {
-            return deliverRequest(0, message);
-        }
-        return isFromServerEncoded(message) ? dispatchServerMessage(message) : writeDefect(new Cause.IllegalArgumentError('Unknown RPC envelope'));
-    };
+    const dispatchDecoded = (message: unknown): Effect.Effect<void> =>
+        Match.value(message).pipe(
+            Match.when(isFromClientEncoded, (clientMessage) => MutableRef.get(deliverRequestRef)(0, clientMessage)),
+            Match.when(isFromServerEncoded, dispatchServerMessage),
+            Match.orElse(() => writeDefect(new Cause.IllegalArgumentError('Unknown RPC envelope'))),
+        );
 
-    const handleDecodeError = (error: unknown): Effect.Effect<void, Socket.SocketError> => {
-        if (isFrameLimitError(error)) {
-            return Effect.ignore(writeSafe(new Socket.CloseEvent(1009, error.message))).pipe(Effect.andThen(Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: error }) })));
-        }
-        if (serialization.includesFraming) {
-            return writeDefect(error).pipe(Effect.andThen(Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: error }) })));
-        }
-        return writeDefect(error).pipe(Effect.andThen(broadcastDecodeError(error)));
-    };
+    const handleDecodeError = (error: unknown): Effect.Effect<void, Socket.SocketError> =>
+        isFrameLimitError(error)
+            ? Effect.ignore(writeSafe(new Socket.CloseEvent(1009, error.message))).pipe(Effect.andThen(Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: error }) })))
+            : writeDefect(error).pipe(Effect.andThen(serialization.includesFraming ? Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: error }) }) : broadcastDecodeError(error)));
 
     const failConnection = (error: RpcClientError.RpcClientError, wasConnected: boolean): Effect.Effect<void> =>
         Effect.uninterruptible(
             Effect.gen(function* () {
-                currentError = error;
-                if (wasConnected) {
-                    yield* Queue.offer(disconnects, 0);
-                }
+                MutableRef.set(currentError, Option.some(error));
+                yield* Queue.offer(disconnects, 0).pipe(Effect.when(Effect.succeed(wasConnected)));
                 yield* broadcastClient({ _tag: 'ClientProtocolError', error });
-                if (wasConnected) {
-                    yield* Effect.yieldNow;
-                }
+                yield* Effect.yieldNow.pipe(Effect.when(Effect.succeed(wasConnected)));
             }),
         );
 
     const runSession = Effect.fnUntraced(function* () {
-        connected = false;
+        MutableRef.set(connected, false);
         const decodeErrors: unknown[] = [];
         const sessionParser = serialization.makeUnsafe({
             onDecodeError: (error) => {
                 decodeErrors.push(error);
             },
         });
-        parser = sessionParser;
+        MutableRef.set(parserRef, sessionParser);
         const { pull } = yield* socket.reader;
-        currentError = null;
-        connected = true;
+        MutableRef.set(currentError, Option.none());
+        MutableRef.set(connected, true);
         yield* runHook('onConnect', options.onConnect);
         const pinger = pingInterval === undefined ? undefined : yield* makePinger(writeClientMessage(RpcMessage.constPing), pingInterval, options.pingTimeout);
         const onFrame = pinger?.onFrame ?? Function.constVoid;
@@ -277,28 +270,23 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
             Result.match(decodeChunk(sessionParser, frame, serialization.includesFraming), {
                 onFailure: handleDecodeError,
                 onSuccess: ({ decoded, stashed }) => {
-                    if (decoded.length > 0) {
-                        onFrame();
-                    }
-                    const dispatch = decoded.length === 0 ? Effect.void : Effect.forEach(decoded, dispatchDecoded, { discard: true });
+                    const dispatch = decoded.length === 0 ? Effect.void : Effect.sync(onFrame).pipe(Effect.andThen(Effect.forEach(decoded, dispatchDecoded, { discard: true })));
                     const trailing = Option.match(stashed, { onNone: Function.constant(Effect.void), onSome: handleDecodeError });
                     return flushErrors().pipe(Effect.andThen(dispatch), Effect.andThen(trailing));
                 },
             });
-        const nextFrames = pinger === undefined ? pull : Effect.raceFirst(pull, Effect.as(pinger.timeout, null));
-        for (let frames = yield* nextFrames; frames !== null; frames = yield* nextFrames) {
-            yield* Effect.forEach(frames, handleFrame, { discard: true });
-        }
+        const nextFrames = pinger === undefined ? Effect.asSome(pull) : pull.pipe(Effect.asSome, Effect.raceFirst(Effect.as(pinger.timeout, Option.none())));
+        const pullStep = () => nextFrames.pipe(Effect.map(Option.match({ onNone: Function.constUndefined, onSome: (frames) => [frames, undefined] as const })));
+        yield* Stream.unfold(undefined, pullStep).pipe(Stream.runForEach((frames) => Effect.forEach(frames, handleFrame, { discard: true })));
     }, Effect.scoped);
 
     const runOnce: Effect.Effect<void, Socket.SocketError> = runSession().pipe(
         Effect.andThen(runHook('onPingTimeout', options.onPingTimeout)),
         Effect.andThen(Effect.suspend(() => Socket.SocketError.make({ reason: Socket.SocketReadError.make({ cause: new Error('ping timeout') }) }))),
-        Effect.tapCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : failConnection(socketErrorFromCause(cause), connected))),
+        Effect.tapCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : failConnection(socketErrorFromCause(cause), MutableRef.get(connected)))),
         Effect.ensuring(
             Effect.suspend(() => {
-                const wasConnected = connected;
-                connected = false;
+                const wasConnected = MutableRef.getAndSet(connected, false);
                 return wasConnected ? runHook('onDisconnect', options.onDisconnect) : Effect.void;
             }),
         ),

@@ -1,4 +1,4 @@
-import { Context, Effect, Function, Layer, Predicate, Scope } from 'effect';
+import { Context, Effect, Function, Layer, Option, Predicate, Scope } from 'effect';
 import { Headers } from 'effect/http';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/error';
@@ -53,10 +53,7 @@ const makeAuth = <I, S, const Name extends string>(tag: Context.Key<I, S>, id: N
             Auth.server(
                 Effect.fnUntraced(function* (context) {
                     const raw = yield* Effect.fromOption(Headers.get(context.headers, 'authorization'), () => RpcError.of({ _tag: 'Unauthorized', detail: 'missing authorization header' }, context.rpc._tag));
-                    const token = BEARER_PATTERN.exec(raw)?.groups?.['token'];
-                    if (token === undefined) {
-                        return yield* RpcError.of({ _tag: 'Unauthorized', detail: 'invalid bearer token' }, context.rpc._tag);
-                    }
+                    const token = yield* Effect.fromOption(Option.fromUndefinedOr(BEARER_PATTERN.exec(raw)?.groups?.['token']), () => RpcError.of({ _tag: 'Unauthorized', detail: 'invalid bearer token' }, context.rpc._tag));
                     return yield* verify(token, context);
                 }),
             );

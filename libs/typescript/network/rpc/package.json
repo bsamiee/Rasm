@@ -26,6 +26,7 @@
         "./middleware/deadline": "./middleware/deadline.ts",
         "./middleware/rate-limit": "./middleware/rate-limit.ts",
         "./middleware/telemetry": "./middleware/telemetry.ts",
+        "./node": "./node.ts",
         "./peer": "./peer.ts",
         "./serialization": "./serialization.ts",
         "./subprocess": "./subprocess.ts",
@@ -44,6 +45,7 @@
             "./middleware/deadline": "./dist/middleware/deadline.js",
             "./middleware/rate-limit": "./dist/middleware/rate-limit.js",
             "./middleware/telemetry": "./dist/middleware/telemetry.js",
+            "./node": "./dist/node.js",
             "./peer": "./dist/peer.js",
             "./serialization": "./dist/serialization.js",
             "./subprocess": "./dist/subprocess.js",
@@ -57,10 +59,18 @@
         "@rasm/telemetry": "workspace:*"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
+        "@effect/platform-node": "catalog:peers",
         "effect": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@effect/platform-node": {
+            "optional": true
+        }
     },
     "engines": {
         "node": ">=27.0.0-0"

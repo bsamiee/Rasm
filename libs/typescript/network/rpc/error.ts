@@ -1,4 +1,4 @@
-import { Array, Duration, Effect, ErrorReporter, Function, pipe, Record, Schema, String } from 'effect';
+import { Array, Duration, Effect, ErrorReporter, Function, Option, pipe, Record, Schema, String } from 'effect';
 import { Headers, HttpServerRespondable, HttpServerResponse, HttpStatus, ProblemDetails } from 'effect/http';
 import type { OpenRpc } from 'effect/rpc';
 
@@ -98,7 +98,15 @@ class RpcError
             },
             Function.constUndefined,
         );
-        return Effect.succeed(delay !== undefined && Duration.isFinite(delay) ? HttpServerResponse.setHeader(base, 'retry-after', pipe(delay, Headers.retryAfterDuration, Headers.formatRetryAfter)) : base);
+        return Effect.succeed(
+            Option.fromUndefinedOr(delay).pipe(
+                Option.filter(Duration.isFinite),
+                Option.match({
+                    onNone: () => base,
+                    onSome: (finite) => HttpServerResponse.setHeader(base, 'retry-after', pipe(finite, Headers.retryAfterDuration, Headers.formatRetryAfter)),
+                }),
+            ),
+        );
     }
 }
 

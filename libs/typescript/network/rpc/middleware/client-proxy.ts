@@ -1,4 +1,4 @@
-import { Effect, Option, Predicate, Schema, Stream } from 'effect';
+import { Effect, Match, Option, Predicate, Schema, Stream } from 'effect';
 import { Headers } from 'effect/http';
 import type { Rpc, RpcClient, RpcSchema } from 'effect/rpc';
 
@@ -39,29 +39,46 @@ interface ClientInterceptor<EAdd = never> {
     readonly onStream?: <A, E, R>(method: string, stream: Stream.Stream<A, E, R>, headers: Headers.Headers | undefined) => Stream.Stream<A, E | EAdd, R>;
 }
 
+interface StripContext {
+    readonly stripHeader: string;
+    readonly args: readonly unknown[];
+    readonly first: unknown;
+    readonly options: Record<string, unknown>;
+    readonly rest: readonly unknown[];
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeHeaderInput = Schema.decodeUnknownOption(Schema.Union([Schema.Array(Schema.Tuple([Schema.String, Schema.String])), Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String), Schema.Undefined]))]));
 
 const isClientEffect = (value: unknown): value is Effect.Effect<unknown, never> => Effect.isEffect(value);
+const isClientStream = (value: unknown): value is Stream.Stream<unknown, never> => Stream.isStream(value);
+
+const isOptionsWithHeaders = (value: unknown): value is Record<string, unknown> & { readonly headers: unknown } => Predicate.isObject(value) && Predicate.hasProperty(value, 'headers');
+
+const stripCallHeader = (headers: Headers.Headers, ctx: StripContext, preserveIdentity: boolean) => {
+    const nextHeaders = Headers.has(headers, ctx.stripHeader) ? Headers.remove(headers, ctx.stripHeader) : headers;
+    return {
+        headers,
+        callArgs: preserveIdentity && nextHeaders === headers ? ctx.args : [ctx.first, { ...ctx.options, headers: nextHeaders }, ...ctx.rest],
+    };
+};
+
+const parseOptionHeaders = (rawHeaders: unknown, ctx: StripContext) =>
+    Match.value(rawHeaders).pipe(
+        Match.when(Headers.isHeaders, (headers) => Option.some(stripCallHeader(headers, ctx, true))),
+        Match.orElse((raw) => decodeHeaderInput(Predicate.isIterable(raw) ? [...raw] : raw).pipe(Option.map((decoded) => stripCallHeader(Headers.fromInput(decoded), ctx, false)))),
+    );
 
 const extractCallHeaders = (args: readonly unknown[], stripHeader: string | undefined): { readonly headers: Headers.Headers | undefined; readonly callArgs: readonly unknown[] } => {
     const [first, options, ...rest] = args;
-    if (stripHeader === undefined || !Predicate.isObject(options) || !Predicate.hasProperty(options, 'headers')) {
-        return { headers: undefined, callArgs: args };
-    }
-    const rawHeaders = options.headers;
-    if (Headers.isHeaders(rawHeaders)) {
-        const nextHeaders = Headers.has(rawHeaders, stripHeader) ? Headers.remove(rawHeaders, stripHeader) : rawHeaders;
-        return { headers: rawHeaders, callArgs: nextHeaders === rawHeaders ? args : [first, { ...options, headers: nextHeaders }, ...rest] };
-    }
-    const input = Predicate.isIterable(rawHeaders) ? [...rawHeaders] : rawHeaders;
-    const headers = decodeHeaderInput(input).pipe(Option.map(Headers.fromInput), Option.getOrUndefined);
-    if (headers === undefined) {
-        return { headers: undefined, callArgs: args };
-    }
-    const nextHeaders = Headers.has(headers, stripHeader) ? Headers.remove(headers, stripHeader) : headers;
-    return { headers, callArgs: [first, { ...options, headers: nextHeaders }, ...rest] };
+    return Option.all({
+        headerName: Option.fromUndefinedOr(stripHeader),
+        record: Option.liftPredicate(options, isOptionsWithHeaders),
+    }).pipe(
+        Option.flatMap(({ headerName, record }) => parseOptionHeaders(record.headers, { stripHeader: headerName, args, first, options: record, rest })),
+        Option.getOrElse(() => ({ headers: undefined, callArgs: args })),
+    );
 };
 
 function ClientProxy<C extends object, EAdd = never>(client: C, interceptor: ClientInterceptor<EAdd>): [EAdd] extends [never] ? C : ClientProxy<C, EAdd>;
@@ -70,17 +87,22 @@ function ClientProxy(client: object, interceptor: ClientInterceptor): object {
     return new Proxy(client, {
         get(target, property, receiver) {
             const raw: unknown = Reflect.get(target, property, receiver);
-            if (!Predicate.isString(property) || property in Object.prototype || !Predicate.isFunction(raw)) {
-                return raw;
-            }
-            return cache.getOrInsertComputed(property, () => (...args: readonly unknown[]) => {
-                const { headers, callArgs } = extractCallHeaders(args, interceptor.stripHeader);
-                const result: unknown = Reflect.apply(raw, target, callArgs);
-                if (isClientEffect(result)) {
-                    return interceptor.onEffect(property, result, headers);
-                }
-                return interceptor.onStream !== undefined && Stream.isStream(result) ? interceptor.onStream(property, result, headers) : result;
-            });
+            return Option.all({
+                name: Option.liftPredicate(property, (key): key is string => Predicate.isString(key) && !(key in Object.prototype)),
+                fn: Option.liftPredicate(raw, Predicate.isFunction),
+            }).pipe(
+                Option.match({
+                    onNone: () => raw,
+                    onSome: ({ name, fn }) =>
+                        cache.getOrInsertComputed(name, () => (...args: readonly unknown[]) => {
+                            const { headers, callArgs } = extractCallHeaders(args, interceptor.stripHeader);
+                            const result: unknown = Reflect.apply(fn, target, callArgs);
+                            const { onStream } = interceptor;
+                            const streamResult = onStream !== undefined && isClientStream(result) ? onStream(name, result, headers) : result;
+                            return isClientEffect(result) ? interceptor.onEffect(name, result, headers) : streamResult;
+                        }),
+                }),
+            );
         },
     });
 }
