@@ -9,8 +9,8 @@ type Stated<T> = { readonly [K in keyof T]?: Schema.Top };
 
 const Words = Schema.Union([Schema.String, Schema.Array(Schema.String)]);
 const Options = Schema.Record(Schema.String, Schema.Unknown);
-const Commands = Schema.Struct({ command: Schema.optionalKey(Words), commands: Schema.Union([Schema.String, Schema.Struct({ command: Schema.String })]).pipe(Schema.Array, Schema.optionalKey) });
-const Dependency = Schema.Struct({ target: Schema.String, projects: Schema.optionalKey(Words), dependencies: Schema.optionalKey(Schema.Boolean) } satisfies Stated<TargetDependencyConfig>);
+class Commands extends Schema.Opaque<Commands>()(Schema.Struct({ command: Schema.optionalKey(Words), commands: Schema.Union([Schema.String, Schema.Struct({ command: Schema.String })]).pipe(Schema.Array, Schema.optionalKey) })) {}
+class Dependency extends Schema.Opaque<Dependency>()(Schema.Struct({ target: Schema.String, projects: Schema.optionalKey(Words), dependencies: Schema.optionalKey(Schema.Boolean) } satisfies Stated<TargetDependencyConfig>)) {}
 const Target = Schema.Struct({
     executor: Schema.String,
     options: Schema.optionalKey(Options),
@@ -37,10 +37,10 @@ const graphs = Effect.runSync(
                 const options = { ...declared.options, ...(defaultConfiguration === undefined ? {} : configurations[defaultConfiguration]) };
                 const { command = [], commands = [] } = Schema.decodeOption(Commands)(options).pipe(
                     Option.filter(() => executor === 'nx:run-commands'),
-                    Option.getOrElse((): typeof Commands.Type => ({})),
+                    Option.getOrElse((): Commands => ({})),
                 );
                 const line = Array.ensure(command).join(' ');
-                const dependencies = dependsOn.map((entry): typeof Dependency.Type => (Predicate.isString(entry) ? { target: entry } : entry)).filter((entry) => entry.dependencies !== true && Array.ensure(entry.projects ?? project).includes(project));
+                const dependencies = dependsOn.map((entry): Dependency => (Predicate.isString(entry) ? { target: entry } : entry)).filter((entry) => entry.dependencies !== true && Array.ensure(entry.projects ?? project).includes(project));
                 const globs = executor === 'nx:noop' ? dependencies.map((entry) => Glob.make(entry.target)) : [];
                 return {
                     project,
