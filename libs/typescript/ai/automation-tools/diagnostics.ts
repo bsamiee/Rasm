@@ -1,12 +1,10 @@
 import { pathToFileURL } from 'node:url';
-import { Report } from '@rasm/agent-report';
 import { Digits } from '@rasm/format/digits';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { Cli } from '@rasm/mcp/cli';
 import { Server } from '@rasm/mcp/server';
-import { Array, BigDecimal, Context, DateTime, Effect, Formatter, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, BigDecimal, Context, type DateTime, Effect, Formatter, Option, Order, Record, Result, Schema, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
-import { Outline } from '#/outline';
 import { Target } from '#/target';
 import type { Tools } from '#/tools';
 
@@ -25,7 +23,7 @@ const Logs = Context.Reference<(row: Effect.Success<typeof Target.current>['row'
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const parseNumeral = (value: string) => Option.map(BigDecimal.fromString(Digits.fold(value)), (numeric) => ({ value, numeric }));
-const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; readonly text: string }[]): readonly Report['rows'][number][] => {
+const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; readonly text: string }[]) => {
     const split = entries.map(({ at, text }) => ({ at, pieces: String.split(text, /(?<numeral>\p{Nd}+(?:\.\p{Nd}+)?)/u) }));
     const alike = Array.groupBy(split, ({ pieces }) => pieces.filter((_, index) => index % 2 === 0).join('\0'));
     return Record.collect(alike, (_, run) => {
@@ -42,8 +40,7 @@ const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; 
                 },
             });
         });
-        const span = Option.map(Option.all([Array.lastNonEmpty(run).at, Array.headNonEmpty(run).at]), (ends) => Array.dedupe(ends.map(DateTime.formatIso)).join(' to '));
-        return { head: [...Option.toArray(span), ...(run.length > 1 ? [Report.format.count(run.length, { other: 'times' })] : [])], value: text.join('') };
+        return { first: Array.lastNonEmpty(run).at, last: Array.headNonEmpty(run).at, times: run.length, text: text.join('') };
     });
 };
 const Diagnostics = {
@@ -65,34 +62,31 @@ const Diagnostics = {
                 onSome: ({ timestamp, severity_text, scope, body, attributes = {} }) => ({
                     file,
                     at: Option.some(timestamp),
-                    text: [[severity_text, ...Array.fromNullishOr(scope), body].join(' '), ...Record.collect(attributes, (key, value) => `${key} ${Predicate.isString(value) ? Report.quoted(value) : Formatter.format(value)}`)].join(', '),
+                    text: [[severity_text, ...Array.fromNullishOr(scope), body].join(' '), ...Record.collect(attributes, (key, value) => `${key} ${Formatter.format(value)}`)].join(', '),
                 }),
             }),
         );
-        const logged = Result.match(unified, {
-            onFailure: ({ message }) => [{ value: message }],
-            onSuccess: (events) => {
-                const entries = events.map(({ date, level, subsystem, category, process, sender, composedMessage }) => ({
-                    process,
-                    at: Option.some(date),
-                    text: [...Array.fromNullishOr(level), subsystem, category, `from ${sender}`, composedMessage].filter(String.isNonEmpty).join(' '),
-                }));
-                return Record.collect(
-                    Array.groupBy(entries, ({ process }) => process),
-                    (value, run) => ({ value, rows: coalesce(run) }),
-                );
-            },
-        });
-        const lines: readonly Report['rows'][number][] = [
-            ...reports.map((report) => ({ head: [report.kind, DateTime.formatIso(report.date)], value: Target.path(report.url), rows: Report.of(Struct.pick(report, ['event', 'exception', 'termination'])).rows })),
-            ...Report.of({ samples: samples.map(Target.path), unreadable }).rows,
-            ...Record.collect(
+        return {
+            reports: reports.map((report) => ({ path: Target.path(report.url), ...Struct.omit(report, ['url']) })),
+            samples: samples.map(Target.path),
+            logs: Record.collect(
                 Array.groupBy(recorded, ({ file }) => file),
-                (file, run) => ({ head: ['log'], value: Target.path(file), rows: coalesce(run) }),
+                (file, run) => ({ file: Target.path(file), entries: coalesce(run) }),
             ),
-            ...logged.map((stated) => ({ head: ['unified log'], ...stated })),
-        ];
-        return new Report({ rows: Array.isReadonlyArrayEmpty(lines) ? [{ head: [Outline.noun('match').other], value: Report.format.number(lines.length) }] : lines });
+            unified: unified.pipe(
+                Result.map((events) =>
+                    Record.collect(
+                        Array.groupBy(events, ({ process }) => process),
+                        (process, run) => ({
+                            process,
+                            entries: coalesce(run.map(({ date, level, subsystem, category, sender, composedMessage }) => ({ at: Option.some(date), text: [...Array.fromNullishOr(level), subsystem, category, `from ${sender}`, composedMessage].filter(String.isNonEmpty).join(' ') }))),
+                        }),
+                    ),
+                ),
+                Result.getOrElse(Array.empty),
+            ),
+            unreadable: [...unreadable, ...unified.pipe(Result.getFailure, Option.map(Struct.get('message')), Option.toArray)],
+        };
     }),
 };
 

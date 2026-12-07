@@ -76,6 +76,7 @@ const Step = Schema.Union([
 ]);
 const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
 const Clipboard = Schema.Literal('clipboard');
+const LogEntries = Schema.Array(Schema.Struct({ first: Schema.OptionFromNullOr(Schema.DateTimeUtc), last: Schema.OptionFromNullOr(Schema.DateTimeUtc), times: Schema.Int, text: Schema.String }));
 const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Shown) => {
     const objects = shown.literals.includes('object');
     const named = objects ? ['document', 'object'] : ['document'];
@@ -179,7 +180,13 @@ const diagnostics = Tool.make('diagnostics', {
         limit: AutomationClient.Diagnostics.fields.limit.annotate({ description: 'Most entries of each kind', default: LIMIT }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(LIMIT))),
         find: AutomationClient.Diagnostics.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
     }),
-    success: Report.schema,
+    success: Schema.Struct({
+        reports: Schema.Array(Instance.Report.mapFields((fields) => ({ path: Schema.String, ...Struct.omit(fields, ['url']) }))),
+        samples: Schema.Array(Schema.String),
+        logs: Schema.Array(Schema.Struct({ file: Schema.String, entries: LogEntries })),
+        unified: Schema.Array(Schema.Struct({ process: Schema.String, entries: LogEntries })),
+        unreadable: Schema.Array(Schema.String),
+    }),
     failure: Schema.ErrorInstance(),
     dependencies: [Server.Handle],
 }).annotate(Tool.Readonly, true);
