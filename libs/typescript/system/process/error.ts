@@ -1,3 +1,4 @@
+import { ATTR_PROCESS_COMMAND_LINE, ATTR_PROCESS_EXIT_CODE } from '@opentelemetry/semantic-conventions/incubating';
 import { Array, ErrorReporter, Option, Schema, String } from 'effect';
 import { Signal } from '#/signal';
 
@@ -25,11 +26,10 @@ class ExitError extends Schema.TaggedError<ExitError, { readonly brand: unique s
             ].join(': '),
         });
 
+    static readonly attributes = ExitError.fields.reason.match({ Exited: ({ code }) => ({ [ATTR_PROCESS_EXIT_CODE]: code }), Signaled: ({ signal }) => ({ 'process.exit.signal': signal }) });
+
     override get [ErrorReporter.attributes]() {
-        return ExitError.fields.reason.match(this.reason, {
-            Exited: ({ code }) => ({ command: this.command, reason: 'Exited', code }),
-            Signaled: ({ signal }) => ({ command: this.command, reason: 'Signaled', signal }),
-        });
+        return { [ATTR_PROCESS_COMMAND_LINE]: this.command, reason: this.reason._tag, ...ExitError.attributes(this.reason) };
     }
 }
 

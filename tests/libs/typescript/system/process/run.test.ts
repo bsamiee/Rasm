@@ -90,7 +90,7 @@ describe(run, () => {
             assertTrue(ChildProcess.isStandardCommand(first.left));
             assertTrue(ChildProcess.isStandardCommand(first.right));
             assert.strictEqual(first.left.options.stdin, 'ignore');
-            assert.isUndefined(first.right.options.stdin);
+            assert.strictEqual(first.right.options.stdin, 'ignore');
             assert.strictEqual(first.left.options.detached, false);
             assert.strictEqual(first.right.options.detached, false);
             assert.isUndefined(first.left.options.forceKillAfter);

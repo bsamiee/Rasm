@@ -1,57 +1,41 @@
-import { Context, Effect, Layer, Option, type PlatformError, Record, References, type Scope, String, Tracer } from 'effect';
+import { Context, Effect, Layer, Option, pipe, Record, References, String, Tracer } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Spawn {
-    (argv: readonly [program: string, ...args: readonly CommandLine.Word[]], options?: ChildProcess.CommandOptions): Effect.Effect<ChildProcessSpawner.ChildProcessHandle, PlatformError.PlatformError, ChildProcessSpawner.ChildProcessSpawner | Scope.Scope>;
-    (command: ChildProcess.Command): Effect.Effect<ChildProcessSpawner.ChildProcessHandle, PlatformError.PlatformError, ChildProcessSpawner.ChildProcessSpawner | Scope.Scope>;
-    readonly layer: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner, never, ChildProcessSpawner.ChildProcessSpawner>;
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hasExternalAncestor = (span: Tracer.AnySpan): boolean => span._tag === 'ExternalSpan' || Option.exists(span.parent, hasExternalAncestor);
 
-const traceEnv = Effect.map(Effect.context<never>(), (context) => {
-    const enabled = Context.get(context, References.TracerEnabled) && !Context.get(context, Tracer.DisablePropagation);
-    const tracer = Context.get(context, Tracer.Tracer);
-    const span = Context.getOption(context, Tracer.ParentSpan).pipe(Option.filter((current) => enabled && !Context.get(current.annotations, Tracer.DisablePropagation) && (tracer !== Tracer.nativeTracer || hasExternalAncestor(current))));
-    const baggage = context.pipe(
-        Context.get(HttpTraceContext.CurrentBaggage),
-        HttpTraceContext.baggageToHeader,
-        Option.liftPredicate((header) => enabled && String.isNonEmpty(header)),
-    );
-    return Record.getSomes({
-        TRACEPARENT: Option.map(span, ({ traceId, spanId, sampled }) => `00-${traceId.padStart(32, '0')}-${spanId}-${sampled ? '01' : '00'}`),
-        BAGGAGE: baggage,
-    });
-});
+const traceEnv = Effect.all({ parent: Effect.serviceOption(Tracer.ParentSpan), tracer: Tracer.Tracer, baggage: HttpTraceContext.CurrentBaggage }).pipe(
+    Effect.map(({ parent, tracer, baggage }) =>
+        Record.getSomes({
+            TRACEPARENT: parent.pipe(
+                Option.filter((span) => !Context.get(span.annotations, Tracer.DisablePropagation) && (tracer !== Tracer.nativeTracer || hasExternalAncestor(span))),
+                Option.map(({ traceId, spanId, sampled }) => `00-${traceId.padStart(32, '0')}-${spanId}-${sampled ? '01' : '00'}`),
+            ),
+            BAGGAGE: Option.liftPredicate(HttpTraceContext.baggageToHeader(baggage), String.isNonEmpty),
+        }),
+    ),
+    Effect.when(Effect.zipWith(References.TracerEnabled, Tracer.DisablePropagation, (enabled, disabled) => enabled && !disabled)),
+    Effect.map(Option.getOrElse(Record.empty<string, string>)),
+);
 
-const injectStandardTrace = (stage: ChildProcess.StandardCommand, traced: Record.ReadonlyRecord<string, string>): ChildProcess.Command => {
-    const inherits = stage.options.extendEnv === true || (stage.options.extendEnv === undefined && stage.options.env === undefined);
-    return inherits ? ChildProcess.make(stage.command, stage.args, { ...stage.options, extendEnv: true, env: { ...traced, ...stage.options.env } }) : stage;
-};
-
-const injectTraceStage = (command: ChildProcess.Command, traced: Record.ReadonlyRecord<string, string>): ChildProcess.Command =>
-    ChildProcess.isStandardCommand(command) ? injectStandardTrace(command, traced) : ChildProcess.pipeTo(injectTraceStage(command.left, traced), injectTraceStage(command.right, traced), command.options);
-
-const injectTrace = (command: ChildProcess.Command, traced: Record.ReadonlyRecord<string, string>): ChildProcess.Command => (Record.isEmptyReadonlyRecord(traced) ? command : injectTraceStage(command, traced));
+const configure = (command: ChildProcess.Command, defaults: ChildProcess.CommandOptions, traced: Record.ReadonlyRecord<string, string>): ChildProcess.Command =>
+    ChildProcess.isPipedCommand(command)
+        ? ChildProcess.pipeTo(configure(command.left, defaults, traced), configure(command.right, defaults, traced), command.options)
+        : pipe({ ...defaults, ...command.options }, (options) => ChildProcess.make(command.command, command.args, Record.isEmptyReadonlyRecord(traced) || !(options.extendEnv ?? options.env === undefined) ? options : { ...options, extendEnv: true, env: { ...traced, ...options.env } }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const layer = Layer.effect(
-    ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.ChildProcessSpawner.useSync((spawner) => ChildProcessSpawner.make((command) => Effect.flatMap(traceEnv, (traced) => spawner.spawn(injectTrace(command, traced))))),
-);
-
-const spawn: Spawn = Object.assign(
-    Effect.fnUntraced(function* (target: readonly [program: string, ...args: readonly CommandLine.Word[]] | ChildProcess.Command, options?: ChildProcess.CommandOptions) {
-        const command = ChildProcess.isCommand(target) ? target : ChildProcess.make(target[0], target.slice(1), { ...options, extendEnv: options?.extendEnv ?? true });
-        return yield* injectTrace(command, yield* traceEnv);
-    }),
-    { layer },
+const spawn = Object.assign(
+    (target: readonly [program: string, ...args: readonly CommandLine.Word[]] | ChildProcess.Command, options: ChildProcess.CommandOptions = {}) =>
+        Effect.flatMap(traceEnv, (traced) => configure(ChildProcess.isCommand(target) ? target : ChildProcess.make(target[0], target.slice(1), { ...options, extendEnv: options.extendEnv ?? true }), options, traced)),
+    {
+        layer: Layer.effect(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.ChildProcessSpawner.useSync((spawner) => ChildProcessSpawner.make((command) => Effect.flatMap(traceEnv, (traced) => spawner.spawn(configure(command, {}, traced))))),
+        ),
+    },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

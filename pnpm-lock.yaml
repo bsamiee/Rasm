@@ -1945,6 +1945,10 @@ importers:
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
 
   libs/typescript/system/process:
+    dependencies:
+      '@opentelemetry/semantic-conventions':
+        specifier: 'catalog:'
+        version: 1.45.0
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

@@ -41,6 +41,9 @@
         },
         "access": "public"
     },
+    "dependencies": {
+        "@opentelemetry/semantic-conventions": "catalog:"
+    },
     "devDependencies": {
         "@types/node": "catalog:",
         "effect": "catalog:"
