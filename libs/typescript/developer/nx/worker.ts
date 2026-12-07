@@ -23,14 +23,7 @@ interface LoadedWorkerModule {
     readonly evaluate?: WorkerEvaluator<Readonly<Record<string, unknown>>, Record<string, unknown> & { readonly loaded?: readonly string[] }>;
 }
 
-interface WorkerRequest {
-    readonly id: number;
-    readonly module: string;
-    readonly task: Readonly<Record<string, unknown>>;
-    readonly env: Readonly<Record<string, string | undefined>>;
-}
-
-type WorkerResponse = { readonly id: number; readonly ok: true; readonly value: { readonly value: Record<string, unknown>; readonly loaded: readonly string[] } } | { readonly id: number; readonly ok: false; readonly error: Error };
+type WorkerResponse = { readonly id: number; readonly ok: true; readonly value: Envelope } | { readonly id: number; readonly ok: false; readonly error: Error };
 
 interface PendingJob {
     readonly request: WorkerRequest;
@@ -69,26 +62,36 @@ const DEFAULT_CODEGEN = 'codegen{,--*}';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Envelope = Schema.Struct({
-    value: Schema.Unknown,
-    loaded: Schema.Array(Schema.String),
-});
+class Envelope extends Schema.Opaque<Envelope>()(
+    Schema.Struct({
+        value: Schema.Unknown,
+        loaded: Schema.Array(Schema.String),
+    }),
+) {}
 
-const Request = Schema.Struct({
-    id: Schema.Int,
-    module: Schema.String,
-    task: Schema.Record(Schema.String, Schema.Unknown),
-    env: Schema.Record(Schema.String, Schema.UndefinedOr(Schema.String)),
-});
+class WorkerRequest extends Schema.Opaque<WorkerRequest>()(
+    Schema.Struct({
+        id: Schema.Int,
+        module: Schema.String,
+        task: Schema.Record(Schema.String, Schema.Unknown),
+        env: Schema.Record(Schema.String, Schema.UndefinedOr(Schema.String)),
+    }),
+) {}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const pool = {
-    idle: [] as IdleWorker[],
+const pool: {
+    readonly idle: IdleWorker[];
+    active: number;
+    readonly reusableByModule: Map<string, number>;
+    nextId: number;
+    readonly queue: PendingJob[];
+} = {
+    idle: [],
     active: 0,
-    reusableByModule: new Map<string, number>(),
+    reusableByModule: new Map(),
     nextId: 1,
-    queue: [] as PendingJob[],
+    queue: [],
 };
 
 let configInputTools: Promise<ConfigInputTools> | null = null;
@@ -421,7 +424,7 @@ if (!isMainThread && parentPort !== null) {
     };
 
     const runRequest = Effect.fnUntraced(function* (raw: unknown) {
-        const { id, module, task, env: requestEnv } = yield* Schema.decodeUnknownEffect(Request)(raw);
+        const { id, module, task, env: requestEnv } = yield* Schema.decodeUnknownEffect(WorkerRequest)(raw);
         const loaded = yield* Effect.tryPromise({
             try: (): Promise<LoadedWorkerModule> => import(pathToFileURL(module).href),
             catch: (cause) => new Cause.UnknownError(cause, `Failed to import worker module ${module}`),

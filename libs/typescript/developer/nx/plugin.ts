@@ -279,7 +279,7 @@ const findExecutorModules = (workspaceRoot: string, isProject: (root: string) =>
             Option.flatMap((at) => Option.filterMap(Option.fromUndefinedOr(readJsonFile<ExecutorsJson>(at).executors?.[name]), (entry) => (Predicate.isString(entry) ? Result.failVoid : Result.succeed(dirname(join(dirname(at), entry.schema)))))),
         );
         const computed = Option.match(folder, {
-            onNone: () => ({ files: [] as readonly string[], stamp: '', modules: [] as readonly string[] }),
+            onNone: () => ({ files: Array.empty<string>(), stamp: '', modules: Array.empty<string>() }),
             onSome: (root) => {
                 const raw = resolveImports(
                     readdirSync(root, { recursive: true, withFileTypes: true })

@@ -6,10 +6,12 @@ import { runtime } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Run = Schema.Struct({
-    dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))),
-    __unparsed__: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-});
+class Run extends Schema.Opaque<Run>()(
+    Schema.Struct({
+        dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))),
+        __unparsed__: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    }),
+) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,7 +24,7 @@ const decodeOptions = <S extends Schema.Decoder<object> & { readonly fields: obj
 const singleExecutor = <S extends Parameters<typeof decodeOptions>[0]>(
     options: S,
     body: (
-        stated: S['Type'] & typeof Run.Type,
+        stated: S['Type'] & Run,
         context: ExecutorContext & {
             readonly project: ProjectGraphProjectNode;
             readonly files: Effect.Effect<readonly string[], Error>;
@@ -65,7 +67,7 @@ const singleExecutor = <S extends Parameters<typeof decodeOptions>[0]>(
 
 const batchExecutor = <S extends Parameters<typeof decodeOptions>[0]>(
     options: S,
-    body: (tasks: readonly { readonly id: string; readonly options: S['Type'] & typeof Run.Type; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], NodeServices>,
+    body: (tasks: readonly { readonly id: string; readonly options: S['Type'] & Run; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], NodeServices>,
 ) => {
     const decode = decodeOptions(options);
     const execute = (...call: readonly [raw: unknown, context: ExecutorContext] | readonly [graph: TaskGraph, raw: Readonly<Record<string, unknown>>, overrides: unknown, context: ExecutorContext]) => {
