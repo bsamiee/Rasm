@@ -1,10 +1,10 @@
-import { Context, Data, type Effect } from 'effect';
-import type { makeEngine } from '#/host/engine';
+import { Context, Data } from 'effect';
+import { makeEngine } from '#/host/engine';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Engine extends Context.Service<Engine, Effect.Success<ReturnType<typeof makeEngine>>>()('@rasm/claude-harness/engine') {
-    static readonly Delivery = Data.taggedEnum<Parameters<Effect.Success<ReturnType<typeof makeEngine>>['deliver']>[0]>();
+class Engine extends Context.Service<Engine>()('@rasm/claude-harness/engine', { make: makeEngine }) {
+    static readonly Delivery = Data.taggedEnum<Parameters<Engine['Service']['deliver']>[0]>();
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
