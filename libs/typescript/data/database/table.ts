@@ -10,31 +10,35 @@ type IndexMethod = 'btree' | 'gin' | 'gist' | 'brin';
 type Fields = Schema.Struct.Fields & Readonly<Record<PropertyKey, Column['schema']>>;
 type Where<F extends Fields> = { readonly [K in keyof F & string]?: null | Array.NonEmptyReadonlyArray<Extract<F[K]['Encoded'], string | number>> | { readonly not: null | Array.NonEmptyReadonlyArray<Extract<F[K]['Encoded'], string | number>> } };
 type NonNullKey<F extends Fields> = string extends keyof F ? string : { readonly [K in keyof F]: null extends F[K]['Encoded'] ? never : K }[keyof F] & string;
-type Words = Readonly<{ configuration: string; filters: readonly string[]; tokenize: string }>;
+type Words = {
+    readonly configuration: string;
+    readonly filters: readonly string[];
+    readonly tokenize: string;
+};
 type Tokenizer = Data.TaggedEnum<{ Trigram: object; Words: Words }>;
-type TableOptions<F extends Fields> = Readonly<{
-    key?: Array.NonEmptyReadonlyArray<NonNullKey<F>>;
-    defaults?: { readonly [K in keyof F]?: Exclude<F[K]['Encoded'], Uint8Array | ArrayBuffer | readonly number[]> };
-    generated?: Readonly<Partial<Record<keyof F & string, { readonly from: keyof F & string; readonly path: Array.NonEmptyReadonlyArray<string> } | { readonly where: Where<F> }>>>;
-    indexes?: readonly {
+type TableOptions<F extends Fields> = {
+    readonly key?: Array.NonEmptyReadonlyArray<NonNullKey<F>>;
+    readonly defaults?: { readonly [K in keyof F]?: Exclude<F[K]['Encoded'], Uint8Array | ArrayBuffer | readonly number[]> };
+    readonly generated?: Readonly<Partial<Record<keyof F & string, { readonly from: keyof F & string; readonly path: Array.NonEmptyReadonlyArray<string> } | { readonly where: Where<F> }>>>;
+    readonly indexes?: readonly {
         readonly columns: Array.NonEmptyReadonlyArray<(keyof F & string) | { readonly casefold: keyof F & string }>;
         readonly unique?: true;
         readonly where?: Where<F>;
         readonly include?: readonly (keyof F & string)[];
         readonly method?: IndexMethod;
     }[];
-    references?: readonly { readonly columns: Array.NonEmptyReadonlyArray<keyof F & string>; readonly table: Table; readonly onDelete?: typeof ReferentialAction.Type }[];
-    search?: { readonly columns: Array.NonEmptyReadonlyArray<keyof F & string>; readonly tokenizer: 'trigram' | Words };
-    withoutRowid?: true;
-    tenant?: { readonly column: NonNullKey<F>; readonly setting: string };
-    mergeTree?: { readonly expires?: { readonly column: NonNullKey<F>; readonly after: Duration.Input }; readonly version?: NonNullKey<F>; readonly codecs?: Readonly<Partial<Record<keyof F & string, Array.NonEmptyReadonlyArray<string>>>> };
-    renamed?: Readonly<Partial<Record<keyof F & string, string>>>;
-    renamedFrom?: string;
-    retype?: readonly (keyof F & string)[];
-    documents?: { readonly [K in keyof F & string]?: readonly Schema.Codec<F[K]['Type'], F[K]['Encoded']>[] };
-    retired?: readonly string[];
-    retiredIndexes?: readonly Array.NonEmptyReadonlyArray<string>[];
-}>;
+    readonly references?: readonly { readonly columns: Array.NonEmptyReadonlyArray<keyof F & string>; readonly table: Table; readonly onDelete?: typeof ReferentialAction.Type }[];
+    readonly search?: { readonly columns: Array.NonEmptyReadonlyArray<keyof F & string>; readonly tokenizer: 'trigram' | Words };
+    readonly withoutRowid?: true;
+    readonly tenant?: { readonly column: NonNullKey<F>; readonly setting: string };
+    readonly mergeTree?: { readonly expires?: { readonly column: NonNullKey<F>; readonly after: Duration.Input }; readonly version?: NonNullKey<F>; readonly codecs?: Readonly<Partial<Record<keyof F & string, Array.NonEmptyReadonlyArray<string>>>> };
+    readonly renamed?: Readonly<Partial<Record<keyof F & string, string>>>;
+    readonly renamedFrom?: string;
+    readonly retype?: readonly (keyof F & string)[];
+    readonly documents?: { readonly [K in keyof F & string]?: readonly Schema.Codec<F[K]['Type'], F[K]['Encoded']>[] };
+    readonly retired?: readonly string[];
+    readonly retiredIndexes?: readonly Array.NonEmptyReadonlyArray<string>[];
+};
 interface TableCapabilities {
     readonly key?: string;
     readonly generated?: string;
@@ -55,7 +59,7 @@ type Selection<F extends Fields> = {
     readonly [K in keyof F & string]?:
         | Array.NonEmptyReadonlyArray<F[K]['Type']>
         | { readonly not: Array.NonEmptyReadonlyArray<F[K]['Type']> }
-        | Readonly<{ readonly gt?: Exclude<F[K]['Type'], null>; readonly gte?: Exclude<F[K]['Type'], null>; readonly lt?: Exclude<F[K]['Type'], null>; readonly lte?: Exclude<F[K]['Type'], null>; readonly between?: readonly [Exclude<F[K]['Type'], null>, Exclude<F[K]['Type'], null>] }>;
+        | { readonly gt?: Exclude<F[K]['Type'], null>; readonly gte?: Exclude<F[K]['Type'], null>; readonly lt?: Exclude<F[K]['Type'], null>; readonly lte?: Exclude<F[K]['Type'], null>; readonly between?: readonly [Exclude<F[K]['Type'], null>, Exclude<F[K]['Type'], null>] };
 };
 type SelectParams<F extends Fields> = { readonly order?: readonly ((keyof F & string) | { readonly descending: keyof F & string })[] } & ({ readonly limit?: number; readonly offset?: number; readonly per?: never } | { readonly limit: number; readonly offset?: number; readonly per: keyof F & string });
 
@@ -65,7 +69,7 @@ const ReferentialAction = Schema.Literals(['NO ACTION', 'RESTRICT', 'CASCADE', '
 const ScalarWire = Schema.Union([Schema.String, Schema.Finite]);
 const WireValue = Schema.NullOr(ScalarWire);
 const CountRow = Schema.Struct({ count: Schema.Union([Schema.Int, Schema.FiniteFromString]) });
-const Search = Schema.Struct({ text: Schema.String, count: Schema.Natural, marks: Schema.optional(Schema.Struct({ open: Schema.String, close: Schema.String })) });
+class Search extends Schema.Opaque<Search>()(Schema.Struct({ text: Schema.String, count: Schema.Natural, marks: Schema.optional(Schema.Struct({ open: Schema.String, close: Schema.String })) })) {}
 class Table<const Shape extends Fields = Fields, out Capabilities extends TableCapabilities = object> extends Data.Class<{
     readonly schema: Schema.Struct<Shape>;
     readonly name: string;
@@ -113,7 +117,7 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
     static readonly remove = Effect.fn('Table.remove')(<F extends Fields>(table: Table<F>, where: Selection<F>) => table.#compiled.remove(where).pipe(Effect.tap(invalidateNonEmpty(table.name))));
     static readonly stream = <F extends Fields>(table: Table<F>, where: Selection<F> = {}, options: SelectParams<F> = {}) => table.#compiled.stream({ where, ...options });
     static readonly watch = <F extends Fields>(table: Table<F>, where: Selection<F> = {}, options: SelectParams<F> = {}) => Stream.unwrap(SqlClient.SqlClient.useSync((sql) => sql.reactive([table.name], Table.select(table, where, options))));
-    static readonly search = Effect.fn('Table.search')(<F extends Fields, C extends TableCapabilities & { readonly search: true }>(table: Table<F, C>, text: string, limit: number, marks?: NonNullable<(typeof Search.Type)['marks']>) =>
+    static readonly search = Effect.fn('Table.search')(<F extends Fields, C extends TableCapabilities & { readonly search: true }>(table: Table<F, C>, text: string, limit: number, marks?: NonNullable<Search['marks']>) =>
         table.#compiled.search.pipe(
             Effect.fromOption,
             Effect.orDie,
@@ -128,7 +132,7 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
         const encoded = yield* Schema.encodeEffect(column.schema)(id);
         return yield* Engine.tenant(setting, encoded, effect);
     });
-    #spec: { readonly name: string; readonly options: TableOptions<Fields>; readonly rename: (name: string) => string } | undefined;
+    #spec: { readonly name: string; readonly options: TableOptions<Shape>; readonly rename: (name: string) => string } | undefined;
     #queries: ReturnType<typeof compileQueries<Shape>> | undefined;
     readonly #renames = new WeakMap<(name: string) => string, Table<Shape, Capabilities>>();
     declare readonly '~capabilities': Capabilities;
@@ -161,7 +165,7 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
 
 const parseConditions = (where: Where<Fields>, rename: (name: string) => string): ReturnType<typeof Column.Generated.Where>['where'] =>
     Record.collect(Record.filter(where, Predicate.isNotUndefined), (field, rule) => (rule !== null && 'not' in rule ? { column: rename(field), negated: true, values: Option.fromNullOr(rule.not) } : { column: rename(field), negated: false, values: Option.fromNullOr(rule) }));
-const define = <F extends Fields>(fields: F, options: TableOptions<Fields>, rename: (name: string) => string) => {
+const define = <F extends Fields>(fields: F, options: TableOptions<F>, rename: (name: string) => string) => {
     const key = Array.map(options.key ?? Array.make('id'), rename);
     const retired = (options.retired ?? []).map(rename);
     const retypes = new Set(options.retype);
@@ -177,9 +181,12 @@ const define = <F extends Fields>(fields: F, options: TableOptions<Fields>, rena
     const implicit = foreignKeys
         .filter(({ columns: linked }) => !orders.some((order) => Equal.equals(Array.take(order, linked.length), linked)))
         .map(({ columns: linked }): Table['indexes'][number] => ({ keys: Array.map(linked, (column) => ({ column, casefold: false })), unique: false, include: [], where: [], method: 'btree', parts: linked }));
+    const toGenerated = (spec: { readonly from: keyof F & string; readonly path: Array.NonEmptyReadonlyArray<string> } | { readonly where: Where<F> }) =>
+        'where' in spec ? Column.Generated.Where({ where: parseConditions(spec.where, rename) }) : Column.Generated.Path({ ...spec, from: rename(spec.from), jsonPath: ['$', ...spec.path.map((part) => JSON.stringify(part))].join('.') });
     const columns = Record.map<keyof F & string, F[keyof F & string], Column>(fields, (schema, field) => {
         const renamed = rename(field);
-        const generated = UndefinedOr.map(options.generated?.[field], (spec) => ('where' in spec ? Column.Generated.Where({ where: parseConditions(spec.where, rename) }) : Column.Generated.Path({ ...spec, from: rename(spec.from), jsonPath: ['$', ...spec.path.map((part) => JSON.stringify(part))].join('.') })));
+        const rawGenerated = options.generated?.[field];
+        const generated = rawGenerated === undefined ? undefined : toGenerated(rawGenerated);
         return Column.make(renamed, schema, { default: options.defaults?.[field], generated, renamedFrom: UndefinedOr.map(options.renamed?.[field], rename), generation: Array.countBy(retired, Equal.equals(renamed)), retype: retypes.has(field) });
     });
     const byField: Readonly<Record<string, Column>> = columns;
@@ -217,7 +224,7 @@ const invalidate = Effect.fnUntraced(function* (name: string) {
 });
 const invalidateNonEmpty = (name: string) => (rows: readonly unknown[]) => (Array.isReadonlyArrayNonEmpty(rows) ? invalidate(name) : Effect.void);
 const writeRows = <A, E, R>(name: string, effect: Effect.Effect<A, E | Cause.NoSuchElementError, R>) => effect.pipe(Effect.catchTag('NoSuchElementError', Effect.die), Effect.tap(invalidate(name)));
-const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, declaredDocuments: NonNullable<TableOptions<Fields>['documents']>) => {
+const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, declaredDocuments: Readonly<Record<string, readonly Schema.Decoder<unknown>[] | undefined>>) => {
     const fragments = Engine.fragments(table);
     const columns: Table['columns'] = table.columns;
     const keyNames = new Set(table.key);

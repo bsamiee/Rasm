@@ -12,7 +12,7 @@ import type { Table } from '#/table';
 
 type ClickhouseConfig = Omit<ClickhouseClient.ClickhouseClientConfig, keyof Engine['Service']['names']>;
 type CompiledPart = Effect.Success<ReturnType<typeof compileParts>>[number];
-type MatchedTable = Reconciliation<typeof ObservedTable.Type & { readonly references: readonly never[] }>['matched'][number];
+type MatchedTable = Reconciliation<ObservedTable & { readonly references: readonly never[] }>['matched'][number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -43,16 +43,18 @@ class ObservedColumn extends Schema.Class<ObservedColumn, { readonly brand: uniq
         return Reconciliation.Identity.decode(this.comment);
     }
 }
-const ObservedTable = Schema.Struct({
-    name: Schema.String,
-    identity: TableMetadata.pipe(
-        Schema.fromJsonString,
-        Schema.OptionFromNullOr,
-        Schema.catchDecoding(() => Effect.succeedSome(Option.none())),
-    ),
-    columns: Schema.Array(ObservedColumn),
-    parts: Schema.Array(Schema.Struct({ kind: Part.fields.kind, name: Schema.String, definition: Schema.String })),
-});
+class ObservedTable extends Schema.Opaque<ObservedTable>()(
+    Schema.Struct({
+        name: Schema.String,
+        identity: TableMetadata.pipe(
+            Schema.fromJsonString,
+            Schema.OptionFromNullOr,
+            Schema.catchDecoding(() => Effect.succeedSome(Option.none())),
+        ),
+        columns: Schema.Array(ObservedColumn),
+        parts: Schema.Array(Schema.Struct({ kind: Part.fields.kind, name: Schema.String, definition: Schema.String })),
+    }),
+) {}
 const ObservedCatalog = Schema.Struct({ tables: Schema.Array(ObservedTable), staging: Schema.Array(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -197,7 +199,7 @@ const buildTable = (
     { declared, ddl }: Pick<MatchedTable, 'declared' | 'ddl'>,
     wanted: readonly CompiledPart[],
     metadata: TableMetadata,
-    retained?: { readonly fields: MatchedTable['fields']; readonly parts: (typeof ObservedTable.Type)['parts']; readonly elements: readonly Statement.Fragment[] },
+    retained?: { readonly fields: MatchedTable['fields']; readonly parts: ObservedTable['parts']; readonly elements: readonly Statement.Fragment[] },
 ) => [
     ddl.create({
         target: () => target,

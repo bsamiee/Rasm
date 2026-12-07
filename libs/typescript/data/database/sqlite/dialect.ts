@@ -20,20 +20,24 @@ const rowidAliases: ReadonlySet<string> = new Set(['rowid', 'oid', '_rowid_']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ObservedTable = Schema.Struct({
-    name: Schema.String,
-    strict: Schema.BooleanFromBit,
-    withoutRowid: Schema.BooleanFromBit,
-    sql: Schema.String,
-    columns: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.OptionFromNullOr(Schema.String), required: Schema.BooleanFromBit, default: Schema.OptionFromNullOr(Schema.String), hidden: Schema.Int })),
-    references: Schema.Array(Schema.Struct({ target: Schema.String, onDelete: Table.ReferentialAction, onUpdate: Table.ReferentialAction, columns: Schema.NonEmptyArray(Schema.String), to: Schema.Array(Schema.String) })),
-    indexes: Schema.Array(Schema.Struct({ name: Schema.String, sql: Schema.String, unique: Schema.BooleanFromBit, partial: Schema.BooleanFromBit, keys: Schema.Array(Schema.Struct({ name: Schema.NullOr(Schema.String), collation: Schema.String, descending: Schema.BooleanFromBit })) })),
-    triggers: Schema.Array(Schema.Struct({ name: Schema.String, sql: Schema.String })),
-});
-const ObservedSchema = Schema.Struct({
-    tables: Schema.Array(ObservedTable),
-    virtual: Schema.Array(Schema.Struct({ name: Schema.String, sql: Schema.String })),
-});
+class ObservedTable extends Schema.Opaque<ObservedTable>()(
+    Schema.Struct({
+        name: Schema.String,
+        strict: Schema.BooleanFromBit,
+        withoutRowid: Schema.BooleanFromBit,
+        sql: Schema.String,
+        columns: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.OptionFromNullOr(Schema.String), required: Schema.BooleanFromBit, default: Schema.OptionFromNullOr(Schema.String), hidden: Schema.Int })),
+        references: Schema.Array(Schema.Struct({ target: Schema.String, onDelete: Table.ReferentialAction, onUpdate: Table.ReferentialAction, columns: Schema.NonEmptyArray(Schema.String), to: Schema.Array(Schema.String) })),
+        indexes: Schema.Array(Schema.Struct({ name: Schema.String, sql: Schema.String, unique: Schema.BooleanFromBit, partial: Schema.BooleanFromBit, keys: Schema.Array(Schema.Struct({ name: Schema.NullOr(Schema.String), collation: Schema.String, descending: Schema.BooleanFromBit })) })),
+        triggers: Schema.Array(Schema.Struct({ name: Schema.String, sql: Schema.String })),
+    }),
+) {}
+class ObservedSchema extends Schema.Opaque<ObservedSchema>()(
+    Schema.Struct({
+        tables: Schema.Array(ObservedTable),
+        virtual: Schema.Array(Schema.Struct({ name: Schema.String, sql: Schema.String })),
+    }),
+) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -103,7 +107,7 @@ const unpreservedTableColumns = Match.type<TableConstraint>().pipe(
         ForeignKeyTableConstraint: (constraint) => (unpreservedForeignKey(constraint) ? constraint.columns.map(({ colName }) => colName.text.toLowerCase()) : []),
     }),
 );
-const inspectTable = ({ columns, ...table }: typeof ObservedTable.Type) => {
+const inspectTable = ({ columns, ...table }: ObservedTable) => {
     const parsed = parseStmt(table.sql);
     if (parsed.status !== 'ok' || parsed.root.type !== 'CreateTableStmt' || parsed.root.body.type !== 'ColumnsAndConstraintsCreateTableBody') {
         return { ...table, autoincrement: false, identity: Option.none<typeof Reconciliation.Identity.Type>(), columns: columns.map((column) => ({ ...column, identity: Option.none<typeof Reconciliation.Identity.Type>(), constrained: false })) };
@@ -241,7 +245,7 @@ const planRebuild = (sql: SqlClient.SqlClient, entry: TablePlan, virtualSql: Rea
         copy: sql`WITH live(${observed}) AS (SELECT ${sql.literal(entry.live.withoutRowid ? '*' : '"rowid", *')} FROM ${entry.ddl.table}) INSERT INTO ${quoted(entry.ddl.staging)} (${copied}) SELECT ${copied} FROM live`,
     };
 };
-const reconcile = (snapshot: typeof ObservedSchema.Type, sql: SqlClient.SqlClient, resolved: Reconciliation<InspectedTable>, populated: readonly string[]) => {
+const reconcile = (snapshot: ObservedSchema, sql: SqlClient.SqlClient, resolved: Reconciliation<InspectedTable>, populated: readonly string[]) => {
     const quoted = (name: string) => sql`${sql(name)}`;
     const populatedSet = new Set(populated);
     const tables = resolved.matched.map((entry) => planTable(resolved, entry, populatedSet));

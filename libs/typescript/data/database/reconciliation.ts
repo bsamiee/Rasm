@@ -9,7 +9,6 @@ import type { Table } from '#/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Identity = typeof IdentitySchema.Type;
 interface ObservedColumn {
     readonly name: string;
     readonly identity: Option.Option<Identity>;
@@ -55,8 +54,10 @@ const identifier = { maxBytes: 63, radix: 36, base: 257, modulus: 2_147_483_647 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const IdentitySchema = Schema.Struct({ origin: Schema.String, generation: Schema.Int, digest: Schema.optionalKey(Schema.String.pipe(Schema.catchDecoding(() => Effect.succeedNone))) });
-const identityJson = Schema.fromJsonString(IdentitySchema);
+class Identity extends Schema.Opaque<Identity>()(Schema.Struct({ origin: Schema.String, generation: Schema.Int, digest: Schema.optionalKey(Schema.String.pipe(Schema.catchDecoding(() => Effect.succeedNone))) })) {
+    static readonly json = Schema.fromJsonString(Identity);
+    static readonly decode = Schema.decodeOption(Identity.json);
+}
 class Reconciliation<L extends ObservedTable = ObservedTable> {
     static readonly #withDigest = <A>(run: (hash: (text: string) => Effect.Effect<string>) => Effect.Effect<A>): Effect.Effect<A> => Digest.Digest.use((service) => run((text) => service.digestHex(Digest.sha256, encoder.encode(text)))).pipe(Effect.provide(Digest.layerWebCrypto));
     static readonly #isPopulated = SqlSchema.findOne({
@@ -64,7 +65,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
         Result: Schema.Struct({ populated: Schema.BooleanFromBit }),
         execute: (name) => SqlClient.SqlClient.use((sql) => sql`SELECT EXISTS (SELECT 1 FROM ${sql(name)}) AS populated`),
     });
-    static readonly Identity = Object.assign(IdentitySchema, { json: identityJson, decode: Schema.decodeOption(identityJson) });
+    static readonly Identity = Identity;
     static readonly literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
     static readonly identifier = (parts: readonly string[]) => {
         const name = parts.join('_');
