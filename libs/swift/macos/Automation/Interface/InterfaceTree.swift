@@ -928,7 +928,7 @@ extension InterfaceTree {
                 column: columned[element.id],
                 scroll: area.map { area in Control.Scroll(contentSize: area.values[.contentSize]?.size, horizontalScrollBar: bars[.horizontalScrollBar], verticalScrollBar: bars[.verticalScrollBar]) },
                 selectedTextRanges: textRanges.isEmpty ? nil : textRanges,
-                numberOfCharacters: element.values[.numberOfCharacters]?.integer,
+                numberOfCharacters: kind == .text ? element.values[.numberOfCharacters]?.integer : nil,
                 insertionPointLineNumber: element.values[.insertionPointLineNumber]?.integer.flatMap { line in line == NSNotFound ? nil : line },
                 runs: snapshot.runs[element.id]?.map { run in run.referring(to: refs, in: held) },
                 invalid: element.text(.invalid).flatMap(Control.Invalid.init(rawValue:)),
