@@ -288,7 +288,19 @@ const replace =
                 const [scope, chunks] = Option.match(Option.fromNullOr(repl.with), { onNone: (): Step => [searched.scope, []], onSome: (word) => expandWord(word, searched.scope, frame) });
                 const put = (match: string) => spell(chunks, ({ text, quoted }) => (frame.dialect.options.patsub && !quoted ? text.replaceAll('&', match) : text));
                 const value = searched.value.refuse(...chunks.filter(Chunk.$is('Refusal')));
-                return { ...searched, scope, value: Option.match(pattern, { onNone: () => value.obscure(), onSome: (field) => value.replace(field, anchor, repl.all, put) }) };
+                return {
+                    ...searched,
+                    scope,
+                    value: Option.match(pattern, {
+                        onNone: () => value.obscure(),
+                        onSome: (field) =>
+                            value.replace(
+                                field,
+                                Option.orElse(anchor, () => Option.liftPredicate('/', () => repl.all)),
+                                put,
+                            ),
+                    }),
+                };
             },
         });
 const render = (parameter: Parameter, frame: Frame, scope: Scope, exp?: ParamExp): readonly Chunk[] => {

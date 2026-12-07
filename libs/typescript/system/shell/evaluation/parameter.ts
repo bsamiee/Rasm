@@ -147,17 +147,17 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
         });
     }
 
-    replace(pattern: Field, anchor: Option.Option<string>, all: boolean, put: Change): Parameter {
+    replace(pattern: Field, mark: Option.Option<string>, put: Change): Parameter {
         return this.map((text) => {
-            const starts = Option.contains(anchor, '#') ? [0] : Array.range(0, text.length);
-            const ends = (at: number) => (Option.contains(anchor, '%') ? [text.length] : Array.range(at, text.length).toReversed());
+            const starts = Option.contains(mark, '#') ? [0] : Array.range(0, text.length);
+            const ends = (at: number) => (Option.contains(mark, '%') ? [text.length] : Array.range(at, text.length).toReversed());
             const longest = Option.all(starts.map((at) => first(ends(at), (end) => pattern.matches(text.slice(at, end)))));
             const found = Array.zip(starts, Option.getOrElse(longest, Array.empty<Option.Option<number>>));
-            const matches = found.flatMap(([at, end]) => Option.toArray(end).flatMap((to) => (to > at || Option.isSome(anchor) ? [[at, to] as const] : [])));
+            const matches = found.flatMap(([at, end]) => Option.toArray(end).flatMap((to) => (to > at || (Option.isSome(mark) && !Option.contains(mark, '/')) ? [[at, to] as const] : [])));
             const spans = Array.unfold(0, (from) =>
                 Option.map(
                     Array.findFirst(matches, ([at]) => at >= from),
-                    (span) => [span, all && span[1] < text.length ? Math.max(span[1], span[0] + 1) : text.length + 1] as const,
+                    (span) => [span, Option.contains(mark, '/') && span[1] < text.length ? Math.max(span[1], span[0] + 1) : text.length + 1] as const,
                 ),
             );
             const puts = Option.flatMap(longest, () => Option.all(spans.map(([at, end]) => put(text.slice(at, end)))));
