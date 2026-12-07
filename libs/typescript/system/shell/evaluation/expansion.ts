@@ -322,14 +322,14 @@ const render = (parameter: Parameter, frame: Frame, scope: Scope, exp?: ParamExp
 const expandParameter = (exp: ParamExp, trailing: readonly string[], scope: Scope, frame: Frame): Step => {
     const { isSet: tests } = exp;
     const letters = [...exp.modifiers.map(({ value }) => value), ...trailing];
-    const flags = Parameter.flags(exp.flags?.value ?? '');
-    const plain = Array.isReadonlyArrayEmpty(letters) && Option.exists(flags, ({ empty }) => empty) && !exp.length && exp.slice === null && exp.repl === null;
+    const written = exp.flags?.value ?? '';
+    const plain = Array.isReadonlyArrayEmpty(letters) && written === '' && !exp.length && exp.slice === null && exp.repl === null;
     const modelled = !(exp.width || exp.rcExpand === 1 || exp.subscripts.length > 0 || (exp.names !== ParNamesOperator.None && !exp.excl));
     const [looked, found] = look(exp, scope, frame);
     const start: Carry = { value: tests ? found.exists() : found, scope: looked, splice: Option.none() };
     const { value, scope: next, splice } = pipe(start, operate(exp, frame, plain), slice(exp.slice, frame), replace(exp.repl, frame));
     const modified = letters.reduce((held, letter) => held.modify(letter, next.text('PWD')), value);
-    const flagged = Option.map(flags, (held) => (exp.length ? modified.measure() : modified).flag(held, frame.quoted));
+    const flagged = (exp.length ? modified.measure() : modified).flag(written, frame.quoted);
     const body = Option.match(modelled ? flagged : Option.none(), {
         onNone: () => render(value.obscure(true), frame, next, exp),
         onSome: (final) => Option.getOrElse(splice, () => render(final, frame, next, exp)),

@@ -8,14 +8,11 @@ import type { Scope } from '#/evaluation/scope';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Change = (text: string) => Option.Option<string>;
-type FlagToken = { readonly kind: 'join' | 'split'; readonly value: string } | { readonly kind: 'lines' | 'upper' | 'lower' | 'spread' };
-type Flags = { readonly empty: boolean; readonly join: Option.Option<string>; readonly split: Option.Option<string>; readonly casing: Option.Option<'upper' | 'lower'>; readonly spread: boolean };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const identifier = /^[A-Za-z_]\w*$/u;
 const closing: Record.ReadonlyRecord<string, string> = { '(': ')', '[': ']', '{': '}', '<': '>' };
-const singleFlags: Record.ReadonlyRecord<string, FlagToken> = { U: { kind: 'upper' }, L: { kind: 'lower' }, f: { kind: 'lines' }, '@': { kind: 'spread' } };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -177,20 +174,46 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
         return Option.match(Record.get(modifiers, letter), { onNone: () => this.obscure(), onSome: (modifier) => this.map((text) => modifier(text, pwd)) });
     }
 
-    flag(flags: Flags, quoted: boolean): Parameter {
-        const { content } = this;
-        const joined = content._tag === 'List' ? Option.match(flags.join, { onNone: (): Parameter => this, onSome: (glue) => this.#hold(Content.Scalar({ text: content.items.join(glue) })) }) : this;
-        const part = (by: string, items: readonly string[]) => {
-            const parts = items.flatMap((item) => item.split(by));
-            const kept = quoted && !flags.spread ? parts.filter((item, at) => item !== '' || at === 0 || at === parts.length - 1) : parts;
-            return by === '' ? joined.obscure(true) : joined.#hold(Content.List({ items: kept, spread: true }));
-        };
-        const split = Option.match(flags.split, {
-            onNone: () => joined,
-            onSome: (by) => Content.$match(joined.content, { Scalar: ({ text }) => part(by, [text]), List: ({ items }) => part(by, items), Unset: () => joined.#hold(Content.List({ items: [], spread: true })), Unknown: () => joined.obscure(true) }),
+    flag(written: string, quoted: boolean): Option.Option<Parameter> {
+        const letters = Array.unfold(0, (at) =>
+            Option.map(String.at(written, at), (letter) =>
+                Option.match(
+                    Option.liftPredicate(letter, (held) => /^[ULf@]$/u.test(held)),
+                    {
+                        onSome: (held) => [Option.some([held, ''] as const), at + 1] as const,
+                        onNone: () =>
+                            pipe(
+                                String.at(written, at + 1),
+                                Option.filter(() => letter === 's' || letter === 'j'),
+                                Option.flatMap((open) => String.indexOf(written, closing[open] ?? open, at + 2)),
+                                Option.match({
+                                    onNone: () => [Option.none<readonly [string, string]>(), written.length] as const,
+                                    onSome: (end) => [Option.some([letter, written.slice(at + 2, end)] as const), end + 1] as const,
+                                }),
+                            ),
+                    },
+                ),
+            ),
+        );
+        return Option.map(Option.all(letters), (entries) => {
+            const flags = Record.fromEntries(entries.toReversed());
+            const { content } = this;
+            const joined = content._tag === 'List' ? Option.match(Record.get(flags, 'j'), { onNone: (): Parameter => this, onSome: (glue) => this.#hold(Content.Scalar({ text: content.items.join(glue) })) }) : this;
+            const part = (by: string, items: readonly string[]) => {
+                const parts = items.flatMap((item) => item.split(by));
+                const kept = quoted && !Record.has(flags, '@') ? parts.filter((item, at) => item !== '' || at === 0 || at === parts.length - 1) : parts;
+                return by === '' ? joined.obscure(true) : joined.#hold(Content.List({ items: kept, spread: true }));
+            };
+            const split = Option.match(
+                Option.orElse(Option.as(Record.get(flags, 'f'), '\n'), () => Record.get(flags, 's')),
+                {
+                    onNone: () => joined,
+                    onSome: (by) => Content.$match(joined.content, { Scalar: ({ text }) => part(by, [text]), List: ({ items }) => part(by, items), Unset: () => joined.#hold(Content.List({ items: [], spread: true })), Unknown: () => joined.obscure(true) }),
+                },
+            );
+            const cased = Option.match(Option.firstSomeOf([Option.as(Record.get(flags, 'U'), String.toUpperCase), Option.as(Record.get(flags, 'L'), String.toLowerCase)]), { onNone: () => split, onSome: (change) => split.recase(change) });
+            return Record.has(flags, '@') && cased.content._tag === 'List' ? cased.#hold(Content.List({ ...cased.content, spread: true })) : cased;
         });
-        const cased = Option.match(flags.casing, { onNone: () => split, onSome: (mode) => split.recase(mode === 'upper' ? String.toUpperCase : String.toLowerCase) });
-        return flags.spread && cased.content._tag === 'List' ? cased.#hold(Content.List({ ...cased.content, spread: true })) : cased;
     }
 
     // --- [CONSTRUCTION]
@@ -203,37 +226,6 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
             Unknown: ({ origins }) => Content.Unknown({ origin: Origin.Variable({ name, origins }), many: name === '@' || name === '*' }),
         });
         return new Parameter({ origin: Origin.Variable({ name, origins: HashSet.empty() }), content, refusals: [] });
-    }
-
-    static flags(written: string): Option.Option<Flags> {
-        const parsed = Array.unfold(0, (at) =>
-            Option.map(String.at(written, at), (letter) =>
-                Option.match(Record.get(singleFlags, letter), {
-                    onSome: (token) => [Option.some(token), at + 1] as const,
-                    onNone: () =>
-                        pipe(
-                            String.at(written, at + 1),
-                            Option.filter(() => letter === 's' || letter === 'j'),
-                            Option.flatMap((open) => String.indexOf(written, closing[open] ?? open, at + 2)),
-                            Option.match({
-                                onNone: () => [Option.none<FlagToken>(), written.length] as const,
-                                onSome: (end) => [Option.some<FlagToken>({ kind: letter === 'j' ? 'join' : 'split', value: written.slice(at + 2, end) }), end + 1] as const,
-                            }),
-                        ),
-                }),
-            ),
-        );
-        return Option.map(Option.all(parsed), (tokens): Flags => {
-            const has = (kind: FlagToken['kind']) => tokens.some((token) => token.kind === kind);
-            const valueOf = (kind: 'join' | 'split') => Array.findFirst(tokens, (token) => (token.kind === kind ? Option.some(token.value) : Option.none()));
-            return {
-                empty: Array.isReadonlyArrayEmpty(tokens),
-                join: valueOf('join'),
-                split: has('lines') ? Option.some('\n') : valueOf('split'),
-                casing: has('upper') ? Option.some('upper' as const) : Option.liftPredicate('lower' as const, () => has('lower')),
-                spread: has('spread'),
-            };
-        });
     }
 }
 
