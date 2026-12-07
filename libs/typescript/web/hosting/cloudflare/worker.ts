@@ -51,37 +51,44 @@ const NON_SECRET_MEMBERS = ['put', 'head', 'delete', 'list', 'idFromName', 'crea
 const configProviders = new WeakMap<object, ConfigProvider.ConfigProvider>();
 const isSecretsStore = (value: unknown): value is { readonly get: () => Promise<string> } => Predicate.isObject(value) && Predicate.hasProperty(value, 'get') && Predicate.isFunction(value.get) && value.get.length === 0 && NON_SECRET_MEMBERS.every((key) => !(key in value));
 const isPlainJsonValue = (value: unknown): boolean => Predicate.isNumber(value) || Predicate.isBoolean(value) || value === null || globalThis.Array.isArray(value) || (Predicate.isObject(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null));
-const envConfigProvider = (env: Cloudflare.Env): ConfigProvider.ConfigProvider =>
-    configProviders.getOrInsertComputed(env, () => {
-        const stringEnv: Record<string, string> = {};
-        const jsonEnv: Record<string, unknown> = {};
-        const secretBindings = new Map<string, { readonly get: () => Promise<string> }>();
-        for (const [key, value] of Object.entries(env)) {
-            if (Predicate.isString(value)) {
-                stringEnv[key] = value;
-            } else if (isSecretsStore(value)) {
-                secretBindings.set(key, value);
-            } else if (isPlainJsonValue(value)) {
-                jsonEnv[key] = value;
-            }
+const envConfigProvider = (env: Cloudflare.Env): ConfigProvider.ConfigProvider => {
+    const cached = configProviders.get(env);
+    if (cached !== undefined) {
+        return cached;
+    }
+    const stringEnv: Record<string, string> = {};
+    const jsonEnv: Record<string, unknown> = {};
+    const secretBindings = new Map<string, { readonly get: () => Promise<string> }>();
+    for (const [key, value] of Object.entries(env)) {
+        if (Predicate.isString(value)) {
+            stringEnv[key] = value;
+        } else if (isSecretsStore(value)) {
+            secretBindings.set(key, value);
+        } else if (isPlainJsonValue(value)) {
+            jsonEnv[key] = value;
         }
-        const base = ConfigProvider.fromEnvRecord(stringEnv).pipe(ConfigProvider.orElse(ConfigProvider.fromUnknown(jsonEnv)));
-        if (secretBindings.size === 0) {
-            return base;
-        }
-        const secretsProvider = ConfigProvider.make((path) => {
-            const key = path.map(String).join('_');
-            const binding = secretBindings.get(key);
-            if (binding === undefined) {
-                return Effect.undefined;
-            }
-            return Effect.tryPromise({
-                try: () => binding.get(),
-                catch: (cause) => new ConfigProvider.SourceError({ message: `Failed to read Secrets Store binding ${key}`, cause }),
-            }).pipe(Effect.map(ConfigProvider.makeValue));
-        });
-        return ConfigProvider.orElse(base, secretsProvider);
-    });
+    }
+    const base = ConfigProvider.fromEnvRecord(stringEnv).pipe(ConfigProvider.orElse(ConfigProvider.fromUnknown(jsonEnv)));
+    const provider =
+        secretBindings.size === 0
+            ? base
+            : ConfigProvider.orElse(
+                  base,
+                  ConfigProvider.make((path) => {
+                      const key = path.map(String).join('_');
+                      const binding = secretBindings.get(key);
+                      if (binding === undefined) {
+                          return Effect.undefined;
+                      }
+                      return Effect.tryPromise({
+                          try: () => binding.get(),
+                          catch: (cause) => new ConfigProvider.SourceError({ message: `Failed to read Secrets Store binding ${key}`, cause }),
+                      }).pipe(Effect.map(ConfigProvider.makeValue));
+                  }),
+              );
+    configProviders.set(env, provider);
+    return provider;
+};
 
 // --- [LIFECYCLE]
 
