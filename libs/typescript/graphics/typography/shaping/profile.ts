@@ -134,7 +134,7 @@ DRAW_FUNCS.setLineToFunc((x, y, data) => {
 DRAW_FUNCS.setQuadraticToFunc((cx, cy, x, y, data) => {
     appendCurve(OutlineTrace.from(data).contours.at(-1), [cx, cy], [x, y]);
 });
-DRAW_FUNCS.setCubicToFunc((c1x, c1y, c2x, c2y, x, y, data) => {
+DRAW_FUNCS.setCubicToFunc((...[c1x, c1y, c2x, c2y, x, y, data]) => {
     appendCurve(OutlineTrace.from(data).contours.at(-1), [c1x, c1y], [c2x, c2y], [x, y]);
 });
 DRAW_FUNCS.setClosePathFunc((data) => {
