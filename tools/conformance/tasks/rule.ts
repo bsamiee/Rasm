@@ -76,7 +76,7 @@ const selfContaminationViolations = (
             return own.length === 0 ? [] : selfInputs.map((fileset) => ({ project: node.name, id, own, item: fileset, folder: literalFolder(fileset) }));
         }),
     ];
-    return Array.dedupeWith(
+    return Array.dedupe(
         candidates.flatMap(({ project, id, own, item, folder }) =>
             own
                 .filter((base) => paths.isContained(posix.relative(base, folder)))
@@ -85,7 +85,6 @@ const selfContaminationViolations = (
                     message: `${id} hashes ${item} inside its own output ${base}, exclude outputs from its inputs`,
                 })),
         ),
-        (left, right) => left.sourceProject === right.sourceProject && left.message === right.message,
     );
 };
 
@@ -117,18 +116,15 @@ const aggregateDependents = (tasks: readonly Task[], dependencies: Record.Readon
     return tasks.flatMap(({ id, target }) => (dependencies[id] ?? []).flatMap((depended) => (forwardedBy.get(depended) ?? []).map((pattern) => ({ sourceProject: target.project, message: `${id} depends on ${depended}, which forwards run parameters to its tool targets, depend on ${pattern}` }))));
 };
 
-const inspectCacheable = (root: string, nxJson: NxJsonConfiguration, projectGraph: ProjectGraph, graph: TaskGraph, roots: ProjectRootMappings, cacheable: readonly Task[]) =>
-    cacheable.length === 0
-        ? Effect.succeed<readonly { readonly task: Task; readonly files: readonly string[]; readonly environment: readonly string[] }[]>([])
-        : Effect.gen(function* () {
-              const { externalReferences } = yield* Effect.tryPromise({
-                  try: () => getNxWorkspaceFilesFromContext(root, Record.fromEntries(roots), false),
-                  catch: (cause) => new Cause.UnknownError(cause, `Failed to query workspace files for ${root}`),
-              });
-              const { allWorkspaceFiles, projectFiles } = yield* Effect.fromNullishOr(externalReferences);
-              const plans = new HashPlanInspector(allWorkspaceFiles, projectFiles, root).inspectInputs(new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph)).getPlansReference(cacheable.map(Struct.get('id')), graph));
-              return yield* Effect.forEach(cacheable, (task) => Effect.map(Effect.fromNullishOr(plans[task.id]), ({ files, environment }) => ({ task, files, environment })));
-          });
+const inspectCacheable = Effect.fnUntraced(function* (root: string, nxJson: NxJsonConfiguration, projectGraph: ProjectGraph, graph: TaskGraph, roots: ProjectRootMappings, cacheable: readonly Task[]) {
+    const { externalReferences } = yield* Effect.tryPromise({
+        try: () => getNxWorkspaceFilesFromContext(root, Record.fromEntries(roots), false),
+        catch: (cause) => new Cause.UnknownError(cause, `Failed to query workspace files for ${root}`),
+    });
+    const { allWorkspaceFiles, projectFiles } = yield* Effect.fromNullishOr(externalReferences);
+    const plans = new HashPlanInspector(allWorkspaceFiles, projectFiles, root).inspectInputs(new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph)).getPlansReference(cacheable.map(Struct.get('id')), graph));
+    return yield* Effect.forEach(cacheable, (task) => Effect.map(Effect.fromNullishOr(plans[task.id]), ({ files, environment }) => ({ task, files, environment })));
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -157,14 +153,13 @@ const rule = createConformanceRule({
                     ),
                 }));
             const configured = cached.flatMap(({ node, target, configuration, id }) => Record.collect({ '': {}, ...configuration.configurations }, (named, options) => ({ node, target, configuration, id, label: createTaskId(node.name, target, named), options })));
-            const outputFolders = Array.dedupeWith(
+            const outputFolders = Array.dedupe(
                 configured.flatMap(({ node, target, id, label, options }) =>
                     getOutputsForTargetAndConfiguration({ project: node.name, target }, options, node)
                         .filter((output) => !output.startsWith('!'))
                         .map(literalFolder)
                         .map((base) => ({ owner: id, project: node.name, label, base })),
                 ),
-                (left, right) => left.owner === right.owner && left.label === right.label && left.base === right.base,
             );
             const writersByFolder = Array.groupBy(outputFolders, Struct.get('base'));
             const outputsByTask = Array.groupBy(outputFolders, Struct.get('label'));
