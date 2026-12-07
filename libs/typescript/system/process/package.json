@@ -19,7 +19,7 @@
     },
     "exports": {
         "./errno": "./errno.ts",
-        "./error": "./error.ts",
+        "./errors": "./errors.ts",
         "./run": "./run.ts",
         "./signal": "./signal.ts",
         "./spawn": "./spawn.ts",
@@ -32,7 +32,7 @@
         },
         "exports": {
             "./errno": "./dist/errno.js",
-            "./error": "./dist/error.js",
+            "./errors": "./dist/errors.js",
             "./run": "./dist/run.js",
             "./signal": "./dist/signal.js",
             "./spawn": "./dist/spawn.js",

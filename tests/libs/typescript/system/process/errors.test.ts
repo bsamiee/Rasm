@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { ExitError } from '@rasm/process/error';
+import { ExitError } from '@rasm/process/errors';
 import { Effect } from 'effect';
 import { TestSchema } from 'effect/testing';
 
@@ -36,17 +36,17 @@ describe(ExitError, () => {
         {
             name: 'signaled with stderr names signal and stderr',
             input: { command: 'worker', reason: { _tag: 'Signaled', signal: 'SIGKILL' }, stdout: 'partial', stderr: ' out of memory ' },
-            expected: 'worker killed by SIGKILL: out of memory',
+            expected: 'worker signaled SIGKILL: out of memory',
         },
         {
             name: 'signaled with blank stderr falls back to trimmed stdout',
             input: { command: 'worker', reason: { _tag: 'Signaled', signal: 'SIGTERM' }, stdout: '  last line \n', stderr: '  ' },
-            expected: 'worker killed by SIGTERM: last line',
+            expected: 'worker signaled SIGTERM: last line',
         },
         {
             name: 'signaled with empty output names signal only',
             input: { command: 'sleep 9', reason: { _tag: 'Signaled', signal: 'SIGTERM' }, stdout: '', stderr: '' },
-            expected: 'sleep 9 killed by SIGTERM',
+            expected: 'sleep 9 signaled SIGTERM',
         },
     ])('formats message and preserves raw streams for $name', ({ input, expected }) => {
         const error = ExitError.of(input);

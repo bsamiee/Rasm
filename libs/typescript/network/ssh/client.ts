@@ -1,6 +1,6 @@
 import * as NodeSocketServer from '@effect/platform-node/NodeSocketServer';
 import { ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
-import { ExitError } from '@rasm/process/error';
+import { ExitError } from '@rasm/process/errors';
 import { run } from '@rasm/process/run';
 import { spawn } from '@rasm/process/spawn';
 import { Array, Cause, Context, Duration, Effect, Equal, FileSystem, Function, Layer, Option, PartitionedSemaphore, Path, type PlatformError, Predicate, Record, Result, Schema, type Scope, Stream, TxHashMap } from 'effect';

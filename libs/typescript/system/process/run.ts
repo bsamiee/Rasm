@@ -1,7 +1,7 @@
 import { ATTR_PROCESS_COMMAND_LINE } from '@opentelemetry/semantic-conventions/incubating';
 import { Cause, Duration, Effect, Equal, Function, Match, Stream } from 'effect';
 import { ChildProcess, CommandLine } from 'effect/process';
-import { ExitError } from '#/error';
+import { ExitError } from '#/errors';
 import { spawn } from '#/spawn';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
