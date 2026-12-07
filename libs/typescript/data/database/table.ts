@@ -306,9 +306,14 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
     const load = (persist: boolean) => (rows: readonly SqlConnection.Row[]) =>
         Effect.filterMapEffect(rows, upgrade).pipe(
             Effect.tap((decoded) =>
-                Option.liftPredicate(decoded.filter((entry) => persist && entry.upgraded).map(Struct.get('row')), Array.isReadonlyArrayNonEmpty).pipe(
-                    Option.map((upgraded) => upsert({ rows: upgraded, kept: [] })),
-                    Effect.transposeOption,
+                Engine.Writes.pipe(
+                    Effect.serviceOption,
+                    Effect.flatMap((writes) =>
+                        Option.all([writes, Option.liftPredicate(decoded.filter((entry) => persist && entry.upgraded).map(Struct.get('row')), Array.isReadonlyArrayNonEmpty)]).pipe(
+                            Option.map(([service, upgraded]) => Effect.provideService(upsert({ rows: upgraded, kept: [] }), Engine.Writes, service)),
+                            Effect.transposeOption,
+                        ),
+                    ),
                 ),
             ),
         );

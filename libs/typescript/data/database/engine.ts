@@ -29,10 +29,11 @@ interface BatchContext extends RowContext {
     readonly insertInto: (body: string, returning: Statement.Fragment, conflict?: Statement.Fragment) => Statement.Statement<SqlConnection.Row>;
 }
 interface Writes {
+    readonly batched: boolean;
     readonly jsonField: (sql: SqlClient.SqlClient, field: string) => Statement.Fragment;
     readonly rowSource: (sql: SqlClient.SqlClient, body: string, order: Statement.Fragment) => Statement.Fragment;
-    readonly upsert: (context: BatchContext, body: string, set: readonly Column[]) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError, SqlClient.SqlClient | typeof Engine.Atomic.Identifier>;
-    readonly ensure: (context: BatchContext, body: string) => Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError, SqlClient.SqlClient | typeof Engine.Atomic.Identifier>;
+    readonly upsert: (context: BatchContext, body: string, set: readonly Column[]) => Array.NonEmptyReadonlyArray<Statement.Statement<SqlConnection.Row>>;
+    readonly ensure: (context: BatchContext, body: string) => Array.NonEmptyReadonlyArray<Statement.Statement<SqlConnection.Row>>;
 }
 interface Dialect {
     readonly transformQueryNames: (name: string) => string;
@@ -106,8 +107,7 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
         <Shape>() =>
         <const Key extends string>(key: Key) =>
             Context.Service<Key, Shape>(key);
-    static readonly Atomic = Engine.#capability<{ readonly batched: boolean }>()('@rasm/database/engine/Atomic');
-    static readonly Returning = Engine.#capability<Writes>()('@rasm/database/engine/Returning');
+    static readonly Writes = Engine.#capability<Writes>()('@rasm/database/engine/Writes');
     static readonly Search =
         Engine.#capability<
             (
@@ -133,10 +133,10 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
     // --- [OPERATIONS]
 
     static readonly atomic = Effect.fnUntraced(function* <const S extends Array.NonEmptyReadonlyArray<Statement.Statement<unknown>>>(statements: S) {
-        const [sql, { batched }] = yield* Effect.all([SqlClient.SqlClient, Engine.Atomic]);
+        const [sql, { batched }] = yield* Effect.all([SqlClient.SqlClient, Engine.Writes]);
         const transaction = yield* Effect.serviceOption(sql.transactionService);
         const batch = sql.batch(statements);
-        return yield* batched && Option.isNone(transaction) ? batch : sql.withTransaction(batch);
+        return yield* statements.length === 1 || (batched && Option.isNone(transaction)) ? batch : sql.withTransaction(batch);
     });
     static readonly fragments = Effect.fnUntraced(function* ({ name, columns, key }: Pick<Table, 'name' | 'columns' | 'key'>) {
         const [sql, { rows }] = yield* Effect.all([SqlClient.SqlClient, Engine]);
@@ -225,11 +225,11 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
             count: (where: WhereRules) => sql`SELECT COUNT(*) AS ${sql('count')} FROM ${table} WHERE ${predicate(where)}`,
             exists: (where: WhereRules) => sql`SELECT 1 AS ${sql('present')} FROM ${table} WHERE ${predicate(where)} LIMIT 1`,
             insert: (written: readonly Record.ReadonlyRecord<string, unknown>[]) => rows.insert(context, Formatter.formatJson(written), written),
-            upsert: (body: string, set: readonly Column[]) => Engine.Returning.use((writes) => writes.upsert(context.batch(writes), body, set)).pipe(Effect.map(Array.map(({ [aliases.inserted.value]: inserted, ...identity }: SqlConnection.Row) => ({ key: identity, inserted })))),
-            ensure: (body: string) => Engine.Returning.use((writes) => writes.ensure(context.batch(writes), body)),
+            upsert: (body: string, set: readonly Column[]) => Engine.Writes.use((writes) => Engine.atomic(writes.upsert(context.batch(writes), body, set))).pipe(Effect.map(Array.flatMap(Array.map(({ [aliases.inserted.value]: inserted, ...identity }: SqlConnection.Row) => ({ key: identity, inserted }))))),
+            ensure: (body: string) => Engine.Writes.use((writes) => Engine.atomic(writes.ensure(context.batch(writes), body))).pipe(Effect.map(Array.lastNonEmpty)),
             update: (where: WhereRules, patch: Record.ReadonlyRecord<string, string | number | null | undefined>) =>
                 Effect.andThen(
-                    Engine.Returning,
+                    Engine.Writes,
                     sql`UPDATE ${table} SET ${sql.csv(
                         writable.flatMap((entry) =>
                             Option.fromUndefinedOr(patch[entry.name]).pipe(
@@ -239,7 +239,7 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
                         ),
                     )} WHERE ${predicate(where)} RETURNING ${projection()}`,
                 ),
-            remove: (where: WhereRules) => Effect.andThen(Engine.Returning, sql`DELETE FROM ${table} WHERE ${predicate(where)} RETURNING ${projection()}`),
+            remove: (where: WhereRules) => Effect.andThen(Engine.Writes, sql`DELETE FROM ${table} WHERE ${predicate(where)} RETURNING ${projection()}`),
             search: (searchable: Option.Option.Value<Table['search']>, { text, limit, marks }: { readonly text: string; readonly limit: number; readonly marks?: { readonly open: string; readonly close: string } | undefined }) =>
                 Engine.Search.use((search) => search(context, { searchable, text, pattern: `%${text.replaceAll(/[\\%_]/gu, globalThis.String.raw`\$&`)}%`, marks: Option.fromUndefinedOr(marks), limit })).pipe(
                     Effect.map(Array.map(({ [aliases.rank.value]: rank, [aliases.highlight.value]: highlight, ...row }: SqlConnection.Row) => ({ row, rank, highlight }))),

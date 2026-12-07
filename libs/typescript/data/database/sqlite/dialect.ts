@@ -388,24 +388,23 @@ const searchRows: typeof Engine.Search.Service = ({ sql, name, table, prefix, ke
     );
 };
 const valueSource: Engine['Service']['rows']['valueSource'] = (sql, body) => sql`json_each(${body}) e`;
-const writes: typeof Engine.Returning.Service = {
+const writes: Omit<typeof Engine.Writes.Service, 'batched'> = {
     jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(`$.${Formatter.formatJson(field)}`))}`,
     rowSource: (sql, body) => sql`${valueSource(sql, body)} WHERE true`,
     upsert: ({ sql, table, prefix, order, onConflictDoNothing, element, keys, identity, insertInto, aliases }, body, set) => {
         const inserted = insertInto(body, sql`${identity}, ${sql.literal('1')} AS ${aliases.inserted}`, onConflictDoNothing);
         return Array.match(set, {
-            onEmpty: () => inserted,
+            onEmpty: () => Array.of(inserted),
             onNonEmpty: (updatable) => {
                 const offered = sql.csv(updatable.map(element));
-                const update = sql`UPDATE ${table} SET (${sql.csv(updatable.map(({ name }) => sql`${sql(name)}`))}) = (${offered}) FROM ${valueSource(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(updatable.map(({ name }) => sql`${prefix}${sql(name)}`))}) IS DISTINCT FROM (${offered}) RETURNING ${identity}, ${sql.literal('0')} AS ${aliases.inserted}`;
-                return Effect.map(Engine.atomic([inserted, update]), Array.flatten);
+                return [
+                    inserted,
+                    sql`UPDATE ${table} SET (${sql.csv(updatable.map(({ name }) => sql`${sql(name)}`))}) = (${offered}) FROM ${valueSource(sql, body)} WHERE (${keys(prefix)}) = (${order}) AND (${sql.csv(updatable.map(({ name }) => sql`${prefix}${sql(name)}`))}) IS DISTINCT FROM (${offered}) RETURNING ${identity}, ${sql.literal('0')} AS ${aliases.inserted}`,
+                ];
             },
         });
     },
-    ensure: ({ sql, table, prefix, order, onConflictDoNothing, keys, projection, insertInto }, body) => {
-        const found = sql`SELECT ${projection()} FROM ${table} WHERE (${keys()}) IN (SELECT ${order} FROM ${valueSource(sql, body)}) ORDER BY ${keys(prefix)}`;
-        return Effect.map(Engine.atomic([insertInto(body, sql.literal('1'), onConflictDoNothing), found]), Array.lastNonEmpty);
-    },
+    ensure: ({ sql, table, prefix, order, onConflictDoNothing, keys, projection, insertInto }, body) => [insertInto(body, sql.literal('1'), onConflictDoNothing), sql`SELECT ${projection()} FROM ${table} WHERE (${keys()}) IN (SELECT ${order} FROM ${valueSource(sql, body)}) ORDER BY ${keys(prefix)}`],
 };
 const rows: Omit<Engine['Service']['rows'], 'streaming'> = {
     element: (sql, { kind }, text) => (kind === 'blob' ? sql`unhex(${text})` : text),
@@ -484,7 +483,7 @@ const openConnection: NonNullable<Engine['Service']['open']> = (sql) =>
 const sqliteDialect = <const F extends boolean = true>(
     { config: { transformQueryNames = Function.identity, filename, readonly, readwrite } }: { readonly config: { readonly transformQueryNames?: ((name: string) => string) | undefined; readonly filename?: string; readonly readonly?: boolean | undefined; readonly readwrite?: boolean | undefined } },
     { reserved = [], streaming = false, transactional = true, batched = false, fulltext }: { readonly reserved?: readonly string[]; readonly streaming?: boolean; readonly transactional?: boolean; readonly batched?: boolean; readonly fulltext?: F } = {},
-): Effect.Effect<Context.Context<Engine | typeof Engine.Atomic.Identifier | typeof Engine.Returning.Identifier | (true extends F ? typeof Engine.Search.Identifier : never)>> => {
+): Effect.Effect<Context.Context<Engine | typeof Engine.Writes.Identifier | (true extends F ? typeof Engine.Search.Identifier : never)>> => {
     const searching = fulltext !== false;
     const open =
         readonly !== true &&
@@ -515,7 +514,7 @@ const sqliteDialect = <const F extends boolean = true>(
             const resolved = compiled.diff(live.tables.map(inspectTable));
             return yield* reconcile(live, sql, resolved, yield* resolved.populated);
         }),
-    }).pipe(Context.add(Engine.Atomic, { batched }), Context.add(Engine.Returning, writes));
+    }).pipe(Context.add(Engine.Writes, { ...writes, batched }));
     return Effect.succeed(Context.mergeAll(engine, ...(searching ? [Context.make(Engine.Search, searchRows)] : [])));
 };
 

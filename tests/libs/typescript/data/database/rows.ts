@@ -84,7 +84,7 @@ const epoch = DateTime.makeUnsafe('2026-01-01T00:00:00.000Z');
 const event = (id: string, tenant: number, seconds: number, kind: 'view' | 'buy' = 'view', note: string | null = null) => ({ id, tenant, at: DateTime.add(epoch, { seconds }), kind, note });
 const account = (id: string, email: string, deleted: boolean) => ({ id, email, deletedAt: deleted ? epoch : null, profile: { plan: 'pro' } });
 const named = Effect.map((found: readonly { readonly id: string }[]) => found.map(Struct.get('id')));
-const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof Engine.Atomic.Identifier | typeof Engine.Returning.Identifier>, store: Relational, options: { readonly exactReal?: boolean } = {}) => {
+const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier>, store: Relational, options: { readonly exactReal?: boolean } = {}) => {
     const exactReal = options.exactReal !== false;
     it.effect(
         'maps camelCase fields to snake_case columns in every statement form',

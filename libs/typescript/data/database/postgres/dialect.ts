@@ -447,7 +447,7 @@ const inspectCatalog = (sql: SqlClient.SqlClient) =>
 // --- [DIALECT]
 
 const formatConstraint: NonNullable<Engine['Service']['constraint']> = (sql, name, text) => sql`CONSTRAINT ${sql(name)} ${text}`;
-const writes: typeof Engine.Returning.Service = {
+const writes: Omit<typeof Engine.Writes.Service, 'batched'> = {
     jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(field))}`,
     rowSource: (sql, body, order) => sql`jsonb_array_elements(${body}) e(value) ORDER BY ${order}`,
     upsert: ({ sql, table, onConflictDoNothing, keys, identity, insertInto, aliases }, body, set) => {
@@ -456,12 +456,12 @@ const writes: typeof Engine.Returning.Service = {
         const conflict = Array.isReadonlyArrayNonEmpty(parts)
             ? sql`ON CONFLICT (${keys()}) DO UPDATE SET ${sql.csv(parts.map((part) => sql`${part} = excluded.${part}`))} WHERE (${sql.csv(parts.map((part) => sql`${table}.${part}`))}) IS DISTINCT FROM (${sql.csv(parts.map((part) => sql`excluded.${part}`))})`
             : onConflictDoNothing;
-        return insertInto(body, sql`WITH (OLD AS ${previous}) ${identity}, ${previous} IS NULL AS ${aliases.inserted}`, conflict);
+        return [insertInto(body, sql`WITH (OLD AS ${previous}) ${identity}, ${previous} IS NULL AS ${aliases.inserted}`, conflict)];
     },
     ensure: ({ sql, keys, projection, insertInto }, body) => {
         const outer = sql.literal('t.');
         const held = insertInto(body, sql.literal('*'), sql`ON CONFLICT (${keys()}) DO SELECT`);
-        return sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${projection(outer)} FROM held t ORDER BY ${keys(outer)}`;
+        return [sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${projection(outer)} FROM held t ORDER BY ${keys(outer)}`];
     },
 };
 const rows: Engine['Service']['rows'] = {
@@ -631,8 +631,7 @@ const postgresDialect = (client: SqlClient.Base & { readonly config: { readonly 
         Effect.cachedWithTTL(Effect.map(trigramNamespace(undefined), Struct.get('namespace')), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
         (extension) =>
             Context.make(Engine, { ...pgDdl, transformQueryNames: client.config.transformQueryNames ?? Function.identity, plan: planPg, exclusive: exclusive(singleConnection), rows }).pipe(
-                Context.add(Engine.Atomic, { batched }),
-                Context.add(Engine.Returning, writes),
+                Context.add(Engine.Writes, { ...writes, batched }),
                 Context.add(Engine.Search, searchPg(extension)),
                 Context.add(Engine.Tenant, (setting, value, effect) =>
                     client.withTransaction(
