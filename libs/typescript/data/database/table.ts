@@ -182,14 +182,11 @@ const define = <F extends Fields>(fields: F, options: TableOptions<F>, rename: (
     const implicit = foreignKeys
         .filter(({ columns }) => !orders.some((order) => Equal.equals(Array.take(order, columns.length), columns)))
         .map(({ columns }): Table['indexes'][number] => ({ keys: Array.map(columns, (column) => ({ column, casefold: false })), unique: false, include: [], where: [], method: 'btree', parts: columns }));
-    const toGenerated = (spec: { readonly from: keyof F & string; readonly path: Array.NonEmptyReadonlyArray<string> } | { readonly where: Where<F> }) =>
-        'where' in spec ? Column.Generated.Where({ where: parseConditions(spec.where, rename) }) : Column.Generated.Path({ ...spec, from: rename(spec.from), jsonPath: ['$', ...spec.path.map((segment) => Formatter.formatJson(segment))].join('.') });
     const columns = Record.map<keyof F & string, F[keyof F & string], Column>(fields, (schema, field) => {
         const name = rename(field);
-        const generated = options.generated?.[field];
         return Column.make(name, schema, {
             default: options.defaults?.[field],
-            generated: generated === undefined ? undefined : toGenerated(generated),
+            generated: UndefinedOr.map(options.generated?.[field], (spec: { readonly from: keyof F & string; readonly path: Array.NonEmptyReadonlyArray<string> } | { readonly where: Where<F> }) => ('where' in spec ? Column.Generated.Where({ where: parseConditions(spec.where, rename) }) : Column.Generated.Path({ ...spec, from: rename(spec.from), jsonPath: ['$', ...spec.path.map((segment) => Formatter.formatJson(segment))].join('.') }))),
             renamedFrom: UndefinedOr.map(options.renamed?.[field], rename),
             generation: Array.countBy(retired, Equal.equals(name)),
             retype: retypes.has(field),
@@ -319,12 +316,6 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
         );
     const queryAll = <Req extends Schema.Constraint, E, R>(Request: Req, execute: (request: Req['Encoded']) => Effect.Effect<readonly SqlConnection.Row[], E, R>, persist: boolean) =>
         Function.flow(Schema.encodeEffect(Request), Effect.flatMap(execute), Effect.flatMap(load(persist)), Effect.map(Array.map(Struct.get('row'))));
-    const openStream = Effect.fnUntraced(function* (request: (typeof SelectRequest)['Type']) {
-        const encoded = yield* encodeSelect(request);
-        const parts = yield* fragments;
-        const statement = buildSelect(parts, encoded);
-        return Stream.filterMapEffect(parts.streaming ? statement.stream : Stream.fromIterableEffect(statement), Function.flow(upgrade, Effect.map(Result.map(Struct.get('row')))));
-    });
     return {
         pickKey,
         insert: Function.flow(SqlSchema.findNonEmpty({ Request: Batch, Result: table.schema, execute: (encoded) => Effect.flatMap(fragments, (parts) => parts.insert(encoded)) }), Effect.catchTag('NoSuchElementError', Effect.die)),
@@ -344,7 +335,15 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
         remove: queryAll(SelectionCodec, (where) => Effect.flatMap(fragments, (parts) => parts.remove(where)), false),
         count: Function.flow(SqlSchema.findOne({ Request: SelectionCodec, Result: CountRow, execute: (where) => Effect.flatMap(fragments, (parts) => parts.count(where)) }), Effect.catchTag('NoSuchElementError', Effect.die), Effect.map(Struct.get('count'))),
         exists: Function.flow(SqlSchema.findOneOption({ Request: SelectionCodec, Result: Schema.Unknown, execute: (where) => Effect.flatMap(fragments, (parts) => parts.exists(where)) }), Effect.map(Option.isSome)),
-        stream: Function.flow(openStream, Stream.unwrap),
+        stream: Function.flow(
+            Effect.fnUntraced(function* (request: (typeof SelectRequest)['Type']) {
+                const encoded = yield* encodeSelect(request);
+                const parts = yield* fragments;
+                const statement = buildSelect(parts, encoded);
+                return Stream.filterMapEffect(parts.streaming ? statement.stream : Stream.fromIterableEffect(statement), Function.flow(upgrade, Effect.map(Result.map(Struct.get('row')))));
+            }),
+            Stream.unwrap,
+        ),
         resolver: SqlResolver.findById({
             Id: Schema.Struct(Record.fromIterableWith(keyEntries, ({ field, wire }) => [field, wire])).pipe(Schema.encodeKeys(Record.fromIterableWith(keyEntries, ({ field, entry }) => [field, entry.name]))),
             Result: table.schema,
