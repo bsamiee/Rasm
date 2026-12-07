@@ -12,10 +12,10 @@ const Timestamptz = Schema.Struct({
     year: Schema.FiniteFromString,
     month: Schema.FiniteFromString,
     day: Schema.FiniteFromString,
-    hours: Schema.FiniteFromString,
-    minutes: Schema.FiniteFromString,
-    seconds: Schema.FiniteFromString,
-    millis: Schema.FiniteFromString,
+    hour: Schema.FiniteFromString,
+    minute: Schema.FiniteFromString,
+    second: Schema.FiniteFromString,
+    millisecond: Schema.FiniteFromString,
     sign: Schema.Literals(['+', '-']),
     offsetHours: Schema.FiniteFromString,
     offsetMinutes: Schema.optional(Schema.FiniteFromString),
@@ -25,13 +25,13 @@ const Timestamptz = Schema.Struct({
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const timestamptz = /^(?<year>\d{4,})-(?<month>\d{2})-(?<day>\d{2}) (?<hours>\d{2}):(?<minutes>\d{2}):(?<seconds>\d{2})(?:\.(?<millis>\d{1,3})\d*)?(?<sign>[+-])(?<offsetHours>\d{2})(?::(?<offsetMinutes>\d{2})(?::(?<offsetSeconds>\d{2}))?)?(?<era> BC)?$/u;
+const timestamptz = /^(?<year>\d{4,})-(?<month>\d{2})-(?<day>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<millisecond>\d{1,3})\d*)?(?<sign>[+-])(?<offsetHours>\d{2})(?::(?<offsetMinutes>\d{2})(?::(?<offsetSeconds>\d{2}))?)?(?<era> BC)?$/u;
 const parsers = {
     [types.BOOL]: (value: string) => (value === 't' ? 1 : 0),
     [types.INT8]: types.types.bigint.parse,
     [types.TIMESTAMPTZ]: (value: string) =>
         Option.fromNullishOr(timestamptz.exec(value)?.groups).pipe(
-            Option.flatMap((groups) => Schema.decodeUnknownOption(Timestamptz)({ ...groups, millis: (groups['millis'] ?? '0').padEnd(3, '0') })),
+            Option.flatMap((groups) => Schema.decodeUnknownOption(Timestamptz)({ ...groups, millisecond: (groups['millisecond'] ?? '0').padEnd(3, '0') })),
             Option.flatMap(({ year, era, sign, offsetHours, offsetMinutes = 0, offsetSeconds = 0, ...parts }) =>
                 Option.map(DateTime.make({ ...parts, year: era === undefined ? year : 1 - year }), DateTime.subtract(Record.map({ hours: offsetHours, minutes: offsetMinutes, seconds: offsetSeconds }, Number.multiply(sign === '+' ? 1 : -1)))),
             ),
