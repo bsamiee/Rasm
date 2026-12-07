@@ -1,12 +1,5 @@
 {
     "name": "rasm",
-    "owner": {
-        "name": "Bardia Samiee"
-    },
-    "description": "Agent plugins for Rasm",
-    "interface": {
-        "displayName": "Rasm"
-    },
     "plugins": [
         {
             "name": "adobe",
@@ -69,10 +62,6 @@
             "source": "./plugins/codex/orchestration"
         },
         {
-            "name": "product",
-            "source": "./plugins/claude/product"
-        },
-        {
             "name": "python",
             "source": "./plugins/shared/python"
         },
@@ -132,5 +121,12 @@
             "name": "writing",
             "source": "./plugins/shared/writing"
         }
-    ]
+    ],
+    "owner": {
+        "name": "Bardia Samiee"
+    },
+    "description": "Agent plugins for Rasm",
+    "interface": {
+        "displayName": "Rasm"
+    }
 }
