@@ -25,16 +25,12 @@
         // --- [EFFECTTSGO]
 
         "effecttsgo/api-stability-leak": "off", // Effect v4 marks core modules (`Path`, `SqlClient`) unstable, which public wrappers expose
-        "effecttsgo/global-json": "off", // [WAVE_8_STAGING] Enforced as `error` in `tools/**` and `libs/typescript/documents/pdf/**`; flip to global `error` in Wave 8 after Waves 2-7 clear 32 hits across 19 prod files
         "effecttsgo/missing-concurrency-option": "off", // Sequential execution is the default `Effect.all` and `Effect.forEach` contract
         "effecttsgo/missing-pipeable-signature": "off", // Internal helpers take fixed arguments without dual pipeable overloads
         "effecttsgo/node-builtin-import": "off", // Enabled as `error` on isomorphic library override below; Node boundary modules import `node:` built-ins directly
         "effecttsgo/prefer-effect-array": "off", // Native `Array` methods stay idiomatic for plain synchronous transforms
-        "effecttsgo/prefer-effect-number": "off", // [WAVE_8_STAGING] Enforced as `error` in `tools/**` and `libs/typescript/documents/pdf/**`; flip to global `error` in Wave 8 after Waves 2-7 clear 37 prod + 10 test hits
-        "effecttsgo/prefer-effect-record": "off", // [WAVE_8_STAGING] Enforced as `error` in `tools/**` and `libs/typescript/documents/pdf/**`; flip to global `error` in Wave 8 after Waves 2-7 clear 60 prod + 100 test hits
         "effecttsgo/prefer-effect-string": "off", // Native `String` methods stay idiomatic for plain string operations
-        "effecttsgo/prefer-namespace-import": "off", // [WAVE_8_STAGING] Enforced as `error` in `tools/**` and `libs/typescript/documents/pdf/**`; flip to global `error` in Wave 8 after Waves 2-7 migrate 49 prod + 47 test hits to `import * as ...`
-        "effecttsgo/strict-effect-provide": "off", // [WAVE_8_STAGING] Enforced as `error` in `tools/**` and `libs/typescript/documents/pdf/**`; flip to global `error` in Wave 8 after Waves 2-7 clear 25 non-entry-point hits across 17 files
+        "effecttsgo/strict-effect-provide": "off", // Flags per-call layers (`LayerMap.get`, layers built from call arguments), which Effect provides where the call builds them
         "effecttsgo/yield-in-call-argument": "off", // Inline `yield*` arguments stay idiomatic in expression-oriented Effect generators
 
         // --- [ESLINT]
@@ -213,12 +209,13 @@
 
         // --- [RASM]
 
-        "rasm/no-aliased-binding": "off", // [WAVE_8_STAGING] Enforced as `error` in `tools/**` and `libs/typescript/documents/pdf/**`; flip to global `error` (non-test) in Wave 8 after Waves 2-7 clear 125 hits across 58 prod files
-        "rasm/no-else-if": "off", // [WAVE_8_STAGING] Enforced as `error` in `tools/**` and `libs/typescript/documents/pdf/**`; flip to global `error` in Wave 8 after Waves 2-7 clear 38 prod + 2 test hits
+        "rasm/no-aliased-binding": "error",
+        "rasm/no-else-if": "error",
         "rasm/no-eval-worker": "error",
         "rasm/no-readonly-type-literal-wrapper": "error",
-        "rasm/no-trivial-const-alias": "off", // [WAVE_8_STAGING] Enforced as `error` in `tools/**` and `libs/typescript/documents/pdf/**`; flip to global `error` in Wave 8 after Waves 2-7 clear 8 hits across 8 prod files
-        "rasm/prefer-schema-opaque": ["error", { "strict": false }], // [WAVE_8_STAGING] Baseline `Schema.Struct` enforced globally; strict mode (`TaggedStruct`/`StructWithRest`, static structs, `typeof *.cases.*.Type`) enforced in `tools/**` and `libs/typescript/documents/pdf/**` until Wave 8 clears 50 prod + 4 test hits
+        "rasm/no-trivial-const-alias": "error",
+        "rasm/prefer-schema-opaque": "error",
+        "rasm/single-export": "error",
 
         // --- [TYPESCRIPT]
 
@@ -280,13 +277,6 @@
             }
         },
         {
-            "files": ["**/libs/typescript/**/*.{ts,tsx}"],
-            "excludeFiles": ["**/tests/**", "**/libs/typescript/adobe/applications/**", "**/libs/typescript/ai/harness/policy/policy.ts"], // [WAVE_8_STAGING] Remove `policy.ts` exclusion once Wave 2-7 folds `Verdict` under `Policy`
-            "rules": {
-                "rasm/single-export": "error"
-            }
-        },
-        {
             "files": ["**/*.config.ts", "**/server/main.ts", "**/nx/*/plugin.ts", "**/version-actions.ts", "**/conformance/*/rule.ts", "**/tools/ast-grep/grammars/*.js", "**/tools/oxlint/plugin.ts"],
             "rules": {
                 "import/no-default-export": "off" // Loaders read default exports
@@ -304,7 +294,6 @@
                 "no-throw-literal": "off", // A refusal crosses the reply as the thrown record's fields, which an `Error` instance never stringifies
                 "prefer-named-capture-group": "off",
                 "prefer-object-has-own": "off",
-                "rasm/no-else-if": "off",
                 "require-unicode-regexp": "off",
                 "typescript/consistent-type-assertions": "off", // ES3 has no `Reflect.set`, and host interfaces hold no index signature an assignment writes through
                 "typescript/no-base-to-string": "off",
@@ -319,6 +308,7 @@
                 "unicorn/prefer-string-replace-all": "off"
             }
         },
+        { "files": ["**/version-actions.ts"], "rules": { "rasm/single-export": "off" } }, // Nx reads `afterAllProjectsVersioned` beside the default export
         { "files": ["**/worker.ts"], "rules": { "unicorn/require-post-message-target-origin": "off" } }, // Worker `postMessage` takes no `targetOrigin`
         { "files": ["**/*.d.ts"], "rules": { "import/unambiguous": "off" } }, // Declaration files never run, and an ambient `declare module` file must stay a script or it augments in place of declaring
         {
@@ -340,16 +330,7 @@
         {
             "files": ["**/*.test.ts", "**/*.spec.ts", "**/tests/**/*.ts"],
             "rules": {
-                "effecttsgo/async-function": "off", // Test runners take async callbacks
-                "effecttsgo/global-json": "off", // Test fixtures serialize JSON directly
-                "effecttsgo/strict-effect-provide": "off", // Test harnesses assemble layers per suite
-                "rasm/no-aliased-binding": "off" // Production-code restriction; test suites alias imported helpers
-            }
-        },
-        {
-            "files": ["**/main.ts", "**/cli.ts", "**/executor.ts", "**/generator.ts", "**/version-actions.ts", "**/plugin.ts", "**/rule.ts", "**/*.config.ts", "**/hooks/*.ts", "**/testing/**/*.ts"],
-            "rules": {
-                "effecttsgo/strict-effect-provide": "off" // Entry points, executors, generators, plugins, conformance rules, and test harnesses compose and provide layers at boundaries
+                "effecttsgo/async-function": "off" // Test runners take async callbacks
             }
         },
         {
@@ -392,14 +373,13 @@
             }
         },
         {
-            "files": ["**/*.js"], // Claude Code and Tree-sitter supply untyped arguments and globals to their scripts
+            "files": ["**/*.js"], // Claude Code and Tree-sitter run these scripts outside the workspace with untyped arguments and globals, where no package resolves
             "rules": {
                 "effecttsgo/async-function": "off",
                 "effecttsgo/global-json": "off",
                 "effecttsgo/prefer-effect-number": "off",
                 "effecttsgo/prefer-effect-record": "off",
                 "effecttsgo/strict-boolean-expressions": "off",
-                "rasm/no-else-if": "off",
                 "typescript/no-unsafe-argument": "off",
                 "typescript/no-unsafe-assignment": "off",
                 "typescript/no-unsafe-call": "off",
@@ -425,40 +405,6 @@
             "files": ["**/tools/ast-grep/grammars/*.js"],
             "rules": {
                 "no-underscore-dangle": "off" // Tree-sitter grammars name hidden rules `_x`
-            }
-        },
-        {
-            "files": ["**/tools/oxlint/**/*.ts", "**/tools/conformance/**/*.ts", "**/libs/typescript/documents/pdf/**/*.ts"], // [WAVE_8_STAGING] Full strict ruleset enforced today on refactored tools and new Wave 2A SDK
-            "excludeFiles": ["**/tests/**"],
-            "rules": {
-                "effecttsgo/global-json": "error",
-                "effecttsgo/prefer-effect-number": "error",
-                "effecttsgo/prefer-effect-record": "error",
-                "effecttsgo/prefer-namespace-import": "error",
-                "effecttsgo/strict-effect-provide": "error",
-                "rasm/no-aliased-binding": "error",
-                "rasm/no-else-if": "error",
-                "rasm/no-trivial-const-alias": "error",
-                "rasm/prefer-schema-opaque": ["error", { "strict": true }],
-                "rasm/single-export": "error"
-            }
-        },
-        {
-            "files": ["**/products/developer/nx/typescript/executors/check/executor.ts"], // [WAVE_8_STAGING] Remove once Wave 2-7 replaces `new Worker(..., { eval: true })`
-            "rules": {
-                "rasm/no-eval-worker": "off"
-            }
-        },
-        {
-            "files": ["**/libs/typescript/events/contracts/registry.ts"], // [WAVE_8_STAGING] Remove once Wave 2-7 replaces `node:https` with `effect/http` `HttpClient`
-            "rules": {
-                "effecttsgo/node-builtin-import": "off"
-            }
-        },
-        {
-            "files": ["**/libs/typescript/documents/pdf/document.ts"], // [WAVE_8_STAGING] Remove once Wave 2A Pass 2 replaces `range.start <= end && range.start >= 0` with `Number.between`
-            "rules": {
-                "effecttsgo/prefer-effect-number": "off"
             }
         }
     ]

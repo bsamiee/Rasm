@@ -1,4 +1,4 @@
-import { definePlugin, defineRule, type ESTree } from '@oxlint/plugins';
+import { definePlugin, defineRule, type ESTree, type Scope } from '@oxlint/plugins';
 import { Array, Function, Match, Option, Predicate, Record, Result } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,13 +18,12 @@ interface SchemaBindings {
 interface OpaquePendingEntry {
     readonly node: ESTree.Node;
     readonly name: string;
-    readonly messageId: 'preferOpaque' | 'preferStaticOpaque' | 'preferTaggedCase';
+    readonly messageId: 'preferOpaque' | 'preferStaticOpaque';
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STRUCT_CONSTRUCTORS = new Set(['Struct', 'TaggedStruct', 'StructWithRest']);
-const BASELINE_STRUCT_CONSTRUCTORS = new Set(['Struct']);
 const ALLOWED_STRUCT_CHAINS = new Set(['annotate', 'check', 'mapFields']);
 const STRUCT_PRESERVING_PIPE_STEPS = new Set(['annotate', 'brand', 'check', 'encodeKeys', 'mapFields']);
 const NON_ALIAS_IDENTIFIERS = new Set(['Infinity', 'NaN', 'undefined']);
@@ -137,19 +136,18 @@ const collectClassStaticStructs = (classDeclaration: ESTree.Class, bindings: Sch
           );
 };
 
-const collectModuleStructSchemas = (program: ESTree.Program, strict: boolean): { readonly structSchemas: ReadonlySet<string>; readonly staticStructSchemas: ReadonlySet<string> } => {
-    const constructors = strict ? STRUCT_CONSTRUCTORS : BASELINE_STRUCT_CONSTRUCTORS;
-    const bindings = collectSchemaBindings(program.body, constructors);
+const collectModuleStructSchemas = (program: ESTree.Program): { readonly structSchemas: ReadonlySet<string>; readonly staticStructSchemas: ReadonlySet<string> } => {
+    const bindings = collectSchemaBindings(program.body, STRUCT_CONSTRUCTORS);
     const hasSchema = bindings.namespaces.size > 0 || bindings.structFunctions.size > 0;
     const structSchemas = new Set(
         hasSchema
             ? moduleVariableDeclarations(program.body)
                   .filter((declaration) => declaration.kind === 'const')
                   .flatMap((declaration) => declaration.declarations)
-                  .flatMap((declarator) => (declarator.id.type === 'Identifier' && declarator.init !== null && isPlainStructSchema(declarator.init, bindings, constructors) && !containsSuspendCall(declarator.init) ? [declarator.id.name] : []))
+                  .flatMap((declarator) => (declarator.id.type === 'Identifier' && declarator.init !== null && isPlainStructSchema(declarator.init, bindings, STRUCT_CONSTRUCTORS) && !containsSuspendCall(declarator.init) ? [declarator.id.name] : []))
             : [],
     );
-    const staticStructSchemas = new Set(hasSchema && strict ? moduleClassDeclarations(program.body).flatMap((classDeclaration) => collectClassStaticStructs(classDeclaration, bindings, constructors)) : []);
+    const staticStructSchemas = new Set(hasSchema ? moduleClassDeclarations(program.body).flatMap((classDeclaration) => collectClassStaticStructs(classDeclaration, bindings, STRUCT_CONSTRUCTORS)) : []);
     return { structSchemas, staticStructSchemas };
 };
 
@@ -219,6 +217,12 @@ const isWorkerCallee = (callee: ESTree.Expression): boolean =>
 const isEvalProperty = (property: ESTree.ObjectPropertyKind): boolean =>
     property.type === 'Property' && !property.computed && ((property.key.type === 'Identifier' && property.key.name === 'eval') || (property.key.type === 'Literal' && property.key.value === 'eval')) && !(property.value.type === 'Literal' && property.value.value === false);
 
+const isStableBinding = (scope: Scope, identifier: ESTree.IdentifierReference): boolean =>
+    Option.fromUndefinedOr(scope.references.find((reference) => reference.identifier === identifier)).pipe(
+        Option.flatMapNullishOr((reference) => reference.resolved),
+        Option.match({ onNone: () => true, onSome: (variable) => variable.references.every((reference) => reference.init || !reference.isWrite()) }),
+    );
+
 const whenSome = <A>(option: Option.Option<A>, run: (value: A) => void): void => Option.match(option, { onNone: Function.constVoid, onSome: run });
 
 // --- [RULES]
@@ -261,14 +265,12 @@ const noReadonlyTypeLiteralWrapper = defineRule({
 const preferSchemaOpaque = defineRule({
     meta: {
         type: 'suggestion',
-        schema: [{ type: 'object', properties: { strict: { type: 'boolean' } }, additionalProperties: false }],
         docs: {
-            description: 'Prefer Schema.Opaque classes over Schema.Struct constants paired with typeof X.Type or a same-name interface, and avoid typeof X.cases.Y.Type cascades',
+            description: 'Prefer Schema.Opaque classes over Schema.Struct constants paired with typeof X.Type or a same-name interface',
         },
         messages: {
             preferOpaque: 'Declare `class {{name}} extends Schema.Opaque<{{name}}>()(...) {}` instead of pairing `const {{name}} = Schema.Struct(...)` with `typeof {{name}}.Type` or a duplicate interface.',
             preferStaticOpaque: 'Declare a `Schema.Opaque` class instead of pairing static `{{name}} = Schema.Struct(...)` with `typeof {{name}}.Type`.',
-            preferTaggedCase: 'Extract tagged union variants through `Data.TaggedEnum.Value` or `Schema.TaggedClass` instead of `typeof {{name}}.Type`.',
         },
     },
     createOnce: (context) => {
@@ -276,10 +278,6 @@ const preferSchemaOpaque = defineRule({
         const pending: OpaquePendingEntry[] = [];
         let structSchemas: ReadonlySet<string> = new Set();
         let staticStructSchemas: ReadonlySet<string> = new Set();
-        const isStrict = (): boolean => {
-            const first: unknown = context.options[0];
-            return !(Predicate.isReadonlyObject(first) && first['strict'] === false);
-        };
         const isKnownStruct = (name: string): boolean => structSchemas.has(name) || staticStructSchemas.has(name);
         const requireFields = (name: string) => {
             fieldsRequired.add(name);
@@ -295,7 +293,7 @@ const preferSchemaOpaque = defineRule({
                 pending.length = 0;
             },
             Program: (program) => {
-                ({ structSchemas, staticStructSchemas } = collectModuleStructSchemas(program, isStrict()));
+                ({ structSchemas, staticStructSchemas } = collectModuleStructSchemas(program));
             },
             MemberExpression: (node) => {
                 whenSome(!node.computed && node.property.type === 'Identifier' && node.property.name === 'fields' ? Option.filter(memberExpressionPath(node.object), isKnownStruct) : Option.none(), requireFields);
@@ -309,17 +307,14 @@ const preferSchemaOpaque = defineRule({
                 whenSome(Option.fromUndefinedOr(target), requireFields);
             },
             TSTypeQuery: (node) => {
-                const strict = isStrict();
                 const isUnionMemberAlias = node.parent.type === 'TSUnionType' && node.parent.parent.type === 'TSTypeAliasDeclaration';
                 const entry = Option.flatMap(node.exprName.type === 'TSQualifiedName' && node.exprName.right.name === 'Type' ? qualifiedNamePath(node.exprName.left) : Option.none(), (target) =>
                     Match.value({
                         directStruct: !isUnionMemberAlias && structSchemas.has(target),
-                        staticStruct: strict && !isUnionMemberAlias && staticStructSchemas.has(target),
-                        casesCascade: strict && /(?:^|\.)cases\.[^.]+$/u.test(target),
+                        staticStruct: !isUnionMemberAlias && staticStructSchemas.has(target),
                     }).pipe(
                         Match.when({ directStruct: true }, () => Option.some<OpaquePendingEntry>({ node, name: target, messageId: 'preferOpaque' })),
                         Match.when({ staticStruct: true }, () => Option.some<OpaquePendingEntry>({ node, name: target, messageId: 'preferStaticOpaque' })),
-                        Match.when({ casesCascade: true }, () => Option.some<OpaquePendingEntry>({ node, name: target, messageId: 'preferTaggedCase' })),
                         Match.orElse(Option.none<OpaquePendingEntry>),
                     ),
                 );
@@ -332,7 +327,7 @@ const preferSchemaOpaque = defineRule({
             },
             'Program:exit': () => {
                 pending
-                    .filter(({ name, messageId }) => messageId === 'preferTaggedCase' || !fieldsRequired.has(name))
+                    .filter(({ name }) => !fieldsRequired.has(name))
                     .forEach(({ node, name, messageId }) => {
                         context.report({ node, messageId, data: { name } });
                     });
@@ -395,10 +390,11 @@ const noAliasedBinding = defineRule({
     meta: {
         type: 'suggestion',
         docs: {
-            description: 'Disallow aliased import and export specifiers (`import/export { X as Y }`) in favor of direct names or namespace imports',
+            description: 'Disallow renamed import and export specifiers and namespace imports named apart from their module',
         },
         messages: {
-            aliasedImport: 'Avoid renaming `{{imported}}` to `{{local}}`; import the original name directly or use a namespace import (`import * as ...`).',
+            aliasedImport: 'Avoid renaming `{{imported}}` to `{{local}}`; import the original name directly.',
+            aliasedNamespace: 'Import the members `{{local}}` reads from `{{source}}` by name; a namespace import spells the module name it publishes.',
             aliasedExport: 'Avoid renaming `{{local}}` to `{{exported}}` on export; declare the symbol with its exported name directly.',
         },
     },
@@ -406,6 +402,13 @@ const noAliasedBinding = defineRule({
         ImportSpecifier: (node) => {
             const imported = exportedIdentifierName(node.imported);
             whenSome(Option.fromUndefinedOr(imported === node.local.name ? undefined : { imported, local: node.local.name }), (data) => context.report({ node, messageId: 'aliasedImport', data }));
+        },
+        ImportDeclaration: (node) => {
+            node.specifiers
+                .filter((specifier) => specifier.type === 'ImportNamespaceSpecifier' && !(specifier.local.name === node.source.value.split('/').at(-1) && /^\p{Lu}/u.test(specifier.local.name)))
+                .forEach((specifier) => {
+                    context.report({ node: specifier, messageId: 'aliasedNamespace', data: { local: specifier.local.name, source: node.source.value } });
+                });
         },
         ExportSpecifier: (node) => {
             const local = exportedIdentifierName(node.local);
@@ -458,7 +461,7 @@ const noTrivialConstAlias = defineRule({
     meta: {
         type: 'suggestion',
         docs: {
-            description: 'Disallow trivial `const a = b` identifier rebinding aliases',
+            description: 'Disallow `const a = b` aliases of a binding that is never reassigned',
         },
         messages: {
             trivialAlias: 'Avoid trivial alias `const {{alias}} = {{target}}`; reference `{{target}}` directly.',
@@ -468,7 +471,7 @@ const noTrivialConstAlias = defineRule({
         VariableDeclaration: (node) => {
             const declarators = node.kind === 'const' ? node.declarations : [];
             Array.filterMap(declarators, (declarator) =>
-                declarator.id.type === 'Identifier' && (declarator.id.typeAnnotation === null || declarator.id.typeAnnotation === undefined) && declarator.init?.type === 'Identifier' && !NON_ALIAS_IDENTIFIERS.has(declarator.init.name)
+                declarator.id.type === 'Identifier' && (declarator.id.typeAnnotation === null || declarator.id.typeAnnotation === undefined) && declarator.init?.type === 'Identifier' && !NON_ALIAS_IDENTIFIERS.has(declarator.init.name) && isStableBinding(context.sourceCode.getScope(declarator), declarator.init)
                     ? Result.succeed({ declarator, alias: declarator.id.name, target: declarator.init.name })
                     : Result.failVoid,
             ).forEach(({ declarator, alias, target }) => {

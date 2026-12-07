@@ -35,16 +35,20 @@ Type checking and linting split responsibilities with zero duplicate runs:
 - `max-depth` caps blocks at 3, `max-nested-callbacks` at 3, `max-params` at 6; `no-instanceof-builtins` includes DOM/Event with `useErrorIsError`
 - `import/no-nodejs-modules` blocks `node:*` imports across browser apps, Chrome extensions, `@rasm/web-ui`, `@rasm/media`, and `@rasm/overlay`
 - `vitest/no-standalone-expect` registers `it.effect`, `it.effect.each`, `it.live`, `it.live.each`, `it.scoped`, `it.scopedLive`, and `it.prop`
-- `rasm/single-export` requires one exported concept (`export { X };`) across `**/libs/typescript/**/*.{ts,tsx}` (excluding tests and Adobe apps)
+- `rasm/single-export` allows one exported name per module, off in `version-actions.ts`, where Nx reads `afterAllProjectsVersioned`
 
-Custom self-contained plugin `tools/oxlint/plugin.ts` (zero local relative imports, importing `{ definePlugin, defineRule, type ESTree }` from `@oxlint/plugins`):
+`tools/oxlint/plugin.ts` holds the `rasm` plugin and imports `@oxlint/plugins` and `effect` alone:
 
-| [INDEX] | [RULE]                                  | [BEHAVIOR]                                                               |
-| :-----: | :-------------------------------------- | :----------------------------------------------------------------------- |
-|  [01]   | `rasm/no-readonly-type-literal-wrapper` | Auto-fixes `Readonly<{ ... }>` wrappers to `readonly` property modifiers |
-|  [02]   | `rasm/prefer-schema-opaque`             | Enforces `Schema.Opaque` over `Schema.Struct` + `typeof X.Type` or iface |
-|  [03]   | `rasm/no-package-json-import`           | Blocks direct `package.json` imports in `**/*.config.{ts,mts,cts,mjs}`   |
-|  [04]   | `rasm/single-export`                    | Limits `libs/typescript/**` modules to one concept name per value/type   |
+| [INDEX] | [RULE]                                  | [BEHAVIOR]                                                                    |
+| :-----: | :-------------------------------------- | :---------------------------------------------------------------------------- |
+|  [01]   | `rasm/no-aliased-binding`               | Blocks renamed specifiers and namespace imports named apart from their module |
+|  [02]   | `rasm/no-else-if`                       | Blocks `else if` chains                                                       |
+|  [03]   | `rasm/no-eval-worker`                   | Blocks `new Worker(source, { eval: true })`                                   |
+|  [04]   | `rasm/no-package-json-import`           | Blocks direct `package.json` imports in `**/*.config.{ts,mts,cts,mjs}`        |
+|  [05]   | `rasm/no-readonly-type-literal-wrapper` | Auto-fixes `Readonly<{ ... }>` wrappers to `readonly` property modifiers      |
+|  [06]   | `rasm/no-trivial-const-alias`           | Blocks `const a = b` over a binding no statement reassigns                    |
+|  [07]   | `rasm/prefer-schema-opaque`             | Enforces `Schema.Opaque` over struct schemas read as `typeof X.Type` or iface |
+|  [08]   | `rasm/single-export`                    | Limits each module to one exported name across values and types               |
 
 ## [03]-[AST_GREP_AND_FORMATTING]
 
