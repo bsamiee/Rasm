@@ -3,10 +3,12 @@ import { Effect, Schema, Struct } from 'effect';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type AttributeValue = (typeof scalars)[number]['Type'] | { readonly _tag: 'list'; readonly values: readonly AttributeValue[] } | { readonly _tag: 'record'; readonly fields: Readonly<Record<string, AttributeValue>> };
-type Node<Tag extends string, Fields extends Schema.Struct.Fields> = Schema.Struct.Type<Fields> & { readonly _tag: Tag; readonly children: readonly Element[] };
-type Wire<Tag extends string, Fields extends Schema.Struct.Fields> = Schema.Struct.Encoded<Fields> & { readonly _tag: Tag; readonly children: readonly Encoded[] };
-type Element = Node<'container', typeof container> | Node<'control', typeof control> | Node<'option', typeof option>;
-type Encoded = Wire<'container', typeof container> | Wire<'control', typeof control> | Wire<'option', typeof option>;
+interface Branch<Tag extends string, Child> {
+    readonly _tag: Tag;
+    readonly children: readonly Child[];
+}
+type Element = (Schema.Struct.Type<typeof container> & Branch<'container', Element>) | (Schema.Struct.Type<typeof control> & Branch<'control', Element>) | (Schema.Struct.Type<typeof option> & Branch<'option', Element>);
+type Encoded = (Schema.Struct.Encoded<typeof container> & Branch<'container', Encoded>) | (Schema.Struct.Encoded<typeof control> & Branch<'control', Encoded>) | (Schema.Struct.Encoded<typeof option> & Branch<'option', Encoded>);
 interface OptionFromOptionalKeyLambda extends Struct.Lambda {
     <S extends Schema.Constraint>(self: S): Schema.OptionFromOptionalKey<S>;
     readonly '~lambda.out': this['~lambda.in'] extends Schema.Constraint ? Schema.OptionFromOptionalKey<this['~lambda.in']> : never;

@@ -231,7 +231,7 @@ class InterfaceMap extends Data.Class<{ readonly application: Application; reado
         const record = recordStats(read);
         const paired = matchMovedControls(shapes, stored, build);
         const seen = reconcileSeen(shapes, stored, paired, scope, build, record);
-        const missed = reconcileAbsent(shapes, stored, new Set(Record.values(paired)), last.scopes, scope, application.builds, read);
+        const missed = reconcileAbsent(shapes, { controls: stored, scopes: last.scopes }, new Set(Record.values(paired)), application.builds, { ...read, scope });
         const observed = { ...seen, ...missed };
         const controls = Record.filterMap(observed, ({ control, changes }) => (Option.isNone(build) && changes.some(Change.$is('Retired')) ? Result.failVoid : Result.succeed(control)));
         const pending = HashSet.fromIterable(
@@ -489,12 +489,10 @@ const reconcileSeen = (
 const conditionSubject = Element.Condition.matchOrElse({ value: ({ _tag, at }) => ({ _tag, at }) }, ({ _tag }) => ({ _tag }));
 const reconcileAbsent = (
     shapes: Record.ReadonlyRecord<string, unknown>,
-    stored: Container['controls'],
+    { controls: stored, scopes }: { readonly controls: Container['controls']; readonly scopes: Container['container']['scopes'] },
     moved: ReadonlySet<string>,
-    scopes: Container['container']['scopes'],
-    scope: (typeof Element.Observation.Type)['conditions'],
     builds: readonly string[],
-    { build, opened, truncated }: Pick<typeof Element.Observation.Type, 'build' | 'opened' | 'truncated'>,
+    { build, opened, truncated, scope }: Pick<typeof Element.Observation.Type, 'build' | 'opened' | 'truncated'> & { readonly scope: (typeof Element.Observation.Type)['conditions'] },
 ) => {
     const recent = Array.take(builds, 2);
     const absent = Record.filter(stored, (control, locator) => !Record.has(shapes, locator) && !moved.has(locator) && !Option.exists(control.retired, (under) => !recent.includes(under)));
