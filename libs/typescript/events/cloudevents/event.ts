@@ -1,5 +1,7 @@
-import { DateTime, Effect, Function, Match, Number, Option, Predicate, Record, Result, Schema, SchemaIssue, SchemaTransformation, Struct } from 'effect';
+import { ATTR_CLOUDEVENTS_EVENT_ID, ATTR_CLOUDEVENTS_EVENT_SOURCE, ATTR_CLOUDEVENTS_EVENT_SPEC_VERSION, ATTR_CLOUDEVENTS_EVENT_SUBJECT, ATTR_CLOUDEVENTS_EVENT_TYPE } from '@opentelemetry/semantic-conventions/incubating';
+import { Context, DateTime, Effect, Function, Match, Number, Option, Predicate, Record, References, Result, Schema, SchemaIssue, SchemaTransformation, Struct, Tracer } from 'effect';
 import { SecureRandom } from 'effect/crypto';
+import { Headers, HttpTraceContext } from 'effect/http';
 import { CloudEventError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -154,6 +156,83 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
 
     with<D = T>(patch: Partial<ConstructorParameters<typeof CloudEvent>[0]> & { readonly data?: Option.Option<D> }): Result.Result<CloudEvent<D>, CloudEventError> {
         return CloudEvent.of<D>({ ...this, ...patch });
+    }
+
+    // --- [TELEMETRY]
+
+    static readonly CurrentTraceState = Context.Reference<Option.Option<string>>('@rasm/cloudevents/event/CurrentTraceState', { defaultValue: Option.none });
+
+    get spanAttributes(): Record.ReadonlyRecord<string, string> {
+        return {
+            [ATTR_CLOUDEVENTS_EVENT_ID]: this.id,
+            [ATTR_CLOUDEVENTS_EVENT_SOURCE]: this.source,
+            [ATTR_CLOUDEVENTS_EVENT_SPEC_VERSION]: this.specversion,
+            [ATTR_CLOUDEVENTS_EVENT_TYPE]: this.type,
+            ...Record.getSomes({ [ATTR_CLOUDEVENTS_EVENT_SUBJECT]: Option.fromUndefinedOr(this.subject) }),
+        };
+    }
+
+    get traceContext() {
+        const extension = (name: string) =>
+            Record.get(this.extensions, name).pipe(
+                Option.filter(Predicate.isString),
+                Option.map((text) => text.trim()),
+                Option.filter(Predicate.isTruthy),
+            );
+        return {
+            parent: Option.flatMap(extension('traceparent'), (traceparent) => HttpTraceContext.w3c(Headers.fromInput({ traceparent }))),
+            traceState: extension('tracestate'),
+            baggage: Option.match(extension('baggage'), { onNone: HttpTraceContext.CurrentBaggage.defaultValue, onSome: HttpTraceContext.baggageFromHeader }),
+        };
+    }
+
+    get spanLink(): Option.Option<Tracer.SpanLink> {
+        return Option.map(this.traceContext.parent, (span) => ({ span, attributes: this.spanAttributes }));
+    }
+
+    injectTraceContext(): Effect.Effect<CloudEvent<T>> {
+        return Effect.gen({ self: this }, function* () {
+            const [enabled, disabled, span, traceState, baggage] = yield* Effect.all([References.TracerEnabled, Tracer.DisablePropagation, Effect.option(Effect.currentParentSpan), CloudEvent.CurrentTraceState, HttpTraceContext.CurrentBaggage]);
+            const traceparent = span.pipe(
+                Option.filter((current) => enabled && !disabled && !Context.get(current.annotations, Tracer.DisablePropagation)),
+                Option.map((current) => `00-${current.traceId.padStart(32, '0')}-${current.spanId.padStart(16, '0')}-${current.sampled ? '01' : '00'}`),
+            );
+            const additions = Record.getSomes({
+                traceparent,
+                tracestate: Option.flatMap(traceparent, () =>
+                    traceState.pipe(
+                        Option.map((text) => text.trim()),
+                        Option.filter(Predicate.isTruthy),
+                    ),
+                ),
+                baggage: Option.filter(Option.some(HttpTraceContext.baggageToHeader(baggage)), (header) => !disabled && header.length > 0),
+            });
+            return Result.getOrElse(this.with({ extensions: { ...this.extensions, ...additions } }), () => this);
+        });
+    }
+
+    withSpan<A, E, R>(name: string, effect: Effect.Effect<A, E, R>, options?: Tracer.SpanOptions) {
+        const { parent, traceState, baggage } = this.traceContext;
+        const explicit = options?.parent !== undefined || options?.root === true;
+        const links = options?.links ?? [];
+        const known = [...Option.toArray(Option.fromUndefinedOr(options?.parent)), ...links.map(Struct.get('span'))];
+        const linked = Option.filter(parent, (span) => explicit && !known.some((other) => other.traceId === span.traceId && other.spanId === span.spanId));
+        return effect.pipe(
+            Option.isSome(traceState) || (!explicit && Option.isSome(parent)) ? Effect.provideService(CloudEvent.CurrentTraceState, traceState) : Function.identity,
+            baggage.size > 0 ? Effect.provideService(HttpTraceContext.CurrentBaggage, baggage) : Function.identity,
+            Effect.withSpan(name, {
+                ...options,
+                attributes: { ...this.spanAttributes, ...options?.attributes },
+                ...Record.getSomes({ parent: Option.filter(parent, () => !explicit) }),
+                links: [
+                    ...links,
+                    ...linked.pipe(
+                        Option.map((span) => ({ span, attributes: {} })),
+                        Option.toArray,
+                    ),
+                ],
+            }),
+        );
     }
 }
 

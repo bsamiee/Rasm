@@ -27,7 +27,6 @@
         "./binding": "./binding.ts",
         "./http": "./http.ts",
         "./websocket": "./websocket.ts",
-        "./telemetry": "./telemetry.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -44,7 +43,6 @@
             "./binding": "./dist/binding.js",
             "./http": "./dist/http.js",
             "./websocket": "./dist/websocket.js",
-            "./telemetry": "./dist/telemetry.js",
             "./package.json": "./package.json"
         },
         "access": "public"
