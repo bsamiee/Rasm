@@ -39,7 +39,7 @@ Doppler configs, GitHub security, and Sparkle R2 credentials:
 ## [04]-[STACKS]
 
 Pulumi state and operations:
-- Pulumi state sits in Pulumi Cloud for `deploy` and local backend `file://~` for `install`
+- Pulumi state sits in Pulumi Cloud for `deploy` and local backend `file://$XDG_STATE_HOME/pulumi` (defaulting to `~/.local/state/pulumi`) for `install`
 - `nx codegen @rasm/infra` generates Hostinger and MinIO SDKs from Terraform providers listed in `nx.metadata.pulumi.packages`
 - `nx upgrade @rasm/infra` updates Terraform provider bridges, registry versions, and release assets in `nx.metadata.pulumi.assets` with digests
 - Operation `up` creates missing stacks, while `preview` and `destroy` require existing stacks

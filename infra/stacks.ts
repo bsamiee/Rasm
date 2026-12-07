@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-import { relative } from 'node:path';
+import { homedir } from 'node:os';
+import { join, relative } from 'node:path';
 import process from 'node:process';
+import { pathToFileURL } from 'node:url';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { readCachedProjectGraph, workspaceRoot } from '@nx/devkit';
 import { automation } from '@pulumi/pulumi';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Effect, Exit, FileSystem, flow, Option, type Path, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Config, Effect, Exit, FileSystem, flow, Option, type Path, Record, Schema, Struct } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import type { ChildProcessSpawner } from 'effect/process';
 import { hostingStacks } from '#/hosting-stack';
@@ -50,7 +52,8 @@ const stacks = Command.make(
         expectNoChanges: Flag.Boolean('expect-no-changes').pipe(Flag.withDefault(false)),
     },
     Effect.fnUntraced(function* ({ action, operation, stack, production, expectNoChanges }) {
-        const [fs, services] = yield* Effect.all([FileSystem.FileSystem, Effect.context<FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner>()]);
+        const [fs, stateHome, services] = yield* Effect.all([FileSystem.FileSystem, Config.NonEmptyString('XDG_STATE_HOME').pipe(Config.withDefault(join(homedir(), '.local', 'state'))), Effect.context<FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner>()]);
+        const localBackend = join(stateHome, 'pulumi');
         const deploy = action === 'deploy' ? Option.some({ production, rows: yield* Effect.flatMap(read('deploy'), Schema.decodeEffect(Deployed)) }) : Option.none();
         const root = relative(workspaceRoot, process.cwd()) || '.';
         const programs = Option.match(deploy, {
@@ -65,6 +68,7 @@ const stacks = Command.make(
         const groups = yield* process.cwd() === import.meta.dirname ? programs : hosted;
         const selected = groups.map((group) => group.filter(({ stackName }) => Option.match(stack, { onNone: () => true, onSome: (name) => name === stackName })));
         yield* Effect.when(new Cause.NoSuchElementError(`${manifest.name} runs ${Option.match(stack, { onNone: () => 'no stack', onSome: (name) => `no stack named ${name}` })} for ${process.cwd()}, its stacks are ${groups.flat().map(Struct.get('stackName')).join(', ')}`), Effect.succeed(selected.flat().length === 0));
+        yield* Effect.when(fs.makeDirectory(localBackend, { recursive: true }), Effect.succeed(Option.isNone(deploy)));
         yield* Effect.forEach(
             operation === 'destroy' ? selected.toReversed() : selected,
             flow(
@@ -78,7 +82,7 @@ const stacks = Command.make(
                             const settings = {
                                 program: () => Effect.runPromiseWith(services)<Readonly<Record<string, unknown>>, Effect.Error<typeof program>>(program),
                                 workDir,
-                                envVars: Option.match(deploy, { onNone: () => ({ PULUMI_BACKEND_URL: 'file://~', PULUMI_CONFIG_PASSPHRASE: '' }), onSome: ({ rows }) => ({ ...rows, DOPPLER_TOKEN: rows.DOPPLER_IAC_TOKEN }) }),
+                                envVars: Option.match(deploy, { onNone: () => ({ PULUMI_BACKEND_URL: pathToFileURL(localBackend).href, PULUMI_CONFIG_PASSPHRASE: '' }), onSome: ({ rows }) => ({ ...rows, DOPPLER_TOKEN: rows.DOPPLER_IAC_TOKEN }) }),
                                 projectSettings: { name: manifest.name.replace('@', '').replace('/', '-'), runtime: 'nodejs', main: import.meta.dirname },
                             } satisfies automation.LocalWorkspaceOptions;
                             const workspace = yield* Effect.tryPromise({ try: () => automation.LocalWorkspace.create(settings), catch: failed });

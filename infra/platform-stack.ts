@@ -339,7 +339,7 @@ const nixCached = (machine: Machine, { name, kept, repositories }: Data.TaggedEn
             github: {
                 issuer: 'https://token.actions.githubusercontent.com',
                 audience: `https://${address}`,
-                rules: [{ bound_claims: { repository: [...repositories], ref: ['refs/heads/main'] }, scopes: ['read', 'write'] }],
+                rules: [{ bound_claims: { repository: [...repositories], ref: ['refs/heads/main', 'refs/heads/update/*'] }, scopes: ['read', 'write'] }],
             },
         },
     };
@@ -361,6 +361,7 @@ const nixCached = (machine: Machine, { name, kept, repositories }: Data.TaggedEn
                 'NIKS3_SIGN_KEY_PATHS=/run/signing-key',
                 'NIKS3_OIDC_CONFIG=/run/oidc.json',
                 `NIKS3_CACHE_URL=https://${address}`,
+                'NIKS3_CACHE_PRIORITY=50',
                 'NIKS3_ENABLE_READ_PROXY=true',
                 'NIKS3_READ_REDIRECT_TTL=15m',
                 'NIKS3_ABORT_INCOMPLETE_UPLOADS_DAYS=0',
@@ -392,18 +393,19 @@ const nixCached = (machine: Machine, { name, kept, repositories }: Data.TaggedEn
         'EOF',
         `install -m 644 /dev/stdin "/etc/systemd/system/${unit}.timer" <<'EOF'`,
         '[Unit]',
-        `Description=Weekly garbage collection for ${name} binary cache`,
+        `Description=Daily garbage collection for ${name} binary cache`,
         '[Timer]',
-        'OnCalendar=Sun *-*-* 03:00 UTC',
+        'OnCalendar=*-*-* 03:00 UTC',
         'RandomizedDelaySec=1800',
         'Persistent=true',
         '[Install]',
         'WantedBy=timers.target',
         'EOF',
         'systemctl daemon-reload',
-        `systemctl enable --now ${unit}.timer`,
+        `systemctl enable ${unit}.timer`,
+        `systemctl restart ${unit}.timer`,
     ].join('\n');
-    const gc = new remote.Command(`${machine.name}-${unit}`, { connection: { host: machine.name }, addPreviousOutputInEnv: false, logging: 'stderr', create: gcInstalled, update: gcInstalled, delete: gcRemoved, triggers: [`${name}:${port}:${hours}`] }, { dependsOn: [serving] });
+    const gc = new remote.Command(`${machine.name}-${unit}`, { connection: { host: machine.name }, addPreviousOutputInEnv: false, logging: 'stderr', create: gcInstalled, update: gcInstalled, delete: gcRemoved, triggers: [hash('sha256', gcInstalled)] }, { dependsOn: [serving], deleteBeforeReplace: true });
     return { [name]: all([serving.urn, gc.id]).apply(() => `https://${address}`) };
 };
 
