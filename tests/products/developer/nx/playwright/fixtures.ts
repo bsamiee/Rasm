@@ -1,12 +1,9 @@
-import * as NxTesting from '@rasm/testing/nx';
+import type { Workspace } from '@rasm/testing/nx';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const it = NxTesting.it.extend('modules', { auto: true }, ({ workspace }) => {
-    workspace.install(import.meta.resolve('@playwright/test/package.json'));
-    workspace.write({ 'package.json': '{"name":"repo","workspaces":["apps/*"]}', 'package-lock.json': '{}' });
-});
+const installPlaywright = (workspace: Workspace) => workspace.install(import.meta.resolve('@playwright/test/package.json')).write({ 'package.json': '{"name":"repo","workspaces":["apps/*"]}', 'package-lock.json': '{}' });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { it };
+export { installPlaywright };

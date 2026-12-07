@@ -1,10 +1,11 @@
 import { existsSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-playwright';
+import { it } from '@rasm/testing/nx';
 import { Option, Predicate, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
-import * as Fixtures from '#/fixtures';
+import { installPlaywright } from '#/fixtures';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,8 +14,8 @@ const encodeJson = (value: unknown) => Option.getOrElse(Schema.encodeOption(Json
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = Fixtures.it.extend('e2e', { auto: true }, ({ workspace }) => {
-    workspace.write({ 'docs/guide.md': '# Guide\n', 'apps/e2e/package.json': '{"name":"e2e"}' });
+it.beforeEach(({ workspace }) => {
+    installPlaywright(workspace).write({ 'docs/guide.md': '# Guide\n', 'apps/e2e/package.json': '{"name":"e2e"}' });
     vi.stubEnv('PW_TARGET', 'serve');
 });
 

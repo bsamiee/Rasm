@@ -1,8 +1,9 @@
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-playwright';
+import { it } from '@rasm/testing/nx';
 import { Array, Filter, Option, Order, pipe, Predicate, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { it } from '#/fixtures';
+import { installPlaywright } from '#/fixtures';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,6 +26,10 @@ const waits = (graph: ProjectGraph) =>
     );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+it.beforeEach(({ workspace }) => {
+    installPlaywright(workspace);
+});
 
 describe('test dependencies on webServer tasks', () => {
     it('waits until ready for the Nx task a reused webServer row runs, in each form a package manager spells it', async ({ workspace }) => {

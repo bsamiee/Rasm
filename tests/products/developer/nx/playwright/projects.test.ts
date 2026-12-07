@@ -1,14 +1,14 @@
 import plugin from '@rasm/nx-playwright';
-import { taskGraph } from '@rasm/testing/nx';
+import { it, taskGraph } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
-import { it } from '#/fixtures';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isFabricatedTag = (tag: string) => tag.startsWith('host:') || tag.startsWith('technology:');
+import { installPlaywright } from '#/fixtures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+it.beforeEach(({ workspace }) => {
+    installPlaywright(workspace);
+});
 
 describe('projects test joins', () => {
     it('infers a browser suite from each config file name playwright test loads, only where a project.json or a package.json the workspaces list sits beside it, with zero host:* tags', async ({ workspace }) => {
@@ -31,9 +31,15 @@ describe('projects test joins', () => {
             })
             .graph(plugin);
 
-        expect(Record.fromEntries(Record.values(graph.nodes).map(({ data: { root, targets = {}, tags = [], metadata } }) => [root, { suite: 'test' in targets, playwright: metadata?.technologies?.includes('playwright') === true, fabricatedTags: tags.filter(isFabricatedTag) }]))).toStrictEqual(
-            Record.fromEntries(['apps/ts', 'apps/js', 'apps/mts', 'apps/mjs', 'apps/cts', 'tools/cjs'].map((root) => [root, { suite: true, playwright: true, fabricatedTags: [] }])),
-        );
+        expect({
+            projects: Record.fromEntries(Record.values(graph.nodes).map(({ data: { root, targets = {}, metadata } }) => [root, { suite: 'test' in targets, playwright: metadata?.technologies?.includes('playwright') === true }])),
+            fabricatedTags: Record.values(graph.nodes)
+                .flatMap(({ data: { tags = [] } }) => tags)
+                .filter((tag) => tag.startsWith('host:') || tag.startsWith('technology:')),
+        }).toStrictEqual({
+            projects: Record.fromEntries(['apps/ts', 'apps/js', 'apps/mts', 'apps/mjs', 'apps/cts', 'tools/cjs'].map((root) => [root, { suite: true, playwright: true }])),
+            fabricatedTags: [],
+        });
     });
 
     it('runs test after the build of each project the suite depends on, and after no storybook build', async ({ workspace }) => {

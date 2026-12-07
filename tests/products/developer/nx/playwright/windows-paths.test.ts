@@ -1,8 +1,8 @@
 import plugin from '@rasm/nx-playwright';
-import { unportable } from '@rasm/testing/nx';
+import { it, unportable } from '@rasm/testing/nx';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import * as Fixtures from '#/fixtures';
+import { installPlaywright } from '#/fixtures';
 
 vi.mock(import('node:path'), async (actual) => {
     const { windows } = await import('@rasm/testing/path');
@@ -15,8 +15,8 @@ const Planned = Schema.Struct({ command: Schema.String, env: Schema.optionalKey(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = Fixtures.it.extend('e2e', { auto: true }, ({ workspace }) => {
-    workspace.write({
+it.beforeEach(({ workspace }) => {
+    installPlaywright(workspace).write({
         'tsconfig.base.json': '{}',
         'tsconfig.shared.json': '{"extends":"./tsconfig.base.json"}',
         'tools/pw/base.js': 'module.exports = {};\n',

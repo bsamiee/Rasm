@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import plugin from '@rasm/nx-playwright';
+import { it } from '@rasm/testing/nx';
 import { Option, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
-import * as Fixtures from '#/fixtures';
+import { installPlaywright } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -17,8 +18,8 @@ const config = (outputDir: string, reporter = "[['list']]") => `module.exports =
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = Fixtures.it.extend('e2e', { auto: true }, ({ workspace }) => {
-    workspace.write({ 'apps/e2e/package.json': '{"name":"e2e"}', 'apps/e2e/smoke.spec.js': drawn('smoke'), 'apps/e2e/store.media.js': drawn('tile') });
+it.beforeEach(({ workspace }) => {
+    installPlaywright(workspace).write({ 'apps/e2e/package.json': '{"name":"e2e"}', 'apps/e2e/smoke.spec.js': drawn('smoke'), 'apps/e2e/store.media.js': drawn('tile') });
 });
 
 describe('pack of config projects whose own outputDir sits under outputPath', () => {

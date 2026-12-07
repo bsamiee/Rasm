@@ -2,10 +2,10 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-playwright';
-import type { Workspace } from '@rasm/testing/nx';
+import { it, type Workspace } from '@rasm/testing/nx';
 import { Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import * as Fixtures from '#/fixtures';
+import { installPlaywright } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,8 +19,8 @@ const hashed = (workspace: Workspace, graph: ProjectGraph, { versions = INSTALLE
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = Fixtures.it.extend('e2e', { auto: true }, ({ workspace }) => {
-    workspace.write({
+it.beforeEach(({ workspace }) => {
+    installPlaywright(workspace).write({
         'package.json': '{"name":"repo","workspaces":["apps/*","libs/*"]}',
         'docs/guide.md': '# Guide\n',
         'tools/pw/base.js': 'module.exports = {};\n',
