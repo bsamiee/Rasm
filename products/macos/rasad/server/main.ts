@@ -1,6 +1,6 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { ApplicationTools } from '@rasm/application-tools/toolkit';
+import { AutomationTools } from '@rasm/automation-tools/toolkit';
 import { Host } from '@rasm/darwin/host';
 import { Job } from '@rasm/darwin/launchd';
 import { UnifiedLog } from '@rasm/darwin/log';
@@ -22,12 +22,12 @@ Effect.gen(function* () {
     return yield* Cli.serve({
         manifest: { description: manifest.description, version, identifier },
         instructions: ['Rasad drives applications on this Mac that no dedicated MCP server claims: windows, dialogs, menus, documents, and scripting dictionaries. Use its tools for work in them in place of osascript and System Events.'],
-        settings: ApplicationTools.settings,
+        settings: AutomationTools.settings,
         address,
         descriptors,
         gracefulShutdownTimeout: exitWindow,
         provider: preferences,
-        app: ApplicationTools.layer().pipe(Layer.provideMerge(ApplicationCatalog.layer(ApplicationCatalog.fromInstallations)), Layer.provideMerge(application)),
+        app: AutomationTools.layer().pipe(Layer.provideMerge(ApplicationCatalog.layer(ApplicationCatalog.fromInstallations)), Layer.provideMerge(application)),
         ending: ended,
     });
 }).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Job.layer, Host.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto)), UnifiedLog, KernelStatistics), layer)), runMain({ teardown: NodeTelemetry.teardown }));

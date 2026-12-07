@@ -3,8 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Target } from '@rasm/application-tools/target';
-import { ApplicationTools } from '@rasm/application-tools/toolkit';
+import { Target } from '@rasm/automation-tools/target';
+import { AutomationTools } from '@rasm/automation-tools/toolkit';
 import { Host } from '@rasm/darwin/host';
 import { Job } from '@rasm/darwin/launchd';
 import { UnifiedLog } from '@rasm/darwin/log';
@@ -55,7 +55,7 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
         return yield* Effect.transposeOption(found.pipe(Option.map(({ file: path, postscriptName }) => files.readFile(path).pipe(Effect.bindTo('data'), Effect.map(Struct.assign({ postscriptName }))))));
     }, Effect.scoped);
     return Layer.merge(
-        ApplicationTools.layer({
+        AutomationTools.layer({
             descriptions: {
                 applications: 'a product code or name opens the Beta of an Adobe product, and a year release opens by its listed name',
                 view: 'object renders a document, page, spread, page item, artboard, layer, composition, or sequence through the linked plugin of the target, without a window',
@@ -104,7 +104,7 @@ Effect.gen(function* () {
             'InDesign adds document and typography tools while its plugin is linked.',
             Native.instruction,
         ],
-        settings: [...ApplicationTools.settings, Applications.Registry],
+        settings: [...AutomationTools.settings, Applications.Registry],
         address,
         descriptors,
         gracefulShutdownTimeout: exitWindow,

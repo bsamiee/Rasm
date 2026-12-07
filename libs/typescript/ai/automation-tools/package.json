@@ -1,12 +1,12 @@
 {
-    "name": "@rasm/application-tools",
+    "name": "@rasm/automation-tools",
     "version": "0.1.0",
     "description": "MCP tools driving Mac applications through an automation server",
     "license": "MIT",
     "repository": {
         "type": "git",
         "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/ai/tools/applications"
+        "directory": "libs/typescript/ai/automation-tools"
     },
     "files": [
         "dist/**/*.js",

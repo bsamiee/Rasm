@@ -51,7 +51,7 @@
             "path": "./libs/typescript/web/media"
         },
         {
-            "path": "./libs/typescript/ai/protocol/mcp"
+            "path": "./libs/typescript/ai/mcp"
         },
         {
             "path": "./infra"
@@ -72,7 +72,7 @@
             "path": "./tests/libs/typescript/network/ssh"
         },
         {
-            "path": "./tests/libs/typescript/ai/protocol/mcp"
+            "path": "./tests/libs/typescript/ai/mcp"
         },
         {
             "path": "./tests/support/typescript"
@@ -321,7 +321,7 @@
             "path": "./libs/typescript/ai/harness/claude-code"
         },
         {
-            "path": "./libs/typescript/ai/tools/applications"
+            "path": "./libs/typescript/ai/automation-tools"
         },
         {
             "path": "./libs/typescript/ai/tools/typography"

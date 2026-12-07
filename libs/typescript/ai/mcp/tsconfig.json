@@ -1,0 +1,24 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "types": ["node"]
+    },
+    "include": ["**/*.ts"],
+    "references": [
+        {
+            "path": "../../observability/telemetry"
+        },
+        {
+            "path": "../../data/search"
+        },
+        {
+            "path": "../../network/rpc"
+        },
+        {
+            "path": "../protocol/report"
+        },
+        {
+            "path": "../../data/database"
+        }
+    ]
+}

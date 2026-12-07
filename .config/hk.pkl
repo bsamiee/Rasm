@@ -313,7 +313,7 @@ steps {
       glob =
         List(
           "libs/swift/macos/**/*.swift",
-          "libs/typescript/{macos,ai/tools/applications,adobe/applications,adobe/platform}/**/*.{ts,tsx,mts,cts}",
+          "libs/typescript/{macos,ai/automation-tools,adobe/applications,adobe/platform}/**/*.{ts,tsx,mts,cts}",
           "products/{macos/rasad,apps/adobe}/**/*.{swift,ts,tsx,mts,cts}",
           "tests/libs/swift/macos/**/*.swift",
           "tests/libs/typescript/{macos,adobe}/**/*.{ts,tsx,mts,cts}",

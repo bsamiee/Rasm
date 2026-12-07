@@ -78,10 +78,10 @@ class State extends Data.Class<{
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Key = Context.Reference<State>('@rasm/application-tools/target/Target', {
+const Key = Context.Reference<State>('@rasm/automation-tools/target/Target', {
     defaultValue: () => new State({ held: Option.none(), named: Option.none(), attached: HashSet.empty(), seen: HashMap.empty(), holds: [], opened: HashSet.empty() }),
 });
-class Watches extends Context.Service<Watches, (instance: Instance['instance']) => Effect.Effect<typeof Instance.Watched.Type, Unwatched>>()('@rasm/application-tools/target/Watches') {
+class Watches extends Context.Service<Watches, (instance: Instance['instance']) => Effect.Effect<typeof Instance.Watched.Type, Unwatched>>()('@rasm/automation-tools/target/Watches') {
     static readonly layer: Layer.Layer<Watches, never, AutomationClient | ApplicationCatalog | Server> = Layer.effect(
         Watches,
         Effect.gen(function* () {

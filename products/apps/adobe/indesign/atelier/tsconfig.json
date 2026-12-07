@@ -17,13 +17,13 @@
             "path": "../../../../../libs/typescript/adobe/platform/object-model"
         },
         {
-            "path": "../../../../../libs/typescript/adobe/applications/indesign"
+            "path": "../../../../../libs/typescript/ai/mcp"
         },
         {
             "path": "../../../../../libs/typescript/macos/automation"
         },
         {
-            "path": "../../../../../libs/typescript/ai/protocol/mcp"
+            "path": "../../../../../libs/typescript/adobe/applications/indesign"
         }
     ]
 }

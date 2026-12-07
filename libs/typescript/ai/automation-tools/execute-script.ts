@@ -13,7 +13,7 @@ import type { Tools } from '#/tools';
 const Script = Context.Reference<{
     readonly description: string;
     readonly run: (aim: Effect.Success<typeof Target.current>, code: string) => Effect.Effect<{ readonly result: Option.Option<Schema.Json>; readonly written?: typeof Action.Written.Type; readonly released?: Error }, Error, AutomationClient>;
-}>('@rasm/application-tools/execute-script/Script', {
+}>('@rasm/automation-tools/execute-script/Script', {
     defaultValue: () => ({
         description: 'code is the direct parameter of the script command in the target dictionary',
         run: Effect.fnUntraced(function* ({ row, live }, code) {

@@ -4,7 +4,7 @@ import { PreferencesFolder } from '@rasm/adobe-installation/preferences';
 import { ProductRegistry } from '@rasm/adobe-installation/registry';
 import { readToolCatalog } from '@rasm/adobe-installation/tool-catalog';
 import { Report } from '@rasm/agent-report';
-import { Target } from '@rasm/application-tools/target';
+import { Target } from '@rasm/automation-tools/target';
 import { readShortcuts as illustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';

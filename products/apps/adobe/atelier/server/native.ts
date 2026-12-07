@@ -1,5 +1,5 @@
 import { Report } from '@rasm/agent-report';
-import { Target } from '@rasm/application-tools/target';
+import { Target } from '@rasm/automation-tools/target';
 import { readPreferences } from '@rasm/illustrator/preferences/preferences.node';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Instance } from '@rasm/macos-automation/application/instance';

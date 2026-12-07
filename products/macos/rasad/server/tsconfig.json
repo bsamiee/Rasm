@@ -10,16 +10,16 @@
             "path": "../../../../libs/typescript/observability/telemetry"
         },
         {
-            "path": "../../../../libs/typescript/ai/protocol/mcp"
-        },
-        {
-            "path": "../../../../libs/typescript/macos/darwin"
+            "path": "../../../../libs/typescript/ai/mcp"
         },
         {
             "path": "../../../../libs/typescript/macos/automation"
         },
         {
-            "path": "../../../../libs/typescript/ai/tools/applications"
+            "path": "../../../../libs/typescript/macos/darwin"
+        },
+        {
+            "path": "../../../../libs/typescript/ai/automation-tools"
         },
         {
             "path": "../../../../libs/typescript/developer/vite"

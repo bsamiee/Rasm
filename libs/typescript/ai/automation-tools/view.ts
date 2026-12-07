@@ -28,10 +28,10 @@ const Side = GlobalFlag.Setting('longest-side')({
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const FrameStore = Context.Reference<Record.ReadonlyRecord<string, Pick<typeof Capture.Frame.Type, 'frame' | 'windows' | 'width' | 'height'> & Pick<Instance, 'instance'> & { readonly named: string; readonly bounds: Record.ReadonlyRecord<string, typeof Element.Frame.Type>; readonly moved: boolean }>>(
-    '@rasm/application-tools/view/FrameStore',
+    '@rasm/automation-tools/view/FrameStore',
     { defaultValue: Record.empty },
 );
-const Render = Context.Reference<(row: Effect.Success<typeof Target.current>['row'], id: string) => Effect.Effect<{ readonly image: Uint8Array; readonly title: string }, Error>>('@rasm/application-tools/view/Render', {
+const Render = Context.Reference<(row: Effect.Success<typeof Target.current>['row'], id: string) => Effect.Effect<{ readonly image: Uint8Array; readonly title: string }, Error>>('@rasm/automation-tools/view/Render', {
     defaultValue: () => (row, id) => new Cause.NoSuchElementError(`object ${id}: no renderer in ${row.name}`),
 });
 

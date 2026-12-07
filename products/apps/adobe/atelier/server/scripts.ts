@@ -1,7 +1,7 @@
 import { AcrobatEnvelope } from '@rasm/acrobat/scripting/envelope.node';
 import { ProductRegistry } from '@rasm/adobe-installation/registry';
 import { Report } from '@rasm/agent-report';
-import type { Target } from '@rasm/application-tools/target';
+import type { Target } from '@rasm/automation-tools/target';
 import { Completion } from '@rasm/extendscript/completion';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite' with { type: 'macro' };

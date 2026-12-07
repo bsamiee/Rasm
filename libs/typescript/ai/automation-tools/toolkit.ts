@@ -38,7 +38,7 @@ const handlers = Effect.all({
     execute_script: bind(ExecuteScript.run),
     diagnostics: bind(Diagnostics.run),
 });
-const ApplicationTools = Object.assign(tools, {
+const AutomationTools = Object.assign(tools, {
     settings: [View.Side] as const,
     layer: ({ descriptions = {}, ...seams }: { readonly descriptions?: Readonly<Partial<Record<Exclude<keyof typeof tools.tools, typeof Tools.execute_script.name>, string>>> } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}) => {
         const options = { descriptions: { ...descriptions, [Tools.execute_script.name]: (seams.script ?? ExecuteScript.Script.defaultValue()).description }, alwaysLoad: [Tools.applications.name, Tools.view.name, Tools.inspect.name, Tools.act.name] };
@@ -61,4 +61,4 @@ const ApplicationTools = Object.assign(tools, {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ApplicationTools };
+export { AutomationTools };

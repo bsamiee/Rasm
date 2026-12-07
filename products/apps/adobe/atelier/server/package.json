@@ -16,7 +16,7 @@
         "@rasm/adobe-installation": "workspace:*",
         "@rasm/aftereffects": "workspace:*",
         "@rasm/agent-report": "workspace:*",
-        "@rasm/application-tools": "workspace:*",
+        "@rasm/automation-tools": "workspace:*",
         "@rasm/darwin": "workspace:*",
         "@rasm/extendscript": "workspace:*",
         "@rasm/illustrator": "workspace:*",

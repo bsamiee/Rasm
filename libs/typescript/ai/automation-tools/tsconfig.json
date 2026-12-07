@@ -1,0 +1,30 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "types": ["node"]
+    },
+    "include": ["**/*.ts"],
+    "references": [
+        {
+            "path": "../../data/search"
+        },
+        {
+            "path": "../mcp"
+        },
+        {
+            "path": "../../macos/automation"
+        },
+        {
+            "path": "../../data/format"
+        },
+        {
+            "path": "../../data/database"
+        },
+        {
+            "path": "../../macos/darwin"
+        },
+        {
+            "path": "../protocol/report"
+        }
+    ]
+}

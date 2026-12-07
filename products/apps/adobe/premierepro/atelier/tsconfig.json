@@ -11,7 +11,7 @@
             "path": "../../../../../libs/typescript/adobe/applications/premierepro"
         },
         {
-            "path": "../../../../../libs/typescript/ai/protocol/mcp"
+            "path": "../../../../../libs/typescript/ai/mcp"
         }
     ]
 }

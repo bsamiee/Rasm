@@ -43,8 +43,8 @@ const FILL_LIMIT = 200;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Last = Context.Reference<Option.Option<InterfaceIndex>>('@rasm/application-tools/interface-index/Last', { defaultValue: Option.none });
-const HostSource = Context.Reference<(row: Current['row']) => Effect.Effect<Option.Option<HostSourceClient>, Error>>('@rasm/application-tools/interface-index/Source', { defaultValue: () => () => Effect.succeedNone });
+const Last = Context.Reference<Option.Option<InterfaceIndex>>('@rasm/automation-tools/interface-index/Last', { defaultValue: Option.none });
+const HostSource = Context.Reference<(row: Current['row']) => Effect.Effect<Option.Option<HostSourceClient>, Error>>('@rasm/automation-tools/interface-index/Source', { defaultValue: () => () => Effect.succeedNone });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

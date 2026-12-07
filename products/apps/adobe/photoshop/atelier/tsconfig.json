@@ -14,7 +14,7 @@
             "path": "../../../../../libs/typescript/macos/automation"
         },
         {
-            "path": "../../../../../libs/typescript/ai/protocol/mcp"
+            "path": "../../../../../libs/typescript/ai/mcp"
         }
     ]
 }

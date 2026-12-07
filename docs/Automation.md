@@ -41,7 +41,7 @@ Startup:
 
 One tool call:
 1. Agent calls a tool, for example `act`, over MCP
-2. Tool code in `libs/typescript/ai/tools/applications` decides what to do
+2. Tool code in `libs/typescript/ai/automation-tools` decides what to do
 3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.ts`
 4. `libs/swift/macos/AutomationServer/AutomationRequest.swift` maps the request to the `Automation` module
 5. `Automation` reads or drives the application and replies
@@ -87,8 +87,8 @@ TypeScript holds the protocol and the tools:
 | :-----: | :------------------------ | :-------------------------------------- | :-------------------------------------------------------- |
 |  [01]   | `@rasm/macos-automation`  | `libs/typescript/macos/automation`      | Swift client, wire shapes, catalog, map, and descriptions |
 |  [02]   | `@rasm/darwin`            | `libs/typescript/macos/darwin`          | Core Foundation, launchd, log, host, keychain, processes  |
-|  [03]   | `@rasm/mcp`               | `libs/typescript/ai/protocol/mcp`       | MCP server: handles, notices, early answers, stored state |
-|  [04]   | `@rasm/application-tools` | `libs/typescript/ai/tools/applications` | Six application tools (listed below)                      |
+|  [03]   | `@rasm/mcp`               | `libs/typescript/ai/mcp`       | MCP server: handles, notices, early answers, stored state |
+|  [04]   | `@rasm/automation-tools` | `libs/typescript/ai/automation-tools` | Six application tools (listed below)                      |
 
 Key files in `libs/typescript/macos/automation`:
 - `client.ts` lists every request the Swift server answers and keeps the pushed state
@@ -97,7 +97,7 @@ Key files in `libs/typescript/macos/automation`:
 - `interface/description.ts` defines the plug-in interface description contract, builds and merges toolbar sources, and composes the tree
 - `interface/map.ts` remembers each application's menus and dialogs between runs
 
-Key files in `libs/typescript/ai/protocol/mcp`:
+Key files in `libs/typescript/ai/mcp`:
 - `server.ts` (`Server`) gives every tool call a handle, holds notices per handle, and returns calls early after `answer-within` (50s default)
 - `store.ts` (`HandleStore`) saves handle state to `handles.sqlite`, so a server restart keeps it
 - `handles.ts` (`HandlesApi`) declares the HTTP API risman calls
@@ -108,7 +108,7 @@ Key files in `libs/typescript/ai/protocol/mcp`:
 - `cli.ts` (`Cli`) starts the server over Streamable HTTP or stdio and reads its settings
 - `config.ts` (`McpConfig`) reads `.mcp.json` server entries and resolves configured server URLs
 
-Key files in `libs/typescript/ai/tools/applications`:
+Key files in `libs/typescript/ai/automation-tools`:
 - `lifecycle.ts`, `view.ts`, `inspect.ts`, `act.ts`, `execute-script.ts`, `diagnostics.ts` hold one tool each
 - `target.ts` holds each handle's target and attached applications, and one watch per attached running instance
 - `notices.ts` turns application events into notices for each handle
@@ -193,15 +193,15 @@ risman is one hooks module, `plugins/claude/risman/hooks/register.ts`, running i
 risman adds delivery and nothing else:
 - Without risman, notices still lead the next result of the same handle
 - Server and library defects are fixed in the server or library, never covered in risman
-- Server and risman both import the handles API from `libs/typescript/ai/protocol/mcp/handles.ts`
+- Server and risman both import the handles API from `libs/typescript/ai/mcp/handles.ts`
 
 ## [10]-[CHANGES]
 
 Each kind of change has one place:
 - Behavior both products need -> `libs/`, never a product folder
 - Reads, inputs, and captures -> `libs/swift/macos/Automation`
-- Tool behavior or text -> `libs/typescript/ai/tools/applications`
-- Which events become notices -> `notices.ts`, and when notices reach an agent -> `libs/typescript/ai/protocol/mcp/server.ts`
+- Tool behavior or text -> `libs/typescript/ai/automation-tools`
+- Which events become notices -> `notices.ts`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
 - New request field -> Swift request in `AutomationRequest.swift`, TypeScript request in `client.ts`, and the tool, in one commit
 - Adobe-only behavior -> `products/apps/adobe/atelier/server`
 - Delivery into Claude Code -> `plugins/claude/risman`
