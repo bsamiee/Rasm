@@ -3,16 +3,6 @@
     "version": "0.1.0",
     "private": true,
     "description": "Premiere Pro object model for UXP plugins: projects and sequences, script evaluation, frame renders, events, and declarations",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/adobe/applications/premierepro"
-    },
-    "files": [
-        "dist/**/*.js",
-        "dist/**/*.d.ts"
-    ],
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -24,19 +14,6 @@
         "./events/project": "./events/project.ts",
         "./export/frame": "./export/frame.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./scripting/application": "./dist/scripting/application.js",
-            "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
-            "./events/project": "./dist/events/project.js",
-            "./export/frame": "./dist/export/frame.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@rasm/object-model": "workspace:*",

@@ -1,7 +1,6 @@
 {
     "name": "@rasm/web-hosting",
     "version": "0.1.0",
-    "private": true,
     "description": "Web apps declared once and hosted on Node or Cloudflare Workers, with bindings, request identity, security headers, deployment, and effect/ui HTML server rendering",
     "license": "MIT",
     "repository": {

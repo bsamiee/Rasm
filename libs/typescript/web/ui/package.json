@@ -1,7 +1,6 @@
 {
     "name": "@rasm/web-ui",
     "version": "0.1.0",
-    "private": true,
     "description": "Web UI design tokens, Lucide and SVG sprite icon rendering, schema validation, interactive patterns, and accessibility testing over effect/ui",
     "license": "MIT",
     "repository": {

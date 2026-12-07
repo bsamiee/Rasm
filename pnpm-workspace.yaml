@@ -24,8 +24,8 @@ storeDir: .cache/pnpm/store
 patchedDependencies:
     '@leeoniya/ufuzzy@1.0.19': .config/patches/@leeoniya__ufuzzy@1.0.19.patch # Number unions in place of ambient const enums `isolatedModules` refuses, until the package declares `IntraMode` and `BoundMode` as values
     '@types/node@26.6.11': .config/patches/@types__node@26.6.11.patch # `ListenOptions.fd`, `DynamicLibrary` `functions` and `toFunction`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
-    effect@4.2.1: .config/patches/effect@4.2.1.patch # An NDJSON decode scanning each chunk once, until `RpcSerialization.makeNdjson` stops rescanning the held line per chunk
-    spectral.js@3.0.0: .config/patches/spectral.js@3.0.0.patch # TypeScript declarations for Kubelka-Munk pigment mixing, as the package ships none
+    effect@4.2.1: .config/patches/effect@4.2.1.patch # Single-pass NDJSON framing with pre-concatenation overflow check and blocked `./chat/internal/*` export
+    spectral.js@3.0.0: .config/patches/spectral.js@3.0.0.patch # TypeScript declarations and `Color#inGamut` epsilon object forwarding for Kubelka-Munk pigment mixing
 
 # --- [CATALOG] --------------------------------------------------------------------------
 
@@ -72,8 +72,6 @@ catalog:
     # --- [MARKUP]
 
     '@xmldom/xmldom': 0.9.12 # Namespace-preserving XMP document updates
-    cheerio: 1.2.0 # HTML parser for Acrobat accessibility report rows and server-rendered page templates
-    entities: 9.0.0 # HTML attribute escaping per the WHATWG HTML specification
     isomorphic-dompurify: 4.10.0
     parse5: 8.1.1 # HTML parser reading host-stated markup, InDesign tool hints among it, as plain text
 
@@ -125,12 +123,9 @@ catalog:
     '@effect-aws/client-sts': 2.0.0 # STS commands as Effects with tagged service errors and scoped client release
     '@google-cloud/storage': 9.0.0
     '@smithy/core': 3.42.0 # Request type AWS SDK middleware narrows before setting a header
-    '@tus/s3-store': 2.1.0
-    '@tus/server': 2.4.7
     aws4fetch: 1.0.20 # SigV4 signer over fetch and WebCrypto, presigning S3 requests in Workers and Node
     basic-ftp: 6.2.6
     partial-content: 6.0.0
-    tus-js-client: 5.0.0-pre3
     webdav: 5.12.0
 
     # --- [MESSAGING]
@@ -218,15 +213,10 @@ catalog:
 
     # --- [USER_INTERFACE]
 
-    '@dnd-kit/dom': 0.5.3
-    '@dnd-kit/helpers': 0.5.3
     '@effect/ui-devtools': 4.2.1
     '@effect/ui-opentui': 4.2.1
-    '@floating-ui/dom': 1.8.0
     '@opentui/core': 0.9.15
-    '@tanstack/store': 0.11.3
     '@tanstack/table-core': 9.3.1
-    '@tanstack/virtual-core': 3.19.17
     '@use-gesture/vanilla': 10.3.1
     '@zag-js/splitter': 2.0.0-next.4
     embla-carousel: 9.0.0-rc04
@@ -238,10 +228,6 @@ catalog:
     lucide: 1.88.0
     resvg-napi: 0.15.1 # In-process resvg 0.50 and usvg native bindings for SVG theming, measurement, and rasterization
     svgo: 4.1.0 # SVG icon optimization and sprite symbol ID prefixing
-
-    # --- [ANIMATION]
-
-    motion: 15.0.1
 
     # --- [RICH_TEXT]
 
@@ -322,7 +308,6 @@ catalog:
     flo-vector2d: 4.0.6 # Exact adaptive-precision 2D orientation and segment predicates
     svg-path-commander: 2.4.3 # SVG path grammar parsing, normalization, optimization, resampling, and morphing
     transformation-matrix: 3.1.0 # 2D affine matrix algebra and SVG transform attribute parsing
-    watlas: 1.0.1
 
     # --- [INTERCHANGE]
 
@@ -413,11 +398,8 @@ catalog:
 
     # --- [DOCUMENTS]
 
-    '@embedpdf/core-geometry': 3.6.0
-    '@embedpdf/engine': 3.6.0
     '@wasm-zoo/ghostscript': 0.7.2 # Ghostscript plate rasters and CMYK colorant coverage
     hucre: 1.4.0
-    jspdf: 4.2.1
     kura-pdf: 1.4.1 # PDF/X and PDF/A conversion and preflight
     kura-pdf-wasm: 1.4.1
     mupdf: 1.28.6 # PDF painted object walk and bounds

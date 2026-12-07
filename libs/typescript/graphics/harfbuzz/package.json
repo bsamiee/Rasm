@@ -1,7 +1,6 @@
 {
     "name": "@rasm/harfbuzz",
     "version": "0.1.0",
-    "private": true,
     "description": "HarfBuzz compiled to WebAssembly as the harfbuzzjs module, with the AAT, legacy, and vertical layout its HB_TINY build leaves out",
     "license": "MIT",
     "repository": {
@@ -23,6 +22,9 @@
         },
         "./dist/*.wasm": "./dist/*.wasm",
         "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "access": "public"
     },
     "devDependencies": {
         "@types/emscripten": "catalog:",

@@ -3,16 +3,6 @@
     "version": "0.1.0",
     "private": true,
     "description": "After Effects object model for UXP plugins: dialog suppression, undo groups, script evaluation, frame renders, active tool, and declarations",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/adobe/applications/aftereffects"
-    },
-    "files": [
-        "dist/**/*.js",
-        "dist/**/*.d.ts"
-    ],
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -25,20 +15,6 @@
         "./export/frame": "./export/frame.ts",
         "./workspace/toolbar": "./workspace/toolbar.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./scripting/application": "./dist/scripting/application.js",
-            "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
-            "./scripting/reference.node": "./dist/scripting/reference.node.js",
-            "./export/frame": "./dist/export/frame.js",
-            "./workspace/toolbar": "./dist/workspace/toolbar.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@effect/platform-node": "catalog:",

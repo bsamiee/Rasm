@@ -1,7 +1,6 @@
 {
     "name": "@rasm/chat",
     "version": "0.1.0",
-    "private": true,
     "description": "Operational chat runtime, multi-tenant routing, AI agent bridge, and platform machinery over effect/chat",
     "license": "MIT",
     "repository": {

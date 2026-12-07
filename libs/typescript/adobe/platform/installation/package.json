@@ -3,16 +3,6 @@
     "version": "0.1.0",
     "private": true,
     "description": "Installed Adobe applications with their registry product, channel, and build, settings folders, curated tools, and shortcut notation",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/adobe/platform/installation"
-    },
-    "files": [
-        "dist/**/*.js",
-        "dist/**/*.d.ts"
-    ],
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -24,19 +14,6 @@
         "./shortcut-notation": "./shortcut-notation.ts",
         "./tool-catalog": "./tool-catalog.node.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./preferences": "./dist/preferences.node.js",
-            "./registry": "./dist/registry.node.js",
-            "./shortcut-notation": "./dist/shortcut-notation.js",
-            "./tool-catalog": "./dist/tool-catalog.node.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@rasm/database": "workspace:*",

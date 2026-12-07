@@ -3,16 +3,6 @@
     "version": "0.1.0",
     "private": true,
     "description": "Illustrator object model for UXP plugins and ExtendScript: dialog suppression, script evaluation, PNG captures, declarations, preferences, and tools",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/adobe/applications/illustrator"
-    },
-    "files": [
-        "dist/**/*.js",
-        "dist/**/*.d.ts"
-    ],
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -27,22 +17,6 @@
         "./workspace/shortcuts.node": "./workspace/shortcuts.node.ts",
         "./workspace/toolbar": "./workspace/toolbar.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./export/capture": "./dist/export/capture.js",
-            "./preferences/preferences.node": "./dist/preferences/preferences.node.js",
-            "./scripting/alerts.es5": "./dist/scripting/alerts.es5.js",
-            "./scripting/application": "./dist/scripting/application.js",
-            "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
-            "./workspace/shortcuts.node": "./dist/workspace/shortcuts.node.js",
-            "./workspace/toolbar": "./dist/workspace/toolbar.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@rasm/adobe-installation": "workspace:*",

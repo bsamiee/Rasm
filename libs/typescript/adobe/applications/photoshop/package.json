@@ -3,16 +3,6 @@
     "version": "0.1.0",
     "private": true,
     "description": "Photoshop object model for UXP plugins: modal scopes, descriptor plays, script evaluation, PNG renders, notifications, tools, and canvas input",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/adobe/applications/photoshop"
-    },
-    "files": [
-        "dist/**/*.js",
-        "dist/**/*.d.ts"
-    ],
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -27,22 +17,6 @@
         "./workspace/shortcuts.node": "./workspace/shortcuts.node.ts",
         "./workspace/toolbar": "./workspace/toolbar.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./events/notifications": "./dist/events/notifications.js",
-            "./export/png": "./dist/export/png.js",
-            "./scripting/application": "./dist/scripting/application.js",
-            "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
-            "./workspace/canvas": "./dist/workspace/canvas.js",
-            "./workspace/shortcuts.node": "./dist/workspace/shortcuts.node.js",
-            "./workspace/toolbar": "./dist/workspace/toolbar.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@rasm/adobe-installation": "workspace:*",

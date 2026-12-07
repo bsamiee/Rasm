@@ -3,16 +3,6 @@
     "version": "0.1.0",
     "private": true,
     "description": "ExtendScript host runtime, completion protocol, ES3 lowering, OMV declarations, debug adapter, and Vite bundling",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/adobe/platform/extendscript"
-    },
-    "files": [
-        "dist/**/*.js",
-        "dist/**/*.d.ts"
-    ],
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -26,21 +16,6 @@
         "./script": "./script.node.ts",
         "./vite": "./vite.node.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./completion": "./dist/completion.js",
-            "./debug-adapter": "./dist/debug-adapter.node.js",
-            "./declarations": "./dist/declarations.node.js",
-            "./host": "./dist/host.es5.js",
-            "./script": "./dist/script.node.js",
-            "./vite": "./dist/vite.node.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@effect/platform-node": "catalog:",

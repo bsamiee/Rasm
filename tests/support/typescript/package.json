@@ -3,12 +3,6 @@
     "version": "0.1.0",
     "private": true,
     "description": "Shared test fixtures, configs, and environments for Vitest, Playwright, and Nx plugin suites",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "tests/support/typescript"
-    },
     "type": "module",
     "sideEffects": false,
     "imports": {

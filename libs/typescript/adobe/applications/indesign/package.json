@@ -3,16 +3,6 @@
     "version": "0.1.0",
     "private": true,
     "description": "InDesign object model for UXP plugins and scripts: reads, writes, undo steps, text, styles, find/change, preflight, PNG export, and interface",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/adobe/applications/indesign"
-    },
-    "files": [
-        "dist/**/*.js",
-        "dist/**/*.d.ts"
-    ],
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -53,48 +43,6 @@
         "./workspace/shortcuts.node": "./workspace/shortcuts.node.ts",
         "./workspace/toolbar": "./workspace/toolbar.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./color/records": "./dist/color/records.shared.js",
-            "./document/extent": "./dist/document/extent.js",
-            "./document/overset": "./dist/document/overset.js",
-            "./document/records": "./dist/document/records.shared.js",
-            "./events/listeners": "./dist/events/listeners.js",
-            "./export/png": "./dist/export/png.js",
-            "./inspection/readings": "./dist/inspection/readings.js",
-            "./inspection/records": "./dist/inspection/records.shared.js",
-            "./preflight/preflight": "./dist/preflight/preflight.js",
-            "./preflight/records": "./dist/preflight/records.shared.js",
-            "./requests/handlers": "./dist/requests/handlers.js",
-            "./requests/records": "./dist/requests/records.shared.js",
-            "./scripting/application": "./dist/scripting/application.js",
-            "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
-            "./scripting/do-script.node": "./dist/scripting/do-script.node.js",
-            "./scripting/properties": "./dist/scripting/properties.js",
-            "./scripting/records": "./dist/scripting/records.shared.js",
-            "./scripting/script-preferences": "./dist/scripting/script-preferences.js",
-            "./scripting/specifiers": "./dist/scripting/specifiers.js",
-            "./scripting/undo": "./dist/scripting/undo.shared.js",
-            "./search/find-change": "./dist/search/find-change.js",
-            "./search/records": "./dist/search/records.shared.js",
-            "./styles/based-on": "./dist/styles/based-on.js",
-            "./styles/records": "./dist/styles/records.shared.js",
-            "./text/features": "./dist/text/features.js",
-            "./text/fonts": "./dist/text/fonts.js",
-            "./text/kerning": "./dist/text/kerning.js",
-            "./text/records": "./dist/text/records.shared.js",
-            "./text/runs": "./dist/text/runs.js",
-            "./text/settings": "./dist/text/settings.js",
-            "./workspace/menus": "./dist/workspace/menus.js",
-            "./workspace/shortcuts.node": "./dist/workspace/shortcuts.node.js",
-            "./workspace/toolbar": "./dist/workspace/toolbar.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@rasm/adobe-installation": "workspace:*",

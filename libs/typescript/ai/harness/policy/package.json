@@ -3,16 +3,6 @@
     "version": "0.1.0",
     "private": true,
     "description": "Allow, deny, or rewrite verdicts of named rules on what an agent attempts",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/ai/harness/policy"
-    },
-    "files": [
-        "dist/**/*.js",
-        "dist/**/*.d.ts"
-    ],
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -22,17 +12,6 @@
         "./policy": "./policy.ts",
         "./action": "./action.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./policy": "./dist/policy.js",
-            "./action": "./dist/action.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@rasm/agent-report": "workspace:*",

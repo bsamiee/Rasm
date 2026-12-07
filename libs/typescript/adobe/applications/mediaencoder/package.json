@@ -3,16 +3,6 @@
     "version": "0.1.0",
     "private": true,
     "description": "Media Encoder object model for UXP plugins: render queue and presets, script evaluation, queue and watch folder events, and declarations",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/adobe/applications/mediaencoder"
-    },
-    "files": [
-        "dist/**/*.js",
-        "dist/**/*.d.ts"
-    ],
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -23,18 +13,6 @@
         "./scripting/declarations.node": "./scripting/declarations.node.ts",
         "./events/queue": "./events/queue.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            "./scripting/application": "./dist/scripting/application.js",
-            "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
-            "./events/queue": "./dist/events/queue.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@rasm/object-model": "workspace:*",

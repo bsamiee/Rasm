@@ -1,7 +1,6 @@
 {
     "name": "@rasm/shell",
     "version": "0.1.0",
-    "private": true,
     "description": "Shell scripts parsed, built, analyzed, and edited as syntax in the host shell's dialect, with the flags and operands of each program",
     "license": "MIT",
     "repository": {
