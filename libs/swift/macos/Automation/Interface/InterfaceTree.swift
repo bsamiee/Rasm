@@ -965,9 +965,9 @@ extension InterfaceTree {
             let chain: [Int] = Array(Swift.sequence(first: element.id) { scope in hierarchy.owners[scope] }.prefix(held.count))
             let owned: CGWindowID? = chain.lazy.compactMap { scope in held[scope]?.window }.first
             let menuRows: [InstanceState.Window] =
-                frame.map { frame in snapshot.windows.filter { row in row.onScreen && row.layer == popUpLevel && row.frame.contains(frame) } } ?? []
+                frame.map { frame in snapshot.windows.filter { row in row.onScreen && row.layer >= popUpLevel && row.frame.contains(frame) } } ?? []
             let enclosing: InstanceState.Window? = menuRows.min { first, second in first.frame.width * first.frame.height < second.frame.width * second.frame.height }
-            let window: CGWindowID? = owned ?? enclosing?.number
+            let window: CGWindowID? = kind == .menu ? enclosing?.number ?? owned : owned ?? enclosing?.number
             let row: InstanceState.Window? = window.flatMap { number in windowRows[number] }
             let title: String? = element.label?.text
             let modal: Bool = element.flag(.modal) == true

@@ -100,6 +100,10 @@ extension InstanceState.Window {
         return rows.compactMap(Self.init(row:))
     }
 
+    static func described(_ number: CGWindowID) throws(ApplicationFailure) -> Self? {
+        try all(.optionAll).first { row in row.number == number }
+    }
+
     static func all(_ option: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID, of owner: pid_t? = nil, remote: Bool = false) throws(ApplicationFailure) -> [Self] {
         let listing: [Self] = try listed(option, relativeTo: window).filter { row in row.layer >= 0 && !row.frame.isEmpty }
         let rows: [Self] = listing.filter { row in owner.map { owner in row.owner == owner } ?? true }

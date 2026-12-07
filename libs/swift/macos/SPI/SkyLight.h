@@ -83,7 +83,7 @@ CF_EXTERN_C_END
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct SLSSpaceNotificationPayload {
+typedef struct __attribute__((packed)) SLSSpaceNotificationPayload {
     uint64_t space;
     CGWindowID window;
 } SLSSpaceNotificationPayload;

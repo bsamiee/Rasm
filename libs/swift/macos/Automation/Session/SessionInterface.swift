@@ -373,11 +373,11 @@ extension ApplicationSession {
     func track(_ menu: AXUIElement, openedBy control: Control? = nil) throws(ApplicationFailure) {
         guard let head = try readAvailable(menu) else { return }
         guard head.role == .menu, let frame = head.frame, !frame.isEmpty else { return }
-        let row: InstanceState.Window? = rows.filter { row in row.onScreen && row.layer == CGWindowLevelForKey(.popUpMenuWindow) && row.frame.contains(frame) }
+        let row: InstanceState.Window? = rows.filter { row in row.onScreen && row.layer >= CGWindowLevelForKey(.popUpMenuWindow) && row.frame.contains(frame) }
             .min { first, second in first.frame.width * first.frame.height < second.frame.width * second.frame.height }
         let listing: Int? = owners[head.id].flatMap { ref in locators.firstIndex(of: Locator(steps: Array(locators[ref].steps.dropLast()))) }
         let parent: Int? = head.values[.parent]?.element.flatMap { id in owners[id] }
-        let opener: (control: Control, container: Int)? = [control?.ref, listing, parent].compactMap { ref in ref.flatMap { ref in controls[ref] } }.first
+        let opener: (control: Control, container: Int)? = [control?.ref, listing, parent].compactMap { ref in ref.flatMap { ref in controls[ref] } }.first ?? pressed
         let (elements, truncated) = try walk([(id: head.id, reach: .menu, depth: 2)], page: nil)
         let shown: [Element] = elements.values.map { element in
             guard element.id == head.id else { return element }

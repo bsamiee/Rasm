@@ -197,7 +197,7 @@ extension ActionStep {
             try await session.perform(on: action.ref) { element throws(ApplicationFailure) in try element?.value(attribute)?.scalar }
         }
         let owner: pid_t? = try planned.window.flatMap { (number: CGWindowID) throws(ApplicationFailure) -> pid_t? in
-            try InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).first?.owner
+            try InstanceState.Window.described(number)?.owner
         }
         let foreign: Bool = owner.map { owner in owner != process } == true
         let target = ApplicationSession.ActionTarget(window: foreign ? landing?.host ?? planned.window : planned.window, control: aimed, placed: placed)
