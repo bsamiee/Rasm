@@ -21,28 +21,32 @@ const Info = Schema.Struct({
     identifier: Schema.String,
     version: Schema.String,
 }).pipe(Schema.encodeKeys({ identifier: sdk.strings.CFBundle.kCFBundleIdentifierKey, version: 'CFBundleShortVersionString' }));
-const SocketEntry = Schema.Struct({
-    host: Schema.OptionFromOptionalKey(Schema.String),
-    port: Schema.OptionFromOptionalKey(Schema.Union([Schema.Int, Schema.String])),
-    path: Schema.OptionFromOptionalKey(Schema.String),
-}).pipe(Schema.encodeKeys({ host: sdk.strings.launchd.LAUNCH_JOBSOCKETKEY_NODENAME, port: sdk.strings.launchd.LAUNCH_JOBSOCKETKEY_SERVICENAME, path: sdk.strings.launchd.LAUNCH_JOBSOCKETKEY_PATHNAME }));
-const Agent = Schema.Struct({
-    label: Schema.OptionFromOptionalKey(Schema.String),
-    bundleProgram: Schema.OptionFromOptionalKey(Schema.String),
-    program: Schema.OptionFromOptionalKey(Schema.String),
-    programArguments: Schema.String.pipe(Schema.Array, Schema.OptionFromOptionalKey),
-    exitTimeout: Schema.OptionFromOptionalKey(Schema.Int),
-    sockets: Schema.OptionFromOptionalKey(Schema.Record(Schema.String, Schema.ArrayEnsure(SocketEntry))),
-}).pipe(
-    Schema.encodeKeys({
-        label: sdk.strings.launchd.LAUNCH_JOBKEY_LABEL,
-        bundleProgram: sdk.strings.launchd.LAUNCH_JOBKEY_BUNDLEPROGRAM,
-        program: sdk.strings.launchd.LAUNCH_JOBKEY_PROGRAM,
-        programArguments: sdk.strings.launchd.LAUNCH_JOBKEY_PROGRAMARGUMENTS,
-        exitTimeout: sdk.strings.launchd.LAUNCH_JOBKEY_EXITTIMEOUT,
-        sockets: sdk.strings.launchd.LAUNCH_JOBKEY_SOCKETS,
-    }),
-);
+class SocketEntry extends Schema.Opaque<SocketEntry>()(
+    Schema.Struct({
+        host: Schema.OptionFromOptionalKey(Schema.String),
+        port: Schema.OptionFromOptionalKey(Schema.Union([Schema.Int, Schema.String])),
+        path: Schema.OptionFromOptionalKey(Schema.String),
+    }).pipe(Schema.encodeKeys({ host: sdk.strings.launchd.LAUNCH_JOBSOCKETKEY_NODENAME, port: sdk.strings.launchd.LAUNCH_JOBSOCKETKEY_SERVICENAME, path: sdk.strings.launchd.LAUNCH_JOBSOCKETKEY_PATHNAME })),
+) {}
+class Agent extends Schema.Opaque<Agent>()(
+    Schema.Struct({
+        label: Schema.OptionFromOptionalKey(Schema.String),
+        bundleProgram: Schema.OptionFromOptionalKey(Schema.String),
+        program: Schema.OptionFromOptionalKey(Schema.String),
+        programArguments: Schema.String.pipe(Schema.Array, Schema.OptionFromOptionalKey),
+        exitTimeout: Schema.OptionFromOptionalKey(Schema.Int),
+        sockets: Schema.OptionFromOptionalKey(Schema.Record(Schema.String, Schema.ArrayEnsure(SocketEntry))),
+    }).pipe(
+        Schema.encodeKeys({
+            label: sdk.strings.launchd.LAUNCH_JOBKEY_LABEL,
+            bundleProgram: sdk.strings.launchd.LAUNCH_JOBKEY_BUNDLEPROGRAM,
+            program: sdk.strings.launchd.LAUNCH_JOBKEY_PROGRAM,
+            programArguments: sdk.strings.launchd.LAUNCH_JOBKEY_PROGRAMARGUMENTS,
+            exitTimeout: sdk.strings.launchd.LAUNCH_JOBKEY_EXITTIMEOUT,
+            sockets: sdk.strings.launchd.LAUNCH_JOBKEY_SOCKETS,
+        }),
+    ),
+) {}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -108,7 +112,7 @@ class Job extends Context.Service<Job>()('@rasm/darwin/launchd/Job', {
         const { info: declared, executable: bundleExecutable } = yield* cf.readBundle(location).pipe(Effect.flatMap(Effect.fromOption(() => new Cause.NoSuchElementError(`${location}: no bundle info`))));
         const executable = yield* Effect.fromOption(bundleExecutable, () => new Cause.NoSuchElementError(`${location}: no bundle executable`));
         const info = yield* Schema.decodeUnknownEffect(Info)(declared);
-        const socketEntries = agent.sockets.pipe(Option.map(flow(Record.values, Array.flatten)), Option.getOrElse(Array.empty<typeof SocketEntry.Type>));
+        const socketEntries = agent.sockets.pipe(Option.map(flow(Record.values, Array.flatten)), Option.getOrElse(Array.empty<SocketEntry>));
         const address = yield* Array.findFirst(socketEntries, extractHostPort).pipe(
             Option.map((input) => Effect.fromResult(Host.hostPortFromInput(input))),
             Effect.transposeOption,
@@ -157,7 +161,7 @@ const parsePort = (port: number | string): Option.Option<number> => {
     }
     return DECIMAL_INT.test(port) ? Option.some(Number(port)) : Option.none();
 };
-const extractHostPort = (entry: typeof SocketEntry.Type) => Option.map(Option.all({ host: entry.host, port: Option.flatMap(entry.port, parsePort) }), ({ host, port }) => ({ host, port }));
+const extractHostPort = (entry: SocketEntry) => Option.map(Option.all({ host: entry.host, port: Option.flatMap(entry.port, parsePort) }), ({ host, port }) => ({ host, port }));
 const resolveArgumentPath = (first: string): readonly string[] => {
     if (isAbsolute(first)) {
         return [first];
@@ -165,7 +169,7 @@ const resolveArgumentPath = (first: string): readonly string[] => {
     return first.includes('/') ? [join('/', first)] : Array.map(STANDARD_PATHS, (dir) => join(dir, first));
 };
 const nonEmpty = (value: Option.Option<string>) => Option.filter(value, (text) => text.length > 0);
-const resolveCandidates = (bundle: string, agent: typeof Agent.Type): readonly string[] => {
+const resolveCandidates = (bundle: string, agent: Agent): readonly string[] => {
     const bundled = nonEmpty(agent.bundleProgram);
     if (Option.isSome(bundled)) {
         return [join(bundle, bundled.value)];
