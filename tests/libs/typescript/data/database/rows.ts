@@ -380,7 +380,7 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
             Effect.fnUntraced(function* ({ table, text, titles }) {
                 yield* Catalog.reconcile(Store.declared([notes, fragments]));
                 yield* Table.insert(table, written);
-                assert.deepStrictEqual(yield* Table.search(table, text, written.length).pipe(Effect.map(Array.map(({ row }) => row.title))), titles);
+                assert.deepStrictEqual(yield* Table.search(table, { text, limit: written.length }).pipe(Effect.map(Array.map(({ row }) => row.title))), titles);
             }),
         );
         it.effect(
@@ -391,11 +391,11 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
                 yield* Table.insert(notes, written);
                 yield* Table.insert(fragments, written);
                 const highlights = yield* Effect.all({
-                    words: Effect.map(Table.search(notes, 'cafe CREME', written.length, marks), Array.map(Struct.get('highlight'))),
-                    fragments: Effect.map(Table.search(fragments, 'lulam', written.length, marks), Array.map(Struct.get('highlight'))),
+                    words: Effect.map(Table.search(notes, { text: 'cafe CREME', limit: written.length, marks }), Array.map(Struct.get('highlight'))),
+                    fragments: Effect.map(Table.search(fragments, { text: 'lulam', limit: written.length, marks }), Array.map(Struct.get('highlight'))),
                 });
                 yield* sql`UPDATE notes SET body = 'Steel cables' WHERE id = 1`;
-                const followed = yield* Effect.forEach(['vaults', 'steel'], (text) => Table.search(notes, text, written.length).pipe(Effect.map(Array.map(({ row }) => row.title))));
+                const followed = yield* Effect.forEach(['vaults', 'steel'], (text) => Table.search(notes, { text, limit: written.length }).pipe(Effect.map(Array.map(({ row }) => row.title))));
                 assert.deepStrictEqual({ highlights, followed }, { highlights: { words: [Option.some({ title: '[Café] [crème]', body: 'Voûte mince' })], fragments: [Option.some({ title: 'Timber frame', body: 'G[lulam] beams' })] }, followed: [[], ['Concrete shell']] });
             }),
         );
@@ -406,11 +406,11 @@ const rows = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Re
                 yield* Table.insert(notes, written);
                 yield* Table.insert(fragments, written);
                 const results = yield* Effect.all({
-                    shortMarked: Effect.map(Table.search(fragments, 'am', written.length, marks), Array.map(Struct.get('highlight'))),
-                    emptyWords: Table.search(notes, '', written.length, marks),
-                    blankWords: Table.search(notes, '   ', written.length, marks),
-                    emptyTrigram: Table.search(fragments, '', written.length, marks),
-                    blankTrigram: Table.search(fragments, '   ', written.length, marks),
+                    shortMarked: Effect.map(Table.search(fragments, { text: 'am', limit: written.length, marks }), Array.map(Struct.get('highlight'))),
+                    emptyWords: Table.search(notes, { text: '', limit: written.length, marks }),
+                    blankWords: Table.search(notes, { text: '   ', limit: written.length, marks }),
+                    emptyTrigram: Table.search(fragments, { text: '', limit: written.length, marks }),
+                    blankTrigram: Table.search(fragments, { text: '   ', limit: written.length, marks }),
                 });
                 assert.deepStrictEqual(results, {
                     shortMarked: [Option.some({ title: 'Timber fr[am]e', body: 'Glul[am] be[am]s' })],
