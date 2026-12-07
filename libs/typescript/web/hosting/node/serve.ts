@@ -9,7 +9,7 @@ import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Functio
 import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStaticServer, HttpStatus } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { WebApp } from '#/app';
-import type { Renderer } from '#/html/renderer';
+import { Renderer } from '#/html/renderer';
 import { mount } from '#/http/mount';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -78,12 +78,6 @@ const buildStaticMiddleware = Effect.fnUntraced(function* (root: string, fs: Fil
     );
 });
 
-const loadRendererLayer = (root: string, rendererOptions?: Parameters<typeof Renderer.fromFileSystem>[1]) =>
-    Effect.map(
-        Effect.promise(() => import('#/html/renderer')),
-        ({ Renderer: HtmlRenderer }) => HtmlRenderer.fromFileSystem(root, rendererOptions),
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const runtime: MountRuntime = {
@@ -103,7 +97,7 @@ const runtime: MountRuntime = {
 const serveWith = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A, Err, RExtra, RIn extends MountServed<RExtra>, ReadinessErr>(
     app: WebApp<E>,
     routes: (bound: MountBound<E>) => Layer.Layer<A, Err, RIn>,
-    extraLayer: (root: string) => Effect.Effect<Layer.Layer<RExtra, never, FileSystem.FileSystem | Path.Path>>,
+    extraLayer: (root: string) => Layer.Layer<RExtra, never, FileSystem.FileSystem | Path.Path>,
     options: ServeOptions<ReadinessErr>,
 ) => {
     const { assetsRoot, trustedProxies, gracefulShutdownTimeout, worker: _worker, ...mountOptions } = options;
@@ -117,7 +111,7 @@ const serveWith = <const E extends Record.ReadonlyRecord<string, WebApp['env'][s
                 waitUntil: (effect) => FiberSet.run(fibers, effect.pipe(Effect.scoped, Effect.ignore({ log: 'Error' }))).pipe(Effect.asVoid),
             });
             const root = path.resolve(assetsRoot ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), WebApp.bundle.assets));
-            const appServices = Layer.mergeAll(yield* extraLayer(root), backgroundTasksLayer);
+            const appServices = Layer.mergeAll(extraLayer(root), backgroundTasksLayer);
             const mounted = mount(app, runtime, routes, { ...mountOptions, draining: () => draining.value }).pipe(HttpRouter.provideRequest(appServices), Layer.provide(appServices));
             const drainBackgroundTasks = () => Effect.addFinalizer(() => FiberSet.awaitEmpty(fibers).pipe(Effect.timeoutOption(shutdownTimeout), Effect.asVoid));
             return (yield* fs.exists(root)) ? mounted.pipe(Layer.provideMerge(yield* buildStaticMiddleware(root, fs, path)), Layer.tap(drainBackgroundTasks)) : Layer.tap(mounted, drainBackgroundTasks);
@@ -149,11 +143,11 @@ const serveWith = <const E extends Record.ReadonlyRecord<string, WebApp['env'][s
 };
 
 const serveApp = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A = never, Err = never, RIn extends MountServed = MountServed, ReadinessErr = never>(app: WebApp<E>, routes: (bound: MountBound<E>) => Layer.Layer<A, Err, RIn>, options: ServeOptions<ReadinessErr> = {}) =>
-    serveWith(app, routes, () => Effect.succeed(Layer.empty), options);
+    serveWith(app, routes, () => Layer.empty, options);
 
 const serveHtml = <const E extends Record.ReadonlyRecord<string, WebApp['env'][string]>, A = never, Err = never, RIn extends MountServed<Renderer> = MountServed<Renderer>, ReadinessErr = never>(app: WebApp<E>, routes: (bound: MountBound<E>) => Layer.Layer<A, Err, RIn>, options: ServeHtmlOptions<ReadinessErr> = {}) => {
     const { renderer, ...baseOptions } = options;
-    return serveWith(app, routes, (root) => loadRendererLayer(root, renderer), baseOptions);
+    return serveWith(app, routes, (root) => Renderer.fromFileSystem(root, renderer), baseOptions);
 };
 
 const serve = Object.assign(serveApp, { html: serveHtml });

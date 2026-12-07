@@ -4,7 +4,7 @@ import { FetchHttpClient, HttpMiddleware, HttpRouter } from 'effect/http';
 import { WebApp } from '#/app';
 import { Worker } from '#/cloudflare/worker';
 import { HostingError } from '#/error';
-import type { Renderer } from '#/html/renderer';
+import { Renderer } from '#/html/renderer';
 import { mount } from '#/http/mount';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -71,13 +71,12 @@ const loadRendererLayer = Effect.fnUntraced(function* (readEnv: (variable: strin
     const assetBinding = configuredAssetBinding ?? WebApp.workerAssets.binding;
     const rawAssets = configuredAssetBinding === null ? undefined : readEnv(assetBinding);
     const assets = rawAssets === undefined && Predicate.isNullish(configuredAssetBinding) ? undefined : yield* Schema.decodeUnknownEffect(RuntimeBinding.assets)(rawAssets).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${assetBinding}`)));
-    const { Renderer: HtmlRenderer } = yield* Effect.promise(() => import('#/html/renderer'));
     return assets === undefined
-        ? HtmlRenderer.layer({
+        ? Renderer.layer({
               ...rendererOptions,
               readTemplate: (path) => HostingError.of({ _tag: 'TemplateUnavailable' }, path)(),
           })
-        : HtmlRenderer.fromFetcher(assets, rendererOptions);
+        : Renderer.fromFetcher(assets, rendererOptions);
 });
 
 const readEnvFrom =
