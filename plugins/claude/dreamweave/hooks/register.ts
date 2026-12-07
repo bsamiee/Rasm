@@ -29,15 +29,14 @@ class Memories extends Context.Service<Memories>()('@rasm/dreamweave/hooks/regis
 
 const real = (path: string) => FileSystem.FileSystem.use((fs) => fs.realPath(path)).pipe(Effect.orElseSucceed(() => path));
 const queued = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flatMap(Memories, ({ lock }) => Semaphore.withPermit(lock)(effect));
-const regenerate = (root: string) =>
-    Effect.gen(function* () {
-        const [engine, path] = yield* Effect.all([Engine, Path.Path]);
-        const { failed, stdout } = yield* run(['uv', 'run', '--locked', '--script', path.join(engine.plugin.root, 'skills', 'memory', 'scripts', 'index.py'), root], { env: { CLAUDE_CODE_SESSION_ID: yield* engine.id }, within: Duration.minutes(2) }).pipe(
-            Effect.map((ok) => ({ ...ok, failed: false })),
-            Effect.catchTag('ExitError', (exited) => Effect.succeed({ ...exited, failed: true })),
-        );
-        return { failed, report: stdout.trim() };
-    }).pipe(queued);
+const regenerate = Effect.fnUntraced(function* (root: string) {
+    const [engine, path] = yield* Effect.all([Engine, Path.Path]);
+    const { failed, stdout } = yield* run(['uv', 'run', '--locked', '--script', path.join(engine.plugin.root, 'skills', 'memory', 'scripts', 'index.py'), root], { env: { CLAUDE_CODE_SESSION_ID: yield* engine.id }, within: Duration.minutes(2) }).pipe(
+        Effect.map((ok) => ({ ...ok, failed: false })),
+        Effect.catchTag('ExitError', (exited) => Effect.succeed({ ...exited, failed: true })),
+    );
+    return { failed, report: stdout.trim() };
+}, queued);
 const refresh = (root: string) => Effect.tap(regenerate(root), () => Engine.use((engine) => engine.invalidate('prompt.context')));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
