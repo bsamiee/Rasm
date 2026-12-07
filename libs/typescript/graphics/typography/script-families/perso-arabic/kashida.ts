@@ -1,4 +1,4 @@
-import { Array, Boolean, Equal, Function, Match, Number, Option, Order, Predicate, Result, Struct, Tuple } from 'effect';
+import { Array, Equal, Function, Match, Number, Option, Order, Predicate, Result, Struct, Tuple } from 'effect';
 import { Feature } from 'harfbuzzjs';
 import type { JoiningGroup } from 'icu';
 import type { Justification } from '#/composition/justification';
@@ -135,23 +135,21 @@ const solve = ({ lower, upper, limit, fractional }: Option.Option.Value<ReturnTy
             ),
         );
     };
-    return Boolean.match(most === 0 || minimum > maximum, {
-        onTrue: () => Option.none(),
-        onFalse: () =>
-            room.pipe(
-                Option.map((em) => em / unit),
-                Option.match({
-                    onNone: () => ({ count: most, length: minimum }),
-                    onSome: solveForUnits,
-                }),
-                Option.liftPredicate(({ count }) => count > 0),
-                Option.map(({ count, length }) => {
-                    const span = length * unit;
-                    const tatweels = fractional ? Math.ceil(span / extender) : length;
-                    return { count, width: count * span, tatweels, scale: fractional ? span / (tatweels * extender) : 1 };
-                }),
-            ),
-    });
+    return most === 0 || minimum > maximum
+        ? Option.none()
+        : room.pipe(
+              Option.map((em) => em / unit),
+              Option.match({
+                  onNone: () => ({ count: most, length: minimum }),
+                  onSome: solveForUnits,
+              }),
+              Option.liftPredicate(({ count }) => count > 0),
+              Option.map(({ count, length }) => {
+                  const span = length * unit;
+                  const tatweels = fractional ? Math.ceil(span / extender) : length;
+                  return { count, width: count * span, tatweels, scale: fractional ? span / (tatweels * extender) : 1 };
+              }),
+          );
 };
 const elongate = (justification: Justification, elongation: Parameters<typeof solve>[0], clusters: readonly number[], room: Option.Option<number>) =>
     Option.all([nuqtaWidth(justification.face), tatweelAdvance(justification.face)]).pipe(

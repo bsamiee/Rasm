@@ -1,4 +1,4 @@
-import { Array, Boolean, Data, Function, Number, Option, Order, Record, Result, Struct } from 'effect';
+import { Array, Data, Function, Number, Option, Order, Record, Result, Struct } from 'effect';
 import { Feature, type Font } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
@@ -212,19 +212,17 @@ const finish = (justification: Justification) => {
     const { text } = set.shaped;
     const [, glyphs] = Array.mapAccum(set.shaped.glyphs, { cluster: 0, addedAdvance: 0 }, (previous, each, at) => {
         const scaled = rescaled(each, scale);
-        return Boolean.match(each.xAdvance === 0 || each.class === 'MARK', {
-            onTrue: () => [previous, { ...scaled, xOffset: scaled.xOffset - (each.cluster >= previous.cluster ? previous.addedAdvance : 0) }] as const,
-            onFalse: () => {
-                const letter = isLetter(text, each);
-                const ratio = letter ? scale : 1;
-                const adjusted = !letter && isWordSpace(text, each.cluster) ? wordRatio : ratio;
-                const xAdvance = each.xAdvance * adjusted + (base.slots.has(at) ? slot : 0);
-                return [
-                    { cluster: each.cluster, addedAdvance: xAdvance - each.xAdvance * scale },
-                    { ...scaled, xAdvance },
-                ] as const;
-            },
-        });
+        const markOffset = each.cluster >= previous.cluster ? previous.addedAdvance : 0;
+        const letter = isLetter(text, each);
+        const ratio = letter ? scale : 1;
+        const adjusted = !letter && isWordSpace(text, each.cluster) ? wordRatio : ratio;
+        const xAdvance = each.xAdvance * adjusted + (base.slots.has(at) ? slot : 0);
+        return each.xAdvance === 0 || each.class === 'MARK'
+            ? ([previous, { ...scaled, xOffset: scaled.xOffset - markOffset }] as const)
+            : ([
+                  { cluster: each.cluster, addedAdvance: xAdvance - each.xAdvance * scale },
+                  { ...scaled, xAdvance },
+              ] as const);
     });
     const added: Record.ReadonlyRecord<string, number> = { ...justification.added, word: spaces - original.word, letter: letterWidth, glyph: glyphWidth - original.glyph };
     return {
