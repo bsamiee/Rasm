@@ -56,8 +56,7 @@
             "name": "function-hooks",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/function-hooks%400.1.0/function-hooks.zip",
-                "sha256": "7c3ad3e369a08d8b4c351c9a0664a2023f13ce86570f7c51c601d8da98ff9633"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/function-hooks%400.1.1/function-hooks.zip"
             },
             "description": "Claude Code hooks that rewrite or refuse shell commands",
             "author": {
