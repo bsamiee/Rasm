@@ -1,4 +1,4 @@
-import { Boolean, Effect, ErrorReporter, type LogLevel, Match, Option, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Boolean, Effect, ErrorReporter, type LogLevel, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -55,19 +55,7 @@ class PdfError extends Schema.TaggedError<PdfError, { readonly brand: unique sym
     // --- [REPORTING]
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
-        return Match.value(this.reason).pipe(
-            Match.tagsExhaustive({
-                Malformed: () => 'Warn' as const,
-                Encrypted: () => 'Info' as const,
-                PageOutOfRange: () => 'Info' as const,
-                Geometry: () => 'Info' as const,
-                Preflight: () => 'Warn' as const,
-                Conversion: () => 'Error' as const,
-                Separation: () => 'Error' as const,
-                Engine: () => 'Error' as const,
-                Unsupported: () => 'Info' as const,
-            }),
-        );
+        return SEVERITY_BY_REASON[this.reason._tag];
     }
 
     override get [ErrorReporter.attributes](): Record.ReadonlyRecord<string, unknown> {
@@ -79,6 +67,18 @@ class PdfError extends Schema.TaggedError<PdfError, { readonly brand: unique sym
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const SEVERITY_BY_REASON = {
+    Malformed: 'Warn',
+    Encrypted: 'Info',
+    PageOutOfRange: 'Info',
+    Geometry: 'Info',
+    Preflight: 'Warn',
+    Conversion: 'Error',
+    Separation: 'Error',
+    Engine: 'Error',
+    Unsupported: 'Info',
+} as const satisfies Record<PdfError['reason']['_tag'], LogLevel.Severity>;
 
 const formatMessage = (operation: string, reason: PdfError['reason']): string => [operation.trim(), String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].filter(Predicate.and(Predicate.isString, String.isNonEmpty)).join(' ');
 

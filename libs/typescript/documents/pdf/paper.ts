@@ -1,6 +1,6 @@
 import { Array, Boolean, type Brand, Match, Option, Result, Schema, Struct } from 'effect';
 import { all, find, type FindOptions, get, type PaperSize, series, seriesList } from 'papersizes-guide';
-import { buildPrinterMarksOps, type PageBox, type PrinterMarksOptions, type PrintOptions, resolvePrintBoxes, validatePrintOptions } from 'pdfnative';
+import { buildPrinterMarksOps, type PrinterMarksOptions, type PrintOptions, resolvePrintBoxes, validatePrintOptions } from 'pdfnative';
 import { type BindingTypeId, type CustomSize, get_common_sizes, get_custom_dimensions, get_service, type GetDimensionsResult, type InkTypeId, list_services, type PaperTypeId, type Region, type ServicePublic, type SizeId, type UnitType } from 'printing-services';
 import { PdfError } from '#/error';
 
@@ -65,11 +65,11 @@ class PaperRect extends Schema.Class<PaperRect, Brand.Brand<'PaperRect'>>('Paper
     // --- [MEASUREMENTS]
 
     get width(): number {
-        return Math.max(0, this.x1 - this.x0);
+        return nonNegative(this.x1 - this.x0);
     }
 
     get height(): number {
-        return Math.max(0, this.y1 - this.y0);
+        return nonNegative(this.y1 - this.y0);
     }
 
     get area(): number {
@@ -80,7 +80,7 @@ class PaperRect extends Schema.Class<PaperRect, Brand.Brand<'PaperRect'>>('Paper
         return classifyOrientation(this.width, this.height);
     }
 
-    toTuple(): PageBox {
+    toTuple(): [number, number, number, number] {
         return [this.x0, this.y0, this.x1, this.y1];
     }
 
@@ -236,6 +236,10 @@ class Paper extends Schema.Class<Paper, { readonly brand: unique symbol }>('Pape
     static readonly serviceOptions = (id: PrintingServiceId, query?: ServiceOptionsQuery) => {
         const service = get_service(id);
         const includeAll = query?.includeInvalid ?? false;
+        const bindingFilter = query?.binding === undefined ? {} : { binding_type: query.binding };
+        const paperFilter = query?.paper === undefined ? {} : { paper_type: query.paper };
+        const inkFilter = query?.ink === undefined ? {} : { ink_type: query.ink };
+        const unitFilter = query?.unit === undefined ? {} : { unit: toPrintingUnit(query.unit) };
         return {
             id: service.id,
             name: service.name,
@@ -246,31 +250,16 @@ class Paper extends Schema.Class<Paper, { readonly brand: unique symbol }>('Pape
                 coverRequiresPaper: service.cover_calc_requires_paper,
                 coverRequiresInk: service.cover_calc_requires_ink,
             },
-            sizes: service
-                .get_sizes({
-                    ...(query?.binding === undefined ? {} : { binding_type: query.binding }),
-                    ...(query?.unit === undefined ? {} : { unit: toPrintingUnit(query.unit) }),
-                    all: includeAll,
-                    numbers: 'number',
-                })
-                .map(({ id: sizeId, name, expense, width, height, unit: sizeUnit, valid }) => ({ id: sizeId, name, expense, width, height, unit: fromPrintingUnit(sizeUnit), valid })),
+            sizes: service.get_sizes({ ...bindingFilter, ...unitFilter, all: includeAll, numbers: 'number' }).map(({ id: sizeId, name, expense, width, height, unit: sizeUnit, valid }) => ({ id: sizeId, name, expense, width, height, unit: fromPrintingUnit(sizeUnit), valid })),
             bindings: service.get_binding_types({
                 ...(query?.pages === undefined ? {} : { pages: query.pages }),
                 ...(query?.size === undefined ? {} : { size: query.size }),
-                ...(query?.paper === undefined ? {} : { paper_type: query.paper }),
-                ...(query?.ink === undefined ? {} : { ink_type: query.ink }),
+                ...paperFilter,
+                ...inkFilter,
                 all: includeAll,
             }),
-            papers: service.get_paper_types({
-                ...(query?.binding === undefined ? {} : { binding_type: query.binding }),
-                ...(query?.ink === undefined ? {} : { ink_type: query.ink }),
-                all: includeAll,
-            }),
-            inks: service.get_ink_types({
-                ...(query?.binding === undefined ? {} : { binding_type: query.binding }),
-                ...(query?.paper === undefined ? {} : { paper_type: query.paper }),
-                all: includeAll,
-            }),
+            papers: service.get_paper_types({ ...bindingFilter, ...inkFilter, all: includeAll }),
+            inks: service.get_ink_types({ ...bindingFilter, ...paperFilter, all: includeAll }),
             covers: service.get_cover_types({ all: includeAll }),
         };
     };
@@ -343,6 +332,8 @@ class Paper extends Schema.Class<Paper, { readonly brand: unique symbol }>('Pape
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const nonNegative = (value: number): number => Math.max(0, value);
+
 const classifyOrientation = (width: number, height: number): Paper['orientation'] =>
     Match.value(Math.sign(width - height)).pipe(
         Match.when(-1, () => 'portrait' as const),
@@ -373,37 +364,37 @@ const fromGuideSize = (size: PaperSize): Paper =>
 const toServiceSummary = ({ id, name, countries, quality, url_website, url_guide, url_pricing }: ServicePublic) => ({ id, name, countries: countries ?? [], quality, website: url_website, guide: url_guide, pricing: url_pricing });
 const toPrintingUnit = (unit: 'mm' | 'in'): UnitType => (unit === 'in' ? 'inch' : 'mm');
 const fromPrintingUnit = (unit: UnitType): 'mm' | 'in' => (unit === 'inch' ? 'in' : 'mm');
-const toBookRegion = ({ x, y, w, h }: Region<number>) => ({ x, y, width: Math.max(0, w), height: Math.max(0, h) });
+const toBookRegion = ({ x, y, w, h }: Region<number>) => ({ x, y, width: nonNegative(w), height: nonNegative(h) });
 
 const toBookLayout = (result: GetDimensionsResult<number>) => ({
     unit: fromPrintingUnit(result.unit),
-    depth: Math.max(0, result.depth),
+    depth: nonNegative(result.depth),
     interior: {
-        bleed: Math.max(0, result.interior_bleed),
-        margin: Math.max(0, result.interior_margin),
-        gutter: Math.max(0, result.interior_gutter),
-        safeWidth: Math.max(0, result.interior_safe_width),
-        safeHeight: Math.max(0, result.interior_safe_height),
-        trimWidth: Math.max(0, result.interior_trim_width),
-        trimHeight: Math.max(0, result.interior_trim_height),
-        totalWidth: Math.max(0, result.interior_total_width),
-        totalHeight: Math.max(0, result.interior_total_height),
+        bleed: nonNegative(result.interior_bleed),
+        margin: nonNegative(result.interior_margin),
+        gutter: nonNegative(result.interior_gutter),
+        safeWidth: nonNegative(result.interior_safe_width),
+        safeHeight: nonNegative(result.interior_safe_height),
+        trimWidth: nonNegative(result.interior_trim_width),
+        trimHeight: nonNegative(result.interior_trim_height),
+        totalWidth: nonNegative(result.interior_total_width),
+        totalHeight: nonNegative(result.interior_total_height),
         blankPages: result.interior_blank_pages,
         includesCover: result.interior_includes_cover,
     },
     cover: {
-        bleed: Math.max(0, result.cover_bleed),
-        margin: Math.max(0, result.cover_margin),
-        spine: Math.max(0, result.cover_spine),
-        spineMargin: Math.max(0, result.cover_spine_margin),
-        faceWidth: Math.max(0, result.cover_face_width),
-        faceHeight: Math.max(0, result.cover_face_height),
-        safeWidth: Math.max(0, result.cover_safe_width),
-        safeHeight: Math.max(0, result.cover_safe_height),
-        trimWidth: Math.max(0, result.cover_trim_width),
-        trimHeight: Math.max(0, result.cover_trim_height),
-        totalWidth: Math.max(0, result.cover_total_width),
-        totalHeight: Math.max(0, result.cover_total_height),
+        bleed: nonNegative(result.cover_bleed),
+        margin: nonNegative(result.cover_margin),
+        spine: nonNegative(result.cover_spine),
+        spineMargin: nonNegative(result.cover_spine_margin),
+        faceWidth: nonNegative(result.cover_face_width),
+        faceHeight: nonNegative(result.cover_face_height),
+        safeWidth: nonNegative(result.cover_safe_width),
+        safeHeight: nonNegative(result.cover_safe_height),
+        trimWidth: nonNegative(result.cover_trim_width),
+        trimHeight: nonNegative(result.cover_trim_height),
+        totalWidth: nonNegative(result.cover_total_width),
+        totalHeight: nonNegative(result.cover_total_height),
         back: toBookRegion(result.cover_region_back),
         spineRegion: toBookRegion(result.cover_region_spine),
         front: toBookRegion(result.cover_region_front),
@@ -415,11 +406,11 @@ const toBookLayout = (result: GetDimensionsResult<number>) => ({
 });
 
 const fitOrientation = (spec: { readonly cellWidth: number; readonly cellHeight: number; readonly usableWidth: number; readonly usableHeight: number; readonly gutterPoints: number; readonly sheetAreaSquarePoints: number; readonly trimAreaSquarePoints: number; readonly rotated: boolean }) => {
-    const columns = Math.max(0, Math.floor((spec.usableWidth + spec.gutterPoints) / (spec.cellWidth + spec.gutterPoints)));
-    const rows = Math.max(0, Math.floor((spec.usableHeight + spec.gutterPoints) / (spec.cellHeight + spec.gutterPoints)));
+    const columns = nonNegative(Math.floor((spec.usableWidth + spec.gutterPoints) / (spec.cellWidth + spec.gutterPoints)));
+    const rows = nonNegative(Math.floor((spec.usableHeight + spec.gutterPoints) / (spec.cellHeight + spec.gutterPoints)));
     const count = columns * rows;
     const usedAreaSquarePoints = count * spec.trimAreaSquarePoints;
-    return { columns, rows, count, rotated: spec.rotated, usedAreaSquarePoints, sheetAreaSquarePoints: spec.sheetAreaSquarePoints, wasteRatio: Math.max(0, 1 - usedAreaSquarePoints / spec.sheetAreaSquarePoints) };
+    return { columns, rows, count, rotated: spec.rotated, usedAreaSquarePoints, sheetAreaSquarePoints: spec.sheetAreaSquarePoints, wasteRatio: nonNegative(1 - usedAreaSquarePoints / spec.sheetAreaSquarePoints) };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
-import { Array, Context, Effect, Layer, Match, Option, Predicate, Result, Schema } from 'effect';
+import { Array, Context, Effect, Layer, Option, Predicate, Result, Schema } from 'effect';
 import { buildSyntheticCmykProfile, buildSyntheticGrayProfile } from 'pdfnative/tools';
 import { PdfDocument } from '#/document';
 import { PdfError } from '#/error';
@@ -47,12 +47,27 @@ const PROCESS_PLATE_NAMES = new Set(['Cyan', 'Magenta', 'Yellow', 'Black']);
 const INKCOV_LINE_PATTERN = /^\s*(?<cyan>[0-9]+(?:\.[0-9]+)?)\s+(?<magenta>[0-9]+(?:\.[0-9]+)?)\s+(?<yellow>[0-9]+(?:\.[0-9]+)?)\s+(?<black>[0-9]+(?:\.[0-9]+)?)\s+CMYK\s+OK/u;
 const TIFFSEP_FILE_PATTERN = /^page-(?<page>\d+)(?:\((?<plate>.+)\))?\.tif$/u;
 
+const PROCESS_COLOR_MODEL_ARGS = {
+    CMYK: ['-dProcessColorModel=/DeviceCMYK'],
+    RGB: ['-dProcessColorModel=/DeviceRGB'],
+    Gray: ['-dProcessColorModel=/DeviceGray'],
+    LeaveColorUnchanged: [],
+} as const satisfies Record<ColorStrategy, readonly string[]>;
+
+const GHOSTSCRIPT_STANDARD_ARGS = {
+    none: [],
+    pdfx: ['-dPDFX'],
+    'pdfa-1b': ['-dPDFA=1', '-dPDFACompatibilityPolicy=1'],
+    'pdfa-2b': ['-dPDFA=2', '-dPDFACompatibilityPolicy=1'],
+    'pdfa-3b': ['-dPDFA=3', '-dPDFACompatibilityPolicy=1'],
+} as const satisfies Record<GhostscriptStandard, readonly string[]>;
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separation/PdfSeparation', {
     make: Effect.gen(function* () {
         const documents = yield* PdfDocument;
-        const kura = yield* Kura.make;
+        const kura = yield* Kura;
         const loadGhostscriptAssets = yield* Effect.cached(readGhostscriptAssets);
 
         const inkCoverage = Effect.fn('PdfSeparation.inkCoverage')(function* (pdfBytes: Uint8Array) {
@@ -91,21 +106,6 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separati
             const colorStrategy: ColorStrategy = options?.colorStrategy ?? 'CMYK';
             const compatibilityLevel = options?.compatibilityLevel ?? (standard === 'pdfa-1b' ? '1.4' : '1.6');
             const profileOption = Option.fromUndefinedOr(options?.outputProfile);
-            const processColorModelArgs = Match.value(colorStrategy).pipe(
-                Match.when('CMYK', () => ['-dProcessColorModel=/DeviceCMYK']),
-                Match.when('RGB', () => ['-dProcessColorModel=/DeviceRGB']),
-                Match.when('Gray', () => ['-dProcessColorModel=/DeviceGray']),
-                Match.when('LeaveColorUnchanged', () => []),
-                Match.exhaustive,
-            );
-            const standardArgs = Match.value(standard).pipe(
-                Match.when('none', () => []),
-                Match.when('pdfx', () => ['-dPDFX']),
-                Match.when('pdfa-1b', () => ['-dPDFA=1', '-dPDFACompatibilityPolicy=1']),
-                Match.when('pdfa-2b', () => ['-dPDFA=2', '-dPDFACompatibilityPolicy=1']),
-                Match.when('pdfa-3b', () => ['-dPDFA=3', '-dPDFACompatibilityPolicy=1']),
-                Match.exhaustive,
-            );
             const args = [
                 '-q',
                 '-dNOPAUSE',
@@ -113,8 +113,8 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separati
                 '-sDEVICE=pdfwrite',
                 `-dCompatibilityLevel=${compatibilityLevel}`,
                 `-sColorConversionStrategy=${colorStrategy}`,
-                ...processColorModelArgs,
-                ...standardArgs,
+                ...PROCESS_COLOR_MODEL_ARGS[colorStrategy],
+                ...GHOSTSCRIPT_STANDARD_ARGS[standard],
                 ...Option.toArray(profileOption.pipe(Option.as('-sOutputICCProfile=/work/output.icc'))),
                 '-sOutputFile=/out/converted.pdf',
                 '/work/input.pdf',
@@ -129,7 +129,7 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separati
 }) {
     // --- [LAYERS]
 
-    static readonly layer = Layer.effect(PdfSeparation, PdfSeparation.make);
+    static readonly layer = Layer.effect(PdfSeparation, PdfSeparation.make).pipe(Layer.provide(Kura.layer));
     static readonly live = PdfSeparation.layer.pipe(Layer.provide(PdfDocument.layer));
 }
 
@@ -239,18 +239,11 @@ const seedVirtualWorkspace = (filesystem: GhostscriptFs, inputs: readonly { read
 };
 
 const cleanVirtualDirectory = (filesystem: GhostscriptFs, directory: string): void => {
-    Option.liftThrowable(() => filesystem.readdir(directory))().pipe(
-        Option.match({
-            onNone: () => undefined,
-            onSome: (entries) => {
-                entries
-                    .filter((entry) => entry !== '.' && entry !== '..')
-                    .forEach((entry) => {
-                        Option.liftThrowable(() => filesystem.unlink(`${directory}/${entry}`))();
-                    });
-            },
-        }),
-    );
+    Option.getOrElse(Option.liftThrowable(() => filesystem.readdir(directory))(), () => [])
+        .filter((entry) => entry !== '.' && entry !== '..')
+        .forEach((entry) => {
+            Option.liftThrowable(() => filesystem.unlink(`${directory}/${entry}`))();
+        });
 };
 
 const readVirtualFile = (filesystem: GhostscriptFs, directory: string, name: string): Option.Option<{ readonly name: string; readonly bytes: Uint8Array }> =>

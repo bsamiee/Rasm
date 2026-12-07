@@ -1,8 +1,7 @@
-import { inflateSync } from 'node:zlib';
-import { Array, Boolean, Context, Effect, Layer, Match, Option, Schema } from 'effect';
+import { Array, Boolean, Context, Effect, Layer, Match, Option, Schema, Struct } from 'effect';
 import type { CheckOnlyLevel, KuraCheckResult, Level } from 'kura-pdf';
 import { PageError, type SafetyLimitsOptions, validatePdfBytes, ValidationProfile } from 'page-validation-wasm';
-import { setInflateImpl, validatePdfUA, validatePdfX } from 'pdfnative';
+import { validatePdfUA, validatePdfX } from 'pdfnative';
 import { PdfDocument } from '#/document';
 import { PdfError } from '#/error';
 import { Kura } from '#/kura';
@@ -18,38 +17,32 @@ type DocumentInspection = Effect.Success<ReturnType<PdfDocument['Service']['insp
 type PageGeometry = DocumentInspection['pages'][number];
 type PageInventory = DocumentInspection['inventories'][number];
 
-interface PrintRuleThresholds {
+interface BooleanRuleFlags {
     readonly requireTrimOrArtBox: boolean;
-    readonly minBleedPoints: number;
     readonly requireEmbeddedFonts: boolean;
     readonly warnUnsubsettedFonts: boolean;
-    readonly minImageDpi: number;
-    readonly minBitmapDpi: number;
     readonly forbidDeviceRgb: boolean;
     readonly requireOutputIntent: boolean;
-    readonly maxSpotColors: number;
     readonly forbidTransparency: boolean;
-    readonly minHairlinePoints: number;
     readonly forbidUnflattenedWidgets: boolean;
     readonly warnAnnotations: boolean;
     readonly warnOverprint: boolean;
 }
 
-interface PreflightRuleSet {
-    readonly requireTrimOrArtBox: boolean;
+interface PrintRuleThresholds extends BooleanRuleFlags {
+    readonly minBleedPoints: number;
+    readonly minImageDpi: number;
+    readonly minBitmapDpi: number;
+    readonly maxSpotColors: number;
+    readonly minHairlinePoints: number;
+}
+
+interface PreflightRuleSet extends BooleanRuleFlags {
     readonly minBleedPoints: Option.Option<number>;
-    readonly requireEmbeddedFonts: boolean;
-    readonly warnUnsubsettedFonts: boolean;
     readonly minImageDpi: Option.Option<number>;
     readonly minBitmapDpi: Option.Option<number>;
-    readonly forbidDeviceRgb: boolean;
-    readonly requireOutputIntent: boolean;
     readonly maxSpotColors: Option.Option<number>;
-    readonly forbidTransparency: boolean;
     readonly minHairlinePoints: Option.Option<number>;
-    readonly forbidUnflattenedWidgets: boolean;
-    readonly warnAnnotations: boolean;
-    readonly warnOverprint: boolean;
     readonly runPdfNativeX4: boolean;
     readonly runPdfNativeUa: boolean;
     readonly pageValidationProfile: Option.Option<ValidationProfile>;
@@ -120,11 +113,12 @@ const PROFILE_PRESETS = {
     'pdfa-4': { ...BASE_RULES, kuraLevel: Option.some('4') },
     'pdfua-1': { ...BASE_RULES, runPdfNativeUa: true, pageValidationProfile: Option.some(ValidationProfile.PDF_UA_1) },
     custom: BASE_RULES,
-} as const satisfies Record<ProfileId, PreflightRuleSet>;
+} as const satisfies Record<string, PreflightRuleSet>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const Profile = Schema.Literals(Struct.keys(PROFILE_PRESETS));
 const Source = Schema.Literals(['mupdf', 'pdfnative', 'page-validation-wasm', 'kura-pdf', 'kura-pdf-wasm']);
 
 class PreflightFinding extends Schema.Opaque<PreflightFinding>()(
@@ -142,7 +136,7 @@ class PreflightFinding extends Schema.Opaque<PreflightFinding>()(
 
 class PreflightReport extends Schema.Opaque<PreflightReport>()(
     Schema.Struct({
-        profile: Schema.Literals(['print-cmyk', 'pdfx-1a', 'pdfx-3', 'pdfx-4', 'pdfx-6', 'pdfa-1a', 'pdfa-1b', 'pdfa-2a', 'pdfa-2b', 'pdfa-2u', 'pdfa-3a', 'pdfa-3b', 'pdfa-3u', 'pdfa-4', 'pdfua-1', 'custom']),
+        profile: Profile,
         passed: Schema.Boolean,
         summary: Schema.Struct({ errors: NonNegativeInt, warnings: NonNegativeInt, infos: NonNegativeInt, pageCount: NonNegativeInt }),
         engines: Schema.Array(Source),
@@ -154,9 +148,8 @@ class PreflightReport extends Schema.Opaque<PreflightReport>()(
 
 class PdfPreflight extends Context.Service<PdfPreflight>()('@rasm/pdf/preflight/PdfPreflight', {
     make: Effect.gen(function* () {
-        setInflateImpl(inflateSync);
         const documents = yield* PdfDocument;
-        const kura = yield* Kura.make;
+        const kura = yield* Kura;
 
         const run = Effect.fn('PdfPreflight.run')(function* (bytes: Uint8Array, options?: PreflightOptions) {
             const profile: ProfileId = options?.profile ?? 'pdfx-4';
@@ -197,7 +190,7 @@ class PdfPreflight extends Context.Service<PdfPreflight>()('@rasm/pdf/preflight/
 
     // --- [LAYERS]
 
-    static readonly layer = Layer.effect(PdfPreflight, PdfPreflight.make);
+    static readonly layer = Layer.effect(PdfPreflight, PdfPreflight.make).pipe(Layer.provide(Kura.layer));
     static readonly live = PdfPreflight.layer.pipe(Layer.provide(PdfDocument.layer));
 }
 
@@ -355,11 +348,11 @@ const runPageValidationCheck = (bytes: Uint8Array, profile: ValidationProfile, s
     );
 
 const summarizeFindings = (findings: readonly PreflightFinding[]) =>
-    Array.reduce(findings, { errors: 0, warnings: 0, infos: 0 }, (acc, item) =>
+    Array.reduce(findings, { errors: 0, warnings: 0, infos: 0 }, (counts, item) =>
         Match.value(item.severity).pipe(
-            Match.when('error', () => ({ ...acc, errors: acc.errors + 1 })),
-            Match.when('warning', () => ({ ...acc, warnings: acc.warnings + 1 })),
-            Match.when('info', () => ({ ...acc, infos: acc.infos + 1 })),
+            Match.when('error', () => ({ ...counts, errors: counts.errors + 1 })),
+            Match.when('warning', () => ({ ...counts, warnings: counts.warnings + 1 })),
+            Match.when('info', () => ({ ...counts, infos: counts.infos + 1 })),
             Match.exhaustive,
         ),
     );

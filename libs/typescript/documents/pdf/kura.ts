@@ -1,4 +1,4 @@
-import { Boolean, Effect, Option, Predicate, String, Struct } from 'effect';
+import { Boolean, Context, Effect, Layer, Option, Predicate, String, Struct } from 'effect';
 import { binaryPath, check, type CheckOnlyLevel, convert, type KuraOptions, type Level } from 'kura-pdf';
 import { PdfError } from '#/error';
 
@@ -7,6 +7,7 @@ import { PdfError } from '#/error';
 type KuraEngineChoice = 'auto' | 'native' | 'wasm';
 type KuraResolvedEngine = 'kura-pdf' | 'kura-pdf-wasm';
 type KuraCheckLevel = Level | CheckOnlyLevel;
+type KuraWasmModule = Effect.Success<typeof loadWasmModule>;
 
 type KuraConvertOptions = Omit<KuraOptions, 'analyze'> & {
     readonly level: Level;
@@ -20,6 +21,8 @@ type KuraCheckOptions = {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const TEXT_ENCODER = new TextEncoder();
+
 const KURA_ENGINE_RESOLVER = {
     native: () => 'kura-pdf' as const,
     wasm: () => 'kura-pdf-wasm' as const,
@@ -28,57 +31,56 @@ const KURA_ENGINE_RESOLVER = {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Kura = {
+class Kura extends Context.Service<Kura>()('@rasm/pdf/kura', {
     make: Effect.gen(function* () {
         const loadWasm = yield* Effect.cached(loadWasmModule);
 
-        const runCheck = Effect.fn('Kura.check')(function* (bytes: Uint8Array, level: KuraCheckLevel, options?: KuraCheckOptions) {
-            const engine = KURA_ENGINE_RESOLVER[options?.engine ?? 'auto']();
-            const checkOptions = { analyze: true, ...(options?.password === undefined ? {} : { password: options.password }) };
-            const result = yield* Boolean.match(engine === 'kura-pdf', {
-                onTrue: () =>
-                    Effect.tryPromise({
-                        try: () => check(bytes, level, checkOptions),
-                        catch: mapKuraError('Preflight', 'kura-pdf', `kura-pdf check failed for level ${level}`, 'PdfPreflight.run'),
-                    }),
-                onFalse: () =>
-                    loadWasm.pipe(
-                        Effect.flatMap((wasm) =>
-                            Effect.tryPromise({
-                                try: () => wasm.check(bytes, level, checkOptions),
-                                catch: mapKuraError('Preflight', 'kura-pdf-wasm', `kura-pdf-wasm check failed for level ${level}`, 'PdfPreflight.run'),
-                            }),
-                        ),
-                    ),
+        const invokeKura = <Output>(
+            choice: KuraEngineChoice | undefined,
+            operation: string,
+            fallback: (engine: KuraResolvedEngine) => string,
+            reason: (engine: KuraResolvedEngine, detail: string) => PdfError['reason'],
+            handlers: { readonly native: () => Promise<Output>; readonly wasm: (module: KuraWasmModule) => Promise<Output> },
+        ) => {
+            const engine = KURA_ENGINE_RESOLVER[choice ?? 'auto']();
+            const mapError = (error: unknown) => PdfError.of(reason(engine, formatKuraDetail(fallback(engine), error)), operation)(error);
+            const run = Boolean.match(engine === 'kura-pdf', {
+                onTrue: () => Effect.tryPromise({ try: handlers.native, catch: mapError }),
+                onFalse: () => loadWasm.pipe(Effect.flatMap((module) => Effect.tryPromise({ try: () => handlers.wasm(module), catch: mapError }))),
             });
-            return { engine, result } as const;
+            return run.pipe(Effect.map((result) => ({ engine, result }) as const));
+        };
+
+        const runCheck = Effect.fn('Kura.check')(function* (bytes: Uint8Array, level: KuraCheckLevel, options?: KuraCheckOptions) {
+            const checkOptions = { analyze: true, ...(options?.password === undefined ? {} : { password: options.password }) };
+            return yield* invokeKura(
+                options?.engine,
+                'PdfPreflight.run',
+                (engine) => `${engine} check failed for level ${level}`,
+                (engine, detail) => ({ _tag: 'Preflight', engine, detail }),
+                { native: () => check(bytes, level, checkOptions), wasm: (module) => module.check(bytes, level, checkOptions) },
+            );
         });
 
         const runConvert = Effect.fn('Kura.convert')(function* (bytes: Uint8Array, options: KuraConvertOptions) {
             const { level, engine: requestedEngine, ...kuraOptions } = options;
-            const engine = KURA_ENGINE_RESOLVER[requestedEngine ?? 'auto']();
-            const result = yield* Boolean.match(engine === 'kura-pdf', {
-                onTrue: () =>
-                    Effect.tryPromise({
-                        try: () => convert(bytes, level, kuraOptions),
-                        catch: mapKuraConvertError('kura-pdf', level),
-                    }),
-                onFalse: () =>
-                    loadWasm.pipe(
-                        Effect.flatMap((wasm) =>
-                            Effect.tryPromise({
-                                try: () => wasm.convert(bytes, level, toWasmOptions(kuraOptions)),
-                                catch: mapKuraConvertError('kura-pdf-wasm', level),
-                            }),
-                        ),
-                    ),
-            });
+            const { engine, result } = yield* invokeKura(
+                requestedEngine,
+                'PdfSeparation.convert',
+                () => `conversion to ${level} failed`,
+                (resolvedEngine, detail) => ({ _tag: 'Conversion', engine: resolvedEngine, level, detail }),
+                { native: () => convert(bytes, level, kuraOptions), wasm: (module) => module.convert(bytes, level, toWasmOptions(kuraOptions)) },
+            );
             return { pdf: new Uint8Array(result.pdf), level: result.level, engine: result.engine, resolvedEngine: engine, issues: result.issues.map(({ code, detail, fixed }) => ({ code, detail, fixed })) };
         });
 
         return { check: runCheck, convert: runConvert } as const;
     }),
-} as const;
+}) {
+    // --- [LAYERS]
+
+    static readonly layer = Layer.effect(Kura, Kura.make);
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -103,19 +105,9 @@ const formatKuraDetail = (fallback: string, error: unknown): string =>
         Option.getOrElse(() => fallback),
     );
 
-const mapKuraError =
-    (tag: 'Preflight', engine: KuraResolvedEngine, fallback: string, operation: string) =>
-    (error: unknown): PdfError =>
-        PdfError.of({ _tag: tag, engine, detail: formatKuraDetail(fallback, error) }, operation)(error);
-
-const mapKuraConvertError =
-    (engine: KuraResolvedEngine, level: Level) =>
-    (error: unknown): PdfError =>
-        PdfError.of({ _tag: 'Conversion', engine, level, detail: formatKuraDetail(`conversion to ${level} failed`, error) }, 'PdfSeparation.convert')(error);
-
 const toWasmOptions = (options: Omit<KuraOptions, 'analyze'>) => ({
     ...Struct.omit(options, ['attachXml', 'embedSource', 'imageMaxPpi', 'sign', 'ocr', 'ocrEngine', 'fontFolder', 'timeoutMs']),
-    ...(options.attachXml === undefined ? {} : { attachXml: Predicate.isString(options.attachXml) ? new TextEncoder().encode(options.attachXml) : options.attachXml }),
+    ...(options.attachXml === undefined ? {} : { attachXml: Predicate.isString(options.attachXml) ? TEXT_ENCODER.encode(options.attachXml) : options.attachXml }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
