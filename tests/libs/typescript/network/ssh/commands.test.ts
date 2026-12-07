@@ -3,16 +3,12 @@ import { assert, it } from '@effect/vitest';
 import { ExitError } from '@rasm/process/errors';
 import { Forward } from '@rasm/ssh/forward';
 import { Effect, FileSystem, Option, Path, pipe, Schema, Struct } from 'effect';
-import { classify, Sshd } from '#/sshd';
+import { Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const files = { top: new TextEncoder().encode('top file\n'.repeat(4096)), nested: new TextEncoder().encode('nested file\n'.repeat(4096)) };
 const digests = { top: hash('sha256', files.top), nested: hash('sha256', files.nested) };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const extractExit = (failed: unknown) => pipe(Option.liftPredicate(failed, Schema.is(ExitError)), Option.map(Struct.pick(['reason', 'stdout', 'stderr'])));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -27,7 +23,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('commands'
             const sshd = yield* Sshd;
             const [{ ssh }, host] = yield* Effect.all([sshd.client, sshd.hostFor('exits')]);
             yield* ssh.run(host, ['true']);
-            assert.strictEqual(yield* classify(ssh.run(host, ['sh', '-c', `exit ${status}`], { env })), reported);
+            assert.strictEqual(yield* Sshd.classify(ssh.run(host, ['sh', '-c', `exit ${status}`], { env })), reported);
         }),
     );
 
@@ -38,7 +34,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('commands'
             const [{ ssh }, host] = yield* Effect.all([sshd.client, sshd.hostFor('printed')]);
             const sent = yield* ssh.run(host, ['sh', '-c', 'printf "[%s][%s]" "$GREETING" "$SECOND"'], { env: { GREETING: 'two words "quoted"', SECOND: 'second' } });
             const failed = yield* Effect.flip(ssh.run(host, ['sh', '-c', 'echo printed; echo refused >&2; exit 7']));
-            assert.deepStrictEqual([sent, extractExit(failed)], ['[two words "quoted"][second]', Option.some({ reason: { _tag: 'Exited', code: 7 }, stdout: 'printed\n', stderr: 'refused\n' })]);
+            assert.deepStrictEqual([sent, pipe(Option.liftPredicate(failed, Schema.is(ExitError)), Option.map(Struct.pick(['reason', 'stdout', 'stderr'])))], ['[two words "quoted"][second]', Option.some({ reason: { _tag: 'Exited', code: 7 }, stdout: 'printed\n', stderr: 'refused\n' })]);
         }),
     );
 
@@ -50,14 +46,14 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('commands'
             const [host, spec] = yield* Effect.all([sshd.hostFor('silent', dial), Schema.decodeEffect(Forward)({ _tag: 'Local', bind: path.join(folder, 'bound'), connect: '127.0.0.1:22' })]);
             yield* fs.writeFileString(path.join(folder, 'data'), 'data');
             const calls = {
-                run: classify(ssh.run(host, ['true'])),
-                sent: classify(ssh.run(host, ['true'], { env: { SENT: 'sent' } })),
+                run: Sshd.classify(ssh.run(host, ['true'])),
+                sent: Sshd.classify(ssh.run(host, ['true'], { env: { SENT: 'sent' } })),
                 copy: ssh.sftp(host).pipe(
                     Effect.flatMap((session) => session.upload(path.join(folder, 'data'), '/tmp/data')),
                     Effect.scoped,
-                    classify,
+                    Sshd.classify,
                 ),
-                forward: classify(ssh.forward(host, spec)),
+                forward: Sshd.classify(ssh.forward(host, spec)),
             };
             assert.strictEqual(yield* calls[call], 'Unreachable');
         }),
@@ -69,7 +65,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('commands'
             const sshd = yield* Sshd;
             const [{ ssh }, { inside, dial }] = yield* Effect.all([sshd.client, sshd.port]);
             const host = yield* sshd.hostFor('woken', dial);
-            const before = yield* classify(ssh.run(host, ['true']));
+            const before = yield* Sshd.classify(ssh.run(host, ['true']));
             yield* sshd.startSshd(inside);
             assert.deepStrictEqual([before, yield* ssh.run(host, ['sh', '-c', 'set -- $SSH_CONNECTION; echo "$4"'])], ['Unreachable', `${inside}\n`]);
         }),

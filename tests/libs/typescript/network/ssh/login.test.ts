@@ -4,7 +4,7 @@ import { SshError } from '@rasm/ssh/errors';
 import { Array, Effect, Exit, FileSystem, Path, Schema, Scope, Struct } from 'effect';
 import { NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-import { classify, principal, readLine, Sshd, served } from '#/sshd';
+import { Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
             yield* sshd.startSshd(answering.inside);
             const dials = { answering: answering.dial, refusing: refusing.dial, silent: quiet };
             const host = yield* sshd.hostFor('dialed', { route: { _tag: 'Direct', preferred: Array.map(preferred, (kind) => ({ ...dials[kind], timeout: 1000 })) } });
-            assert.strictEqual(yield* ssh.run(host, listener, { env }), `${{ preferred: answering.inside, stated: served }[taken]}\n`);
+            assert.strictEqual(yield* ssh.run(host, listener, { env }), `${{ preferred: answering.inside, stated: sshd.served.inside }[taken]}\n`);
         }),
     );
 
@@ -75,7 +75,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
             yield* sshd.startSshd(inside);
             const steady = yield* ssh.run(host, listener);
             const again = yield* Effect.andThen(ssh.terminate(host), ssh.run(host, listener));
-            assert.deepStrictEqual([first, kept, fallback, steady, again], [`${inside}\n`, `${inside}\n`, `${served}\n`, `${served}\n`, `${inside}\n`]);
+            assert.deepStrictEqual([first, kept, fallback, steady, again], [`${inside}\n`, `${inside}\n`, `${sshd.served.inside}\n`, `${sshd.served.inside}\n`, `${inside}\n`]);
         }),
     );
 
@@ -89,7 +89,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
             const host = yield* sshd.hostFor('jumped', { host: sshd.name, port: inside, route: { _tag: 'Jump', hops: [hop] } });
             const shared = yield* ssh.run(host, listener);
             const own = yield* ssh.spawn(host, listener, { env: { SENT: 'sent' }, stdin: 'ignore' });
-            assert.deepStrictEqual([shared, yield* readLine(own, 'the own connection')], [`${inside}\n`, `${inside}`]);
+            assert.deepStrictEqual([shared, yield* Sshd.readLine(own, 'the own connection')], [`${inside}\n`, `${inside}`]);
         }),
     );
 
@@ -99,10 +99,10 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
             const [sshd, fs, path, spawner] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
             const [{ ssh }, folder] = yield* Effect.all([sshd.client, fs.makeTempDirectoryScoped()]);
             const socket = path.join(folder, 'agent');
-            yield* readLine(yield* ChildProcess.make('ssh-agent', ['-D', '-a', socket], { stdin: 'ignore' }), 'ssh-agent');
+            yield* Sshd.readLine(yield* ChildProcess.make('ssh-agent', ['-D', '-a', socket], { stdin: 'ignore' }), 'ssh-agent');
             const added = yield* spawner.exitCode(ChildProcess.make('ssh-add', ['-q', sshd.files.client], { env: { SSH_AUTH_SOCK: socket }, extendEnv: true, stdin: 'ignore' }));
             const host = yield* sshd.hostFor('agent', { identity: { _tag: 'Agent', socket } });
-            assert.deepStrictEqual([added, yield* ssh.run(host, listener)], [0, `${served}\n`]);
+            assert.deepStrictEqual([added, yield* ssh.run(host, listener)], [0, `${sshd.served.inside}\n`]);
         }),
     );
 
@@ -112,10 +112,10 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
             const sshd = yield* Sshd;
             const [{ ssh }, certified, bare] = yield* Effect.all([
                 sshd.client,
-                sshd.hostFor(principal, { identity: { _tag: 'Key', file: sshd.files.certified, certificate: sshd.files.certificate }, trust: { _tag: 'Authority', keys: [sshd.signer] } }),
+                sshd.hostFor(sshd.principal, { identity: { _tag: 'Key', file: sshd.files.certified, certificate: sshd.files.certificate }, trust: { _tag: 'Authority', keys: [sshd.signer] } }),
                 sshd.hostFor('bare', { identity: { _tag: 'Key', file: sshd.files.certified } }),
             ]);
-            assert.deepStrictEqual([yield* ssh.run(certified, listener), yield* classify(ssh.run(bare, listener))], [`${served}\n`, 'Unreachable']);
+            assert.deepStrictEqual([yield* ssh.run(certified, listener), yield* Sshd.classify(ssh.run(bare, listener))], [`${sshd.served.inside}\n`, 'Unreachable']);
         }),
     );
 
@@ -123,9 +123,9 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('login', (
         'refuses a host whose key its %s trust does not hold, and reports the failed verification',
         Effect.fnUntraced(function* (_tag) {
             const sshd = yield* Sshd;
-            const [{ ssh }, host] = yield* Effect.all([sshd.client, sshd.hostFor(principal, { trust: { _tag, keys: ['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'] } })]);
+            const [{ ssh }, host] = yield* Effect.all([sshd.client, sshd.hostFor(sshd.principal, { trust: { _tag, keys: ['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'] } })]);
             const failed = yield* Effect.flip(ssh.run(host, listener));
-            assert.deepStrictEqual([yield* failed.pipe(Effect.fail, classify), Schema.is(SshError)(failed) && failed.message.includes('Host key verification failed.')], ['Unreachable', true]);
+            assert.deepStrictEqual([yield* failed.pipe(Effect.fail, Sshd.classify), Schema.is(SshError)(failed) && failed.message.includes('Host key verification failed.')], ['Unreachable', true]);
         }),
     );
 });

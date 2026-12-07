@@ -7,8 +7,9 @@ import { Array, Console, Effect, Layer, Option, Schema, Stdio } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PeerRequest = Schema.fromJsonString(Schema.Struct({ folder: Schema.String, host: Destination, forward: Schema.OptionFromOptionalKey(Forward), calls: Schema.Int, remote: Schema.NonEmptyArray(Schema.String) }));
-const PeerResponse = Schema.String.pipe(Schema.Array, Schema.fromJsonString);
+const PeerRequest = Object.assign(Schema.fromJsonString(Schema.Struct({ folder: Schema.String, host: Destination, forward: Schema.OptionFromOptionalKey(Forward), calls: Schema.Int, remote: Schema.NonEmptyArray(Schema.String) })), {
+    response: Schema.String.pipe(Schema.Array, Schema.fromJsonString),
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -18,7 +19,7 @@ const program = Effect.gen(function* () {
     const ssh = yield* Ssh.make(folder);
     yield* Option.map(forward, (spec) => ssh.forward(host, spec)).pipe(Effect.transposeOption);
     const results = yield* Effect.forEach(Array.range(1, calls), () => ssh.run(host, remote), { concurrency: 'unbounded' });
-    return yield* Effect.flatMap(Schema.encodeEffect(PeerResponse)(results), Console.log);
+    return yield* Effect.flatMap(Schema.encodeEffect(PeerRequest.response)(results), Console.log);
 });
 
 if (import.meta.main) {
@@ -27,4 +28,4 @@ if (import.meta.main) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { PeerRequest, PeerResponse };
+export { PeerRequest };

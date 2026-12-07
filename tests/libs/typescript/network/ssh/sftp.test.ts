@@ -6,13 +6,7 @@ import { Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const largePayload = (() => {
-    const bytes = new Uint8Array(2 * 1024 * 1024 + 137);
-    for (let index = 0; index < bytes.length; index += 1) {
-        bytes[index] = (index * 31 + 17) & 0xff;
-    }
-    return bytes;
-})();
+const largePayload = Uint8Array.from({ length: 2 * 1024 * 1024 + 137 }, (_, index) => (index * 31 + 17) & 0xff);
 const largeDigest = hash('sha256', largePayload);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

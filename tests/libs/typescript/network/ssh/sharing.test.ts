@@ -3,8 +3,8 @@ import { assert, it } from '@effect/vitest';
 import { Ssh } from '@rasm/ssh/client';
 import { Array, Effect, Fiber, Option, Path, Schema } from 'effect';
 import { ChildProcess } from 'effect/process';
-import { PeerRequest, PeerResponse } from '#/peer';
-import { classify, readLine, Sshd } from '#/sshd';
+import { PeerRequest } from '#/peer';
+import { Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sharing',
             const mine = yield* ssh.run(host, connection);
             const request = yield* Schema.encodeEffect(PeerRequest)({ folder, host, forward: Option.none(), calls: 4, remote: connection });
             const peer = yield* ChildProcess.make(process.execPath, [path.join(import.meta.dirname, 'peer.ts'), request], { stdin: 'ignore', stderr: 'inherit' });
-            assert.deepStrictEqual(yield* Effect.flatMap(readLine(peer, 'the second process'), Schema.decodeEffect(PeerResponse)), [mine, mine, mine, mine]);
+            assert.deepStrictEqual(yield* Effect.flatMap(Sshd.readLine(peer, 'the second process'), Schema.decodeEffect(PeerRequest.response)), [mine, mine, mine, mine]);
         }),
     );
 
@@ -44,7 +44,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sharing',
             const sshd = yield* Sshd;
             const [{ ssh }, host] = yield* Effect.all([sshd.client, sshd.hostFor('killed')]);
             const running = yield* ssh.spawn(host, ['sh', '-c', 'echo "$SSH_CONNECTION"; exec cat']);
-            const before = yield* readLine(running, 'the running command');
+            const before = yield* Sshd.readLine(running, 'the running command');
             const pid = yield* Effect.flatMap(ssh.status(host), Effect.fromOption);
             yield* Effect.sync(() => process.kill(pid, 'SIGKILL'));
             const code = yield* running.exitCode;
@@ -73,7 +73,7 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('sharing',
             const sshd = yield* Sshd;
             const [{ ssh }, host, made] = yield* Effect.all([sshd.client, sshd.hostFor('exited'), sshd.scratch]);
             yield* ssh.run(host, ['mkfifo', `${made}/ready`, `${made}/gate`]);
-            const running = yield* ssh.run(host, ['sh', '-c', `echo "$SSH_CONNECTION" > ${made}/ready; cat ${made}/gate`]).pipe(classify, Effect.forkScoped);
+            const running = yield* ssh.run(host, ['sh', '-c', `echo "$SSH_CONNECTION" > ${made}/ready; cat ${made}/gate`]).pipe(Sshd.classify, Effect.forkScoped);
             const before = yield* ssh.run(host, ['cat', `${made}/ready`]);
             yield* ssh.terminate(host);
             const outcome = yield* Fiber.join(running);

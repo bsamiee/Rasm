@@ -4,10 +4,6 @@ import { SshKey } from '@rasm/ssh/key';
 import { DateTime, Duration, Effect, FileSystem, Option, Path, Redacted, Result, Schema } from 'effect';
 import { Sshd } from '#/sshd';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const skPublicKey = 'sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIO3t68o5H+1oR9p4H8dX7Y7b3F3A8s0y2S0t4m8Y8P8pAAAABHNzaDo= hardware@key';
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('keys', (methods) => {
@@ -16,12 +12,12 @@ it.layer(Sshd.layer, { excludeTestServices: true, concurrent: true })('keys', (m
         Effect.fnUntraced(function* () {
             const [ed25519, ecdsa, rsa] = yield* Effect.all([SshKey.generate('ed25519'), SshKey.generate('ecdsa-p256'), SshKey.generate({ name: 'rsa', modulusLength: 2048 })], { concurrency: 'unbounded' });
             const decode = Schema.decodeResult(SshKey.PublicKey);
-            for (const valid of [ed25519.publicKey, `${ed25519.publicKey} alice@host`, ecdsa.publicKey, rsa.publicKey, skPublicKey]) {
+            [ed25519.publicKey, `${ed25519.publicKey} alice@host`, ecdsa.publicKey, rsa.publicKey, 'sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIO3t68o5H+1oR9p4H8dX7Y7b3F3A8s0y2S0t4m8Y8P8pAAAABHNzaDo= hardware@key'].forEach((valid) => {
                 assert.isTrue(Result.isSuccess(decode(valid)));
-            }
-            for (const invalid of ['', 'not-a-key', `${ed25519.publicKey}\nextra`, `${ed25519.publicKey} bad\tcomment`, 'ssh-ed25519 AAAA', 'ssh-ed25519 !!invalid!!']) {
+            });
+            ['', 'not-a-key', `${ed25519.publicKey}\nextra`, `${ed25519.publicKey} bad\tcomment`, 'ssh-ed25519 AAAA', 'ssh-ed25519 !!invalid!!'].forEach((invalid) => {
                 assert.isTrue(Result.isFailure(decode(invalid)));
-            }
+            });
             assert.isTrue(Redacted.isRedacted(ed25519.privateKey));
             assert.isTrue(Redacted.value(ed25519.privateKey).includes('BEGIN OPENSSH PRIVATE KEY'));
         }),

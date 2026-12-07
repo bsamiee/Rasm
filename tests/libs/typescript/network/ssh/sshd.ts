@@ -72,10 +72,7 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         const mappedPort = (inside: number) => ({ inside, dial: { host: container.getHost(), port: container.getMappedPort(inside) } });
         const port = Effect.acquireRelease(Queue.take(freePorts), (taken) => Queue.offer(freePorts, taken)).pipe(Effect.map(mappedPort));
         const execIgnore = (...words: readonly string[]) => Effect.promise(() => container.exec([...words]));
-        const startSshd = (inside: number) => Effect.acquireRelease(execContainer('/usr/sbin/sshd', '-p', `${inside}`, ...policy), () => execIgnore('pkill', '-KILL', '-f', `^sshd: /usr/sbin/sshd -p ${inside} `));
         const scratch = Effect.acquireRelease(execContainer('mktemp', '-d').pipe(Effect.map(String.trim)), (made) => execIgnore('rm', '-rf', made));
-        const hostFor = (name: string, fields: Readonly<Record<string, unknown>> = {}) =>
-            Schema.decodeEffect(Destination)({ name, user: 'root', ...mappedPort(served).dial, identity: { _tag: 'Key', file: files.client }, trust: { _tag: 'HostKeys', keys: [trusted] }, route: { _tag: 'Direct', preferred: [] }, persist: 30_000, ...fields });
         const client = Effect.gen(function* () {
             const folder = yield* fs.makeTempDirectoryScoped();
             const ssh = yield* Ssh.make(folder);
@@ -86,52 +83,67 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
             yield* Effect.addFinalizer(() => Effect.ignore(closeMasters));
             return { ssh, folder };
         });
-        return { files, trusted, signer, name: container.getHostname(), served: mappedPort(served), port, startSshd, scratch, hostFor, client };
+        return {
+            files,
+            trusted,
+            signer,
+            principal,
+            name: container.getHostname(),
+            served: mappedPort(served),
+            port,
+            startSshd: (inside: number) => Effect.acquireRelease(execContainer('/usr/sbin/sshd', '-p', `${inside}`, ...policy), () => execIgnore('pkill', '-KILL', '-f', `^sshd: /usr/sbin/sshd -p ${inside} `)),
+            scratch,
+            hostFor: (name: string, fields: Readonly<Record<string, unknown>> = {}) =>
+                Schema.decodeEffect(Destination)({ name, user: 'root', ...mappedPort(served).dial, identity: { _tag: 'Key', file: files.client }, trust: { _tag: 'HostKeys', keys: [trusted] }, route: { _tag: 'Direct', preferred: [] }, persist: 30_000, ...fields }),
+            client,
+        };
     }),
 }) {
+    // --- [LAYERS]
+
     static readonly layer = this.make.pipe(Layer.effect(this), Layer.provideMerge(layer));
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    // --- [OBSERVATIONS]
 
-const openProbe = Effect.fnUntraced(function* (options: NetConnectOpts, sent: Uint8Array = new Uint8Array()) {
-    const first = yield* Deferred.make<Option.Option<string>>();
-    const answers = fromReadable({
-        evaluate: () => {
-            const socket = connect(options);
-            socket.write(sent);
-            return socket;
-        },
+    static readonly openProbe = Effect.fnUntraced(function* (options: NetConnectOpts, sent: Uint8Array = new Uint8Array()) {
+        const first = yield* Deferred.make<Option.Option<string>>();
+        const answers = fromReadable({
+            evaluate: () => {
+                const socket = connect(options);
+                socket.write(sent);
+                return socket;
+            },
+        });
+        const read = Stream.runForEach(answers, (chunk) => Deferred.succeed(first, Option.some(new TextDecoder('latin1').decode(chunk))));
+        const closed = yield* read.pipe(Effect.matchEffect({ onSuccess: () => Deferred.succeed(first, Option.some('')), onFailure: () => Deferred.succeed(first, Option.none()) }), Effect.forkScoped);
+        return { first: yield* Deferred.await(first), closed: Fiber.join(closed) };
     });
-    const read = Stream.runForEach(answers, (chunk) => Deferred.succeed(first, Option.some(new TextDecoder('latin1').decode(chunk))));
-    const closed = yield* read.pipe(Effect.matchEffect({ onSuccess: () => Deferred.succeed(first, Option.some('')), onFailure: () => Deferred.succeed(first, Option.none()) }), Effect.forkScoped);
-    return { first: yield* Deferred.await(first), closed: Fiber.join(closed) };
-});
-const probe = (options: NetConnectOpts, sent?: Uint8Array) => Effect.map(openProbe(options, sent), ({ first }) => first).pipe(Effect.scoped);
-const classify = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.match(effect, {
-        onSuccess: () => 'reached',
-        onFailure: (error) =>
-            Match.value<unknown>(error).pipe(
-                Match.when(Schema.is(ExitError), ({ reason }) => ExitError.fields.reason.match(reason, { Exited: ({ code }) => `Exit ${code}`, Signaled: ({ signal }) => `Signal ${signal}` })),
-                Match.when(Schema.is(SshError), ({ reason }) => reason._tag),
-                Match.orElse(Formatter.format),
+    static readonly probe = (options: NetConnectOpts, sent?: Uint8Array) => Effect.map(Sshd.openProbe(options, sent), ({ first }) => first).pipe(Effect.scoped);
+    static readonly classify = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.match(effect, {
+            onSuccess: () => 'reached',
+            onFailure: (error) =>
+                Match.value<unknown>(error).pipe(
+                    Match.when(Schema.is(ExitError), ({ reason }) => ExitError.fields.reason.match(reason, { Exited: ({ code }) => `Exit ${code}`, Signaled: ({ signal }) => `Signal ${signal}` })),
+                    Match.when(Schema.is(SshError), ({ reason }) => reason._tag),
+                    Match.orElse(Formatter.format),
+                ),
+        });
+    static readonly readLine = (handle: ChildProcessSpawner.ChildProcessHandle, subject: string) =>
+        pipe(
+            handle.stdout,
+            Stream.decodeText,
+            Stream.splitLines,
+            Stream.runHead,
+            Effect.flatMap(
+                Option.match({
+                    onSome: Effect.succeed,
+                    onNone: () => Effect.flatMap(handle.exitCode, (code) => Effect.fail(new Cause.UnknownError(code, `${subject} exited ${code} before it printed a line`))),
+                }),
             ),
-    });
-const readLine = (handle: ChildProcessSpawner.ChildProcessHandle, subject: string) =>
-    pipe(
-        handle.stdout,
-        Stream.decodeText,
-        Stream.splitLines,
-        Stream.runHead,
-        Effect.flatMap(
-            Option.match({
-                onSome: Effect.succeed,
-                onNone: () => Effect.flatMap(handle.exitCode, (code) => Effect.fail(new Cause.UnknownError(code, `${subject} exited ${code} before it printed a line`))),
-            }),
-        ),
-    );
+        );
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { classify, openProbe, principal, probe, readLine, Sshd, served };
+export { Sshd };
