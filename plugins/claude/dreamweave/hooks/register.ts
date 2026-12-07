@@ -47,13 +47,15 @@ const form = (written: string): Form => {
     return { program, words: rest.filter((word) => !word.startsWith('-')), flags: rest.filter((word) => word.startsWith('-')) };
 };
 const named = (tools: typeof Tools.Type) => tools.map(({ name, input }) => ({ name: Glob.make(name, { dot: true }), input }));
-const Row = Schema.Struct({
-    memory: Schema.String,
-    description: Schema.String,
-    file: Schema.String,
-    triggers: Schema.Struct({ paths: Texts, programs: Texts, tools: Tools, output: Texts, refuse: Schema.Struct({ programs: Texts, tools: Tools }) }),
-});
-const compiled = ({ memory, description, file, triggers: { paths, programs, tools, output, refuse } }: typeof Row.Type) => ({
+class Row extends Schema.Opaque<Row>()(
+    Schema.Struct({
+        memory: Schema.String,
+        description: Schema.String,
+        file: Schema.String,
+        triggers: Schema.Struct({ paths: Texts, programs: Texts, tools: Tools, output: Texts, refuse: Schema.Struct({ programs: Texts, tools: Tools }) }),
+    }),
+) {}
+const compiled = ({ memory, description, file, triggers: { paths, programs, tools, output, refuse } }: Row) => ({
     memory,
     description,
     file,
