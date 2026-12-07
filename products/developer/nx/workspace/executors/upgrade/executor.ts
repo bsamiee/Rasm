@@ -10,39 +10,7 @@ const HK_PKL_PACKAGE = /package:\/\/github\.com\/jdx\/hk\/releases\/download\/v[
 // --- [MODELS] --------------------------------------------------------------------------
 
 const LockedTool = Schema.Struct({ version: Schema.NonEmptyString });
-const MiseLock = Schema.Struct({ tools: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([LockedTool, Schema.Array(LockedTool)]))) });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const extractHkVersion = (lockText: string): Option.Option<string> =>
-    Toml.parse(lockText).pipe(
-        Result.getSuccess,
-        Option.flatMap(Schema.decodeUnknownOption(MiseLock)),
-        Option.flatMap(({ tools }) => Option.fromUndefinedOr(tools)),
-        Option.flatMap((tools) => Option.orElse(Record.get(tools, 'hk'), () => Array.findFirst(Record.toEntries(tools), ([key]) => /[/:]hk$/u.test(key)).pipe(Option.map(([, entry]) => entry)))),
-        Option.flatMap((entry) => Array.head(Array.ensure(entry))),
-        Option.map(({ version }) => version.replace(/^v/u, '')),
-        Option.filter(String.isNonEmpty),
-    );
-
-const syncHkConfig = Effect.fnUntraced(function* (root: string, miseLock: string, hkConfig: string, dryRun: boolean) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const readOptional = (file: string) =>
-        fs.readFileString(file).pipe(
-            Effect.asSome,
-            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-        );
-    const [lockPath, hkPath] = [path.resolve(root, miseLock), path.resolve(root, hkConfig)];
-    const [lockText, hkText] = yield* Effect.all([readOptional(lockPath), readOptional(hkPath)], { concurrency: 'unbounded' });
-    const planned = Option.all([Option.flatMap(lockText, extractHkVersion), hkText]).pipe(
-        Option.map(([version, current]) => ({ version, current, updated: current.replaceAll(HK_PKL_PACKAGE, () => `package://github.com/jdx/hk/releases/download/v${version}/hk@${version}#`) })),
-        Option.filter(({ current, updated }) => updated !== current),
-    );
-    yield* Option.match(planned, {
-        onNone: () => Effect.void,
-        onSome: ({ version, updated }) => (dryRun ? Console.log(`would update ${hkConfig}: hk ${version}`) : fs.writeFileString(hkPath, updated).pipe(Effect.andThen(Console.log(`updated ${hkConfig}: hk ${version}`)))),
-    });
-});
+const MiseLock = Schema.Struct({ tools: Schema.Record(Schema.String, Schema.Union([LockedTool, Schema.Array(LockedTool)])) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -57,15 +25,39 @@ const upgradeWorkspace = executor(
     }).annotate({
         description: 'Upgrades mise tools, bumps each locked mise environment independently, and keeps hk.pkl synchronized with the locked hk version',
     }),
-    function* ({ environments, miseLock, hkConfig, dryRun, __unparsed__: words }, { root }) {
-        const flag = dryRun ? (['--dry-run'] as const) : ([] as const);
-        const uniqueEnvs = Array.dedupe(environments.filter(String.isNonEmpty));
-        yield* run(['mise', 'upgrade', ...flag, ...words], { cwd: root, stdout: 'inherit', stderr: 'inherit' });
-        yield* Effect.forEach([[], ...uniqueEnvs.map((environment) => ['--env', environment] as const)], (envFlag) => run(['mise', ...envFlag, 'lock', '--bump', ...flag, ...words], { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
-        yield* Option.match(Option.all([Option.fromUndefinedOr(miseLock), Option.fromUndefinedOr(hkConfig)]), {
-            onNone: () => Effect.void,
-            onSome: ([lock, config]) => syncHkConfig(root, lock, config, dryRun),
-        });
+    function* ({ environments, miseLock, hkConfig, dryRun, __unparsed__ }, { root }) {
+        const flag = dryRun ? ['--dry-run'] : [];
+        yield* run(['mise', 'upgrade', ...flag, ...__unparsed__], { cwd: root, stdout: 'inherit', stderr: 'inherit' });
+        yield* Effect.forEach([[], ...Array.dedupe(environments.filter(String.isNonEmpty)).map((environment) => ['--env', environment])], (envFlag) => run(['mise', ...envFlag, 'lock', '--bump', ...flag, ...__unparsed__], { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        yield* Effect.gen(function* () {
+            const [lock, config] = yield* Effect.all([Effect.fromNullishOr(miseLock), Effect.fromNullishOr(hkConfig)]);
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const hkPath = path.resolve(root, config);
+            const readOptional = (file: string) =>
+                fs.readFileString(file).pipe(
+                    Effect.asSome,
+                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+                );
+            const [lockText, current] = yield* Effect.all([readOptional(path.resolve(root, lock)), readOptional(hkPath)], { concurrency: 'unbounded' }).pipe(Effect.flatMap((reads) => Effect.fromOption(Option.all(reads))));
+            const version = yield* Toml.parse(lockText).pipe(
+                Result.getSuccess,
+                Option.flatMap(Schema.decodeUnknownOption(MiseLock)),
+                Option.flatMap(({ tools }) =>
+                    Option.orElse(Record.get(tools, 'hk'), () =>
+                        Option.map(
+                            Record.findFirst(tools, (_, key) => /[/:]hk$/u.test(key)),
+                            ([, entry]) => entry,
+                        ),
+                    ),
+                ),
+                Option.flatMap((entry) => Array.head(Array.ensure(entry))),
+                Option.map((tool) => tool.version.replace(/^v/u, '')),
+                Option.filter(String.isNonEmpty),
+                Effect.fromOption,
+            );
+            const updated = current.replaceAll(HK_PKL_PACKAGE, () => `package://github.com/jdx/hk/releases/download/v${version}/hk@${version}#`);
+            yield* Effect.when(dryRun ? Console.log(`would update ${config}: hk ${version}`) : fs.writeFileString(hkPath, updated).pipe(Effect.andThen(Console.log(`updated ${config}: hk ${version}`))), Effect.succeed(updated !== current));
+        }).pipe(Effect.catchNoSuchElement);
     },
 );
 
