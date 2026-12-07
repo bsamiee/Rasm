@@ -1,4 +1,4 @@
-import { Array, Boolean, Number, Option, Order, Schema } from 'effect';
+import { Array, Number, Option, Order, Schema } from 'effect';
 import { Color } from '#/color';
 import { Contrast } from '#/contrast';
 import { Gamut } from '#/gamut';
@@ -113,12 +113,11 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
                 pool,
                 Order.mapInput(Number.Order, ({ color }) => effective.deltaE(color, method)),
             );
-        return Boolean.match(background !== undefined && minContrast !== undefined, {
-            onFalse: () => closest(indexed),
-            onTrue: () => {
-                const bg = background ?? effective;
-                const threshold = Math.abs(minContrast ?? 0);
-                const passing = indexed.filter(({ color }) => Math.abs(Contrast.measure(color, bg, algorithm)) >= threshold);
+        return Option.match(Option.all({ background: Option.fromUndefinedOr(background), minContrast: Option.fromUndefinedOr(minContrast) }), {
+            onNone: () => closest(indexed),
+            onSome: ({ background: bg, minContrast: threshold }) => {
+                const required = Math.abs(threshold);
+                const passing = indexed.filter(({ color }) => Math.abs(Contrast.measure(color, bg, algorithm)) >= required);
                 return Array.isReadonlyArrayNonEmpty(passing)
                     ? closest(passing)
                     : Array.max(

@@ -1,6 +1,6 @@
 import { constrainAngle } from '@texel/color';
 import * as ColorJs from 'colorjs.io/fn';
-import { Array, Boolean, Number, Option, Predicate, Schema, Struct } from 'effect';
+import { Array, Number, Option, Predicate, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { Plain } from '#/plain';
 import { Space } from '#/space';
@@ -20,16 +20,14 @@ const BLEND_MODES = {
     overlay: (backdrop, source) => (backdrop < 0.5 ? 2 * backdrop * source : 1 - 2 * (1 - backdrop) * (1 - source)),
     darken: (backdrop, source) => Math.min(backdrop, source),
     lighten: (backdrop, source) => Math.max(backdrop, source),
-    'color-dodge': (backdrop, source) =>
-        Boolean.match(backdrop === 0, {
-            onTrue: () => 0,
-            onFalse: () => (source === 1 ? 1 : Math.min(1, backdrop / (1 - source))),
-        }),
-    'color-burn': (backdrop, source) =>
-        Boolean.match(backdrop === 1, {
-            onTrue: () => 1,
-            onFalse: () => (source === 0 ? 0 : 1 - Math.min(1, (1 - backdrop) / source)),
-        }),
+    'color-dodge': (backdrop, source) => {
+        const dodged = source === 1 ? 1 : Math.min(1, backdrop / (1 - source));
+        return backdrop === 0 ? 0 : dodged;
+    },
+    'color-burn': (backdrop, source) => {
+        const burned = source === 0 ? 0 : 1 - Math.min(1, (1 - backdrop) / source);
+        return backdrop === 1 ? 1 : burned;
+    },
     'soft-light': (backdrop, source) => {
         const d = backdrop < 0.25 ? ((16 * backdrop - 12) * backdrop + 4) * backdrop : Math.sqrt(backdrop);
         return source < 0.5 ? backdrop - (1 - 2 * source) * backdrop * (1 - backdrop) : backdrop + (2 * source - 1) * (d - backdrop);
@@ -52,14 +50,11 @@ const segmentIndex = (count: number, t: number): number => (t >= 1 ? count - 1 :
 
 const linearSpline: Interpolator = (values) => {
     const spans = values.length - 1;
-    return Boolean.match(spans <= 0, {
-        onTrue: () => () => values[0] ?? 0,
-        onFalse: () => (t: number) => {
-            const index = segmentIndex(spans, t);
-            const localT = t * spans - index;
-            return lerp(values[index] ?? 0, values[index + 1] ?? 0, localT);
-        },
-    });
+    const sample = (t: number) => {
+        const index = segmentIndex(spans, t);
+        return lerp(values[index] ?? 0, values[index + 1] ?? 0, t * spans - index);
+    };
+    return spans <= 0 ? () => values[0] ?? 0 : sample;
 };
 
 const basisEval = (v0: number, v1: number, v2: number, v3: number, t: number): number => {
@@ -70,75 +65,69 @@ const basisEval = (v0: number, v1: number, v2: number, v3: number, t: number): n
 
 const basisSpline: Interpolator = (values) => {
     const spans = values.length - 1;
-    return Boolean.match(spans <= 0, {
-        onTrue: () => () => values[0] ?? 0,
-        onFalse: () => (t: number) => {
-            const index = segmentIndex(spans, t);
-            const curr = values[index] ?? 0;
-            const next = values[index + 1] ?? curr;
-            const prev = index > 0 ? (values[index - 1] ?? curr) : 2 * curr - next;
-            const after = index < spans - 1 ? (values[index + 2] ?? next) : 2 * next - curr;
-            return basisEval(prev, curr, next, after, (t - index / spans) * spans);
-        },
+    const sample = (t: number) => {
+        const index = segmentIndex(spans, t);
+        const curr = values[index] ?? 0;
+        const next = values[index + 1] ?? curr;
+        const prev = index > 0 ? (values[index - 1] ?? curr) : 2 * curr - next;
+        const after = index < spans - 1 ? (values[index + 2] ?? next) : 2 * next - curr;
+        return basisEval(prev, curr, next, after, (t - index / spans) * spans);
+    };
+    return spans <= 0 ? () => values[0] ?? 0 : sample;
+};
+
+const solveTridiagonal = (values: readonly number[], last: number): readonly number[] => {
+    const v0 = values[0] ?? 0;
+    const vn = values[last] ?? 0;
+    const [, forward] = Array.mapAccum(Array.range(1, last - 1), { c: 0, d: 0 }, (prev, index) => {
+        const c = index === 1 ? 0.25 : 1 / (4 - prev.c);
+        const rhs = 6 * (values[index] ?? 0) - (index === 1 ? v0 : 0) - (index === last - 1 ? vn : 0);
+        const d = index === 1 ? rhs / 4 : (rhs - prev.d) * c;
+        return [
+            { c, d },
+            { c, d },
+        ] as const;
     });
+    const [, solvedInner] = Array.mapAccum(Array.reverse(forward), vn, (nextSol, { c, d }, reversedIndex) => {
+        const sol = reversedIndex === 0 ? d : d - c * nextSol;
+        return [sol, sol] as const;
+    });
+    return [v0, ...Array.reverse(solvedInner), vn];
 };
 
 const solveNaturalControlPoints = (values: readonly number[]): readonly number[] => {
     const last = values.length - 1;
-    return Boolean.match(last < 2, {
-        onTrue: () => values,
-        onFalse: () => {
-            const v0 = values[0] ?? 0;
-            const vn = values[last] ?? 0;
-            const [, forward] = Array.mapAccum(Array.range(1, last - 1), { c: 0, d: 0 }, (prev, index) => {
-                const c = index === 1 ? 0.25 : 1 / (4 - prev.c);
-                const rhs = 6 * (values[index] ?? 0) - (index === 1 ? v0 : 0) - (index === last - 1 ? vn : 0);
-                const d = index === 1 ? rhs / 4 : (rhs - prev.d) * c;
-                return [
-                    { c, d },
-                    { c, d },
-                ] as const;
-            });
-            const [, solvedInner] = Array.mapAccum(Array.reverse(forward), vn, (nextSol, { c, d }, reversedIndex) => {
-                const sol = reversedIndex === 0 ? d : d - c * nextSol;
-                return [sol, sol] as const;
-            });
-            return [v0, ...Array.reverse(solvedInner), vn];
-        },
-    });
+    return last < 2 ? values : solveTridiagonal(values, last);
 };
 
 const naturalSpline: Interpolator = (values) => (values.length < 3 ? linearSpline(values) : basisSpline(solveNaturalControlPoints(values)));
 
-const monotoneSpline: Interpolator = (values) =>
-    Boolean.match(values.length < 3, {
-        onTrue: () => linearSpline(values),
-        onFalse: () => {
-            const spans = values.length - 1;
-            const spansSquared = spans * spans;
-            const slopes = Array.makeBy(spans, (index) => ((values[index + 1] ?? 0) - (values[index] ?? 0)) * spans);
-            const tangents = Array.makeBy(values.length, (index) => {
-                const prevSlope = slopes[index - 1] ?? 0;
-                const nextSlope = slopes[index] ?? 0;
-                const secant = 0.5 * ((values[index + 1] ?? 0) - (values[index - 1] ?? 0)) * spans;
-                return Boolean.match(index === 0, {
-                    onTrue: () => slopes[0],
-                    onFalse: () => (index === spans ? (slopes[spans - 1] ?? 0) : (Math.sign(prevSlope) + Math.sign(nextSlope)) * Math.min(Math.abs(prevSlope), Math.abs(nextSlope), 0.5 * Math.abs(secant))),
-                });
-            });
-            return (t: number) => {
-                const index = segmentIndex(spans, t);
-                const t1 = t - index / spans;
-                const t2 = t1 * t1;
-                const t3 = t2 * t1;
-                const y0 = values[index] ?? 0;
-                const slope = slopes[index] ?? 0;
-                const m0 = tangents[index] ?? 0;
-                const m1 = tangents[index + 1] ?? 0;
-                return (m0 + m1 - 2 * slope) * spansSquared * t3 + (3 * slope - 2 * m0 - m1) * spans * t2 + m0 * t1 + y0;
-            };
-        },
+const monotoneCubic = (values: readonly number[]): ((t: number) => number) => {
+    const spans = values.length - 1;
+    const spansSquared = spans * spans;
+    const slopes = Array.makeBy(spans, (index) => ((values[index + 1] ?? 0) - (values[index] ?? 0)) * spans);
+    const tangents = Array.makeBy(values.length, (index) => {
+        const prevSlope = slopes[index - 1] ?? 0;
+        const nextSlope = slopes[index] ?? 0;
+        const secant = 0.5 * ((values[index + 1] ?? 0) - (values[index - 1] ?? 0)) * spans;
+        const interior = (Math.sign(prevSlope) + Math.sign(nextSlope)) * Math.min(Math.abs(prevSlope), Math.abs(nextSlope), 0.5 * Math.abs(secant));
+        const endTangent = index === spans ? (slopes[spans - 1] ?? 0) : interior;
+        return index === 0 ? slopes[0] : endTangent;
     });
+    return (t: number) => {
+        const index = segmentIndex(spans, t);
+        const t1 = t - index / spans;
+        const t2 = t1 * t1;
+        const t3 = t2 * t1;
+        const y0 = values[index] ?? 0;
+        const slope = slopes[index] ?? 0;
+        const m0 = tangents[index] ?? 0;
+        const m1 = tangents[index + 1] ?? 0;
+        return (m0 + m1 - 2 * slope) * spansSquared * t3 + (3 * slope - 2 * m0 - m1) * spans * t2 + m0 * t1 + y0;
+    };
+};
+
+const monotoneSpline: Interpolator = (values) => (values.length < 3 ? linearSpline(values) : monotoneCubic(values));
 
 const SPLINES = {
     linear: linearSpline,

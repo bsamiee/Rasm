@@ -1,12 +1,19 @@
-import { Endian, type ReadonlyUint8Array, addCodecSizePrefix, fixCodecSize, getArrayCodec, getBytesCodec, getConstantCodec, getF32Codec, getHiddenPrefixCodec, getStructCodec, getTupleCodec, getU16Codec, getU32Codec, getUtf8Codec, transformCodec } from '@solana/codecs';
-import { Boolean, Bytes, Match, Number, Option, Result, Schema, Struct } from 'effect';
+import { Endian, type ReadonlyUint8Array, addCodecSizePrefix, fixCodecSize, getArrayCodec, getBytesCodec, getConstantCodec, getF32Codec, getHiddenPrefixCodec, getStructCodec, getTupleCodec, getUtf8Codec } from '@solana/codecs';
+import { Bytes, Match, Number, Option, Result, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/error';
+import { Utf16Be } from '#/formats/utf16';
 import { Palette } from '#/palette';
+import { Plain } from '#/plain';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type DecodeState = Pick<Palette, 'swatches' | 'groups'> & { readonly currentGroup: Option.Option<(typeof Palette.Group)['Type']> };
+
+interface AseBlock {
+    readonly type: number;
+    readonly body: ReadonlyUint8Array;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,36 +21,8 @@ const BLOCK_GROUP_START = 0xc0_01;
 const BLOCK_GROUP_END = 0xc0_02;
 const BLOCK_COLOR = 0x00_01;
 
-const UTF16_BE_DECODER = new TextDecoder('utf-16be');
-
-const U16_BE = getU16Codec({ endian: Endian.Big });
-const U32_BE = getU32Codec({ endian: Endian.Big });
 const F32_BE = getF32Codec({ endian: Endian.Big });
-const Utf16UnitsBodyCodec = getArrayCodec(U16_BE, { size: 'remainder' });
-
-const encodeUtf16BeZ = (text: string) =>
-    new Uint8Array(
-        Utf16UnitsBodyCodec.encode([
-            ...[...text].flatMap((char) => {
-                const cp = char.codePointAt(0) ?? 0;
-                return cp <= 0xff_ff ? [cp] : [0xd8_00 + ((cp - 0x01_00_00) >> 10), 0xdc_00 + ((cp - 0x01_00_00) & 0x03_ff)];
-            }),
-            0,
-        ]),
-    );
-
-const Utf16BeZCodec = transformCodec(
-    addCodecSizePrefix(
-        getBytesCodec(),
-        transformCodec(
-            U16_BE,
-            (byteLength: number) => byteLength / 2,
-            (units) => units * 2,
-        ),
-    ),
-    encodeUtf16BeZ,
-    (bytes) => UTF16_BE_DECODER.decode(bytes).replace(/\0$/u, ''),
-);
+const Utf16BeZCodec = Utf16Be.prefixedZCodec(Utf16Be.u16);
 
 const ColorPrefixCodec = getStructCodec([
     ['name', Utf16BeZCodec],
@@ -55,16 +34,16 @@ const Float4Codec = getTupleCodec([F32_BE, F32_BE, F32_BE, F32_BE]);
 
 const FileCodec = getHiddenPrefixCodec(
     getStructCodec([
-        ['major', U16_BE],
-        ['minor', U16_BE],
+        ['major', Utf16Be.u16],
+        ['minor', Utf16Be.u16],
         [
             'blocks',
             getArrayCodec(
                 getStructCodec([
-                    ['type', U16_BE],
-                    ['body', addCodecSizePrefix(getBytesCodec(), U32_BE)],
+                    ['type', Utf16Be.u16],
+                    ['body', addCodecSizePrefix(getBytesCodec(), Utf16Be.u32)],
                 ]),
-                { size: U32_BE, requireSizePrefix: true },
+                { size: Utf16Be.u32, requireSizePrefix: true },
             ),
         ],
     ]),
@@ -75,26 +54,22 @@ const EMPTY_STATE: DecodeState = { swatches: [], groups: [], currentGroup: Optio
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const clampUnit = Number.clamp({ minimum: 0, maximum: 1 });
-
 const codecFail = (detail: string, subject: string) => ColorError.of({ _tag: 'Codec', format: 'ase', detail }, subject);
+
+const encodeColorModel = (color: Color) => {
+    const srgb = color.space === 'lab' ? color : color.to('srgb');
+    return color.space === 'lab' ? (['LAB ', Float3Codec.encode([(color.coords[0] ?? 0) / 100, color.coords[1] ?? 0, color.coords[2] ?? 0])] as const) : (['RGB ', Float3Codec.encode([srgb.coords[0] ?? 0, srgb.coords[1] ?? 0, srgb.coords[2] ?? 0])] as const);
+};
 
 const encodeSwatchBlock = (swatch: (typeof Palette.Swatch)['Type']) => {
     const [model, values] = Palette.Value.match(swatch.value, {
-        Color: ({ color }) =>
-            Boolean.match(color.space === 'lab', {
-                onTrue: () => ['LAB ', Float3Codec.encode([(color.coords[0] ?? 0) / 100, color.coords[1] ?? 0, color.coords[2] ?? 0])] as const,
-                onFalse: () => {
-                    const srgb = color.to('srgb');
-                    return ['RGB ', Float3Codec.encode([srgb.coords[0] ?? 0, srgb.coords[1] ?? 0, srgb.coords[2] ?? 0])] as const;
-                },
-            }),
+        Color: ({ color }) => encodeColorModel(color),
         Cmyk: ({ c, m, y, k }) => ['CMYK', Float4Codec.encode([c, m, y, k])] as const,
         Gray: ({ gray }) => ['GRAY', Float1Codec.encode([gray])] as const,
     });
     return {
         type: BLOCK_COLOR,
-        body: Bytes.concat([new Uint8Array(ColorPrefixCodec.encode({ name: swatch.name, model })), new Uint8Array(values), new Uint8Array(U16_BE.encode(Palette.Kind.literals.indexOf(swatch.kind)))]),
+        body: Bytes.concat([new Uint8Array(ColorPrefixCodec.encode({ name: swatch.name, model })), new Uint8Array(values), new Uint8Array(Utf16Be.u16.encode(Palette.Kind.literals.indexOf(swatch.kind)))]),
     };
 };
 
@@ -114,11 +89,11 @@ const MODEL_DECODERS = {
     },
     CMYK: (body: ReadonlyUint8Array, offset: number) => {
         const [[c, m, y, k], end] = Float4Codec.read(body, offset);
-        return [[c, m, y, k], { _tag: 'Cmyk' as const, c: clampUnit(c), m: clampUnit(m), y: clampUnit(y), k: clampUnit(k) }, end] as const;
+        return [[c, m, y, k], { _tag: 'Cmyk' as const, c: Plain.clampUnit(c), m: Plain.clampUnit(m), y: Plain.clampUnit(y), k: Plain.clampUnit(k) }, end] as const;
     },
     GRAY: (body: ReadonlyUint8Array, offset: number) => {
         const [[gray], end] = Float1Codec.read(body, offset);
-        return [[gray], { _tag: 'Gray' as const, gray: clampUnit(gray) }, end] as const;
+        return [[gray], { _tag: 'Gray' as const, gray: Plain.clampUnit(gray) }, end] as const;
     },
 } as const;
 
@@ -137,7 +112,7 @@ const decodeColorBody = (body: ReadonlyUint8Array, subject: string): Result.Resu
         });
         yield* Result.filterOrFail(Result.succeed(channels), (items) => items.every(Number.Number.isFinite), codecFail(`non-finite ${model.trim()} components`, subject));
         const [kindCode, finalOffset] = yield* Result.try({
-            try: () => U16_BE.read(body, end),
+            try: () => Utf16Be.u16.read(body, end),
             catch: codecFail('missing ASE swatch kind', subject),
         });
         yield* Result.filterOrFail(Result.succeed(finalOffset), (offset) => offset === body.byteLength, codecFail('unexpected ASE color block length', subject));
@@ -145,7 +120,7 @@ const decodeColorBody = (body: ReadonlyUint8Array, subject: string): Result.Resu
         return Palette.Swatch.make({ name, value, kind });
     });
 
-const stepBlock = (state: DecodeState, block: Readonly<ReturnType<typeof FileCodec.decode>['blocks'][number]>, subject: string): Result.Result<DecodeState, ColorError> =>
+const stepBlock = (state: DecodeState, block: AseBlock, subject: string): Result.Result<DecodeState, ColorError> =>
     Match.value(block.type).pipe(
         Match.when(BLOCK_GROUP_START, () =>
             Option.match(state.currentGroup, {

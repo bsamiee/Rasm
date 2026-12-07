@@ -1,4 +1,4 @@
-import { Array, Boolean, Filter, Predicate, Record, Result, Schema, SchemaGetter, Struct } from 'effect';
+import { Array, Filter, Option, Predicate, Record, Result, Schema, SchemaGetter, Struct } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/error';
 import { Palette } from '#/palette';
@@ -127,28 +127,29 @@ const collectGroupSwatches = (node: Record.ReadonlyRecord<string, unknown>, pref
     const entries = Record.toEntries(node).filter(([key]) => !key.startsWith('$'));
     return Result.all(
         entries.map(([key, value]) =>
-            Boolean.match(isStringRecord(value), {
-                onFalse: () => Result.fail(codecFail(`invalid DTCG entry ${key}`, subject)()),
-                onTrue: () => {
-                    const record = isStringRecord(value) ? value : {};
-                    const name = prefix.length === 0 ? key : `${prefix}.${key}`;
-                    return Record.has(record, '$value') ? Result.map(decodeSwatchToken(name, record, groupType, subject, extensionKey), Array.of) : collectGroupSwatches(record, name, groupType, subject, extensionKey);
-                },
-            }),
+            Option.liftPredicate(value, isStringRecord).pipe(
+                Option.match({
+                    onNone: () => Result.fail(codecFail(`invalid DTCG entry ${key}`, subject)()),
+                    onSome: (record) => {
+                        const name = prefix.length === 0 ? key : `${prefix}.${key}`;
+                        return Record.has(record, '$value') ? Result.map(decodeSwatchToken(name, record, groupType, subject, extensionKey), Array.of) : collectGroupSwatches(record, name, groupType, subject, extensionKey);
+                    },
+                }),
+            ),
         ),
     ).pipe(Result.map((lists) => lists.flat()));
 };
 
 const decodeTopEntry = (key: string, value: unknown, rootType: string | undefined, subject: string, extensionKey?: string) =>
-    Boolean.match(isStringRecord(value), {
-        onFalse: () => Result.fail(codecFail(`invalid top-level entry ${key}`, subject)()),
-        onTrue: () => {
-            const record = isStringRecord(value) ? value : {};
-            return Record.has(record, '$value')
-                ? Result.map(decodeSwatchToken(key, record, rootType, subject, extensionKey), (swatch) => ({ _tag: 'swatch' as const, swatch }))
-                : Result.map(collectGroupSwatches(record, '', rootType, subject, extensionKey), (swatches) => ({ _tag: 'group' as const, group: Palette.Group.make({ name: key, swatches }) }));
-        },
-    });
+    Option.liftPredicate(value, isStringRecord).pipe(
+        Option.match({
+            onNone: () => Result.fail(codecFail(`invalid top-level entry ${key}`, subject)()),
+            onSome: (record) =>
+                Record.has(record, '$value')
+                    ? Result.map(decodeSwatchToken(key, record, rootType, subject, extensionKey), (swatch) => ({ _tag: 'swatch' as const, swatch }))
+                    : Result.map(collectGroupSwatches(record, '', rootType, subject, extensionKey), (swatches) => ({ _tag: 'group' as const, group: Palette.Group.make({ name: key, swatches }) })),
+        }),
+    );
 
 const decode = (json: string, options?: { readonly subject?: string; readonly extensionKey?: string }): Result.Result<Palette, ColorError> => {
     const subject = options?.subject ?? 'dtcg';

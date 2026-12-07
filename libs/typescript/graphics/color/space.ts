@@ -3,7 +3,7 @@ import * as ColorSpaceWhitepoints from 'color-space/whitepoints.js';
 import { ColorSpace, spaces } from 'colorjs.io/fn';
 import adaptXyz from 'colorjs.io/src/adapt.js';
 import { CATs } from 'colorjs.io/src/CATs.js';
-import { Boolean, Function, Option, Record, Schema, Struct } from 'effect';
+import { Function, Option, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -73,17 +73,17 @@ const Observer = Schema.Literals([2, 10]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const registerAll = Function.memoize((spacesMap: typeof SPACES) => {
+    Record.values(spacesMap)
+        .filter((space) => !Record.has(ColorSpace.registry, space.id))
+        .forEach((space) => {
+            ColorSpace.register(space);
+        });
+    return true;
+});
+
 const ensureRegistered = () => {
-    Boolean.match(Record.has(ColorSpace.registry, 'helmgenlch'), {
-        onTrue: Function.constVoid,
-        onFalse: () => {
-            Record.values(SPACES)
-                .filter((space) => !Record.has(ColorSpace.registry, space.id))
-                .forEach((space) => {
-                    ColorSpace.register(space);
-                });
-        },
-    });
+    registerAll(SPACES);
 };
 
 const resolve = (name: string): Option.Option<(typeof Id)['Type']> => {

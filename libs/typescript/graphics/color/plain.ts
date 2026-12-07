@@ -1,5 +1,6 @@
+import { A98RGB, A98RGBGamut, DisplayP3, DisplayP3Gamut, Rec2020, Rec2020Gamut, sRGB, sRGBGamut } from '@texel/color';
 import { ColorSpace, type PlainColorObject } from 'colorjs.io/fn';
-import { Boolean, Number, Option, Predicate } from 'effect';
+import { Number, Option, Predicate } from 'effect';
 import { Space } from '#/space';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,17 +14,25 @@ interface ColorLike {
     readonly alpha: number | null;
 }
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const TEXEL_GAMUTS = {
+    srgb: { gamut: sRGBGamut, space: sRGB },
+    p3: { gamut: DisplayP3Gamut, space: DisplayP3 },
+    a98rgb: { gamut: A98RGBGamut, space: A98RGB },
+    rec2020: { gamut: Rec2020Gamut, space: Rec2020 },
+} as const;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const clampUnit = Number.clamp({ minimum: 0, maximum: 1 });
 
 const sanitizeCoord = (value: number | null | undefined): number | null => (Predicate.isNumber(value) && Number.Number.isFinite(value) ? value : null);
 
-const sanitizeAlpha = (value: number | null | undefined): number | null =>
-    Boolean.match(value === null, {
-        onTrue: () => null,
-        onFalse: () => (Predicate.isNumber(value) && Number.Number.isFinite(value) ? clampUnit(value) : 1),
-    });
+const sanitizeAlpha = (value: number | null | undefined): number | null => {
+    const numeric = Predicate.isNumber(value) && Number.Number.isFinite(value) ? clampUnit(value) : 1;
+    return value === null ? null : numeric;
+};
 
 const sanitizeCoords = (coords: readonly (number | null | undefined)[]): Coords => [sanitizeCoord(coords[0]), sanitizeCoord(coords[1]), sanitizeCoord(coords[2])];
 
@@ -45,6 +54,7 @@ const fromPlain = (plain: PlainColorObject): ColorLike => ({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Plain = {
+    texelGamuts: TEXEL_GAMUTS,
     clampUnit,
     sanitizeCoord,
     sanitizeAlpha,

@@ -1,4 +1,4 @@
-import { Array, Boolean, Function, Record, Schema, String, Struct } from 'effect';
+import { Array, Function, Record, Schema, String, Struct } from 'effect';
 import { Color } from '#/color';
 import { Contrast } from '#/contrast';
 import { Gamut } from '#/gamut';
@@ -311,14 +311,12 @@ const deriveRoles = (
 };
 
 const formatCssColor = (color: Color, space: 'oklch' | 'srgb' | 'p3'): string =>
-    Boolean.match(space === 'oklch', {
-        onTrue: () =>
-            color
-                .to('oklch')
-                .toCss({ precision: 4 })
-                .replace(/^(?<prefix>oklch\(\S+\s+\S+\s+)(?<hue>-?\d+(?:\.\d+)?)/u, '$<prefix>$<hue>deg'),
-        onFalse: () => Gamut.map(color, { space, method: 'css' }).toCss({ precision: 4, inGamut: true }),
-    });
+    space === 'oklch'
+        ? color
+              .to('oklch')
+              .toCss({ precision: 4 })
+              .replace(/^(?<prefix>oklch\(\S+\s+\S+\s+)(?<hue>-?\d+(?:\.\d+)?)/u, '$<prefix>$<hue>deg')
+        : Gamut.map(color, { space, method: 'css' }).toCss({ precision: 4, inGamut: true });
 
 const verifyRoles = (roles: Roles, algorithm: 'wcag' | 'apca', minText: number, minMuted: number): boolean => {
     const primarySurfaces = [roles.canvas, roles.surface, roles.panel, roles.elevated, roles.overlay, roles.selected] as const;

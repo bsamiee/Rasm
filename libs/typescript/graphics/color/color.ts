@@ -1,21 +1,12 @@
-import { A98RGBGamut, DisplayP3Gamut, OKHSLToOKLab, OKHSVToOKLab, OKLabToOKHSL, OKLabToOKHSV, Rec2020Gamut, sRGBGamut } from '@texel/color';
+import { OKHSLToOKLab, OKHSVToOKLab, OKLabToOKHSL, OKLabToOKHSV } from '@texel/color';
 import cctDuv from 'color-space/cct-duv.js';
 import wavelength from 'color-space/wavelength.js';
 import colorSpaceXyz from 'color-space/xyz.js';
 import * as ColorJs from 'colorjs.io/fn';
-import { Boolean, Effect, Option, Predicate, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Effect, Option, Predicate, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { ColorError } from '#/error';
 import { Plain } from '#/plain';
 import { Space } from '#/space';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const TEXEL_GAMUTS = {
-    srgb: sRGBGamut,
-    p3: DisplayP3Gamut,
-    a98rgb: A98RGBGamut,
-    rec2020: Rec2020Gamut,
-} as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -54,12 +45,12 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     static readonly of = (space: (typeof Space.Id)['Type'], coords: Color['coords'], alpha: Color['alpha'] = 1) => Color.make({ space, coords, alpha });
 
     static readonly fromOkhsl = (hsl: readonly [number, number, number], gamut: (typeof Space.GamutId)['Type'] = 'srgb', alpha: number | null = 1) => {
-        const lab = OKHSLToOKLab([hsl[0], hsl[1], hsl[2]], TEXEL_GAMUTS[gamut], [0, 0, 0]);
+        const lab = OKHSLToOKLab([hsl[0], hsl[1], hsl[2]], Plain.texelGamuts[gamut].gamut, [0, 0, 0]);
         return Color.make({ space: 'oklab', coords: [lab[0] ?? 0, lab[1] ?? 0, lab[2] ?? 0], alpha });
     };
 
     static readonly fromOkhsv = (hsv: readonly [number, number, number], gamut: (typeof Space.GamutId)['Type'] = 'srgb', alpha: number | null = 1) => {
-        const lab = OKHSVToOKLab([hsv[0], hsv[1], hsv[2]], TEXEL_GAMUTS[gamut], [0, 0, 0]);
+        const lab = OKHSVToOKLab([hsv[0], hsv[1], hsv[2]], Plain.texelGamuts[gamut].gamut, [0, 0, 0]);
         return Color.make({ space: 'oklab', coords: [lab[0] ?? 0, lab[1] ?? 0, lab[2] ?? 0], alpha });
     };
 
@@ -72,10 +63,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     // --- [CONVERSIONS]
 
     to(space: (typeof Space.Id)['Type']): Color {
-        return Boolean.match(this.space === space, {
-            onTrue: () => this,
-            onFalse: () => Color.make(Plain.fromPlain(ColorJs.to(Plain.toPlain(this), space))),
-        });
+        return this.space === space ? this : Color.make(Plain.fromPlain(ColorJs.to(Plain.toPlain(this), space)));
     }
 
     toCss(options?: { readonly format?: string; readonly precision?: number; readonly collapse?: boolean; readonly inGamut?: boolean }): string {
@@ -88,13 +76,13 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     toOkhsl(gamut: (typeof Space.GamutId)['Type'] = 'srgb'): readonly [number, number, number] {
         const oklab = this.to('oklab');
-        const out = OKLabToOKHSL([oklab.coords[0] ?? 0, oklab.coords[1] ?? 0, oklab.coords[2] ?? 0], TEXEL_GAMUTS[gamut], [0, 0, 0]);
+        const out = OKLabToOKHSL([oklab.coords[0] ?? 0, oklab.coords[1] ?? 0, oklab.coords[2] ?? 0], Plain.texelGamuts[gamut].gamut, [0, 0, 0]);
         return [out[0] ?? 0, out[1] ?? 0, out[2] ?? 0];
     }
 
     toOkhsv(gamut: (typeof Space.GamutId)['Type'] = 'srgb'): readonly [number, number, number] {
         const oklab = this.to('oklab');
-        const out = OKLabToOKHSV([oklab.coords[0] ?? 0, oklab.coords[1] ?? 0, oklab.coords[2] ?? 0], TEXEL_GAMUTS[gamut], [0, 0, 0]);
+        const out = OKLabToOKHSV([oklab.coords[0] ?? 0, oklab.coords[1] ?? 0, oklab.coords[2] ?? 0], Plain.texelGamuts[gamut].gamut, [0, 0, 0]);
         return [out[0] ?? 0, out[1] ?? 0, out[2] ?? 0];
     }
 
@@ -172,13 +160,12 @@ const parseCss = (input: string): Result.Result<Color, ColorError> => {
 
 const fromXyz100 = (xyz: readonly number[], alpha: number | null): Color => Color.make({ space: 'xyz-d65', coords: [(xyz[0] ?? 0) / 100, (xyz[1] ?? 0) / 100, (xyz[2] ?? 0) / 100], alpha });
 
+const isXyzConverter = (value: unknown): value is (x: number, y: number, z: number) => unknown => Predicate.isFunction(value);
+
 const convertXyzWithColorSpace = (name: 'cct-duv' | 'wavelength', color: Color): readonly number[] => {
     const xyz = color.to('xyz-d65');
-    return Option.liftPredicate(colorSpaceXyz[name], Predicate.isFunction).pipe(
-        Option.flatMap((converter) => {
-            const raw: unknown = Reflect.apply(converter, undefined, [(xyz.coords[0] ?? 0) * 100, (xyz.coords[1] ?? 0) * 100, (xyz.coords[2] ?? 0) * 100]);
-            return Schema.decodeUnknownOption(FiniteArray)(raw);
-        }),
+    return Option.liftPredicate(colorSpaceXyz[name], isXyzConverter).pipe(
+        Option.flatMap((converter) => Schema.decodeUnknownOption(FiniteArray)(converter((xyz.coords[0] ?? 0) * 100, (xyz.coords[1] ?? 0) * 100, (xyz.coords[2] ?? 0) * 100))),
         Option.getOrElse(() => []),
     );
 };

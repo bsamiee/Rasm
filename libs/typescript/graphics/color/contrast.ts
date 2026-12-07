@@ -1,5 +1,5 @@
 import * as ColorJs from 'colorjs.io/fn';
-import { Array, Boolean, Match, Number, Option, Order, Schema, Struct } from 'effect';
+import { Array, Match, Number, Option, Order, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { Gamut } from '#/gamut';
 import { Mix } from '#/mix';
@@ -68,11 +68,9 @@ const solve = (
 
     const candidateAt = (l: number) => Gamut.map(Color.of('oklch', [l, chroma, hue], foreground.alpha), { space, method: 'css' });
     const satisfies = (color: Color) => Math.abs(measure(color, background, algorithm)) >= targetMagnitude;
-    const searchBound = (extreme: number): Option.Option<{ readonly l: number; readonly color: Color }> => {
-        const edge = candidateAt(extreme);
-        return Boolean.match(satisfies(edge), {
-            onFalse: Option.none,
-            onTrue: () => {
+    const searchBound = (extreme: number): Option.Option<{ readonly l: number; readonly color: Color }> =>
+        Option.liftPredicate(candidateAt(extreme), satisfies).pipe(
+            Option.map((edge) => {
                 const state = Array.range(1, 28).reduce<{ readonly pass: number; readonly fail: number; readonly color: Color }>(
                     (acc) => {
                         const mid = (acc.pass + acc.fail) / 2;
@@ -81,15 +79,13 @@ const solve = (
                     },
                     { pass: extreme, fail: startL, color: edge },
                 );
-                return Option.some({ l: state.pass, color: state.color });
-            },
-        });
-    };
+                return { l: state.pass, color: state.color };
+            }),
+        );
 
     const initial = candidateAt(startL);
-    return Boolean.match(satisfies(initial), {
-        onTrue: () => Option.some(initial),
-        onFalse: () => {
+    return Option.liftPredicate(initial, satisfies).pipe(
+        Option.orElse(() => {
             const candidates = Array.getSomes([prefer === 'lighter' ? Option.none() : searchBound(0), prefer === 'darker' ? Option.none() : searchBound(1)]);
             return Array.isReadonlyArrayNonEmpty(candidates)
                 ? Option.some(
@@ -99,8 +95,8 @@ const solve = (
                       ).color,
                   )
                 : Option.none();
-        },
-    });
+        }),
+    );
 };
 
 const pickBestExtreme = (background: Color, algorithm: 'wcag' | 'apca', space: (typeof Space.Id)['Type']): Color => {
@@ -123,10 +119,8 @@ const ensure = (
     const algorithm = options.algorithm ?? 'wcag';
     const space = options.space ?? 'srgb';
     const mapped = Gamut.map(Mix.compositeOver(foreground, background), { space, method: 'css' });
-    return Boolean.match(Math.abs(measure(mapped, background, algorithm)) >= Math.abs(options.target), {
-        onTrue: () => mapped,
-        onFalse: () => Option.getOrElse(solve(mapped, background, { target: options.target, algorithm, space, ...(options.prefer === undefined ? {} : { prefer: options.prefer }) }), () => (options.fallback === 'extreme' ? pickBestExtreme(background, algorithm, space) : mapped)),
-    });
+    const fallback = () => (options.fallback === 'extreme' ? pickBestExtreme(background, algorithm, space) : mapped);
+    return Math.abs(measure(mapped, background, algorithm)) >= Math.abs(options.target) ? mapped : Option.getOrElse(solve(mapped, background, { target: options.target, algorithm, space, ...(options.prefer === undefined ? {} : { prefer: options.prefer }) }), fallback);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

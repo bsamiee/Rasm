@@ -1,4 +1,4 @@
-import { Boolean, Function, Match, Option, Result, Schema } from 'effect';
+import { Function, Match, Option, Result, Schema } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { ColorError } from '#/error';
 import type { IccProfile } from '#/icc/profile';
@@ -125,15 +125,12 @@ class IccTransform {
                     onNone: () => Result.fail(ColorError.of({ _tag: 'Transform', detail: `no ${is16 ? '16-bit' : '8-bit'} LUT kernel available` }, subject)()),
                     onSome: (plan) =>
                         Result.map(buildEngineTransform(plan, is16 ? 'int16' : 'int8', true, subject), (built) => {
-                            Boolean.match(is16, {
-                                onTrue: () => {
-                                    this.#int16Transform = built;
-                                },
-                                onFalse: () => {
-                                    this.#int8Transform = built;
-                                },
-                            });
-                            return built;
+                            const key = is16 ? 'int16' : 'int8';
+                            return Match.value(key).pipe(
+                                Match.when('int16', () => (this.#int16Transform = built)),
+                                Match.when('int8', () => (this.#int8Transform = built)),
+                                Match.exhaustive,
+                            );
                         }),
                 }),
         });
@@ -143,14 +140,12 @@ class IccTransform {
         return Option.match(Option.fromUndefinedOr(this.#deviceTransform), {
             onNone: () => Result.fail(ColorError.of({ _tag: 'Transform', detail: 'device f64 pipeline unavailable on portable LUT transform' }, 'convertColor')()),
             onSome: (transform) =>
-                Boolean.match(channels.length === this.inputChannels, {
-                    onFalse: () => Result.fail(ColorError.of({ _tag: 'Range', detail: `expected ${this.inputChannels} channels, received ${channels.length}` }, 'convertColor')()),
-                    onTrue: () =>
-                        Result.try({
-                            try: () => transform.transform<number[]>([...channels]),
-                            catch: ColorError.of({ _tag: 'Transform', detail: 'color conversion failed' }, 'convertColor'),
-                        }),
-                }),
+                channels.length === this.inputChannels
+                    ? Result.try({
+                          try: () => transform.transform<number[]>([...channels]),
+                          catch: ColorError.of({ _tag: 'Transform', detail: 'color conversion failed' }, 'convertColor'),
+                      })
+                    : Result.fail(ColorError.of({ _tag: 'Range', detail: `expected ${this.inputChannels} channels, received ${channels.length}` }, 'convertColor')()),
         });
     }
 
@@ -170,10 +165,8 @@ class IccTransform {
             Result.try({
                 try: () => {
                     const out = lut.array<Uint8ClampedArray | Uint16Array>(pixels, inputHasAlpha, outputHasAlpha, preserveAlpha);
-                    return Boolean.match(out instanceof Uint8ClampedArray || out instanceof Uint16Array, {
-                        onTrue: () => out,
-                        onFalse: () => (is16 ? new Uint16Array(out) : new Uint8ClampedArray(out)),
-                    });
+                    const wrap = () => (is16 ? new Uint16Array(out) : new Uint8ClampedArray(out));
+                    return out instanceof Uint8ClampedArray || out instanceof Uint16Array ? out : wrap();
                 },
                 catch: ColorError.of({ _tag: 'Transform', detail: 'buffer conversion failed' }, 'convertBuffer'),
             }),

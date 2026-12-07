@@ -1,5 +1,5 @@
 import { cvd, visible } from 'color-space/util';
-import { Boolean, Match, Schema, Struct } from 'effect';
+import { Match, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { Plain } from '#/plain';
 
@@ -89,32 +89,29 @@ const isVisible = (color: Color): boolean => {
     return visible('xyz', [(xyz.coords[0] ?? 0) * 100, (xyz.coords[1] ?? 0) * 100, (xyz.coords[2] ?? 0) * 100]);
 };
 
+const simulateLinear = (color: Color, deficiency: (typeof Deficiency)['Type'], severity: number): Color => {
+    const linear = color.to('srgb-linear');
+    const [r, g, b] = [linear.coords[0] ?? 0, linear.coords[1] ?? 0, linear.coords[2] ?? 0];
+    return Match.value(deficiency).pipe(
+        Match.when('achromatopsia', () => {
+            const lum = Plain.clampUnit(color.luminance());
+            return Color.of('srgb-linear', [r + (lum - r) * severity, g + (lum - g) * severity, b + (lum - b) * severity], color.alpha).to(color.space);
+        }),
+        Match.orElse((dichromacy) => {
+            const entry = DICHROMACIES[dichromacy];
+            const full = () => {
+                const out = cvd('lrgb', [r, g, b], entry.full);
+                return [out[0] ?? 0, out[1] ?? 0, out[2] ?? 0] as const;
+            };
+            const coords = severity >= 1 ? full() : applyMatrix(interpolateMatrix(entry.table, severity), r, g, b);
+            return Color.of('srgb-linear', coords, color.alpha).to(color.space);
+        }),
+    );
+};
+
 const simulate = (color: Color, deficiency: (typeof Deficiency)['Type'], options?: { readonly severity?: number }): Color => {
     const severity = Plain.clampUnit(options?.severity ?? 1);
-    return Boolean.match(severity === 0, {
-        onTrue: () => color,
-        onFalse: () => {
-            const linear = color.to('srgb-linear');
-            const [r, g, b] = [linear.coords[0] ?? 0, linear.coords[1] ?? 0, linear.coords[2] ?? 0];
-            return Match.value(deficiency).pipe(
-                Match.when('achromatopsia', () => {
-                    const lum = Plain.clampUnit(color.luminance());
-                    return Color.of('srgb-linear', [r + (lum - r) * severity, g + (lum - g) * severity, b + (lum - b) * severity], color.alpha).to(color.space);
-                }),
-                Match.orElse((dichromacy) => {
-                    const entry = DICHROMACIES[dichromacy];
-                    const coords = Boolean.match(severity >= 1, {
-                        onTrue: () => {
-                            const out = cvd('lrgb', [r, g, b], entry.full);
-                            return [out[0] ?? 0, out[1] ?? 0, out[2] ?? 0] as const;
-                        },
-                        onFalse: () => applyMatrix(interpolateMatrix(entry.table, severity), r, g, b),
-                    });
-                    return Color.of('srgb-linear', coords, color.alpha).to(color.space);
-                }),
-            );
-        },
-    });
+    return severity === 0 ? color : simulateLinear(color, deficiency, severity);
 };
 
 const confusable = (
