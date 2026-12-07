@@ -225,7 +225,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
                 Option.orElse(() => synced.over),
                 Option.match({ onNone: () => call('theme.clear', plugin, () => $.theme.clear()), onSome: ({ attributes }) => call('theme.set', plugin, () => $.theme.set(attributes)) }),
             );
-            yield* Ref.set(themeState, { ...synced, previews: remaining }).pipe(Effect.andThen(Effect.when(restore, Effect.succeed(Option.contains(Array.last(synced.previews), entry)))), Effect.when(Effect.succeed(synced.previews.includes(entry))));
+            yield* Ref.set(themeState, { ...synced, previews: remaining }).pipe(Effect.andThen(Effect.when(restore, Effect.succeed(Array.last(synced.previews).pipe(Option.contains(entry))))), Effect.when(Effect.succeed(synced.previews.includes(entry))));
         },
         Effect.uninterruptible,
         themeLock,
@@ -319,7 +319,10 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
     });
     const pointer = Effect.fnUntraced(function* (e: Frozen<UiPointerInput>, next: Next<'ui.pointer'>) {
         const heard = Option.flatMap(render, (held) => Option.fromUndefinedOr(held.Backdrop?.[e.scene]?.pointer));
-        yield* Effect.transposeOption(Option.map(Option.all([heard, yield* Ref.get(latest)]), ([handle, current]) => Effect.catchCause(handle(e, current), (cause) => Effect.logWarning('backdrop pointer handler failed', cause).pipe(Effect.annotateLogs({ scene: e.scene }))).pipe(Effect.andThen(invalidateRender))));
+        yield* Option.all([heard, yield* Ref.get(latest)]).pipe(
+            Option.map(([handle, current]) => Effect.catchCause(handle(e, current), (cause) => Effect.logWarning('backdrop pointer handler failed', cause).pipe(Effect.annotateLogs({ scene: e.scene }))).pipe(Effect.andThen(invalidateRender))),
+            Effect.transposeOption,
+        );
         return yield* call('ui.pointer', e.scene, () => next(e));
     });
     const closePane = Effect.fnUntraced(function* (e: Frozen<PaneCloseInput>, next: Next<'ui.close'>) {
@@ -340,7 +343,15 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
             },
             panes: { open: openPane, close: (pane: PaneCloseArgs) => call('ui.close', pane.id, () => $.ui.close(pane)), list: listPanes },
             placed: {
-                place: (id: string) => call('ui.place', id, () => $.ui.place({ id })).pipe(Effect.tap(({ requestId }) => Effect.transposeOption(Option.map(Option.fromUndefinedOr(requestId), (held) => updatePlacedRow(id, held))))),
+                place: (id: string) =>
+                    call('ui.place', id, () => $.ui.place({ id })).pipe(
+                        Effect.tap(({ requestId }) =>
+                            Option.fromUndefinedOr(requestId).pipe(
+                                Option.map((held) => updatePlacedRow(id, held)),
+                                Effect.transposeOption,
+                            ),
+                        ),
+                    ),
                 blit: (args: UiBlitArgs) => Effect.asVoid(call('ui.blit', args.key, { run: () => $.ui.blit(args), refusal: Struct.get('deny') })),
                 rows: SubscriptionRef.changes(placedRows).pipe(Stream.changes),
             },
