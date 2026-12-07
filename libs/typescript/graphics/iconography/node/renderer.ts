@@ -5,7 +5,9 @@ import { Array, Cache, Context, Duration, Effect, Exit, Layer, Number, Option, R
 import { Xml } from 'effect/encoding';
 import { fontdb, resvg, tiny_skia, usvg } from 'resvg-napi';
 import { optimize, type PluginConfig } from 'svgo/browser';
-import { IconographyError } from '#/error';
+import { Icns } from '#/containers/icns';
+import { Ico } from '#/containers/ico';
+import { IconographyError } from '#/errors';
 import { Frame } from '#/frame';
 import { Icon } from '#/icon';
 import { Master } from '#/master';
@@ -59,6 +61,7 @@ const makeRenderer = Effect.fnUntraced(function* (config?: RendererConfig) {
         const fonts = options?.fontdb ?? defaultFonts;
         return fonts === undefined ? options : { ...options, fontdb: fonts };
     };
+    const png = (source: Master | Icon, options?: RenderOptions) => renderPng(source, withFonts(options));
     return {
         measure: Effect.fn('Renderer.measure')(function* (source: Master | Icon, theme?: Theme, fonts?: fontdb.Database) {
             return (yield* Cache.get(bboxCache, { master: Icon.resolve(source), theme: Option.fromUndefinedOr(theme), fonts: Option.fromUndefinedOr(fonts ?? defaultFonts) })).inkBounds;
@@ -71,8 +74,28 @@ const makeRenderer = Effect.fnUntraced(function* (config?: RendererConfig) {
             const rewritten = yield* rewriteSvg(master.source, subject, { ...(viewport === undefined ? {} : { viewport }), css: Theme.adaptiveCss(themes) });
             return options?.optimize === true ? yield* optimizeSvg(rewritten, subject, true) : rewritten;
         }),
-        png: (source: Master | Icon, options?: RenderOptions) => renderPng(source, withFonts(options)),
+        png,
         pixels: (source: Master | Icon, options?: RenderOptions & { readonly channels?: 'rgba' | 'argb' }) => renderPixels(source, withFonts(options)),
+        ico: Effect.fn('Renderer.ico')(function* (source: Master | Icon, { sizes = [16, 32, 48], frame = (size) => Frame.square(Icon.resolve(source, size), size), ...options }: Omit<RenderOptions, 'frame'> & { readonly sizes?: Array.NonEmptyReadonlyArray<number>; readonly frame?: (size: number) => Frame } = {}) {
+            const subject = Master.subject(Icon.resolve(source));
+            const pngs = yield* Effect.forEach(Array.dedupe(sizes), (size) => Effect.try({ try: () => frame(size), catch: IconographyError.of({ _tag: 'Unsupported', detail: `invalid ico frame for ${size}px` }, subject) }).pipe(Effect.flatMap((built) => png(source, { ...options, frame: built }))), {
+                concurrency: 'unbounded',
+            });
+            return yield* Ico.encode(pngs, subject);
+        }),
+        icns: Effect.fn('Renderer.icns')(function* (
+            source: Master | Icon,
+            {
+                types = ['icp4', 'ic11', 'icp5', 'ic12', 'ic07', 'ic13', 'ic08', 'ic14', 'ic09', 'ic10'],
+                frame = (size) => Frame.square(Icon.resolve(source, size), size),
+                ...options
+            }: Omit<RenderOptions, 'frame'> & { readonly types?: Array.NonEmptyReadonlyArray<keyof typeof Icns.sizes>; readonly frame?: (size: number) => Frame } = {},
+        ) {
+            const subject = Master.subject(Icon.resolve(source));
+            const bySize = yield* Cache.make({ capacity: types.length, lookup: (size: number) => Effect.try({ try: () => frame(size), catch: IconographyError.of({ _tag: 'Unsupported', detail: `invalid icns frame for ${size}px` }, subject) }).pipe(Effect.flatMap((built) => png(source, { ...options, frame: built }))) });
+            const entries = yield* Effect.forEach(Array.dedupe(types), (type) => Cache.get(bySize, Icns.sizes[type]).pipe(Effect.map((data) => ({ type, png: data }))), { concurrency: 'unbounded' });
+            return yield* Icns.encode(entries, subject);
+        }),
     } as const;
 });
 
@@ -86,7 +109,7 @@ class Renderer extends Context.Service<Renderer>()('@rasm/iconography/node/rende
 const loadOwnedFontDb = Effect.fnUntraced(function* (config: RendererConfig) {
     const db = yield* Effect.acquireDisposable(Effect.sync(() => new fontdb.Database()));
     const fail = IconographyError.of({ _tag: 'Render', tool: 'resvg' }, 'fontdb');
-    yield* config.systemFonts === true ? Effect.tryPromise({ try: (signal) => db.loadSystemFontsAsync(signal), catch: fail }) : Effect.void;
+    yield* Effect.when(Effect.tryPromise({ try: (signal) => db.loadSystemFontsAsync(signal), catch: fail }), Effect.succeed(config.systemFonts === true));
     yield* Effect.forEach(config.fontDirs ?? [], (dir) => Effect.tryPromise({ try: (signal) => db.loadFontsDirAsync(dir, signal), catch: fail }), { concurrency: 1 });
     yield* Effect.forEach(config.fontFiles ?? [], (file) => Effect.try({ try: () => db.loadFontFile(file), catch: fail }));
     yield* Effect.forEach(config.fontData ?? [], (data) => Effect.try({ try: () => db.loadFontData(data), catch: fail }));
@@ -94,10 +117,9 @@ const loadOwnedFontDb = Effect.fnUntraced(function* (config: RendererConfig) {
 });
 const resolveFontDb = (config?: RendererConfig) => (config !== undefined && config.fontdb === undefined && (config.systemFonts === true || (config.fontFiles?.length ?? 0) > 0 || (config.fontDirs?.length ?? 0) > 0 || (config.fontData?.length ?? 0) > 0) ? loadOwnedFontDb(config) : Effect.succeed(config?.fontdb));
 
-const subjectOf = (master: Master): string => IconographyError.label('svg', undefined, master.sourcePath, master.baseDir);
 const selectMaster = (source: Master | Icon, frame: Frame = INTRINSIC) => {
     const master = Icon.resolve(source, Option.getOrUndefined(Frame.targetWidth(frame)));
-    return { frame, master, subject: subjectOf(master) };
+    return { frame, master, subject: Master.subject(master) };
 };
 
 const acquireTree = Effect.fnUntraced(function* (master: Master, theme: Theme | undefined, dpi: number | undefined, fonts: fontdb.Database | undefined) {
@@ -106,7 +128,7 @@ const acquireTree = Effect.fnUntraced(function* (master: Master, theme: Theme | 
     const resourcesDir = Option.getOrUndefined(master.baseDir);
     const styleSheet = theme?.toCss();
     const options: usvg.Options = { ...(dpi === undefined ? {} : { dpi }), ...(resourcesDir === undefined ? {} : { resourcesDir }), ...(styleSheet === undefined ? {} : { styleSheet }), ...(defaultSize === undefined ? {} : { defaultSize }), ...(fonts === undefined ? {} : { fontdb: fonts }) };
-    return yield* Effect.acquireDisposable(Effect.tryPromise({ try: (signal) => usvg.Tree.fromStrAsync(master.source, options, signal), catch: IconographyError.of({ _tag: 'Render', tool: 'resvg' }, subjectOf(master)) }));
+    return yield* Effect.acquireDisposable(Effect.tryPromise({ try: (signal) => usvg.Tree.fromStrAsync(master.source, options, signal), catch: IconographyError.of({ _tag: 'Render', tool: 'resvg' }, Master.subject(master)) }));
 });
 
 const readTreeSize = (tree: usvg.Tree): Box['size'] => {

@@ -1,5 +1,5 @@
 import { Array, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Struct } from 'effect';
-import { IconographyError } from '#/error';
+import { IconographyError } from '#/errors';
 import { Icon } from '#/icon';
 import { Master } from '#/master';
 import { Sprite } from '#/sprite';

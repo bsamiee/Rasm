@@ -1,5 +1,5 @@
 import { Array, Effect, FileSystem, Function, Option, Order, Path, Schema } from 'effect';
-import { IconographyError } from '#/error';
+import { IconographyError } from '#/errors';
 import { Master } from '#/master';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

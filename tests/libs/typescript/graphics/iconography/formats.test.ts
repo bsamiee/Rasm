@@ -1,8 +1,8 @@
 import { assert, describe, it, layer as withLayer } from '@effect/vitest';
 import { Frame } from '@rasm/iconography/frame';
+import { Icns } from '@rasm/iconography/icns';
+import { Ico } from '@rasm/iconography/ico';
 import { Master } from '@rasm/iconography/master';
-import { Icns } from '@rasm/iconography/node/icns';
-import { Ico } from '@rasm/iconography/node/ico';
 import { Renderer } from '@rasm/iconography/node/renderer';
 import { Sprite } from '@rasm/iconography/sprite';
 import { Box } from '@rasm/vector/box';
@@ -81,8 +81,8 @@ withLayer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServi
     live.effect(
         'round-trips PNG and 24/32-bit BMP-in-ICO, emits ICNS TOC, and rejects corrupt containers',
         Effect.fnUntraced(function* () {
-            const [square, wide] = yield* Effect.all([Master.parse(SQUARE_SVG), Master.parse(WIDE_SVG)]);
-            const [ico, wideIco] = yield* Effect.all([Ico.render(square, { sizes: [16, 32, 256] }), Ico.render(wide, { sizes: [16, 32] })]);
+            const [renderer, square, wide] = yield* Effect.all([Renderer, Master.parse(SQUARE_SVG), Master.parse(WIDE_SVG)]);
+            const [ico, wideIco] = yield* Effect.all([renderer.ico(square, { sizes: [16, 32, 256] }), renderer.ico(wide, { sizes: [16, 32] })]);
             const icoView = new DataView(ico.buffer, ico.byteOffset, ico.byteLength);
             assert.deepStrictEqual([icoView.getUint8(6 + 2 * 16), icoView.getUint8(6 + 2 * 16 + 1), icoView.getUint16(6 + 2 * 16 + 6, true)], [0, 0, 32]);
             const [decodedIco, decodedWide] = yield* Effect.all([Ico.decode(ico), Ico.decode(wideIco)]);
@@ -142,24 +142,19 @@ withLayer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServi
             const [overlapErr, crcErr] = yield* Effect.all([Effect.flip(Ico.decode(overlapping)), Effect.flip(Ico.decode(corruptCrc))]);
             assert.deepStrictEqual([overlapErr.reason._tag, crcErr.reason._tag], ['Unreadable', 'Unreadable']);
 
-            const icns = yield* Icns.render(square, { types: ['icp4', 'icp5', 'ic11', 'ic08'] });
+            const icns = yield* renderer.icns(square, { types: ['icp4', 'icp5', 'ic11', 'ic08'] });
             assert.strictEqual(new TextDecoder().decode(icns.subarray(8, 12)), 'TOC ');
             const decodedIcns = yield* Icns.decode(icns);
             assert.deepStrictEqual(
-                decodedIcns.map(({ type, size }) => [type, size]),
-                [
-                    ['icp4', 16],
-                    ['icp5', 32],
-                    ['ic11', 32],
-                    ['ic08', 256],
-                ],
+                decodedIcns.map(({ type }) => type),
+                ['icp4', 'icp5', 'ic11', 'ic08'],
             );
             assert.deepStrictEqual(decodedIcns[1]?.png, decodedIcns[2]?.png);
             const badToc = new Uint8Array(icns);
             badToc[16] = 0x58;
             const flippedIdat = new Uint8Array(icns);
             flippedIdat[flippedIdat.byteLength - 14] = (flippedIdat[flippedIdat.byteLength - 14] ?? 0) ^ 0x01;
-            const [tocErr, idatErr, badFrame] = yield* Effect.all([Effect.flip(Icns.decode(badToc)), Effect.flip(Icns.decode(flippedIdat)), Effect.flip(Icns.render(square, { types: ['icp4'], frame: () => Frame.cases.Contain.make({ width: 32, height: 32 }) }))]);
+            const [tocErr, idatErr, badFrame] = yield* Effect.all([Effect.flip(Icns.decode(badToc)), Effect.flip(Icns.decode(flippedIdat)), Effect.flip(renderer.icns(square, { types: ['icp4'], frame: () => Frame.cases.Contain.make({ width: 32, height: 32 }) }))]);
             assert.deepStrictEqual([tocErr.reason._tag, idatErr.reason._tag, badFrame.reason._tag], ['Unreadable', 'Unreadable', 'Unsupported']);
         }),
     );

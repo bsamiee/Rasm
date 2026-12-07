@@ -4,7 +4,7 @@ import { Array, Effect, FileSystem, Function, Match, Option, Order, Path, Predic
 import { Digest } from 'effect/crypto';
 import { Xml } from 'effect/encoding';
 import { _collections, type CustomPlugin, optimize, type PluginConfig } from 'svgo/browser';
-import { IconographyError } from '#/error';
+import { IconographyError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -46,25 +46,24 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
 
     // --- [CONSTRUCTORS]
 
-    static readonly parseSvgRoot = (source: string, subject: string, missingDetail = 'missing svg root element') =>
+    static readonly subject = ({ sourcePath }: Pick<Master, 'sourcePath'>): string => Option.getOrElse(sourcePath, () => 'svg');
+
+    static readonly parseSvgRoot = (source: string, subject: string) =>
         Stream.make(source).pipe(
             Stream.pipeThroughChannel(Xml.decodeString({ namespaces: 'strict' })),
             Stream.pipeThroughChannel(Xml.elements(['{http://www.w3.org/2000/svg}svg'])),
             Stream.runCollect,
             Effect.mapBoth({ onSuccess: Array.head, onFailure: IconographyError.of({ _tag: 'Unreadable', detail: 'malformed svg' }, subject) }),
-            Effect.flatMap(Effect.fromOption(IconographyError.of({ _tag: 'Unreadable', detail: missingDetail }, subject))),
+            Effect.flatMap(Effect.fromOption(IconographyError.of({ _tag: 'Unreadable', detail: 'missing svg root element' }, subject))),
         );
 
     static readonly descendants = (root: Xml.Element): readonly Xml.Element[] => [root, ...root.children.flatMap((child) => (Predicate.isString(child) ? [] : Master.descendants(child)))];
 
-    static readonly parse = Effect.fn('Master.parse')(function* (input: string | Uint8Array, options?: { readonly baseDir?: string; readonly sourcePath?: string; readonly subject?: string }) {
+    static readonly parse = Effect.fn('Master.parse')(function* (input: string | Uint8Array, { baseDir = Option.none(), sourcePath = Option.none() }: Partial<Pick<Master, 'baseDir' | 'sourcePath'>> = {}) {
         const digestService = yield* Digest.Digest;
-        const baseDir = nonEmptyOption(options?.baseDir);
-        const sourcePath = nonEmptyOption(options?.sourcePath);
-        const subject = IconographyError.label('svg', options?.subject, sourcePath, baseDir);
-        const decoded = yield* Predicate.isString(input) ? Effect.succeed(input.replace(/^\uFEFF/u, '')) : Effect.try({ try: () => DECODER.decode(input), catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid utf-8' }, subject) });
-        yield* IconographyError.ensure(String.hasNonWhitespace(decoded), { _tag: 'Unreadable', detail: 'empty svg' }, subject);
-        const root = yield* Master.parseSvgRoot(decoded, subject, 'root element is not svg');
+        const subject = Master.subject({ sourcePath });
+        const decoded = yield* Effect.try({ try: () => (Predicate.isString(input) ? input.replace(/^\uFEFF/u, '') : DECODER.decode(input)), catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid utf-8' }, subject) });
+        const root = yield* Master.parseSvgRoot(decoded, subject);
         const rawViewBox = Option.getOrUndefined(Xml.attribute(root, '', 'viewBox'));
         const explicitViewBox = rawViewBox === undefined ? undefined : yield* parsePositiveViewBox(rawViewBox, subject);
         const explicitWidth = yield* parseLength(Option.getOrUndefined(Xml.attribute(root, '', 'width')), 'width', subject);
@@ -88,7 +87,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
 
     static readonly fromFile = Effect.fn('Master.fromFile')(function* (filePath: string) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        return yield* Master.parse(yield* fs.readFile(filePath), { baseDir: path.dirname(filePath), sourcePath: filePath, subject: filePath });
+        return yield* Master.parse(yield* fs.readFile(filePath), { baseDir: Option.some(path.dirname(filePath)), sourcePath: Option.some(filePath) });
     });
 
     // --- [OPERATIONS]
@@ -132,15 +131,8 @@ type Finding = Master['findings'][number];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const nonEmptyOption = (value?: string): Option.Option<string> => Option.filter(Option.fromUndefinedOr(value?.trim()), String.isNonEmpty);
-const runTransform = (master: Master, plugins: readonly PluginConfig[]) => {
-    const baseDir = Option.getOrUndefined(master.baseDir);
-    const sourcePath = Option.getOrUndefined(master.sourcePath);
-    const subject = IconographyError.label('svg', undefined, master.sourcePath, master.baseDir);
-    return Effect.try({ try: () => optimize(master.source, { multipass: true, plugins: [...plugins] }).data, catch: IconographyError.of({ _tag: 'Render', tool: 'svgo' }, subject) }).pipe(
-        Effect.flatMap((transformed) => Master.parse(transformed, { ...(baseDir === undefined ? {} : { baseDir }), ...(sourcePath === undefined ? {} : { sourcePath }), subject })),
-    );
-};
+const runTransform = (master: Master, plugins: readonly PluginConfig[]) =>
+    Effect.try({ try: () => optimize(master.source, { multipass: true, plugins: [...plugins] }).data, catch: IconographyError.of({ _tag: 'Render', tool: 'svgo' }, Master.subject(master)) }).pipe(Effect.flatMap((transformed) => Master.parse(transformed, Struct.pick(master, ['baseDir', 'sourcePath']))));
 const parsePositiveViewBox = (raw: string, subject: string) =>
     Effect.fromResult(Box.parseViewBox(raw)).pipe(
         Effect.mapError(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid viewBox' }, subject)),

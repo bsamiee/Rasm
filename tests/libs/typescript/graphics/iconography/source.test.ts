@@ -22,7 +22,7 @@ withLayer(Layer.merge(layer, Digest.layerWebCrypto), { excludeTestServices: true
         'parses, audits exact SVG events, normalizes to currentColor, emits CSS masks, and resolves directory icons with sourcePath',
         Effect.fnUntraced(function* () {
             const [master, physical, dirty] = yield* Effect.all([
-                Master.parse(`\uFEFF${SIMPLE_SVG}`, { subject: 'star.svg' }),
+                Master.parse(`\uFEFF${SIMPLE_SVG}`, { sourcePath: Option.some('star.svg') }),
                 Master.parse('<svg xmlns="http://www.w3.org/2000/svg" width="1in" height="72pt" viewBox="-10 -5 20 20"><rect x="-5" y="-5" width="10" height="10"/></svg>'),
                 Master.parse(
                     [
@@ -66,9 +66,9 @@ withLayer(Layer.merge(layer, Digest.layerWebCrypto), { excludeTestServices: true
             assert.strictEqual(normalized.source.includes('#ff0000') || normalized.source.includes('#00ff00'), false);
 
             const [malformed, trailingJunk, badBox] = yield* Effect.all([
-                Effect.flip(Master.parse('<svg><broken></svg>', { subject: 'broken.svg' })),
-                Effect.flip(Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/></svg>', { subject: 'trailing.svg' })),
-                Effect.flip(Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 -1 24"/>', { subject: 'neg.svg' })),
+                Effect.flip(Master.parse('<svg><broken></svg>', { sourcePath: Option.some('broken.svg') })),
+                Effect.flip(Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/></svg>', { sourcePath: Option.some('trailing.svg') })),
+                Effect.flip(Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 -1 24"/>', { sourcePath: Option.some('neg.svg') })),
             ]);
             assert.deepStrictEqual([malformed.reason._tag, trailingJunk.reason._tag, badBox.reason._tag], ['Unreadable', 'Unreadable', 'Unreadable']);
 

@@ -3,7 +3,7 @@ import { type Atrule, clone, type CssNode, type Declaration, find, generate, typ
 import { Array, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String } from 'effect';
 import { Xml } from 'effect/encoding';
 import { _collections, optimize, type PluginConfig } from 'svgo/browser';
-import { IconographyError } from '#/error';
+import { IconographyError } from '#/errors';
 import { Master } from '#/master';
 import { SpriteRef } from '#/sprite-ref';
 
