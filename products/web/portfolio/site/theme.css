@@ -8,24 +8,12 @@
 
 @layer tokens {
     :root {
-        --color-accent: light-dark(oklch(63.5% 0.206 31.5deg), oklch(72% 0.195 34deg));
-        --color-accent-text: light-dark(oklch(54.1% 0.184 31.6deg), oklch(75% 0.175 34deg));
-        --color-background: light-dark(oklch(98.5% 0.003 106.4deg), oklch(17.5% 0.006 260deg));
-        --color-background-muted: light-dark(oklch(95.4% 0.004 106.5deg), oklch(22.5% 0.008 260deg));
-        --color-control-line: light-dark(oklch(63.1% 0.012 106.7deg), oklch(52% 0.012 260deg));
-        --color-cross: light-dark(oklch(69.7% 0.013 106.7deg), oklch(50% 0.012 260deg));
-        --color-foreground: light-dark(oklch(20.8% 0.004 106.7deg), oklch(93.5% 0.005 106deg));
-        --color-line: light-dark(oklch(87.8% 0.007 106.5deg), oklch(34% 0.01 260deg));
-        --color-muted: light-dark(oklch(52% 0.006 106.6deg), oklch(68% 0.008 260deg));
-        --color-shadow: light-dark(oklch(0% 0 0deg / 0.1), oklch(0% 0 0deg / 0.42));
         --font-mono: ui-monospace, sfmono-regular, consolas, monospace;
         --index-gap: clamp(2rem, 4vi, 3.5rem);
         --index-width: clamp(11rem, 12vi, 18rem);
         --overlay-inset: 1rem;
         --page-gutter: 2.375rem;
         --transition-duration: 220ms;
-
-        color-scheme: light dark;
 
         @media (width < 850px) {
             --page-gutter: 1.375rem;
@@ -84,7 +72,7 @@
 
     body {
         color: var(--color-foreground);
-        background: var(--color-background);
+        background: var(--color-canvas);
     }
 
     ::placeholder {
@@ -93,7 +81,7 @@
 
     :focus-visible,
     [data-focus-visible] {
-        outline: 2px solid var(--color-accent-text);
+        outline: 2px solid var(--color-accent);
         outline-offset: 4px;
 
         @media (forced-colors: active) {
@@ -113,8 +101,8 @@
     }
 
     ::selection {
-        color: var(--color-background);
-        background: var(--color-accent-text);
+        color: var(--color-canvas);
+        background: var(--color-accent);
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -203,7 +191,7 @@
         padding-inline: 1rem;
         font-size: 0.875rem;
         line-height: 1.25rem;
-        color: var(--color-background);
+        color: var(--color-canvas);
         white-space: nowrap;
         background: var(--color-foreground);
 
@@ -230,7 +218,7 @@
         &[data-selected],
         &[data-pressed],
         &[aria-pressed='true'] {
-            color: var(--color-background);
+            color: var(--color-canvas);
             text-decoration: underline;
             text-underline-offset: 4px;
             background: var(--color-foreground);
@@ -239,8 +227,8 @@
 
     .button-outline {
         color: var(--color-foreground);
-        background: var(--color-background);
-        border: 1px solid var(--color-control-line);
+        background: var(--color-canvas);
+        border: 1px solid var(--color-control-border);
     }
 
     .icon-button {
@@ -254,7 +242,7 @@
 
         @media (hover: hover) {
             &:hover {
-                color: var(--color-accent-text);
+                color: var(--color-accent);
             }
         }
     }
@@ -267,8 +255,8 @@
         font-size: 1rem;
         line-height: 1.5rem;
         color: var(--color-foreground);
-        background: var(--color-background);
-        border: 1px solid var(--color-control-line);
+        background: var(--color-canvas);
+        border: 1px solid var(--color-control-border);
     }
 
     .plain-link,
@@ -280,7 +268,7 @@
 
         @media (hover: hover) {
             &:hover {
-                color: var(--color-accent-text);
+                color: var(--color-accent);
             }
         }
     }
@@ -338,7 +326,7 @@
         inline-size: 100%;
         max-inline-size: 32rem;
         padding: 2.25rem;
-        background: var(--color-background);
+        background: var(--color-canvas);
         border: 0;
         border-radius: 0;
 
@@ -363,7 +351,7 @@
         inset-inline-start: 1.25rem;
         z-index: 100;
         padding: 0.9375rem;
-        background: var(--color-background);
+        background: var(--color-canvas);
 
         &:not(:focus) {
             translate: 0 -200%;
@@ -378,7 +366,7 @@
         min-block-size: 5.75rem;
         padding-block: 1.125rem;
         margin-inline: var(--page-gutter);
-        border-block-end: 1px solid var(--color-line);
+        border-block-end: 1px solid var(--color-border);
 
         @media (width < 850px) {
             gap: 1.25rem;
@@ -427,8 +415,8 @@
             justify-content: space-between;
             padding-block: 0.5rem;
             padding-inline: var(--page-gutter);
-            background: var(--color-background);
-            border-block-end: 1px solid var(--color-line);
+            background: var(--color-canvas);
+            border-block-end: 1px solid var(--color-border);
         }
 
         select {
@@ -448,7 +436,7 @@
         padding-block: 0.5rem;
         padding-inline: 1.5rem;
         font-size: 0.8125rem;
-        color: var(--color-background);
+        color: var(--color-canvas);
         background: var(--color-foreground);
 
         .button-outline {
@@ -486,7 +474,7 @@
 
             @media (hover: hover) {
                 &:hover {
-                    color: var(--color-accent-text);
+                    color: var(--color-accent);
                 }
             }
         }
@@ -518,12 +506,12 @@
         padding-block: 0.8125rem;
         font-size: 0.875rem;
         line-height: 1.45;
-        border-block-start: 1px solid var(--color-line);
+        border-block-start: 1px solid var(--color-border);
 
         &::before {
             font-family: var(--font-mono);
             font-variant-numeric: tabular-nums;
-            color: var(--color-accent-text);
+            color: var(--color-accent);
         }
 
         &:focus-visible {
@@ -617,8 +605,8 @@
         align-items: center;
         justify-content: center;
         block-size: clamp(280px, 36vi, 580px);
-        background: var(--color-background-muted);
-        border: 1px solid var(--color-line);
+        background: var(--color-panel);
+        border: 1px solid var(--color-border);
 
         &::before,
         &::after {
@@ -656,7 +644,7 @@
         }
 
         svg {
-            color: var(--color-cross);
+            color: var(--color-control-border);
         }
 
         @media (width < 850px) {
@@ -728,7 +716,7 @@
         padding-block: 1.5rem 2rem;
         font-size: 0.875rem;
         line-height: 1.25rem;
-        border-block-start: 1px solid var(--color-line);
+        border-block-start: 1px solid var(--color-border);
 
         span {
             min-inline-size: 0;
@@ -760,7 +748,7 @@
 @layer components {
     .chapter {
         padding-block: 3.5rem 4rem;
-        border-block-end: 1px solid var(--color-line);
+        border-block-end: 1px solid var(--color-border);
 
         &:last-child {
             border-block-end-width: 0;
@@ -799,7 +787,7 @@
             align-items: baseline;
 
             &::before {
-                color: var(--color-accent-text);
+                color: var(--color-accent);
             }
         }
 
@@ -872,12 +860,12 @@
 
                 &[aria-disabled='true'],
                 &:disabled {
-                    color: var(--color-control-line);
+                    color: var(--color-control-border);
                 }
 
                 @media (hover: hover) {
                     &:hover {
-                        color: var(--color-accent-text);
+                        color: var(--color-accent);
                     }
                 }
             }
@@ -915,7 +903,7 @@
 
         @media (hover: hover) {
             &:hover {
-                color: var(--color-accent-text);
+                color: var(--color-accent);
             }
         }
     }
@@ -965,8 +953,8 @@
         max-inline-size: 64rem;
         max-block-size: calc(var(--visual-viewport-height) - var(--overlay-inset) * 2);
         padding: 1.25rem;
-        background: var(--color-background);
-        border: 1px solid var(--color-line);
+        background: var(--color-canvas);
+        border: 1px solid var(--color-border);
         border-radius: 0;
         box-shadow:
             0 20px 25px -5px var(--color-shadow),
@@ -1025,12 +1013,12 @@
         &[data-selected] {
             color: var(--color-foreground);
             background: transparent;
-            border-color: var(--color-accent-text);
+            border-color: var(--color-accent);
         }
 
         @media (hover: hover) {
             &:hover {
-                background: var(--color-background-muted);
+                background: var(--color-panel);
             }
         }
     }
@@ -1092,8 +1080,8 @@
 
         &[data-presentation='preview'] {
             padding: 1.25rem;
-            background: var(--color-background-muted);
-            border: 1px solid var(--color-line);
+            background: var(--color-panel);
+            border: 1px solid var(--color-border);
 
             @media (width < 600px) {
                 padding: 0.75rem;
@@ -1203,10 +1191,10 @@
         inline-size: 100%;
         aspect-ratio: var(--media-ratio);
         overflow: hidden;
-        background: var(--color-background-muted);
+        background: var(--color-panel);
 
         [data-presentation='preview'] & {
-            background: var(--color-background);
+            background: var(--color-canvas);
         }
 
         > :is(img, video) {
@@ -1237,7 +1225,7 @@
             line-height: 1rem;
 
             > span:nth-child(2) {
-                color: var(--color-accent-text);
+                color: var(--color-accent);
             }
         }
 
@@ -1298,7 +1286,7 @@
         padding-block: 1.25rem;
         padding-inline: 1.5rem;
         outline: none;
-        background: var(--color-background);
+        background: var(--color-canvas);
         border: 0;
         border-radius: 0;
 
@@ -1394,7 +1382,7 @@
         padding-block: 0.5rem;
         overflow-block: auto;
         overscroll-behavior: contain;
-        border-block: 1px solid var(--color-line);
+        border-block: 1px solid var(--color-border);
 
         :is([role='toolbar'], [role='group']) {
             display: flex;
@@ -1433,7 +1421,7 @@
             &[data-pressed],
             &[aria-pressed='true'] {
                 color: inherit;
-                text-decoration: underline var(--color-accent-text);
+                text-decoration: underline var(--color-accent);
                 text-underline-offset: 4px;
                 background: transparent;
             }
@@ -1518,7 +1506,7 @@
             padding-inline: 0.75rem;
             font-size: 1rem;
             line-height: 1.5rem;
-            border: 1px solid var(--color-control-line);
+            border: 1px solid var(--color-control-border);
         }
 
         @media (height <= 500px) and (orientation: landscape) {
@@ -1536,7 +1524,7 @@
         inline-size: 100%;
         min-block-size: 0;
         overflow: hidden;
-        background: var(--color-background-muted);
+        background: var(--color-panel);
 
         img {
             max-inline-size: none;

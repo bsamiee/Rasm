@@ -17,5 +17,5 @@ const devTools: PluginOption = DevToolsVite.plugin({
 
 export default defineConfig({
     build: { target: 'esnext', sourcemap: true },
-    plugins: [checks(), devTools, pdfjs(), readySignal(), siteAssets({ stylesheet: 'site/theme.css', fill: '--color-accent', background: '--color-background', icon: 'icons/mark.svg' }), cloudflare({ types: { generate: false } }), nodeServer('./server/main.ts')],
+    plugins: [checks(), devTools, pdfjs(), readySignal(), siteAssets({ stylesheet: 'site/theme.css', fill: '--color-accent', background: '--color-canvas', icon: 'icons/mark.svg' }), cloudflare({ types: { generate: false } }), nodeServer('./server/main.ts')],
 });

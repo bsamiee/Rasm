@@ -11,11 +11,12 @@ import { SqlClient, SqlSchema } from 'effect/sql';
 import { Api, PlacementConflict, PreconditionFailed } from '#/model/api';
 import type { ImageAsset } from '#/model/asset';
 import { PortfolioData } from '#/model/portfolio';
-import { documents, generatedPaths, references, unavailable } from '#/server/catalog';
+import { PortfolioCatalog } from '#/server/catalog';
 import { Site } from '#/site/site';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const { documents, generatedPaths, references, unavailable } = PortfolioCatalog;
 const TREE_SEGMENT = /\.(?<key>[^.[]+)|\[(?<index>\d+)\]/gu;
 const SITE_CSP = {
     'default-src': ["'self'"],
@@ -143,6 +144,8 @@ const page = HttpRouter.add(
     ),
 );
 
+const Documents = { group: documentGroup, page } as const;
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { documentGroup, page };
+export { Documents };

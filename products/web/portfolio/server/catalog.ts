@@ -31,6 +31,10 @@ const unavailable = Effect.fn('unavailable')((error: Cause.YieldableError) => er
 const references = (sql: SqlClient.SqlClient, source: Statement.Fragment = sql`${sql(documents.name)}`) => sql`SELECT d.state, j.value AS asset_id, j.fullkey, j.json -> j.path AS placement
     FROM ${source} d, json_tree(d.body) j WHERE j.key = 'assetId' AND j.type = 'text'`;
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const PortfolioCatalog = { assets, catalog, documents, generatedPaths, references, UploadAttempt, unavailable } as const;
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { assets, catalog, documents, generatedPaths, references, UploadAttempt, unavailable };
+export { PortfolioCatalog };

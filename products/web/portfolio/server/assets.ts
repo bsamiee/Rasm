@@ -7,9 +7,11 @@ import { HttpApiBuilder, HttpApiError } from 'effect/http-api';
 import { SqlClient, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import { Api, Recovery, UploadRefused } from '#/model/api';
 import { Asset, type Assets } from '#/model/asset';
-import { assets, generatedPaths, references, UploadAttempt, unavailable } from '#/server/catalog';
+import { PortfolioCatalog } from '#/server/catalog';
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+const { assets, generatedPaths, references, UploadAttempt, unavailable } = PortfolioCatalog;
 
 class Release extends Schema.Opaque<Release>()(Schema.Struct({ assetId: assets.schema.fields.id, action: Schema.Literals(['discard', 'delete']) })) {}
 const AssetRead = Schema.Struct({ id: assets.schema.fields.id, width: Schema.OptionFromNullOr(Schema.Int) });
