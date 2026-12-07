@@ -69,10 +69,7 @@ class Editor {
         strings: TemplateStringsArray,
         holes: readonly (CommandLine.TemplateExpression | Word | WordPart)[],
     ): Effect.fn.Return<Fragment, ShellError> {
-        yield* Option.match(Array.findFirstIndex(strings, Predicate.isUndefined), {
-            onNone: () => Effect.void,
-            onSome: (invalid) => ShellError.of({ _tag: 'Construction', hole: invalid, kind: 'Escape' }, `text ${invalid}`)(),
-        });
+        yield* Effect.transposeOption(Option.map(Array.findFirstIndex(strings, Predicate.isUndefined), (invalid) => ShellError.of({ _tag: 'Construction', hole: invalid, kind: 'Escape' }, `text ${invalid}`)()));
         const base = marker(strings);
         const pattern = new RegExp(String.raw`\+${base}(\d+)_`, 'gu');
         const marked = strings.reduce((written, part, order) => `${written}+${base}${order - 1}_${part}`);
@@ -114,11 +111,7 @@ class Editor {
                 return fragment === undefined ? [] : [{ start: found.index, end: found.index + found[0].length, fragment }];
             })
             .toArray();
-        const broken = Array.findFirst(words, ({ order, word }) => Option.map(breaks(tree, word, at.dialect, marked, changes), (kind) => ({ order, kind })));
-        yield* Option.match(broken, {
-            onNone: () => Effect.void,
-            onSome: ({ order, kind }) => ShellError.of({ _tag: 'Construction', hole: order, kind }, `hole ${order}`)(),
-        });
+        yield* Effect.transposeOption(Array.findFirst(words, ({ order, word }) => Option.map(breaks(tree, word, at.dialect, marked, changes), (kind) => ShellError.of({ _tag: 'Construction', hole: order, kind }, `hole ${order}`)())));
         return concatFragments.combineAll(strings.flatMap((text, order) => [fragmentOf(text), ...Array.fromNullishOr(fragments[order])]));
     });
 
