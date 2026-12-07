@@ -1,14 +1,14 @@
-import { createRequire } from 'node:module';
 import { createConformanceRule } from '@nx/conformance';
 import { escapeGlob, type ExecutorContext, type ProjectGraph, readNxJson, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
 import { createTaskId, expandDependencyConfigSyntaxSugar, normalizeDependencyConfigDefinition } from '@nx/devkit/internal';
 import { Ajv } from 'ajv';
-import { Array, Formatter, Record, Result, Schema, Struct } from 'effect';
+import { Array, Formatter, Record, Result, Struct } from 'effect';
+import projectSchema from 'nx/schemas/project-schema.json' with { type: 'json' };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const PROJECT_VALIDATOR = new Ajv({ strict: false, allErrors: true });
-const VALIDATE_PROJECT = PROJECT_VALIDATOR.compile(Result.getOrThrow(Schema.decodeUnknownResult(Schema.Record(Schema.String, Schema.Unknown))(createRequire(import.meta.url)('nx/schemas/project-schema.json'))));
+const VALIDATE_PROJECT = PROJECT_VALIDATOR.compile(projectSchema);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

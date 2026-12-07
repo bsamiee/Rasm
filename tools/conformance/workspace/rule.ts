@@ -1,11 +1,12 @@
-import { createRequire } from 'node:module';
 import { posix } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import { joinPathFragments, normalizePath, parseJson, type ProjectGraphProjectNode, readNxJson, type Tree } from '@nx/devkit';
-import { readModulePackageJson, readNxMigrateConfig } from '@nx/devkit/internal';
+import { readNxMigrateConfig } from '@nx/devkit/internal';
 import { paths } from '@rasm/nx/paths';
 import { Ajv } from 'ajv';
-import { Array, Cause, Effect, Formatter, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Formatter, Match, Option, Predicate, pipe, Record, Schema, Struct } from 'effect';
+import nxManifest from 'nx/package.json' with { type: 'json' };
+import nxSchema from 'nx/schemas/nx-schema.json' with { type: 'json' };
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -62,11 +63,9 @@ const CollectionManifest = Schema.Struct({ executors: CollectionEntries, generat
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const require = createRequire(import.meta.url);
-const NX_MANIFEST = readModulePackageJson('nx', [import.meta.dirname]).packageJson;
 const NX_VALIDATOR = new Ajv({ strict: false, allErrors: true });
-const VALIDATE_NX = NX_VALIDATOR.compile(Result.getOrThrow(Schema.decodeUnknownResult(Schema.Record(Schema.String, Schema.Unknown))(require('nx/schemas/nx-schema.json'))));
-const ALIGNED_PACKAGES = new Set([NX_MANIFEST.name, ...(readNxMigrateConfig(NX_MANIFEST).packageGroup ?? []).filter(({ version }) => version === '*').map(({ package: name }) => name)]);
+const VALIDATE_NX = NX_VALIDATOR.compile(nxSchema);
+const ALIGNED_PACKAGES = new Set([nxManifest.name, ...(readNxMigrateConfig(Struct.pick(nxManifest, ['name', 'version', 'nx-migrations'])).packageGroup ?? []).filter(({ version }) => version === '*').map(({ package: name }) => name)]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
