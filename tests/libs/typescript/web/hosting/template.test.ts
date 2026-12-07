@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { Renderer, type RenderOptions } from '@rasm/web-hosting/html/renderer';
+import { Renderer } from '@rasm/web-hosting/html/renderer';
 import { Security } from '@rasm/web-hosting/http/security';
 import { HtmlValidation } from '@rasm/web-ui/testing/html-validate';
 import { Array, Effect, Option, pipe, Record, Schema, String } from 'effect';
@@ -15,10 +15,12 @@ const SHELL = `<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="icon"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const DrawingsProps = Schema.Struct({
-    title: Schema.String,
-    sheet: Schema.String,
-});
+class DrawingsProps extends Schema.Opaque<DrawingsProps>()(
+    Schema.Struct({
+        title: Schema.String,
+        sheet: Schema.String,
+    }),
+) {}
 
 const DrawingsPage = Html.component({
     name: 'DrawingsPage',
@@ -35,7 +37,7 @@ const DrawingsPage = Html.component({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const renderPage = Effect.fn('renderPage')(
-    function* (props: typeof DrawingsProps.Type, options: RenderOptions = {}) {
+    function* (props: DrawingsProps, options: Parameters<typeof Renderer.render>[2] = {}) {
         const response = HttpServerResponse.toWeb(
             yield* Renderer.render(DrawingsPage, props, {
                 includeProps: true,
