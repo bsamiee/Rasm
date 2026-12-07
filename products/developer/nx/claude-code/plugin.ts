@@ -1,15 +1,11 @@
 import { join, posix } from 'node:path';
-import { escapeGlob, normalizePath } from '@nx/devkit';
+import { escapeGlob } from '@nx/devkit';
+import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
 import { Cause, Effect, FileSystem, Option, Schema, Struct } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DEFAULT_MARKETPLACE = '.claude-plugin/marketplace.json';
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-const JsonDocument = Schema.fromJsonString(Schema.Unknown);
 const PluginManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.optionalKey(Schema.NonEmptyString) }));
 const Options = Schema.Struct(Struct.Record(['outputPath', 'marketplace', 'packTargetName', 'installTargetName', 'cleanTargetName', 'attachTargetName'], Schema.optionalKey(Schema.NonEmptyString)));
 
@@ -21,77 +17,58 @@ const plugin = createPlugin({
     options: Options,
     technology: 'claude-code',
     versionActions: true,
-    nodes: Effect.fnUntraced(function* (file, { options, workspaceRoot, input, isProject, nxExecutor, readProjectName, resolveOutput }) {
+    nodes: Effect.fnUntraced(function* (file, { options, workspaceRoot, input, isProject, nxExecutor, readJson, readProjectName, resolveOutput }) {
         const fs = yield* FileSystem.FileSystem;
         const root = posix.dirname(posix.dirname(file));
-        const { name: pluginName, version } = yield* fs.readFileString(join(workspaceRoot, file)).pipe(
-            Effect.flatMap(Schema.decodeEffect(PluginManifest)),
-            Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)),
-        );
-        const packageFile = posix.join(root, 'package.json');
-        const hasPackage = Option.isSome(
-            yield* fs.readFileString(join(workspaceRoot, packageFile)).pipe(
-                Effect.flatMap((text) => Schema.decodeEffect(JsonDocument)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${packageFile} does not decode`)))),
-                Effect.asSome,
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+        const [packageFile, marketplace] = [posix.join(root, 'package.json'), paths.normalizeRoot(options.marketplace ?? '.claude-plugin/marketplace.json')];
+        const [{ name, version }, listed] = yield* Effect.all([
+            fs.readFileString(join(workspaceRoot, file)).pipe(
+                Effect.flatMap(Schema.decodeEffect(PluginManifest)),
+                Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)),
             ),
-        );
-        const buildNode = Effect.fnUntraced(function* () {
-            const marketplaceFile = posix.normalize(normalizePath(options.marketplace ?? DEFAULT_MARKETPLACE)).replaceAll(/^\/+|\/+$/gu, '');
-            const projectFile = posix.join(root, 'project.json');
-            const [hasMarketplace, hasProjectFile] = yield* Effect.all([fs.exists(join(workspaceRoot, marketplaceFile)), fs.exists(join(workspaceRoot, projectFile))], { concurrency: 'unbounded' });
-            const marketplaceDir = posix.dirname(marketplaceFile);
-            const marketplaceRoot = posix.basename(marketplaceDir) === '.claude-plugin' ? posix.dirname(marketplaceDir) : marketplaceDir;
-            const projectName = readProjectName(root, pluginName);
-            const outputPath = resolveOutput(options.outputPath ?? '{projectRoot}', root, projectName);
-            const archiveName = `${pluginName}.zip`;
-            const sourceInput = input(root);
-            const tracked = [
-                [hasPackage, packageFile],
-                [hasProjectFile, projectFile],
-                [hasMarketplace, marketplaceFile],
-            ] as const;
-            const targets = [
-                ...(version === undefined
-                    ? []
-                    : [
-                          {
-                              verb: 'pack',
-                              release: true,
-                              target: {
-                                  executor: nxExecutor('package'),
-                                  dependsOn: ['build{,--*}'],
-                                  cache: true,
-                                  inputs: [sourceInput, `^${sourceInput}`, { dependentTasksOutputFiles: '**/*' }],
-                                  outputs: [posix.join('{workspaceRoot}', escapeGlob(outputPath), escapeGlob(archiveName))],
-                                  options: { outputPath, name: archiveName },
-                                  metadata: { description: `Packs ${pluginName} into ${archiveName}`, help: { command: 'claude plugin validate --help', example: {} } },
-                              },
-                          },
-                      ]),
-                {
-                    verb: 'install',
-                    target: {
-                        executor: nxExecutor('run'),
-                        dependsOn: ['build{,--*}'],
-                        options: { commands: [['claude', 'plugin', 'install', pluginName, ...(hasMarketplace ? ['--marketplace', marketplaceRoot] : [])]], cwd: '.' },
-                        metadata: { description: `Installs ${pluginName} through claude plugin install`, help: { command: 'claude plugin install --help', example: { args: ['--scope', 'project'] } } },
-                    },
-                },
-            ];
-            return {
-                projects: {
+            fs.exists(join(workspaceRoot, marketplace)),
+        ]);
+        const [projectName, archive, sourceInput] = [readProjectName(root, name), `${name}.zip`, input(root)];
+        const outputPath = resolveOutput(options.outputPath ?? '{projectRoot}', root, projectName);
+        return {
+            projects: {
+                ...((version !== undefined || Option.isSome(readJson(packageFile, Schema.Unknown))) && {
                     [root]: {
                         ...(!isProject(root) && { name: projectName }),
-                        ...(version !== undefined && { release: { ...(options.marketplace !== undefined && { version: { versionActionsOptions: { marketplace: marketplaceFile } } }) } }),
-                        targets,
+                        ...(version !== undefined && { release: { version: { versionActionsOptions: { marketplace } } } }),
+                        targets: [
+                            ...(version === undefined
+                                ? []
+                                : [
+                                      {
+                                          verb: 'pack',
+                                          release: true,
+                                          target: {
+                                              executor: nxExecutor('package'),
+                                              dependsOn: ['build{,--*}'],
+                                              cache: true,
+                                              inputs: [sourceInput, `^${sourceInput}`, { dependentTasksOutputFiles: '**/*' }],
+                                              outputs: [posix.join('{workspaceRoot}', escapeGlob(outputPath), escapeGlob(archive))],
+                                              options: { outputPath, name: archive },
+                                              metadata: { description: `Packs ${name} into ${archive}`, help: { command: 'claude plugin validate --help', example: {} } },
+                                          },
+                                      },
+                                  ]),
+                            {
+                                verb: 'install',
+                                target: {
+                                    executor: nxExecutor('run'),
+                                    dependsOn: ['build{,--*}'],
+                                    options: { commands: [['claude', 'plugin', 'install', name, ...(listed ? ['--marketplace', posix.dirname(marketplace).replace(/(?:^|\/)\.claude-plugin$/u, '') || '.'] : [])]], cwd: '.' },
+                                    metadata: { description: `Installs ${name} through claude plugin install`, help: { command: 'claude plugin install --help', example: { args: ['--scope', 'project'] } } },
+                                },
+                            },
+                        ],
                     },
-                },
-                sources: [escapeGlob(file), ...tracked.filter(([present]) => present).map(([, at]) => escapeGlob(at))],
-                installed: tracked.filter(([present]) => !present).map(([, at]) => join(workspaceRoot, at)),
-            };
-        });
-        return yield* version === undefined && !hasPackage ? Effect.succeed({ projects: {}, sources: [escapeGlob(file)], installed: [join(workspaceRoot, packageFile)] }) : buildNode();
+                }),
+            },
+            sources: [file, packageFile, posix.join(root, 'project.json'), marketplace].map(escapeGlob),
+        };
     }),
 });
 

@@ -1,106 +1,79 @@
-import { posix } from 'node:path';
-import { normalizePath, type Tree } from '@nx/devkit';
+import { readNxJson } from '@nx/devkit';
+import { paths } from '@rasm/nx/paths';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Effect, Option, Predicate, type Record, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Option, Schema, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MANIFEST_FILENAME = '.claude-plugin/plugin.json';
-const DEFAULT_MARKETPLACE = '.claude-plugin/marketplace.json';
+const MANIFEST = '.claude-plugin/plugin.json';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({ marketplace: Schema.optionalKey(Schema.NonEmptyString) });
+const Options = Schema.Struct({ marketplace: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('.claude-plugin/marketplace.json'))) });
 const PluginManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString }));
 const MarketplaceManifest = Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(Schema.Struct({ name: Schema.String, source: Schema.Unknown })) }));
-const ReleaseHost = Schema.Struct({ hostname: Schema.NonEmptyString });
-const NxConfig = Schema.fromJsonString(
-    Schema.Struct({
-        release: Schema.optionalKey(Schema.Struct({ changelog: Schema.optionalKey(Schema.Struct({ projectChangelogs: Schema.optionalKey(Schema.Struct({ createRelease: Schema.optionalKey(Schema.Unknown) })) })) })),
-    }),
-);
+const Archive = Schema.Struct({ source: Schema.Literal('archive') });
+const ReleaseHost = Schema.Struct({ release: Schema.Struct({ changelog: Schema.Struct({ projectChangelogs: Schema.Struct({ createRelease: Schema.Struct({ hostname: Schema.NonEmptyString }) }) }) }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeManifest = (text: string, manifestPath: string) => Schema.decodeEffect(PluginManifest)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${manifestPath} states no name and version`)));
-const isArchiveSource = (source: unknown): source is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(source) && source['source'] === 'archive';
-
-const resolveHostname = (tree: Tree, fallback: string) =>
-    Option.fromNullishOr(tree.read('nx.json', 'utf-8')).pipe(
-        Option.flatMap(Schema.decodeOption(NxConfig)),
-        Option.flatMap(({ release }) => Option.fromUndefinedOr(release?.changelog?.projectChangelogs?.createRelease)),
-        Option.filter(Schema.is(ReleaseHost)),
-        Option.map(Struct.get('hostname')),
-        Option.getOrElse(() => fallback),
-    );
-
-const resolveArchiveUrl = Effect.fnUntraced(function* (tree: Tree, pluginName: string, projectName: string, releaseGroupName: string, releaseTagPattern: string, newVersion: string) {
-    const [{ ReleaseVersion }, { defaultCreateReleaseProvider }, { extractGitHubRepoSlug }] = yield* Effect.all(
-        [
-            Effect.tryPromise({ try: () => import('nx/src/command-line/release/utils/shared'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load Nx ReleaseVersion') }),
-            Effect.tryPromise({ try: () => import('nx/src/command-line/release/utils/remote-release-clients/github'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load Nx GitHub release client') }),
-            Effect.tryPromise({ try: () => import('nx/src/command-line/release/utils/remote-release-clients/extract-repo-slug'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load Nx GitHub repo slug extractor') }),
-        ],
-        { concurrency: 'unbounded' },
-    );
-    const hostname = resolveHostname(tree, defaultCreateReleaseProvider.hostname);
-    const { stdout } = yield* run(['git', 'remote', 'get-url', 'origin'], { cwd: tree.root });
-    const remoteUrl = stdout.trim();
-    const slug = yield* Effect.fromNullishOr(extractGitHubRepoSlug(remoteUrl, hostname)).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Failed to extract GitHub owner/repo slug from ${remoteUrl}`)));
-    const { gitTag } = new ReleaseVersion({ version: newVersion, releaseTagPattern, projectName, releaseGroupName });
-    const encodedTag = gitTag.split('/').map(encodeURIComponent).join('/');
-    return `https://${hostname}/${slug}/releases/download/${encodedTag}/${encodeURIComponent(`${pluginName}.zip`)}`;
-});
-
-const patchMarketplaceEntry = (text: string, index: number, url: string) => {
-    const formattingOptions = versionActions.detectJsonFormatting(text);
-    const withUrl = applyEdits(text, modify(text, ['plugins', index, 'source', 'url'], url, { formattingOptions }));
-    const withoutSha = applyEdits(withUrl, modify(withUrl, ['plugins', index, 'source', 'sha256'], undefined, { formattingOptions }));
-    return applyEdits(withoutSha, modify(withoutSha, ['plugins', index, 'version'], undefined, { formattingOptions }));
-};
-
-const planMarketplaceEdit = (tree: Tree, marketplacePath: string, pluginName: string | undefined, release: { readonly projectName: string; readonly groupName: string; readonly tagPattern: string }, version: string) =>
-    Option.match(Option.all([Option.fromNullishOr(tree.read(marketplacePath, 'utf-8')), Option.fromUndefinedOr(pluginName)]), {
-        onNone: () => Effect.succeedNone,
-        onSome: Effect.fnUntraced(function* ([marketplaceText, resolvedPluginName]) {
-            const marketplace = yield* Schema.decodeEffect(MarketplaceManifest)(marketplaceText).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${marketplacePath} does not decode`)));
-            return yield* Option.match(
-                Array.findFirstIndex(marketplace.plugins, ({ name, source }) => name === resolvedPluginName && isArchiveSource(source)),
-                {
-                    onNone: () => Effect.succeedNone,
-                    onSome: Effect.fnUntraced(function* (index) {
-                        const url = yield* resolveArchiveUrl(tree, resolvedPluginName, release.projectName, release.groupName, release.tagPattern, version);
-                        return Option.some({ file: marketplacePath, updated: patchMarketplaceEntry(marketplaceText, index, url) });
-                    }),
-                },
-            );
-        }),
-    });
+const decodeManifest = (text: string, file: string) => Schema.decodeEffect(PluginManifest)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} states no name and version`)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ClaudeCodeVersionActions = versionActions({
     options: Options,
-    manifests: [MANIFEST_FILENAME],
+    manifests: [MANIFEST],
     readVersion: ({ text, file }) => decodeManifest(text, file).pipe(Effect.map(Struct.get('version'))),
     updateVersion: Effect.fnUntraced(function* ({ actions: { projectGraphNode, releaseGroup }, tree, options, manifestPath, manifestsToUpdate }, newVersion) {
-        const version = yield* versionActions.requireStableSemver(newVersion, manifestPath(MANIFEST_FILENAME));
+        const version = yield* versionActions.requireStableSemver(newVersion, manifestPath(MANIFEST));
+        const marketplace = paths.normalizeRoot(options.marketplace);
         const edits = yield* Effect.forEach(
             manifestsToUpdate,
             Effect.fnUntraced(function* (file) {
                 const text = yield* versionActions.readText(tree, file);
                 const { name } = yield* decodeManifest(text, file);
                 const updated = applyEdits(text, modify(text, ['version'], version, { formattingOptions: versionActions.detectJsonFormatting(text) }));
-                const { version: reread } = yield* decodeManifest(updated, file);
-                yield* reread === version ? Effect.void : Effect.fail(new Cause.UnknownError(reread, `${file} states version ${reread} once ${version} is written`));
+                yield* decodeManifest(updated, file).pipe(
+                    Effect.filterOrFail(
+                        (written) => written.version === version,
+                        (written) => new Cause.UnknownError(written.version, `${file} states version ${written.version} once ${version} is written`),
+                    ),
+                );
                 return { file, name, updated };
             }),
         );
-        const marketplacePath = posix.normalize(normalizePath(options.marketplace ?? DEFAULT_MARKETPLACE)).replaceAll(/^\/+|\/+$/gu, '');
-        const marketplaceEdit = yield* planMarketplaceEdit(tree, marketplacePath, edits[0]?.name, { projectName: projectGraphNode.name, groupName: releaseGroup.name, tagPattern: releaseGroup.releaseTag.pattern }, version);
-        return [...edits, ...Option.toArray(marketplaceEdit)].map(({ file, updated }) => {
+        const listed = yield* Effect.gen(function* () {
+            const [text, { name }] = yield* Effect.all([Effect.fromNullishOr(tree.read(marketplace, 'utf-8')), Effect.fromNullishOr(edits[0])]);
+            const { plugins } = yield* Schema.decodeEffect(MarketplaceManifest)(text).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${marketplace} does not decode`)));
+            const index = yield* Effect.fromOption(Array.findFirstIndex(plugins, (row) => row.name === name && Schema.is(Archive)(row.source)));
+            const [{ ReleaseVersion }, { defaultCreateReleaseProvider }, { extractGitHubRepoSlug }] = yield* Effect.all(
+                [
+                    Effect.tryPromise({ try: () => import('nx/src/command-line/release/utils/shared'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load Nx ReleaseVersion') }),
+                    Effect.tryPromise({ try: () => import('nx/src/command-line/release/utils/remote-release-clients/github'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load Nx GitHub release client') }),
+                    Effect.tryPromise({ try: () => import('nx/src/command-line/release/utils/remote-release-clients/extract-repo-slug'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load Nx GitHub repo slug extractor') }),
+                ],
+                { concurrency: 'unbounded' },
+            );
+            const hostname = Option.match(Schema.decodeUnknownOption(ReleaseHost)(readNxJson(tree)), { onNone: () => defaultCreateReleaseProvider.hostname, onSome: ({ release }) => release.changelog.projectChangelogs.createRelease.hostname });
+            const remote = (yield* run(['git', 'remote', 'get-url', 'origin'], { cwd: tree.root })).stdout.trim();
+            const slug = yield* Effect.fromNullishOr(extractGitHubRepoSlug(remote, hostname)).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `Failed to extract GitHub owner/repo slug from ${remote}`)));
+            const { gitTag } = new ReleaseVersion({ version, releaseTagPattern: releaseGroup.releaseTag.pattern, projectName: projectGraphNode.name, releaseGroupName: releaseGroup.name });
+            const formattingOptions = versionActions.detectJsonFormatting(text);
+            return {
+                file: marketplace,
+                updated: (
+                    [
+                        [['source', 'url'], `https://${hostname}/${slug}/releases/download/${gitTag.split('/').map(encodeURIComponent).join('/')}/${encodeURIComponent(`${name}.zip`)}`],
+                        [['source', 'sha256'], undefined],
+                        [['version'], undefined],
+                    ] as const
+                ).reduce<string>((current, [path, value]) => applyEdits(current, modify(current, ['plugins', index, ...path], value, { formattingOptions })), text),
+            };
+        }).pipe(Effect.catchNoSuchElement);
+        return [...edits, ...Option.toArray(listed)].map(({ file, updated }) => {
             tree.write(file, updated);
             return `wrote: ${file}`;
         });
