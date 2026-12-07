@@ -28,7 +28,7 @@ const ENCODING_EXPORTS = ['TextDecoder', 'TextDecoderStream', 'TextEncoder', 'Te
     readonly TextEncoder: typeof TextEncoder;
     readonly TextEncoderStream: typeof TextEncoderStream;
 })[];
-const ENCODING_INJECT = Record.fromIterableWith(ENCODING_EXPORTS, (name) => [name, [fileURLToPath(import.meta.resolve('@exodus/bytes/encoding-lite.js')), name] as [string, string]]);
+const ENCODING_INJECT = Record.fromIterableWith(ENCODING_EXPORTS, (name: (typeof ENCODING_EXPORTS)[number]): readonly [string, [string, string]] => [name, [fileURLToPath(import.meta.resolve('@exodus/bytes/encoding-lite.js')), name]]);
 const TONES = Array.groupBy(Struct.keys(UxpManifest.themes), (theme): string => UxpManifest.themes[theme]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

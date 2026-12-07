@@ -10,7 +10,7 @@ import { UxpPackage } from '#/packaging.node';
 type Action = 'load' | 'debug' | 'reload' | 'unload';
 interface Session {
     readonly client: number;
-    readonly app: typeof App.Type;
+    readonly app: App;
     readonly id: string;
 }
 
@@ -21,7 +21,7 @@ const SERVICE = { server: NetAddress.ipv4Loopback, port: 14_001, path: '/socket/
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Wire = Schema.fromJsonString(Schema.Json);
-const App = Schema.Struct({ appId: Schema.String, appName: Schema.String, appVersion: Schema.String });
+class App extends Schema.Opaque<App>()(Schema.Struct({ appId: Schema.String, appName: Schema.String, appVersion: Schema.String })) {}
 const ReplyError = Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.decode({ decode: SchemaGetter.transform(Option.filter(String.isNonEmpty)), encode: SchemaGetter.passthrough() }));
 const Reply = Schema.StructWithRest(Schema.Struct({ command: Schema.Literal('reply'), requestId: Schema.Int, error: ReplyError }), [Schema.Record(Schema.String, Schema.Json)]);
 const Frame = Schema.fromJsonString(
@@ -73,7 +73,7 @@ const serve = Effect.fn('serve')(function* (folder: string, { answerTimeout, rel
         );
         return yield* Option.match(reply.error, { onNone: () => Effect.succeed(reply), onSome: HostError.refused(`Plugin/${action}`) });
     });
-    const loadPlugin = Effect.fnUntraced(function* (client: number, app: typeof App.Type) {
+    const loadPlugin = Effect.fnUntraced(function* (client: number, app: App) {
         yield* ready.await;
         const { pluginSessionId } = yield* Effect.flatMap(request(client, 'load', { params: { provider: { type: 'disk', path: folder } }, breakOnStart: false }), Schema.decodeUnknownEffect(LoadReply));
         yield* Ref.update(activeSessions, HashMap.set(client, { client, app, id: pluginSessionId }));
