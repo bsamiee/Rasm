@@ -11,7 +11,6 @@ import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { createAncestorAwareIgnoreChecker, createIgnoreChainResolver } from 'nx/src/utils/ignore';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
-import { ancestorDirectories } from '#/directories';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -52,7 +51,7 @@ const collectStrings = (value: unknown, at: string): readonly (readonly [at: str
         Match.orElse(() => []),
     );
 
-const literalFolder = (output: string) => Array.findFirst(ancestorDirectories(posix.normalize(normalizePath(output))), (at) => escapeGlob(at) === at);
+const literalFolder = (pattern: string) => posix.normalize(Array.takeWhile(posix.normalize(normalizePath(pattern)).split('/'), (segment) => escapeGlob(segment) === segment).join('/'));
 
 const extractCwds = (merged: unknown): readonly string[] =>
     Schema.decodeUnknownOption(RunOptions)(merged).pipe(
@@ -74,7 +73,7 @@ const selfContaminationViolations = (
         }),
         ...cached.flatMap(({ node, id, selfInputs }) => {
             const own = ownedBases(id);
-            return own.length === 0 ? [] : selfInputs.flatMap((fileset) => Option.toArray(literalFolder(fileset)).map((folder) => ({ project: node.name, id, own, item: fileset, folder })));
+            return own.length === 0 ? [] : selfInputs.map((fileset) => ({ project: node.name, id, own, item: fileset, folder: literalFolder(fileset) }));
         }),
     ];
     return Array.dedupeWith(
@@ -157,7 +156,7 @@ const rule = createConformanceRule({
                 configured.flatMap(({ node, target, id, label, options }) =>
                     getOutputsForTargetAndConfiguration({ project: node.name, target }, options, node)
                         .filter((output) => !output.startsWith('!'))
-                        .flatMap((output) => Option.toArray(literalFolder(output)))
+                        .map(literalFolder)
                         .map((base) => ({ owner: id, project: node.name, label, base })),
                 ),
                 (left, right) => left.owner === right.owner && left.label === right.label && left.base === right.base,
@@ -190,7 +189,7 @@ const rule = createConformanceRule({
                 ...outputFolders
                     .filter(({ base }) => paths.isContained(base))
                     .flatMap((inner) =>
-                        ancestorDirectories(inner.base)
+                        [inner.base, ...paths.ancestors(inner.base)]
                             .flatMap((folder) => writersByFolder[folder] ?? [])
                             .filter((outer) => outer.owner !== inner.owner)
                             .map((outer) => ({ sourceProject: outer.project, message: `${outer.label} writes ${outer.base}, which holds ${inner.base} of ${inner.label}` })),

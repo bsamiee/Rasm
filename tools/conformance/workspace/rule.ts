@@ -7,7 +7,6 @@ import { paths } from '@rasm/nx/paths';
 import { Ajv } from 'ajv';
 import { Array, Cause, Effect, Formatter, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
-import { formatJson } from '#/diagnostic';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -93,8 +92,8 @@ const concreteExportTargets = (value: unknown): readonly string[] =>
     });
 
 const subpathSymmetryViolations = (name: string, field: 'exports' | 'imports', source: Record.ReadonlyRecord<string, unknown>, published: Record.ReadonlyRecord<string, unknown>) => [
-    ...Array.difference(Record.keys(source), Record.keys(published)).map((key) => ({ sourceProject: name, message: `${name} publishConfig.${field} is missing subpath ${formatJson(key)} declared in ${field}` })),
-    ...Array.difference(Record.keys(published), Record.keys(source)).map((key) => ({ sourceProject: name, message: `${name} publishConfig.${field} declares extra subpath ${formatJson(key)} absent from ${field}` })),
+    ...Array.difference(Record.keys(source), Record.keys(published)).map((key) => ({ sourceProject: name, message: `${name} publishConfig.${field} is missing subpath ${Formatter.formatJson(key)} declared in ${field}` })),
+    ...Array.difference(Record.keys(published), Record.keys(source)).map((key) => ({ sourceProject: name, message: `${name} publishConfig.${field} declares extra subpath ${Formatter.formatJson(key)} absent from ${field}` })),
 ];
 
 const collectionViolations = (tree: Tree, name: string, root: string, manifest: PackageManifest) =>
@@ -110,7 +109,7 @@ const collectionViolations = (tree: Tree, name: string, root: string, manifest: 
                           onSome: (parsed) =>
                               Record.toEntries(parsed[field] ?? {}).flatMap(([entryName, entry]) => {
                                   const schemaPath = Predicate.isString(entry) || entry.schema === undefined ? undefined : joinPathFragments(collectionDirectory, entry.schema);
-                                  return schemaPath === undefined || tree.exists(schemaPath) ? [] : [{ sourceProject: name, message: `${name} ${field} entry ${formatJson(entryName)} schema points to missing file ${schemaPath}` }];
+                                  return schemaPath === undefined || tree.exists(schemaPath) ? [] : [{ sourceProject: name, message: `${name} ${field} entry ${Formatter.formatJson(entryName)} schema points to missing file ${schemaPath}` }];
                               }),
                       })
                     : [{ sourceProject: name, message: `${name} ${field} points to missing file ${collectionPath}` }];
@@ -125,7 +124,7 @@ const exportAndImportViolations = (tree: Tree, name: string, root: string, { exp
               concreteExportTargets(target)
                   .map((entry) => joinPathFragments(root, entry))
                   .filter((resolved) => !tree.exists(resolved))
-                  .map((resolved) => ({ sourceProject: name, message: `${name} exports[${formatJson(subpath)}] points to missing file ${resolved}` })),
+                  .map((resolved) => ({ sourceProject: name, message: `${name} exports[${Formatter.formatJson(subpath)}] points to missing file ${resolved}` })),
           )
         : []),
     ...(rawImports !== undefined && publishConfig?.exports !== undefined && publishConfig.imports === undefined ? [{ sourceProject: name, message: `${name} declares imports without publishConfig.imports on a package with publishConfig.exports` }] : []),
@@ -240,7 +239,7 @@ const rule = createConformanceRule({
                 ...nodes.flatMap(({ name, data: { metadata } }) =>
                     METADATA_CHECKS.flatMap(({ field, valid, hint }) => {
                         const value: unknown = metadata?.[field];
-                        return value === undefined || valid(value) ? [] : [{ sourceProject: name, message: `${name} states invalid metadata.${field} ${formatJson(value)}, ${hint}` }];
+                        return value === undefined || valid(value) ? [] : [{ sourceProject: name, message: `${name} states invalid metadata.${field} ${Formatter.formatJson(value)}, ${hint}` }];
                     }),
                 ),
                 ...packageViolations(tree, nodes),

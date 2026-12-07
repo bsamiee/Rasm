@@ -5,7 +5,6 @@ import { escapeGlob, type ExecutorContext, type ProjectGraph, type ProjectGraphP
 import { createTaskId, expandDependencyConfigSyntaxSugar, findMatchingTargetNames, normalizeDependencyConfigDefinition, resolveCommandSyntacticSugar } from '@nx/devkit/internal';
 import { Ajv } from 'ajv';
 import { Array, Boolean, Formatter, Option, pipe, Record, Result, Schema, Struct } from 'effect';
-import { formatJson } from '#/diagnostic';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -63,7 +62,7 @@ const danglingImplicitDependencies = (nodes: readonly ProjectGraphProjectNode[],
             })
             .map((entry) => ({
                 sourceProject: name,
-                message: `${name} implicitDependencies entry ${formatJson(entry)} names no project in the workspace`,
+                message: `${name} implicitDependencies entry ${Formatter.formatJson(entry)} names no project in the workspace`,
             })),
     );
 };
@@ -128,7 +127,7 @@ const rule = createConformanceRule({
                 ),
             ...dependsOnEntries
                 .filter(({ stated, expanded }) => !expanded.some((selected) => selected.dependencies === true || (stated.projects === undefined && isGlob(stated.target)) || selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))))
-                .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${formatJson(entry)} names no target, name an existing one or drop it` })),
+                .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target, name an existing one or drop it` })),
             ...Array.dedupeWith(
                 dependsOnEntries
                     .flatMap(({ name, target, expanded }) => expanded.filter(({ target: depended }) => forwardingNames.has(depended)).map(({ target: depended, projects: owners, dependencies }) => ({ name, target, depended, owners, dependencies })))
