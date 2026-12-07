@@ -134,11 +134,6 @@ const lowerElement = <R>(table: ElementMap, run: Runner<R>, node: Element<R>): R
               ),
           });
 };
-const updatePlacedRow = (rows: SubscriptionRef.SubscriptionRef<Record.ReadonlyRecord<string, PlacedRow>>, id: string, requestId: string, change: (row: PlacedRow) => PlacedRow = Function.identity) =>
-    SubscriptionRef.update(rows, (held) => {
-        const kept = Option.filter(Record.get(held, id), (row) => row.requestId === requestId);
-        return Record.set(held, id, change(Option.getOrElse(kept, (): PlacedRow => ({ requestId, onScreen: {}, fullscreen: false }))));
-    });
 const parseAnswer = <L extends string>({ options, multiSelect }: Question<L>, text: string, notes: Option.Option<string>): Answer<L> => {
     const labels = Record.fromIterableWith(options, ({ label }): readonly [string, L] => [label, label]);
     const parts = Array.filter(multiSelect === true ? [...text.matchAll(PARTS)].map(([part]) => part) : [text], Predicate.isTruthy);
@@ -169,6 +164,11 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
     const latest = Ref.makeUnsafe<Option.Option<S>>(Option.none());
     const drawn = Effect.runSync(PubSub.unbounded<string>());
     const placedRows = Effect.runSync(SubscriptionRef.make<Record.ReadonlyRecord<string, PlacedRow>>({}));
+    const updatePlacedRow = (id: string, requestId: string, change: (row: PlacedRow) => PlacedRow = Function.identity) =>
+        SubscriptionRef.update(placedRows, (held) => {
+            const kept = Option.filter(Record.get(held, id), (row) => row.requestId === requestId);
+            return Record.set(held, id, change(Option.getOrElse(kept, (): PlacedRow => ({ requestId, onScreen: {}, fullscreen: false }))));
+        });
     const themeState = Ref.makeUnsafe<ThemeState>({ revision: -1, over: Option.none(), previews: [] });
     const themeLock = Semaphore.withPermit(Semaphore.makeUnsafe(1));
     const invalidateRender = Effect.sync(() => $.ui.invalidate('ui.render'));
@@ -266,20 +266,10 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
             Match.orElse(({ result }) => PlatformError.systemError({ ...refusal, _tag: 'InvalidData', pathOrDescriptor: question.question, description: 'no answer', cause: result })),
         );
     });
-    const drawRow = <C extends RenderComponent>(table: ElementMap, row: Row<C, S, R> | undefined, state: S, e: Frozen<RenderInput<C>>, next: RenderNext<C>): Effect.Effect<RenderElement, PlatformError.PlatformError, R> => {
-        const redraw: Parameters<Row<C, S, R>>[2] = (rewrite) => call('ui.render', e.requestId, () => next(rewrite === undefined ? e : { ...e, props: { ...e.props, ...rewrite } }));
-        return row === undefined
-            ? redraw()
-            : row(e, state, redraw).pipe(
-                  Effect.map((tree) => (isElement(tree) ? lowerElement(table, run, tree) : tree)),
-                  Effect.catchCause((cause) => Effect.andThen(Effect.logWarning('component render failed', cause).pipe(Effect.annotateLogs({ component: e.component, request: e.requestId })), redraw())),
-              );
-    };
-    const drawByComponent = <C extends RenderComponent>(table: ElementMap, held: { readonly [K in C]?: Row<K, S, R> }, state: S, component: C, e: Frozen<RenderInput<C>>, next: RenderNext<C>) => drawRow(table, held[component], state, e, next);
     const draw = Effect.fnUntraced(function* (table: ElementMap, e: Frozen<RenderInput>, next: RenderNext<RenderComponent>) {
         yield* Match.value(e).pipe(
             Match.when({ component: 'Placed', props: { plugin } }, (placed) =>
-                updatePlacedRow(placedRows, placed.props.id, placed.requestId, (row) => ({
+                updatePlacedRow(placed.props.id, placed.requestId, (row) => ({
                     ...row,
                     fullscreen: placed.surface === 'terminal' ? placed.viewport?.isFullscreen === true : row.fullscreen,
                     onScreen: placed.props.onScreen === undefined ? Struct.omit(row.onScreen, [placed.surface]) : { ...row.onScreen, [placed.surface]: Option.fromNullOr(placed.props.onScreen) },
@@ -293,14 +283,24 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
         const announcePane = PubSub.publish(drawn, e.requestId).pipe(Effect.when(Effect.succeed(e.component === 'Pane')));
         return yield* Option.match(active, {
             onNone: () => call('ui.render', e.requestId, () => next(e)),
-            onSome: ([held, current]) =>
-                Match.value(e).pipe(
+            onSome: ([held, state]) => {
+                const drawRow = <C extends RenderComponent>(row: { readonly [K in C]?: Row<K, S, R> }[C], drawing: Frozen<RenderInput<C>>, onward: RenderNext<C>): Effect.Effect<RenderElement, PlatformError.PlatformError, R> => {
+                    const redraw: Parameters<Row<C, S, R>>[2] = (rewrite) => call('ui.render', drawing.requestId, () => onward(rewrite === undefined ? drawing : { ...drawing, props: { ...drawing.props, ...rewrite } }));
+                    return row === undefined
+                        ? redraw()
+                        : row(drawing, state, redraw).pipe(
+                              Effect.map((tree) => (isElement(tree) ? lowerElement(table, run, tree) : tree)),
+                              Effect.catchCause((cause) => Effect.andThen(Effect.logWarning('component render failed', cause).pipe(Effect.annotateLogs({ component: drawing.component, request: drawing.requestId })), redraw())),
+                          );
+                };
+                return Match.value(e).pipe(
                     Match.discriminators('component')({
-                        Backdrop: (drawing) => drawRow(table, held.Backdrop?.[drawing.props.scene]?.draw, current, drawing, next),
-                        Pane: (drawing) => drawRow(table, held.Pane?.[drawing.requestId]?.draw, current, drawing, next),
+                        Backdrop: (drawing) => drawRow(held.Backdrop?.[drawing.props.scene]?.draw, drawing, next),
+                        Pane: (drawing) => drawRow(held.Pane?.[drawing.requestId]?.draw, drawing, next),
                     }),
-                    Match.orElse((drawing) => drawByComponent(table, held, current, drawing.component, drawing, next)),
-                ),
+                    Match.orElse((drawing) => drawRow(held[drawing.component], drawing, next)),
+                );
+            },
         }).pipe(Effect.ensuring(announcePane));
     });
     const drawBand = Effect.fnUntraced(function* (table: ElementMap, e: Frozen<RenderInput<'AbovePrompt'>>, next: RenderNext<'AbovePrompt'>) {
@@ -340,7 +340,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
             },
             panes: { open: openPane, close: (pane: PaneCloseArgs) => call('ui.close', pane.id, () => $.ui.close(pane)), list: listPanes },
             placed: {
-                place: (id: string) => call('ui.place', id, () => $.ui.place({ id })).pipe(Effect.tap(({ requestId }) => Effect.transposeOption(Option.map(Option.fromUndefinedOr(requestId), (held) => updatePlacedRow(placedRows, id, held))))),
+                place: (id: string) => call('ui.place', id, () => $.ui.place({ id })).pipe(Effect.tap(({ requestId }) => Effect.transposeOption(Option.map(Option.fromUndefinedOr(requestId), (held) => updatePlacedRow(id, held))))),
                 blit: (args: UiBlitArgs) => Effect.asVoid(call('ui.blit', args.key, { run: () => $.ui.blit(args), refusal: Struct.get('deny') })),
                 rows: SubscriptionRef.changes(placedRows).pipe(Stream.changes),
             },
