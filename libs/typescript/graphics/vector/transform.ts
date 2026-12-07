@@ -30,7 +30,6 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
     // --- [CONSTRUCTORS]
 
     static readonly identity = Transform.make(identity());
-    static readonly of = (a: number, b: number, c: number, d: number, e: number, f: number): Transform => Transform.make({ a, b, c, d, e, f });
     static readonly translate = (tx: number, ty = 0): Transform => Transform.make(translate(tx, ty));
     static readonly scale = (sx: number, sy = sx, origin?: Point): Transform => Transform.make(scale(sx, sy, origin?.x, origin?.y));
     static readonly rotate = (radians: number, origin?: Point): Transform => Transform.make(rotate(radians, origin?.x, origin?.y));

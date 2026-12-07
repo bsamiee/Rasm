@@ -28,7 +28,7 @@ const targetWidth = (frame: Frame): Option.Option<number> =>
 const square = (master: Master, size: number): Frame => (master.size.width === master.size.height ? FrameUnion.cases.PixelGrid.make({ width: size }) : FrameUnion.cases.Contain.make({ width: size, height: size }));
 
 const viewport = (frame: Frame, canvas: Box | Box['size'], inkBounds: Option.Option<Box> = Option.none()): { readonly viewBox: Box; readonly size: Box['size']; readonly background: Option.Option<Color> } => {
-    const box = isBox(canvas) ? canvas : Box.of(0, 0, canvas.width, canvas.height);
+    const box = isBox(canvas) ? canvas : Box.make({ x: 0, y: 0, ...canvas });
     const geometry = FrameUnion.match(frame, {
         Intrinsic: () => ({ viewBox: box, size: box.size }),
         PixelGrid: ({ width }) => {

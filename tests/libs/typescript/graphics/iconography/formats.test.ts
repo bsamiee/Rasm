@@ -189,7 +189,7 @@ describe(Sprite, () => {
             assert.strictEqual(Option.getOrUndefined(sprite.href('v1.2')), '#ic-v1.2');
             assert.deepStrictEqual(Option.getOrUndefined(sprite.ref('a')), { id: 'ic-a', href: '#ic-a', viewBox: '0 0 24 24' });
             assert.deepStrictEqual(sprite.refs()['v1.2'], { id: 'ic-v1.2', href: '#ic-v1.2', viewBox: '0 0 16 16' });
-            assert.deepStrictEqual(sprite.symbols['a'], Box.of(0, 0, 24, 24));
+            assert.deepStrictEqual(sprite.symbols['a'], Box.make({ x: 0, y: 0, width: 24, height: 24 }));
             assert.strictEqual(sprite.svg.includes('<svg:') || sprite.svg.includes('display:none'), false);
             assert.strictEqual(sprite.svg.includes('aria-hidden="true"'), true);
             const root = yield* parseSvg(sprite.svg);

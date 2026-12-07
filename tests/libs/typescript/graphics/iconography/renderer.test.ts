@@ -48,15 +48,15 @@ describe('Theme & Frame', () => {
             const invalid = yield* Effect.exit(Schema.decodeEffect(Theme)({ color: 'not-a-color' }));
             assert.strictEqual(invalid._tag, 'Failure');
 
-            const canvas = Box.of(-10, -10, 20, 20);
+            const canvas = Box.make({ x: -10, y: -10, width: 20, height: 20 });
             const grid = Frame.viewport(Frame.cases.PixelGrid.make({ width: 48 }), canvas);
-            const optical = Frame.viewport(Frame.cases.OpticalPad.make({ width: 32, padding: 4 }), canvas, Option.some(Box.of(-5, 0, 10, 0)));
+            const optical = Frame.viewport(Frame.cases.OpticalPad.make({ width: 32, padding: 4 }), canvas, Option.some(Box.make({ x: -5, y: 0, width: 10, height: 0 })));
             const emptyOptical = Frame.viewport(Frame.cases.OpticalPad.make({ width: 32, padding: 4 }), canvas, Option.none());
             const tallDown = Frame.viewport(Frame.cases.PixelGrid.make({ width: 16 }), { width: 24, height: 48 });
             const invalidPad = yield* Effect.exit(Schema.decodeEffect(Frame)({ _tag: 'OpticalPad', width: 16, padding: 8 }));
-            assert.deepStrictEqual(grid, { viewBox: Box.of(-12, -12, 24, 24), size: { width: 48, height: 48 }, background: Option.none() });
-            assert.deepStrictEqual(optical.viewBox, Box.of(-20 / 3, -20 / 3, 40 / 3, 40 / 3));
-            assert.deepStrictEqual(emptyOptical.viewBox, Box.of(-40 / 3, -40 / 3, 80 / 3, 80 / 3));
+            assert.deepStrictEqual(grid, { viewBox: Box.make({ x: -12, y: -12, width: 24, height: 24 }), size: { width: 48, height: 48 }, background: Option.none() });
+            assert.deepStrictEqual(optical.viewBox, Box.make({ x: -20 / 3, y: -20 / 3, width: 40 / 3, height: 40 / 3 }));
+            assert.deepStrictEqual(emptyOptical.viewBox, Box.make({ x: -40 / 3, y: -40 / 3, width: 80 / 3, height: 80 / 3 }));
             assert.deepStrictEqual(tallDown.size, { width: 8, height: 16 });
             assert.strictEqual(invalidPad._tag, 'Failure');
         }),
@@ -77,7 +77,7 @@ withLayer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServi
             ]);
             const [emptyBox, outlineBox] = yield* Effect.all([renderer.measure(empty), renderer.measure(outline)]);
             assert.strictEqual(Option.isNone(emptyBox), true);
-            assert.deepStrictEqual(Option.getOrUndefined(outlineBox), Box.of(5, 5, 14, 14));
+            assert.deepStrictEqual(Option.getOrUndefined(outlineBox), Box.make({ x: 5, y: 5, width: 14, height: 14 }));
 
             const [alphaTheme, blackTheme, lightTheme, darkTheme] = yield* Effect.all([
                 Schema.decodeEffect(Theme)({ color: Color.of('srgb', [0, 0, 0], 0.6), parts: { accent: { fill: '#339af0' } } }),

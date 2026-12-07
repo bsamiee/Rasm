@@ -50,7 +50,7 @@ class SpatialIndex {
         return this.#tree?.numItems ?? 0;
     }
     get bounds(): Option.Option<Box> {
-        return Option.map(Option.fromUndefinedOr(this.#tree), ({ minX, minY, maxX, maxY }) => Box.fromBounds(minX, minY, maxX, maxY));
+        return Option.map(Option.fromUndefinedOr(this.#tree), Box.fromBounds);
     }
 
     // --- [QUERIES]
@@ -61,8 +61,8 @@ class SpatialIndex {
     collides(box: Box, filter?: Parameters<Flatbush['collides']>[4]): boolean {
         return this.#tree?.collides(box.minX, box.minY, box.maxX, box.maxY, filter) ?? false;
     }
-    nearest(point: Point, maxResults?: number, maxDistance?: number, filter?: Parameters<Flatbush['neighbors']>[4]): readonly number[] {
-        return this.#tree?.neighbors(point.x, point.y, maxResults, maxDistance, filter) ?? [];
+    nearest(point: Point, options?: { readonly maxResults?: number; readonly maxDistance?: number; readonly filter?: Parameters<Flatbush['neighbors']>[4] }): readonly number[] {
+        return this.#tree?.neighbors(point.x, point.y, options?.maxResults, options?.maxDistance, options?.filter) ?? [];
     }
 
     // --- [SERIALIZATION]

@@ -175,7 +175,7 @@ describe('@rasm/vector', () => {
             assert.isTrue(Option.isNone(emptyIndex.bounds));
             assert.deepStrictEqual(emptyIndex.search(Box.make({ x: 0, y: 0, width: 10, height: 10 })), []);
             assert.isFalse(emptyIndex.collides(Box.make({ x: 0, y: 0, width: 10, height: 10 })));
-            assert.deepStrictEqual(emptyIndex.nearest(Point.of(0, 0), 3), []);
+            assert.deepStrictEqual(emptyIndex.nearest(Point.of(0, 0), { maxResults: 3 }), []);
 
             assert.strictEqual(SpatialIndex.fromBuffer(new ArrayBuffer(3)).pipe(Result.flip, Result.getOrThrow).reason._tag, 'InvalidBuffer');
 
@@ -194,11 +194,11 @@ describe('@rasm/vector', () => {
                 .toSorted((a, b) => a.distance - b.distance || a.position - b.position)
                 .slice(0, 3)
                 .map(Struct.get('position'));
-            assert.deepStrictEqual(index.nearest(queryPoint, 3), oracleNearest);
+            assert.deepStrictEqual(index.nearest(queryPoint, { maxResults: 3 }), oracleNearest);
 
             const restored = Result.getOrThrow(SpatialIndex.fromBuffer(index.toBuffer()));
             assert.deepStrictEqual([...restored.search(queryBox)].toSorted(Number.Order), oracleSearch);
-            assert.deepStrictEqual(restored.nearest(queryPoint, 3), oracleNearest);
+            assert.deepStrictEqual(restored.nearest(queryPoint, { maxResults: 3 }), oracleNearest);
         }),
     );
 });

@@ -1,5 +1,4 @@
 import type { Color } from '@rasm/color/color';
-import { Gamut } from '@rasm/color/gamut';
 import { Box } from '@rasm/vector/box';
 import { Transform } from '@rasm/vector/transform';
 import { Array, Cache, Context, Duration, Effect, Exit, Layer, Number, Option, Record, Schema, Stream } from 'effect';
@@ -117,12 +116,12 @@ const readTreeSize = (tree: usvg.Tree): Box['size'] => {
 const readInkBounds = (tree: usvg.Tree): Option.Option<Box> => {
     using root = tree.root();
     using rect = root.absLayerBoundingBox();
-    return rect === null ? Option.none() : Option.some(Box.of(rect.x(), rect.y(), rect.width(), rect.height()));
+    return rect === null ? Option.none() : Option.some(Box.make({ x: rect.x(), y: rect.y(), width: rect.width(), height: rect.height() }));
 };
 const clampByte = Number.clamp({ minimum: 0, maximum: 255 });
 const fillBackground = (pixmap: tiny_skia.Pixmap, background: Option.Option<Color>) =>
     background.pipe(
-        Option.map((bg) => ({ srgb: Gamut.map(bg, { space: 'srgb' }), alpha: Math.round((bg.alpha ?? 1) * 255) })),
+        Option.map((bg) => ({ srgb: bg.toGamut({ space: 'srgb' }), alpha: Math.round((bg.alpha ?? 1) * 255) })),
         Option.filter(({ alpha }) => alpha > 0),
         Option.map(({ srgb, alpha }) => {
             const [r, g, b] = srgb.coords.map((channel) => clampByte(Math.round((channel ?? 0) * 255)));
@@ -207,7 +206,7 @@ const buildBackgroundRect = (prefix: string, viewBox: Box, background: Option.Op
         background.pipe(
             Option.filter((bg) => bg.alpha !== 0),
             Option.map((bg) => {
-                const srgb = Gamut.map(bg, { space: 'srgb' });
+                const srgb = bg.toGamut({ space: 'srgb' });
                 return { name: `${prefix}rect`, attributes: { x: String(viewBox.x), y: String(viewBox.y), width: String(viewBox.width), height: String(viewBox.height), style: `fill:${srgb.withAlpha(1).toHex({ collapse: false })};fill-opacity:${srgb.alpha ?? 1};stroke:none` }, children: [] };
             }),
         ),

@@ -36,9 +36,9 @@ withLayer(Layer.merge(layer, Digest.layerWebCrypto), { excludeTestServices: true
                     ].join(''),
                 ),
             ]);
-            assert.deepStrictEqual(master.viewBox, Box.of(0, 0, 24, 24));
+            assert.deepStrictEqual(master.viewBox, Box.make({ x: 0, y: 0, width: 24, height: 24 }));
             assert.deepStrictEqual(physical.size, { width: 96, height: 96 });
-            assert.deepStrictEqual(physical.viewBox, Box.of(-10, -5, 20, 20));
+            assert.deepStrictEqual(physical.viewBox, Box.make({ x: -10, y: -5, width: 20, height: 20 }));
             assert.deepStrictEqual(master.classes, ['accent']);
             assert.strictEqual(Option.getOrUndefined(master.title), 'Star');
             assert.strictEqual(master.usesCurrentColor, true);
