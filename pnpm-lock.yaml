@@ -367,8 +367,8 @@ catalogs:
       specifier: 8.20.0
       version: 8.20.0
     avsc:
-      specifier: 5.7.9
-      version: 5.7.9
+      specifier: 6.0.0-alpha.15
+      version: 6.0.0-alpha.15
     aws4fetch:
       specifier: 1.0.20
       version: 1.0.20
@@ -1580,7 +1580,7 @@ importers:
     devDependencies:
       avsc:
         specifier: 'catalog:'
-        version: 5.7.9
+        version: 6.0.0-alpha.15
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
@@ -1602,7 +1602,7 @@ importers:
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
       avsc:
         specifier: 'catalog:'
-        version: 5.7.9
+        version: 6.0.0-alpha.15
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
@@ -8702,6 +8702,10 @@ packages:
   avsc@5.7.9:
     resolution: {integrity: sha512-yOA4wFeI7ET3v32Di/sUybQ+ttP20JHSW3mxLuNGeO0uD6PPcvLrIQXSvy/rhJOWU5JrYh7U4OHplWMmtAtjMg==}
     engines: {node: '>=0.11'}
+
+  avsc@6.0.0-alpha.15:
+    resolution: {integrity: sha512-1Umi1+m6mUf/Ouqb/E7C6o2Uf+zMt6OzlOcAO5MKrgrwAPj4csx1B9skNmygu9rN/fO6HCv6dK9VIUxBWjR6uw==}
+    engines: {node: '>=6.0.0'}
 
   aws4fetch@1.0.20:
     resolution: {integrity: sha512-/djoAN709iY65ETD6LKCtyyEI04XIBP5xVvfmNxsEP0uJB5tyaGBztSryRr4HqMStr9R06PisQE7m9zDTXKu6g==}
@@ -15925,6 +15929,8 @@ snapshots:
       possible-typed-array-names: 1.1.0
 
   avsc@5.7.9: {}
+
+  avsc@6.0.0-alpha.15: {}
 
   aws4fetch@1.0.20: {}
 
