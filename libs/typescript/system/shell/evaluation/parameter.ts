@@ -203,12 +203,13 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
                 const kept = quoted && !Record.has(flags, '@') ? parts.filter((item, at) => item !== '' || at === 0 || at === parts.length - 1) : parts;
                 return by === '' ? joined.obscure(true) : joined.#hold(Content.List({ items: kept, spread: true }));
             };
-            const split = Option.match(
-                Option.orElse(Option.as(Record.get(flags, 'f'), '\n'), () => Record.get(flags, 's')),
-                {
+            const split = Record.get(flags, 'f').pipe(
+                Option.as('\n'),
+                Option.orElse(() => Record.get(flags, 's')),
+                Option.match({
                     onNone: () => joined,
                     onSome: (by) => Content.$match(joined.content, { Scalar: ({ text }) => part(by, [text]), List: ({ items }) => part(by, items), Unset: () => joined.#hold(Content.List({ items: [], spread: true })), Unknown: () => joined.obscure(true) }),
-                },
+                }),
             );
             const cased = Option.match(Option.firstSomeOf([Option.as(Record.get(flags, 'U'), String.toUpperCase), Option.as(Record.get(flags, 'L'), String.toLowerCase)]), { onNone: () => split, onSome: (change) => split.recase(change) });
             return Record.has(flags, '@') && cased.content._tag === 'List' ? cased.#hold(Content.List({ ...cased.content, spread: true })) : cased;

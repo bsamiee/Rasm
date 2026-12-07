@@ -69,7 +69,10 @@ class Editor {
         strings: TemplateStringsArray,
         holes: readonly (CommandLine.TemplateExpression | Word | WordPart)[],
     ): Effect.fn.Return<Fragment, ShellError> {
-        yield* Effect.transposeOption(Option.map(Array.findFirstIndex(strings, Predicate.isUndefined), (invalid) => ShellError.of({ _tag: 'Construction', hole: invalid, kind: 'Escape' }, `text ${invalid}`)()));
+        yield* Array.findFirstIndex(strings, Predicate.isUndefined).pipe(
+            Option.map((invalid) => ShellError.of({ _tag: 'Construction', hole: invalid, kind: 'Escape' }, `text ${invalid}`)()),
+            Effect.transposeOption,
+        );
         const base = marker(strings);
         const pattern = new RegExp(String.raw`\+${base}(\d+)_`, 'gu');
         const marked = strings.reduce((written, part, order) => `${written}+${base}${order - 1}_${part}`);
