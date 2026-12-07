@@ -10,7 +10,7 @@
             "path": "../ui"
         },
         {
-            "path": "../../data/object-storage/tsconfig.lib.json"
+            "path": "../../data/object-storage"
         }
     ]
 }

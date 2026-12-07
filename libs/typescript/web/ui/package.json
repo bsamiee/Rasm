@@ -65,9 +65,9 @@
         "vitest": "catalog:"
     },
     "peerDependencies": {
-        "axe-core": "catalog:",
+        "axe-core": "catalog:peers",
         "effect": "catalog:peers",
-        "html-validate": "catalog:",
+        "html-validate": "catalog:peers",
         "vitest": "catalog:peers"
     },
     "peerDependenciesMeta": {

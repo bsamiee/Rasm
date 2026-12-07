@@ -400,6 +400,15 @@
         },
         {
             "path": "./products/apps/adobe/atelier/server"
+        },
+        {
+            "path": "./libs/typescript/messaging/chat"
+        },
+        {
+            "path": "./libs/typescript/system/tui"
+        },
+        {
+            "path": "./libs/typescript/web/ui"
         }
     ]
 }
