@@ -1,4 +1,4 @@
-import { Array, Boolean, DateTime, Effect, HashSet, type JsonSchema, Option, Record, Result, Schema, type SchemaAST } from 'effect';
+import { Array, DateTime, Effect, HashSet, type JsonSchema, Option, Record, Result, Schema, type SchemaAST } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { CloudEventError } from '#/error';
 import { CloudEvent } from '#/event';
@@ -119,10 +119,7 @@ class EventCatalog<const Defs extends readonly AnyEventDefinition[]> {
                 return yield* Effect.fromResult(buildEvent(id, time, input));
             }),
             decode: Effect.fnUntraced(function* (envelope, parseOptions) {
-                yield* Boolean.match(envelope.type === options.type, {
-                    onTrue: () => Effect.void,
-                    onFalse: () => CloudEventError.invalidAttribute('type', `expected ${options.type}, received ${envelope.type}`)(),
-                });
+                yield* envelope.type === options.type ? Effect.void : CloudEventError.invalidAttribute('type', `expected ${options.type}, received ${envelope.type}`)();
                 const decodedData = yield* decodeData(envelope.data, parseOptions).pipe(Result.mapError(EventCatalog.#toDataError), Effect.fromResult);
                 const decodedExtensions = extSchema === undefined ? envelope.extensions : yield* Effect.fromResult(Extensions.read(extSchema, envelope, parseOptions));
                 const typedEnvelope = decodedData === undefined ? envelope.withoutData() : yield* Effect.fromResult(envelope.withData(decodedData));
@@ -141,10 +138,7 @@ class EventCatalog<const Defs extends readonly AnyEventDefinition[]> {
                 };
             }),
             encode: Effect.fnUntraced(function* (event, parseOptions) {
-                yield* Boolean.match(event.type === options.type, {
-                    onTrue: () => Effect.void,
-                    onFalse: () => CloudEventError.invalidAttribute('type', `expected ${options.type}, received ${event.type}`)(),
-                });
+                yield* event.type === options.type ? Effect.void : CloudEventError.invalidAttribute('type', `expected ${options.type}, received ${event.type}`)();
                 const encodedData = event.hasData ? yield* encodeData(event.data, parseOptions).pipe(Result.mapError(EventCatalog.#toDataError), Effect.fromResult) : undefined;
                 const withEncodedData = event.hasData ? yield* Effect.fromResult(event.withData(encodedData)) : event;
                 return yield* Option.match(Option.fromUndefinedOr(extSchema), {
@@ -162,10 +156,13 @@ class EventCatalog<const Defs extends readonly AnyEventDefinition[]> {
     }
 
     static readonly make = <const CatalogDefs extends readonly AnyEventDefinition[]>(definitions: CatalogDefs): EventCatalog<CatalogDefs> => {
-        const duplicate = Array.mapAccum(definitions, HashSet.empty<string>(), (seen, definition) => (HashSet.has(seen, definition.type) ? ([seen, Option.some(definition.type)] as const) : ([HashSet.add(seen, definition.type), Option.none<string>()] as const)))[1].find(Option.isSome);
-        return Option.match(Option.fromUndefinedOr(duplicate), {
+        const { duplicate } = Array.reduce(definitions, { seen: HashSet.empty<string>(), duplicate: Option.none<string>() }, ({ seen, duplicate: found }, { type }) => ({
+            seen: HashSet.add(seen, type),
+            duplicate: Option.orElse(found, () => (HashSet.has(seen, type) ? Option.some(type) : Option.none())),
+        }));
+        return Option.match(duplicate, {
             onSome: (duplicated) => {
-                throw CloudEventError.invalidEnvelope('catalog', `duplicate event type ${duplicated.value}`)();
+                throw CloudEventError.invalidEnvelope('catalog', `duplicate event type ${duplicated}`)();
             },
             onNone: () => new EventCatalog(definitions, new Map(definitions.map((definition) => [definition.type, definition] as const))),
         });

@@ -1,4 +1,4 @@
-import { Array, Boolean, DateTime, Function, Match, Option, pipe, Predicate, Record, Result, Schema, String } from 'effect';
+import { Array, DateTime, Function, Match, Option, pipe, Predicate, Record, Result, Schema, String } from 'effect';
 import { Base64, Hex } from 'effect/encoding';
 import { CloudEventError } from '#/error';
 import { CloudEvent } from '#/event';
@@ -126,21 +126,16 @@ const normalizedPrefixes = (config: BindingConfig): readonly string[] => {
     return prefixes.map((prefix) => normalizeKey(prefix, config));
 };
 
+const findHeaderValueCaseInsensitive = (headers: Record.ReadonlyRecord<string, unknown>, targetKey: string): Option.Option<unknown> => {
+    const wanted = String.toLowerCase(targetKey);
+    return Option.map(
+        Record.findFirst(headers, (value, key) => value !== undefined && String.toLowerCase(key) === wanted),
+        ([, value]) => value,
+    );
+};
+
 const findHeaderValue = (headers: Record.ReadonlyRecord<string, unknown>, targetKey: string, config: BindingConfig): Option.Option<unknown> =>
-    Boolean.match(String.isNonEmpty(targetKey), {
-        onFalse: Option.none,
-        onTrue: () =>
-            Boolean.match(config.caseInsensitiveKeys === false, {
-                onTrue: () => Option.filter(Record.get(headers, targetKey), Predicate.isNotUndefined),
-                onFalse: () => {
-                    const wanted = String.toLowerCase(targetKey);
-                    return Option.map(
-                        Record.findFirst(headers, (value, key) => value !== undefined && String.toLowerCase(key) === wanted),
-                        ([, value]) => value,
-                    );
-                },
-            }),
-    });
+    Option.liftPredicate(targetKey, String.isNonEmpty).pipe(Option.flatMap((key) => (config.caseInsensitiveKeys === false ? Option.filter(Record.get(headers, key), Predicate.isNotUndefined) : findHeaderValueCaseInsensitive(headers, key))));
 
 const matchPrefix = (key: string, prefixes: readonly string[], config: BindingConfig): Option.Option<string> => {
     const normalized = normalizeKey(key, config);
@@ -296,17 +291,11 @@ const decodeBinary = (config: BindingConfig, headers: Record.ReadonlyRecord<stri
         const decodeOptional = (name: string) => Result.transposeMapOption(Option.fromUndefinedOr(matchedAttrs.get(name)), (raw) => decodeStringHeader(name, raw, config));
         const decodeRequired = (name: string) => decodeOptional(name).pipe(Result.flatMap(Result.fromOption(CloudEventError.invalidEnvelope(name, `missing required ${config.prefix}${name} header`))));
 
-        yield* Boolean.match(matchedAttrs.has('datacontenttype') && !config.mapDataContentTypeToPrefix, {
-            onTrue: () => Result.fail(CloudEventError.invalidAttribute('datacontenttype', `${config.prefix}datacontenttype is forbidden; use ${config.contentTypeKey}`)()),
-            onFalse: () => Result.void,
-        });
+        yield* matchedAttrs.has('datacontenttype') && !config.mapDataContentTypeToPrefix ? Result.fail(CloudEventError.invalidAttribute('datacontenttype', `${config.prefix}datacontenttype is forbidden; use ${config.contentTypeKey}`)()) : Result.void;
         const prefixedDataContentType = Option.getOrUndefined(yield* decodeOptional('datacontenttype'));
 
         const specversion = yield* decodeRequired('specversion');
-        yield* Boolean.match(specversion === CloudEvent.SPEC_VERSION, {
-            onTrue: () => Result.void,
-            onFalse: () => Result.fail(CloudEventError.unsupportedSpecVersion(specversion, CloudEvent.SPEC_VERSION)()),
-        });
+        yield* specversion === CloudEvent.SPEC_VERSION ? Result.void : Result.fail(CloudEventError.unsupportedSpecVersion(specversion, CloudEvent.SPEC_VERSION)());
         const id = yield* decodeRequired('id');
         const source = yield* decodeRequired('source');
         const type = yield* decodeRequired('type');

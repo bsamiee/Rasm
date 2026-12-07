@@ -137,14 +137,12 @@ class CloudEvent<T = unknown> {
             );
             const delta = { hours: offHour, minutes: offMin };
             const shifted = groups['sign'] === '+' ? DateTime.subtract(base, delta) : DateTime.add(base, delta);
-            return yield* Boolean.match(second === 60, {
-                onFalse: () => Option.some(shifted),
-                onTrue: () =>
-                    Option.liftPredicate(shifted, (candidate) => {
-                        const utc = DateTime.toPartsUtc(candidate);
-                        return utc.hour === 23 && utc.minute === 59;
-                    }).pipe(Option.map((candidate) => DateTime.add(candidate, { seconds: 1 }))),
-            });
+            return yield* second === 60
+                ? Option.liftPredicate(shifted, (candidate) => {
+                      const utc = DateTime.toPartsUtc(candidate);
+                      return utc.hour === 23 && utc.minute === 59;
+                  }).pipe(Option.map((candidate) => DateTime.add(candidate, { seconds: 1 })))
+                : Option.some(shifted);
         });
 
     static readonly formatTimestamp = DateTime.formatIso;
@@ -198,23 +196,14 @@ class CloudEvent<T = unknown> {
     static readonly make = <U = unknown>(input: CloudEventInput<U>): Result.Result<CloudEvent<U>, CloudEventError> =>
         Result.gen(function* () {
             const specversion = input.specversion ?? SPEC_VERSION;
-            yield* Boolean.match(specversion === SPEC_VERSION, {
-                onTrue: () => Result.void,
-                onFalse: () => Result.fail(CloudEventError.unsupportedSpecVersion(specversion, SPEC_VERSION)()),
-            });
-            const failure = [
-                { invalid: !isValidNonEmptyCeString(input.id), attribute: 'id', detail: 'must be a non-empty valid CloudEvents string' },
-                { invalid: !CloudEvent.isValidUriReference(input.source), attribute: 'source', detail: 'must be a non-empty RFC 3986 URI-reference' },
-                { invalid: !isValidNonEmptyCeString(input.type), attribute: 'type', detail: 'must be a non-empty valid CloudEvents string' },
-                { invalid: input.datacontenttype !== undefined && !isValidDataContentType(input.datacontenttype), attribute: 'datacontenttype', detail: 'must be a non-empty valid RFC 2046 media type string' },
-                { invalid: input.dataschema !== undefined && !CloudEvent.isValidUri(input.dataschema), attribute: 'dataschema', detail: 'must be a valid RFC 3986 absolute URI' },
-                { invalid: input.subject !== undefined && !isValidNonEmptyCeString(input.subject), attribute: 'subject', detail: 'must be a non-empty valid CloudEvents string' },
-                { invalid: input.time !== undefined && !(DateTime.isDateTime(input.time) && DateTime.isUtc(input.time)), attribute: 'time', detail: 'must be a UTC DateTime' },
-            ].find(({ invalid }) => invalid);
-            yield* Option.match(Option.fromUndefinedOr(failure), {
-                onNone: () => Result.void,
-                onSome: ({ attribute, detail }) => Result.fail(CloudEventError.invalidAttribute(attribute, detail)()),
-            });
+            yield* specversion === SPEC_VERSION ? Result.void : Result.fail(CloudEventError.unsupportedSpecVersion(specversion, SPEC_VERSION)());
+            yield* isValidNonEmptyCeString(input.id) ? Result.void : failInvalidAttr('id', 'must be a non-empty valid CloudEvents string');
+            yield* CloudEvent.isValidUriReference(input.source) ? Result.void : failInvalidAttr('source', 'must be a non-empty RFC 3986 URI-reference');
+            yield* isValidNonEmptyCeString(input.type) ? Result.void : failInvalidAttr('type', 'must be a non-empty valid CloudEvents string');
+            yield* input.datacontenttype === undefined || isValidDataContentType(input.datacontenttype) ? Result.void : failInvalidAttr('datacontenttype', 'must be a non-empty valid RFC 2046 media type string');
+            yield* input.dataschema === undefined || CloudEvent.isValidUri(input.dataschema) ? Result.void : failInvalidAttr('dataschema', 'must be a valid RFC 3986 absolute URI');
+            yield* input.subject === undefined || isValidNonEmptyCeString(input.subject) ? Result.void : failInvalidAttr('subject', 'must be a non-empty valid CloudEvents string');
+            yield* input.time === undefined || (DateTime.isDateTime(input.time) && DateTime.isUtc(input.time)) ? Result.void : failInvalidAttr('time', 'must be a UTC DateTime');
             const extensions = input.extensions === undefined ? {} : yield* validateExtensions(input.extensions);
             return new CloudEvent<U>({
                 specversion: SPEC_VERSION,
@@ -293,10 +282,7 @@ class CloudEvent<T = unknown> {
     }
 
     withData<U>(data: U, datacontenttype?: string): Result.Result<CloudEvent<U>, CloudEventError> {
-        return Boolean.match(datacontenttype !== undefined && !isValidDataContentType(datacontenttype), {
-            onTrue: () => Result.fail(CloudEventError.invalidAttribute('datacontenttype', 'must be a non-empty valid RFC 2046 media type string')()),
-            onFalse: () => Result.succeed(this.#with<U>(Option.fromUndefinedOr(data), { datacontenttype })),
-        });
+        return datacontenttype !== undefined && !isValidDataContentType(datacontenttype) ? Result.fail(CloudEventError.invalidAttribute('datacontenttype', 'must be a non-empty valid RFC 2046 media type string')()) : Result.succeed(this.#with<U>(Option.fromUndefinedOr(data), { datacontenttype }));
     }
 
     withoutData(): CloudEvent<never> {
@@ -325,6 +311,8 @@ const isValidNonEmptyCeString = Schema.is(CloudEvent.CeNonEmptyString);
 const encodeJsonOption = Schema.encodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 const isValidDataContentType = (value: string): boolean => CloudEvent.isValidCeString(value) && MEDIA_TYPE_PATTERN.test(CloudEvent.mediaTypeEssence(value));
+
+const failInvalidAttr = (attribute: string, detail: string) => Result.fail(CloudEventError.invalidAttribute(attribute, detail)());
 
 const validateExtensions = (extensions: CloudEvent['extensions']) =>
     Result.all(

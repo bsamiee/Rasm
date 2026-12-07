@@ -1,4 +1,4 @@
-import { Array, Boolean, Channel, Effect, Function, Layer, Option, Predicate, Record, Result, Stream, String, Struct } from 'effect';
+import { Array, Channel, Effect, Function, Layer, Option, Predicate, Record, Result, Stream, String, Struct } from 'effect';
 import { Socket } from 'effect/socket';
 import { CloudEventError } from '#/error';
 import { CloudEvent } from '#/event';
@@ -64,6 +64,19 @@ const SUBPROTOCOL_SPECS: Record.ReadonlyRecord<string, { readonly frameType: Fra
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const buildResolvedCodec = (subprotocol: string, codec: FrameCodec): Result.Result<ResolvedCodec, CloudEventError> =>
+    codec.frameType === 'text'
+        ? Result.succeed({
+              frameType: 'text' as const,
+              encode: codec.encode,
+              decode: (frame: FrameData) => (Predicate.isString(frame) ? codec.decode(frame) : Result.fail(CloudEventError.formatError(subprotocol, 'expected text frame, received binary frame', 'websocket')())),
+          })
+        : Result.succeed({
+              frameType: 'binary' as const,
+              encode: codec.encode,
+              decode: (frame: FrameData) => (Predicate.isString(frame) ? Result.fail(CloudEventError.formatError(subprotocol, 'expected binary frame, received text frame', 'websocket')()) : codec.decode(frame)),
+          });
+
 const resolveCodec = (subprotocol: string, customCodecs?: Record.ReadonlyRecord<string, FrameCodec>): Result.Result<ResolvedCodec, CloudEventError> => {
     const spec = Record.get(SUBPROTOCOL_SPECS, subprotocol);
     return Option.fromUndefinedOr(customCodecs).pipe(
@@ -76,21 +89,7 @@ const resolveCodec = (subprotocol: string, customCodecs?: Record.ReadonlyRecord<
             },
             onSome: (codec) => {
                 const required = spec.pipe(Option.map(Struct.get('frameType')), Option.getOrUndefined);
-                return Boolean.match(required !== undefined && codec.frameType !== required, {
-                    onTrue: () => Result.fail(CloudEventError.formatError(subprotocol, `expected ${required} frame codec, received ${codec.frameType}`, 'sec-websocket-protocol')()),
-                    onFalse: () =>
-                        codec.frameType === 'text'
-                            ? Result.succeed({
-                                  frameType: 'text' as const,
-                                  encode: codec.encode,
-                                  decode: (frame: FrameData) => (Predicate.isString(frame) ? codec.decode(frame) : Result.fail(CloudEventError.formatError(subprotocol, 'expected text frame, received binary frame', 'websocket')())),
-                              })
-                            : Result.succeed({
-                                  frameType: 'binary' as const,
-                                  encode: codec.encode,
-                                  decode: (frame: FrameData) => (Predicate.isString(frame) ? Result.fail(CloudEventError.formatError(subprotocol, 'expected binary frame, received text frame', 'websocket')()) : codec.decode(frame)),
-                              }),
-                });
+                return required !== undefined && codec.frameType !== required ? Result.fail(CloudEventError.formatError(subprotocol, `expected ${required} frame codec, received ${codec.frameType}`, 'sec-websocket-protocol')()) : buildResolvedCodec(subprotocol, codec);
             },
         }),
     );

@@ -1,5 +1,5 @@
 import avsc from 'avsc';
-import { Boolean, DateTime, Function, Match, Option, pipe, Predicate, Record, Result, Schema } from 'effect';
+import { DateTime, Function, Match, Option, pipe, Predicate, Record, Result, Schema } from 'effect';
 import { CloudEventError } from '#/error';
 import { CloudEvent } from '#/event';
 
@@ -102,16 +102,14 @@ const tryEncodeDataRecord = (value: unknown): Option.Option<{ readonly value: Re
 const encodedData = (data: unknown, inferredJson = false): { readonly data: unknown; readonly inferredJson: boolean } => ({ data, inferredJson });
 
 const encodeJsonFallback = (value: unknown, datacontenttype: string | undefined): Result.Result<{ readonly data: unknown; readonly inferredJson: boolean }, CloudEventError> =>
-    Boolean.match(datacontenttype !== undefined && !CloudEvent.isJsonMediaType(datacontenttype), {
-        onTrue: () => Result.fail(CloudEventError.formatError(AVRO_MEDIA_TYPE, 'unsupported Avro payload shape')()),
-        onFalse: () =>
-            pipe(
-                encodeJsonText(value),
-                Result.mapError(CloudEventError.formatError(AVRO_MEDIA_TYPE, 'failed to serialize payload as JSON')),
-                Result.flatMap((json) => toAvscBuffer(utf8Encoder.encode(json))),
-                Result.map((data) => encodedData(data, datacontenttype === undefined)),
-            ),
-    });
+    datacontenttype !== undefined && !CloudEvent.isJsonMediaType(datacontenttype)
+        ? Result.fail(CloudEventError.formatError(AVRO_MEDIA_TYPE, 'unsupported Avro payload shape')())
+        : pipe(
+              encodeJsonText(value),
+              Result.mapError(CloudEventError.formatError(AVRO_MEDIA_TYPE, 'failed to serialize payload as JSON')),
+              Result.flatMap((json) => toAvscBuffer(utf8Encoder.encode(json))),
+              Result.map((data) => encodedData(data, datacontenttype === undefined)),
+          );
 
 const unwrapDataEntry = (entry: unknown): unknown =>
     Match.value(entry).pipe(
@@ -192,10 +190,7 @@ const decodeEvent = (input: Uint8Array): Result.Result<CloudEvent, CloudEventErr
         }).pipe(Result.filterOrFail(Predicate.isObject, CloudEventError.invalidEnvelope('avro', 'decoded Avro record missing attribute map')));
         const attrs = yield* Option.liftPredicate(decoded['attribute'], Predicate.isObject).pipe(Result.fromOption(CloudEventError.invalidEnvelope('avro', 'decoded Avro record missing attribute map')));
         const specversion = yield* readRequiredString(attrs, 'specversion');
-        yield* Boolean.match(specversion === CloudEvent.SPEC_VERSION, {
-            onTrue: () => Result.void,
-            onFalse: () => Result.fail(CloudEventError.unsupportedSpecVersion(specversion, CloudEvent.SPEC_VERSION)()),
-        });
+        yield* specversion === CloudEvent.SPEC_VERSION ? Result.void : Result.fail(CloudEventError.unsupportedSpecVersion(specversion, CloudEvent.SPEC_VERSION)());
         const { id, source, type, datacontenttype, dataschema, subject, rawTime } = yield* Result.all({
             id: readRequiredString(attrs, 'id'),
             source: readRequiredString(attrs, 'source'),
@@ -219,10 +214,7 @@ const decodeEvent = (input: Uint8Array): Result.Result<CloudEvent, CloudEventErr
             Match.when(Predicate.isNullish, Option.none),
             Match.when(Predicate.isUint8Array, (raw) => {
                 const bytes = new Uint8Array(raw);
-                return Boolean.match(datacontenttype !== undefined && CloudEvent.isJsonMediaType(datacontenttype), {
-                    onFalse: () => Option.some(bytes),
-                    onTrue: () => Result.try(() => utf8Decoder.decode(bytes)).pipe(Result.flatMap(decodeJsonText), Result.getOrElse(Function.constant(bytes)), Option.some),
-                });
+                return datacontenttype !== undefined && CloudEvent.isJsonMediaType(datacontenttype) ? Result.try(() => utf8Decoder.decode(bytes)).pipe(Result.flatMap(decodeJsonText), Result.getOrElse(Function.constant(bytes)), Option.some) : Option.some(bytes);
             }),
             Match.when(Array.isArray, (items) => Option.some(items.map(unwrapDataRecord))),
             Match.when(Predicate.isObject, (record) => Option.some(Record.map(record, (entry) => (Predicate.isObject(entry) ? unwrapDataRecord(entry) : entry)))),
