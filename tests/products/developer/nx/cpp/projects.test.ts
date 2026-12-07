@@ -1,5 +1,5 @@
 import { readdirSync, rmSync } from 'node:fs';
-import * as NodeOs from 'node:os';
+import { type } from 'node:os';
 import { join } from 'node:path';
 import { chdir } from 'node:process';
 import { hashArray } from '@nx/devkit';
@@ -67,7 +67,7 @@ describe('inferred projects', () => {
     });
 
     it('derives metadata.platforms from preset hostSystemName conditions while leaving portable projects unconstrained', async ({ workspace }) => {
-        const host = NodeOs.type().replace(/^Windows_NT$/u, 'Windows');
+        const host = type().replace(/^Windows_NT$/u, 'Windows');
         const conditioned = JSON.stringify({
             version: 10,
             configurePresets: [
@@ -81,7 +81,7 @@ describe('inferred projects', () => {
     });
 
     it('leaves the tree project unconstrained while its host-conditioned tree alone holds a reply, as its configure target runs every preset', async ({ workspace }) => {
-        const host = NodeOs.type().replace(/^Windows_NT$/u, 'Windows');
+        const host = type().replace(/^Windows_NT$/u, 'Windows');
         const conditioned = JSON.stringify({
             version: 10,
             configurePresets: [
