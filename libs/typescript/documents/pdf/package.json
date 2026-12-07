@@ -19,7 +19,7 @@
     },
     "exports": {
         "./document": "./document.ts",
-        "./error": "./error.ts",
+        "./errors": "./errors.ts",
         "./paper": "./paper.ts",
         "./preflight": "./preflight.ts",
         "./separation": "./separation.ts",
@@ -31,7 +31,7 @@
         },
         "exports": {
             "./document": "./dist/document.js",
-            "./error": "./dist/error.js",
+            "./errors": "./dist/errors.js",
             "./paper": "./dist/paper.js",
             "./preflight": "./dist/preflight.js",
             "./separation": "./dist/separation.js",

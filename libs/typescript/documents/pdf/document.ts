@@ -1,637 +1,398 @@
-import { inflateSync } from 'node:zlib';
-import { Array, Boolean, Context, Effect, Layer, Match, Number, Option, Record, type Scope, Struct } from 'effect';
-import { type BlendMode, ColorSpace, Device, Document, type DocumentPermission, enableICC, type Image, Matrix, Page, type PageBox, type Path, type PDFAnnotationType, PDFDocument, type PDFObject, type PDFPage, type Pixmap, type Quad, Rect, type Shade, StrokeState, type Text } from 'mupdf';
-import { type FillFormOptions, fillForm, type FlattenFormOptions, flattenForm, type FormFillValue, listSignatures, type PrinterMarksOptions, readFormFields, setInflateImpl } from 'pdfnative';
-import { PdfError } from '#/error';
+import { Array, Context, Data, Effect, Filter, Layer, Number, Option, Order, Predicate, Record, Result, Schema, type Scope, String, Struct } from 'effect';
+import { type BlendMode, ColorSpace, Device, Document, enableICC, type Image, Matrix, Page, type PageBox, PDFDocument, type PDFObject, type PDFPage, type Pixmap, Rect, StrokeState } from 'mupdf';
+import { find } from 'papersizes-guide';
+import { type FillFormOptions, fillForm, type FlattenFormOptions, flattenForm, type FormFillValue, initNodeDecompression_parser, listSignatures, readFormFields } from 'pdfnative';
+import { PdfError } from '#/errors';
 import { Paper } from '#/paper';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type PaperRectValue = ReturnType<Paper['toRect']>;
-type RenderColorSpace = keyof typeof RENDER_COLOR_SPACES;
-type RenderFormat = 'png' | 'jpeg' | 'raw';
-type PageLabelStyle = 'D' | 'R' | 'r' | 'A' | 'a' | '';
-type RawOutlineItem = NonNullable<ReturnType<PDFDocument['loadOutline']>>[number];
-
-interface OutlineNode {
-    readonly title: string;
-    readonly page: Option.Option<number>;
+interface OutlineItem {
+    readonly title: Option.Option<string>;
     readonly uri: Option.Option<string>;
+    readonly page: Option.Option<number>;
     readonly open: boolean;
-    readonly children: readonly OutlineNode[];
-}
-
-interface PageFont {
-    readonly resourceName: string;
-    readonly baseFont: string;
-    readonly subtype: string;
-    readonly embedded: boolean;
-    readonly subset: boolean;
-    readonly hasToUnicode: boolean;
-}
-
-interface PageAnnotation {
-    readonly type: PDFAnnotationType;
-    readonly rect: PaperRectValue;
-    readonly isWidget: boolean;
-    readonly contents: Option.Option<string>;
-    readonly author: Option.Option<string>;
-}
-
-interface RenderOptions {
-    readonly dpi?: number;
-    readonly colorspace?: RenderColorSpace;
-    readonly box?: PageBox;
-    readonly alpha?: boolean;
-    readonly format?: RenderFormat;
-    readonly jpegQuality?: number;
+    readonly children: readonly OutlineItem[];
 }
 
 interface SaveOptions {
     readonly clean?: boolean;
-    readonly garbage?: 0 | 1 | 2 | 3 | 4;
     readonly compress?: boolean;
     readonly linearize?: boolean;
+    readonly garbage?: 0 | 1 | 2 | 3 | 4;
     readonly subsetFonts?: boolean;
-}
-
-interface ApplyMarksOptions extends PrinterMarksOptions {
-    readonly password?: string;
-    readonly bleedPoints?: number;
-    readonly registrationColour?: boolean;
-    readonly artifact?: boolean;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SUBSET_PREFIX_PATTERN = /^[A-Z]{6}\+/u;
-const MUPDF_SEPARATION_PATTERN = /^Separation\([^,]+,(?<spot>[^)]+)\)$/u;
-const DEFAULT_HAIRLINE_POINTS = 0.25;
-const DEFAULT_RENDER_DPI = 150;
-const DEFAULT_JPEG_QUALITY = 90;
-const PERMISSION_KEYS: readonly DocumentPermission[] = ['print', 'copy', 'edit', 'annotate', 'form', 'accessibility', 'assemble', 'print-hq'];
+const SEPARATION_NAME = /^Separation\([^,]+,(?<spot>[^)]+)\)$/u;
+const SUBSET_PREFIX = /^[A-Z]{6}\+/u;
+const FONT_FILES = ['FontFile', 'FontFile2', 'FontFile3'];
+const COLOR_SPACES = { rgb: ColorSpace.DeviceRGB, cmyk: ColorSpace.DeviceCMYK, gray: ColorSpace.DeviceGray };
+const ENCODINGS = { png: (pixmap: Pixmap) => pixmap.asPNG(), jpeg: (pixmap: Pixmap, quality: number) => pixmap.asJPEG(quality, false), raw: (pixmap: Pixmap) => pixmap.getPixels() };
 
-const RENDER_COLOR_SPACES = { rgb: () => ColorSpace.DeviceRGB, cmyk: () => ColorSpace.DeviceCMYK, gray: () => ColorSpace.DeviceGray } as const;
+// --- [MODELS] --------------------------------------------------------------------------
+
+type Mark = Data.TaggedEnum<{
+    Paint: ReturnType<typeof readPaint> & { readonly width: Option.Option<number> };
+    Image: ReturnType<typeof readPaint> & ReturnType<typeof readImage>;
+    Group: ReturnType<typeof readPaint> & { readonly blend: BlendMode; readonly isolated: boolean; readonly knockout: boolean };
+    Mask: { readonly luminosity: boolean };
+}>;
+
+const Mark = Data.taggedEnum<Mark>();
+
+const OutputIntent = Schema.Struct({
+    S: Schema.String,
+    OutputConditionIdentifier: Schema.optionalKey(Schema.String),
+    OutputCondition: Schema.optionalKey(Schema.String),
+    RegistryName: Schema.optionalKey(Schema.String),
+    Info: Schema.optionalKey(Schema.String),
+    DestOutputProfile: Schema.optionalKey(Schema.Struct({ N: Schema.Int })),
+});
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class PdfDocument extends Context.Service<PdfDocument>()('@rasm/pdf/document/PdfDocument', {
-    make: Effect.sync(() => {
+    make: Effect.gen(function* () {
+        yield* Effect.promise(initNodeDecompression_parser);
         enableICC();
-        setInflateImpl(inflateSync);
         return {
-            open: openHandle,
-            inspect: inspectDocument,
-            clean: cleanDocument,
-            merge: mergeDocuments,
-            split: splitDocument,
-            extract: extractDocumentPages,
-            rearrange: rearrangeDocumentPages,
-            addPrinterMarks: applyPrinterMarks,
-            fillForm: fillDocumentForm,
-            flattenForm: flattenDocumentForm,
-        } as const;
+            open,
+            inspect,
+            clean,
+            merge,
+            split,
+            rearrange,
+            addPrinterMarks,
+            fillForm: (bytes: Uint8Array, values: Record.ReadonlyRecord<string, FormFillValue>, options?: FillFormOptions) => Effect.try({ try: () => fillForm(bytes, values, options), catch: PdfError.of({ _tag: 'Engine', engine: 'pdfnative' }, 'PdfDocument.fillForm') }),
+            flattenForm: (bytes: Uint8Array, options?: FlattenFormOptions) => Effect.try({ try: () => flattenForm(bytes, options), catch: PdfError.of({ _tag: 'Engine', engine: 'pdfnative' }, 'PdfDocument.flattenForm') }),
+        };
     }),
 }) {
-    // --- [LAYERS]
-
     static readonly layer = Layer.effect(PdfDocument, PdfDocument.make);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const destroyQuietly = (resource: { destroy(): void }): Effect.Effect<void> =>
-    Effect.sync(() => {
-        resource.destroy();
-    });
+const mupdf = (operation: string) => PdfError.of({ _tag: 'Engine', engine: 'mupdf' }, operation);
 
-const acquireMuPdf = <Resource extends { destroy(): void }>(create: () => Resource, operation: string, detail: string): Effect.Effect<Resource, PdfError, Scope.Scope> => Effect.acquireRelease(Effect.try({ try: create, catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail }, operation) }), destroyQuietly);
+const acquire = <Resource extends { destroy(): void } | null>(create: () => Resource, failure: (cause: unknown) => PdfError): Effect.Effect<Resource, PdfError, Scope.Scope> => Effect.acquireRelease(Effect.try({ try: create, catch: failure }), (resource) => Effect.sync(() => resource?.destroy()));
 
-const authenticatePdfDocument = (pdfDocument: PDFDocument, password?: string): Effect.Effect<PDFDocument, PdfError> =>
-    Boolean.match(pdfDocument.needsPassword(), {
-        onFalse: () => Effect.succeed(pdfDocument),
-        onTrue: () =>
-            Option.match(Option.fromUndefinedOr(password), {
-                onNone: () => destroyQuietly(pdfDocument).pipe(Effect.andThen(Effect.fail(PdfError.of({ _tag: 'Encrypted', detail: 'document requires a password' }, 'PdfDocument.open')()))),
-                onSome: (secret) =>
-                    Boolean.match(pdfDocument.authenticatePassword(secret) !== 0, {
-                        onTrue: () => Effect.succeed(pdfDocument),
-                        onFalse: () => destroyQuietly(pdfDocument).pipe(Effect.andThen(Effect.fail(PdfError.of({ _tag: 'Encrypted', detail: 'invalid document password' }, 'PdfDocument.open')()))),
-                    }),
-            }),
-    });
-
-const acquirePdfDocument = (bytes: Uint8Array, password?: string): Effect.Effect<PDFDocument, PdfError, Scope.Scope> =>
-    Effect.acquireRelease(
-        Effect.try({ try: () => Document.openDocument(bytes, 'application/pdf'), catch: PdfError.of({ _tag: 'Malformed', detail: 'failed to open PDF document' }, 'PdfDocument.open') }).pipe(
-            Effect.flatMap((document) =>
-                Option.match(Option.fromNullishOr(document.asPDF()), {
-                    onNone: () => destroyQuietly(document).pipe(Effect.andThen(Effect.fail(PdfError.of({ _tag: 'Malformed', detail: 'input bytes are not a valid PDF document' }, 'PdfDocument.open')()))),
-                    onSome: (pdfDocument) => authenticatePdfDocument(pdfDocument, password),
-                }),
-            ),
+const openPdf = Effect.fnUntraced(function* (bytes: Uint8Array, password?: string) {
+    const malformed = PdfError.of({ _tag: 'Malformed' }, 'PdfDocument.open');
+    const document = yield* acquire(() => Document.openDocument(bytes, 'application/pdf'), malformed);
+    return yield* Effect.fromNullishOr(document.asPDF()).pipe(
+        Effect.mapError(() => malformed()),
+        Effect.filterOrFail(
+            (pdf) => !pdf.needsPassword() || (password !== undefined && pdf.authenticatePassword(password) !== 0),
+            () => PdfError.of({ _tag: password === undefined ? 'PasswordRequired' : 'PasswordRejected' }, 'PdfDocument.open')(),
         ),
-        destroyQuietly,
+    );
+});
+
+const pageIndices = (document: PDFDocument) => Array.allocate(document.countPages()).keys().toArray();
+
+const checkPage = (pageIndex: number, pageCount: number) => Schema.decodeEffect(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: pageCount - 1 })))(pageIndex);
+
+const withPage = <A, E>(document: PDFDocument, pageIndex: number, use: (page: PDFPage) => Effect.Effect<A, E, Scope.Scope>) =>
+    checkPage(pageIndex, document.countPages()).pipe(
+        Effect.flatMap((index) => acquire(() => document.loadPage(index), mupdf('PdfDocument.page'))),
+        Effect.flatMap(use),
+        Effect.scoped,
     );
 
-const ensurePageIndex = (pageIndex: number, pageCount: number, operation: string): Effect.Effect<void, PdfError> => PdfError.ensure(Number.Number.isInteger(pageIndex) && Number.between(pageIndex, { minimum: 0, maximum: pageCount - 1 }), { _tag: 'PageOutOfRange', page: pageIndex, pageCount }, operation);
-
-const withPage = <Output>(document: PDFDocument, pageIndex: number, operation: string, run: (page: PDFPage) => Effect.Effect<Output, PdfError, Scope.Scope>): Effect.Effect<Output, PdfError> =>
-    ensurePageIndex(pageIndex, document.countPages(), operation).pipe(Effect.andThen(acquireMuPdf(() => document.loadPage(pageIndex), operation, `failed to load page ${pageIndex}`)), Effect.flatMap(run), Effect.scoped);
-
-const withStructuredText = <Output>(document: PDFDocument, pageIndex: number, operation: string, read: (structuredText: ReturnType<PDFPage['toStructuredText']>) => Output): Effect.Effect<Output, PdfError> =>
-    withPage(document, pageIndex, operation, (page) => acquireMuPdf(() => page.toStructuredText(''), operation, 'failed to build structured text').pipe(Effect.map(read)));
-
-const acquireDevice = (callbacks: {
-    readonly fillPath?: (path: Path, evenOdd: boolean, ctm: Matrix, colorSpace: ColorSpace, color: number[], alpha: number) => void;
-    readonly strokePath?: (path: Path, stroke: StrokeState, ctm: Matrix, colorSpace: ColorSpace, color: number[], alpha: number) => void;
-    readonly fillText?: (text: Text, ctm: Matrix, colorSpace: ColorSpace, color: number[], alpha: number) => void;
-    readonly strokeText?: (text: Text, stroke: StrokeState, ctm: Matrix, colorSpace: ColorSpace, color: number[], alpha: number) => void;
-    readonly fillImage?: (image: Image, ctm: Matrix, alpha: number) => void;
-    readonly fillImageMask?: (image: Image, ctm: Matrix, colorSpace: ColorSpace, color: number[], alpha: number) => void;
-    readonly fillShade?: (shade: Shade, ctm: Matrix, alpha: number) => void;
-    readonly beginMask?: (bbox: Rect, luminosity: boolean, colorSpace: ColorSpace, color: number[]) => void;
-    readonly beginGroup?: (bbox: Rect, colorSpace: ColorSpace, isolated: boolean, knockout: boolean, blendmode: BlendMode, alpha: number) => void;
-}): Effect.Effect<Device, PdfError, Scope.Scope> =>
-    Effect.acquireRelease(Effect.try({ try: () => new Device(callbacks), catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail: 'failed to allocate MuPDF inspection device' }, 'PdfDocument.inventory') }), (device) =>
-        Effect.sync(() => {
-            device.close();
-            device.destroy();
-        }),
-    );
-
-const nonEmptyOption = (value: string | null | undefined): Option.Option<string> =>
-    Option.fromNullishOr(value).pipe(
-        Option.map((text) => text.trim()),
-        Option.filter((text) => text.length > 0),
-    );
-
-const resolvePdfObject = (object: PDFObject): PDFObject => (object.isNull() ? object : object.resolve());
-
-const asDictionary = (object: PDFObject): Option.Option<PDFObject> => {
-    const resolved = resolvePdfObject(object);
-    return !resolved.isNull() && resolved.isDictionary() ? Option.some(resolved) : Option.none();
-};
-
-const readPdfString = (object: PDFObject): Option.Option<string> =>
-    Match.value(object).pipe(
-        Match.when(
-            (entry) => !entry.isNull() && entry.isName(),
-            (entry) => nonEmptyOption(entry.asName()),
-        ),
-        Match.when(
-            (entry) => !entry.isNull() && entry.isString(),
-            (entry) => nonEmptyOption(entry.asString()),
-        ),
-        Match.orElse(() => Option.none()),
-    );
-
-const readPdfRect = (object: PDFObject): Option.Option<PaperRectValue> =>
-    Boolean.match(!object.isNull() && object.isArray() && object.length === 4, {
-        onFalse: () => Option.none(),
-        onTrue: () => {
-            const values = Array.makeBy(4, (index) => object.get(index).asNumber());
-            const [x0, y0 = 0, x1 = 0, y1 = 0] = values;
-            return values.every(Number.Number.isFinite) ? Option.some(Paper.Rect.fromBounds(x0, y0, x1, y1)) : Option.none();
-        },
-    });
-
-const readDictionaryEntries = (dictionary: PDFObject): readonly (readonly [string, PDFObject])[] => {
+const readEntries = (dictionary: PDFObject): readonly (readonly [string, PDFObject])[] => {
     const entries: (readonly [string, PDFObject])[] = [];
-    Option.toArray(asDictionary(dictionary)).forEach((resolved) => {
-        resolved.forEach((value, key) => {
-            entries.push([`${key}`, value]);
-        });
+    dictionary.forEach((value, key) => {
+        entries.push([`${key}`, value]);
     });
     return entries;
 };
 
-const readOutputIntents = (document: PDFDocument) => {
-    const intents = document.getTrailer().get('Root', 'OutputIntents');
-    return !intents.isNull() && intents.isArray()
-        ? Array.getSomes(Array.makeBy(intents.length, (index) => asDictionary(intents.get(index)))).map((entry) => {
-              const destProfile = entry.get('DestOutputProfile');
-              const hasDestProfile = !destProfile.isNull() && destProfile.isStream();
-              const componentsObject = destProfile.get('N');
-              return {
-                  subtype: Option.getOrElse(readPdfString(entry.get('S')), () => 'Unknown'),
-                  outputConditionIdentifier: readPdfString(entry.get('OutputConditionIdentifier')),
-                  outputCondition: readPdfString(entry.get('OutputCondition')),
-                  info: readPdfString(entry.get('Info')),
-                  registryName: readPdfString(entry.get('RegistryName')),
-                  hasDestProfile,
-                  profileComponents: hasDestProfile && componentsObject.isNumber() ? Option.some(Math.trunc(componentsObject.asNumber())) : Option.none(),
-              };
-          })
-        : [];
-};
+const readOutline = (items: NonNullable<ReturnType<PDFDocument['loadOutline']>>): readonly OutlineItem[] => items.map((item) => ({ title: Option.fromUndefinedOr(item.title), uri: Option.fromUndefinedOr(item.uri), page: Option.fromUndefinedOr(item.page), open: item.open, children: readOutline(item.down ?? []) }));
 
-const readMetadata = (document: PDFDocument, sourceBytes: Uint8Array, password?: string) =>
+const readBox = (object: PDFObject): Option.Option<Paper> => Schema.decodeUnknownOption(Paper.Bounds)(object.asJS({})).pipe(Option.map(Paper.fromBounds));
+
+const readForms = (resources: PDFObject, forms: ReadonlyMap<number, PDFObject>): ReadonlyMap<number, PDFObject> =>
+    readEntries(resources.get('XObject'))
+        .filter(([, form]) => form.get('Subtype').asName() === 'Form')
+        .reduce((found, [, form]) => (found.has(form.asIndirect()) ? found : readForms(form.get('Resources'), new Map(found).set(form.asIndirect(), form))), forms);
+
+const readPaint = (rect: Rect, space: ColorSpace | null, alpha: number) => ({
+    bounds: Option.liftPredicate(rect, (bounds) => Rect.isValid(bounds) && !Rect.isEmpty(bounds) && !Rect.isInfinite(bounds)).pipe(Option.map(Paper.fromBounds)),
+    space: Option.fromNullishOr(space).pipe(
+        Option.map((colorSpace) => ({
+            name: colorSpace.getName(),
+            type: colorSpace.getType(),
+            spot: Option.liftPredicate(colorSpace.getName(), () => colorSpace.getType() === 'Separation' || colorSpace.isDeviceN()).pipe(Option.map((name) => SEPARATION_NAME.exec(name)?.groups?.['spot'] ?? name)),
+            rgb: colorSpace.isRGB(),
+            cmyk: colorSpace.isCMYK(),
+            gray: colorSpace.isGray(),
+        })),
+    ),
+    alpha,
+});
+
+const readImage = (source: Image, ctm: Matrix) => ({
+    widthPixels: source.getWidth(),
+    heightPixels: source.getHeight(),
+    bitsPerComponent: source.getBitsPerComponent(),
+    components: source.getNumberOfComponents(),
+    imageMask: source.getImageMask(),
+    dpiX: (source.getWidth() * 72) / Math.hypot(ctm[0], ctm[1]),
+    dpiY: (source.getHeight() * 72) / Math.hypot(ctm[2], ctm[3]),
+});
+
+const readMetadata = (document: PDFDocument, bytes: Uint8Array, options: { readonly password?: string }) =>
+    Effect.try({
+        try: () => ({
+            format: document.getMetaData(Document.META_FORMAT),
+            pageCount: document.countPages(),
+            info: Record.fromEntries(
+                readEntries(document.getTrailer().get('Info'))
+                    .filter(([, value]) => value.isString())
+                    .map(([key, value]) => [key, value.asString()]),
+            ),
+            language: Option.fromNullishOr(document.getLanguage()),
+            encryption: Option.fromUndefinedOr(document.getMetaData(Document.META_ENCRYPTION)).pipe(Option.filter((method) => method !== 'None')),
+            repaired: document.wasRepaired(),
+            permissions: Struct.keys(Document.PERMISSION).filter((permission) => document.hasPermission(permission)),
+            embeddedFiles: Struct.keys(document.getEmbeddedFiles()),
+            outputIntents: Array.getSomes(readEntries(document.getTrailer().get('Root', 'OutputIntents')).map(([, intent]) => Schema.decodeUnknownOption(OutputIntent)(intent.asJS({})))),
+            signatures: Option.liftThrowable(listSignatures)(bytes).pipe(Option.getOrElse(() => [])),
+            formFields: Option.liftThrowable(readFormFields)(bytes, options).pipe(Option.getOrElse(() => [])),
+        }),
+        catch: mupdf('PdfDocument.metadata'),
+    });
+
+const readPage = (page: PDFPage) =>
     Effect.try({
         try: () => {
-            const rawVersion = document.getVersion();
-            const meta = (key: string) => nonEmptyOption(document.getMetaData(key));
+            const object = page.getObject();
+            const media = readBox(object.getInheritable('MediaBox')).pipe(Option.getOrElse(() => Paper.fromBounds(page.getBounds(Page.MEDIA_BOX))));
+            const boxes = { media, crop: readBox(object.getInheritable('CropBox')), bleed: readBox(object.get('BleedBox')), trim: readBox(object.get('TrimBox')), art: readBox(object.get('ArtBox')) };
+            const reference = Option.firstSomeOf([boxes.trim, boxes.crop]).pipe(Option.getOrElse(() => media));
             return {
-                version: `${Math.floor(rawVersion / 10)}.${rawVersion % 10}`,
-                pageCount: document.countPages(),
-                title: meta(Document.META_INFO_TITLE),
-                author: meta(Document.META_INFO_AUTHOR),
-                subject: meta(Document.META_INFO_SUBJECT),
-                keywords: meta(Document.META_INFO_KEYWORDS),
-                creator: meta(Document.META_INFO_CREATOR),
-                producer: meta(Document.META_INFO_PRODUCER),
-                creationDate: meta(Document.META_INFO_CREATIONDATE),
-                modificationDate: meta(Document.META_INFO_MODIFICATIONDATE),
-                language: nonEmptyOption(document.getLanguage()),
-                trapped: readPdfString(document.getTrailer().get('Info', 'Trapped')),
-                encrypted: meta(Document.META_ENCRYPTION).pipe(
-                    Option.map((encryption) => encryption !== 'None'),
-                    Option.getOrElse(() => false),
-                ),
-                repaired: document.wasRepaired(),
-                permissions: PERMISSION_KEYS.filter((permission) => document.hasPermission(permission)),
-                embeddedFiles: Struct.keys(document.getEmbeddedFiles()),
-                outputIntents: readOutputIntents(document),
-                signatures: Option.getOrElse(
-                    Option.liftThrowable(() => listSignatures(sourceBytes))().pipe(
-                        Option.map((entries) => entries.map((entry) => ({ fieldName: nonEmptyOption(entry.fieldName), subFilter: entry.subFilter, isDocTimestamp: entry.isDocTimestamp, isPlaceholder: entry.isPlaceholder, byteRangeLength: entry.byteRange.length }))),
-                    ),
-                    () => [],
-                ),
-                formFields: Option.getOrElse(Option.liftThrowable(() => readFormFields(sourceBytes, password === undefined ? undefined : { password }))().pipe(Option.map((fields) => fields.map(({ name, type, readOnly, required }) => ({ name, fieldType: type, readOnly, required })))), () => []),
+                label: page.getLabel(),
+                rotation: ((Math.trunc(object.getInheritable('Rotate').asNumber()) % 360) + 360) % 360,
+                boxes,
+                format: Array.head(find(reference.width, reference.height, { unit: 'pt', limit: 1 })).pipe(Option.filter(({ diffMm }) => diffMm <= 2)),
+                annotations: page.getAnnotations().map((annotation) => ({
+                    type: annotation.getType(),
+                    bounds: Paper.fromBounds(annotation.getBounds()),
+                    contents: Option.liftPredicate(annotation.getContents(), String.isNonEmpty),
+                    author: Option.liftPredicate(annotation.getAuthor(), String.isNonEmpty),
+                })),
             };
         },
-        catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail: 'failed to read document metadata' }, 'PdfDocument.metadata'),
+        catch: mupdf('PdfDocument.page'),
     });
 
-const mapOutlineItems = (items: readonly RawOutlineItem[]): readonly OutlineNode[] =>
-    items.map((item) => ({
-        title: item.title ?? '',
-        page: Option.fromUndefinedOr(item.page),
-        uri: nonEmptyOption(item.uri),
-        open: item.open,
-        children: Option.match(Option.fromUndefinedOr(item.down), { onNone: () => [], onSome: mapOutlineItems }),
-    }));
-
-const readOutlines = (document: PDFDocument): Effect.Effect<readonly OutlineNode[], PdfError> =>
-    Effect.try({
-        try: () => Option.match(Option.fromNullishOr(document.loadOutline()), { onNone: () => [], onSome: mapOutlineItems }),
-        catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail: 'failed to read document outlines' }, 'PdfDocument.outlines'),
-    });
-
-const extractPageGeometry = (page: PDFPage, pageIndex: number) => {
-    const pageObject = page.getObject();
-    const fallbackBounds = page.getBounds(Page.MEDIA_BOX);
-    const media = Option.getOrElse(readPdfRect(pageObject.getInheritable('MediaBox')), () => Paper.Rect.fromBounds(fallbackBounds[0], fallbackBounds[1], fallbackBounds[2], fallbackBounds[3]));
-    const crop = readPdfRect(pageObject.getInheritable('CropBox'));
-    const bleed = readPdfRect(pageObject.get('BleedBox'));
-    const trim = readPdfRect(pageObject.get('TrimBox'));
-    const art = readPdfRect(pageObject.get('ArtBox'));
-    const rotationObject = pageObject.getInheritable('Rotate');
-    const rotation = !rotationObject.isNull() && rotationObject.isNumber() ? ((Math.trunc(rotationObject.asNumber()) % 360) + 360) % 360 : 0;
-    const referenceRect = Option.getOrElse(trim, () => Option.getOrElse(crop, () => media));
-    const closest = Array.head(Paper.matchSize(referenceRect.width, referenceRect.height, { unit: 'pt', limit: 1 })).pipe(Option.filter((entry) => entry.differenceMm <= 2));
-    return {
-        pageIndex,
-        label: page.getLabel(),
-        rotation,
-        boxes: Paper.PageBoxes.make({ media, crop, bleed, trim, art }),
-        matchedFormat: closest.pipe(Option.map((entry) => entry.paper.name)),
-        matchedRotated: closest.pipe(
-            Option.map((entry) => entry.rotated),
-            Option.getOrElse(() => false),
-        ),
-    };
-};
-
-const readPageAnnotations = (page: PDFPage): readonly PageAnnotation[] =>
-    page.getAnnotations().map((annotation) => {
-        const type = annotation.getType();
-        const rect = annotation.getBounds();
-        return {
-            type,
-            rect: Paper.Rect.fromBounds(rect[0], rect[1], rect[2], rect[3]),
-            isWidget: type === 'Widget',
-            contents: nonEmptyOption(annotation.getContents()),
-            author: nonEmptyOption(annotation.getAuthor()),
-        };
-    });
-
-const hasEmbeddedFontStream = (descriptor: PDFObject): boolean => !descriptor.isNull() && descriptor.isDictionary() && (!descriptor.get('FontFile').isNull() || !descriptor.get('FontFile2').isNull() || !descriptor.get('FontFile3').isNull());
-
-const isFontEmbedded = (fontObject: PDFObject, subtype: string): boolean =>
-    Match.value(subtype).pipe(
-        Match.when('Type3', () => true),
-        Match.when('Type0', () => {
-            const descendants = fontObject.get('DescendantFonts');
-            return !descendants.isNull() && descendants.isArray() && descendants.length > 0 && hasEmbeddedFontStream(descendants.get(0).get('FontDescriptor'));
+const readInventory = Effect.fnUntraced(function* (page: PDFPage, hairline: number) {
+    const facts = yield* readPage(page);
+    const root = page.getObject().getInheritable('Resources');
+    const resources = [
+        root,
+        ...readForms(root, new Map())
+            .values()
+            .map((form) => form.get('Resources')),
+    ];
+    const states = resources.flatMap((dictionary) => readEntries(dictionary.get('ExtGState')).map(([, state]) => state));
+    const marks: Mark[] = [];
+    const stroke = yield* acquire(() => new StrokeState({ lineCap: 'Butt', lineJoin: 'Miter', lineWidth: 0, miterLimit: 10 }), mupdf('PdfDocument.inventory'));
+    const device = yield* Effect.acquireRelease(
+        Effect.try({
+            try: () =>
+                new Device({
+                    fillPath: (...[path, , ctm, space, , alpha]) => {
+                        marks.push(Mark.Paint({ ...readPaint(path.getBounds(stroke, ctm), space, alpha), width: Option.none() }));
+                    },
+                    strokePath: (...[path, state, ctm, space, , alpha]) => {
+                        const scale = Math.sqrt(Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2]));
+                        marks.push(Mark.Paint({ ...readPaint(path.getBounds(state, ctm), space, alpha), width: Option.liftPredicate(state.getLineWidth() * scale, (width) => Number.Number.isFinite(width) && (state.getLineWidth() === 0 || scale > 0)) }));
+                    },
+                    fillText: (...[text, ctm, space, , alpha]) => {
+                        marks.push(Mark.Paint({ ...readPaint(text.getBounds(stroke, ctm), space, alpha), width: Option.none() }));
+                    },
+                    strokeText: (...[text, state, ctm, space, , alpha]) => {
+                        marks.push(Mark.Paint({ ...readPaint(text.getBounds(state, ctm), space, alpha), width: Option.none() }));
+                    },
+                    fillShade: (...[shade, , alpha]) => {
+                        marks.push(Mark.Paint({ ...readPaint(shade.getBounds(), null, alpha), width: Option.none() }));
+                    },
+                    fillImage: (...[source, ctm, alpha]) => {
+                        marks.push(Mark.Image({ ...readPaint(Rect.transform([0, 0, 1, 1], ctm), source.getColorSpace(), alpha), ...readImage(source, ctm) }));
+                    },
+                    fillImageMask: (...[source, ctm, space, , alpha]) => {
+                        marks.push(Mark.Image({ ...readPaint(Rect.transform([0, 0, 1, 1], ctm), space, alpha), ...readImage(source, ctm) }));
+                    },
+                    beginGroup: (bounds, space, isolated, knockout, blend, alpha) => {
+                        marks.push(Mark.Group({ ...readPaint(bounds, space, alpha), blend, isolated, knockout }));
+                    },
+                    beginMask: (...[, luminosity]) => {
+                        marks.push(Mark.Mask({ luminosity }));
+                    },
+                }),
+            catch: mupdf('PdfDocument.inventory'),
         }),
-        Match.orElse(() => hasEmbeddedFontStream(fontObject.get('FontDescriptor'))),
-    );
-
-const readDeviceNSpots = (names: PDFObject): readonly string[] => (!names.isNull() && names.isArray() ? Array.getSomes(Array.makeBy(names.length, (index) => readPdfString(names.get(index)))) : []);
-
-const extractColorSpaceSpots = (colorSpaceObject: PDFObject): readonly string[] => {
-    const resolved = resolvePdfObject(colorSpaceObject);
-    return Boolean.match(!resolved.isNull() && resolved.isArray() && resolved.length >= 2, {
-        onFalse: () => [],
-        onTrue: () =>
-            readPdfString(resolved.get(0)).pipe(
-                Option.getOrElse(() => ''),
-                Match.value,
-                Match.when('Separation', () => Option.toArray(readPdfString(resolved.get(1)))),
-                Match.when('DeviceN', () => readDeviceNSpots(resolved.get(1))),
-                Match.orElse(() => []),
-            ),
-    });
-};
-
-const isPdfTrue = (object: PDFObject): boolean => !object.isNull() && object.isBoolean() && object.asBoolean();
-const isFormXObject = (dictionary: PDFObject): boolean => Option.getOrElse(readPdfString(dictionary.get('Subtype')), () => '') === 'Form';
-
-const readChildForms = (dictionary: PDFObject, claim: (object: PDFObject) => boolean): readonly PDFObject[] => Array.getSomes(readDictionaryEntries(dictionary.get('XObject')).map(([, reference]) => Option.filter(asDictionary(reference), (entry) => isFormXObject(entry) && claim(reference))));
-
-const collectResourceDictionaries = (root: PDFObject): readonly PDFObject[] => {
-    const visited = new Set<number>();
-    const dictionaries: PDFObject[] = [];
-    const claim = (object: PDFObject): boolean =>
-        Boolean.match(object.isIndirect(), {
-            onFalse: () => true,
-            onTrue: () => {
-                const sizeBefore = visited.size;
-                visited.add(object.asIndirect());
-                return visited.size > sizeBefore;
-            },
-        });
-    const walk = (resourceObject: PDFObject): void => {
-        asDictionary(resourceObject)
-            .pipe(
-                Option.filter(() => claim(resourceObject)),
-                Option.toArray,
-            )
-            .forEach((dictionary) => {
-                dictionaries.push(dictionary);
-                readChildForms(dictionary, claim).forEach((form) => walk(form.get('Resources')));
-            });
-    };
-    walk(root);
-    return dictionaries;
-};
-
-const parseResourceFont = ([resourceName, fontObject]: readonly [string, PDFObject]): Option.Option<PageFont> =>
-    asDictionary(fontObject).pipe(
-        Option.map((font) => {
-            const baseFont = Option.getOrElse(readPdfString(font.get('BaseFont')), () => resourceName);
-            const subtype = Option.getOrElse(readPdfString(font.get('Subtype')), () => 'Unknown');
-            return { resourceName, baseFont, subtype, embedded: isFontEmbedded(font, subtype), subset: SUBSET_PREFIX_PATTERN.test(baseFont), hasToUnicode: !font.get('ToUnicode').isNull() };
-        }),
-    );
-
-const collectPageResources = (pageObject: PDFObject) => {
-    const resources = collectResourceDictionaries(pageObject.getInheritable('Resources'));
-    const fonts = Array.dedupeWith(
-        Array.getSomes(resources.flatMap((dictionary) => readDictionaryEntries(dictionary.get('Font')).map(parseResourceFont))),
-        (left, right) => left.resourceName === right.resourceName && left.baseFont === right.baseFont && left.subtype === right.subtype && left.embedded === right.embedded,
-    );
-    const spotColors = Array.dedupe(resources.flatMap((dictionary) => readDictionaryEntries(dictionary.get('ColorSpace')).flatMap(([, colorSpaceObject]) => extractColorSpaceSpots(colorSpaceObject))));
-    const graphicsStates = Array.getSomes(resources.flatMap((dictionary) => readDictionaryEntries(dictionary.get('ExtGState')).map(([, stateObject]) => asDictionary(stateObject))));
-    const hasOverprint = graphicsStates.some((extState) => isPdfTrue(extState.get('OP')) || isPdfTrue(extState.get('op')));
-    const overprintModes = Array.dedupe(
-        Array.getSomes(
-            graphicsStates.map((extState) => {
-                const mode = extState.get('OPM');
-                return !mode.isNull() && mode.isNumber() ? Option.some(Math.trunc(mode.asNumber())) : Option.none();
+        (opened) =>
+            Effect.sync(() => {
+                opened.close();
+                opened.destroy();
             }),
+    );
+    yield* Effect.try({ try: () => page.runPageContents(device, Matrix.identity), catch: mupdf('PdfDocument.inventory') });
+    const paints = Array.filterMap(marks, Filter.tagged('Paint'));
+    const images = Array.filterMap(marks, Filter.tagged('Image'));
+    const groups = Array.filterMap(marks, Filter.tagged('Group'));
+    const spaces = Array.getSomes([...paints, ...images, ...groups].map(({ space }) => space));
+    const strokes = paints.flatMap(({ width, space, bounds }) =>
+        width.pipe(
+            Option.map((points) => ({ points, space, bounds })),
+            Option.toArray,
         ),
     );
-    return { fonts, spotColors, hasOverprint, overprintModes } as const;
-};
-
-const unionRects = (rects: readonly PaperRectValue[]): Option.Option<PaperRectValue> => Array.head(rects).pipe(Option.map((first) => Array.reduce(rects, first, (union, next) => Paper.Rect.fromBounds(Math.min(union.x0, next.x0), Math.min(union.y0, next.y0), Math.max(union.x1, next.x1), Math.max(union.y1, next.y1)))));
-
-const createPaintCollector = (resourceSpots: readonly string[], hairlineThresholdPoints: number) => {
-    const images: {
-        readonly widthPixels: number;
-        readonly heightPixels: number;
-        readonly bitsPerComponent: number;
-        readonly components: number;
-        readonly colorSpace: string;
-        readonly colorSpaceType: string;
-        readonly effectiveDpiX: number;
-        readonly effectiveDpiY: number;
-        readonly imageMask: boolean;
-        readonly bounds: PaperRectValue;
-    }[] = [];
-    const colorSpaces = new Set<string>();
-    const spotColors = new Set<string>(resourceSpots);
-    const blendModes = new Set<string>();
-    const hairlines: { readonly widthPoints: number; readonly colorSpace: string; readonly bounds: PaperRectValue }[] = [];
-    const bounds: PaperRectValue[] = [];
-    const flags = { hasTransparency: false, hasSoftMask: false, hasDeviceRgb: false, hasDeviceCmyk: false, hasDeviceGray: false, minStrokePoints: Number.Number.POSITIVE_INFINITY };
-
-    const recordColorSpace = (colorSpace: ColorSpace | null): string =>
-        Option.match(Option.fromNullishOr(colorSpace), {
-            onNone: () => 'None',
-            onSome: (space) => {
-                const name = space.getName();
-                colorSpaces.add(name);
-                flags.hasDeviceRgb ||= space.isRGB();
-                flags.hasDeviceCmyk ||= space.isCMYK();
-                flags.hasDeviceGray ||= space.isGray();
-                Boolean.match(space.getType() === 'Separation' || space.isDeviceN(), { onTrue: () => spotColors.add(MUPDF_SEPARATION_PATTERN.exec(name)?.groups?.['spot'] ?? name), onFalse: () => undefined });
-                return name;
-            },
-        });
-
-    const recordRect = (rect: Rect): void => {
-        Boolean.match(Rect.isValid(rect) && !Rect.isEmpty(rect) && !Rect.isInfinite(rect), { onTrue: () => bounds.push(Paper.Rect.fromBounds(rect[0], rect[1], rect[2], rect[3])), onFalse: () => undefined });
-    };
-
-    const recordPainted = (rect: Rect, colorSpace: ColorSpace | null, alpha: number): void => {
-        recordColorSpace(colorSpace);
-        flags.hasTransparency ||= alpha < 0.999;
-        recordRect(rect);
-    };
-
-    const recordStroke = (path: Path, stroke: StrokeState, ctm: Matrix, colorSpace: ColorSpace, alpha: number): void => {
-        const colorSpaceName = recordColorSpace(colorSpace);
-        flags.hasTransparency ||= alpha < 0.999;
-        const rect = path.getBounds(stroke, ctm);
-        recordRect(rect);
-        const lineWidth = stroke.getLineWidth();
-        const scaleFactor = Math.sqrt(Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2]));
-        const widthPoints = lineWidth * scaleFactor;
-        const isMeasurableStroke = Number.Number.isFinite(widthPoints) && (lineWidth === 0 || scaleFactor > 0);
-        flags.minStrokePoints = isMeasurableStroke ? Math.min(flags.minStrokePoints, widthPoints) : flags.minStrokePoints;
-        Boolean.match(isMeasurableStroke && widthPoints < hairlineThresholdPoints, {
-            onTrue: () => hairlines.push({ widthPoints, colorSpace: colorSpaceName, bounds: Paper.Rect.fromBounds(rect[0], rect[1], rect[2], rect[3]) }),
-            onFalse: () => undefined,
-        });
-    };
-
-    const recordImage = (image: Image, ctm: Matrix, alpha: number): void => {
-        flags.hasTransparency ||= alpha < 0.999;
-        const colorSpace = image.getColorSpace();
-        const widthPoints = Math.hypot(ctm[0], ctm[1]);
-        const heightPoints = Math.hypot(ctm[2], ctm[3]);
-        const widthPixels = image.getWidth();
-        const heightPixels = image.getHeight();
-        const rect = Rect.transform([0, 0, 1, 1], ctm);
-        recordRect(rect);
-        images.push({
-            widthPixels,
-            heightPixels,
-            bitsPerComponent: image.getBitsPerComponent(),
-            components: image.getNumberOfComponents(),
-            colorSpace: recordColorSpace(colorSpace),
-            colorSpaceType: Option.fromNullishOr(colorSpace).pipe(
-                Option.map((space) => space.getType()),
-                Option.getOrElse(() => 'None'),
-            ),
-            effectiveDpiX: widthPoints > 0 ? widthPixels / (widthPoints / 72) : 0,
-            effectiveDpiY: heightPoints > 0 ? heightPixels / (heightPoints / 72) : 0,
-            imageMask: image.getImageMask(),
-            bounds: Paper.Rect.fromBounds(rect[0], rect[1], rect[2], rect[3]),
-        });
-    };
-
-    const recordGroup = (colorSpace: ColorSpace, blendmode: BlendMode, alpha: number): void => {
-        recordColorSpace(colorSpace);
-        flags.hasTransparency ||= alpha < 0.999 || blendmode !== 'Normal';
-        Boolean.match(blendmode !== 'Normal', { onTrue: () => blendModes.add(blendmode), onFalse: () => undefined });
-    };
-
-    const recordMask = (): void => {
-        flags.hasSoftMask = true;
-        flags.hasTransparency = true;
-    };
-
-    const snapshot = () => ({
-        images,
-        colorSpaces: [...colorSpaces],
-        spotColors: [...spotColors],
-        hasDeviceRgb: flags.hasDeviceRgb,
-        hasDeviceCmyk: flags.hasDeviceCmyk,
-        hasDeviceGray: flags.hasDeviceGray,
-        hasTransparency: flags.hasTransparency,
-        hasSoftMask: flags.hasSoftMask,
-        blendModes: [...blendModes],
-        minStrokePoints: Number.Number.isFinite(flags.minStrokePoints) ? Option.some(flags.minStrokePoints) : Option.none(),
-        hairlines,
-        paintedBounds: unionRects(bounds),
-    });
-
-    return { recordColorSpace, recordPainted, recordRect, recordStroke, recordImage, recordMask, recordGroup, snapshot } as const;
-};
-
-const extractPageInventory = Effect.fnUntraced(function* (page: PDFPage, pageIndex: number, hairlineThresholdPoints: number) {
-    const pageObject = page.getObject();
-    const resources = collectPageResources(pageObject);
-    const annotations = readPageAnnotations(page);
-    const collector = createPaintCollector(resources.spotColors, hairlineThresholdPoints);
-    const emptyStroke = yield* acquireMuPdf(() => new StrokeState({ lineCap: 'Butt', lineJoin: 'Miter', lineWidth: 0, miterLimit: 10 }), 'PdfDocument.inventory', 'failed to allocate stroke state');
-    const device = yield* acquireDevice({
-        fillPath: (...args) => collector.recordPainted(args[0].getBounds(emptyStroke, args[2]), args[3], args[5]),
-        strokePath: (...args) => collector.recordStroke(args[0], args[1], args[2], args[3], args[5]),
-        fillText: (...args) => collector.recordPainted(args[0].getBounds(emptyStroke, args[1]), args[2], args[4]),
-        strokeText: (...args) => collector.recordPainted(args[0].getBounds(args[1], args[2]), args[3], args[5]),
-        fillImage: (image, ctm, alpha) => collector.recordImage(image, ctm, alpha),
-        fillImageMask: (...args) => {
-            collector.recordColorSpace(args[2]);
-            collector.recordImage(args[0], args[1], args[4]);
-        },
-        fillShade: (...args) => collector.recordPainted(args[0].getBounds(), null, args[2]),
-        beginMask: () => collector.recordMask(),
-        beginGroup: (...args) => collector.recordGroup(args[1], args[4], args[5]),
-    });
-    yield* Effect.try({ try: () => page.runPageContents(device, Matrix.identity), catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail: `failed to walk page ${pageIndex} contents` }, 'PdfDocument.inventory') });
+    const blendModes = Array.dedupe(groups.map(({ blend }) => blend).filter((blend) => blend !== 'Normal'));
+    const softMask = marks.some(Mark.$is('Mask'));
+    const painted = Array.getSomes([...paints, ...images].map(({ bounds }) => bounds));
+    const fonts = resources.flatMap((dictionary) => readEntries(dictionary.get('Font'))).filter(([, font]) => font.isDictionary());
+    const separations = resources.flatMap((dictionary) => readEntries(dictionary.get('ColorSpace'))).filter(([, space]) => ['Separation', 'DeviceN'].includes(space.get(0).asName()));
     return {
-        pageIndex,
-        fonts: resources.fonts,
-        ...collector.snapshot(),
-        hasOverprint: resources.hasOverprint,
-        overprintModes: resources.overprintModes,
-        annotationCount: annotations.length,
-        hasUnflattenedWidgets: annotations.some((annotation) => annotation.isWidget),
+        ...facts,
+        fonts: Array.dedupe(
+            fonts.map(([resource, font]) => ({
+                resource,
+                baseFont: font.get('BaseFont').asName() || resource,
+                subtype: font.get('Subtype').asName() || 'Unknown',
+                embedded: font.get('Subtype').asName() === 'Type3' || FONT_FILES.some((file) => !font.get('FontDescriptor', file).isNull() || !font.get('DescendantFonts', 0, 'FontDescriptor', file).isNull()),
+                subset: SUBSET_PREFIX.test(font.get('BaseFont').asName()),
+                toUnicode: !font.get('ToUnicode').isNull(),
+            })),
+        ),
+        images,
+        colorSpaces: Array.dedupe(spaces.map(({ name }) => name)),
+        spotColors: Array.dedupe([...separations.flatMap(([, space]) => [space.get(1), ...readEntries(space.get(1)).map(([, colorant]) => colorant)].map((colorant) => colorant.asName())).filter(String.isNonEmpty), ...spaces.flatMap(({ spot }) => Option.toArray(spot))]),
+        deviceRgb: spaces.some(({ rgb }) => rgb),
+        deviceCmyk: spaces.some(({ cmyk }) => cmyk),
+        deviceGray: spaces.some(({ gray }) => gray),
+        softMask,
+        transparency: softMask || blendModes.length > 0 || [...paints, ...images, ...groups].some(({ alpha }) => alpha < 0.999),
+        blendModes,
+        overprint: states.some((state) => state.get('OP').asBoolean() || state.get('op').asBoolean()),
+        overprintModes: Array.dedupe(
+            states
+                .map((state) => state.get('OPM'))
+                .filter((mode) => mode.isNumber())
+                .map((mode) => Math.trunc(mode.asNumber())),
+        ),
+        minStroke: Option.liftPredicate(
+            strokes.map(({ points }) => points),
+            Array.isArrayNonEmpty,
+        ).pipe(Option.map(Array.min(Order.Number))),
+        hairlines: strokes.filter(({ points }) => points < hairline),
+        paintedBounds: Array.head(painted).pipe(Option.map((first) => painted.reduce((union, next) => union.union(next), first))),
     };
 }, Effect.scoped);
 
-const encodePixmap = (pixmap: Pixmap, format: RenderFormat, jpegQuality: number): Effect.Effect<Uint8Array, PdfError> =>
-    Effect.try({
-        try: () =>
-            Match.value(format).pipe(
-                Match.when('png', () => new Uint8Array(pixmap.asPNG())),
-                Match.when('jpeg', () => new Uint8Array(pixmap.asJPEG(jpegQuality, false))),
-                Match.when('raw', () => new Uint8Array(pixmap.getPixels())),
-                Match.exhaustive,
-            ),
-        catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail: `failed to encode rendered pixmap as ${format}` }, 'PdfDocument.render'),
-    });
-
-const renderPageToOutput = (document: PDFDocument, pageIndex: number, options?: RenderOptions) => {
-    const dpi = options?.dpi ?? DEFAULT_RENDER_DPI;
-    const colorspace: RenderColorSpace = options?.colorspace ?? 'rgb';
-    const format: RenderFormat = options?.format ?? 'png';
-    return PdfError.ensure(Number.Number.isFinite(dpi) && dpi > 0 && dpi <= 2400, { _tag: 'Geometry', detail: `render dpi ${dpi} must be in (0, 2400]` }, 'PdfDocument.render').pipe(
-        Effect.andThen(
-            withPage(document, pageIndex, 'PdfDocument.render', (page) =>
-                Effect.gen(function* () {
-                    const scale = dpi / 72;
-                    const pixmap = yield* acquireMuPdf(() => page.toPixmap(Matrix.scale(scale, scale), RENDER_COLOR_SPACES[colorspace](), options?.alpha ?? false, true, undefined, options?.box ?? 'CropBox'), 'PdfDocument.render', 'failed to render MuPDF pixmap');
-                    const data = yield* encodePixmap(pixmap, format, options?.jpegQuality ?? DEFAULT_JPEG_QUALITY);
-                    return { pageIndex, width: pixmap.getWidth(), height: pixmap.getHeight(), dpi, colorspace, format, components: pixmap.getNumberOfComponents(), hasAlpha: pixmap.getAlpha() !== 0, data };
-                }),
-            ),
-        ),
-    );
-};
-
-const readEmbeddedFileBytes = Effect.fnUntraced(function* (document: PDFDocument, name: string) {
-    const fileReference = Option.fromUndefinedOr(document.getEmbeddedFiles()[name]);
-    return yield* Option.match(fileReference, {
-        onNone: () => Effect.succeed(Option.none<Uint8Array>()),
-        onSome: (reference) =>
-            Effect.acquireRelease(
-                Effect.try({
-                    try: () => Option.fromNullishOr(document.getEmbeddedFileContents(reference)),
-                    catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail: `failed to read embedded file "${name}"` }, 'PdfDocument.embeddedFile'),
-                }),
-                (maybeBuffer) => Option.match(maybeBuffer, { onNone: () => Effect.void, onSome: destroyQuietly }),
-            ).pipe(Effect.map(Option.map((buffer) => new Uint8Array(buffer.asUint8Array())))),
-    });
-}, Effect.scoped);
-
-const formatSaveFlags = (options?: SaveOptions): string => {
-    const garbage = options?.garbage ?? 3;
-    return [options?.clean === false ? '' : 'clean', options?.compress === false ? '' : 'compress', options?.linearize === true ? 'linearize' : '', garbage > 0 ? `garbage=${garbage}` : ''].filter((flag) => flag.length > 0).join(',');
-};
-
-const savePdfDocument = Effect.fnUntraced(function* (document: PDFDocument, options?: SaveOptions) {
-    yield* Effect.try({ try: () => document.subsetFonts(), catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail: 'failed to subset fonts before save' }, 'PdfDocument.save') }).pipe(Effect.when(Effect.succeed(options?.subsetFonts ?? false)));
-    const buffer = yield* acquireMuPdf(() => document.saveToBuffer(formatSaveFlags(options)), 'PdfDocument.save', 'failed to save PDF buffer');
+const save = Effect.fnUntraced(function* (document: PDFDocument, { clean = true, compress = true, linearize = false, garbage = 3, subsetFonts = false }: SaveOptions = {}) {
+    yield* Effect.when(Effect.try({ try: () => document.subsetFonts(), catch: mupdf('PdfDocument.save') }), Effect.succeed(subsetFonts));
+    const buffer = yield* acquire(() => document.saveToBuffer([clean && 'clean', compress && 'compress', linearize && 'linearize', garbage > 0 && `garbage=${garbage}`].filter(Predicate.isString).join(',')), mupdf('PdfDocument.save'));
     return new Uint8Array(buffer.asUint8Array());
 }, Effect.scoped);
 
-const openHandle = Effect.fn('PdfDocument.open')(function* (bytes: Uint8Array, options?: { readonly password?: string | undefined }) {
-    const document = yield* acquirePdfDocument(bytes, options?.password);
+const compose = Effect.fnUntraced(function* (parts: readonly (readonly [PDFDocument, readonly number[]])[], options: SaveOptions) {
+    const output = yield* acquire(() => new PDFDocument(), mupdf('PdfDocument.compose'));
+    yield* Effect.forEach(
+        parts,
+        Effect.fnUntraced(function* ([source, pages]) {
+            yield* Effect.forEach(pages, (pageIndex) => checkPage(pageIndex, source.countPages()), { discard: true });
+            const graft = yield* acquire(() => output.newGraftMap(), mupdf('PdfDocument.compose'));
+            yield* Effect.try({
+                try: () => {
+                    pages.forEach((pageIndex) => {
+                        graft.graftPage(-1, source, pageIndex);
+                    });
+                },
+                catch: mupdf('PdfDocument.compose'),
+            });
+        }),
+        { discard: true },
+    );
+    return yield* save(output, options);
+}, Effect.scoped);
+
+const markPage = Effect.fnUntraced(function* (document: PDFDocument, page: PDFPage, { bleed = Paper.convert(3, 'mm', 'pt'), registrationColour = false, ...marks }: NonNullable<Parameters<typeof Paper.printerMarks>[2]> & { readonly bleed?: number }) {
+    const object = page.getObject();
+    const { media, trim } = (yield* readPage(page)).boxes;
+    const box = yield* trim.pipe(Option.match({ onNone: () => media.inset(bleed), onSome: Result.succeed }), Effect.fromResult);
+    const operators = yield* Effect.fromResult(Paper.printerMarks(box, media, { ...marks, registrationColour }));
+    const resources = object.getInheritable('Resources');
+    const contents = object.get('Contents');
+    yield* Effect.try({
+        try: () => {
+            page.setPageBox('TrimBox', box.bounds);
+            object.put('Contents', [
+                document.addStream('q\n', {}),
+                ...[
+                    contents,
+                    ...Array.allocate(contents.length)
+                        .keys()
+                        .map((index) => contents.get(index)),
+                ].filter((stream) => stream.isStream()),
+                document.addStream(`\nQ\n${operators}\n`, {}),
+            ]);
+        },
+        catch: mupdf('PdfDocument.addPrinterMarks'),
+    });
+    yield* Effect.when(
+        Effect.try({
+            try: () => {
+                object.put('Resources', { ...Record.fromEntries(readEntries(resources)), ColorSpace: { ...Record.fromEntries(readEntries(resources.get('ColorSpace'))), CSReg: ['Separation', 'All', 'DeviceCMYK', { FunctionType: 2, Domain: [0, 1], C0: [0, 0, 0, 0], C1: [1, 1, 1, 1], N: 1 }] } });
+            },
+            catch: mupdf('PdfDocument.addPrinterMarks'),
+        }),
+        Effect.succeed(registrationColour && resources.get('ColorSpace', 'CSReg').isNull()),
+    );
+});
+
+const open = Effect.fn('PdfDocument.open')(function* (bytes: Uint8Array, options: { readonly password?: string } = {}) {
+    const document = yield* openPdf(bytes, options.password);
     return {
         pageCount: document.countPages(),
-        metadata: readMetadata(document, bytes, options?.password),
-        outlines: readOutlines(document),
-        embeddedFile: (name: string) => readEmbeddedFileBytes(document, name),
-        annotations: (pageIndex: number) => withPage(document, pageIndex, 'PdfDocument.annotations', (page) => Effect.succeed(readPageAnnotations(page))),
-        boxes: (pageIndex: number) => withPage(document, pageIndex, 'PdfDocument.boxes', (page) => Effect.succeed(extractPageGeometry(page, pageIndex))),
-        inventory: (pageIndex: number, hairlineThresholdPoints: number = DEFAULT_HAIRLINE_POINTS) => withPage(document, pageIndex, 'PdfDocument.inventory', (page) => extractPageInventory(page, pageIndex, hairlineThresholdPoints)),
-        text: (pageIndex: number) => withStructuredText(document, pageIndex, 'PdfDocument.text', (structuredText) => structuredText.asText()),
-        search: (pageIndex: number, needle: string): Effect.Effect<readonly (readonly Quad[])[], PdfError> => withStructuredText(document, pageIndex, 'PdfDocument.search', (structuredText) => structuredText.search(needle, undefined)),
-        render: (pageIndex: number, renderOptions?: RenderOptions) => renderPageToOutput(document, pageIndex, renderOptions),
-        setPageBox: (pageIndex: number, box: PageBox, rect: PaperRectValue) =>
-            withPage(document, pageIndex, 'PdfDocument.setPageBox', (page) => Effect.try({ try: () => page.setPageBox(box, rect.toTuple()), catch: PdfError.of({ _tag: 'Geometry', detail: `failed to set ${box} on page ${pageIndex}` }, 'PdfDocument.setPageBox') })),
-        setPageLabels: (index: number, labelOptions?: { readonly style?: PageLabelStyle; readonly prefix?: string; readonly start?: number }) =>
-            Effect.try({
-                try: () => document.setPageLabels(index, labelOptions?.style, labelOptions?.prefix, labelOptions?.start),
-                catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail: `failed to set page labels at page ${index}` }, 'PdfDocument.setPageLabels'),
-            }),
+        metadata: readMetadata(document, bytes, options),
+        outlines: Effect.try({ try: () => readOutline(document.loadOutline() ?? []), catch: mupdf('PdfDocument.outlines') }),
+        embeddedFile: (name: string) =>
+            acquire(
+                () =>
+                    Record.get(document.getEmbeddedFiles(), name).pipe(
+                        Option.flatMapNullishOr((reference) => document.getEmbeddedFileContents(reference)),
+                        Option.getOrNull,
+                    ),
+                mupdf('PdfDocument.embeddedFile'),
+            ).pipe(
+                Effect.map((contents) => Option.fromNullishOr(contents).pipe(Option.map((buffer) => new Uint8Array(buffer.asUint8Array())))),
+                Effect.scoped,
+            ),
+        page: (pageIndex: number) => withPage(document, pageIndex, readPage),
+        inventory: (pageIndex: number, hairline = 0.25) => withPage(document, pageIndex, (page) => readInventory(page, hairline)),
+        text: (pageIndex: number) => withPage(document, pageIndex, (page) => acquire(() => page.toStructuredText(''), mupdf('PdfDocument.text')).pipe(Effect.map((structured) => structured.asText()))),
+        search: (pageIndex: number, needle: string) => withPage(document, pageIndex, (page) => Effect.try({ try: () => page.search(needle, undefined), catch: mupdf('PdfDocument.search') })),
+        render: (
+            pageIndex: number,
+            { dpi = 150, colorspace = 'rgb', box = 'CropBox', alpha = false, format = 'png', quality = 90 }: { readonly dpi?: number; readonly colorspace?: keyof typeof COLOR_SPACES; readonly box?: PageBox; readonly alpha?: boolean; readonly format?: keyof typeof ENCODINGS; readonly quality?: number } = {},
+        ) =>
+            Effect.fromResult(Paper.resolution(dpi)).pipe(
+                Effect.andThen(
+                    withPage(document, pageIndex, (page) =>
+                        acquire(() => page.toPixmap(Matrix.scale(dpi / 72, dpi / 72), COLOR_SPACES[colorspace], alpha, true, undefined, box), mupdf('PdfDocument.render')).pipe(
+                            Effect.flatMap((pixmap) => Effect.try({ try: () => ({ width: pixmap.getWidth(), height: pixmap.getHeight(), components: pixmap.getNumberOfComponents(), alpha: pixmap.getAlpha() !== 0, data: new Uint8Array(ENCODINGS[format](pixmap, quality)) }), catch: mupdf('PdfDocument.render') })),
+                        ),
+                    ),
+                ),
+            ),
+        setPageBox: (pageIndex: number, box: PageBox, rect: Paper) => withPage(document, pageIndex, (page) => Effect.try({ try: () => page.setPageBox(box, rect.bounds), catch: mupdf('PdfDocument.setPageBox') })),
+        setPageLabels: (...labels: Parameters<PDFDocument['setPageLabels']>) => Effect.try({ try: () => document.setPageLabels(...labels), catch: mupdf('PdfDocument.setPageLabels') }),
         setMetadata: (entries: Record.ReadonlyRecord<string, string>) =>
             Effect.try({
                 try: () => {
@@ -639,208 +400,48 @@ const openHandle = Effect.fn('PdfDocument.open')(function* (bytes: Uint8Array, o
                         document.setMetaData(key, value);
                     });
                 },
-                catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail: 'failed to update document metadata' }, 'PdfDocument.setMetadata'),
+                catch: mupdf('PdfDocument.setMetadata'),
             }),
-        bake: (bakeOptions?: { readonly annotations?: boolean; readonly widgets?: boolean }) =>
-            Effect.try({
-                try: () => document.bake(bakeOptions?.annotations ?? true, bakeOptions?.widgets ?? true),
-                catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail: 'failed to bake annotations or widgets' }, 'PdfDocument.bake'),
-            }),
-        save: (saveOptions?: SaveOptions) => savePdfDocument(document, saveOptions),
-    } as const;
+        bake: (...targets: Parameters<PDFDocument['bake']>) => Effect.try({ try: () => document.bake(...targets), catch: mupdf('PdfDocument.bake') }),
+        save: (saveOptions?: SaveOptions) => save(document, saveOptions),
+    };
 });
 
-const inspectPage = (document: PDFDocument, pageIndex: number, hairlineThresholdPoints: number) =>
-    withPage(document, pageIndex, 'PdfDocument.inspect', (page) => extractPageInventory(page, pageIndex, hairlineThresholdPoints).pipe(Effect.map((inventory) => ({ geometry: extractPageGeometry(page, pageIndex), inventory }))));
-
-const inspectDocument = Effect.fn('PdfDocument.inspect')(function* (bytes: Uint8Array, options?: { readonly password?: string | undefined; readonly hairlineThresholdPoints?: number | undefined }) {
-    const document = yield* acquirePdfDocument(bytes, options?.password);
-    const hairlineThresholdPoints = options?.hairlineThresholdPoints ?? DEFAULT_HAIRLINE_POINTS;
-    const metadata = yield* readMetadata(document, bytes, options?.password);
-    const inspectedPages = yield* Effect.forEach(
-        Array.makeBy(document.countPages(), (index) => index),
-        (pageIndex) => inspectPage(document, pageIndex, hairlineThresholdPoints),
-    );
-    return { metadata, pages: inspectedPages.map((entry) => entry.geometry), inventories: inspectedPages.map((entry) => entry.inventory) };
+const inspect = Effect.fn('PdfDocument.inspect')(function* (bytes: Uint8Array, { hairline = 0.25, ...options }: { readonly password?: string; readonly hairline?: number } = {}) {
+    const document = yield* openPdf(bytes, options.password);
+    const metadata = yield* readMetadata(document, bytes, options);
+    const pages = yield* Effect.forEach(pageIndices(document), (pageIndex) => withPage(document, pageIndex, (page) => readInventory(page, hairline)));
+    return { metadata, pages: pages.map((page, pageIndex) => ({ pageIndex, ...page })) };
 }, Effect.scoped);
 
-const cleanDocument = Effect.fn('PdfDocument.clean')(function* (bytes: Uint8Array, options?: SaveOptions & { readonly password?: string }) {
-    const document = yield* acquirePdfDocument(bytes, options?.password);
-    return yield* savePdfDocument(document, options);
+const clean = Effect.fn('PdfDocument.clean')(function* (bytes: Uint8Array, { password, ...options }: SaveOptions & { readonly password?: string } = {}) {
+    return yield* save(yield* openPdf(bytes, password), options);
 }, Effect.scoped);
 
-const graftPages = Effect.fnUntraced(function* (destination: PDFDocument, source: PDFDocument, pageIndices: readonly number[], operation: string) {
-    const pageCount = source.countPages();
-    yield* Effect.forEach(pageIndices, (pageIndex) => ensurePageIndex(pageIndex, pageCount, operation));
-    const graftMap = yield* acquireMuPdf(() => destination.newGraftMap(), operation, 'failed to allocate PDF graft map');
-    yield* Effect.try({
-        try: () => {
-            pageIndices.forEach((pageIndex) => graftMap.graftPage(-1, source, pageIndex));
-        },
-        catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail: 'failed to graft PDF pages' }, operation),
-    });
-}, Effect.scoped);
-
-const graftIntoNewDocument = Effect.fnUntraced(function* (source: PDFDocument, pageIndices: readonly number[], operation: string, options?: SaveOptions) {
-    const destination = yield* acquireMuPdf(() => new PDFDocument(), operation, 'failed to allocate output PDF document');
-    yield* graftPages(destination, source, pageIndices, operation);
-    return yield* savePdfDocument(destination, options);
-}, Effect.scoped);
-
-const graftMergeSource = Effect.fnUntraced(function* (destination: PDFDocument, source: { readonly bytes: Uint8Array; readonly password?: string }, defaultPassword?: string) {
-    const sourceDocument = yield* acquirePdfDocument(source.bytes, source.password ?? defaultPassword);
-    yield* graftPages(
-        destination,
-        sourceDocument,
-        Array.makeBy(sourceDocument.countPages(), (index) => index),
-        'PdfDocument.merge',
+const merge = Effect.fn('PdfDocument.merge')(function* (sources: Array.NonEmptyReadonlyArray<{ readonly bytes: Uint8Array; readonly password?: string }>, { password, ...options }: SaveOptions & { readonly password?: string } = {}) {
+    const documents = yield* Effect.forEach(sources, (source) => openPdf(source.bytes, source.password ?? password));
+    return yield* compose(
+        documents.map((document) => [document, pageIndices(document)]),
+        options,
     );
 }, Effect.scoped);
 
-const mergeDocuments = Effect.fn('PdfDocument.merge')(function* (sources: readonly { readonly bytes: Uint8Array; readonly password?: string }[], options?: SaveOptions & { readonly password?: string }) {
-    yield* PdfError.ensure(sources.length > 0, { _tag: 'Geometry', detail: 'merge requires at least one source PDF' }, 'PdfDocument.merge');
-    const destination = yield* acquireMuPdf(() => new PDFDocument(), 'PdfDocument.merge', 'failed to allocate output PDF document');
-    yield* Effect.forEach(sources, (source) => graftMergeSource(destination, source, options?.password));
-    return yield* savePdfDocument(destination, options);
+const split = Effect.fn('PdfDocument.split')(function* (bytes: Uint8Array, groups: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<number>>, { password, ...options }: SaveOptions & { readonly password?: string } = {}) {
+    const document = yield* openPdf(bytes, password);
+    return yield* Effect.forEach(groups, (pages) => compose([[document, pages]], options));
 }, Effect.scoped);
 
-const splitDocument = Effect.fn('PdfDocument.split')(function* (bytes: Uint8Array, ranges: readonly { readonly start: number; readonly end?: number }[], options?: SaveOptions & { readonly password?: string }) {
-    yield* PdfError.ensure(ranges.length > 0, { _tag: 'Geometry', detail: 'split requires at least one page range' }, 'PdfDocument.split');
-    const source = yield* acquirePdfDocument(bytes, options?.password);
-    return yield* Effect.forEach(ranges, (range) => {
-        const end = range.end ?? range.start;
-        return PdfError.ensure(Number.Number.isInteger(range.start) && Number.Number.isInteger(end) && Number.between(range.start, { minimum: 0, maximum: end }), { _tag: 'Geometry', detail: `invalid page range [${range.start}, ${end}]` }, 'PdfDocument.split').pipe(
-            Effect.andThen(
-                graftIntoNewDocument(
-                    source,
-                    Array.makeBy(end - range.start + 1, (offset) => range.start + offset),
-                    'PdfDocument.split',
-                    options,
-                ),
-            ),
-        );
-    });
+const rearrange = Effect.fn('PdfDocument.rearrange')(function* (bytes: Uint8Array, pages: Array.NonEmptyReadonlyArray<number>, { password, ...options }: SaveOptions & { readonly password?: string } = {}) {
+    const document = yield* openPdf(bytes, password);
+    yield* Effect.forEach(pages, (pageIndex) => checkPage(pageIndex, document.countPages()), { discard: true });
+    yield* Effect.try({ try: () => document.rearrangePages([...pages]), catch: mupdf('PdfDocument.rearrange') });
+    return yield* save(document, options);
 }, Effect.scoped);
 
-const extractDocumentPages = Effect.fn('PdfDocument.extract')(function* (bytes: Uint8Array, pageIndices: readonly number[], options?: SaveOptions & { readonly password?: string }) {
-    yield* PdfError.ensure(pageIndices.length > 0, { _tag: 'Geometry', detail: 'extract requires at least one page index' }, 'PdfDocument.extract');
-    const source = yield* acquirePdfDocument(bytes, options?.password);
-    return yield* graftIntoNewDocument(source, pageIndices, 'PdfDocument.extract', options);
-}, Effect.scoped);
-
-const rearrangeDocumentPages = Effect.fn('PdfDocument.rearrange')(function* (bytes: Uint8Array, pageIndices: readonly number[], options?: SaveOptions & { readonly password?: string }) {
-    yield* PdfError.ensure(pageIndices.length > 0, { _tag: 'Geometry', detail: 'rearrange requires at least one page index' }, 'PdfDocument.rearrange');
-    const document = yield* acquirePdfDocument(bytes, options?.password);
-    const pageCount = document.countPages();
-    yield* Effect.forEach(pageIndices, (pageIndex) => ensurePageIndex(pageIndex, pageCount, 'PdfDocument.rearrange'));
-    yield* Effect.try({
-        try: () => document.rearrangePages([...pageIndices]),
-        catch: PdfError.of({ _tag: 'Engine', engine: 'mupdf', detail: 'failed to rearrange PDF pages' }, 'PdfDocument.rearrange'),
-    });
-    return yield* savePdfDocument(document, options);
-}, Effect.scoped);
-
-const fillDocumentForm = Effect.fn('PdfDocument.fillForm')(function* (bytes: Uint8Array, values: Record.ReadonlyRecord<string, FormFillValue>, options?: FillFormOptions) {
-    return yield* Effect.try({
-        try: () => fillForm(bytes, values, options),
-        catch: PdfError.of({ _tag: 'Engine', engine: 'pdfnative', detail: 'failed to fill PDF form fields' }, 'PdfDocument.fillForm'),
-    });
-});
-
-const flattenDocumentForm = Effect.fn('PdfDocument.flattenForm')(function* (bytes: Uint8Array, options?: FlattenFormOptions) {
-    return yield* Effect.try({
-        try: () => flattenForm(bytes, options),
-        catch: PdfError.of({ _tag: 'Engine', engine: 'pdfnative', detail: 'failed to flatten PDF form fields' }, 'PdfDocument.flattenForm'),
-    });
-});
-
-const cloneOwnedDictionary = (document: PDFDocument, target: PDFObject, key: string, source: PDFObject): PDFObject => {
-    const owned = document.newDictionary();
-    readDictionaryEntries(source).forEach(([entryKey, entryValue]) => {
-        owned.put(entryKey, entryValue);
-    });
-    target.put(key, owned);
-    return owned;
-};
-
-const buildIntegerArray = (document: PDFDocument, values: readonly number[]): PDFObject => {
-    const array = document.newArray();
-    values.forEach((value) => {
-        array.push(document.newInteger(value));
-    });
-    return array;
-};
-
-const ensureRegistrationColorSpace = (document: PDFDocument, pageObject: PDFObject): void => {
-    const inheritedResources = pageObject.getInheritable('Resources');
-    const hasRegistrationColorSpace = asDictionary(inheritedResources).pipe(
-        Option.flatMap((resources) => asDictionary(resources.get('ColorSpace'))),
-        Option.map((colorSpaces) => !colorSpaces.get('CSReg').isNull()),
-        Option.getOrElse(() => false),
-    );
-    Boolean.match(hasRegistrationColorSpace, {
-        onTrue: () => undefined,
-        onFalse: () => {
-            const resources = cloneOwnedDictionary(document, pageObject, 'Resources', inheritedResources);
-            const colorSpaces = cloneOwnedDictionary(document, resources, 'ColorSpace', resources.get('ColorSpace'));
-            const tintTransform = document.newDictionary();
-            tintTransform.put('FunctionType', document.newInteger(2));
-            tintTransform.put('Domain', buildIntegerArray(document, [0, 1]));
-            tintTransform.put('C0', buildIntegerArray(document, [0, 0, 0, 0]));
-            tintTransform.put('C1', buildIntegerArray(document, [1, 1, 1, 1]));
-            tintTransform.put('N', document.newInteger(1));
-            const separation = document.newArray();
-            [document.newName('Separation'), document.newName('All'), document.newName('DeviceCMYK'), tintTransform].forEach((entry) => {
-                separation.push(entry);
-            });
-            colorSpaces.put('CSReg', separation);
-        },
-    });
-};
-
-const appendIsolatedPageStream = (document: PDFDocument, pageObject: PDFObject, operators: string): void => {
-    const nextContents = Match.value(pageObject.get('Contents')).pipe(
-        Match.when(
-            (contents) => contents.isNull(),
-            () => document.addStream(`q\n${operators}\nQ\n`, document.newDictionary()),
-        ),
-        Match.orElse((contents) => {
-            const openState = document.addStream('q\n', document.newDictionary());
-            const closeAndDraw = document.addStream(`\nQ\n${operators}\n`, document.newDictionary());
-            const existingStreams = contents.isArray() ? Array.makeBy(contents.length, (index) => contents.get(index)) : [contents];
-            const streamArray = document.newArray();
-            [openState, ...existingStreams, closeAndDraw].forEach((entry) => {
-                streamArray.push(entry);
-            });
-            return streamArray;
-        }),
-    );
-    pageObject.put('Contents', nextContents);
-};
-
-const applyMarksToPage = (document: PDFDocument, pageIndex: number, options: Omit<ApplyMarksOptions, 'password'>): Effect.Effect<void, PdfError> =>
-    withPage(document, pageIndex, 'PdfDocument.addPrinterMarks', (page) =>
-        Effect.gen(function* () {
-            const pageObject = page.getObject();
-            const rawBounds = page.getBounds(Page.MEDIA_BOX);
-            const media = Option.getOrElse(readPdfRect(pageObject.getInheritable('MediaBox')), () => Paper.Rect.fromBounds(rawBounds[0], rawBounds[1], rawBounds[2], rawBounds[3]));
-            const { bleedPoints, ...markOptions } = options;
-            const trim = yield* Option.match(readPdfRect(pageObject.get('TrimBox')), { onSome: Effect.succeed, onNone: () => Effect.fromResult(media.inset(bleedPoints ?? Paper.toPoints(3, 'mm'))) });
-            const operators = yield* Effect.fromResult(Paper.printerMarks(trim, media, markOptions));
-            page.setPageBox('TrimBox', trim.toTuple());
-            yield* Effect.sync(() => ensureRegistrationColorSpace(document, pageObject)).pipe(Effect.when(Effect.succeed(markOptions.registrationColour ?? false)));
-            appendIsolatedPageStream(document, pageObject, operators);
-        }),
-    );
-
-const applyPrinterMarks = Effect.fn('PdfDocument.addPrinterMarks')(function* (bytes: Uint8Array, options?: ApplyMarksOptions) {
-    const { password, ...pageMarkOptions } = options ?? {};
-    const document = yield* acquirePdfDocument(bytes, password);
-    yield* Effect.forEach(
-        Array.makeBy(document.countPages(), (index) => index),
-        (index) => applyMarksToPage(document, index, pageMarkOptions),
-    );
-    return yield* savePdfDocument(document, { clean: true, compress: true, garbage: 3 });
+const addPrinterMarks = Effect.fn('PdfDocument.addPrinterMarks')(function* (bytes: Uint8Array, { password, ...options }: Parameters<typeof markPage>[2] & { readonly password?: string } = {}) {
+    const document = yield* openPdf(bytes, password);
+    yield* Effect.forEach(pageIndices(document), (pageIndex) => withPage(document, pageIndex, (page) => markPage(document, page, options)), { discard: true });
+    return yield* save(document);
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
