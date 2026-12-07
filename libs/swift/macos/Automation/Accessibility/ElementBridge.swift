@@ -14,14 +14,13 @@ final class AXNotificationObserver: Sendable {
 
     private final class State: Sendable {
         static let deliver: AXObserverCallbackWithInfo = { _, element, notification, info, refcon in
-            guard let refcon = unsafe refcon else { return }
-            let state: State = unsafe Unmanaged<State>.fromOpaque(refcon).takeUnretainedValue()
-            let handler: Handler? = state.handler.withLock { held in held }
-            handler?(element, NSAccessibility.Notification(rawValue: notification as String), (info as? [NSAccessibility.NotificationUserInfoKey: Any]) ?? [:])
+            guard let refcon = unsafe refcon, case let state = unsafe Unmanaged<State>.fromOpaque(refcon).takeUnretainedValue(), state.delivering.load(ordering: .acquiring) else { return }
+            state.handler(element, NSAccessibility.Notification(rawValue: notification as String), (info as? [NSAccessibility.NotificationUserInfoKey: Any]) ?? [:])
         }
 
         let observer: AXObserver
-        let handler: Mutex<Handler?>
+        let handler: Handler
+        let delivering: Atomic<Bool> = Atomic(true)
         private let runLoopSource: RunLoopSource
 
         init(process: pid_t, handler: @escaping Handler) throws(ApplicationFailure) {
@@ -31,7 +30,7 @@ final class AXNotificationObserver: Sendable {
                 throw ApplicationFailure(answer, subject: "AX notifications of \(ProcessInstance.name(of: process) ?? String(process))", process: process)
             }
             observer = created
-            self.handler = Mutex(handler)
+            self.handler = handler
             runLoopSource = RunLoopSource(source: AXObserverGetRunLoopSource(created))
         }
     }
@@ -43,7 +42,7 @@ final class AXNotificationObserver: Sendable {
     }
 
     deinit {
-        state.handler.withLock { held in held = nil }
+        state.delivering.store(false, ordering: .releasing)
         let retained = state
         DispatchQueue.main.async { _ = retained }
     }
