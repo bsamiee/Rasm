@@ -16,7 +16,7 @@ Hooks, declared tools, and agent types share one `mount` call and one runtime. T
 
 ## [02]-[MODS]
 
-`mount(on, mod, ...mods)` from `@rasm/claude-harness/mount` takes one or more mods, and `Mod.combine(first, ...rest)` from `@rasm/claude-harness/mod` composes mods before mounting:
+`mount(on, mod, ...mods)` from `@rasm/claude-harness/mount` takes one or more mods:
 - Tables chain in argument order, the first outermost, so each mod's `next(e)` reaches the next mod's hook before the engine
 - Layers merge into one runtime, and hooks, `turn.step` streams, tools, and agent types merge across mods
 - `render` and `band` belong to the first mod alone, and a later mod declaring either fails to type-check

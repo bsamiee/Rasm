@@ -9,7 +9,6 @@
     },
     "exports": {
         "./mount": "./mount.ts",
-        "./mod": "./mod.ts",
         "./engine": "./engine.ts",
         "./ui": "./ui.ts",
         "./element": "./element.ts",

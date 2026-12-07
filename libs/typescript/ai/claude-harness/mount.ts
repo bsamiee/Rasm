@@ -1,38 +1,99 @@
-import type { Args, Caught, Chunk, EngineInterface, EventResult, Frozen, HookStream, Next, On, StreamNext, ToolSpec, TurnStepInput, TurnStepResult } from 'claude-code';
-import { Array, Cause, Channel, Effect, Exit, Formatter, Function, HashSet, Layer, ManagedRuntime, MutableRef, Option, type PlatformError, Predicate, Pull, Record, Ref, Schema, Scope, Struct, SubscriptionRef } from 'effect';
+import type { Args, Caught, Chunk, EngineInterface, EventName, EventResult, Frozen, HookStream, Next, On, StreamingEventName, StreamNext, ToolCallResult, ToolSpec, TurnStepResult } from 'claude-code';
+import { Array, Cause, Channel, type Context, Effect, Exit, Formatter, Function, HashSet, Layer, ManagedRuntime, MutableRef, Option, PlatformError, Predicate, Pull, Record, Ref, Schema, Scope, Struct, SubscriptionRef } from 'effect';
 import { Tool } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
 import { Engine } from '#/engine';
 import { call } from '#/host/call';
 import { makeEngine } from '#/host/engine';
-import { Hooks } from '#/host/hooks';
 import { makePlatform } from '#/host/platform';
 import { makeUi } from '#/host/ui';
-import { Mod } from '#/mod';
 import { Ledger } from '#/session/ledger';
 import { Ui } from '#/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type RawNext<N extends Hooks['NonStreamingEvent']> = ((input: Frozen<Args<N>>) => Promise<EventResult<N>>) & Pick<Next<N>, Hooks['Meta'] | 'event'>;
-type Proceed<N extends Hooks['NonStreamingEvent']> = Hooks<N>['Proceed'];
-type Hook<N extends Hooks['NonStreamingEvent'], R> = Hooks<N, R>['Hook'];
-type CompiledTool<R> = { readonly spec: Omit<ToolSpec, 'name'>; readonly run: (e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>) => Effect.Effect<EventResult<'tool.run'>, Hooks['Failure'], R> };
-type ToolEntry<R> = Omit<ToolSpec, 'name' | 'inputSchema'> & { readonly input: Schema.Decoder<unknown, R>; run(input: unknown, e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>): Effect.Effect<EventResult<'tool.run'>, Hooks['Failure'], R> };
-type ToolsFor<A> = Hooks<Hooks['NonStreamingEvent'], A>['ToolsFor'];
-type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Hooks<Hooks['NonStreamingEvent'], A, Extra, S, T>['FirstMod'];
-type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Hooks<Hooks['NonStreamingEvent'], R, B, never, T>['ExtraMod'];
+type Provided = Layer.Success<ReturnType<typeof makePlatform>> | Engine | Ui | Ledger;
+type Failure = Error | { readonly _tag: string };
+type Meta = 'budget' | 'signal' | 'origin';
+type NonStreamingEvent = Exclude<EventName, StreamingEventName>;
+type HookEventName =
+    | 'session.start'
+    | 'session.end'
+    | 'session.compact'
+    | 'session.receive'
+    | 'session.stop'
+    | 'session.attach'
+    | 'session.detach'
+    | 'session.state'
+    | 'plugin.register'
+    | 'turn.start'
+    | 'turn.complete'
+    | 'agent.register'
+    | 'agent.offer'
+    | 'agent.spawn'
+    | 'agent.report'
+    | 'tool.describe'
+    | 'tool.offer'
+    | 'tool.check'
+    | 'tool.judge'
+    | 'tool.call'
+    | 'skill.prompt'
+    | 'prompt.submit'
+    | 'prompt.section'
+    | 'prompt.context'
+    | 'prompt.attachment'
+    | 'prompt.edit'
+    | 'prompt.change'
+    | 'prompt.compose'
+    | 'prompt.fill'
+    | 'prompt.paint'
+    | 'prompt.suggest'
+    | 'ui.press'
+    | 'ui.input'
+    | 'ui.select'
+    | 'ui.focus'
+    | 'ui.scroll'
+    | 'ui.tip'
+    | 'ui.offer'
+    | 'ui.message'
+    | 'ui.fault'
+    | 'classic.Stop'
+    | 'classic.SubagentStop'
+    | 'classic.Notification'
+    | 'classic.StopFailure'
+    | 'classic.PostCompact';
+type Proceed<N extends NonStreamingEvent> = ((input: Frozen<Args<N>>) => Effect.Effect<EventResult<N>, PlatformError.PlatformError>) & Pick<Next<N>, Meta>;
+type Hook<N extends NonStreamingEvent, R> = (e: Frozen<Args<N>>, next: Proceed<N>) => Effect.Effect<EventResult<N>, Failure, R>;
+type Hooks<R, E extends NonStreamingEvent = HookEventName> = { readonly [N in E]?: Hook<N, R> | undefined };
+type TurnStepNext = ((input: Frozen<Args<'turn.step'>>) => Channel.Channel<Chunk<'turn.step'>, Cause.UnknownError, EventResult<'turn.step'>>) & Pick<StreamNext<'turn.step'>, Meta> & { readonly reply: (result: Pick<TurnStepResult, 'answer' | 'toolUses'>) => Channel.Channel<Chunk<'turn.step'>, never, TurnStepResult> };
+type TurnStepHook<R> = (e: Frozen<Args<'turn.step'>>, next: TurnStepNext) => Channel.Channel<Chunk<'turn.step'>, Failure, EventResult<'turn.step'>, unknown, unknown, unknown, R>;
+type ToolsFor<A> = Record.ReadonlyRecord<string, Schema.Decoder<unknown, NoInfer<A> | Provided>>;
+interface ToolDefinition<D extends Schema.Decoder<unknown, R>, R> extends Omit<ToolSpec, 'name' | 'inputSchema'> {
+    readonly input: D;
+    run(input: NoInfer<D>['Type'], e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>): Effect.Effect<ToolCallResult, Failure, R>;
+}
+interface Mod<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>> {
+    readonly layer?: Layer.Layer<A, Failure, Provided>;
+    readonly hooks?: Hooks<NoInfer<A> | Provided> & { readonly 'turn.step'?: TurnStepHook<NoInfer<A> | Provided> | undefined };
+    readonly tools?: { readonly [K in keyof T]: ToolDefinition<T[K], NoInfer<A> | Provided> };
+    readonly agents?: Record.ReadonlyRecord<string, Omit<Parameters<EngineInterface['agent']['register']>[0], 'name'> & { readonly isOffered: boolean }>;
+    readonly band?: makeUi<never, NoInfer<A> | Provided>['Band'];
+    readonly render?: makeUi<S, NoInfer<A> | Provided>['Render'];
+}
+type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Omit<Mod<NoInfer<A> | NoInfer<Extra>, S, T>, 'layer'> & { readonly layer?: Layer.Layer<A, Failure, Provided> };
+type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Omit<Mod<NoInfer<R> | NoInfer<B>, never, T>, 'band' | 'render' | 'layer'> & { readonly layer?: Layer.Layer<B, Failure, Provided> };
+type LayerInput = Layer.Layer<never, Failure, Provided>;
+type RawNext<N extends NonStreamingEvent> = ((input: Frozen<Args<N>>) => Promise<EventResult<N>>) & Pick<Next<N>, Meta | 'event'>;
+type CompiledTool<R> = { readonly spec: Omit<ToolSpec, 'name'>; readonly run: (e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>) => Effect.Effect<EventResult<'tool.run'>, Failure, R> };
 type ThemeObservation = makeUi['ThemeObservation'];
-type Live<R, S> = { readonly runtime: ManagedRuntime.ManagedRuntime<R | Hooks['Provided'], Hooks['Failure']>; readonly ui: makeUi<S, R | Hooks['Provided']>['Instance']; readonly turns: SubscriptionRef.SubscriptionRef<HashSet.HashSet<Option.Option<string>>> };
-type MountState<R, S> = {
-    readonly layer: Layer.Layer<R, Hooks['Failure'], Hooks['Provided']>;
-    readonly tables: readonly Hooks<Hooks['NonStreamingEvent'], R | Hooks['Provided']>['HookTable'][];
-    readonly tools: Record.ReadonlyRecord<string, CompiledTool<R | Hooks['Provided']>>;
-    readonly agents: Record.ReadonlyRecord<string, Hooks['AgentDefinition']>;
+type Live<R, S> = { readonly runtime: ManagedRuntime.ManagedRuntime<R | Provided, Failure>; readonly ui: makeUi<S, R | Provided>['Instance']; readonly turns: SubscriptionRef.SubscriptionRef<HashSet.HashSet<Option.Option<string>>> };
+type MountState<R, S> = Pick<Mod<R, S>, 'band' | 'render'> & {
+    readonly layer: Layer.Layer<R, Failure, Provided>;
+    readonly tables: readonly Hooks<R | Provided, NonStreamingEvent>[];
+    readonly tools: Record.ReadonlyRecord<string, CompiledTool<R | Provided>>;
+    readonly agents: NonNullable<Mod['agents']>;
     readonly live: MutableRef.MutableRef<Option.Option<Live<R, S>>>;
     readonly observedTheme: MutableRef.MutableRef<ThemeObservation>;
-    readonly render?: makeUi<S, R | Hooks['Provided']>['Render'];
-    readonly band?: NonNullable<Mod<R, S>['band']>;
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -44,72 +105,18 @@ const encodeJson = Schema.encodeUnknownOption(Schema.fromJsonString(Schema.Unkno
 const runWhen = (enabled: boolean, action: () => unknown): void => {
     (enabled ? action : Function.constVoid)();
 };
-const recordTheme = (observedTheme: MutableRef.MutableRef<ThemeObservation>, observed: ThemeObservation[1]) => MutableRef.update(observedTheme, ([revision]): ThemeObservation => [revision + 1, observed]);
 const settle = <A, E, R, X>(runtime: ManagedRuntime.ManagedRuntime<R, X>, effect: Effect.Effect<A, E, R>, signal: AbortSignal): Promise<A> =>
     runtime.runPromise(effect, { signal }).catch((error: unknown) => {
         signal.throwIfAborted();
         throw error;
     });
-const dispatch = <N extends Hooks['NonStreamingEvent'], R>(tables: readonly { readonly [K in N]?: Hook<K, R> | undefined }[], e: Frozen<Args<N>>, next: RawNext<N>): Effect.Effect<EventResult<N>, PlatformError.PlatformError, R> => {
-    const toPlatformError = Hooks.toPlatformError(next.event);
-    const initial: Proceed<N> = Hooks.attachNextMeta((input: Frozen<Args<N>>) => call(next.event, 'next', () => next(input)), next);
-    const active = tables.flatMap((table) => Array.fromNullishOr(table[next.event]));
-    return Effect.flatMap(Effect.context<R>(), (context) => active.reduceRight<Proceed<N>>((onward, hook) => Hooks.attachNextMeta((input: Frozen<Args<N>>) => hook(input, onward).pipe(Effect.provideContext(context), Effect.mapError(toPlatformError)), next), initial)(e));
-};
-const buildTurnStepReply = (e: Frozen<TurnStepInput>, { answer, toolUses }: Pick<TurnStepResult, 'answer' | 'toolUses'>) => {
-    const text = answer === '' ? [] : [{ kind: 'text', index: 0, text: answer } as const];
-    const stopReason = Array.isReadonlyArrayNonEmpty(toolUses) ? 'tool_use' : 'end_turn';
-    return Channel.fromIterable<Chunk<'turn.step'>, TurnStepResult>({
-        *[Symbol.iterator]() {
-            yield* text;
-            yield* toolUses.flatMap(
-                ({ name, input }, at) =>
-                    [
-                        { kind: 'tool', index: text.length + at, id: `toolu_${SecureRandom.uuidV7Unsafe().replaceAll('-', '')}`, name },
-                        { kind: 'input', index: text.length + at, json: Option.getOrElse(encodeJson(input ?? {}), () => '{}') },
-                    ] as const,
-            );
-            yield { kind: 'stop', stopReason, usage: null } as const;
-            return { turnId: e.turnId, index: e.index, answer, toolUses, stopReason, usage: null };
-        },
-    });
-};
-const streamTurnStep = <R, E>(
-    e: Frozen<Args<'turn.step'>>,
-    next: ((input: Frozen<Args<'turn.step'>>) => HookStream<Chunk<'turn.step'>, EventResult<'turn.step'>>) & Pick<StreamNext<'turn.step'>, Hooks['Meta'] | 'event'>,
-    hook: Hooks<Hooks['NonStreamingEvent'], R | Hooks['Provided']>['TurnStepHook'],
-    runtime: ManagedRuntime.ManagedRuntime<R | Hooks['Provided'], E>,
-): AsyncGenerator<Chunk<'turn.step'>, EventResult<'turn.step'>> => {
-    const onward = Object.assign(
-        Hooks.attachNextMeta((input: Frozen<Args<'turn.step'>>) => Channel.fromAsyncIterable(next(input), (cause) => (Cause.isUnknownError(cause) ? cause : new Cause.UnknownError(cause, `${next.event} next failed`))), next),
-        { reply: (result: Pick<TurnStepResult, 'answer' | 'toolUses'>) => buildTurnStepReply(e, result) },
-    );
-    const scope = Scope.makeUnsafe();
-    const close = Scope.close(scope, Exit.void);
-    const pulled = Channel.mapError(hook(e, onward), (error) => (Cause.isUnknownError(error) ? error : new Cause.UnknownError(error, `${next.event} hook failed`)));
-    const read = Channel.toPullScoped(pulled, scope).pipe(
-        Effect.cached,
-        Effect.runSync,
-        Effect.flatten,
-        Effect.map((value): IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>> => ({ done: false, value })),
-        Pull.catchDone((value) => Effect.succeed<IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>>>({ done: true, value })),
-        Effect.onExit((exit) => Effect.when(close, Effect.succeed(Exit.isFailure(exit) || exit.value.done === true))),
-    );
-    const generator: AsyncGenerator<Chunk<'turn.step'>, EventResult<'turn.step'>> = {
-        next: () => settle(runtime, read, next.signal),
-        return: (value) => Promise.all([Effect.runPromise(close), value]).then(([, held]) => ({ done: true, value: held })),
-        throw: (error: unknown) => close.pipe(Effect.andThen(Effect.die(error)), Effect.runPromise),
-        [Symbol.asyncIterator]: () => generator,
-        [Symbol.asyncDispose]: () => Effect.runPromise(close),
-    };
-    return generator;
-};
+const attachNextMeta = <F extends object>(fn: F, next: Pick<Next<never>, Meta>) => Object.defineProperty(Object.assign(fn, { budget: next.budget, signal: next.signal, origin: next.origin }), 'budget', { get: () => next.budget });
 const dedupeStopBlock =
     <E extends { readonly stop_hook_active: boolean; readonly agent_id?: string }, A extends { readonly block?: string }, P extends (input: E) => Effect.Effect<A, PlatformError.PlatformError>, R>(
-        hook: (e: E, next: P) => Effect.Effect<A, Hooks['Failure'], R>,
+        hook: (e: E, next: P) => Effect.Effect<A, Failure, R>,
         blocked: Ref.Ref<HashSet.HashSet<readonly [string | undefined, string]>>,
     ) =>
-    (e: E, next: P): Effect.Effect<A, Hooks['Failure'], R> =>
+    (e: E, next: P): Effect.Effect<A, Failure, R> =>
         e.stop_hook_active
             ? next(e)
             : Effect.gen(function* () {
@@ -118,48 +125,11 @@ const dedupeStopBlock =
                   const fresh = block === undefined || (yield* Ref.modify(blocked, (held) => [!HashSet.has(held, [e.agent_id, block]), HashSet.add(held, [e.agent_id, block])] as const));
                   return fresh ? result : yield* next(e);
               });
-const guardStopHooks = <M extends { readonly hooks?: Mod<R>['hooks'] }, R>(item: M, blocked: Ref.Ref<HashSet.HashSet<readonly [string | undefined, string]>>): M =>
-    item.hooks === undefined
-        ? item
-        : {
-              ...item,
-              hooks: Struct.evolve(item.hooks, {
-                  'classic.Stop': (hook) => (hook === undefined ? undefined : dedupeStopBlock(hook, blocked)),
-                  'classic.SubagentStop': (hook) => (hook === undefined ? undefined : dedupeStopBlock(hook, blocked)),
-              }),
-          };
-const compileTool = <R>({ input, run, ...spec }: ToolEntry<R>): CompiledTool<R> => {
-    const decode = Schema.decodeUnknownEffect(input);
-    return {
-        spec: { ...spec, inputSchema: Tool.getJsonSchemaFromSchema(input) },
-        run: (e, next) => Effect.flatMap(decode(Struct.omit(e, ['tool', 'tool_use_id', 'agentId', 'requestMeta'])), (decoded) => run(decoded, e, next)),
-    };
-};
 const findDeclared = <A>(named: Record.ReadonlyRecord<string, string>, declarations: Record.ReadonlyRecord<string, A>, full: string) =>
     Option.flatMap(
         Record.findFirst(named, (name) => name === full),
         ([key]) => Option.map(Record.get(declarations, key), (declaration) => [key, declaration] as const),
     );
-const createDeclaredRoutes = <R>(tools: Record.ReadonlyRecord<string, CompiledTool<R>>, agents: Record.ReadonlyRecord<string, Hooks['AgentDefinition']>) => ({
-    toolRun: Effect.fnUntraced(function* (e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>) {
-        const { plugin } = yield* Engine;
-        return yield* Option.match(findDeclared(plugin.tools, tools, e.tool), {
-            onNone: () => next(e),
-            onSome: ([key, tool]) =>
-                Effect.catchCause(tool.run(e, next), (cause) => {
-                    const squashed = Cause.squash(cause);
-                    return Effect.as(Effect.logWarning('tool failed', cause).pipe(Effect.annotateLogs({ tool: key })), { deny: `${key}: ${Error.isError(squashed) ? squashed.message : Formatter.format(squashed)}` });
-                }),
-        });
-    }),
-    agentOffer: Effect.fnUntraced(function* (e: Frozen<Args<'agent.offer'>>, next: Proceed<'agent.offer'>) {
-        const { plugin } = yield* Engine;
-        return yield* Option.match(findDeclared(plugin.agents, agents, e.agent), {
-            onNone: () => next(e),
-            onSome: ([, { isOffered }]) => (isOffered || next.origin.plugin === plugin.name ? next(e) : Effect.succeed({ isOffered: false })),
-        });
-    }),
-});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -187,8 +157,16 @@ function startRuntime<R, S>($: EngineInterface, state: MountState<R, S>): Live<R
     });
 }
 
-function serveHook<R, S, N extends Hooks['NonStreamingEvent']>($: EngineInterface, state: MountState<R, S>, e: Frozen<Args<N>>, next: RawNext<N>, tables: readonly { readonly [K in N]?: Hook<K, R | Hooks['Provided']> | undefined }[] = state.tables) {
-    return settle(startRuntime($, state).runtime, dispatch(tables, e, next), next.signal);
+function serveHook<R, S, N extends NonStreamingEvent>($: EngineInterface, state: MountState<R, S>, e: Frozen<Args<N>>, next: RawNext<N>, tables: readonly Hooks<R | Provided, N>[] = state.tables) {
+    const initial: Proceed<N> = attachNextMeta((input: Frozen<Args<N>>) => call(next.event, 'next', () => next(input)), next);
+    const toPlatformError = (failure: Failure) => (PlatformError.isPlatformError(failure) ? failure : PlatformError.systemError({ _tag: 'Unknown', module: 'hook', method: next.event, description: Formatter.format(failure), cause: failure }));
+    return settle(
+        startRuntime($, state).runtime,
+        Effect.flatMap(Effect.context<R | Provided>(), (context) =>
+            tables.flatMap((table) => Array.fromNullishOr(table[next.event])).reduceRight<Proceed<N>>((onward, hook) => attachNextMeta((input: Frozen<Args<N>>) => hook(input, onward).pipe(Effect.provideContext(context), Effect.mapError(toPlatformError)), next), initial)(e),
+        ),
+        next.signal,
+    );
 }
 
 function logHookFailure<E>($: EngineInterface, e: E, next: Caught & Pick<Next, 'event' | 'signal'>): void {
@@ -206,7 +184,91 @@ function failHook<E, R>($: EngineInterface, e: E, next: ((e: E) => Promise<R>) &
     return next.called ? next(e) : Promise.resolve(fallback);
 }
 
-function registerHooks<R, S>(on: On, state: MountState<R, S>) {
+function mount<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>>(on: On, mod: Mod<A, S, T>): void;
+function mount<A = never, B = never, S = never, T extends ToolsFor<A | B> = ToolsFor<A | B>, T2 extends ToolsFor<A | B> = ToolsFor<A | B>>(on: On, mod: FirstMod<A, B, S, T>, second: ExtraMod<A, B, T2>): void;
+function mount<A = never, B = never, C = never, S = never, T extends ToolsFor<A | B | C> = ToolsFor<A | B | C>, T2 extends ToolsFor<A | B | C> = ToolsFor<A | B | C>, T3 extends ToolsFor<A | B | C> = ToolsFor<A | B | C>>(
+    on: On,
+    mod: FirstMod<A, B | C, S, T>,
+    second: ExtraMod<A | C, B, T2>,
+    third: ExtraMod<A | B, C, T3>,
+): void;
+function mount<A = never, B = never, C = never, D = never, S = never, T extends ToolsFor<A | B | C | D> = ToolsFor<A | B | C | D>, T2 extends ToolsFor<A | B | C | D> = ToolsFor<A | B | C | D>, T3 extends ToolsFor<A | B | C | D> = ToolsFor<A | B | C | D>, T4 extends ToolsFor<A | B | C | D> = ToolsFor<A | B | C | D>>(
+    on: On,
+    mod: FirstMod<A, B | C | D, S, T>,
+    second: ExtraMod<A | C | D, B, T2>,
+    third: ExtraMod<A | B | D, C, T3>,
+    fourth: ExtraMod<A | B | C, D, T4>,
+): void;
+function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput = Layer.Layer<never>, S = never>(
+    on: On,
+    mod: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
+    ...mods: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[]
+): void;
+function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput = Layer.Layer<never>, S = never>(
+    on: On,
+    mod: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
+    ...mods: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[]
+): void {
+    const blocked = Ref.makeUnsafe(HashSet.empty<readonly [string | undefined, string]>());
+    const all = Array.prepend(mods, mod);
+    const disposeLive = blocked.pipe(
+        Ref.set(HashSet.empty()),
+        Effect.andThen(
+            Effect.suspend(() =>
+                state.live.pipe(
+                    MutableRef.getAndSet(Option.none()),
+                    Option.map(({ runtime }) => runtime.disposeEffect),
+                    Effect.transposeOption,
+                ),
+            ),
+        ),
+    );
+    const updateTurns = (change: (agent: Option.Option<string>) => (held: HashSet.HashSet<Option.Option<string>>) => HashSet.HashSet<Option.Option<string>>, agentId: string | undefined) =>
+        state.live.pipe(
+            MutableRef.get,
+            Option.map(({ turns }) => SubscriptionRef.update(turns, change(Option.fromUndefinedOr(agentId)))),
+            Effect.transposeOption,
+        );
+    const state: MountState<Layer.Success<L | L2>, S> = {
+        layer: Layer.mergeAll(...Array.map(all, (item): L | L2 | Layer.Layer<never> => item.layer ?? Layer.empty)),
+        tables: [
+            {
+                'session.start': (e, next) => next(e),
+                'session.end': (e, next) => Effect.ensuring(next(e), disposeLive),
+                'session.compact': (e, next) =>
+                    Effect.tap(next(e), (result) =>
+                        state.live.pipe(
+                            MutableRef.get,
+                            Option.filter(() => e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined),
+                            Option.map(({ ui }) => ui.compact),
+                            Effect.transposeOption,
+                        ),
+                    ),
+                'turn.start': (e, next) => Effect.andThen(updateTurns(HashSet.add, e.agentId), next(e)),
+                'turn.complete': (e, next) => Effect.andThen(updateTurns(HashSet.remove, e.agentId), next(e)),
+            },
+            ...all.flatMap(({ hooks }) =>
+                Array.fromNullishOr(hooks).map((table) =>
+                    Struct.evolve(Struct.omit(table, ['turn.step']), {
+                        'classic.Stop': (hook) => (hook === undefined ? undefined : dedupeStopBlock(hook, blocked)),
+                        'classic.SubagentStop': (hook) => (hook === undefined ? undefined : dedupeStopBlock(hook, blocked)),
+                    }),
+                ),
+            ),
+        ],
+        tools: Record.map(Record.fromEntries(all.flatMap((item) => Record.toEntries(item.tools ?? {}))), ({ input, run, ...spec }): CompiledTool<Layer.Success<L | L2> | Provided> => {
+            const decode = Schema.decodeUnknownEffect(input);
+            return {
+                spec: { ...spec, inputSchema: Tool.getJsonSchemaFromSchema(input) },
+                run: (e, next) => Effect.flatMap(decode(Struct.omit(e, ['tool', 'tool_use_id', 'agentId', 'requestMeta'])), (decoded) => run(decoded, e, next)),
+            };
+        }),
+        agents: Record.fromEntries(all.flatMap((item) => Record.toEntries(item.agents ?? {}))),
+        live: MutableRef.make(Option.none()),
+        observedTheme: MutableRef.make<ThemeObservation>([0, Option.none()]),
+        ...Struct.pick(mod, ['band', 'render']),
+    };
+    const turnSteps = all.flatMap(({ hooks }) => Array.fromNullishOr(hooks?.['turn.step']));
     const registrations = {
         'session.start': () => {
             on('session.start', ($, e, next) => serveHook($, state, e, next)).catch(recoverHook);
@@ -343,114 +405,111 @@ function registerHooks<R, S>(on: On, state: MountState<R, S>) {
         'ui.select': () => {
             on('ui.select', { plugin: '*' }, ($, e, next) => serveHook($, state, e, next)).catch(recoverHook);
         },
-    } satisfies Record<Exclude<keyof NonNullable<Mod['hooks']>, 'turn.step'>, () => void>;
+    } satisfies Record<HookEventName, () => void>;
     Record.keys(registrations)
         .filter((event) => state.tables.some((table) => table[event] !== undefined))
         .forEach((event) => {
             registrations[event]();
         });
-}
-
-function mount<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>>(on: On, mod: Mod<A, S, T>): void;
-function mount<A = never, B = never, S = never, T extends ToolsFor<A | B> = ToolsFor<A | B>, T2 extends ToolsFor<A | B> = ToolsFor<A | B>>(on: On, mod: FirstMod<A, B, S, T>, second: ExtraMod<A, B, T2>): void;
-function mount<A = never, B = never, C = never, S = never, T extends ToolsFor<A | B | C> = ToolsFor<A | B | C>, T2 extends ToolsFor<A | B | C> = ToolsFor<A | B | C>, T3 extends ToolsFor<A | B | C> = ToolsFor<A | B | C>>(
-    on: On,
-    mod: FirstMod<A, B | C, S, T>,
-    second: ExtraMod<A | C, B, T2>,
-    third: ExtraMod<A | B, C, T3>,
-): void;
-function mount<A = never, B = never, C = never, D = never, S = never, T extends ToolsFor<A | B | C | D> = ToolsFor<A | B | C | D>, T2 extends ToolsFor<A | B | C | D> = ToolsFor<A | B | C | D>, T3 extends ToolsFor<A | B | C | D> = ToolsFor<A | B | C | D>, T4 extends ToolsFor<A | B | C | D> = ToolsFor<A | B | C | D>>(
-    on: On,
-    mod: FirstMod<A, B | C | D, S, T>,
-    second: ExtraMod<A | C | D, B, T2>,
-    third: ExtraMod<A | B | D, C, T3>,
-    fourth: ExtraMod<A | B | C, D, T4>,
-): void;
-function mount<L extends Hooks['LayerInput'] = Layer.Layer<never>, L2 extends Hooks['LayerInput'] = Layer.Layer<never>, S = never>(
-    on: On,
-    mod: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
-    ...mods: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[]
-): void;
-function mount<L extends Hooks['LayerInput'] = Layer.Layer<never>, L2 extends Hooks['LayerInput'] = Layer.Layer<never>, S = never>(
-    on: On,
-    mod: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
-    ...mods: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[]
-): void {
-    const blocked = Ref.makeUnsafe(HashSet.empty<readonly [string | undefined, string]>());
-    const combined = Mod.combine(guardStopHooks(mod, blocked), ...mods.map((extra) => guardStopHooks(extra, blocked)));
-    const disposeLive = blocked.pipe(
-        Ref.set(HashSet.empty()),
-        Effect.andThen(
-            Effect.suspend(() =>
-                state.live.pipe(
-                    MutableRef.getAndSet(Option.none()),
-                    Option.map(({ runtime }) => runtime.disposeEffect),
-                    Effect.transposeOption,
-                ),
-            ),
-        ),
-    );
-    const updateTurns = (change: (agent: Option.Option<string>) => (held: HashSet.HashSet<Option.Option<string>>) => HashSet.HashSet<Option.Option<string>>, agentId: string | undefined) =>
-        state.live.pipe(
-            MutableRef.get,
-            Option.map(({ turns }) => SubscriptionRef.update(turns, change(Option.fromUndefinedOr(agentId)))),
-            Effect.transposeOption,
-        );
-    const state: MountState<Layer.Success<L | L2>, S> = {
-        layer: combined.layer,
-        tables: [
-            {
-                'session.start': (e, next) => next(e),
-                'session.end': (e, next) => Effect.ensuring(next(e), disposeLive),
-                'session.compact': (e, next) =>
-                    Effect.tap(next(e), (result) =>
-                        state.live.pipe(
-                            MutableRef.get,
-                            Option.filter(() => e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined),
-                            Option.map(({ ui }) => ui.compact),
-                            Effect.transposeOption,
-                        ),
-                    ),
-                'turn.start': (e, next) => Effect.andThen(updateTurns(HashSet.add, e.agentId), next(e)),
-                'turn.complete': (e, next) => Effect.andThen(updateTurns(HashSet.remove, e.agentId), next(e)),
-            },
-            Struct.omit(combined.hooks, ['turn.step']),
-        ],
-        tools: Record.map(combined.tools ?? {}, (tool) => compileTool<Layer.Success<L | L2> | Hooks['Provided']>(tool)),
-        agents: combined.agents ?? {},
-        live: MutableRef.make(Option.none()),
-        observedTheme: MutableRef.make<ThemeObservation>([0, Option.none()]),
-        ...(combined.render === undefined ? {} : { render: combined.render }),
-        ...(combined.band === undefined ? {} : { band: combined.band }),
-    };
-    const routes = createDeclaredRoutes(state.tools, state.agents);
-    registerHooks(on, state);
     on('theme.*', ($, e, next) => {
         const { plugin } = next.origin;
         const observed = next.is('theme.set', e) ? Option.some({ plugin, attributes: e }) : Option.none();
         return plugin === $.plugin.name
             ? next(e)
             : next(e).then((answer) => {
-                  runWhen(answer.deny === undefined, () => recordTheme(state.observedTheme, observed));
+                  runWhen(answer.deny === undefined, () => MutableRef.update(state.observedTheme, ([revision]): ThemeObservation => [revision + 1, observed]));
                   return answer;
               });
     }).catch(recoverHook);
-    Option.match(Option.fromUndefinedOr(combined.hooks['turn.step']), {
-        onNone: Function.constVoid,
-        onSome: (turnStep) => {
-            // @effect-diagnostics-next-line asyncFunction:off
-            on('turn.step', async function* ($, e, next) {
-                return yield* streamTurnStep(e, next, turnStep, startRuntime($, state).runtime);
-            });
-        },
+    runWhen(Array.isReadonlyArrayNonEmpty(turnSteps), () => {
+        // @effect-diagnostics-next-line asyncFunction:off
+        on('turn.step', async function* ($, e, next) {
+            const failed = (stage: string) => (cause: unknown) => (Cause.isUnknownError(cause) ? cause : new Cause.UnknownError(cause, `${next.event} ${stage} failed`));
+            const reply = ({ answer, toolUses }: Pick<TurnStepResult, 'answer' | 'toolUses'>) => {
+                const text = answer === '' ? [] : [{ kind: 'text', index: 0, text: answer } as const];
+                const stopReason = Array.isReadonlyArrayNonEmpty(toolUses) ? 'tool_use' : 'end_turn';
+                return Channel.fromIterable<Chunk<'turn.step'>, TurnStepResult>({
+                    *[Symbol.iterator]() {
+                        yield* text;
+                        yield* toolUses.flatMap(
+                            ({ name, input }, at) =>
+                                [
+                                    { kind: 'tool', index: text.length + at, id: `toolu_${SecureRandom.uuidV7Unsafe().replaceAll('-', '')}`, name },
+                                    { kind: 'input', index: text.length + at, json: Option.getOrElse(encodeJson(input ?? {}), () => '{}') },
+                                ] as const,
+                        );
+                        yield { kind: 'stop', stopReason, usage: null } as const;
+                        return { turnId: e.turnId, index: e.index, answer, toolUses, stopReason, usage: null };
+                    },
+                });
+            };
+            const { runtime } = startRuntime($, state);
+            const scope = Scope.makeUnsafe();
+            const close = Scope.close(scope, Exit.void);
+            const pulled = Channel.contextWith((context: Context.Context<Layer.Success<L | L2> | Provided>) =>
+                turnSteps.reduceRight<TurnStepNext>(
+                    (onward, hook) =>
+                        Object.assign(
+                            attachNextMeta((input: Frozen<Args<'turn.step'>>) => hook(input, onward).pipe(Channel.provideContext(context), Channel.mapError(failed('hook'))), next),
+                            { reply },
+                        ),
+                    Object.assign(
+                        attachNextMeta((input: Frozen<Args<'turn.step'>>) => Channel.fromAsyncIterable(next(input), failed('next')), next),
+                        { reply },
+                    ),
+                )(e),
+            );
+            const read = Channel.toPullScoped(pulled, scope).pipe(
+                Effect.cached,
+                Effect.runSync,
+                Effect.flatten,
+                Effect.map((value): IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>> => ({ done: false, value })),
+                Pull.catchDone((value) => Effect.succeed<IteratorResult<Chunk<'turn.step'>, EventResult<'turn.step'>>>({ done: true, value })),
+                Effect.onExit((exit) => Effect.when(close, Effect.succeed(Exit.isFailure(exit) || exit.value.done === true))),
+            );
+            const generator: AsyncGenerator<Chunk<'turn.step'>, EventResult<'turn.step'>> = {
+                next: () => settle(runtime, read, next.signal),
+                return: (value) => Promise.all([Effect.runPromise(close), value]).then(([, held]) => ({ done: true, value: held })),
+                throw: (error: unknown) => close.pipe(Effect.andThen(Effect.die(error)), Effect.runPromise),
+                [Symbol.asyncIterator]: () => generator,
+                [Symbol.asyncDispose]: () => Effect.runPromise(close),
+            };
+            return yield* generator;
+        });
     });
     runWhen(!Record.isEmptyReadonlyRecord(state.tools), () => {
-        on('tool.run', { tool: new RegExp(`^(?:mcp__(?:(?!__)[^])+__)?(?:${Record.keys(state.tools).map(RegExp.escape).join('|')})$`, 'u') }, ($, e, next) => serveHook($, state, e, next, [{ 'tool.run': routes.toolRun }])).catch(($, e, next) =>
-            failHook($, e, next, { deny: `${e.tool} hook failed: ${next.error.kind}` }),
-        );
+        on('tool.run', { tool: new RegExp(`^(?:mcp__(?:(?!__)[^])+__)?(?:${Record.keys(state.tools).map(RegExp.escape).join('|')})$`, 'u') }, ($, e, next) =>
+            serveHook($, state, e, next, [
+                {
+                    'tool.run': Effect.fnUntraced(function* (input, onward) {
+                        const { plugin } = yield* Engine;
+                        return yield* Option.match(findDeclared(plugin.tools, state.tools, input.tool), {
+                            onNone: () => onward(input),
+                            onSome: ([key, tool]) =>
+                                Effect.catchCause(tool.run(input, onward), (cause) => {
+                                    const squashed = Cause.squash(cause);
+                                    return Effect.as(Effect.logWarning('tool failed', cause).pipe(Effect.annotateLogs({ tool: key })), { deny: `${key}: ${Error.isError(squashed) ? squashed.message : Formatter.format(squashed)}` });
+                                }),
+                        });
+                    }),
+                },
+            ]),
+        ).catch(($, e, next) => failHook($, e, next, { deny: `${e.tool} hook failed: ${next.error.kind}` }));
     });
     runWhen(!Record.isEmptyReadonlyRecord(state.agents), () => {
-        on('agent.offer', { agent: new RegExp(`^(?:[^:]+:)?(?:${Record.keys(state.agents).map(RegExp.escape).join('|')})$`, 'u') }, ($, e, next) => serveHook($, state, e, next, [{ 'agent.offer': routes.agentOffer }])).catch(($, e, next) => failHook($, e, next, { isOffered: false }));
+        on('agent.offer', { agent: new RegExp(`^(?:[^:]+:)?(?:${Record.keys(state.agents).map(RegExp.escape).join('|')})$`, 'u') }, ($, e, next) =>
+            serveHook($, state, e, next, [
+                {
+                    'agent.offer': Effect.fnUntraced(function* (input, onward) {
+                        const { plugin } = yield* Engine;
+                        return yield* Option.match(findDeclared(plugin.agents, state.agents, input.agent), {
+                            onNone: () => onward(input),
+                            onSome: ([, { isOffered }]) => (isOffered || onward.origin.plugin === plugin.name ? onward(input) : Effect.succeed({ isOffered: false })),
+                        });
+                    }),
+                },
+            ]),
+        ).catch(($, e, next) => failHook($, e, next, { isOffered: false }));
     });
     const renderComponents = state.render === undefined ? [] : Struct.keys(Struct.omit(state.render, ['state'])).filter((component) => state.render?.[component] !== undefined);
     runWhen(Array.isReadonlyArrayNonEmpty(renderComponents), () => {
