@@ -18,8 +18,8 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./errors": "./errors.ts",
         "./query": "./query.ts",
-        "./unmatched": "./unmatched.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -27,8 +27,8 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./errors": "./dist/errors.js",
             "./query": "./dist/query.js",
-            "./unmatched": "./dist/unmatched.js",
             "./package.json": "./package.json"
         },
         "access": "public"

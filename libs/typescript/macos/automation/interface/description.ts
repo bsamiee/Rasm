@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { Array, Cause, Effect, Equal, Exit, Filter, Formatter, Function, HashMap, HashSet, Match, Optic, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct, Tuple } from 'effect';
 import { Rpc, RpcGroup } from 'effect/rpc';
 import { Action } from '#/action';
@@ -110,7 +110,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
             const taken = yield* current;
             return yield* taken.id === id ? Effect.void : Unmatched.of({ subject: 'active tool', query: Option.some(id), candidates: [taken.id, taken.label] });
         });
-        const resolve = (to: string) => (listed === undefined ? Effect.succeed(to) : listed.pipe(Effect.flatMap(Unmatched.single('tool', Option.some(to), ({ id, label }: Tool) => [label, id])), Effect.map(Struct.get('id'))));
+        const resolve = (to: string) => (listed === undefined ? Effect.succeed(to) : listed.pipe(Effect.flatMap(Unmatched.single({ subject: 'tool', query: Option.some(to), names: ({ id, label }: Tool) => [label, id] })), Effect.map(Struct.get('id'))));
         const configure = Effect.fnUntraced(function* (key: string, path: Array.NonEmptyReadonlyArray<string>, to: (typeof Operation.cases.press.Type)['to']) {
             if (options === undefined) {
                 return yield* Unmatched.of({ subject: 'tool option', query: Option.some(key) });

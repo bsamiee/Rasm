@@ -6,7 +6,7 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { Upstream } from '@rasm/mcp/upstream';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Duration, Effect, Equivalence, Function, Option, Record, Result, Stream, SubscriptionRef, Tuple } from 'effect';
 import { Host, NetAddress } from 'effect/net';

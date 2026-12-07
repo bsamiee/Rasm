@@ -1,7 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Unmatched } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
-import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
 import type { Installation } from '#/application/installation';
 import { AutomationClient } from '#/client';
@@ -46,8 +46,8 @@ const sameBundle = Equivalence.mapInput(Equivalence.String, hrefOf);
 const currentEntries = Function.memoize(({ listed, kept }: { readonly listed: readonly Application[]; readonly kept: readonly Application[] }) => Array.unionWith(listed, kept, sameBundle));
 const bundleAt = (given: string) => Option.filter(Schema.decodeOption(Location)(given), ({ protocol }) => protocol === 'file:');
 const backgroundOnly = ({ activationPolicy }: Installation) => activationPolicy === 'prohibited';
-const matchesForm = (row: Application, query: string) => Array.containsWith(Query.Equivalence)([row.name, row.identifier, row.url.href], query);
-const matchesAny = (row: Application, query: string) => matchesForm(row, query) || Array.containsWith(Query.Equivalence)([row.product, ...Option.toArray(row.bundleName)], query);
+const matchesForm = (row: Application, query: string) => Array.containsWith(Query.default.equivalence)([row.name, row.identifier, row.url.href], query);
+const matchesAny = (row: Application, query: string) => matchesForm(row, query) || Array.containsWith(Query.default.equivalence)([row.product, ...Option.toArray(row.bundleName)], query);
 const claim = (claiming: readonly Installation[], rows: readonly ApplicationOffer[]): readonly Application[] => {
     const byPrefix = Array.getSomes(claiming.map(Struct.get('claim'))).flatMap((entry) => entry.prefixes.map((prefix) => [prefix, entry] as const));
     return rows.map((row) => ({
@@ -71,7 +71,7 @@ const lookup = Effect.fnUntraced(function* <E>(rows: readonly Application[], que
         return Predicate.isTupleOf(attached, 1) ? attached[0] : yield* Unmatched.of({ query: Option.some(query), subject: 'single application', candidates: attached.map(hrefOf) });
     }
     const exact = Array.isReadonlyArrayNonEmpty(listed) ? listed : more.filter((row) => matchesAny(row, query));
-    const ranked = Array.isReadonlyArrayNonEmpty(exact) ? undefined : new Set(Query.rank(query, all, (row) => [row.name]));
+    const ranked = Array.isReadonlyArrayNonEmpty(exact) ? undefined : new Set(Query.default.rank(query, all, (row) => [row.name]));
     const matched = ranked === undefined ? exact : all.filter((row) => ranked.has(row));
     if (Array.isReadonlyArrayEmpty(matched)) {
         return yield* Unmatched.of({ query: Option.some(query), subject: 'application installed or running', candidates: Array.dedupe(all.map(Struct.get('name'))) });

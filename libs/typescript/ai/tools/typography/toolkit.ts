@@ -1,7 +1,7 @@
 import { Report } from '@rasm/agent-report';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { Kerning } from '@rasm/typography/composition/kerning';
 import { Line } from '@rasm/typography/composition/line';
 import { CharacterSets } from '@rasm/typography/font/character-sets';

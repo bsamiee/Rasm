@@ -1,6 +1,6 @@
 import { HostError } from '@rasm/object-model/host-error';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { Array, Cause, Context, Effect, Layer, Option, Predicate, Schema, SchemaTransformation, type Scope, String } from 'effect';
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc';
 

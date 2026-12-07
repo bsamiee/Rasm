@@ -8,7 +8,7 @@ import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layer as dns } from '@effect/platform-node/NodeDns';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerHttpServices, make as makeServer } from '@effect/platform-node/NodeHttpServer';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/node';
 import { Array, Cause, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, type PlatformError, Record, Schema, Stream, String } from 'effect';
 import { McpClient, type McpProtocol, McpSchema, type McpServer } from 'effect/ai';
@@ -168,7 +168,7 @@ const runToolCall = <R>(name: string, version: string, folders: Effect.Effect<Cl
         function* ({ tool: target, given, handle, address }: { readonly tool: string; readonly given: Record.ReadonlyRecord<string, Schema.Json>; readonly handle: Option.Option<string>; readonly address: Option.Option<Host.HostPort> }) {
             const hostPort = yield* Effect.fromOption(address, () => new Cause.NoSuchElementError('no server address, set --listen'));
             const [client, { cache }, files] = yield* Effect.all([connectClient(name, version)(hostPort), folders, FileSystem.FileSystem]);
-            const tool = yield* Unmatched.single(yield* client.listTools(), 'tool', Option.some(target), (each) => [each.name]);
+            const tool = yield* Unmatched.single(yield* client.listTools(), { subject: 'tool', query: Option.some(target), names: (each) => [each.name] });
             const result = yield* client.callTool({ tool, arguments: { ...given, ...Record.getSomes({ handle }) } });
             const text = (yield* Effect.forEach(result.content, formatContentBlock(saveResultBlock(files, cache(name, 'results'), tool.name)))).join('\n');
             return yield* result.isError === true ? CliError.UserError.make({ cause: result, userMessage: text }) : Console.log(text);

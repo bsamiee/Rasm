@@ -1,7 +1,7 @@
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { HostError } from '@rasm/object-model/host-error';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import type { Panel } from 'adobe:indesign';
 import { Array, Cause, Effect, Equal, Formatter, Match, Option, Predicate, pipe, Result, Schema } from 'effect';
 import { InDesign } from '#/scripting/application';

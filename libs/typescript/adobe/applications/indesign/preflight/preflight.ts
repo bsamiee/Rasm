@@ -1,5 +1,5 @@
 import { HostError } from '@rasm/object-model/host-error';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import type { Document, PreflightAggregatedError, PreflightProcess } from 'adobe:indesign';
 import { Array, Effect, flow, Option, Predicate, Record, Result, String, Struct } from 'effect';
 import type { Issue } from '#/preflight/records.shared';
@@ -37,7 +37,7 @@ const preflight = Effect.fn('preflight')(function* (targets: readonly Document[]
             const profiles = [...app.preflightProfiles.everyItem().getElements(), ...target.preflightProfiles.everyItem().getElements()];
             const live = preflightOff ? Option.none() : Option.some(target.activeProcess);
             const requested = Option.orElse(profile, () => Option.flatMapNullishOr(live, Struct.get('appliedProfile'))).pipe(Option.getOrElse(() => preflightWorkingProfile));
-            const chosen = yield* Predicate.isString(requested) ? Unmatched.single(profiles, 'preflight profile', Option.some(requested), (each) => [each.name]) : Effect.succeed(requested);
+            const chosen = yield* Predicate.isString(requested) ? Unmatched.single(profiles, { subject: 'preflight profile', query: Option.some(requested), names: (each) => [each.name] }) : Effect.succeed(requested);
             const refused = HostError.refused(`preflight of ${target.toSpecifier()} under ${chosen.name}`);
             const finished = Option.isNone(profile) ? Option.flatMap(live, flow(readAggregated, Result.getSuccess)) : Option.none();
             const waited = Effect.acquireRelease(Effect.try({ try: () => app.preflightProcesses.add(target, chosen), catch: refused }), (process) => Effect.orDie(Effect.try({ try: () => process.remove(), catch: refused }))).pipe(

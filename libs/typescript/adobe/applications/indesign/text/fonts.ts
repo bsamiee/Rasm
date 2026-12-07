@@ -1,6 +1,6 @@
 import { HostError } from '@rasm/object-model/host-error';
+import { Unmatched } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
-import { Unmatched } from '@rasm/search/unmatched';
 import { UxpHost } from '@rasm/uxp/host';
 import type { Document, FindChangeTextOption, FindTextPreference, Font } from 'adobe:indesign';
 import { Array, Effect, Equal, Equivalence, Function, Number, Option, Predicate, Record, Result, Struct } from 'effect';
@@ -26,7 +26,7 @@ const fonts = InDesign.use(({ app, FontStatus }) => {
                 font: (): Font => app.fonts.item(index),
             }));
             const candidates = [...installed, ...Array.flatMap(app.documents.everyItem().getElements(), listMissing)];
-            return (name: string): Effect.Effect<Font, Unmatched> => Effect.map(Unmatched.single(candidates, 'font', Option.some(name), Struct.get('names')), ({ font }) => font());
+            return (name: string): Effect.Effect<Font, Unmatched> => Effect.map(Unmatched.single(candidates, { subject: 'font', query: Option.some(name), names: Struct.get('names') }), ({ font }) => font());
         },
         catch: HostError.refused('fonts'),
     });
@@ -40,7 +40,7 @@ const fontRecord = Effect.fnUntraced(function* (face: Font) {
     const styled = yield* Effect.try({
         try: () =>
             Array.flatMap(open, (document) => [...document.allParagraphStyles, ...document.allCharacterStyles])
-                .filter(({ appliedFont, fontStyle }) => Predicate.isString(fontStyle) && Option.exists(Option.fromNullishOr(Predicate.isString(appliedFont) ? appliedFont : appliedFont?.fontFamily), (family) => Query.Equivalence(`${family}\t${fontStyle}`, face.name)))
+                .filter(({ appliedFont, fontStyle }) => Predicate.isString(fontStyle) && Option.exists(Option.fromNullishOr(Predicate.isString(appliedFont) ? appliedFont : appliedFont?.fontFamily), (family) => Query.default.equivalence(`${family}\t${fontStyle}`, face.name)))
                 .map((each) => each.toSpecifier()),
         catch: HostError.refused(`uses of ${face.name}`),
     });

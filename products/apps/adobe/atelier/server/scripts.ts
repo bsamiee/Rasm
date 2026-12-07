@@ -12,7 +12,7 @@ import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { HostError } from '@rasm/object-model/host-error';
 import type { Peer } from '@rasm/rpc/peer';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
 import { UxpPeer } from '@rasm/uxp/peer';

@@ -1,6 +1,6 @@
 import type { Action } from '@rasm/macos-automation/action';
 import { HostError } from '@rasm/object-model/host-error';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { app, constants } from 'adobe:photoshop';
 import { Array, Effect, Match, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { SelectionType, ToolType } from 'photoshop/dom/Constants';

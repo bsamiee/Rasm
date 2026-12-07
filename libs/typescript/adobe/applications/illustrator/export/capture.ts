@@ -1,6 +1,6 @@
 import { HostError } from '@rasm/object-model/host-error';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import type { File } from 'adobe:uxp';
 import { Array, Effect, Option, Schema } from 'effect';
 import { Illustrator } from '#/scripting/application';

@@ -1,5 +1,5 @@
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { Array, Cause, Effect, flow, Formatter, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Notifications } from '#/events/notifications';
 import { Photoshop } from '#/scripting/application';

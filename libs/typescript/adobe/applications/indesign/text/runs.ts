@@ -1,5 +1,5 @@
 import { HostError } from '@rasm/object-model/host-error';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import type { Text, TextDefault, TextStyleRange } from 'adobe:indesign';
 import { Effect, Option, Predicate } from 'effect';
 import { InDesign } from '#/scripting/application';

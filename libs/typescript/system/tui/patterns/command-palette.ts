@@ -18,7 +18,7 @@ const Event = UiSchema.TaggedEnum({ Executed: { id: Schema.String }, Dismissed: 
 const clampCursor = (cursor: number, length: number): number => (length <= 0 ? 0 : Math.max(0, Math.min(length - 1, cursor)));
 
 const rank = (query: string, commands: readonly Command[]): readonly Command[] =>
-    Query.rank(
+    Query.default.rank(
         query,
         commands.filter((command) => command.disabled !== true),
         (command) => [command.title, ...(command.category === undefined ? [] : [command.category]), ...(command.keywords ?? [])],

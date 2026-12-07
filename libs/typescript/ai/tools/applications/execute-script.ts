@@ -2,7 +2,7 @@ import { Report } from '@rasm/agent-report';
 import type { Action } from '@rasm/macos-automation/action';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { Context, Effect, Formatter, Option, Predicate, Result, type Schema, Struct, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Target } from '#/target';

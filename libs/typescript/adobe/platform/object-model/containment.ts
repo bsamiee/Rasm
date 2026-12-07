@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { Array, Effect, Function, Iterable, Option, Predicate, Record, Result, type Schema, String, Struct, UndefinedOr } from 'effect';
 import { Specifier } from '#/specifier';
 

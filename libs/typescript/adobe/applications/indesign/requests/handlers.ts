@@ -1,6 +1,6 @@
 import { HostError } from '@rasm/object-model/host-error';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import type { InDesignDOMObject } from 'adobe:indesign';
 import { Array, Cause, Effect, Function, flow, Match, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { exportable, exportPng } from '#/export/png';

@@ -1,5 +1,5 @@
+import { Unmatched } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
-import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Deferred, Effect, Equal, Exit, Function, flow, Match, MutableHashMap, Number, Option, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { create } from 'fontkit';
@@ -95,9 +95,9 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
         const fvars = yield* Effect.forEach(fonts, (sfnt) => Tables.snapshot(sfnt, ['fvar'], subject)).pipe(Effect.flatMap((rawFvars) => Schema.decodeUnknownEffect(MemberFvars)(rawFvars, { errors: 'all' })));
         const members = Array.zip(fonts, fvars).map(([sfnt, { fvar }], index) => Member.of(blob, sfnt, fvar.instance, index));
         const rows = members.flatMap(Struct.get('rows'));
-        const namedRow = Option.flatMap(selection, (wanted) => Array.findFirst(rows, flow(Struct.get('keys'), Array.containsWith(Query.Equivalence)(wanted))));
+        const namedRow = Option.flatMap(selection, (wanted) => Array.findFirst(rows, flow(Struct.get('keys'), Array.containsWith(Query.default.equivalence)(wanted))));
         const { member: chosen, variations: selectedVariations } = yield* Option.match(selection, {
-            onNone: () => Unmatched.single(members, 'face in collection', Option.none(), ({ base, index }) => [Option.getOrElse(base.names.postscriptName, Function.constant(`face ${index}`))]).pipe(Effect.map((member) => ({ member, variations: member.base.variations }))),
+            onNone: () => Unmatched.single(members, { subject: 'face in collection', names: ({ base, index }) => [Option.getOrElse(base.names.postscriptName, Function.constant(`face ${index}`))] }).pipe(Effect.map((member) => ({ member, variations: member.base.variations }))),
             onSome: (wanted) =>
                 Effect.fromOption(namedRow).pipe(
                     Effect.catch(() => Member.generated(members, wanted)),

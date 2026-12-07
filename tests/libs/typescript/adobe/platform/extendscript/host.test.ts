@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { Completion } from '@rasm/extendscript/completion';
 import { ExtendScriptHost } from '@rasm/extendscript/host';
 import { HostError } from '@rasm/object-model/host-error';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { Arbitrary, Cause, Effect, flow, Option, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

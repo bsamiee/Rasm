@@ -6,8 +6,8 @@ import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Server } from '@rasm/mcp/server';
+import { Unmatched } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
-import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Cause, Context, DateTime, Effect, Function, HashMap, HashSet, Match, Option, Order, Predicate, pipe, Record, Result, Schema, String, Struct } from 'effect';
 import type { Rpc, RpcGroup } from 'effect/rpc';
 import type { Target } from '#/target';
@@ -90,7 +90,7 @@ const formatValue =
         );
 const split = (at: string) => {
     const segments = String.split(at, '>').map(String.trim).filter(String.isNonEmpty);
-    const tests = Array.dropRight(segments, 1).map((segment) => Query.containsWords(segment));
+    const tests = Array.dropRight(segments, 1).map((segment) => Query.default.containsWords(segment));
     return {
         last: Option.getOrElse(Array.last(segments), () => ''),
         descends: (above: readonly string[]) => Array.isReadonlyArrayEmpty(above.reduce((left, held) => (Option.exists(Array.head(left), (test) => test(held)) ? Array.drop(left, 1) : left), tests)),
@@ -205,16 +205,16 @@ const seek = (read: InterfaceIndex, at: string, recalled: Option.Option<ReturnTy
         onNone: () => {
             const { last, descends } = split(at);
             const pools: readonly (readonly Node[])[] = [nodes, ...Option.toArray(recalled).map((map) => map.nodes)];
-            const tiers = Array.cartesian(pools, [(name: string) => Query.Equivalence(name, last), Query.containsWords(last)]);
+            const tiers = Array.cartesian(pools, [(name: string) => Query.default.equivalence(name, last), Query.default.containsWords(last)]);
             const found = Array.findFirst(tiers, ([pool, test]) =>
                 Option.liftPredicate(
                     pool.filter((each) => Option.exists(each.name, test) && descends(each.above)),
                     Array.isReadonlyArrayNonEmpty,
                 ),
             );
-            const sectioned = nodes.flatMap((each) => (each.element._tag === 'control' && each.element.section !== undefined && Query.Equivalence(each.element.section, last) && descends(Array.dropRight(each.above, 1)) ? byRef.pipe(HashMap.get(Array.lastNonEmpty(each.containers).ref), Option.toArray) : []));
+            const sectioned = nodes.flatMap((each) => (each.element._tag === 'control' && each.element.section !== undefined && Query.default.equivalence(each.element.section, last) && descends(Array.dropRight(each.above, 1)) ? byRef.pipe(HashMap.get(Array.lastNonEmpty(each.containers).ref), Option.toArray) : []));
             const candidates = Option.getOrElse(found, (): readonly Node[] => [...new Set(sectioned)]);
-            const nearest = () => Query.rank(last, pools.flat(), ({ name }) => Option.toArray(name));
+            const nearest = () => Query.default.rank(last, pools.flat(), ({ name }) => Option.toArray(name));
             return Array.match(candidates, { onEmpty: () => miss('control, option, or container', nearest()), onNonEmpty: (several) => (Predicate.isTupleOf(several, 1) ? Result.succeed(several[0]) : miss('single control, option, or container', several)) });
         },
     });
@@ -222,7 +222,7 @@ const seek = (read: InterfaceIndex, at: string, recalled: Option.Option<ReturnTy
 const find = (read: InterfaceIndex, query: string, kind: Option.Option<(typeof Element.cases.control.Type)['kind']>, among: readonly Node[] = [...walk(read).nodes, ...remember(read).nodes]) => {
     const { last, descends } = split(query);
     const kept = among.filter((each) => descends(each.above) && (Option.isNone(kind) || (each.element._tag === 'control' && Option.contains(kind, each.element.kind))));
-    const ranked = Query.rank(last, kept, (each) => [
+    const ranked = Query.default.rank(last, kept, (each) => [
         ...Array.getSomes([each.name, each.value]),
         ...Match.value(each).pipe(
             Match.when({ live: true }, ({ element }) => [...Array.fromNullishOr(element.help), ...(element._tag === 'control' ? (element.labels ?? []) : [])]),
@@ -266,7 +266,7 @@ const resolve = (read: InterfaceIndex, at: string): ReturnType<typeof seek> => {
     return Option.match(known, {
         onNone: either,
         onSome: (found) => {
-            const live = walk(read).nodes.filter(({ path }) => Option.exists(path, (title) => Query.Equivalence(title, at)));
+            const live = walk(read).nodes.filter(({ path }) => Option.exists(path, (title) => Query.default.equivalence(title, at)));
             const reachable = found.live || !Option.contains(found.path, at) || Result.isSuccess(open(read, found)) ? [] : remember(read).nodes.filter((node) => Option.contains(node.path, at) && Result.isSuccess(open(read, node)));
             return Option.match(Option.firstSomeOf([Option.map(Option.liftPredicate(live, Predicate.isTupleOf(1)), ([only]) => only), Option.map(Option.liftPredicate(reachable, Predicate.isTupleOf(1)), ([only]) => only)]), { onNone: () => Result.succeed(found), onSome: Result.succeed });
         },

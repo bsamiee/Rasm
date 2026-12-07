@@ -1,6 +1,6 @@
 import { HostError } from '@rasm/object-model/host-error';
 import type { Specifier } from '@rasm/object-model/specifier';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import { app } from 'adobe:photoshop';
 import type { File } from 'adobe:uxp';

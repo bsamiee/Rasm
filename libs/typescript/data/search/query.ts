@@ -1,15 +1,6 @@
 import UFuzzy from '@leeoniya/ufuzzy';
 import { Digits } from '@rasm/format/digits';
-import { Array, Data, Equivalence, Function, HashSet, Option, Order, Predicate, Result, String } from 'effect';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Span = readonly [start: number, end: number];
-
-interface ContainsWords {
-    (phrase: string): (text: string) => boolean;
-    (text: string, phrase: string): boolean;
-}
+import { Array, Data, Equivalence, Function, Option, Order, type Predicate } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,7 +9,7 @@ class Query extends Data.Class<{
     readonly sensitivity?: Intl.CollatorOptions['sensitivity'];
     readonly outOfOrder?: number;
 }> {
-    // --- [CACHES]
+    // --- [INTL]
 
     static readonly #collator = Function.memoize((self: Query) => new Intl.Collator(self.locales, { usage: 'search', sensitivity: self.sensitivity ?? 'base', ignorePunctuation: true }));
     static readonly #sortCollator = Function.memoize((self: Query) => new Intl.Collator(self.locales, { usage: 'sort', sensitivity: self.sensitivity ?? 'base', numeric: true }));
@@ -28,13 +19,13 @@ class Query extends Data.Class<{
             new UFuzzy({
                 intraMode: 1,
                 unicode: true,
-                interSplit: globalThis.String.raw`[^\p{L}\p{Nd}']+`,
-                interBound: globalThis.String.raw`[^\p{L}\p{Nd}]`,
-                intraSplit: globalThis.String.raw`\p{Ll}\p{Lu}`,
-                intraBound: globalThis.String.raw`\p{L}\p{Nd}|\p{Nd}\p{L}|\p{Ll}\p{Lu}`,
-                intraChars: globalThis.String.raw`[\p{L}\p{Nd}']`,
-                toLower: String.toLowerCase,
-                toUpper: String.toUpperCase,
+                interSplit: String.raw`[^\p{L}\p{Nd}']+`,
+                interBound: String.raw`[^\p{L}\p{Nd}]`,
+                intraSplit: String.raw`\p{Ll}\p{Lu}`,
+                intraBound: String.raw`\p{L}\p{Nd}|\p{Nd}\p{L}|\p{Ll}\p{Lu}`,
+                intraChars: String.raw`[\p{L}\p{Nd}']`,
+                toLower: (text) => text.toLowerCase(),
+                toUpper: (text) => text.toUpperCase(),
                 compare: self.order,
             }),
     );
@@ -42,13 +33,7 @@ class Query extends Data.Class<{
     // --- [DEFAULTS]
 
     static readonly default = new Query({});
-    static readonly Equivalence = Query.default.equivalence;
-    static readonly Order = Query.default.order;
     static readonly fold = (text: string): string => Digits.fold(text.normalize('NFKD').replaceAll(/\p{M}/gu, ''));
-    static readonly words = Query.default.words;
-    static readonly containsWords = Query.default.containsWords;
-    static readonly index = Query.default.index;
-    static readonly rank = Query.default.rank;
 
     // --- [OPERATIONS]
 
@@ -59,94 +44,59 @@ class Query extends Data.Class<{
             .filter(({ isWordLike }) => isWordLike === true)
             .map(({ segment }) => segment)
             .toArray();
-    readonly containsWords: ContainsWords = makeContainsWords(this.equivalence, this.words);
+    readonly containsWords = (phrase: string): Predicate.Predicate<string> => {
+        const wanted = this.words(phrase);
+        const holds = Array.containsWith(Equivalence.Array(this.equivalence))(wanted);
+        return (text) => Array.isReadonlyArrayNonEmpty(wanted) && (this.equivalence(text, phrase) || holds(Array.window(this.words(text), wanted.length)));
+    };
     readonly index = <A>(candidates: readonly A[], names: (candidate: A) => readonly string[]) => {
         const entries = candidates.flatMap((item, owner) => names(item).map((name) => ({ owner, item, name })));
         const haystack = entries.map(({ name }) => Query.fold(name));
-        const limit = this.outOfOrder ?? 3;
-        const search = (query: string): readonly { readonly hit: number; readonly raw: readonly number[] | undefined }[] => {
-            const runFuzzy = () => {
-                const [filtered, info, order] = Query.#fuzzy(this).search(haystack, Query.fold(query), limit, Number.POSITIVE_INFINITY);
-                return Option.fromNullOr(filtered).pipe(
-                    Option.filter((hits) => Array.isReadonlyArrayNonEmpty(hits)),
-                    Option.match({
-                        onNone: Array.empty,
-                        onSome: (hits) => (info === null ? hits.map((hit) => ({ hit, raw: undefined })) : order.map((position) => ({ hit: Array.getUnsafe(info.idx, position), raw: Array.getUnsafe(info.ranges, position) }))),
-                    }),
-                );
-            };
-            return Array.isReadonlyArrayNonEmpty(entries) ? runFuzzy() : [];
+        const found = (query: string) => {
+            const needle = Query.fold(query).replaceAll(/(?<=^|\s)-+/gu, '');
+            const search = (outOfOrder: number) => Query.#fuzzy(this).search(haystack, needle, outOfOrder, Number.POSITIVE_INFINITY);
+            const permuted = search(this.outOfOrder ?? 3);
+            const [filtered, info] = permuted;
+            const [kept, ranked, sorted] = info === null && Array.isReadonlyArrayNonEmpty(filtered ?? []) ? search(0) : permuted;
+            const placed = new Set(kept);
+            const hits = [
+                ...(ranked === null ? [] : sorted.map((position) => ({ ...Array.getUnsafe(entries, Array.getUnsafe(ranked.idx, position)), ranges: Array.getUnsafe(ranked.ranges, position) }))),
+                ...(filtered ?? []).filter((hit) => !placed.has(hit)).map((hit) => ({ ...Array.getUnsafe(entries, hit), ranges: Array.empty<number>() })),
+            ];
+            return Map.groupBy(hits, ({ owner }) => owner)
+                .values()
+                .flatMap(Array.take(1))
+                .toArray();
         };
         return {
-            rank: (query: string): readonly A[] => (String.isEmpty(String.trim(query)) ? candidates : Array.dedupe(search(query).map(({ hit }) => Array.getUnsafe(entries, hit).owner)).map((owner) => Array.getUnsafe(candidates, owner))),
-            matches: (query: string): readonly { readonly item: A; readonly name: string; readonly ranges: readonly Span[] }[] =>
-                String.isEmpty(String.trim(query))
-                    ? []
-                    : Array.getSomes(
-                          Array.mapAccum(search(query), HashSet.empty<number>(), (seen, { hit, raw }) => {
-                              const { owner, item, name } = Array.getUnsafe(entries, hit);
-                              return HashSet.has(seen, owner) ? ([seen, Option.none()] as const) : ([HashSet.add(seen, owner), Option.some({ item, name, ranges: resolveMatchRanges(name, raw) })] as const);
-                          })[1],
-                      ),
+            rank: (query: string): readonly A[] => (query.trim() === '' ? candidates : found(query).map(({ item }) => item)),
+            matches: (query: string) =>
+                found(query).map(({ item, name, ranges }) => {
+                    const units = name
+                        .matchAll(/\P{M}\p{M}*/gu)
+                        .flatMap((cluster) => Array.replicate([cluster.index, cluster.index + cluster[0].length] as const, Query.fold(cluster[0]).length))
+                        .toArray();
+                    const spans = Array.chunksOf(ranges, 2).flatMap(([from, to = 0]) =>
+                        Array.get(units, from).pipe(
+                            Option.zipWith(Array.get(units, to - 1), ([start], [, end]) => [start, end] as const),
+                            Option.toArray,
+                        ),
+                    );
+                    return {
+                        item,
+                        name,
+                        ranges: Array.reduce(spans, Array.empty<readonly [start: number, end: number]>(), (merged, [start, end]) =>
+                            Array.matchRight(merged, {
+                                onEmpty: () => [[start, end] as const],
+                                onNonEmpty: (before, [first, last]) => (start <= last ? [...before, [first, Math.max(last, end)] as const] : [...merged, [start, end] as const]),
+                            }),
+                        ),
+                    };
+                }),
         } as const;
     };
-    readonly rank = <A>(query: string, candidates: readonly A[], names: (candidate: A) => readonly string[]): readonly A[] => (String.isEmpty(String.trim(query)) ? candidates : this.index(candidates, names).rank(query));
+    readonly rank = <A>(query: string, candidates: readonly A[], names: (candidate: A) => readonly string[]): readonly A[] => (query.trim() === '' ? candidates : this.index(candidates, names).rank(query));
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const makeContainsWords = (equivalence: Equivalence.Equivalence<string>, words: (text: string) => readonly string[]): ContainsWords => {
-    const sameWords = Equivalence.Array(equivalence);
-    const compile = (phrase: string): ((text: string) => boolean) => {
-        const wanted = words(phrase);
-        return Array.isReadonlyArrayNonEmpty(wanted) ? (text: string) => equivalence(text, phrase) || Array.window(words(text), wanted.length).some((run) => sameWords(run, wanted)) : Function.constFalse;
-    };
-    function contains(phrase: string): (text: string) => boolean;
-    function contains(text: string, phrase: string): boolean;
-    function contains(first: string, second?: string): boolean | ((text: string) => boolean) {
-        return Predicate.isString(second) ? compile(second)(first) : compile(first);
-    }
-    return contains;
-};
-
-const foldCodePointSpans = (name: string): readonly Span[] =>
-    Array.reduce([...name], { offset: 0, spans: Array.empty<Span>() }, ({ offset, spans }, glyph) => {
-        const next = offset + glyph.length;
-        const piece = Query.fold(glyph);
-        const updated =
-            piece.length > 0
-                ? [...spans, ...Array.replicate<Span>([offset, next], piece.length)]
-                : Option.match(Array.last(spans), {
-                      onNone: () => spans,
-                      onSome: ([start]) => [...Array.dropRight(spans, 1), [start, next] as const],
-                  });
-        return { offset: next, spans: updated };
-    }).spans;
-
-const resolveMatchRanges = (name: string, raw: readonly number[] | undefined): readonly Span[] =>
-    Option.fromUndefinedOr(raw).pipe(
-        Option.filter(Array.isReadonlyArrayNonEmpty),
-        Option.match({
-            onNone: Array.empty<Span>,
-            onSome: (pairs) => {
-                const spans = foldCodePointSpans(name);
-                const resolved = Array.filterMap(Array.chunksOf(pairs, 2), ([from, to]) =>
-                    to === undefined || to <= from
-                        ? Result.failVoid
-                        : Option.all([Array.get(spans, from), Array.get(spans, to - 1)]).pipe(
-                              Option.map(([first, last]): Span => [first[0], last[1]]),
-                              Result.fromOption(Function.constVoid),
-                          ),
-                );
-                return Array.reduce(resolved, Array.empty<Span>(), (merged, [start, end]) =>
-                    Option.match(Array.last(merged), {
-                        onNone: () => [[start, end] as const],
-                        onSome: ([previousStart, previousEnd]) => (start <= previousEnd ? [...Array.dropRight(merged, 1), [previousStart, Math.max(previousEnd, end)] as const] : [...merged, [start, end] as const]),
-                    }),
-                );
-            },
-        }),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

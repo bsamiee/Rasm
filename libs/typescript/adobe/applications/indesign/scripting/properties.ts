@@ -1,7 +1,7 @@
 import { encode } from '@rasm/object-model/encoding';
 import { HostError } from '@rasm/object-model/host-error';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { TextStyle } from '@rasm/typography/style/text';
 import { UxpHost } from '@rasm/uxp/host';
 import type { EventListener, FindChangeDropShadowSetting, FindChangeInnerShadowSetting, InDesignDOMObject, MenuAction } from 'adobe:indesign';
@@ -137,7 +137,7 @@ const file = (owner: InDesignDOMObject<unknown>, field: string) =>
 const member = Effect.fnUntraced(function* (kind: string, name: string) {
     const { members, isEnumeration, declared } = yield* InDesign;
     const known = yield* Effect.fromOption(Option.liftPredicate(kind, isEnumeration), () => Unmatched.of({ subject: 'enumeration', query: Option.some(kind), candidates: Record.keys(declared.enumerations) }));
-    return yield* Unmatched.single(members(known), `${kind} member`, Option.some(name), (each) => [each.toString()]);
+    return yield* Unmatched.single(members(known), { subject: `${kind} member`, query: Option.some(name), names: (each) => [each.toString()] });
 });
 const object = Effect.fnUntraced(function* (kind: string, name: string, target: unknown) {
     const host = yield* InDesign;
@@ -146,7 +146,7 @@ const object = Effect.fnUntraced(function* (kind: string, name: string, target: 
     const field = Record.findFirst(fields, ({ array }) => Option.contains(array, kind)).pipe(Option.orElse(() => Record.findFirst(fields, ({ collection: held }) => Option.contains(held, kind))));
     const held = Option.zipWith(document, field, (owner, [named]): unknown => Reflect.get(owner, named));
     const listed = Option.map(held, (items): readonly unknown[] => (collection(items) ? items.everyItem().getElements() : Array.ensure(items)));
-    return yield* Option.match(listed, { onNone: () => Effect.succeed<unknown>(name), onSome: (items) => Unmatched.single(items.filter(host.named), kind, Option.some(name), (each) => [each.toSpecifier(), each.name]) });
+    return yield* Option.match(listed, { onNone: () => Effect.succeed<unknown>(name), onSome: (items) => Unmatched.single(items.filter(host.named), { subject: kind, query: Option.some(name), names: (each) => [each.toSpecifier(), each.name] }) });
 });
 const decode =
     (target: unknown, named: readonly string[]) =>

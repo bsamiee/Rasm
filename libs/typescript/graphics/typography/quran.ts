@@ -1,6 +1,6 @@
 import { AYAH_MARK, ayahMark, type MarkKind, Mushaf } from '@quran.ws/text';
 import { Digits } from '@rasm/format/digits';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { Array, Effect, Equivalence, FileSystem, Number, Option, Order, Record, Schema, Stream, Struct } from 'effect';
 import { Csv } from 'effect/encoding';
 import { ayahsInPart, formatSurahAyah, generatePartBlocks, getListsOfRiwaya, isValidSurah, isValidSurahAyah, partNames, type RiwayaData, type RiwayaName, type SurahAyah, type SurahNames, surahNamesAr, surahNamesEn } from 'quran-meta';
@@ -88,7 +88,7 @@ class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Qura
     static readonly mushaf = Effect.fn('Quran.mushaf')(function* (json: Option.Option<string> = Option.none(), render: Parameters<Mushaf['surahs'][number]['ayahs'][number]['render']>[0] = {}, tables: readonly SurahNames[] = NAMES) {
         const mushaf = yield* Option.match(json, { onNone: () => Effect.tryPromise({ try: () => Mushaf.hafs(), catch: TypographyError.unreadable('bundled Hafs mushaf') }), onSome: (text) => Effect.try({ try: () => Mushaf.fromJson(text), catch: TypographyError.unreadable('mushaf JSON') }) });
         const keys = { bazzi: 'Bazzi', duri: 'Douri', hafs: 'Hafs', qalun: 'Qalun', qunbul: 'Qunbul', shubah: 'Shuba', susi: 'Sousi', warsh: 'Warsh' } as const satisfies Record.ReadonlyRecord<string, RiwayaName>;
-        const [, riwayah] = yield* Unmatched.single(Record.toEntries(keys), 'mushaf key', Option.some(mushaf.key), ([key]) => Array.of(key));
+        const [, riwayah] = yield* Unmatched.single(Record.toEntries(keys), { subject: 'mushaf key', query: Option.some(mushaf.key), names: ([key]) => Array.of(key) });
         return yield* Schema.decodeEffect(Quran)({
             riwayah,
             surahs: mushaf.surahs.map((surah) => {
@@ -115,7 +115,7 @@ class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Qura
 
     readonly #ayahs = new Map(this.surahs.map(({ number, ayahs }) => [number, new Map(ayahs.map((ayah) => [ayah.number, ayah] as const))] as const));
     surah(query: string) {
-        return Unmatched.single(this.surahs, 'surah', Option.some(query), ({ names, number }) => Array.append(names, String(number)));
+        return Unmatched.single(this.surahs, { subject: 'surah', query: Option.some(query), names: ({ names, number }) => Array.append(names, String(number)) });
     }
     ayah(reference: SurahAyah): Effect.Effect<Ayah, Unmatched> {
         const [surah, number] = reference;

@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { Array, Effect, type Function, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -56,7 +56,7 @@ const Declaration = Object.assign(Declared, {
         const entries = [...Record.toEntries(classes), ...Record.toEntries(enumerations)];
         return {
             index: Declared.cases.Index.make(Record.map({ classes: Record.keys(classes), enumerations: Record.keys(enumerations) }, Array.sort(Order.String))),
-            definition: (name: string) => Unmatched.single(entries, 'class or enumeration', Option.some(name), ([key]) => [key]).pipe(Effect.map(([, found]) => (Predicate.isFunction(found) ? found() : found))),
+            definition: (name: string) => Unmatched.single(entries, { subject: 'class or enumeration', query: Option.some(name), names: ([key]) => [key] }).pipe(Effect.map(([, found]) => (Predicate.isFunction(found) ? found() : found))),
         };
     },
 });

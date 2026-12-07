@@ -18,7 +18,7 @@ import { PeerTools } from '@rasm/mcp/peer-tools';
 import { Upstream } from '@rasm/mcp/upstream';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Peer } from '@rasm/rpc/peer';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/node';
 import { TypographyTools } from '@rasm/typography-tools';
 import { UxpPeer } from '@rasm/uxp/peer';
@@ -44,7 +44,7 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
         <Sub extends Rpc.Any>(row: { readonly url: URL; readonly name: string }, group: RpcGroup.RpcGroup<Sub>) =>
         (peer: Connected) =>
             UxpPeer.runsIn(row)(peer.identity) && peer.serves(group);
-    const pick = (holds: Predicate.Predicate<Connected>, subject: string) => links.peers.pipe(Effect.map(Array.filter(holds)), Effect.flatMap(Unmatched.single(subject, Option.none(), ({ key }) => [key])));
+    const pick = (holds: Predicate.Predicate<Connected>, subject: string) => links.peers.pipe(Effect.map(Array.filter(holds)), Effect.flatMap(Unmatched.single({ subject, names: ({ key }) => [key] })));
     const typesetter = Target.current.pipe(
         Effect.flatMap(({ row }) => pick(matching(row, Typeset.Rpcs), `linked plugin of ${row.name} serving typesetting`)),
         Effect.provide(built),

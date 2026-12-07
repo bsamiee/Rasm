@@ -17,7 +17,7 @@ const KEY = location.hash.slice(1);
 const acts = Effect.runSync(Queue.unbounded<Act>());
 const tabOf = new Map<Element, chrome.tabs.Tab>();
 const indexed = Effect.promise(() => import('@rasm/search/query')).pipe(
-    Effect.map(({ Query }) => Query.index([...tabOf], ([, one]) => [one.title ?? '', hostname(one)])),
+    Effect.map(({ Query }) => Query.default.index([...tabOf], ([, one]) => [one.title ?? '', hostname(one)])),
     Effect.cached,
     Effect.runSync,
 );

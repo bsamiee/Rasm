@@ -1,6 +1,6 @@
 import { HostError } from '@rasm/object-model/host-error';
 import type { Specifier } from '@rasm/object-model/specifier';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/search/errors';
 import type { File } from 'adobe:uxp';
 import { Array, Effect, Option, Path } from 'effect';
 import { Premiere, snapshot } from '#/scripting/application';
