@@ -1,7 +1,8 @@
 import { cp } from 'node:fs/promises';
+import { extname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Effect, FileSystem, Path, PathFilter, Schema } from 'effect';
+import { Array, Cause, Effect, FileSystem, PathFilter, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -20,27 +21,24 @@ const packYak = executor(
     }).annotate({
         description: "Builds a Rhino Yak archive from the project's publish directory for its supported MSBuild platforms",
     }),
-    function* ({ source, outputPath, platform, __unparsed__: words }, { root }) {
-        const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-        const [sourceDir, destination] = [path.resolve(root, source), path.resolve(root, outputPath)];
-        const hasManifest = yield* Effect.match(fs.stat(path.join(sourceDir, 'manifest.yml')), { onFailure: () => false, onSuccess: ({ type }) => type === 'File' });
-        yield* hasManifest ? Effect.void : Effect.fail(new Cause.NoSuchElementError(`${sourceDir}: manifest.yml missing in publish output`));
+    function* ({ source, outputPath, platform, __unparsed__ }, { root }) {
+        const fs = yield* FileSystem.FileSystem;
+        const published = resolve(root, source);
+        const destination = resolve(root, outputPath);
+        yield* fs.stat(join(published, 'manifest.yml')).pipe(
+            Effect.filterOrFail(({ type }) => type === 'File'),
+            Effect.mapError(() => new Cause.NoSuchElementError(`${published}: manifest.yml missing in publish output`)),
+        );
         const stage = yield* fs.makeTempDirectoryScoped();
         yield* Effect.tryPromise({
-            try: () => cp(sourceDir, stage, { recursive: true, dereference: true, filter: (at) => path.extname(at).toLowerCase() !== '.yak' }),
-            catch: (cause) => new Cause.UnknownError(cause, `Failed to stage Yak package from ${sourceDir}`),
+            try: () => cp(published, stage, { recursive: true, dereference: true, filter: (at) => extname(at).toLowerCase() !== '.yak' }),
+            catch: (cause) => new Cause.UnknownError(cause, `Failed to stage Yak package from ${published}`),
         });
-        yield* run(['yak', 'build', ...(platform === 'any' ? [] : ['--platform', platform]), ...words], { cwd: stage });
-        const archives = yield* fs.glob(YAK_ARCHIVES, { root: stage });
-        return yield* Array.match(archives, {
-            onEmpty: () => Effect.fail(new Cause.NoSuchElementError(`yak build wrote no .yak archive from ${source}`)),
-            onNonEmpty: Effect.fnUntraced(function* (built) {
-                yield* fs.makeDirectory(destination, { recursive: true });
-                const earlier = yield* fs.glob(YAK_ARCHIVES, { root: destination });
-                yield* Effect.forEach(earlier, (file) => fs.remove(path.join(destination, file)), { concurrency: 'unbounded', discard: true });
-                yield* Effect.forEach(built, (file) => fs.copyFile(path.join(stage, file), path.join(destination, file)), { concurrency: 'unbounded', discard: true });
-            }),
-        });
+        yield* run(['yak', 'build', ...(platform === 'any' ? [] : ['--platform', platform]), ...__unparsed__], { cwd: stage });
+        const built = yield* fs.glob(YAK_ARCHIVES, { root: stage }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`yak build wrote no .yak archive from ${source}`)));
+        yield* fs.makeDirectory(destination, { recursive: true });
+        yield* fs.glob(YAK_ARCHIVES, { root: destination }).pipe(Effect.flatMap(Effect.forEach((archive) => fs.remove(join(destination, archive)), { concurrency: 'unbounded', discard: true })));
+        yield* Effect.forEach(built, (archive) => fs.copyFile(join(stage, archive), join(destination, archive)), { concurrency: 'unbounded', discard: true });
     },
 );
 
