@@ -1,8 +1,9 @@
 import { WhatsAppChat, type WhatsAppUpdate } from '@effect/chat-whatsapp';
-import { DateTime, Duration, Effect, Match, Option, Schema, type Scope } from 'effect';
+import { Boolean, DateTime, Duration, Effect, Match, Option, Schema, type Scope } from 'effect';
 import { Chat, type ChatAdapter, type ChatError, ChatThread } from 'effect/chat';
-import { Persistence } from 'effect/persistence';
+import type { Persistence } from 'effect/persistence';
 import { ChatRuntimeError } from '#/error';
+import { BackingStore } from '#/store';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -11,35 +12,26 @@ const isOutsideWindowError = (error: ChatError.ChatError) => error.reason._tag =
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PersistedWindow = Schema.Struct({ lastInboundAt: Schema.DateTimeUtc });
-const PersistedIdentity = Schema.Struct({ phone: Schema.optionalKey(Schema.String), userId: Schema.optionalKey(Schema.String), canonicalThread: ChatThread.ChatThread });
+class PersistedWindow extends Schema.Opaque<PersistedWindow>()(Schema.Struct({ lastInboundAt: Schema.DateTimeUtc })) {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const openStore = Effect.fnUntraced(function* <S extends Schema.Top & { readonly DecodingServices: never }>(storeId: string, schema: S) {
-    const store = yield* (yield* Persistence.BackingPersistence).make(storeId);
-    const fail = ChatRuntimeError.of({ _tag: 'StoreFailure' }, storeId);
-    const decode = Schema.decodeUnknownOption(schema);
-    return {
-        get: (key: string) => store.get(key).pipe(Effect.mapBoth({ onSuccess: (raw) => Option.flatMap(Option.fromUndefinedOr(raw), decode), onFailure: fail })),
-        set: (key: string, value: object, ttl?: Duration.Duration) => store.set(key, value, ttl).pipe(Effect.mapError(fail)),
-        remove: (key: string) => store.remove(key).pipe(Effect.mapError(fail)),
-    };
-});
+class PersistedIdentity extends Schema.Opaque<PersistedIdentity>()(Schema.Struct({ phone: Schema.optionalKey(Schema.String), userId: Schema.optionalKey(Schema.String), canonicalThread: ChatThread.ChatThread })) {}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const CustomerWindow = {
     duration: WINDOW_DURATION,
     make: ({ storeId, enforceLocalWindow = false }: { readonly storeId: string; readonly enforceLocalWindow?: boolean | undefined }) =>
-        Effect.map(openStore(storeId, PersistedWindow), (store) => {
+        Effect.map(BackingStore.open(storeId, PersistedWindow), (store) => {
             const remaining = Effect.fnUntraced(function* (thread: ChatThread.ChatThread) {
                 const decoded = yield* store.get(ChatThread.toString(thread));
-                if (Option.isNone(decoded)) {
-                    return Option.none<Duration.Duration>();
-                }
-                const elapsed = DateTime.distance(decoded.value.lastInboundAt, yield* DateTime.now);
-                return Duration.isLessThan(elapsed, WINDOW_DURATION) ? WINDOW_DURATION.pipe(Duration.subtract(elapsed), Option.some) : Option.none<Duration.Duration>();
+                return yield* Option.match(decoded, {
+                    onNone: () => Effect.succeedNone,
+                    onSome: ({ lastInboundAt }) =>
+                        Effect.map(DateTime.now, (now) => {
+                            const elapsed = DateTime.distance(lastInboundAt, now);
+                            return Duration.isLessThan(elapsed, WINDOW_DURATION) ? WINDOW_DURATION.pipe(Duration.subtract(elapsed), Option.some) : Option.none<Duration.Duration>();
+                        }),
+                });
             });
             const isOpen = (thread: ChatThread.ChatThread) => Effect.map(remaining(thread), Option.isSome);
             const clear = (thread: ChatThread.ChatThread) => store.remove(ChatThread.toString(thread));
@@ -54,13 +46,15 @@ const CustomerWindow = {
                     const [chat, whatsApp] = yield* Effect.all([Chat.Chat, WhatsAppChat.WhatsAppChat]);
                     const sendFallback = (cause?: ChatError.ChatError): Effect.Effect<{ readonly posted: ChatAdapter.Posted; readonly transport: 'template' }, ChatError.ChatError | ChatRuntimeError> =>
                         fallbackTemplate === undefined ? ChatRuntimeError.of({ _tag: 'WindowExpired', thread: ChatThread.toString(thread) }, 'whatsapp')(cause) : Effect.map(whatsApp.sendTemplate(thread, fallbackTemplate), (posted) => ({ posted, transport: 'template' as const }));
-                    if (enforceLocalWindow && !(yield* isOpen(thread))) {
-                        return yield* sendFallback();
-                    }
-                    return yield* chat.post(thread, content).pipe(
-                        Effect.map((posted) => ({ posted, transport: 'message' as const })),
-                        Effect.catchIf(isOutsideWindowError, (error) => clear(thread).pipe(Effect.andThen(sendFallback(error)))),
-                    );
+                    const localExpired = enforceLocalWindow && !(yield* isOpen(thread));
+                    return yield* Boolean.match(localExpired, {
+                        onTrue: () => sendFallback(),
+                        onFalse: () =>
+                            chat.post(thread, content).pipe(
+                                Effect.map((posted) => ({ posted, transport: 'message' as const })),
+                                Effect.catchIf(isOutsideWindowError, (error) => clear(thread).pipe(Effect.andThen(sendFallback(error)))),
+                            ),
+                    });
                 }),
             };
         }),
@@ -85,7 +79,7 @@ const IdentityDirectory = {
         never,
         Persistence.BackingPersistence | Scope.Scope
     > =>
-        Effect.map(openStore(storeId, PersistedIdentity), (store) => {
+        Effect.map(BackingStore.open(storeId, PersistedIdentity), (store) => {
             const read = (thread: ChatThread.ChatThread) => store.get(ChatThread.toString(thread));
             return {
                 handleUpdate: (update) =>
@@ -100,20 +94,19 @@ const IdentityDirectory = {
                                 },
                             }),
                         UserIdChanged: Effect.fnUntraced(function* (changed) {
-                            const parsed = WhatsAppChat.parts(changed.thread);
-                            if (Option.isSome(parsed)) {
-                                const { phoneNumberId } = parsed.value;
-                                const entry = { ...(changed.phone === undefined ? {} : { phone: changed.phone }), ...(changed.userId === undefined ? {} : { userId: changed.userId }), canonicalThread: changed.thread };
-                                const keys = [
-                                    ChatThread.toString(changed.thread),
-                                    ...(changed.previousUserId === undefined ? [] : [ChatThread.toString(WhatsAppChat.thread({ phoneNumberId, user: changed.previousUserId }))]),
-                                    ...(changed.previousPhone === undefined ? [] : [ChatThread.toString(WhatsAppChat.thread({ phoneNumberId, user: changed.previousPhone }))]),
-                                ];
-                                yield* Effect.forEach(keys, (key) => store.set(key, entry));
-                            }
-                            if (onUserIdChanged !== undefined) {
-                                yield* onUserIdChanged(changed);
-                            }
+                            yield* Option.match(WhatsAppChat.parts(changed.thread), {
+                                onNone: () => Effect.void,
+                                onSome: ({ phoneNumberId }) => {
+                                    const entry = { ...(changed.phone === undefined ? {} : { phone: changed.phone }), ...(changed.userId === undefined ? {} : { userId: changed.userId }), canonicalThread: changed.thread };
+                                    const keys = [
+                                        ChatThread.toString(changed.thread),
+                                        ...(changed.previousUserId === undefined ? [] : [ChatThread.toString(WhatsAppChat.thread({ phoneNumberId, user: changed.previousUserId }))]),
+                                        ...(changed.previousPhone === undefined ? [] : [ChatThread.toString(WhatsAppChat.thread({ phoneNumberId, user: changed.previousPhone }))]),
+                                    ];
+                                    return Effect.forEach(keys, (key) => store.set(key, entry), { discard: true });
+                                },
+                            });
+                            yield* onUserIdChanged === undefined ? Effect.void : onUserIdChanged(changed);
                         }),
                         Status: (status) => (onStatus === undefined ? Effect.void : onStatus(status)),
                     }),

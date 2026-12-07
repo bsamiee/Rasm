@@ -5,13 +5,14 @@ import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { DispatchHook, type DispatchHookContext, type DispatchHookService } from 'dfx/DiscordGateway/Shard/DispatchHook';
 import { type ShardState, ShardStateStore } from 'dfx/DiscordGateway/Shard/StateStore';
 import { DiscordREST } from 'dfx/DiscordREST';
-import { GatewayCloseCodes, InteractionCallbackTypes, InteractionTypes, make as makeDiscordRest } from 'dfx/types';
+import * as DiscordTypes from 'dfx/types';
 import { ByteSize, Cause, Context, DateTime, Duration, Effect, Function, Layer, Option, Predicate, type Redacted, Ref, Schedule, Schema } from 'effect';
 import { Chat, type ChatHandler, type ChatInteraction } from 'effect/chat';
 import type { Signature } from 'effect/crypto';
 import { HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from 'effect/http';
-import { Persistence } from 'effect/persistence';
-import { ChatRuntimeError } from '#/error';
+import type { Persistence } from 'effect/persistence';
+import type { ChatRuntimeError } from '#/error';
+import { BackingStore } from '#/store';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,17 +24,24 @@ interface WatchdogSnapshot extends DispatchHookContext {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEFAULTS = { deadline: Duration.seconds(2), tolerance: Duration.minutes(5), maxBodySize: ByteSize.mebibytes(1), quietThreshold: Duration.seconds(90), checkInterval: Duration.seconds(15), dispatchBudget: Duration.seconds(30) } as const;
-const FATAL_CLOSE_CODES: ReadonlySet<number> = new Set([GatewayCloseCodes.AuthenticationFailed, GatewayCloseCodes.InvalidShard, GatewayCloseCodes.ShardingRequired, GatewayCloseCodes.InvalidAPIVersion, GatewayCloseCodes.InvalidIntents, GatewayCloseCodes.DisallowedIntents]);
-const DEFERRED_UPDATE = HttpServerResponse.jsonUnsafe({ type: InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE });
+const FATAL_CLOSE_CODES: ReadonlySet<number> = new Set([
+    DiscordTypes.GatewayCloseCodes.AuthenticationFailed,
+    DiscordTypes.GatewayCloseCodes.InvalidShard,
+    DiscordTypes.GatewayCloseCodes.ShardingRequired,
+    DiscordTypes.GatewayCloseCodes.InvalidAPIVersion,
+    DiscordTypes.GatewayCloseCodes.InvalidIntents,
+    DiscordTypes.GatewayCloseCodes.DisallowedIntents,
+]);
+const DEFERRED_UPDATE = HttpServerResponse.jsonUnsafe({ type: DiscordTypes.InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PersistedShardState = Schema.Struct({ resumeUrl: Schema.String, sequence: Schema.NullOr(Schema.Finite), sessionId: Schema.String });
+class PersistedShardState extends Schema.Opaque<PersistedShardState>()(Schema.Struct({ resumeUrl: Schema.String, sequence: Schema.NullOr(Schema.Finite), sessionId: Schema.String })) {}
 
 const interactionEndpoint = Endpoint.make({
     protocol: Scheme.discord,
     payload: Schema.StructWithRest(Schema.Struct({ type: Schema.Finite }), [Schema.JsonObject]),
-    handshake: (payload) => (payload.type === InteractionTypes.PING ? HttpServerResponse.jsonUnsafe({ type: InteractionCallbackTypes.PONG }) : undefined),
+    handshake: (payload) => (payload.type === DiscordTypes.InteractionTypes.PING ? HttpServerResponse.jsonUnsafe({ type: DiscordTypes.InteractionCallbackTypes.PONG }) : undefined),
 });
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -43,9 +51,12 @@ const CaptureSlot = Context.Reference<Option.Option<Ref.Ref<Option.Option<Uint8A
 const captureHttp = HttpClient.make((request) =>
     Effect.gen(function* () {
         const slot = yield* CaptureSlot;
-        if (Option.isSome(slot) && request.body._tag === 'Uint8Array') {
-            yield* Ref.set(slot.value, Option.some(request.body.body));
-        }
+        yield* slot.pipe(
+            Option.match({
+                onNone: () => Effect.void,
+                onSome: (ref) => (request.body._tag === 'Uint8Array' ? Ref.set(ref, Option.some(request.body.body)) : Effect.void),
+            }),
+        );
         return HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }));
     }),
 ).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl('https://discord.com/api/v10')));
@@ -53,7 +64,7 @@ const captureHttp = HttpClient.make((request) =>
 const buildInteractionAdapter = DiscordChat.layer.pipe(
     Layer.provide(Chat.layer),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, captureHttp)),
-    Layer.provide(Layer.succeed(DiscordREST, DiscordREST.of({ ...makeDiscordRest(captureHttp), withFormData: () => Function.identity, withFiles: () => Function.identity }))),
+    Layer.provide(Layer.succeed(DiscordREST, DiscordREST.of({ ...DiscordTypes.make(captureHttp), withFormData: () => Function.identity, withFiles: () => Function.identity }))),
     Layer.build,
     Effect.scoped,
     Effect.map(Context.get(DiscordChat.DiscordChat)),
@@ -69,15 +80,16 @@ const parseDuration = (name: string, input: Duration.Input | undefined, fallback
 
 const dispatchInteraction = (discord: DiscordChat.DiscordChat['Service'], deadline: Duration.Duration) =>
     Effect.fnUntraced(function* ({ event }: { readonly event: unknown }) {
-        const normalized = DiscordChat.normalizeInteraction(event);
-        if (Option.isNone(normalized)) {
-            return DEFERRED_UPDATE;
-        }
-        const captured = yield* Ref.make(Option.none<Uint8Array>());
-        yield* discord.interaction(event, { deadline }).pipe(Effect.provideService(CaptureSlot, Option.some(captured)));
-        return Option.match(yield* Ref.get(captured), {
-            onSome: (body) => HttpServerResponse.uint8Array(body, { contentType: 'application/json' }),
-            onNone: () => (normalized.value._tag === 'ButtonClicked' || normalized.value._tag === 'SelectChanged' ? DEFERRED_UPDATE : HttpServerResponse.empty({ status: 503 })),
+        return yield* Option.match(DiscordChat.normalizeInteraction(event), {
+            onNone: () => Effect.succeed(DEFERRED_UPDATE),
+            onSome: Effect.fnUntraced(function* (normalized) {
+                const captured = yield* Ref.make(Option.none<Uint8Array>());
+                yield* discord.interaction(event, { deadline }).pipe(Effect.provideService(CaptureSlot, Option.some(captured)));
+                return Option.match(yield* Ref.get(captured), {
+                    onSome: (body) => HttpServerResponse.uint8Array(body, { contentType: 'application/json' }),
+                    onNone: () => (normalized._tag === 'ButtonClicked' || normalized._tag === 'SelectChanged' ? DEFERRED_UPDATE : HttpServerResponse.empty({ status: 503 })),
+                });
+            }),
         });
     });
 
@@ -114,12 +126,9 @@ const layerShardWatchdog = <R = never>(
                 const [now, snapshot] = yield* Effect.all([DateTime.now, Ref.get(snapshotRef)]);
                 const reference = Option.match(snapshot, { onNone: () => startedAt, onSome: ({ lastDispatchAt }) => lastDispatchAt });
                 const quietFor = DateTime.distance(reference, now);
-                if (Duration.isGreaterThanOrEqualTo(quietFor, quietThreshold)) {
-                    yield* Effect.logWarning('Discord shard quiet past watchdog threshold').pipe(Effect.annotateLogs({ quietFor: Duration.format(quietFor), threshold: Duration.format(quietThreshold) }));
-                    if (options.onQuiet !== undefined) {
-                        yield* options.onQuiet(snapshot, quietFor);
-                    }
-                }
+                yield* Duration.isGreaterThanOrEqualTo(quietFor, quietThreshold)
+                    ? Effect.logWarning('Discord shard quiet past watchdog threshold').pipe(Effect.annotateLogs({ quietFor: Duration.format(quietFor), threshold: Duration.format(quietThreshold) }), Effect.andThen(options.onQuiet === undefined ? Effect.void : options.onQuiet(snapshot, quietFor)))
+                    : Effect.void;
             });
             const watcherLayer = Layer.effectDiscard(check.pipe(Effect.repeat(Schedule.spaced(checkInterval)), Effect.forkScoped));
             const hookLayer = DispatchHook.pipe(
@@ -129,9 +138,7 @@ const layerShardWatchdog = <R = never>(
                             Effect.gen(function* () {
                                 yield* Ref.set(snapshotRef, Option.some({ shard: context.shard, sessionId: context.sessionId, sequence: payload.s, lastDispatchAt: yield* DateTime.now }));
                                 const [elapsed] = yield* Effect.timed(innerHook(payload, context));
-                                if (Duration.isGreaterThan(elapsed, maxDispatchDuration)) {
-                                    yield* Effect.logWarning('Discord dispatch hook exceeded heartbeat safety budget').pipe(Effect.annotateLogs({ event: payload.t, elapsed: Duration.format(elapsed), budget: Duration.format(maxDispatchDuration) }));
-                                }
+                                yield* Duration.isGreaterThan(elapsed, maxDispatchDuration) ? Effect.logWarning('Discord dispatch hook exceeded heartbeat safety budget').pipe(Effect.annotateLogs({ event: payload.t, elapsed: Duration.format(elapsed), budget: Duration.format(maxDispatchDuration) })) : Effect.void;
                             }),
                 ),
                 Layer.effect(DispatchHook),
@@ -141,33 +148,26 @@ const layerShardWatchdog = <R = never>(
         }),
     );
 
+const warnStoreFailure =
+    <A>(op: string, fallback: A) =>
+    (effect: Effect.Effect<A, ChatRuntimeError>) =>
+        Effect.catch(effect, (error) => Effect.logWarning(`Discord shard state ${op} failed`, error).pipe(Effect.as(fallback)));
+
 const layerShardStateStore = (storeId: string): Layer.Layer<ShardStateStore, never, Persistence.BackingPersistence> =>
-    Layer.effect(
-        ShardStateStore,
-        Effect.gen(function* () {
-            const store = yield* (yield* Persistence.BackingPersistence).make(storeId);
-            const mapError = ChatRuntimeError.of({ _tag: 'StoreFailure' }, storeId);
-            const warn =
-                <A>(op: string, fallback: A) =>
-                (effect: Effect.Effect<A, Persistence.PersistenceError>) =>
-                    effect.pipe(
-                        Effect.mapError(mapError),
-                        Effect.catch((error) => Effect.logWarning(`Discord shard state ${op} failed`, error).pipe(Effect.as(fallback))),
-                    );
-            return ShardStateStore.of({
+    BackingStore.open(storeId, PersistedShardState).pipe(
+        Effect.map((store) =>
+            ShardStateStore.of({
                 forShard: ([id, count]) => {
                     const key = `shard/${id}/${count}`;
                     return {
-                        get: store.get(key).pipe(
-                            Effect.map((raw) => Option.flatMap(Option.fromUndefinedOr(raw), Schema.decodeUnknownOption(PersistedShardState))),
-                            warn('read', Option.none<ShardState>()),
-                        ),
-                        set: (state) => store.set(key, state, undefined).pipe(warn<void>('write', undefined)),
-                        clear: store.remove(key).pipe(warn<void>('clear', undefined)),
+                        get: store.get(key).pipe(warnStoreFailure('read', Option.none<ShardState>())),
+                        set: (state) => store.set(key, state).pipe(warnStoreFailure<void>('write', undefined)),
+                        clear: store.remove(key).pipe(warnStoreFailure<void>('clear', undefined)),
                     };
                 },
-            });
-        }),
+            }),
+        ),
+        Layer.effect(ShardStateStore),
     );
 
 const syncCommands = Effect.fn('Discord.syncCommands')(function* (group: ChatInteraction.Group<ChatInteraction.Definition>) {

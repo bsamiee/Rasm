@@ -1,4 +1,4 @@
-import { Context, DateTime, Duration, Effect, HashMap, Latch, Layer, Option, Ref, Semaphore, Stream } from 'effect';
+import { Boolean, Context, DateTime, Duration, Effect, HashMap, Latch, Layer, Option, Ref, Semaphore, Stream } from 'effect';
 import { Chat, type ChatAdapter, type ChatEvent, type ChatInteraction, ChatThread } from 'effect/chat';
 import { ChatRuntimeError } from '#/error';
 
@@ -26,10 +26,7 @@ const DeferredCommand = {
     redact: redactCommand,
     track: Effect.fn('ThreadRunner.DeferredCommand.track')(function* (deferred: ChatInteraction.Defer) {
         const descriptor = yield* (yield* Chat.Chat).descriptor(deferred.command.thread.platform);
-        const { followUpAge } = descriptor.limits;
-        if (followUpAge === undefined) {
-            return yield* ChatRuntimeError.of({ _tag: 'MissingCapability', platform: descriptor.platform, capability: 'commands' }, deferred.command.id)();
-        }
+        const followUpAge = yield* Option.fromUndefinedOr(descriptor.limits.followUpAge).pipe(Effect.fromOption(ChatRuntimeError.of({ _tag: 'MissingCapability', platform: descriptor.platform, capability: 'commands' }, deferred.command.id)));
         const createdAt = yield* DateTime.now;
         const consumed = yield* Ref.make(false);
         const summary = redactCommand(deferred);
@@ -47,22 +44,18 @@ const DeferredCommand = {
                 return Ref.get(consumed);
             },
             followUp: Effect.fnUntraced(function* (content: Parameters<ChatAdapter.Ops['followUp']>[1]) {
-                if (yield* Ref.getAndSet(consumed, true)) {
-                    return false;
-                }
-                const age = DateTime.distance(createdAt, yield* DateTime.now);
-                if (Duration.isGreaterThanOrEqualTo(age, followUpAge)) {
-                    return yield* ChatRuntimeError.of({ _tag: 'FollowUpExpired', command: summary.id, age, limit: followUpAge }, `${summary.platform}:${summary.id}`)();
-                }
-                yield* (yield* Chat.Chat).followUp(deferred, content).pipe(Effect.onError(() => Ref.set(consumed, false)));
-                return true;
+                const resetConsumed = () => Ref.set(consumed, false);
+                return yield* Boolean.match(yield* Ref.getAndSet(consumed, true), {
+                    onTrue: () => Effect.succeed(false),
+                    onFalse: () => sendFollowUp(deferred, content, createdAt, followUpAge, summary, resetConsumed),
+                });
             }),
             toJSON: () => ({ ...summary, createdAt: DateTime.formatIso(createdAt), followUpAge: Duration.format(followUpAge) }),
         };
     }),
 };
 
-class ThreadRunner extends Context.Service<ThreadRunner>()('@rasm/chat/runtime/threads/ThreadRunner', {
+class ThreadRunner extends Context.Service<ThreadRunner>()('@rasm/chat/threads/ThreadRunner', {
     make: Effect.gen(function* () {
         const entries = yield* Ref.make(HashMap.empty<string, Entry>());
         const activeOf = (thread: ChatThread.ChatThread) =>
@@ -101,9 +94,7 @@ class ThreadRunner extends Context.Service<ThreadRunner>()('@rasm/chat/runtime/t
                 Effect.gen(function* () {
                     const key = ChatThread.toString(thread);
                     const { semaphore, previous } = yield* acquire(key);
-                    if (options?.cancelPrevious === true && Option.isSome(previous)) {
-                        yield* previous.value.open;
-                    }
+                    yield* cancelPreviousTurn(previous, options?.cancelPrevious);
                     return yield* restore(semaphore.withPermit(runActiveTurn(thread, work, setActive(key)))).pipe(Effect.ensuring(release(key)));
                 }),
             );
@@ -117,6 +108,19 @@ class ThreadRunner extends Context.Service<ThreadRunner>()('@rasm/chat/runtime/t
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const sendFollowUp = Effect.fnUntraced(function* (deferred: ChatInteraction.Defer, content: Parameters<ChatAdapter.Ops['followUp']>[1], createdAt: DateTime.Utc, followUpAge: Duration.Duration, summary: ReturnType<typeof redactCommand>, resetConsumed: () => Effect.Effect<void>) {
+    const age = DateTime.distance(createdAt, yield* DateTime.now);
+    yield* Duration.isGreaterThanOrEqualTo(age, followUpAge) ? ChatRuntimeError.of({ _tag: 'FollowUpExpired', command: summary.id, age, limit: followUpAge }, `${summary.platform}:${summary.id}`)() : Effect.void;
+    yield* (yield* Chat.Chat).followUp(deferred, content).pipe(Effect.onError(resetConsumed));
+    return true;
+});
+
+const cancelPreviousTurn = (previous: Option.Option<Latch.Latch>, cancelPrevious: boolean | undefined): Effect.Effect<void> =>
+    previous.pipe(
+        Option.filter(() => cancelPrevious === true),
+        Option.match({ onNone: () => Effect.void, onSome: (latch) => latch.open }),
+    );
 
 const runActiveTurn = Effect.fnUntraced(function* <A, E, R>(thread: ChatThread.ChatThread, work: (turn: Turn) => Effect.Effect<A, E, R>, setActive: (active: Option.Option<Latch.Latch>) => Effect.Effect<void>) {
     const latch = yield* Latch.make();

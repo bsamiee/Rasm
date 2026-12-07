@@ -7,7 +7,7 @@ import { Chat, type ChatAdapter, type ChatError } from 'effect/chat';
 const isAttachFailed = Schema.is(SlackChat.SlackAttachFailed);
 const isUncertainError = (error: ChatError.ChatError) => error.retry === 'uncertain';
 
-const extractAttachFailure = (error: ChatError.ChatError): Option.Option<SlackChat.SlackAttachFailed> => (isAttachFailed(error.reason.cause) ? Option.some(error.reason.cause) : Option.none());
+const extractAttachFailure = (error: ChatError.ChatError): Option.Option<SlackChat.SlackAttachFailed> => Option.liftPredicate(error.reason.cause, isAttachFailed);
 
 const postIdempotent = Effect.fn('Slack.postIdempotent')(function* (
     thread: Parameters<ChatAdapter.Ops['post']>[0],

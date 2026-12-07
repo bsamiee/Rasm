@@ -17,17 +17,16 @@ const noRedirect = (client: HttpClient.HttpClient, subject: string): HttpClient.
     HttpClient.transform(client, (responseEffect, request) =>
         Effect.gen(function* () {
             const currentInit = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
-            if (Option.isSome(currentInit) && currentInit.value.redirect !== undefined && currentInit.value.redirect !== 'manual') {
-                return yield* violationError(request, request.url, `redirect mode "${currentInit.value.redirect}" is forbidden; must be "manual"`, subject);
-            }
+            const forbiddenRedirect = currentInit.pipe(
+                Option.flatMap(({ redirect }) => Option.fromUndefinedOr(redirect)),
+                Option.filter((redirect) => redirect !== 'manual'),
+            );
+            yield* Option.match(forbiddenRedirect, { onNone: () => Effect.void, onSome: (redirect) => violationError(request, request.url, `redirect mode "${redirect}" is forbidden; must be "manual"`, subject) });
             const nextInit: globalThis.RequestInit = { ...Option.getOrUndefined(currentInit), redirect: 'manual' };
             const response = yield* Effect.provideService(responseEffect, FetchHttpClient.RequestInit, nextInit);
             const parsed = URL.parse(request.url);
             const expected = parsed === null ? undefined : `${parsed.origin}${parsed.pathname}${parsed.search}`;
-            if (expected !== undefined && response.url !== '' && response.url !== expected) {
-                return yield* violationError(request, response.url, `response redirected from ${expected}`, subject);
-            }
-            return response;
+            return yield* expected !== undefined && response.url !== '' && response.url !== expected ? violationError(request, response.url, `response redirected from ${expected}`, subject) : Effect.succeed(response);
         }),
     );
 

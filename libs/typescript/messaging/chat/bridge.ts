@@ -1,6 +1,28 @@
-import { Array, Effect, Function, Match, Option, Ref, Result, Schema, Stream, String, Struct } from 'effect';
-import { Chat as AiChat, Prompt, type Response, type Tool } from 'effect/ai';
+import { Array, Boolean, Effect, Function, Match, Option, Ref, Result, Schema, Stream, String, Struct } from 'effect';
+import * as Ai from 'effect/ai';
 import { Chat, type ChatAdapter, type ChatError, ChatInteraction, ChatMarkdown, type ChatMessage, type ChatThread, type ChatUi } from 'effect/chat';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface HydrateContext {
+    readonly chat: Chat.Chat['Service'];
+    readonly thread: ChatThread.ChatThread;
+    readonly canDownload: boolean;
+    readonly attachmentConfig: { readonly maxBytes: number; readonly maxFiles?: number | undefined; readonly accept?: ((attachment: ChatMessage.Attachment) => boolean) | undefined } | undefined;
+    readonly remainingBudget: Ref.Ref<number>;
+    readonly formatUser: (message: ChatMessage.ChatMessage) => string;
+}
+
+interface HydratedMessage {
+    readonly message: Ai.Prompt.Message;
+    readonly skipped: readonly { readonly attachment: ChatMessage.Attachment; readonly reason: string }[];
+}
+
+interface ReplyStreamState<Tools extends Record<string, Ai.Tool.Any>, Mode extends Ai.Response.ToolParametersMode> {
+    readonly approvalRequests: readonly Ai.Response.ToolApprovalRequestPart[];
+    readonly toolCalls: readonly Ai.Response.ToolCallParts<Tools, Mode>[];
+    readonly finishReason: Option.Option<Ai.Response.FinishReason>;
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -9,7 +31,7 @@ class ApprovalPayload extends Schema.Opaque<ApprovalPayload>()(Schema.Struct({ a
 class ApprovalDecision extends Schema.Opaque<ApprovalDecision>()(
     Schema.Struct({
         ...ApprovalPayload.fields,
-        approved: Prompt.ToolApprovalResponsePart.fields.approved,
+        approved: Ai.Prompt.ToolApprovalResponsePart.fields.approved,
         ...Struct.pick(ChatInteraction.ButtonClicked.fields, ['userId', 'thread', 'messageId']),
         reason: Schema.optionalKey(Schema.String),
     }),
@@ -60,20 +82,40 @@ const hydrateAttachment = Effect.fnUntraced(function* (
             [attachment.size !== undefined && attachment.size > config.maxBytes, 'too_large'],
         ] as const
     ).find(([hit]) => hit)?.[1];
-    if (precheck !== undefined) {
-        return yield* Effect.fail({ attachment, reason: precheck });
-    }
-    if (!(yield* Ref.modify(remainingBudget, (left) => (left <= 0 ? [false, 0] : [true, left - 1])))) {
-        return yield* Effect.fail({ attachment, reason: 'max_files_exceeded' });
-    }
+    yield* Option.fromUndefinedOr(precheck).pipe(
+        Option.match({
+            onNone: () => Effect.void,
+            onSome: (reason) => Effect.fail({ attachment, reason }),
+        }),
+    );
+    const acquired = yield* Ref.modify(remainingBudget, (left) => (left <= 0 ? ([false, 0] as const) : ([true, left - 1] as const)));
+    yield* Boolean.match(acquired, {
+        onTrue: () => Effect.void,
+        onFalse: () => Effect.fail({ attachment, reason: 'max_files_exceeded' as const }),
+    });
     return yield* chat.download(thread, attachment, { maxBytes: config.maxBytes }).pipe(
         Stream.mkUint8Array,
         Effect.mapBoth({
-            onSuccess: (data) => Prompt.filePart({ mediaType: attachment.contentType ?? 'application/octet-stream', ...(attachment.name === undefined ? {} : { fileName: attachment.name }), data }),
+            onSuccess: (data) => Ai.Prompt.filePart({ mediaType: attachment.contentType ?? 'application/octet-stream', ...(attachment.name === undefined ? {} : { fileName: attachment.name }), data }),
             onFailure: (error) => ({ attachment, reason: error.reason._tag }),
         }),
     );
 });
+
+const hydrateUserMessage = Effect.fnUntraced(function* (message: ChatMessage.ChatMessage, context: HydrateContext): Effect.fn.Return<HydratedMessage> {
+    const { attachmentConfig } = context;
+    const [files, skipped]: readonly [readonly Ai.Prompt.FilePart[], readonly { readonly attachment: ChatMessage.Attachment; readonly reason: string }[]] =
+        attachmentConfig === undefined ? [[], []] : yield* Effect.partition(message.attachments, (attachment) => hydrateAttachment(context.chat, context.thread, attachment, context.canDownload, attachmentConfig, context.remainingBudget));
+    const text = context.formatUser(message);
+    return { message: Ai.Prompt.userMessage({ content: [...(String.isNonEmpty(text) || files.length === 0 ? [Ai.Prompt.textPart({ text })] : []), ...files] }), skipped };
+});
+
+const recordStreamPart = <Tools extends Record<string, Ai.Tool.Any>, Mode extends Ai.Response.ToolParametersMode>(state: ReplyStreamState<Tools, Mode>, part: Ai.Response.StreamPart<Tools, Mode>): ReplyStreamState<Tools, Mode> =>
+    Option.firstSomeOf([
+        part.type === 'tool-approval-request' ? Option.some<ReplyStreamState<Tools, Mode>>({ ...state, approvalRequests: [...state.approvalRequests, part] }) : Option.none(),
+        part.type === 'tool-call' ? Option.some<ReplyStreamState<Tools, Mode>>({ ...state, toolCalls: [...state.toolCalls, part] }) : Option.none(),
+        part.type === 'finish' ? Option.some<ReplyStreamState<Tools, Mode>>({ ...state, finishReason: Option.some(part.reason) }) : Option.none(),
+    ]).pipe(Option.getOrElse(() => state));
 
 const hydratePrompt = Effect.fn('Bridge.hydratePrompt')(function* (
     thread: ChatThread.ChatThread,
@@ -97,19 +139,16 @@ const hydratePrompt = Effect.fn('Bridge.hydratePrompt')(function* (
     const canDownload = attachmentConfig !== undefined && descriptor.capabilities.has('download');
     const remainingBudget = yield* Ref.make(attachmentConfig?.maxFiles ?? Number.POSITIVE_INFINITY);
     const formatUser = options?.formatUserMessage ?? (({ author, text }: ChatMessage.ChatMessage) => (String.isNonEmpty(author.name ?? author.id) ? `[${author.name ?? author.id}]: ${text}` : text));
-    const hydrateMessage = Effect.fnUntraced(function* (message: ChatMessage.ChatMessage) {
-        if (message.author.isSelf) {
-            return { message: Prompt.assistantMessage({ content: [Prompt.textPart({ text: message.text })] }), skipped: Array.empty<{ readonly attachment: ChatMessage.Attachment; readonly reason: string }>() };
-        }
-        const [files, skipped]: readonly [readonly Prompt.FilePart[], readonly { readonly attachment: ChatMessage.Attachment; readonly reason: string }[]] =
-            attachmentConfig === undefined ? [[], []] : yield* Effect.partition(message.attachments, (attachment) => hydrateAttachment(chat, thread, attachment, canDownload, attachmentConfig, remainingBudget));
-        const text = formatUser(message);
-        return { message: Prompt.userMessage({ content: [...(String.isNonEmpty(text) || files.length === 0 ? [Prompt.textPart({ text })] : []), ...files] }), skipped };
-    });
+    const hydrateContext: HydrateContext = { chat, thread, canDownload, attachmentConfig, remainingBudget, formatUser };
+    const hydrateMessage = (message: ChatMessage.ChatMessage): Effect.Effect<HydratedMessage> =>
+        Boolean.match(message.author.isSelf, {
+            onTrue: () => Effect.succeed<HydratedMessage>({ message: Ai.Prompt.assistantMessage({ content: [Ai.Prompt.textPart({ text: message.text })] }), skipped: [] }),
+            onFalse: () => hydrateUserMessage(message, hydrateContext),
+        });
     const hydrated = yield* Effect.forEach(messages, hydrateMessage);
     const source: 'history' | 'fallback' = hasHistory ? 'history' : 'fallback';
     return {
-        prompt: Prompt.fromMessages([...(options?.system === undefined ? [] : [Prompt.systemMessage({ content: options.system })]), ...hydrated.map(({ message }) => message)]),
+        prompt: Ai.Prompt.fromMessages([...(options?.system === undefined ? [] : [Ai.Prompt.systemMessage({ content: options.system })]), ...hydrated.map(({ message }) => message)]),
         messages,
         source,
         skippedAttachments: hydrated.flatMap(({ skipped }) => skipped),
@@ -118,33 +157,22 @@ const hydratePrompt = Effect.fn('Bridge.hydratePrompt')(function* (
 
 const hydrateChat = Effect.fn('Bridge.hydrateChat')(function* (thread: ChatThread.ChatThread, options?: Parameters<typeof hydratePrompt>[1]) {
     const hydrated = yield* hydratePrompt(thread, options);
-    return { ...hydrated, chat: yield* AiChat.fromPrompt(hydrated.prompt) };
+    return { ...hydrated, chat: yield* Ai.Chat.fromPrompt(hydrated.prompt) };
 });
 
-const streamReply = Effect.fnUntraced(function* <Tools extends Record<string, Tool.Any>, Mode extends Response.ToolParametersMode = 'decoded', E = never, R = never, RPart = never>(
+const streamReply = Effect.fnUntraced(function* <Tools extends Record<string, Ai.Tool.Any>, Mode extends Ai.Response.ToolParametersMode = 'decoded', E = never, R = never, RPart = never>(
     thread: ChatThread.ChatThread,
-    parts: Stream.Stream<Response.StreamPart<Tools, Mode>, E, R>,
+    parts: Stream.Stream<Ai.Response.StreamPart<Tools, Mode>, E, R>,
     options?: ChatMarkdown.Options<RPart> & { readonly recipient?: string | undefined; readonly stopSignal?: Effect.Effect<void> | undefined },
 ) {
-    const stateRef = yield* Ref.make<{ readonly approvalRequests: readonly Response.ToolApprovalRequestPart[]; readonly toolCalls: readonly Response.ToolCallParts<Tools, Mode>[]; readonly finishReason: Option.Option<Response.FinishReason> }>({
+    const stateRef = yield* Ref.make<ReplyStreamState<Tools, Mode>>({
         approvalRequests: [],
         toolCalls: [],
         finishReason: Option.none(),
     });
     const rawDeltas = parts.pipe(
-        Stream.tap((part: Response.StreamPart<Tools, Mode>) => {
-            if (part.type === 'tool-approval-request') {
-                return Ref.update(stateRef, (state) => ({ ...state, approvalRequests: [...state.approvalRequests, part] }));
-            }
-            if (part.type === 'tool-call') {
-                return Ref.update(stateRef, (state) => ({ ...state, toolCalls: [...state.toolCalls, part] }));
-            }
-            if (part.type === 'finish') {
-                return Ref.update(stateRef, (state) => ({ ...state, finishReason: Option.some(part.reason) }));
-            }
-            return Effect.void;
-        }),
-        Stream.filterMap((part: Response.StreamPart<Tools, Mode>) => (part.type === 'text-delta' ? Result.succeed(part.delta) : Result.failVoid)),
+        Stream.tap((part: Ai.Response.StreamPart<Tools, Mode>) => Ref.update(stateRef, (state) => recordStreamPart(state, part))),
+        Stream.filterMap((part: Ai.Response.StreamPart<Tools, Mode>) => (part.type === 'text-delta' ? Result.succeed(part.delta) : Result.failVoid)),
     );
     const { stopSignal, ...markdownOptions } = options ?? {};
     const markdown = yield* ChatMarkdown.stream(thread, stopSignal === undefined ? rawDeltas : Stream.interruptWhen(rawDeltas, stopSignal), markdownOptions);
@@ -165,10 +193,10 @@ const Approval = {
         approveButton.of({ approvalId }, labels?.approve === undefined ? undefined : { label: labels.approve }),
         rejectButton.of({ approvalId }, labels?.reject === undefined ? undefined : { label: labels.reject }),
     ],
-    toPromptMessage: ({ approvalId, approved, reason }: ApprovalDecision): Prompt.ToolMessage => Prompt.toolMessage({ content: [Prompt.toolApprovalResponsePart({ approvalId, approved, ...(reason === undefined ? {} : { reason }) })] }),
+    toPromptMessage: ({ approvalId, approved, reason }: ApprovalDecision): Ai.Prompt.ToolMessage => Ai.Prompt.toolMessage({ content: [Ai.Prompt.toolApprovalResponsePart({ approvalId, approved, ...(reason === undefined ? {} : { reason }) })] }),
     postRequest: Effect.fn('Bridge.Approval.postRequest')(function* (
         thread: ChatThread.ChatThread,
-        request: Pick<Response.ToolApprovalRequestPart, 'approvalId' | 'toolCallId'> & {
+        request: Pick<Ai.Response.ToolApprovalRequestPart, 'approvalId' | 'toolCallId'> & {
             readonly toolName?: string | undefined;
             readonly summary?: string | undefined;
             readonly approveLabel?: string | undefined;

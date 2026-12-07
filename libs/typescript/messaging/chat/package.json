@@ -18,11 +18,11 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./bridge": "./bridge.ts",
         "./error": "./error.ts",
-        "./runtime/ingress": "./runtime/ingress.ts",
-        "./runtime/threads": "./runtime/threads.ts",
-        "./runtime/routing": "./runtime/routing.ts",
-        "./agent/bridge": "./agent/bridge.ts",
+        "./ingress": "./ingress.ts",
+        "./routing": "./routing.ts",
+        "./threads": "./threads.ts",
         "./platforms/discord": "./platforms/discord.ts",
         "./platforms/slack": "./platforms/slack.ts",
         "./platforms/teams": "./platforms/teams.ts",
@@ -35,11 +35,11 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./bridge": "./dist/bridge.js",
             "./error": "./dist/error.js",
-            "./runtime/ingress": "./dist/runtime/ingress.js",
-            "./runtime/threads": "./dist/runtime/threads.js",
-            "./runtime/routing": "./dist/runtime/routing.js",
-            "./agent/bridge": "./dist/agent/bridge.js",
+            "./ingress": "./dist/ingress.js",
+            "./routing": "./dist/routing.js",
+            "./threads": "./dist/threads.js",
             "./platforms/discord": "./dist/platforms/discord.js",
             "./platforms/slack": "./dist/platforms/slack.js",
             "./platforms/teams": "./dist/platforms/teams.js",

@@ -1,9 +1,10 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { OperationMetrics } from '@rasm/telemetry/operation-metrics';
-import { Cause, Duration, Effect, Formatter, Layer, Option, Predicate, type Scope, type Types } from 'effect';
+import { Cause, Duration, Effect, Formatter, Layer, Option, Predicate, Schema, type Scope, type Types } from 'effect';
 import { ChatEvent, ChatHandler } from 'effect/chat';
-import { PersistedQueue, Persistence } from 'effect/persistence';
+import { PersistedQueue, type Persistence } from 'effect/persistence';
 import { ChatRuntimeError } from '#/error';
+import { BackingStore } from '#/store';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,6 +38,10 @@ const TELEMETRY_ATTRIBUTES = {
     [ATTR_MESSAGING_OPERATION_NAME]: 'process',
 } as const;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+class SeenMarker extends Schema.Opaque<SeenMarker>()(Schema.Struct({ seen: Schema.Literal(true) })) {}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Ingress<R = never> {
@@ -63,18 +68,10 @@ class Ingress<R = never> {
             const { deduplicate, queue: queueOptions, handle } = options;
             const keyOf = deduplicate?.key ?? ChatEvent.dedupeKey;
             const dedupe = deduplicate === undefined ? undefined : yield* buildDeduplication(deduplicate);
-            const dispatch = queueOptions === undefined ? (event: ChatEvent.ChatEvent) => handle(event, 1) : yield* startQueueWorkers(queueOptions, keyOf, handle, Ingress.#measure);
+            const dispatch: (event: ChatEvent.ChatEvent) => Effect.Effect<unknown, E | ChatRuntimeError, RHandler> = queueOptions === undefined ? (event: ChatEvent.ChatEvent) => handle(event, 1) : yield* startQueueWorkers(queueOptions, keyOf, handle, Ingress.#measure);
             return new Ingress<RHandler>((event) => {
                 const key = keyOf(event);
-                const run = Effect.gen(function* () {
-                    if (dedupe !== undefined && (yield* dedupe.isSeen(key))) {
-                        return;
-                    }
-                    yield* dispatch(event);
-                    if (dedupe !== undefined) {
-                        yield* dedupe.markSeen(key);
-                    }
-                });
+                const run = dedupe === undefined ? Effect.asVoid(dispatch(event)) : Effect.asVoid(dedupe.runOnce(key, dispatch(event)));
                 const tracked = queueOptions === undefined ? Ingress.#measure(event, run) : run.pipe(Effect.withSpan('Chat.ingress.enqueue', { attributes: { ...TELEMETRY_ATTRIBUTES, 'chat.platform': event.thread.platform, 'chat.event': event._tag } }, { captureStackTrace: false }));
                 return tracked.pipe(Effect.catchCause((cause) => Ingress.refuse(key, Cause.pretty(cause))));
             });
@@ -92,6 +89,8 @@ class Ingress<R = never> {
 
     static readonly #measure = <A, EA, RA>(event: ChatEvent.ChatEvent, effect: Effect.Effect<A, EA, RA>): Effect.Effect<A, EA, RA> =>
         Ingress.#operationMetrics.measure(effect, { 'chat.platform': event.thread.platform, 'chat.event': event._tag }).pipe(Effect.withSpan('Chat.ingress', { attributes: { ...TELEMETRY_ATTRIBUTES, 'chat.platform': event.thread.platform, 'chat.event': event._tag } }, { captureStackTrace: false }));
+
+    // --- [INSTANCE]
 
     readonly accept: (event: ChatEvent.ChatEvent) => Effect.Effect<void, ChatHandler.NotAccepted, R>;
 
@@ -113,11 +112,9 @@ const buildDeduplication = Effect.fnUntraced(function* ({ storeId, ttl: input }:
                   Effect.fromOption(() => new Cause.IllegalArgumentError(`deduplicate.ttl must be a non-negative duration, received ${Formatter.format(input)}`)),
               );
     const expires = Duration.isFinite(ttl) ? ttl : undefined;
-    const store = yield* (yield* Persistence.BackingPersistence).make(storeId);
-    const mapError = ChatRuntimeError.of({ _tag: 'StoreFailure' }, storeId);
+    const store = yield* BackingStore.open(storeId, SeenMarker);
     return {
-        isSeen: (id: string) => store.get(id).pipe(Effect.mapBoth({ onSuccess: Predicate.isNotUndefined, onFailure: mapError })),
-        markSeen: (id: string) => store.set(id, { seen: true }, expires).pipe(Effect.mapError(mapError)),
+        runOnce: <A, E, R>(id: string, work: Effect.Effect<A, E, R>) => store.runOnce(id, { seen: true }, expires, work),
     };
 });
 

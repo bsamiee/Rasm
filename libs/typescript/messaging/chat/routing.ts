@@ -65,7 +65,10 @@ class TenantRouter<AdapterServices = never, E = never> {
     }
 
     withTenant<A, EA, RA>(key: TenantKey, effect: Effect.Effect<A, EA, RA>): Effect.Effect<A, EA | E | ChatRuntimeError, Exclude<RA, Chat.Chat | ChatAdapter.Registry | AdapterServices>> {
-        return Effect.provide(effect, this.layerFor(key));
+        return this.#layers.contextEffect(TenantKey.format(key)).pipe(
+            Effect.flatMap((context) => Effect.provideContext(effect, context)),
+            Effect.scoped,
+        );
     }
 
     invalidate(key: TenantKey) {

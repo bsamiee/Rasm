@@ -1,7 +1,7 @@
 import { TeamsChat } from '@effect/chat-teams';
 import { Config, Effect, Layer } from 'effect';
 import type { HttpClient } from 'effect/http';
-import { ChatHttp } from '#/runtime/http';
+import { ChatHttp } from '#/http';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
