@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import * as NodeOs from 'node:os';
+import { type } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from 'node:path';
 import { env } from 'node:process';
 import { parseArgs } from 'node:util';
@@ -147,7 +147,7 @@ const includePresets = (workspaceRoot: string, tree: string, file: string, seen:
               const text = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, file)));
               const presets = yield* decode(Presets, file)(text);
               const [source, folder] = [join(workspaceRoot, tree), join(workspaceRoot, posix.dirname(file))];
-              const macros: Record.ReadonlyRecord<string, string> = { sourceDir: source, sourceParentDir: dirname(source), sourceDirName: basename(source), fileDir: folder, hostSystemName: NodeOs.type().replace(/^Windows_NT$/u, 'Windows'), pathListSep: delimiter, dollar: '$' };
+              const macros: Record.ReadonlyRecord<string, string> = { sourceDir: source, sourceParentDir: dirname(source), sourceDirName: basename(source), fileDir: folder, hostSystemName: type().replace(/^Windows_NT$/u, 'Windows'), pathListSep: delimiter, dollar: '$' };
               const named = (presets.include ?? []).map((at) => at.replaceAll(MACRO, (macro, penv: string | undefined, name: string) => (penv === undefined ? (macros[name] ?? macro) : (env[name] ?? ''))));
               const nested = yield* Effect.forEach(named, (at) => includePresets(workspaceRoot, tree, paths.relativize(workspaceRoot, resolve(folder, at)), nextSeen));
               return [{ file, text, presets }, ...nested.flat()];
