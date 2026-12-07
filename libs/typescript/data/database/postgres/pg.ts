@@ -1,5 +1,5 @@
 import { PgClient, PgTypes } from '@effect/sql-pg';
-import { Boolean, type Config, DateTime, Effect, Option, Predicate, Result } from 'effect';
+import { type Config, DateTime, Effect, Option, Predicate, Result } from 'effect';
 import { Engine } from '#/engine';
 import { postgresDialect } from '#/postgres/dialect';
 
@@ -16,16 +16,14 @@ const jsonbWireVersion = 1;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readInt32 = (bytes: Uint8Array, offset: number) => ((bytes[offset] ?? 0) << 24) | ((bytes[offset + 1] ?? 0) << 16) | ((bytes[offset + 2] ?? 0) << 8) | (bytes[offset + 3] ?? 0);
+const decodeInt64 = (bytes: Uint8Array, offset: number): Result.Result<number | bigint, PgTypes.CodecError> => {
+    const high = readInt32(bytes, offset);
+    const low = readInt32(bytes, offset + 4) >>> 0;
+    const value = high * 4_294_967_296 + low;
+    return Result.succeed(Number.isSafeInteger(value) ? value : (BigInt(high) << 32n) | BigInt(low));
+};
 const readInt64 = (name: string, bytes: Uint8Array, offset: number, size: number): Result.Result<number | bigint, PgTypes.CodecError> =>
-    Boolean.match(size === 8 && offset >= 0 && offset + 8 <= bytes.byteLength, {
-        onFalse: () => Result.fail(new PgTypes.CodecError({ message: `${name} expects 8 bytes, received ${size}` })),
-        onTrue: () => {
-            const high = readInt32(bytes, offset);
-            const low = readInt32(bytes, offset + 4) >>> 0;
-            const value = high * 4_294_967_296 + low;
-            return Result.succeed(Number.isSafeInteger(value) ? value : (BigInt(high) << 32n) | BigInt(low));
-        },
-    });
+    size === 8 && offset >= 0 && offset + 8 <= bytes.byteLength ? decodeInt64(bytes, offset) : Result.fail(new PgTypes.CodecError({ message: `${name} expects 8 bytes, received ${size}` }));
 const pgClientConfig = (names: Engine['Service']['names']) => {
     const { OID, ParameterTypeId, decode, encode, writeParameter } = PgTypes;
     const types = PgTypes.makeRegistry();

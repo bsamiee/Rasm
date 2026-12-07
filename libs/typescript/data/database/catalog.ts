@@ -1,4 +1,4 @@
-import { Array, Boolean, Cause, Context, Data, Duration, Effect, Formatter, Function, Layer, Option, Order, Record, Result, Struct, Tuple } from 'effect';
+import { Array, Cause, Context, Data, Duration, Effect, Formatter, Function, Layer, Option, Order, Record, Result, Struct, Tuple } from 'effect';
 import { SqlClient, type SqlError, type Statement } from 'effect/sql';
 import { Column } from '#/column';
 import { Engine } from '#/engine';
@@ -80,22 +80,17 @@ const canonicalTable = ({ columns, indexes, references, search, tenant, mergeTre
     },
     retired: { columns: Array.sort(retired.columns, Order.String), indexes: Array.sort(retired.indexes, canonicalOrder) },
 });
+const isStatementSubset = (failed: readonly string[], remaining: readonly string[]) => {
+    const counts = Map.groupBy(failed, Function.identity);
+    return Map.groupBy(remaining, Function.identity)
+        .entries()
+        .every(([sql, list]) => list.length <= (counts.get(sql)?.length ?? 0));
+};
 const retryFailure = Effect.fnUntraced(function* (steps: Plan, apply: (planned: Planned) => Effect.Effect<unknown, SqlError.SqlError>, planned: Planned, failure: SqlError.SqlError): Effect.fn.Return<Planned, Effect.Error<Plan>> {
     const next = yield* steps;
     const failed = statementSql(planned.statements);
     const remaining = statementSql(next.statements);
-    const shrank =
-        remaining.length < failed.length &&
-        (() => {
-            const counts = Map.groupBy(failed, Function.identity);
-            return Map.groupBy(remaining, Function.identity)
-                .entries()
-                .every(([sql, list]) => list.length <= (counts.get(sql)?.length ?? 0));
-        })();
-    return yield* Boolean.match(shrank, {
-        onTrue: () => retry(steps, apply, next),
-        onFalse: () => failure,
-    });
+    return yield* remaining.length < failed.length && isStatementSubset(failed, remaining) ? retry(steps, apply, next) : failure;
 });
 const retry = (steps: Plan, apply: (planned: Planned) => Effect.Effect<unknown, SqlError.SqlError>, planned: Planned): Effect.Effect<Planned, Effect.Error<Plan>> =>
     Effect.result(apply(planned)).pipe(

@@ -1,4 +1,4 @@
-import { Array, Boolean, Effect, Equal, Filter, Formatter, Function, Graph, HashSet, Match, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Equal, Filter, Formatter, Function, Graph, HashSet, Match, Option, Record, Result, Schema, Struct } from 'effect';
 import { SqlClient, SqlSchema, type Statement } from 'effect/sql';
 import { type ColumnConstraint, type ForeignKeyTableConstraint, parseStmt, type TableConstraint, tokenize, tokenName, traverse } from 'sqlite3-parser';
 import type { Catalog } from '#/catalog';
@@ -128,32 +128,37 @@ const collectIdentities = (sqlText: string): ReadonlyMap<number, Reconciliation[
     );
     return identities;
 };
+const inspectCreateTable = (
+    table: Omit<ObservedTable, 'columns'>,
+    columns: ObservedTable['columns'],
+    nameSpan: { readonly offset: number; readonly length: number },
+    body: {
+        readonly columns: readonly { readonly colName: { readonly text: string; readonly span: { readonly offset: number; readonly length: number } }; readonly constraints: readonly { readonly constraint: ColumnConstraint }[] }[];
+        readonly constraints?: readonly { readonly constraint: TableConstraint }[] | undefined;
+    },
+) => {
+    const identities = collectIdentities(table.sql);
+    const identityAt = ({ offset, length }: { readonly offset: number; readonly length: number }) => Option.fromUndefinedOr(identities.get(offset + length));
+    const tableConstraints = body.constraints ?? [];
+    const tableConstrained = new Set(tableConstraints.flatMap(({ constraint }) => unpreservedTableColumns(constraint)));
+    const autoincrement = body.columns.some(({ constraints }) => constraints.some(({ constraint }) => constraint.type === 'PrimaryKeyColumnConstraint' && constraint.autoIncrement)) || tableConstraints.some(({ constraint }) => constraint.type === 'PrimaryKeyTableConstraint' && constraint.autoIncrement);
+    const parsedColumns = new Map(body.columns.map(({ colName, constraints }) => [colName.text.toLowerCase(), { identity: identityAt(colName.span), constrained: constraints.some(({ constraint }) => unpreservedColumnConstraint(constraint)) }]));
+    return {
+        ...table,
+        autoincrement,
+        identity: identityAt(nameSpan),
+        columns: columns.map((column) => {
+            const normalized = column.name.toLowerCase();
+            const inspected = parsedColumns.get(normalized);
+            return { ...column, identity: inspected?.identity ?? Option.none(), constrained: (inspected?.constrained ?? false) || tableConstrained.has(normalized) };
+        }),
+    };
+};
 const inspectTable = ({ columns, ...table }: ObservedTable) => {
     const parsed = parseStmt(table.sql);
-    return Boolean.match(parsed.status === 'ok' && parsed.root.type === 'CreateTableStmt' && parsed.root.body.type === 'ColumnsAndConstraintsCreateTableBody', {
-        onFalse: () => ({ ...table, autoincrement: false, identity: Option.none<Reconciliation['matched'][number]['identity']>(), columns: columns.map((column) => ({ ...column, identity: Option.none<Reconciliation['matched'][number]['identity']>(), constrained: false })) }),
-        onTrue: () => {
-            const identities = collectIdentities(table.sql);
-            const createStmt = parsed.status === 'ok' && parsed.root.type === 'CreateTableStmt' && parsed.root.body.type === 'ColumnsAndConstraintsCreateTableBody' ? parsed.root : undefined;
-            const createBody = createStmt?.body.type === 'ColumnsAndConstraintsCreateTableBody' ? createStmt.body : undefined;
-            const identityAt = ({ offset, length }: { readonly offset: number; readonly length: number }) => Option.fromUndefinedOr(identities.get(offset + length));
-            const tableConstraints = createBody?.constraints ?? [];
-            const tableColumns = createBody?.columns ?? [];
-            const tableConstrained = new Set(tableConstraints.flatMap(({ constraint }) => unpreservedTableColumns(constraint)));
-            const autoincrement = tableColumns.some(({ constraints }) => constraints.some(({ constraint }) => constraint.type === 'PrimaryKeyColumnConstraint' && constraint.autoIncrement)) || tableConstraints.some(({ constraint }) => constraint.type === 'PrimaryKeyTableConstraint' && constraint.autoIncrement);
-            const parsedColumns = new Map(tableColumns.map(({ colName, constraints }) => [colName.text.toLowerCase(), { identity: identityAt(colName.span), constrained: constraints.some(({ constraint }) => unpreservedColumnConstraint(constraint)) }]));
-            return {
-                ...table,
-                autoincrement,
-                identity: createStmt === undefined ? Option.none<Reconciliation['matched'][number]['identity']>() : identityAt(createStmt.tblName.objName.span),
-                columns: columns.map((column) => {
-                    const normalized = column.name.toLowerCase();
-                    const inspected = parsedColumns.get(normalized);
-                    return { ...column, identity: inspected?.identity ?? Option.none(), constrained: (inspected?.constrained ?? false) || tableConstrained.has(normalized) };
-                }),
-            };
-        },
-    });
+    return parsed.status === 'ok' && parsed.root.type === 'CreateTableStmt' && parsed.root.body.type === 'ColumnsAndConstraintsCreateTableBody'
+        ? inspectCreateTable(table, columns, parsed.root.tblName.objName.span, parsed.root.body)
+        : { ...table, autoincrement: false, identity: Option.none<Reconciliation['matched'][number]['identity']>(), columns: columns.map((column) => ({ ...column, identity: Option.none<Reconciliation['matched'][number]['identity']>(), constrained: false })) };
 };
 
 // --- [RECONCILIATION]
@@ -382,6 +387,7 @@ const searchRows: NonNullable<NonNullable<Engine['Service']['rows']>['search']> 
         }),
     );
 };
+const formatSqliteNonBlob = (sql: SqlClient.SqlClient, kind: Column['kind'], stringEncoded: boolean, value: string | number): Statement.Fragment => (kind === 'integer' && stringEncoded ? sql`CAST(${value} AS INTEGER)` : sql`${value}`);
 const rowDialect: NonNullable<Engine['Service']['rows']> = {
     jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(`$.${Formatter.formatJson(field)}`))}`,
     element: (sql, { kind }, text) => (kind === 'blob' ? sql`unhex(${text})` : text),
@@ -390,11 +396,7 @@ const rowDialect: NonNullable<Engine['Service']['rows']> = {
         Option.fromNullOr(scalar).pipe(
             Option.match({
                 onNone: () => sql`${null}`,
-                onSome: (nonNull) =>
-                    Boolean.match(kind === 'blob', {
-                        onTrue: () => sql`unhex(${nonNull})`,
-                        onFalse: () => (kind === 'integer' && stringEncoded ? sql`CAST(${nonNull} AS INTEGER)` : sql`${nonNull}`),
-                    }),
+                onSome: (nonNull) => (kind === 'blob' ? sql`unhex(${nonNull})` : formatSqliteNonBlob(sql, kind, stringEncoded, nonNull)),
             }),
         ),
     streaming: false,

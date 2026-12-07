@@ -1,6 +1,6 @@
 import { traverse } from '@pgsql/traverse';
 import type { Node } from '@pgsql/types';
-import { Array, Boolean, type Cause, Duration, Effect, Equal, Equivalence, Exit, Filter, Formatter, Function, HashSet, Match, Option, Predicate, Record, Result, Schedule, Schema, Struct } from 'effect';
+import { Array, type Cause, Duration, Effect, Equal, Equivalence, Exit, Filter, Formatter, Function, HashSet, Match, Option, Predicate, Record, Result, Schedule, Schema, Struct } from 'effect';
 import { SqlClient, type SqlConnection, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import { deparseSync, loadModule, parseSync } from 'pgsql-parser';
 import type { Catalog } from '#/catalog';
@@ -154,12 +154,9 @@ const normalizeCheck = (column: string, definition: string) => {
     const parsed = parseSync(`ALTER TABLE _ ADD ${definition}`);
     traverse(parsed, {
         ColumnRef: (ref) => {
-            Boolean.match(
-                Option.exists(decodeColumnRef(ref.node), ({ fields }) => Equal.equals(Array.lastNonEmpty(fields), { String: { sval: column } })),
-                {
-                    onTrue: () => ref.replaceWith(columnPlaceholder),
-                    onFalse: Function.constVoid,
-                },
+            decodeColumnRef(ref.node).pipe(
+                Option.filter(({ fields }) => Equal.equals(Array.lastNonEmpty(fields), { String: { sval: column } })),
+                Option.match({ onNone: Function.constVoid, onSome: () => ref.replaceWith(columnPlaceholder) }),
             );
         },
     });
@@ -505,10 +502,11 @@ const searchPg = (extension: Effect.Effect<string, SqlError.SqlError | Schema.Sc
 const pgDdl: Omit<Engine['Service'], 'names' | 'plan'> = {
     type: ({ kind }) => columnStorage[kind].type,
     constant: ({ kind }, value) =>
-        Boolean.match(kind === 'boolean', {
-            onTrue: () => `${value === 1}`,
-            onFalse: () => (kind === 'integer' || kind === 'real' ? `${value}` : Reconciliation.literal(`${value}`)),
-        }),
+        Match.value(kind).pipe(
+            Match.when('boolean', () => `${value === 1}`),
+            Match.whenOr('integer', 'real', () => `${value}`),
+            Match.orElse(() => Reconciliation.literal(`${value}`)),
+        ),
     codePoints: (sql, subject) => sql`char_length(${subject})`,
     cased: (sql, subject, casing) => sql`${sql.literal(casing)}(${subject}::text) = ${subject}::text`,
     domain: (sql, subject, kind) => columnStorage[kind].domain(sql, subject),
@@ -587,13 +585,8 @@ const planPg: Engine['Service']['plan'] = Effect.fnUntraced(function* (sql: SqlC
     const { observed: live } = yield* Array.head(catalogRows).pipe(Effect.fromOption, Effect.flatMap(decodeObserved));
     const resolved = Reconciliation.diff(sql, pgDdl, catalog, ddl, live.tables);
     const populated = yield* resolved.populated;
-    yield* Boolean.match(
-        resolved.matched.some(({ owned: tableOwned, fields }) => tableOwned && fields.some(({ owned: fieldOwned, definition, found, recordedDigest }) => fieldOwned && !definition.column.retype && Option.isSome(found) && Option.isNone(recordedDigest))),
-        {
-            onTrue: () => Effect.promise(() => loadModule()),
-            onFalse: () => Effect.void,
-        },
-    );
+    const needsParser = resolved.matched.some(({ owned: tableOwned, fields }) => tableOwned && fields.some(({ owned: fieldOwned, definition, found, recordedDigest }) => fieldOwned && !definition.column.retype && Option.isSome(found) && Option.isNone(recordedDigest)));
+    yield* needsParser ? Effect.promise(() => loadModule()) : Effect.void;
     const grantees = [...Option.toArray(runtime).map((grantee) => ({ grantee, privileges: privileges.runtime })), ...Option.toArray(catalog.reader).map((grantee) => ({ grantee, privileges: privileges.reader }))].filter(({ grantee }) => grantee !== environment.migrator);
     const drifted = environment.configurations.filter(({ drift }) => Array.isReadonlyArrayNonEmpty(drift)).map(Struct.get('name'));
     const planning: PlanContext = { sql, role, resolved, grantees, drifted };

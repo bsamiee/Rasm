@@ -1,4 +1,4 @@
-import { Array, Boolean, Data, Filter, Function, Match, Option, Predicate, pipe, Record, Schema, SchemaAST, SchemaGetter, SchemaRepresentation, Struct, Tuple } from 'effect';
+import { Array, Data, Filter, Function, Match, Option, Predicate, pipe, Record, Schema, SchemaAST, SchemaGetter, SchemaRepresentation, Struct, Tuple } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -161,26 +161,22 @@ const readLiteralMembers = Match.type<SchemaRepresentation.Representation>().pip
     Match.tag('Enum', ({ enums }) => enums.map(Tuple.get(1))),
     Match.option,
 );
-const inspectArrayCollection = (elements: readonly unknown[], rest: readonly SchemaRepresentation.Representation[]): Option.Option<Collection> =>
-    Boolean.match(Array.isReadonlyArrayEmpty(elements) && Predicate.isTupleOf(rest, 1), {
-        onFalse: Option.none,
-        onTrue: () =>
-            Option.fromUndefinedOr(rest[0]).pipe(
-                Option.flatMap((item) =>
-                    Boolean.match(item._tag === 'Objects' && Array.isReadonlyArrayEmpty(item.indexSignatures), {
-                        onFalse: () => Option.map(inspectCollection(item), (element) => Column.Collection.Array({ element })),
-                        onTrue: () =>
-                            item._tag === 'Objects' && Array.isReadonlyArrayNonEmpty(item.propertySignatures)
-                                ? pipe(
-                                      item.propertySignatures.map(({ isOptional, name, type }) => (Predicate.isString(name) && !isOptional ? Option.map(inspectCollection(type), (value) => [name, value] as const) : Option.none())),
-                                      Option.all,
-                                      Option.map((entries) => Column.Collection.Structs({ members: Record.fromEntries(entries) })),
-                                  )
-                                : Option.none(),
-                    }),
-                ),
-            ),
-    });
+const inspectArrayElement = Match.type<SchemaRepresentation.Representation>().pipe(
+    Match.withReturnType<Option.Option<Collection>>(),
+    Match.when(
+        (node): node is Extract<SchemaRepresentation.Representation, { readonly _tag: 'Objects' }> => node._tag === 'Objects' && Array.isReadonlyArrayEmpty(node.indexSignatures),
+        ({ propertySignatures }) =>
+            Array.isReadonlyArrayNonEmpty(propertySignatures)
+                ? pipe(
+                      propertySignatures.map(({ isOptional, name, type }) => (Predicate.isString(name) && !isOptional ? Option.map(inspectCollection(type), (value) => [name, value] as const) : Option.none())),
+                      Option.all,
+                      Option.map((entries) => Column.Collection.Structs({ members: Record.fromEntries(entries) })),
+                  )
+                : Option.none(),
+    ),
+    Match.orElse((item) => Option.map(inspectCollection(item), (element) => Column.Collection.Array({ element }))),
+);
+const inspectArrayCollection = (elements: readonly unknown[], rest: readonly SchemaRepresentation.Representation[]): Option.Option<Collection> => (Array.isReadonlyArrayEmpty(elements) && Predicate.isTupleOf(rest, 1) ? inspectArrayElement(rest[0]) : Option.none());
 const inspectCollection: (node: SchemaRepresentation.Representation) => Option.Option<Collection> = Match.type<SchemaRepresentation.Representation>().pipe(
     Match.withReturnType<Option.Option<Collection>>(),
     Match.tag('String', (leaf) => Option.some(Column.Collection.Scalar({ kind: nodeChecks(leaf).has(SchemaRepresentation.isUUIDReviver.id) ? 'uuid' : 'text' }))),
@@ -218,16 +214,14 @@ const extractBounds = (encodedChecks: CheckMap, decodedChecks: CheckMap, stringE
     );
     return Array.dedupe([...kindBounds, ...(encodedChecks.has(SchemaRepresentation.isLowercasedReviver.id) ? [Column.Bound.Cased({ case: 'lower' })] : []), ...(encodedChecks.has(SchemaRepresentation.isUppercasedReviver.id) ? [Column.Bound.Cased({ case: 'upper' })] : [])]);
 };
+const unwrapNullableRepresentations = (raw: readonly SchemaRepresentation.Representation[]): readonly SchemaRepresentation.Representation[] => {
+    const [nulls, values] = Array.partition(raw, isNull);
+    const optionInner = Array.isReadonlyArrayEmpty(nulls) && Predicate.isTupleOf(values, 1) && values[0]._tag === 'Declaration' && values[0].representation?.id === SchemaRepresentation.OptionReviver.id && Predicate.isTupleOf(values[0].typeParameters, 1) ? values[0].typeParameters[0] : undefined;
+    return optionInner === undefined ? values : flattenUnion(optionInner);
+};
 const unwrapDecoded = (ast: SchemaAST.AST, nullable: boolean): readonly SchemaRepresentation.Representation[] => {
     const raw = represent(SchemaAST.toType(ast));
-    return Boolean.match(nullable, {
-        onFalse: () => raw,
-        onTrue: () => {
-            const [nulls, values] = Array.partition(raw, isNull);
-            const optionInner = Array.isReadonlyArrayEmpty(nulls) && Predicate.isTupleOf(values, 1) && values[0]._tag === 'Declaration' && values[0].representation?.id === SchemaRepresentation.OptionReviver.id && Predicate.isTupleOf(values[0].typeParameters, 1) ? values[0].typeParameters[0] : undefined;
-            return optionInner === undefined ? values : flattenUnion(optionInner);
-        },
-    });
+    return nullable ? unwrapNullableRepresentations(raw) : raw;
 };
 const inspectSchema = (ast: SchemaAST.AST) => {
     const [nulls, values] = Array.partition(represent(ast), isNull);

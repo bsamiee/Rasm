@@ -1,4 +1,4 @@
-import { Array, Boolean, type Cause, Data, Duration, Effect, Equal, Filter, Function, HashMap, HashSet, Option, Predicate, Record, type RequestResolver, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, type Cause, Data, Duration, Effect, Equal, Filter, Function, HashMap, HashSet, Option, Predicate, Record, type RequestResolver, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { SqlClient, type SqlConnection, type SqlError, SqlResolver, SqlSchema } from 'effect/sql';
 import { Column } from '#/column';
@@ -159,17 +159,15 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
         );
     }
     rename(transform: (name: string) => string): Table<Shape, Capabilities> {
-        return Boolean.match(transform === Function.identity, {
-            onTrue: () => this,
-            onFalse: () =>
-                this.#renames.getOrInsertComputed(transform, (next) => {
-                    const spec = this.#spec ?? { name: this.name, options: {}, rename: Function.identity };
-                    const compose = spec.rename === Function.identity ? next : Function.flow(spec.rename, next);
-                    const renamed = new Table<Shape, Capabilities>({ schema: this.schema, name: compose(spec.name), ...define(this.schema.fields, spec.options, compose) });
-                    renamed.#spec = { ...spec, rename: compose };
-                    return renamed;
-                }),
-        });
+        return transform === Function.identity
+            ? this
+            : this.#renames.getOrInsertComputed(transform, (next) => {
+                  const spec = this.#spec ?? { name: this.name, options: {}, rename: Function.identity };
+                  const compose = spec.rename === Function.identity ? next : Function.flow(spec.rename, next);
+                  const renamed = new Table<Shape, Capabilities>({ schema: this.schema, name: compose(spec.name), ...define(this.schema.fields, spec.options, compose) });
+                  renamed.#spec = { ...spec, rename: compose };
+                  return renamed;
+              });
     }
 }
 
@@ -328,17 +326,15 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
     });
     const executeGet = (key: (typeof Key)['Encoded']) => Effect.flatMap(fragments, (parts) => parts.select({ where: keyWhere([key]), order: [], limit: Option.some(1), offset: Option.none(), per: Option.none() }));
     const persistMigrated = (decoded: readonly { readonly upgraded: boolean; readonly row: Schema.Struct.Type<F> }[], persist: boolean) =>
-        Boolean.match(persist, {
-            onFalse: () => Effect.void,
-            onTrue: () =>
-                Array.match(
-                    Array.filterMap(decoded, ({ upgraded, row }) => (upgraded ? Result.succeed(row) : Result.failVoid)),
-                    {
-                        onEmpty: () => Effect.void,
-                        onNonEmpty: (migrated) => Effect.asVoid(upsert({ rows: migrated, kept: [] })),
-                    },
-                ),
-        });
+        persist
+            ? Array.match(
+                  Array.filterMap(decoded, ({ upgraded, row }) => (upgraded ? Result.succeed(row) : Result.failVoid)),
+                  {
+                      onEmpty: () => Effect.void,
+                      onNonEmpty: (migrated) => Effect.asVoid(upsert({ rows: migrated, kept: [] })),
+                  },
+              )
+            : Effect.void;
     const queryAll = <Req extends Schema.Constraint, E, R>(Request: Req, execute: (request: Req['Encoded']) => Effect.Effect<readonly SqlConnection.Row[], E, R>, persist: boolean) =>
         Option.match(upgrader, {
             onNone: () => SqlSchema.findAll({ Request, Result: table.schema, execute }),

@@ -1,6 +1,6 @@
 import { dirname } from 'node:path';
 import { SqliteClient } from '@effect/sql-sqlite-node';
-import { Boolean, type Config, Effect, FileSystem, Option } from 'effect';
+import { type Config, Effect, FileSystem, Option } from 'effect';
 import { SqlError } from 'effect/sql';
 import { Engine } from '#/engine';
 import { sqliteDialect } from '#/sqlite/dialect';
@@ -15,15 +15,13 @@ const uriTrue = /^(?:[1-9]|true$|yes$|on$)/iu;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const ensureParentDir = (filename: string) => {
+    const folder = dirname(filename);
+    return FileSystem.FileSystem.use((files) => files.makeDirectory(folder, { recursive: true })).pipe(Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Failed to create directory ${folder}`, operation: 'connect' }) })));
+};
 const acquire = Effect.fnUntraced(function* ({ extensions, ...config }: SqliteNodeConfig, names: Engine['Service']['names']) {
     const needsDir = config.readonly !== true && config.filename !== ':memory:' && config.filename !== '' && !config.filename.startsWith('file:');
-    yield* Boolean.match(needsDir, {
-        onFalse: () => Effect.void,
-        onTrue: () => {
-            const folder = dirname(config.filename);
-            return FileSystem.FileSystem.use((files) => files.makeDirectory(folder, { recursive: true })).pipe(Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Failed to create directory ${folder}`, operation: 'connect' }) })));
-        },
-    });
+    yield* needsDir ? ensureParentDir(config.filename) : Effect.void;
     const client = yield* SqliteClient.make({ ...config, ...names });
     yield* Option.fromUndefinedOr(extensions).pipe(
         Option.match({

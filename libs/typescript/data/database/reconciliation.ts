@@ -1,4 +1,4 @@
-import { Array, Boolean, type Cause, Context, Duration, Effect, Equal, Filter, Function, Graph, HashSet, Layer, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, type Cause, Context, Duration, Effect, Equal, Filter, Function, Graph, HashSet, Layer, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { Digest } from 'effect/crypto';
 import { SqlClient, type SqlError, SqlSchema, type Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
@@ -74,13 +74,11 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
     static readonly identifier = (parts: readonly string[]) => {
         const name = parts.join('_');
         const encoded = encoder.encode(name);
-        return Boolean.match(encoded.length <= identifier.maxBytes, {
-            onTrue: () => name,
-            onFalse: () => {
-                const suffix = `_${encoded.reduce((hash, byte) => (hash * identifier.base + byte) % identifier.modulus, 0).toString(identifier.radix)}`;
-                return `${name.slice(0, encoder.encodeInto(name, new Uint8Array(identifier.maxBytes - suffix.length)).read)}${suffix}`;
-            },
-        });
+        const truncate = () => {
+            const suffix = `_${encoded.reduce((hash, byte) => (hash * identifier.base + byte) % identifier.modulus, 0).toString(identifier.radix)}`;
+            return `${name.slice(0, encoder.encodeInto(name, new Uint8Array(identifier.maxBytes - suffix.length)).read)}${suffix}`;
+        };
+        return encoded.length <= identifier.maxBytes ? name : truncate();
     };
     static readonly digest = (text: string): Effect.Effect<string> => Reconciliation.#withDigest((hash) => hash(text));
     static readonly digestAll = <A>(items: readonly A[], serialize: (item: A) => string): Effect.Effect<readonly string[]> => Reconciliation.#withDigest((hash) => Effect.forEach(items, Function.flow(serialize, hash), { concurrency: 'unbounded' }));
@@ -165,15 +163,13 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                 : this.matched.flatMap((entry) => {
                       const declaredLinks = HashSet.fromIterable(entry.ddl.foreignKeys.map(Struct.get('columns')));
                       const droppingNames = new Set(entry.dropping.map(Struct.get('name')));
-                      return entry.live.references.flatMap(({ columns, target }) =>
-                          Boolean.match(removedSet.has(target) && droppingNames.isDisjointFrom(new Set(columns)), {
-                              onFalse: Array.empty<ReconciliationError['findings'][number]>,
-                              onTrue: () => {
-                                  const linked = Array.map(columns, entry.renamed);
-                                  return HashSet.has(declaredLinks, linked) ? [] : ReconciliationError.retainedReference(entry.declared.name, linked, target);
-                              },
-                          }),
-                      );
+                      return entry.live.references.flatMap(({ columns, target }) => {
+                          const retain = () => {
+                              const linked = Array.map(columns, entry.renamed);
+                              return HashSet.has(declaredLinks, linked) ? [] : ReconciliationError.retainedReference(entry.declared.name, linked, target);
+                          };
+                          return removedSet.has(target) && droppingNames.isDisjointFrom(new Set(columns)) ? retain() : [];
+                      });
                   })),
             ...parts.findings,
         ];
@@ -283,9 +279,9 @@ const compileTable = (sql: SqlClient.SqlClient, engine: DdlEngine, catalog: Cata
         });
     };
     const buildCheck = (entry: Column, subject: Statement.Fragment) =>
-        Boolean.match(Option.isSome(entry.generated), {
-            onTrue: Option.none,
-            onFalse: () => {
+        Option.match(entry.generated, {
+            onSome: Option.none,
+            onNone: () => {
                 const clauses = [
                     ...(Array.isReadonlyArrayNonEmpty(entry.literals) ? [sql`${subject} IN (${sql.literal(entry.literals.map((value) => constant(entry, value)).join(', '))})`] : []),
                     ...(entry.kind === 'integer' && !entry.stringEncoded ? [sql`${subject} BETWEEN ${sql.literal(`${-Number.MAX_SAFE_INTEGER} AND ${Number.MAX_SAFE_INTEGER}`)}`] : []),
