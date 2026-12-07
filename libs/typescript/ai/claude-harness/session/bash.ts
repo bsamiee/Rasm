@@ -23,14 +23,49 @@ const BY_MTIME = Order.Struct({ mtime: Option.makeOrder(Order.Date) });
 class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', {
     make: Effect.gen(function* () {
         const [engine, shell, fs, processes, path] = yield* Effect.all([Engine, Shell, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path]);
-        const [{ stdout: printed }, plugin, sessionId] = yield* Effect.all([run(['env', '-0'], { extendEnv: false }), Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }), engine.id], { concurrency: 'unbounded' });
-        const variables = parseVariables(printed);
-        const { binary, home } = yield* resolveHostShell(path, variables);
+        const [{ stdout }, plugin, sessionId] = yield* Effect.all([run(['env', '-0'], { extendEnv: false }), Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }), engine.id], { concurrency: 'unbounded' });
+        const variables = Record.fromEntries(
+            Array.filterMap(stdout.split('\0'), (entry) =>
+                String.indexOf('=')(entry).pipe(
+                    Option.filter((at) => at > 0),
+                    Option.match({ onNone: () => Result.failVoid, onSome: (at) => Result.succeed([entry.slice(0, at), entry.slice(at + 1)] as const) }),
+                ),
+            ),
+        );
+        const { binary, home } = yield* Effect.fromOption(
+            Option.all({
+                binary: Option.orElse(readVariable(variables, 'CLAUDE_CODE_SHELL'), () => readVariable(variables, 'SHELL')),
+                home: Option.orElse(readVariable(variables, 'CLAUDE_CONFIG_DIR'), () => Option.map(readVariable(variables, 'HOME'), (folder) => path.join(folder, '.claude'))),
+            }),
+            () => PlatformError.badArgument({ module: 'Bash', method: 'make', description: 'unset variable, names SHELL HOME' }),
+        );
         const host: HostShell = { path, binary, variables };
         const dialects = path.join(plugin.data, 'dialect', `${plugin.pid}-${sessionId}`);
         yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(dialects, { recursive: true, force: true })));
-        const probes = yield* Cache.makeWith((sources: readonly Stamp[]) => probeDialect(fs, shell, host, dialects, sources), { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
-        const probed = Effect.flatMap(collectSources(fs, host, home, sessionId), (sources) => Cache.get(probes, sources));
+        const probes = yield* Cache.makeWith(
+            (sources: readonly Stamp[]) =>
+                Array.match(sources, {
+                    onEmpty: () => Effect.map(shell.dialect({ shell: binary, environment: variables }), (dialect) => ({ source: Option.none<string>(), dialect })),
+                    onNonEmpty: Effect.fnUntraced(function* (entries) {
+                        const text = (yield* Effect.forEach(entries, ({ file }) => Effect.fromResult(CommandLine.join(['.', file])))).join('\n');
+                        const source = path.join(dialects, `${SecureRandom.uuidV7Unsafe()}.sh`);
+                        yield* fs.writeFileString(source, text);
+                        return { source: Option.some(source), dialect: yield* shell.dialect({ shell: binary, environment: variables, source }) };
+                    }),
+                }),
+            { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
+        );
+        const probed = Effect.gen(function* () {
+            const [snapshots, launched, hooks] = yield* Effect.all(
+                [
+                    listFiles(fs, path, path.join(home, 'shell-snapshots'), `snapshot-${Glob.escape(path.basename(binary))}-*`),
+                    Option.match(readVariable(variables, 'CLAUDE_ENV_FILE'), { onNone: () => Effect.succeedNone, onSome: (file) => readStamp(fs, file) }),
+                    listFiles(fs, path, path.join(home, 'session-env', sessionId), '*-hook-[0-9]*.sh'),
+                ],
+                { concurrency: 'unbounded' },
+            );
+            return yield* Cache.get(probes, [...(Array.isReadonlyArrayNonEmpty(snapshots) ? [Array.max(snapshots, BY_MTIME)] : []), ...Option.toArray(launched), ...hooks]);
+        });
         return { shell: (agent: Option.Option<string>) => openShell(engine, processes, host, probed, agent) };
     }),
 }) {
@@ -50,24 +85,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parseVariables = (printed: string) =>
-    Record.fromEntries(
-        Array.filterMap(printed.split('\0'), (entry) =>
-            String.indexOf('=')(entry).pipe(
-                Option.filter((at) => at > 0),
-                Option.match({ onNone: () => Result.failVoid, onSome: (at) => Result.succeed([entry.slice(0, at), entry.slice(at + 1)] as const) }),
-            ),
-        ),
-    );
 const readVariable = (variables: Record.ReadonlyRecord<string, string>, name: string) => Option.filter(Record.get(variables, name), String.isNonEmpty);
-const resolveHostShell = (path: Path.Path, variables: Record.ReadonlyRecord<string, string>) =>
-    Effect.fromOption(
-        Option.all({
-            binary: Option.orElse(readVariable(variables, 'CLAUDE_CODE_SHELL'), () => readVariable(variables, 'SHELL')),
-            home: Option.orElse(readVariable(variables, 'CLAUDE_CONFIG_DIR'), () => Option.map(readVariable(variables, 'HOME'), (folder) => path.join(folder, '.claude'))),
-        }),
-        () => PlatformError.badArgument({ module: 'Bash', method: 'make', description: 'unset variable, names SHELL HOME' }),
-    );
 const readStamp = (fs: FileSystem.FileSystem, file: string) =>
     fs.stat(file).pipe(
         Effect.map(({ type, mtime }) => Option.liftPredicate<Stamp>({ file, mtime }, () => type === 'File')),
@@ -78,33 +96,6 @@ const listFiles = (fs: FileSystem.FileSystem, path: Path.Path, folder: string, p
         Effect.flatMap((names) => Effect.forEach(names.toSorted(COLLATOR.compare), (name) => readStamp(fs, path.join(folder, name)), { concurrency: 'unbounded' })),
         Effect.map(Array.getSomes),
     );
-const collectSources = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, { path, binary, variables }: HostShell, home: string, sessionId: string) {
-    const envFile = Option.match(readVariable(variables, 'CLAUDE_ENV_FILE'), { onNone: () => Effect.succeedNone, onSome: (file) => readStamp(fs, file) });
-    const [snapshots, launched, hooks] = yield* Effect.all([listFiles(fs, path, path.join(home, 'shell-snapshots'), `snapshot-${Glob.escape(path.basename(binary))}-*`), envFile, listFiles(fs, path, path.join(home, 'session-env', sessionId), '*-hook-[0-9]*.sh')], { concurrency: 'unbounded' });
-    return [...(Array.isReadonlyArrayNonEmpty(snapshots) ? [Array.max(snapshots, BY_MTIME)] : []), ...Option.toArray(launched), ...hooks];
-});
-const probeDialect = (fs: FileSystem.FileSystem, shell: Shell['Service'], { path, binary, variables }: HostShell, dialects: string, sources: readonly Stamp[]) =>
-    Array.match(sources, {
-        onEmpty: () => Effect.map(shell.dialect({ shell: binary, environment: variables }), (dialect) => ({ source: Option.none<string>(), dialect })),
-        onNonEmpty: Effect.fnUntraced(function* (entries) {
-            const text = (yield* Effect.forEach(entries, ({ file }) => Effect.fromResult(CommandLine.join(['.', file])))).join('\n');
-            const source = path.join(dialects, `${SecureRandom.uuidV7Unsafe()}.sh`);
-            yield* fs.writeFileString(source, text);
-            return { source: Option.some(source), dialect: yield* shell.dialect({ shell: binary, environment: variables, source }) };
-        }),
-    });
-const resolveAgentCwd = (engine: Engine['Service'], agent: Option.Option<string>) =>
-    Option.match(agent, {
-        onNone: () => engine.cwd,
-        onSome: (id) => Effect.flatMap(engine.agents, (agents) => Option.match(Record.get(agents, id), { onNone: () => engine.cwd, onSome: ({ cwd }) => Effect.succeed(cwd) })),
-    });
-const anchorPath = (path: Path.Path, cwd: string) =>
-    Path.make({
-        ...path,
-        resolve: (...segments) => path.resolve(cwd, ...segments),
-        relative: (from, to) => path.relative(path.resolve(cwd, from), path.resolve(cwd, to)),
-        toFileUrl: (file) => path.toFileUrl(path.isAbsolute(file) ? file : path.join(cwd, file)),
-    });
 const spawnScript = Effect.fnUntraced(function* <E>(processes: ChildProcessSpawner.ChildProcessSpawner['Service'], { binary, variables }: HostShell, probed: Effect.Effect<{ readonly source: Option.Option<string> }, E>, cwd: string, script: Script) {
     const { stmts } = script.tree.syntax;
     const stmt = yield* Effect.fromOption(
@@ -121,8 +112,20 @@ const spawnScript = Effect.fnUntraced(function* <E>(processes: ChildProcessSpawn
     return yield* child.pid > 0 ? Effect.succeed(child) : child.kill({ killSignal: 'SIGKILL' }).pipe(Effect.ignore, Effect.andThen(PlatformError.systemError({ _tag: 'Unknown', module: 'Bash', method: 'exec', pathOrDescriptor: binary, description: 'missing child process id' })));
 });
 const openShell = Effect.fnUntraced(function* <D, E>(engine: Engine['Service'], processes: ChildProcessSpawner.ChildProcessSpawner['Service'], host: HostShell, probed: Effect.Effect<{ readonly source: Option.Option<string>; readonly dialect: D }, E>, agent: Option.Option<string>) {
-    const cwd = yield* resolveAgentCwd(engine, agent);
-    return { environment: Effect.map(probed, ({ dialect }) => ({ dialect, cwd })), path: anchorPath(host.path, cwd), exec: (script: Script) => spawnScript(processes, host, probed, cwd, script) };
+    const cwd = yield* Option.match(agent, {
+        onNone: () => engine.cwd,
+        onSome: (id) => Effect.flatMap(engine.agents, (agents) => Option.match(Record.get(agents, id), { onNone: () => engine.cwd, onSome: (info) => Effect.succeed(info.cwd) })),
+    });
+    return {
+        environment: Effect.map(probed, ({ dialect }) => ({ dialect, cwd })),
+        path: Path.make({
+            ...host.path,
+            resolve: (...segments) => host.path.resolve(cwd, ...segments),
+            relative: (from, to) => host.path.relative(host.path.resolve(cwd, from), host.path.resolve(cwd, to)),
+            toFileUrl: (file) => host.path.toFileUrl(host.path.isAbsolute(file) ? file : host.path.join(cwd, file)),
+        }),
+        exec: (script: Script) => spawnScript(processes, host, probed, cwd, script),
+    };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
