@@ -27,9 +27,9 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     static readonly of = (runs: Array.NonEmptyReadonlyArray<Styled>, width: number, last = false): Line => {
         const { text, direction, items } = itemize(runs);
         const alignment = Array.headNonEmpty(runs).settings.resolveLineAlignment({ last, single: Span.words(text).length <= 1 });
-        const { runs: justified, addedWidths } = Justification.justify(Array.map(items, Struct.get('item')), width, alignment === 'justified');
-        const slack = width - Math.sumPrecise(justified.map(({ shaped }) => shaped.advance));
-        return Line.make({ runs: Array.zipWith(justified, items, (run, { level }) => ({ ...run, level })), direction, offset: slack * Direction.toLeftFraction(direction, ALIGNMENT_OFFSET[alignment]), slack, addedWidths });
+        const justified = Justification.justify(Array.map(items, Struct.get('item')), width, alignment === 'justified');
+        const slack = width - Math.sumPrecise(justified.runs.map(({ shaped }) => shaped.advance));
+        return Line.make({ runs: Array.zipWith(justified.runs, items, (run, { level }) => ({ ...run, level })), direction, offset: slack * Direction.toLeftFraction(direction, ALIGNMENT_OFFSET[alignment]), slack, addedWidths: justified.addedWidths });
     };
 
     get advance() {
@@ -57,10 +57,10 @@ const itemize = (runs: Array.NonEmptyReadonlyArray<Styled>) => {
     const overrides = Array.filterMap(placed, ({ run, line }) => Option.match(run.direction, { onNone: () => Result.failVoid, onSome: (overriding) => Result.succeed({ span: line, direction: overriding }) }));
     const bidi = BidiInfo.resolve(text, Array.headNonEmpty(runs).settings.direction, overrides).resetLine();
     const items = Array.flatMap(placed, ({ face, run, settings, span, line }) =>
-        Array.map(Array.match(bidi.splitRuns(line), { onEmpty: () => Array.of({ span: line, level: bidi.baseLevel, direction: bidi.base }), onNonEmpty: Function.identity }), ({ span: cut, level, direction }) => {
-            const item = Span.make({ start: span.start + cut.start - line.start, end: span.start + cut.end - line.start });
-            const touching = kerns.filter(({ index, length }) => index - 1 < cut.end && cut.start < index + length).map((row) => ({ ...row, index: row.index - line.start + span.start }));
-            return { level, item: { face, settings, run: { ...run, item: Option.some(item), direction: Option.some(direction), kerns: touching }, scriptFamily: ScriptFamily.of(item.slice(run.text)) } };
+        Array.map(Array.match(bidi.splitRuns(line), { onEmpty: () => Array.of({ span: line, level: bidi.baseLevel, direction: bidi.base }), onNonEmpty: Function.identity }), (cut) => {
+            const item = Span.make({ start: span.start + cut.span.start - line.start, end: span.start + cut.span.end - line.start });
+            const touching = kerns.filter(({ index, length }) => index - 1 < cut.span.end && cut.span.start < index + length).map((row) => ({ ...row, index: row.index - line.start + span.start }));
+            return { level: cut.level, item: { face, settings, run: { ...run, item: Option.some(item), direction: Option.some(cut.direction), kerns: touching }, scriptFamily: ScriptFamily.of(item.slice(run.text)) } };
         }),
     );
     return { text, direction: bidi.base, items };

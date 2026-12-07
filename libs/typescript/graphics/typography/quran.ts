@@ -1,9 +1,9 @@
 import { AYAH_MARK, ayahMark, type MarkKind, Mushaf } from '@quran.ws/text';
 import { Digits } from '@rasm/format/digits';
 import { Unmatched } from '@rasm/search/errors';
-import { Array, Effect, Equivalence, FileSystem, Number, Option, Order, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Equivalence, Number, Option, Order, Record, Schema, Stream, Struct } from 'effect';
 import { Csv } from 'effect/encoding';
-import { ayahsInPart, formatSurahAyah, generatePartBlocks, getListsOfRiwaya, isValidSurah, isValidSurahAyah, partNames, type RiwayaData, type RiwayaName, type SurahAyah, type SurahNames, surahNamesAr, surahNamesEn } from 'quran-meta';
+import { ayahsInPart, formatSurahAyah, generatePartBlocks, getListsOfRiwaya, isValidSurah, isValidSurahAyah, partNames, type RiwayaName, type SurahAyah, surahNamesAr, surahNamesEn } from 'quran-meta';
 import { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
 import type { TextStyle } from '#/text/style';
@@ -11,12 +11,6 @@ import type { TextStyle } from '#/text/style';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Selection = typeof Quran.Selection.Type;
-type Part = Extract<Selection, { readonly _tag: 'Part' }>['part'];
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PARTS = [...partNames, 'hizb'] as const;
-const NAMES: readonly SurahNames[] = [surahNamesAr, surahNamesEn];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,7 +18,6 @@ const headers = <F extends Schema.Struct.Fields>(row: Schema.Struct<F>) => Schem
 class AyahRow extends Schema.Opaque<AyahRow>()(Schema.Struct({ surah: Digits.Numeral, number: Digits.Numeral, text: Schema.String })) {}
 class SurahRow extends Schema.Opaque<SurahRow>()(Schema.Struct({ number: Digits.Numeral, name: Schema.String })) {}
 const Ordinal = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-const AbsolutePath = Schema.String.check(Schema.isStartingWith('/'));
 const Riwayah = Schema.Literals(['Bazzi', 'Douri', 'Hafs', 'Qalun', 'Qunbul', 'Shuba', 'Sousi', 'Warsh'] as const satisfies readonly RiwayaName[]).annotate({ description: 'Riwayah counting surah and ayah numbers and divisions' });
 class Bounds extends Schema.Opaque<Bounds>()(Schema.Struct({ from: Schema.OptionFromOptionalKey(Ordinal.annotate({ description: 'First ayah, counted within the surah or division' })), to: Schema.OptionFromOptionalKey(Ordinal.annotate({ description: 'Last ayah, counted within the surah or division' })) })) {}
 class Ayah extends Schema.Class<Ayah, { readonly brand: unique symbol }>('Ayah')({ number: Schema.Int, text: Schema.String, basmalah: Schema.OptionFromOptionalKey(Schema.String) }) {
@@ -47,7 +40,8 @@ class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Qura
             Option.match(riwayah, {
                 onNone: () => true,
                 onSome: (name) => {
-                    const missing = surahs.flatMap(uncounted(getListsOfRiwaya(name)));
+                    const data = getListsOfRiwaya(name);
+                    const missing = surahs.flatMap(({ number, ayahs }) => (isValidSurah(number, data.meta) ? ayahs.filter((ayah) => !isValidSurahAyah([number, ayah.number], data)).map((ayah) => `${number}:${ayah.number}`) : [String(number)]));
                     return Array.isReadonlyArrayEmpty(missing) || `${name} counts no ${missing.join(', ')}`;
                 },
             }),
@@ -55,65 +49,69 @@ class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Qura
     ),
 ) {
     static readonly Columns = Schema.Struct({ ayahs: headers(AyahRow), surahs: headers(SurahRow) }).annotate({ description: 'CSV header of each field' });
-    static readonly Selection = Schema.TaggedUnion({ Surah: { surah: Schema.String.annotate({ description: 'Surah name or number' }), ...Bounds.fields }, Part: { part: Schema.Literals(PARTS).annotate({ description: 'Division the riwayah counts' }), number: Ordinal, ...Bounds.fields } });
+    static readonly Selection = Schema.TaggedUnion({ Surah: { surah: Schema.String.annotate({ description: 'Surah name or number' }), ...Bounds.fields }, Part: { part: Schema.Literals([...partNames, 'hizb']).annotate({ description: 'Division the riwayah counts' }), number: Ordinal, ...Bounds.fields } });
     static readonly #rows = <F extends Schema.Struct.Fields>(row: Schema.Struct<F>, text: string, headed: { readonly [K in keyof F]: string }) => Stream.make(text).pipe(Stream.pipeThroughChannel(Csv.decodeSchemaString(row.pipe(Schema.encodeKeys(headed)))({ headers: true, ignoreEmptyLines: true })), Stream.runCollect);
-    static readonly decode = Effect.fn('Quran.decode')(function* (
-        csv: { readonly ayahs: string; readonly surahs: string },
-        columns: { readonly ayahs: Record.ReadonlyRecord<keyof AyahRow, string>; readonly surahs: Record.ReadonlyRecord<keyof SurahRow, string> },
-        riwayah: Quran['riwayah'] = Option.none(),
-        tables: readonly SurahNames[] = NAMES,
-    ) {
-        const [ayahs, surahs] = yield* Effect.all([Quran.#rows(AyahRow, csv.ayahs, columns.ayahs), Quran.#rows(SurahRow, csv.surahs, columns.surahs)]);
-        const ayahsBySurah = Map.groupBy(ayahs, Struct.get('surah'));
-        const named = Array.dedupeWith(surahs, sameNumber);
-        const numbers = named.map(Struct.get('number'));
-        yield* Array.match(Array.difference(ayahsBySurah.keys(), numbers), { onEmpty: () => Effect.void, onNonEmpty: (keys) => Unmatched.of({ subject: 'surah', query: Option.some(keys.join(', ')), candidates: numbers.map(String) }) });
-        return yield* Schema.decodeEffect(Quran)({
-            ...Record.getSomes({ riwayah }),
-            surahs: Array.sortWith(named, Struct.get('number'), Order.Number).map(({ number, name }) => ({
-                number,
-                names: titled(number, [name], tables),
-                ayahs: Array.dedupeAdjacentWith(Array.sortWith(Array.map(ayahsBySurah.get(number) ?? [], Struct.omit(['surah'])), Struct.get('number'), Order.Number), sameNumber),
-            })),
-        });
-    });
     static readonly Render = Schema.Struct({
         marks: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literals(['waqf', 'division', 'sajdah', 'sajdah_line', 'sah', 'raised_dot'] as const satisfies readonly MarkKind[]).pipe(Schema.Array, Schema.mutable)]).annotate({ description: 'Signs printed against words, true for every kind' })),
         lines: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Breaks text where printed lines break' })),
     });
     static readonly Source = Schema.TaggedUnion({
-        Csv: { ayahs: AbsolutePath.annotate({ description: 'Ayah CSV path' }), surahs: AbsolutePath.annotate({ description: 'Surah CSV path' }), columns: Quran.Columns, riwayah: Quran.fields.riwayah },
-        Mushaf: { file: Schema.OptionFromOptionalKey(AbsolutePath.annotate({ description: '@quran.ws/text mushaf JSON path, bundled Hafs when absent' })), render: Schema.optionalKey(Quran.Render) },
+        Csv: { ayahs: Schema.String.annotate({ description: 'Ayah CSV text' }), surahs: Schema.String.annotate({ description: 'Surah CSV text' }), columns: Quran.Columns, riwayah: Quran.fields.riwayah },
+        Mushaf: { json: Schema.OptionFromOptionalKey(Schema.String.annotate({ description: '@quran.ws/text mushaf JSON, bundled Hafs when absent' })), render: Schema.optionalKey(Quran.Render) },
     });
-    static readonly mushaf = Effect.fn('Quran.mushaf')(function* (json: Option.Option<string> = Option.none(), render: Parameters<Mushaf['surahs'][number]['ayahs'][number]['render']>[0] = {}, tables: readonly SurahNames[] = NAMES) {
-        const mushaf = yield* Option.match(json, { onNone: () => Effect.tryPromise({ try: () => Mushaf.hafs(), catch: TypographyError.unreadable('bundled Hafs mushaf') }), onSome: (text) => Effect.try({ try: () => Mushaf.fromJson(text), catch: TypographyError.unreadable('mushaf JSON') }) });
-        const keys = { bazzi: 'Bazzi', duri: 'Douri', hafs: 'Hafs', qalun: 'Qalun', qunbul: 'Qunbul', shubah: 'Shuba', susi: 'Sousi', warsh: 'Warsh' } as const satisfies Record.ReadonlyRecord<string, RiwayaName>;
-        const [, riwayah] = yield* Unmatched.single(Record.toEntries(keys), { subject: 'mushaf key', query: Option.some(mushaf.key), names: ([key]) => Array.of(key) });
-        return yield* Schema.decodeEffect(Quran)({
-            riwayah,
-            surahs: mushaf.surahs.map((surah) => {
-                const basmalah = Option.map(Option.fromNullOr(surah.basmalah), (span) => span.render(render));
-                return { number: surah.number, names: titled(surah.number, [surah.nameAr, surah.nameEn], tables), ayahs: surah.ayahs.map((ayah) => ({ number: ayah.number, text: ayah.render(render), ...Record.getSomes({ basmalah: ayah.number === 1 ? basmalah : Option.none() }) })) };
-            }),
-        });
+    static readonly decode = Quran.Source.match({
+        Csv: Effect.fn('Quran.decode')(function* (csv: typeof Quran.Source.cases.Csv.Type) {
+            const { ayahs, surahs } = yield* Effect.all({ ayahs: Quran.#rows(AyahRow, csv.ayahs, csv.columns.ayahs), surahs: Quran.#rows(SurahRow, csv.surahs, csv.columns.surahs) });
+            const ayahsBySurah = Map.groupBy(ayahs, Struct.get('surah'));
+            const named = Array.dedupeWith(surahs, sameNumber);
+            const numbers = named.map(Struct.get('number'));
+            const orphans = Array.difference(ayahsBySurah.keys(), numbers);
+            yield* Effect.when(Unmatched.of({ subject: 'surah', query: Option.some(orphans.join(', ')), candidates: numbers.map(String) }), Effect.succeed(Array.isReadonlyArrayNonEmpty(orphans)));
+            return yield* Schema.decodeEffect(Quran)({
+                ...Record.getSomes({ riwayah: csv.riwayah }),
+                surahs: Array.sortWith(named, Struct.get('number'), Order.Number).map(({ number, name }) => ({
+                    number,
+                    names: titled(number, [name]),
+                    ayahs: Array.dedupeAdjacentWith(Array.sortWith(Array.map(ayahsBySurah.get(number) ?? [], Struct.omit(['surah'])), Struct.get('number'), Order.Number), sameNumber),
+                })),
+            });
+        }),
+        Mushaf: Effect.fn('Quran.decode')(function* (source: typeof Quran.Source.cases.Mushaf.Type) {
+            const mushaf = yield* Option.match(source.json, { onNone: () => Effect.tryPromise({ try: () => Mushaf.hafs(), catch: TypographyError.unreadable('bundled Hafs mushaf') }), onSome: (text) => Effect.try({ try: () => Mushaf.fromJson(text), catch: TypographyError.unreadable('mushaf JSON') }) });
+            const [, riwayah] = yield* Unmatched.single(Record.toEntries({ bazzi: 'Bazzi', duri: 'Douri', hafs: 'Hafs', qalun: 'Qalun', qunbul: 'Qunbul', shubah: 'Shuba', susi: 'Sousi', warsh: 'Warsh' } as const satisfies Record.ReadonlyRecord<string, RiwayaName>), {
+                subject: 'mushaf key',
+                query: Option.some(mushaf.key),
+                names: ([key]) => Array.of(key),
+            });
+            return yield* Schema.decodeEffect(Quran)({
+                riwayah,
+                surahs: mushaf.surahs.map((surah) => {
+                    const basmalah = Option.map(Option.fromNullOr(surah.basmalah), (span) => span.render(source.render));
+                    return { number: surah.number, names: titled(surah.number, [surah.nameAr, surah.nameEn]), ayahs: surah.ayahs.map((ayah) => ({ number: ayah.number, text: ayah.render(source.render), ...Record.getSomes({ basmalah: ayah.number === 1 ? basmalah : Option.none() }) })) };
+                }),
+            });
+        }),
     });
-    static readonly read = Effect.fn('Quran.read')(function* (source: typeof Quran.Source.Type, tables: readonly SurahNames[] = NAMES) {
-        const files = yield* FileSystem.FileSystem;
-        return yield* Quran.Source.match(source, {
-            Csv: ({ ayahs, surahs, columns, riwayah }) => Effect.flatMap(Effect.all({ ayahs: files.readFileString(ayahs), surahs: files.readFileString(surahs) }), (csv) => Quran.decode(csv, columns, riwayah, tables)),
-            Mushaf: ({ file, render }) => Effect.flatMap(file.pipe(Option.map(files.readFileString), Effect.transposeOption), (json) => Quran.mushaf(json, render, tables)),
-        });
-    });
-    static readonly select = (quran: Quran) =>
-        Quran.Selection.match({ Surah: ({ surah, from, to }) => Effect.flatMap(quran.surah(surah), (chapter) => (Option.isNone(quran.riwayah) ? within(chapter, { from, to }) : counted(quran, 'surah', chapter.number, { from, to }))), Part: ({ part, number, from, to }) => counted(quran, part, number, { from, to }) });
-    static readonly text = <E, R>(quran: Quran, separator: string, face: (marks: string) => Effect.Effect<Pick<Face, 'draws'>, E, R>, settings: Pick<TextStyle, 'formatDigits'>) =>
-        Effect.fnUntraced(function* (selection: Selection) {
-            const ayahs = yield* Quran.select(quran)(selection);
-            const drawing = yield* face(ayahs.flatMap((ayah) => ayah.forms(settings)).join(''));
-            return (yield* Effect.forEach(ayahs, (ayah) => ayah.marked(separator, drawing, settings))).join('');
-        });
 
     readonly #ayahs = new Map(this.surahs.map(({ number, ayahs }) => [number, new Map(ayahs.map((ayah) => [ayah.number, ayah] as const))] as const));
+    select(selection: Selection) {
+        return Quran.Selection.match(selection, {
+            Surah: ({ surah, from, to }) =>
+                Effect.flatMap(this.surah(surah), (chapter) =>
+                    Option.match(this.riwayah, {
+                        onNone: () => Effect.map(spanned(`ayah in surah ${chapter.number}`, { from, to }, chapter.ayahs.map(Struct.get('number'))), (range) => chapter.ayahs.filter(({ number }) => Number.between(number, range))),
+                        onSome: () => counted(this, { part: 'surah', number: chapter.number, from, to }),
+                    }),
+                ),
+            Part: (part) => counted(this, part),
+        });
+    }
+    text<E, R>(selection: Selection, { separator, face, settings }: { readonly separator: string; readonly face: (marks: string) => Effect.Effect<Pick<Face, 'draws'>, E, R>; readonly settings: Pick<TextStyle, 'formatDigits'> }) {
+        return this.select(selection).pipe(
+            Effect.flatMap((ayahs) => Effect.flatMap(face(ayahs.flatMap((ayah) => ayah.forms(settings)).join('')), (drawing) => Effect.forEach(ayahs, (ayah) => ayah.marked(separator, drawing, settings)))),
+            Effect.map(Array.join('')),
+        );
+    }
     surah(query: string) {
         return Unmatched.single(this.surahs, { subject: 'surah', query: Option.some(query), names: ({ names, number }) => Array.append(names, String(number)) });
     }
@@ -126,24 +124,19 @@ class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Qura
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const sameNumber: Equivalence.Equivalence<{ readonly number: number }> = Equivalence.mapInput(Equivalence.Number, Struct.get('number'));
-const titled = (number: number, names: Array.NonEmptyReadonlyArray<string>, tables: readonly SurahNames[]) =>
+const titled = (number: number, names: Array.NonEmptyReadonlyArray<string>) =>
     Array.dedupe(
         Array.appendAll(
             names,
-            tables.flatMap((table) => Option.getOrElse(Array.get(table, number), Array.empty)),
+            [surahNamesAr, surahNamesEn].flatMap((table) => Option.getOrElse(Array.get(table, number), Array.empty)),
         ),
     );
-const uncounted =
-    (data: RiwayaData) =>
-    ({ number, ayahs }: Surah): readonly string[] =>
-        isValidSurah(number, data.meta) ? ayahs.filter((ayah) => !isValidSurahAyah([number, ayah.number], data)).map((ayah) => `${number}:${ayah.number}`) : [String(number)];
 const spanned = (subject: string, { from, to }: Bounds, numbers: readonly number[]) => {
     const end = Option.getOrElse(Array.last(numbers), () => 0);
     const range = { minimum: Option.getOrElse(from, () => 1), maximum: Option.getOrElse(to, () => end) };
     return range.maximum <= end && numbers.some(Number.between(range)) ? Effect.succeed(range) : Unmatched.of({ subject, query: Option.some(`${range.minimum}-${range.maximum}`), candidates: numbers.map(String) });
 };
-const within = (surah: Surah, bounds: Bounds) => Effect.map(spanned(`ayah in surah ${surah.number}`, bounds, surah.ayahs.map(Struct.get('number'))), (range) => surah.ayahs.filter(({ number }) => Number.between(number, range)));
-const counted = Effect.fnUntraced(function* (quran: Quran, part: Part, number: number, bounds: Bounds) {
+const counted = Effect.fnUntraced(function* (quran: Quran, { part, number, ...bounds }: Omit<typeof Quran.Selection.cases.Part.Type, '_tag'>) {
     const data = getListsOfRiwaya(yield* Effect.fromOption(quran.riwayah, () => Unmatched.of({ subject: `riwayah counting ${part}`, candidates: Riwayah.literals })));
     const quarters = data.meta.numRubAlHizbs / data.meta.numHizbs;
     const references = yield* Effect.try({
