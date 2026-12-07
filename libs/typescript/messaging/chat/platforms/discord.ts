@@ -5,7 +5,7 @@ import { Scheme } from '@rasm/webhooks/signing/scheme';
 import { DispatchHook, type DispatchHookContext, type DispatchHookService } from 'dfx/DiscordGateway/Shard/DispatchHook';
 import { type ShardState, ShardStateStore } from 'dfx/DiscordGateway/Shard/StateStore';
 import { DiscordREST } from 'dfx/DiscordREST';
-import * as DiscordTypes from 'dfx/types';
+import { GatewayCloseCodes, InteractionCallbackTypes, InteractionTypes, make } from 'dfx/types';
 import { ByteSize, Cause, Context, DateTime, Duration, Effect, Function, Layer, Option, Predicate, type Redacted, Ref, Schedule, Schema } from 'effect';
 import { Chat, type ChatHandler, type ChatInteraction } from 'effect/chat';
 import type { Signature } from 'effect/crypto';
@@ -24,15 +24,8 @@ interface WatchdogSnapshot extends DispatchHookContext {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEFAULTS = { deadline: Duration.seconds(2), tolerance: Duration.minutes(5), maxBodySize: ByteSize.mebibytes(1), quietThreshold: Duration.seconds(90), checkInterval: Duration.seconds(15), dispatchBudget: Duration.seconds(30) } as const;
-const FATAL_CLOSE_CODES: ReadonlySet<number> = new Set([
-    DiscordTypes.GatewayCloseCodes.AuthenticationFailed,
-    DiscordTypes.GatewayCloseCodes.InvalidShard,
-    DiscordTypes.GatewayCloseCodes.ShardingRequired,
-    DiscordTypes.GatewayCloseCodes.InvalidAPIVersion,
-    DiscordTypes.GatewayCloseCodes.InvalidIntents,
-    DiscordTypes.GatewayCloseCodes.DisallowedIntents,
-]);
-const DEFERRED_UPDATE = HttpServerResponse.jsonUnsafe({ type: DiscordTypes.InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE });
+const FATAL_CLOSE_CODES: ReadonlySet<number> = new Set([GatewayCloseCodes.AuthenticationFailed, GatewayCloseCodes.InvalidShard, GatewayCloseCodes.ShardingRequired, GatewayCloseCodes.InvalidAPIVersion, GatewayCloseCodes.InvalidIntents, GatewayCloseCodes.DisallowedIntents]);
+const DEFERRED_UPDATE = HttpServerResponse.jsonUnsafe({ type: InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -41,7 +34,7 @@ class PersistedShardState extends Schema.Opaque<PersistedShardState>()(Schema.St
 const interactionEndpoint = Endpoint.make({
     protocol: Scheme.discord,
     payload: Schema.StructWithRest(Schema.Struct({ type: Schema.Finite }), [Schema.JsonObject]),
-    handshake: (payload) => (payload.type === DiscordTypes.InteractionTypes.PING ? HttpServerResponse.jsonUnsafe({ type: DiscordTypes.InteractionCallbackTypes.PONG }) : undefined),
+    handshake: (payload) => (payload.type === InteractionTypes.PING ? HttpServerResponse.jsonUnsafe({ type: InteractionCallbackTypes.PONG }) : undefined),
 });
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -64,7 +57,7 @@ const captureHttp = HttpClient.make((request) =>
 const buildInteractionAdapter = DiscordChat.layer.pipe(
     Layer.provide(Chat.layer),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, captureHttp)),
-    Layer.provide(Layer.succeed(DiscordREST, DiscordREST.of({ ...DiscordTypes.make(captureHttp), withFormData: () => Function.identity, withFiles: () => Function.identity }))),
+    Layer.provide(Layer.succeed(DiscordREST, DiscordREST.of({ ...make(captureHttp), withFormData: () => Function.identity, withFiles: () => Function.identity }))),
     Layer.build,
     Effect.scoped,
     Effect.map(Context.get(DiscordChat.DiscordChat)),
