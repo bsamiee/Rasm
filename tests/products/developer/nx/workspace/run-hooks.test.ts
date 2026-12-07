@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import type { PostTasksExecutionContext, TaskResult } from '@nx/devkit';
 import plugin from '@rasm/nx-workspace';
 import { it } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -14,8 +15,8 @@ const ended = (workspaceRoot: string, rows: readonly (readonly [task: string, st
     argv: ['node', 'nx', 'run-many', '--targets=build'],
     startTime: 1000,
     endTime: 61_000,
-    taskResults: Object.fromEntries(
-        rows.map(([id, status, code, cache]) => {
+    taskResults: Record.fromEntries(
+        rows.map(([id, status, code, cache]): readonly [string, TaskResult] => {
             const [project = '', target = '', configuration] = id.split(':');
             return [id, { status, code, task: { id, target: { project, target, ...(configuration !== undefined && { configuration }) }, overrides: {}, outputs: [], cache } }];
         }),

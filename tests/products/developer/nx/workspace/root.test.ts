@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import plugin from '@rasm/nx-workspace';
-import { execute as upgrade } from '@rasm/nx-workspace/executors/upgrade';
+import { upgradeWorkspace } from '@rasm/nx-workspace/executors/upgrade';
 import { it, prependPath } from '@rasm/testing/nx';
-import { Option, Schema } from 'effect';
+import { Option, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -45,7 +45,7 @@ describe('workspace root', () => {
         const targets = graph.nodes['repo']?.data.targets ?? {};
 
         expect({
-            upgrades: Object.keys(targets)
+            upgrades: Record.keys(targets)
                 .filter((target) => target.startsWith('upgrade'))
                 .toSorted(),
             hasClean: 'clean' in targets,
@@ -69,7 +69,7 @@ describe('workspace root', () => {
             });
 
         expect({
-            targets: Object.keys(graph.nodes['repo']?.data.targets ?? {}).toSorted(),
+            targets: Record.keys(graph.nodes['repo']?.data.targets ?? {}).toSorted(),
             bumpMiseDependsOn: graph.nodes['repo']?.data.targets?.['bump-mise']?.dependsOn,
         }).toStrictEqual({
             targets: ['bump-actions', 'bump-mise', 'purge', 'repair', 'verify-mise'],
@@ -143,7 +143,7 @@ describe('upgrade executor', () => {
             .graph(plugin);
 
         expect(graph.nodes['repo']?.data.targets?.['upgrade--mise']?.executor).toBe('@rasm/nx-workspace:upgrade');
-        await expect(workspace.execute(upgrade, graph, 'repo', 'upgrade--mise')).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(upgradeWorkspace, graph, 'repo', 'upgrade--mise')).resolves.toStrictEqual({ success: true });
 
         expect({
             commands: readFileSync(log, 'utf-8').trim().split('\n'),
@@ -167,7 +167,7 @@ describe('upgrade executor', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(upgrade, graph, 'repo', 'upgrade--mise', undefined, { dryRun: true })).resolves.toStrictEqual({ success: true });
+        await expect(workspace.execute(upgradeWorkspace, graph, 'repo', 'upgrade--mise', undefined, { dryRun: true })).resolves.toStrictEqual({ success: true });
 
         expect({
             commands: readFileSync(log, 'utf-8').trim().split('\n'),
