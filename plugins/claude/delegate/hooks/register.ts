@@ -211,7 +211,7 @@ const execute = Effect.fnUntraced(function* (run: Run, agent: string) {
             }),
     });
     const subject = Option.match(command.model, { onNone: () => command.label, onSome: (model) => `${command.label} on ${model}` });
-    return [`${subject} ${state} after ${Duration.format(DateTime.distance(start, end))}`, ...lines].join('\n');
+    return [`${subject} ${state} after ${start.pipe(DateTime.distance(end), Duration.format)}`, ...lines].join('\n');
 }, Effect.scoped);
 const answer = Effect.fnUntraced(function* (e: Frozen<TurnStepInput>, agent: string) {
     const [engine, { tool }] = yield* Effect.all([Engine, Runner]);
@@ -234,7 +234,7 @@ const closeRecord = Effect.fnUntraced(function* (agent: string) {
     const record = path.join(runs, `${agent}.json`);
     const held = yield* fs.readFileString(record).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Started.json)), Effect.option);
     yield* fs.remove(record, { force: true });
-    return Option.map(held, ({ command, pid, start }) => `${command.label} stopped after ${Duration.format(DateTime.distance(start, now))}, pid ${pid}`);
+    return Option.map(held, ({ command, pid, start }) => `${command.label} stopped after ${start.pipe(DateTime.distance(now), Duration.format)}, pid ${pid}`);
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
