@@ -6,7 +6,7 @@ import { Digest } from 'effect/crypto';
 import type { Declaration, MediaCondition, MediaQuery, Rule, Selector, StyleSheet, TokenOrValue, transformStyleAttribute } from 'lightningcss';
 import { type HtmlTagDescriptor, normalizePath, type Plugin, preprocessCSS, type ResolvedConfig, type ViteDevServer } from 'vite';
 import type { WebAppManifest } from 'web-app-manifest';
-import { HostingError } from '#/error';
+import { HostingError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -229,7 +229,7 @@ const expandCssValue = (transformAttribute: typeof transformStyleAttribute, sche
     return { next, changed: pass.changed, unresolved: pass.unresolved };
 };
 const resolveThemeColor = (tools: { readonly parseColor: typeof Color.parse; readonly transformStyleAttribute: typeof transformStyleAttribute }, schemeMap: ReadonlyMap<string, readonly TokenOrValue[]>, stylesheet: string, scheme: typeof Scheme.Type, property: `--${string}`): Effect.Effect<Color, HostingError> => {
-    const failed = HostingError.of({ _tag: 'SiteAssetFailed' }, `${stylesheet} ${scheme} ${property}`);
+    const failed = HostingError.of({ _tag: 'Failed' }, `${stylesheet} ${scheme} ${property}`);
     return Effect.try({
         try: () => {
             let current = `var(${property})`;
@@ -251,7 +251,7 @@ const formatHex = (color: Color): string => color.toHex({ collapse: false });
 const resolveThemeColors = Effect.fnUntraced(function* (resolved: ResolvedConfig, { stylesheet, fill, background }: Pick<SiteAssetsOptions, 'stylesheet' | 'fill' | 'background'>) {
     const fs = yield* FileSystem.FileSystem;
     const stylesheetPath = resolve(resolved.root, stylesheet);
-    const failed = HostingError.of({ _tag: 'SiteAssetFailed' }, stylesheet);
+    const failed = HostingError.of({ _tag: 'Failed' }, stylesheet);
     const [rawCss, { Features, transform, transformStyleAttribute: transformAttribute }, { Color }] = yield* Effect.all([fs.readFileString(stylesheetPath).pipe(Effect.mapError(failed)), loadModule(() => import('lightningcss'), failed), loadModule(() => import('@rasm/color/color'), failed)], {
         concurrency: 'unbounded',
     });
@@ -290,7 +290,7 @@ const resolveBase = (base: string): string => (base.endsWith('/') ? base : `${ba
 const manifestSizes = <A extends { readonly sizes: unknown }>(manifest: SiteAssetsOptions['manifest'], asset: A) => (manifest === undefined ? { ...asset, sizes: [] } : asset);
 const buildSiteAssets = Effect.fnUntraced(function* (resolved: ResolvedConfig, options: SiteAssetsOptions) {
     const { icon } = options;
-    const failed = HostingError.of({ _tag: 'SiteAssetFailed' }, icon);
+    const failed = HostingError.of({ _tag: 'Failed' }, icon);
     const [{ lightFill, darkFill, lightFillHex, darkFillHex, lightBackgroundHex, darkBackgroundHex, singleScheme, signature, cssDeps }, { Icon }, { Renderer }, { Theme }, { instructions }, { generateManifestIconsEntry }, { minimal2023Preset }] = yield* Effect.all(
         [
             resolveThemeColors(resolved, options),
@@ -333,7 +333,7 @@ const buildSiteAssets = Effect.fnUntraced(function* (resolved: ResolvedConfig, o
         Record.map(iconEntries, (asset) =>
             adaptiveSvg !== undefined && asset.name === svgFileName
                 ? Effect.succeed({ name: asset.name, mimeType: asset.mimeType, source: Buffer.from(adaptiveSvg) })
-                : Effect.tryPromise({ try: asset.buffer, catch: HostingError.of({ _tag: 'SiteAssetFailed' }, asset.name) }).pipe(Effect.map((source) => ({ name: asset.name, mimeType: asset.mimeType, source }))),
+                : Effect.tryPromise({ try: asset.buffer, catch: HostingError.of({ _tag: 'Failed' }, asset.name) }).pipe(Effect.map((source) => ({ name: asset.name, mimeType: asset.mimeType, source }))),
         ),
         { concurrency: 'unbounded' },
     );
@@ -372,7 +372,7 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
     const { icon } = options;
     const { name: iconStem, ext: iconExt } = parsePath(icon);
     const iconSiblingPattern = new RegExp(globalThis.String.raw`^${RegExp.escape(iconStem)}(?:-\d+)?${RegExp.escape(iconExt)}$`, 'u');
-    const runtimeFailed = HostingError.of({ _tag: 'SiteAssetFailed' }, icon);
+    const runtimeFailed = HostingError.of({ _tag: 'Failed' }, icon);
     const runtimeLayer = Layer.unwrap(
         Effect.all([loadModule(() => import('@rasm/iconography/node/renderer'), runtimeFailed), loadModule(() => import('@effect/platform-node/NodeFileSystem'), runtimeFailed), loadModule(() => import('@effect/platform-node/NodePath'), runtimeFailed)], { concurrency: 'unbounded' }).pipe(
             Effect.map(([{ Renderer }, { layer: fsLayer }, { layer: pathLayer }]) => Layer.provideMerge(Renderer.layer, Layer.mergeAll(fsLayer, pathLayer, Digest.layerWebCrypto))),
@@ -409,7 +409,7 @@ const siteAssets = (options: SiteAssetsOptions): Plugin => {
         }
     };
     const [built, invalidate] = Effect.runSync(
-        Effect.suspend(() => (state.config === undefined ? HostingError.of({ _tag: 'SiteAssetFailed' }, icon)() : buildSiteAssets(state.config, options))).pipe(
+        Effect.suspend(() => (state.config === undefined ? HostingError.of({ _tag: 'Failed' }, icon)() : buildSiteAssets(state.config, options))).pipe(
             Effect.tap(({ watched, signature }) =>
                 Effect.sync(() => {
                     state.signature = signature;

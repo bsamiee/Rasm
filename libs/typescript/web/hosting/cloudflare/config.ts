@@ -2,11 +2,11 @@ import { type BindingDevOptions, bindings, type HyperdriveBindingOptions, type W
 import { Array, Predicate, Record } from 'effect';
 import { CorePaths } from 'miniflare';
 import { WebApp } from '#/app';
-import { HostingError } from '#/error';
+import { HostingError } from '#/errors';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const invalidEnv = (variable: string) => HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${variable}`)();
+const invalidEnv = (variable: string) => HostingError.of({ _tag: 'Invalid' }, `env.${variable}`)();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 import { Effect, Layer, Predicate, Schema } from 'effect';
 import type { Component, Renderer, View } from 'effect/ui';
 import { type BrowserHost, HtmlHydrate } from 'effect/ui/html';
-import { HostingError } from '#/error';
+import { HostingError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,11 +20,11 @@ const StateSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Un
 
 const readState = (stateId = 'state'): Effect.Effect<Renderer.State, HostingError> =>
     Effect.suspend(() => Effect.fromNullishOr(document.getElementById(stateId)?.textContent)).pipe(
-        Effect.mapError(HostingError.of({ _tag: 'TemplateMalformed' }, `#${stateId}`)),
-        Effect.flatMap((raw) => Schema.decodeEffect(StateSchema)(raw).pipe(Effect.mapError(HostingError.of({ _tag: 'TemplateMalformed' }, `#${stateId}`)))),
+        Effect.mapError(HostingError.of({ _tag: 'Invalid' }, `#${stateId}`)),
+        Effect.flatMap((raw) => Schema.decodeEffect(StateSchema)(raw).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, `#${stateId}`)))),
     );
 
-const resolveContainer = (target: Element | string = '#app'): Effect.Effect<Element, HostingError> => (Predicate.isString(target) ? Effect.suspend(() => Effect.fromNullishOr(document.querySelector(target))).pipe(Effect.mapError(HostingError.of({ _tag: 'TemplateMalformed' }, target))) : Effect.succeed(target));
+const resolveContainer = (target: Element | string = '#app'): Effect.Effect<Element, HostingError> => (Predicate.isString(target) ? Effect.suspend(() => Effect.fromNullishOr(document.querySelector(target))).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, target))) : Effect.succeed(target));
 
 const resolveProps = <Props, EProps, EP, RP>(component: { readonly props: Schema.Codec<Props, EProps> }, state: Renderer.State, props: Component.PropsInput<Props, EP, RP> | undefined): Component.PropsInput<Props, EP | Schema.SchemaError, RP> => props ?? HtmlHydrate.decodeProps(component, state);
 

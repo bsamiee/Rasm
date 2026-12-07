@@ -30,7 +30,7 @@ import { Array, Config, type Context, Duration, Effect, Equal, flow, Match, Opti
 import { WebApp } from '#/app';
 import { Identity } from '#/auth/identity';
 import { Session } from '#/auth/session';
-import { HostingError } from '#/error';
+import { HostingError } from '#/errors';
 import { stageAssetTree } from '#/staging';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -76,8 +76,8 @@ interface BindingScope {
 const resolveStaticBinding = ({ workerName, configuredWorkerName, qualifyName, workersByName, stores }: BindingScope, variable: string, binding: Exclude<ConfiguredBinding, { readonly type: 'secret' }>): Result.Result<BindingSpec, HostingError> => {
     const ok = (spec: BindingSpec): Result.Result<BindingSpec, HostingError> => Result.succeed(spec);
     const passthrough = ({ type }: { readonly type: string }) => ok({ type: String.kebabToSnake(type) });
-    const unsupported = (): Result.Result<BindingSpec, HostingError> => Result.fail(HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding.type }, workerName)());
-    const invalid = (): Result.Result<BindingSpec, HostingError> => Result.fail(HostingError.of({ _tag: 'InvalidConfiguration' }, `${workerName}.${variable}`)());
+    const unsupported = (): Result.Result<BindingSpec, HostingError> => Result.fail(HostingError.of({ _tag: 'Unsupported', fields: [binding.type] }, `${workerName}.${variable}`)());
+    const invalid = (): Result.Result<BindingSpec, HostingError> => Result.fail(HostingError.of({ _tag: 'Invalid' }, `${workerName}.${variable}`)());
     const workerRef = (target: string): string | Output<string> => workersByName[target]?.name ?? target;
     return Match.value(binding).pipe(
         Match.discriminators('type')({
@@ -101,7 +101,7 @@ const resolveStaticBinding = ({ workerName, configuredWorkerName, qualifyName, w
             queue: ({ name }) => (name === undefined ? unsupported() : ok({ type: 'queue', queueName: qualifyName(name) })),
             'durable-object': ({ exportName, worker }) => ok({ type: 'durable_object_namespace', className: exportName, scriptName: workerRef(worker) }),
             workflow: ({ name, exportName, worker }) => ok({ type: 'workflow', workflowName: Record.has(workersByName, worker) ? qualifyName(name) : name, ...(worker === configuredWorkerName ? { className: exportName } : {}), scriptName: workerRef(worker) }),
-            worker: ({ props, worker, exportName }) => (props === undefined ? ok({ type: 'service', service: workerRef(worker), ...(exportName === undefined ? {} : { entrypoint: exportName }) }) : Result.fail(HostingError.of({ _tag: 'UnsupportedConfiguration', fields: [`env.${variable}.props`] }, workerName)())),
+            worker: ({ props, worker, exportName }) => (props === undefined ? ok({ type: 'service', service: workerRef(worker), ...(exportName === undefined ? {} : { entrypoint: exportName }) }) : Result.fail(HostingError.of({ _tag: 'Unsupported', fields: [`env.${variable}.props`] }, workerName)())),
             hyperdrive: ({ id }) => ok({ type: 'hyperdrive', id }),
             vectorize: ({ name }) => ok({ type: 'vectorize', indexName: name }),
             'analytics-engine-dataset': ({ name }) => ok({ type: 'analytics_engine', dataset: name }),
@@ -193,41 +193,41 @@ const indexNamedUnique = <B extends { readonly name?: string | undefined }, K>(k
     const indexed: Record<string, B> = {};
     for (const entry of entries) {
         if (entry.name === undefined) {
-            return Result.fail(HostingError.of({ _tag: 'InvalidConfiguration' }, `${kind}.name`)());
+            return Result.fail(HostingError.of({ _tag: 'Invalid' }, `${kind}.name`)());
         }
         const existing = indexed[entry.name];
         if (existing !== undefined && !Equal.equals(normalize(existing), normalize(entry))) {
-            return Result.fail(HostingError.of({ _tag: 'InvalidConfiguration' }, `${kind}.${entry.name}`)());
+            return Result.fail(HostingError.of({ _tag: 'Invalid' }, `${kind}.${entry.name}`)());
         }
         indexed[entry.name] = entry;
     }
     return Result.succeed(indexed);
 };
-const decodeUrlPart = (value: string, label: string) => Result.try({ try: () => decodeURIComponent(value), catch: () => HostingError.of({ _tag: 'InvalidConfiguration' }, label)() });
+const decodeUrlPart = (value: string, label: string) => Result.try({ try: () => decodeURIComponent(value), catch: () => HostingError.of({ _tag: 'Invalid' }, label)() });
 const createHyperdriveBinding = Effect.fnUntraced(function* ({ app, environment, accountId, options }: DeployContext, variable: string) {
     const raw = yield* Config.Redacted(variable);
-    const { protocol, hostname, port, pathname, username, password, searchParams } = yield* raw.pipe(Redacted.value, Schema.decodeEffect(Schema.URLFromString), Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, variable)));
+    const { protocol, hostname, port, pathname, username, password, searchParams } = yield* raw.pipe(Redacted.value, Schema.decodeEffect(Schema.URLFromString), Effect.mapError(HostingError.of({ _tag: 'Invalid' }, variable)));
     if (protocol !== 'postgres:' && protocol !== 'postgresql:') {
-        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `${variable}.protocol`)();
+        return yield* HostingError.of({ _tag: 'Invalid' }, `${variable}.protocol`)();
     }
     const host = hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
     const databaseSegment = pathname.slice(1);
     if (databaseSegment.includes('/')) {
-        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `${variable}.database`)();
+        return yield* HostingError.of({ _tag: 'Invalid' }, `${variable}.database`)();
     }
-    const parsedPort = port === '' ? undefined : yield* Schema.decodeEffect(PositivePort)(Number(port)).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, `${variable}.port`)));
+    const parsedPort = port === '' ? undefined : yield* Schema.decodeEffect(PositivePort)(Number(port)).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, `${variable}.port`)));
     const unsupportedParams = searchParams
         .entries()
         .filter(([key, value]) => !(key === 'sslmode' && value === 'require'))
         .map(([key]) => `${variable}?${key}`)
         .toArray();
     if (Array.isArrayNonEmpty(unsupportedParams)) {
-        return yield* HostingError.of({ _tag: 'UnsupportedConfiguration', fields: unsupportedParams }, 'Hyperdrive')();
+        return yield* HostingError.of({ _tag: 'Unsupported', fields: unsupportedParams }, 'Hyperdrive')();
     }
     const mtls = searchParams.get('sslmode') === 'require' ? { sslmode: 'require' as const } : undefined;
     const [database, user, decodedPassword] = yield* Effect.fromResult(Result.all([decodeUrlPart(databaseSegment, `${variable}.database`), decodeUrlPart(username, `${variable}.user`), decodeUrlPart(password, `${variable}.password`)]));
     if (host === '' || database === '' || user === '' || decodedPassword === '') {
-        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, variable)();
+        return yield* HostingError.of({ _tag: 'Invalid' }, variable)();
     }
     const store = app.resourceName(environment, variable);
     return [variable, { type: 'hyperdrive', id: new HyperdriveConfig(store, { accountId, name: store, origin: { scheme: 'postgres', host, port: parsedPort, database, user, password: secret(decodedPassword) }, mtls }, options).id }] as const;
@@ -236,7 +236,7 @@ const buildAccessBindings = ({ accountId, context, options }: DeployContext, nam
     const policy = new ZeroTrustAccessPolicy(name, { accountId, name, decision: 'allow', includes: allowedEmails.map((email) => ({ email: { email } })) }, options);
     const publicDestinations = hosts.apply((resolvedHosts) => {
         if (previewWorkerId === undefined && resolvedHosts.length === 0) {
-            throw HostingError.of({ _tag: 'InvalidConfiguration' }, `${name}.access`)();
+            throw HostingError.of({ _tag: 'Invalid' }, `${name}.access`)();
         }
         return resolvedHosts.map((host) => ({ type: 'public' as const, uri: `${host}${Session.paths.signIn}` }));
     });
@@ -254,7 +254,7 @@ const buildSigningBindings = ({ accountId, qualifyName, options }: DeployContext
     const permissionGroups = r2PermissionGroups.apply((groups) => {
         const matched = groups.filter((group) => group.name === PERMISSION_GROUP_R2_WRITE);
         if (matched.length === 0) {
-            throw HostingError.of({ _tag: 'InvalidConfiguration' }, PERMISSION_GROUP_R2_WRITE)();
+            throw HostingError.of({ _tag: 'Invalid' }, PERMISSION_GROUP_R2_WRITE)();
         }
         return matched.map(({ id }) => ({ id }));
     });
@@ -351,7 +351,7 @@ const attachWorkerTriggers = (
         const routes = yield* Result.all(
             (isProduction ? triggers.filter((trigger) => trigger.type === 'fetch') : []).map((trigger) => {
                 if (trigger.zone === undefined) {
-                    return Result.fail(HostingError.of({ _tag: 'UnsupportedConfiguration', fields: [`triggers.fetch(${trigger.pattern}).zone`] }, name)());
+                    return Result.fail(HostingError.of({ _tag: 'Unsupported', fields: [`triggers.fetch(${trigger.pattern}).zone`] }, name)());
                 }
                 const { zoneId } = getZoneOutput({ filter: { name: trigger.zone, account: { id: accountId } } }, invokeOpts);
                 return Result.succeed(new WorkersRoute(`${name}-${trigger.pattern}`, { pattern: trigger.pattern, script: worker.name, zoneId }, triggerOptions));
@@ -424,14 +424,14 @@ const deployWorker = Effect.fnUntraced(function* (
     const exported = config.exports ?? {};
     const unsupportedFields = unsupportedWorkerFields(config, triggers, exported);
     if (Array.isReadonlyArrayNonEmpty(unsupportedFields)) {
-        return yield* HostingError.of({ _tag: 'UnsupportedConfiguration', fields: unsupportedFields }, name)();
+        return yield* HostingError.of({ _tag: 'Unsupported', fields: unsupportedFields }, name)();
     }
     const configuredDomains = (isProduction ? (config.domains ?? []) : [])
         .map((domain) => (Predicate.isString(domain) ? { hostname: domain, production: true, previews: undefined } : { hostname: domain.hostname, production: domain.production, previews: domain.previews }))
         .filter((domain) => domain.production || domain.previews === true);
     const staticAccessHosts = configuredDomains.flatMap(({ hostname, production, previews }) => [...(production ? [hostname] : []), ...(previews === true ? [`*.${hostname}`] : [])]);
     if (directory === DEFAULT_WORKER_DIRECTORY_NAME && app.access.allowedEmails.length > 0 && effectiveWorkersDev === false && config.previewUrls !== true && staticAccessHosts.length === 0) {
-        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `${name}.access`)();
+        return yield* HostingError.of({ _tag: 'Invalid' }, `${name}.access`)();
     }
     const address = worker.subdomain.apply(({ enabled, url }) => (enabled && String.isNonEmpty(url) ? url : undefined));
     const accessHosts = worker.subdomain.apply(({ enabled, url }) => {
@@ -442,7 +442,7 @@ const deployWorker = Effect.fnUntraced(function* (
     const configuredBindings = Record.toEntries(config.env ?? {});
     const replacedAsset = configuredBindings.find(([variable, binding]) => binding.type === 'assets' && Record.has(managedBindings, variable));
     if (replacedAsset !== undefined) {
-        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `${name}.env.${replacedAsset[0]}`)();
+        return yield* HostingError.of({ _tag: 'Invalid' }, `${name}.env.${replacedAsset[0]}`)();
     }
     const bindingScope: BindingScope = { workerName: name, configuredWorkerName: config.name, qualifyName, workersByName, stores };
     const resolvedBindings = yield* Effect.forEach(
@@ -506,12 +506,12 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
     const isProduction = environment === 'production';
     const ctx: DeployContext = { accountId, app, context, environment, isProduction, protect, root, qualifyName, options, commandOptions, token };
     const hyperdriveBindings = yield* Effect.forEach(Record.keys(Record.filter(app.env, WebApp.Binding.$is('Postgres'))), (variable) => createHyperdriveBinding(ctx, variable));
-    const buildOutput = yield* Effect.tryPromise({ try: () => readBuildOutput(root), catch: HostingError.of({ _tag: 'BuildOutputInvalid' }, root) });
+    const buildOutput = yield* Effect.tryPromise({ try: () => readBuildOutput(root), catch: HostingError.of({ _tag: 'Invalid' }, root) });
     if (buildOutput.rootConfig.settings?.complianceRegion === 'fedramp-high') {
-        return yield* HostingError.of({ _tag: 'UnsupportedConfiguration', fields: ['settings.complianceRegion=fedramp-high'] }, app.name)();
+        return yield* HostingError.of({ _tag: 'Unsupported', fields: ['settings.complianceRegion=fedramp-high'] }, app.name)();
     }
     if (Array.isArrayNonEmpty(buildOutput.containers)) {
-        return yield* HostingError.of({ _tag: 'UnsupportedConfiguration', fields: ['containers'] }, app.name)();
+        return yield* HostingError.of({ _tag: 'Unsupported', fields: ['containers'] }, app.name)();
     }
     const configs = Record.values(buildOutput.workers).map(({ config }) => config);
     const allEnvEntries = configs.flatMap(({ env = {} }) => Record.toEntries(env));
@@ -519,7 +519,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
     const r2Bindings = allBindings.filter((binding) => binding.type === 'r2');
     const [jurisdiction, ...jurisdictions] = Array.dedupe(r2Bindings.map((binding) => binding.jurisdiction ?? 'default'));
     if (Array.isArrayNonEmpty(jurisdictions)) {
-        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, `${app.name}.r2.jurisdiction`)();
+        return yield* HostingError.of({ _tag: 'Invalid' }, `${app.name}.r2.jurisdiction`)();
     }
     const r2ByName = yield* Effect.fromResult(indexNamedUnique('r2', r2Bindings, ({ jurisdiction: j }) => j ?? 'default'));
     const consumedQueues = configs.flatMap(({ triggers = [] }) => triggers).flatMap((trigger) => (trigger.type === 'queue' ? [trigger.name, ...Array.fromNullishOr(trigger.deadLetterQueue)] : []));
@@ -559,7 +559,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
         });
     });
     if (Array.isArrayNonEmpty(missingBuckets)) {
-        return yield* HostingError.of({ _tag: 'BuildOutputInvalid' }, `${app.name} (${missingBuckets.join(', ')})`)();
+        return yield* HostingError.of({ _tag: 'Invalid' }, `${app.name} (${missingBuckets.join(', ')})`)();
     }
     const signing = jurisdiction === undefined ? {} : buildSigningBindings(ctx, name, jurisdiction, stores.r2);
     const internalWorkers = new Set(configs.map(({ name: workerName }) => workerName));

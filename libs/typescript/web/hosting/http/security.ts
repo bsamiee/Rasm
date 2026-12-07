@@ -2,7 +2,7 @@ import { Array, Effect, Function, Option, Predicate, Record, Result, String } fr
 import { Headers, HttpEffect, HttpMiddleware, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { HttpApiError } from 'effect/http-api';
 import { serializeDictionary, Token } from 'structured-headers';
-import { HostingError } from '#/error';
+import { HostingError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -72,7 +72,7 @@ const mergeCsp = (base: ContentSecurityPolicy, overrides: ContentSecurityPolicy 
 };
 const applyNonce = (policy: Record.ReadonlyRecord<string, DirectiveValue>, primary: 'script-src' | 'style-src', nonce: string): Result.Result<Record.ReadonlyRecord<string, DirectiveValue>, HostingError> => {
     if (!NONCE_VALUE.test(nonce)) {
-        return Result.fail(HostingError.of({ _tag: 'InvalidPolicy', directive: primary }, nonce)());
+        return Result.fail(HostingError.of({ _tag: 'Invalid' }, `${primary} ${nonce}`)());
     }
     const elem = `${primary}-elem` as const;
     const token = `'nonce-${nonce}'`;
@@ -99,11 +99,11 @@ const serializeDirective = (directive: string, value: DirectiveValue): Result.Re
         return Result.succeed(directive);
     }
     if (Predicate.isString(value)) {
-        return REPORT_GROUP.test(value) ? Result.succeed(`${directive} ${value}`) : Result.fail(HostingError.of({ _tag: 'InvalidPolicy', directive }, value)());
+        return REPORT_GROUP.test(value) ? Result.succeed(`${directive} ${value}`) : Result.fail(HostingError.of({ _tag: 'Invalid' }, `${directive} ${value}`)());
     }
     const invalid = value.find((token) => !SOURCE_TOKEN.test(token));
     if (invalid !== undefined) {
-        return Result.fail(HostingError.of({ _tag: 'InvalidPolicy', directive }, invalid)());
+        return Result.fail(HostingError.of({ _tag: 'Invalid' }, `${directive} ${invalid}`)());
     }
     if (directive === 'sandbox' || directive === 'require-trusted-types-for') {
         const deduped = Array.dedupe(value);
@@ -126,7 +126,7 @@ const serializeCsp = (policy: ContentSecurityPolicy, { scriptNonce, styleNonce }
 
 const EMPTY_PARAMS = new Map<string, never>();
 const toPermissionsItem = (entry: string): [string | Token, Map<string, never>] => [entry === 'self' || entry === '*' ? new Token(entry) : entry, EMPTY_PARAMS];
-const serializeStructuredHeader = (directive: string, serialize: () => string): Result.Result<string, HostingError> => Result.try({ try: serialize, catch: HostingError.of({ _tag: 'InvalidPolicy', directive }, directive) });
+const serializeStructuredHeader = (directive: string, serialize: () => string): Result.Result<string, HostingError> => Result.try({ try: serialize, catch: HostingError.of({ _tag: 'Invalid' }, directive) });
 const buildSecurityHeaders = (
     options: {
         readonly frameOptions?: 'DENY' | 'SAMEORIGIN' | false;
@@ -144,7 +144,7 @@ const buildSecurityHeaders = (
     Result.gen(function* () {
         const { frameOptions = 'DENY', referrerPolicy = 'strict-origin-when-cross-origin', coop = false, corp = false, coep = false, originAgentCluster = true, hsts = false, permissionsPolicy, reportingEndpoints } = options;
         if (hsts !== false && (!Number.isSafeInteger(hsts.maxAge) || hsts.maxAge < 0)) {
-            return yield* Result.fail(HostingError.of({ _tag: 'InvalidPolicy', directive: 'Strict-Transport-Security' }, `${hsts.maxAge}`)());
+            return yield* Result.fail(HostingError.of({ _tag: 'Invalid' }, `Strict-Transport-Security ${hsts.maxAge}`)());
         }
         const permissionsHeader = permissionsPolicy !== undefined && !Record.isEmptyRecord(permissionsPolicy) ? yield* serializeStructuredHeader('Permissions-Policy', () => serializeDictionary(Record.map(permissionsPolicy, (allowlist) => [allowlist.map(toPermissionsItem), EMPTY_PARAMS]))) : undefined;
         const reportingHeader = reportingEndpoints !== undefined && !Record.isEmptyRecord(reportingEndpoints) ? yield* serializeStructuredHeader('Reporting-Endpoints', () => serializeDictionary(reportingEndpoints)) : undefined;

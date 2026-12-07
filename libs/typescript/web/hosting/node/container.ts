@@ -3,7 +3,7 @@ import process from 'node:process';
 import { Array, Config, Duration, Effect, Match, Record, Result, Schema, SemVer, String } from 'effect';
 import { HttpStatus } from 'effect/http';
 import { WebApp } from '#/app';
-import { HostingError } from '#/error';
+import { HostingError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -34,20 +34,20 @@ const planContainer = Effect.fn('planContainer')(function* ({
         readonly checksums?: Readonly<Record<(typeof ARCH_MAP)[keyof typeof ARCH_MAP], `sha256:${string}`>>;
     };
 }) {
-    yield* Schema.decodeEffect(PositivePort)(port).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, 'port')));
+    yield* Schema.decodeEffect(PositivePort)(port).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, 'port')));
     if (Record.has(app.env, 'PORT')) {
-        return yield* HostingError.of({ _tag: 'InvalidConfiguration' }, 'PORT')();
+        return yield* HostingError.of({ _tag: 'Invalid' }, 'PORT')();
     }
-    const parsedVersion = yield* Schema.decodeEffect(Schema.SemVerFromString)(String.replace(/^v/u, '')(runtime?.version ?? process.version)).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, 'runtime.version')));
+    const parsedVersion = yield* Schema.decodeEffect(Schema.SemVerFromString)(String.replace(/^v/u, '')(runtime?.version ?? process.version)).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, 'runtime.version')));
     const version = `v${SemVer.format(parsedVersion)}`;
-    yield* Effect.forEach(runtime?.checksums === undefined ? [] : Record.toEntries(runtime.checksums), ([arch, checksum]) => Schema.decodeEffect(Checksum)(checksum).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, `runtime.checksums.${arch}`))), { discard: true });
+    yield* Effect.forEach(runtime?.checksums === undefined ? [] : Record.toEntries(runtime.checksums), ([arch, checksum]) => Schema.decodeEffect(Checksum)(checksum).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, `runtime.checksums.${arch}`))), { discard: true });
     const releaseBase =
         runtime?.sourceBase === undefined
             ? new URL(version === process.version && process.release.sourceUrl !== undefined ? process.release.sourceUrl : `https://nodejs.org/download/release/${version}/`)
             : yield* Schema.decodeEffect(Schema.URLFromString)(runtime.sourceBase).pipe(
                   Effect.mapBoth({
                       onSuccess: (url) => (url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/${url.search}${url.hash}`, url)),
-                      onFailure: HostingError.of({ _tag: 'InvalidConfiguration' }, 'runtime.sourceBase'),
+                      onFailure: HostingError.of({ _tag: 'Invalid' }, 'runtime.sourceBase'),
                   }),
               );
     const { protect } = WebApp.environments[environment];
@@ -58,13 +58,13 @@ const planContainer = Effect.fn('planContainer')(function* ({
         (variable) => `env.${variable}.infrequentAccess`,
     );
     if (Array.isArrayNonEmpty(unsupportedInfrequent)) {
-        return yield* HostingError.of({ _tag: 'UnsupportedConfiguration', fields: unsupportedInfrequent }, app.name)();
+        return yield* HostingError.of({ _tag: 'Unsupported', fields: unsupportedInfrequent }, app.name)();
     }
     const secretVariables = yield* Effect.all(
         Record.filterMap(app.env, (binding, variable) =>
             Match.value(binding).pipe(
                 Match.tag('Postgres', 'Secret', () => Result.succeed(Config.Redacted(variable))),
-                Match.tag('Kv', () => Result.succeed(HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding._tag }, app.name)())),
+                Match.tag('Kv', () => Result.succeed(HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`)())),
                 Match.orElse(() => Result.failVoid),
             ),
         ),

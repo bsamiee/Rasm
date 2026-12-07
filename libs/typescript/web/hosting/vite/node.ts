@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { Array, Effect, Function, Layer, Path, Predicate, Record, Struct } from 'effect';
 import { defaultClientConditions, defaultServerConditions, type Plugin, type Rolldown, type UserConfig } from 'vite';
 import { WebApp } from '#/app';
-import { HostingError } from '#/error';
+import { HostingError } from '#/errors';
 import { stageAssetTree } from '#/staging';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -26,7 +26,7 @@ const stageClientAssets = Effect.fnUntraced(function* (sourceDir: string, server
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const nodePath = Effect.tryPromise({ try: () => import('@effect/platform-node/NodePath'), catch: HostingError.of({ _tag: 'InvalidConfiguration' }, '@effect/platform-node/NodePath') }).pipe(Effect.map(Struct.get('layer')), Layer.unwrap);
+const nodePath = Effect.tryPromise({ try: () => import('@effect/platform-node/NodePath'), catch: HostingError.of({ _tag: 'Invalid' }, '@effect/platform-node/NodePath') }).pipe(Effect.map(Struct.get('layer')), Layer.unwrap);
 
 const watchStageCloseBundle: Plugin['closeBundle'] = {
     order: 'post',
@@ -147,7 +147,7 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
             order: 'post',
             handler: (builder) =>
                 Effect.gen(function* () {
-                    const serverEnvironment = yield* Effect.fromOption(Record.get(builder.environments, WebApp.bundle.environment), () => HostingError.of({ _tag: 'InvalidConfiguration' }, WebApp.bundle.environment)());
+                    const serverEnvironment = yield* Effect.fromOption(Record.get(builder.environments, WebApp.bundle.environment), () => HostingError.of({ _tag: 'Invalid' }, WebApp.bundle.environment)());
                     if (!serverEnvironment.isBuilt) {
                         yield* Effect.promise(() => builder.build(serverEnvironment));
                     }

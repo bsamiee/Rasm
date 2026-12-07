@@ -6,7 +6,7 @@ import { Jwks, type JoseError, Jwt } from 'effect/jose';
 import { Head } from 'effect/ui';
 import { Html, HtmlHead, HtmlServer } from 'effect/ui/html';
 import { Session } from '#/auth/session';
-import { HostingError } from '#/error';
+import { HostingError } from '#/errors';
 import { Security } from '#/http/security';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -84,7 +84,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             return { ...developmentMode(addresses), allowed };
         }
         if (allowed.size > 0) {
-            return yield* HostingError.of({ _tag: 'MissingAuthProvider' }, 'Identity')();
+            return yield* HostingError.of({ _tag: 'Unconfigured' }, 'Identity')();
         }
         return { read: noUser(), allowed, routes: Layer.empty };
     }),

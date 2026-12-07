@@ -1,6 +1,6 @@
 import { cp, realpath, rm } from 'node:fs/promises';
 import { Effect, Function, Option, Path, String } from 'effect';
-import { HostingError } from '#/error';
+import { HostingError } from '#/errors';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const pathsOverlap = (path: Path.Path, a: string, b: string): boolean => Option.
 
 const stageAssetTree = Effect.fnUntraced(function* (sourceDir: string, destinationDir: string) {
     const path = yield* Path.Path;
-    const failed = HostingError.of({ _tag: 'AssetStagingFailed' }, destinationDir);
+    const failed = HostingError.of({ _tag: 'Failed' }, destinationDir);
     const [canonicalSource, canonicalDestination] = yield* Effect.all([canonicalizePath(path, sourceDir), canonicalizePath(path, destinationDir)]);
     if (pathsOverlap(path, canonicalSource, canonicalDestination)) {
         return yield* failed();

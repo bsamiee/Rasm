@@ -3,7 +3,7 @@ import { SecureRandom } from 'effect/crypto';
 import { type Cookies, Headers, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
 import type { Component, View } from 'effect/ui';
 import { type BrowserHost, HtmlServer } from 'effect/ui/html';
-import { HostingError } from '#/error';
+import { HostingError } from '#/errors';
 import { Security } from '#/http/security';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -64,7 +64,7 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
                     readTemplate: (templatePath) => {
                         const stripped = String.replace(/^\/+/u, '')(templatePath);
                         const normalized = stripped === '' || stripped.endsWith('/') ? `${stripped}index.html` : stripped;
-                        return Effect.fromOption(path.resolveWithin(resolvedRoot, normalized), HostingError.of({ _tag: 'TemplateUnavailable' }, templatePath)).pipe(Effect.flatMap(fs.readFileString), Effect.catchTag('PlatformError', HostingError.of({ _tag: 'TemplateUnavailable' }, templatePath)));
+                        return Effect.fromOption(path.resolveWithin(resolvedRoot, normalized), HostingError.of({ _tag: 'Unavailable' }, templatePath)).pipe(Effect.flatMap(fs.readFileString), Effect.catchTag('PlatformError', HostingError.of({ _tag: 'Unavailable' }, templatePath)));
                     },
                 });
             }),
@@ -75,15 +75,15 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
             readTemplate: Effect.fnUntraced(function* (path: string) {
                 const response = yield* Effect.tryPromise({
                     try: (signal) => assets.fetch(new Request(new URL(path, 'http://localhost'), { signal })),
-                    catch: HostingError.of({ _tag: 'TemplateUnavailable' }, path),
+                    catch: HostingError.of({ _tag: 'Unavailable' }, path),
                 });
                 if (!response.ok) {
                     yield* Effect.promise(() => response.body?.cancel().catch(Function.constVoid) ?? Promise.resolve());
-                    return yield* HostingError.of({ _tag: 'TemplateUnavailable', status: response.status }, path)();
+                    return yield* HostingError.of({ _tag: 'Unavailable', status: response.status }, path)();
                 }
                 return yield* Effect.tryPromise({
                     try: () => response.text(),
-                    catch: HostingError.of({ _tag: 'TemplateUnavailable' }, path),
+                    catch: HostingError.of({ _tag: 'Unavailable' }, path),
                 });
             }),
         });
@@ -120,7 +120,7 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
         const preparedTemplate = prepareTemplate(template, nonce, placeholder);
         const html = yield* Effect.try({
             try: () => HtmlServer.document(preparedTemplate, rendered, { nonce }),
-            catch: HostingError.of({ _tag: 'RenderFailed' }, component.definition.name),
+            catch: HostingError.of({ _tag: 'Failed' }, component.definition.name),
         });
         return HttpServerResponse.text(html, responseInit);
     });
@@ -128,7 +128,7 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const validateTemplate = (path: string, source: string): Effect.Effect<string, HostingError> => (REQUIRED_MARKERS.every((marker) => source.includes(marker)) ? Effect.succeed(source) : HostingError.of({ _tag: 'TemplateMalformed' }, path)());
+const validateTemplate = (path: string, source: string): Effect.Effect<string, HostingError> => (REQUIRED_MARKERS.every((marker) => source.includes(marker)) ? Effect.succeed(source) : HostingError.of({ _tag: 'Invalid' }, path)());
 
 const prepareTemplate = (template: string, nonce: string | undefined, placeholder: string | undefined): string => {
     if (placeholder === undefined || !String.isNonEmpty(placeholder)) {

@@ -3,7 +3,7 @@ import { Aead, Cipher, Digest, Kdf, KeyAgreement, KeyWrap, Mac, SecureRandom, Si
 import { FetchHttpClient, HttpMiddleware, HttpRouter } from 'effect/http';
 import { WebApp } from '#/app';
 import { Worker } from '#/cloudflare/worker';
-import { HostingError } from '#/error';
+import { HostingError } from '#/errors';
 import { Renderer } from '#/html/renderer';
 import { mount } from '#/http/mount';
 
@@ -66,14 +66,14 @@ const buildRuntime = <const E extends Record.ReadonlyRecord<string, WebApp['env'
 };
 
 const loadRendererLayer = Effect.fnUntraced(function* (readEnv: (variable: string) => unknown, rendererOptions?: Parameters<typeof Renderer.fromFetcher>[1]) {
-    const configuredAssetBinding = yield* Schema.decodeUnknownEffect(AssetBindingName)(readEnv(WebApp.workerAssets.variable)).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${WebApp.workerAssets.variable}`)));
+    const configuredAssetBinding = yield* Schema.decodeUnknownEffect(AssetBindingName)(readEnv(WebApp.workerAssets.variable)).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, `env.${WebApp.workerAssets.variable}`)));
     const assetBinding = configuredAssetBinding ?? WebApp.workerAssets.binding;
     const rawAssets = configuredAssetBinding === null ? undefined : readEnv(assetBinding);
-    const assets = rawAssets === undefined && Predicate.isNullish(configuredAssetBinding) ? undefined : yield* Schema.decodeUnknownEffect(RuntimeBinding.assets)(rawAssets).pipe(Effect.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${assetBinding}`)));
+    const assets = rawAssets === undefined && Predicate.isNullish(configuredAssetBinding) ? undefined : yield* Schema.decodeUnknownEffect(RuntimeBinding.assets)(rawAssets).pipe(Effect.mapError(HostingError.of({ _tag: 'Invalid' }, `env.${assetBinding}`)));
     return assets === undefined
         ? Renderer.layer({
               ...rendererOptions,
-              readTemplate: (path) => HostingError.of({ _tag: 'TemplateUnavailable' }, path)(),
+              readTemplate: (path) => HostingError.of({ _tag: 'Unavailable' }, path)(),
           })
         : Renderer.fromFetcher(assets, rendererOptions);
 });

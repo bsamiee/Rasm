@@ -8,7 +8,7 @@ import type { KeyValueStore } from 'effect/persistence';
 import type { SqlClient, SqlError } from 'effect/sql';
 import { WebApp } from '#/app';
 import { Identity } from '#/auth/identity';
-import { HostingError } from '#/error';
+import { HostingError } from '#/errors';
 import { Security } from '#/http/security';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -110,7 +110,7 @@ const mountApp = <const E extends Record.ReadonlyRecord<string, Binding> = Recor
             Sqlite: () => runtime.sqlite(variable),
             Bucket: () => runtime.bucket(variable),
             Postgres: () => runtime.postgres(variable),
-            Kv: () => (runtime.kv === undefined ? HostingError.of({ _tag: 'UnsupportedBinding', variable, kind: binding._tag }, app.name)() : runtime.kv(variable)),
+            Kv: () => (runtime.kv === undefined ? HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`)() : runtime.kv(variable)),
             Secret: () => Config.Redacted(variable),
             Text: ({ value }) => Config.String(variable).pipe(Config.withDefault(value)),
             Json: ({ value }) => (readJson === undefined ? Config.schema(JsonFromString, variable).pipe(Config.withDefault(value)) : Effect.sync(() => readJson(variable) ?? value)),

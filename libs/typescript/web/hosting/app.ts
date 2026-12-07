@@ -1,5 +1,5 @@
 import { Data, Duration, flow, Record, Result, Schema, String, Struct } from 'effect';
-import { HostingError } from '#/error';
+import { HostingError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -78,10 +78,10 @@ class WebApp<const E extends Record.ReadonlyRecord<string, Binding> = Record.Rea
         const environments = Struct.keys(ENVIRONMENTS);
         const validAppName = APP_NAME.test(name) && environments.every((environment) => app.resourceName(environment).length <= 63);
         return Result.all([
-            validAppName ? Result.void : Result.fail(HostingError.of({ _tag: 'InvalidConfiguration' }, 'name')()),
-            WebApp.#decodeAllowedEmails(access.allowedEmails).pipe(Result.mapError(HostingError.of({ _tag: 'InvalidConfiguration' }, 'access.allowedEmails'))),
+            validAppName ? Result.void : Result.fail(HostingError.of({ _tag: 'Invalid' }, 'name')()),
+            WebApp.#decodeAllowedEmails(access.allowedEmails).pipe(Result.mapError(HostingError.of({ _tag: 'Invalid' }, 'access.allowedEmails'))),
             ...Record.collect(env, (variable, binding) => {
-                const invalid = HostingError.of({ _tag: 'InvalidConfiguration' }, `env.${variable}`);
+                const invalid = HostingError.of({ _tag: 'Invalid' }, `env.${variable}`);
                 if (!ENV_VARIABLE.test(variable) || WebApp.#reservedVariables.has(variable) || environments.some((environment) => app.resourceName(environment, variable).length > 63)) {
                     return Result.fail(invalid());
                 }
