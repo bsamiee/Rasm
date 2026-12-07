@@ -1,5 +1,5 @@
 import { JSON_TYPE, JsonDeserializer, JsonSerializer } from '@confluentinc/schemaregistry';
-import { Effect, JsonSchema, Record, Schema, type SchemaAST, String } from 'effect';
+import { Effect, JsonSchema, Predicate, Record, Result, Schema, type SchemaAST, String } from 'effect';
 import { ContractError } from '#/error';
 import type { SchemaRegistry } from '#/registry';
 import { ConfluentSerde } from '#/serde';
@@ -23,6 +23,8 @@ type JsonCodecOptions = JsonRegisterOptions &
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const confluentAnnotationKeys = new Set(['confluent:tags', 'confluent:rules']);
+const encodeJsonResult = Schema.encodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
+const encodeJsonString = (value: unknown): string => Result.getOrThrow(encodeJsonResult(value));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,7 +48,7 @@ const toJsonSchema = <S extends Schema.Top>(schema: S, options: JsonSchemaOption
     };
 };
 
-const buildSchemaInfo = (jsonSchema: JsonSchema.JsonSchema, options?: JsonRegisterOptions): ConfluentSerde['schemaInfo'] => ConfluentSerde.buildSchemaInfo(JSON.stringify(jsonSchema), JSON_TYPE, options);
+const buildSchemaInfo = (jsonSchema: JsonSchema.JsonSchema, options?: JsonRegisterOptions): ConfluentSerde['schemaInfo'] => ConfluentSerde.buildSchemaInfo(encodeJsonString(jsonSchema), JSON_TYPE, options);
 
 const toSchemaInfo = <S extends Schema.Top>(schema: S, options?: JsonRegisterOptions): ConfluentSerde['schemaInfo'] => buildSchemaInfo(toJsonSchema(schema, options), options);
 
@@ -59,7 +61,7 @@ const codec = Effect.fnUntraced(function* <S extends Schema.Top>(schema: S, opti
             const { title } = jsonSchema;
             return {
                 schemaInfo: buildSchemaInfo(jsonSchema, options),
-                recordName: typeof title === 'string' && String.isNonEmpty(title) ? title : undefined,
+                recordName: Predicate.isString(title) && String.isNonEmpty(title) ? title : undefined,
             };
         },
         catch: ContractError.fromForeign('json-codec'),

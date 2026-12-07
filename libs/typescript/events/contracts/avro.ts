@@ -1,6 +1,6 @@
 import { AVRO_TYPE, AvroDeserializer, AvroSerializer } from '@confluentinc/schemaregistry';
 import avro, { type Type } from 'avsc';
-import { Effect, Option, Predicate, Record, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
+import { Effect, Match, Option, Predicate, Record, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
 import { ContractError } from '#/error';
 import type { SchemaRegistry } from '#/registry';
 import { ConfluentSerde } from '#/serde';
@@ -31,7 +31,10 @@ type AvroCodecOptions<S extends Schema.Top = Schema.Unknown> = AvroRegisterOptio
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const resolverCache = new WeakMap<Type, Map<string, ReturnType<Type['createResolver']>>>();
-const decodeJsonString = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
+const JsonString = Schema.fromJsonString(Schema.Unknown);
+const decodeJsonString = Schema.decodeUnknownResult(JsonString);
+const encodeJsonResult = Schema.encodeUnknownResult(JsonString);
+const encodeJsonString = (value: unknown): string => Result.getOrThrow(encodeJsonResult(value));
 const decodeRecordHeader = Schema.decodeUnknownOption(
     Schema.Struct({
         type: Schema.Literal('record'),
@@ -42,57 +45,55 @@ const decodeRecordHeader = Schema.decodeUnknownOption(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isAvroRecordObject = (value: unknown): value is Readonly<Record<string, unknown>> => {
-    if (!Predicate.isObject(value) || Array.isArray(value) || value instanceof Uint8Array) {
-        return false;
-    }
-    const proto: unknown = Object.getPrototypeOf(value);
-    if (proto === null || proto === Object.prototype) {
-        return true;
-    }
-    if (!Predicate.isObject(proto)) {
-        return false;
-    }
-    const ctor = Predicate.hasProperty(proto, 'constructor') ? proto.constructor : undefined;
-    if (Predicate.isFunction(ctor) && Predicate.hasProperty(ctor, 'type') && avro.Type.isType(ctor.type)) {
-        return true;
-    }
-    if (Predicate.isFunction(ctor) && ctor.name === 'Branch$' && Predicate.hasProperty(proto, 'unwrap') && Predicate.isFunction(proto.unwrap)) {
-        return true;
-    }
-    return Object.getPrototypeOf(proto) === Object.prototype && Object.getOwnPropertyNames(proto).length === 1 && Object.getOwnPropertySymbols(proto).length === 0;
-};
+const isAvroRecordPrototype = (proto: unknown): boolean =>
+    Match.value(proto).pipe(
+        Match.whenOr(null, Object.prototype, () => true),
+        Match.when(Predicate.isObject, (objectProto) => {
+            const ctor = Predicate.hasProperty(objectProto, 'constructor') ? objectProto.constructor : undefined;
+            const isTypedRecord = Predicate.isFunction(ctor) && Predicate.hasProperty(ctor, 'type') && avro.Type.isType(ctor.type);
+            const isBranchRecord = Predicate.isFunction(ctor) && ctor.name === 'Branch$' && Predicate.hasProperty(objectProto, 'unwrap') && Predicate.isFunction(objectProto.unwrap);
+            const isPlainSubclass = Object.getPrototypeOf(objectProto) === Object.prototype && Object.getOwnPropertyNames(objectProto).length === 1 && Object.getOwnPropertySymbols(objectProto).length === 0;
+            return isTypedRecord || isBranchRecord || isPlainSubclass;
+        }),
+        Match.orElse(() => false),
+    );
 
-const mapBinaryLeaves = (value: unknown, onBytes: (bytes: Uint8Array) => Uint8Array): unknown => {
-    if (value instanceof Uint8Array) {
-        return onBytes(value);
-    }
-    if (Array.isArray(value)) {
-        return value.map((item) => mapBinaryLeaves(item, onBytes));
-    }
-    if (isAvroRecordObject(value)) {
-        return Record.map(value, (entry) => mapBinaryLeaves(entry, onBytes));
-    }
-    return value;
-};
+const isAvroRecordObject = (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(value) && !Array.isArray(value) && !(value instanceof Uint8Array) && isAvroRecordPrototype(Object.getPrototypeOf(value));
+
+const mapBinaryLeaves = (value: unknown, onBytes: (bytes: Uint8Array) => Uint8Array): unknown =>
+    Match.value(value).pipe(
+        Match.when(Predicate.isUint8Array, onBytes),
+        Match.when(Array.isArray, (items) => items.map((item) => mapBinaryLeaves(item, onBytes))),
+        Match.when(isAvroRecordObject, (record) => Record.map(record, (entry) => mapBinaryLeaves(entry, onBytes))),
+        Match.orElse(() => value),
+    );
 
 const coerceUint8ArrayToBuffer = (value: unknown): unknown => mapBinaryLeaves(value, ConfluentSerde.toBuffer);
 
 const coerceBufferToUint8Array = (value: unknown): unknown => mapBinaryLeaves(value, ConfluentSerde.fromBuffer);
 
+const isAvroType = (value: unknown): value is Type => value instanceof avro.Type;
+
+const parseAvroString = (source: string, options: AvroForSchemaOptions): Type => {
+    const parsed: unknown = avro.parse(source, options);
+    return Option.liftPredicate(parsed, isAvroType).pipe(
+        Option.match({
+            onSome: (type) => type,
+            onNone: () => {
+                throw new Error('Avro schema string did not parse into an Avro Type');
+            },
+        }),
+    );
+};
+
 const parseAvroType = (input: AvroSchemaInput, options?: AvroForSchemaOptions): Type => {
-    if (input instanceof avro.Type) {
-        return input;
-    }
     const mergedOptions: AvroForSchemaOptions = { omitRecordMethods: true, ...options };
-    if (typeof input === 'string') {
-        const parsed: unknown = avro.parse(input, mergedOptions);
-        if (parsed instanceof avro.Type) {
-            return parsed;
-        }
-        throw new Error('Avro schema string did not parse into an Avro Type');
-    }
-    return avro.Type.forSchema(input, mergedOptions);
+    return Option.liftPredicate(input, isAvroType).pipe(
+        Option.match({
+            onSome: (type) => type,
+            onNone: () => (Predicate.isString(input) ? parseAvroString(input, mergedOptions) : avro.Type.forSchema(input, mergedOptions)),
+        }),
+    );
 };
 
 const readRecordName = (value: unknown): string | undefined =>
@@ -101,44 +102,47 @@ const readRecordName = (value: unknown): string | undefined =>
         Option.getOrUndefined,
     );
 
-const extractRecordName = (input: AvroSchemaInput, options?: AvroForSchemaOptions): string | undefined => {
-    if (input instanceof avro.Type) {
-        return input.typeName === 'record' && input.name !== undefined && String.isNonEmpty(input.name) ? input.name : undefined;
-    }
-    if (typeof input === 'string') {
-        const decoded = decodeJsonString(input);
-        if (Result.isSuccess(decoded)) {
-            return readRecordName(decoded.success);
-        }
-        const parsed = parseAvroType(input, options);
-        return parsed.typeName === 'record' && parsed.name !== undefined && String.isNonEmpty(parsed.name) ? parsed.name : undefined;
-    }
-    return readRecordName(input);
-};
+const extractTypeName = (type: Type): string | undefined => (type.typeName === 'record' && type.name !== undefined && String.isNonEmpty(type.name) ? type.name : undefined);
+
+const extractRecordName = (input: AvroSchemaInput, options?: AvroForSchemaOptions): string | undefined =>
+    Option.liftPredicate(input, isAvroType).pipe(
+        Option.match({
+            onSome: extractTypeName,
+            onNone: () =>
+                Predicate.isString(input)
+                    ? Result.match(decodeJsonString(input), {
+                          onSuccess: readRecordName,
+                          onFailure: () => extractTypeName(parseAvroType(input, options)),
+                      })
+                    : readRecordName(input),
+        }),
+    );
 
 const getEvolutionResolver = (readerType: Type, writerType: Type, options?: AvroCreateResolverOptions): ReturnType<Type['createResolver']> | undefined => {
-    if (readerType.equals(writerType)) {
-        return undefined;
-    }
-    const cacheKey = `${options?.ignoreNamespaces === true ? '1' : '0'}:${JSON.stringify(writerType.schema({ exportAttrs: true }))}`;
-    return resolverCache.getOrInsertComputed(readerType, () => new Map()).getOrInsertComputed(cacheKey, () => readerType.createResolver(writerType, options));
+    const resolve = () => {
+        const cacheKey = `${options?.ignoreNamespaces === true ? '1' : '0'}:${encodeJsonString(writerType.schema({ exportAttrs: true }))}`;
+        return resolverCache.getOrInsertComputed(readerType, () => new Map()).getOrInsertComputed(cacheKey, () => readerType.createResolver(writerType, options));
+    };
+    return readerType.equals(writerType) ? undefined : resolve();
 };
 
 const toSchemaInfo = (input: AvroSchemaInput, options?: AvroRegisterOptions): ConfluentSerde['schemaInfo'] => {
     const hasReferences = options?.references !== undefined && options.references.length > 0;
-    if (typeof input === 'string') {
-        if (input === 'null' || Result.isFailure(decodeJsonString(input))) {
-            return ConfluentSerde.buildSchemaInfo(JSON.stringify(parseAvroType(input, options?.avroOptions)), AVRO_TYPE, options);
-        }
-        if (!hasReferences) {
-            parseAvroType(input, options?.avroOptions);
-        }
-        return ConfluentSerde.buildSchemaInfo(input, AVRO_TYPE, options);
-    }
-    if (!(input instanceof avro.Type) && !hasReferences) {
-        parseAvroType(input, options?.avroOptions);
-    }
-    return ConfluentSerde.buildSchemaInfo(JSON.stringify(input), AVRO_TYPE, options);
+    const validate = (raw: AvroSchemaInput, skip: boolean) => (skip ? undefined : parseAvroType(raw, options?.avroOptions));
+    return Match.value(input).pipe(
+        Match.when(Predicate.isString, (source) => {
+            const buildParsed = () => ConfluentSerde.buildSchemaInfo(encodeJsonString(parseAvroType(source, options?.avroOptions)), AVRO_TYPE, options);
+            const buildRaw = () => {
+                validate(source, hasReferences);
+                return ConfluentSerde.buildSchemaInfo(source, AVRO_TYPE, options);
+            };
+            return source === 'null' || Result.isFailure(decodeJsonString(source)) ? buildParsed() : buildRaw();
+        }),
+        Match.orElse((definition) => {
+            validate(definition, definition instanceof avro.Type || hasReferences);
+            return ConfluentSerde.buildSchemaInfo(encodeJsonString(definition), AVRO_TYPE, options);
+        }),
+    );
 };
 
 const schema = <S extends Schema.Top = Schema.Unknown>(avroSchema: AvroSchemaInput, domainSchema?: S, options?: AvroSchemaOptions): Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> => {
@@ -162,10 +166,11 @@ const schema = <S extends Schema.Top = Schema.Unknown>(avroSchema: AvroSchemaInp
                                 throw new Error(`invalid Avro value at ${path.length > 0 ? path.join('.') : '$'}, expected ${expectedType.toString()}`);
                             },
                         });
-                        if (!valid) {
-                            throw new Error('invalid Avro value');
-                        }
-                        return ConfluentSerde.fromBuffer(readerType.toBuffer(coerced));
+                        return valid
+                            ? ConfluentSerde.fromBuffer(readerType.toBuffer(coerced))
+                            : (() => {
+                                  throw new Error('invalid Avro value');
+                              })();
                     },
                     catch: (cause) => new SchemaIssue.InvalidValue({ message: Error.isError(cause) ? cause.message : 'failed to encode Avro payload' }, value, parseOptions),
                 }),
@@ -205,10 +210,7 @@ const codec = Effect.fnUntraced(function* <S extends Schema.Top = Schema.Unknown
         }),
         finishDecode: Effect.fnUntraced(function* (subject, raw) {
             const coerced = coerceBufferToUint8Array(raw);
-            if (decodeDomain === undefined) {
-                return coerced;
-            }
-            return yield* decodeDomain(coerced, opts.parseOptions).pipe(Effect.mapError(ContractError.fromForeign(subject)));
+            return decodeDomain === undefined ? coerced : yield* decodeDomain(coerced, opts.parseOptions).pipe(Effect.mapError(ContractError.fromForeign(subject)));
         }),
     });
 });

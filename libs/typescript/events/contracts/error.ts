@@ -18,10 +18,12 @@ const RestFields = {
     errorCode: Schema.optionalKey(Schema.Finite),
 } as const;
 
-const DirectRest = Schema.Struct({
-    status: Schema.Finite,
-    errorCode: OptionalFinite,
-});
+class DirectRest extends Schema.Opaque<DirectRest>()(
+    Schema.Struct({
+        status: Schema.Finite,
+        errorCode: OptionalFinite,
+    }),
+) {}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -63,21 +65,21 @@ class ContractError extends Schema.TaggedError<ContractError, { readonly brand: 
     static readonly fromForeign =
         (subject: string) =>
         (cause: unknown): ContractError => {
-            if (isContractError(cause)) {
-                return cause;
-            }
             const errorDetail = Error.isError(cause) && String.isNonEmpty(cause.message) ? { detail: cause.message } : {};
-            const reason = Option.firstSomeOf<ContractError['reason']>([
-                Option.map(decodeForeignRest(cause), (rest) => ({ _tag: restTagByStatus.get(rest.status) ?? 'Rest', ...rest })),
-                Option.map(decodeRuleCarrier(cause), ({ rule: { name }, message }) => ({
-                    _tag: 'RuleViolation',
-                    ...(name === undefined ? {} : { ruleName: name }),
-                    ...(message === undefined ? {} : { detail: message }),
-                })),
-                Error.isError(cause) && (isRuleErrorName(cause.name) || isRuleErrorName(cause.constructor.name)) ? Option.some({ _tag: 'RuleViolation', ...errorDetail }) : Option.none(),
-                isTransientNetwork(cause) || (Error.isError(cause) && isTransientNetwork(cause.cause)) ? Option.some({ _tag: 'Rest' }) : Option.none(),
-            ]).pipe(Option.getOrElse((): ContractError['reason'] => ({ _tag: 'Serialization', ...errorDetail })));
-            return ContractError.of(reason, subject)(cause);
+            const classify = (): ContractError => {
+                const reason = Option.firstSomeOf<ContractError['reason']>([
+                    Option.map(decodeForeignRest(cause), (rest) => ({ _tag: restTagByStatus.get(rest.status) ?? 'Rest', ...rest })),
+                    Option.map(decodeRuleCarrier(cause), ({ rule: { name }, message }) => ({
+                        _tag: 'RuleViolation',
+                        ...(name === undefined ? {} : { ruleName: name }),
+                        ...(message === undefined ? {} : { detail: message }),
+                    })),
+                    Error.isError(cause) && (isRuleErrorName(cause.name) || isRuleErrorName(cause.constructor.name)) ? Option.some({ _tag: 'RuleViolation', ...errorDetail }) : Option.none(),
+                    isTransientNetwork(cause) || (Error.isError(cause) && isTransientNetwork(cause.cause)) ? Option.some({ _tag: 'Rest' }) : Option.none(),
+                ]).pipe(Option.getOrElse((): ContractError['reason'] => ({ _tag: 'Serialization', ...errorDetail })));
+                return ContractError.of(reason, subject)(cause);
+            };
+            return isContractError(cause) ? cause : classify();
         };
 
     // --- [CLASSIFICATION]
@@ -121,10 +123,12 @@ const decodeForeignRest = Schema.decodeUnknownOption(
             }),
         }).pipe(
             Schema.decodeTo(DirectRest, {
-                decode: SchemaGetter.transform(({ response: { status, data } }) => ({
-                    status,
-                    ...(data?.error_code === undefined ? {} : { errorCode: data.error_code }),
-                })),
+                decode: SchemaGetter.transform(({ response: { status, data } }) =>
+                    DirectRest.make({
+                        status,
+                        ...(data?.error_code === undefined ? {} : { errorCode: data.error_code }),
+                    }),
+                ),
                 encode: SchemaGetter.forbiddenEncoding,
             }),
         ),
@@ -142,7 +146,7 @@ const severityByReason = {
     Configuration: 'Error',
 } as const satisfies Record.ReadonlyRecord<ContractError['reason']['_tag'], LogLevel.Severity>;
 
-const formatRestDetail = ({ status, errorCode }: Omit<typeof ContractError.fields.reason.cases.Rest.Type, '_tag'>): readonly string[] => [...(status === undefined ? [] : [`status ${status}`]), ...(errorCode === undefined ? [] : [`code ${errorCode}`])];
+const formatRestDetail = ({ status, errorCode }: Omit<Extract<ContractError['reason'], { readonly _tag: 'Rest' }>, '_tag'>): readonly string[] => [...(status === undefined ? [] : [`status ${status}`]), ...(errorCode === undefined ? [] : [`code ${errorCode}`])];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

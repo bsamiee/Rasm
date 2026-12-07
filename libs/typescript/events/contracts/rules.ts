@@ -1,28 +1,10 @@
-import {
-    AwsKmsDriver,
-    AzureKmsDriver,
-    CelExecutor,
-    CelFieldExecutor,
-    clearKmsClients,
-    type Clock as ConfluentClock,
-    EncryptionExecutor,
-    FieldEncryptionExecutor,
-    GcpKmsDriver,
-    getKmsDriver,
-    HcVaultDriver,
-    JsonataExecutor,
-    LocalKmsDriver,
-    type RuleAction,
-    type RuleExecutor,
-    type RuleOverride,
-    RuleRegistry,
-} from '@confluentinc/schemaregistry';
-import { Array, Clock, Context, Effect, Layer, Match, Option, Record, Redacted, Result, Schema } from 'effect';
+import * as Confluent from '@confluentinc/schemaregistry';
+import { Array, Boolean, Clock, Context, Effect, Layer, Match, Option, Predicate, Record, Redacted, Result, Schema } from 'effect';
 import { ContractError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type KmsDriver = typeof KmsDriver.Type;
+type KmsDriver = (typeof KmsDriver.literals)[number];
 type RuleConfigValue = string | Redacted.Redacted<string>;
 
 type KmsDriverConfig =
@@ -72,22 +54,22 @@ interface RuleExecutorsConfig {
     readonly cel?: boolean | undefined;
     readonly jsonata?: boolean | undefined;
     readonly encryption?: boolean | EncryptionRulesConfig | undefined;
-    readonly executors?: readonly RuleExecutor[] | undefined;
-    readonly actions?: readonly RuleAction[] | undefined;
-    readonly overrides?: readonly Readonly<RuleOverride>[] | undefined;
-    readonly ruleConfig?: Readonly<Record<string, RuleConfigValue>> | undefined;
+    readonly executors?: readonly Confluent.RuleExecutor[] | undefined;
+    readonly actions?: readonly Confluent.RuleAction[] | undefined;
+    readonly overrides?: readonly Confluent.RuleOverride[] | undefined;
+    readonly ruleConfig?: Record.ReadonlyRecord<string, RuleConfigValue> | undefined;
 }
 
 interface RuleExecutorsService {
     readonly executorTypes: readonly string[];
     readonly actionTypes: readonly string[];
     readonly kmsDrivers: readonly KmsDriver[];
-    readonly ruleConfig: Readonly<Record<string, string>>;
+    readonly ruleConfig: Record.ReadonlyRecord<string, string>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ruleRegistries = new WeakMap<RuleExecutorsService, RuleRegistry>();
+const ruleRegistries = new WeakMap<RuleExecutorsService, Confluent.RuleRegistry>();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -103,30 +85,23 @@ class RuleExecutors extends Context.Service<RuleExecutors, RuleExecutorsService>
             RuleExecutors,
             Effect.gen(function* () {
                 const clock = yield* Clock.Clock;
-                const encryptionClock: ConfluentClock = { now: () => clock.currentTimeMillisUnsafe() };
+                const encryptionClock: Confluent.Clock = { now: () => clock.currentTimeMillisUnsafe() };
                 const encryption = Match.value(config.encryption).pipe(
                     Match.when(true, () => ({ field: true, message: false, kmsDrivers: Array.empty<KmsDriver | KmsDriverConfig>() })),
                     Match.whenOr(false, undefined, () => undefined),
                     Match.orElse((resolved) => ({ field: resolved.field ?? true, message: resolved.message ?? false, kmsDrivers: resolved.kmsDrivers ?? [] })),
                 );
                 const kmsEntries = encryption?.kmsDrivers ?? [];
-                const kmsKinds = Array.dedupe(kmsEntries.map((entry) => (typeof entry === 'string' ? entry : entry.kind)));
-                const configEntries = [...kmsEntries.flatMap((entry) => (typeof entry === 'string' ? [] : Record.toEntries(kmsRuleEntries(entry)))), ...Record.toEntries(config.ruleConfig ?? {})];
-                const ruleConfig = Record.fromEntries(
-                    Array.filterMap(configEntries, ([key, value]) => {
-                        if (value === undefined) {
-                            return Result.failVoid;
-                        }
-                        return Result.succeed([key, Redacted.isRedacted(value) ? Redacted.value(value) : value] as const);
-                    }),
-                );
+                const kmsKinds = Array.dedupe(kmsEntries.map((entry) => (Predicate.isString(entry) ? entry : entry.kind)));
+                const configEntries = [...kmsEntries.flatMap((entry) => (Predicate.isString(entry) ? [] : Record.toEntries(kmsRuleEntries(entry)))), ...Record.toEntries(config.ruleConfig ?? {})];
+                const ruleConfig = Record.fromEntries(Array.filterMap(configEntries, ([key, value]) => (value === undefined ? Result.failVoid : Result.succeed([key, Redacted.isRedacted(value) ? Redacted.value(value) : value] as const))));
                 const onConfigError = ContractError.configuration('rules', 'rule executor initialization');
                 yield* Effect.forEach(
                     kmsKinds,
                     (kind) =>
                         Effect.try({
                             try: () => {
-                                getKmsDriver(kmsDriverTable[kind].PREFIX);
+                                Confluent.getKmsDriver(kmsDriverTable[kind].PREFIX);
                             },
                             catch: () => undefined,
                         }).pipe(
@@ -144,23 +119,23 @@ class RuleExecutors extends Context.Service<RuleExecutors, RuleExecutorsService>
                 const acquired = yield* Effect.acquireRelease(
                     Effect.try({
                         try: () => {
-                            const registry = new RuleRegistry();
-                            const executors: readonly RuleExecutor[] = [
-                                ...(config.cel === true ? [new CelExecutor(), new CelFieldExecutor()] : []),
-                                ...(config.jsonata === true ? [new JsonataExecutor()] : []),
-                                ...(encryption?.field === true ? [new FieldEncryptionExecutor(encryptionClock)] : []),
-                                ...(encryption?.message === true ? [new EncryptionExecutor(encryptionClock)] : []),
+                            const registry = new Confluent.RuleRegistry();
+                            const executors: readonly Confluent.RuleExecutor[] = [
+                                ...(config.cel === true ? [new Confluent.CelExecutor(), new Confluent.CelFieldExecutor()] : []),
+                                ...(config.jsonata === true ? [new Confluent.JsonataExecutor()] : []),
+                                ...(encryption?.field === true ? [new Confluent.FieldEncryptionExecutor(encryptionClock)] : []),
+                                ...(encryption?.message === true ? [new Confluent.EncryptionExecutor(encryptionClock)] : []),
                                 ...(config.executors ?? []),
                             ];
-                            for (const executor of executors) {
+                            executors.forEach((executor) => {
                                 registry.registerExecutor(executor);
-                            }
-                            for (const action of config.actions ?? []) {
+                            });
+                            (config.actions ?? []).forEach((action) => {
                                 registry.registerAction(action);
-                            }
-                            for (const override of config.overrides ?? []) {
+                            });
+                            (config.overrides ?? []).forEach((override) => {
                                 registry.registerOverride({ ...override });
-                            }
+                            });
                             const service: RuleExecutorsService = {
                                 executorTypes: registry.getExecutors().map((executor) => executor.type()),
                                 actionTypes: registry.getActions().map((action) => action.type()),
@@ -178,9 +153,12 @@ class RuleExecutors extends Context.Service<RuleExecutors, RuleExecutorsService>
                                 Effect.sync(() => {
                                     ruleRegistries.delete(service);
                                     registry.clear();
-                                    if (kmsKinds.length > 0) {
-                                        clearKmsClients();
-                                    }
+                                    Boolean.match(Array.isReadonlyArrayNonEmpty(kmsKinds), {
+                                        onFalse: () => undefined,
+                                        onTrue: () => {
+                                            Confluent.clearKmsClients();
+                                        },
+                                    });
                                 }),
                             ),
                         ),
@@ -189,7 +167,7 @@ class RuleExecutors extends Context.Service<RuleExecutors, RuleExecutorsService>
             }),
         );
 
-    static readonly registryOf = (service: RuleExecutorsService): Option.Option<RuleRegistry> => Option.fromUndefinedOr(ruleRegistries.get(service));
+    static readonly registryOf = (service: RuleExecutorsService): Option.Option<Confluent.RuleRegistry> => Option.fromUndefinedOr(ruleRegistries.get(service));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -201,45 +179,45 @@ const closeRule = (rule: { readonly close: () => unknown; readonly type: () => s
     }).pipe(Effect.ignore);
 
 const kmsDriverTable = {
-    aws: AwsKmsDriver,
-    gcp: GcpKmsDriver,
-    azure: AzureKmsDriver,
-    hcvault: HcVaultDriver,
-    local: LocalKmsDriver,
-} as const satisfies Record<KmsDriver, { readonly PREFIX: string; register(): void }>;
+    aws: Confluent.AwsKmsDriver,
+    gcp: Confluent.GcpKmsDriver,
+    azure: Confluent.AzureKmsDriver,
+    hcvault: Confluent.HcVaultDriver,
+    local: Confluent.LocalKmsDriver,
+} as const satisfies Record.ReadonlyRecord<KmsDriver, { readonly PREFIX: string; register(): void }>;
 
 const kmsRuleEntries = Match.type<KmsDriverConfig>().pipe(
-    Match.withReturnType<Readonly<Record<string, RuleConfigValue | undefined>>>(),
+    Match.withReturnType<Record.ReadonlyRecord<string, RuleConfigValue | undefined>>(),
     Match.discriminatorsExhaustive('kind')({
         aws: (config) => ({
-            [AwsKmsDriver.ACCESS_KEY_ID]: config.accessKeyId,
-            [AwsKmsDriver.SECRET_ACCESS_KEY]: config.secretAccessKey,
-            [AwsKmsDriver.PROFILE]: config.profile,
-            [AwsKmsDriver.ROLE_ARN]: config.roleArn,
-            [AwsKmsDriver.ROLE_SESSION_NAME]: config.roleSessionName,
-            [AwsKmsDriver.ROLE_EXTERNAL_ID]: config.roleExternalId,
+            [Confluent.AwsKmsDriver.ACCESS_KEY_ID]: config.accessKeyId,
+            [Confluent.AwsKmsDriver.SECRET_ACCESS_KEY]: config.secretAccessKey,
+            [Confluent.AwsKmsDriver.PROFILE]: config.profile,
+            [Confluent.AwsKmsDriver.ROLE_ARN]: config.roleArn,
+            [Confluent.AwsKmsDriver.ROLE_SESSION_NAME]: config.roleSessionName,
+            [Confluent.AwsKmsDriver.ROLE_EXTERNAL_ID]: config.roleExternalId,
         }),
         azure: (config) => ({
-            [AzureKmsDriver.TENANT_ID]: config.tenantId,
-            [AzureKmsDriver.CLIENT_ID]: config.clientId,
-            [AzureKmsDriver.CLIENT_SECRET]: config.clientSecret,
-            [AzureKmsDriver.ENCRYPT_AZURE_KEY_VERSION_SAVE]: config.saveKeyVersion?.toString(),
+            [Confluent.AzureKmsDriver.TENANT_ID]: config.tenantId,
+            [Confluent.AzureKmsDriver.CLIENT_ID]: config.clientId,
+            [Confluent.AzureKmsDriver.CLIENT_SECRET]: config.clientSecret,
+            [Confluent.AzureKmsDriver.ENCRYPT_AZURE_KEY_VERSION_SAVE]: config.saveKeyVersion?.toString(),
         }),
         gcp: (config) => ({
-            [GcpKmsDriver.ACCOUNT_TYPE]: config.accountType,
-            [GcpKmsDriver.CLIENT_ID]: config.clientId,
-            [GcpKmsDriver.CLIENT_EMAIL]: config.clientEmail,
-            [GcpKmsDriver.PRIVATE_KEY_ID]: config.privateKeyId,
-            [GcpKmsDriver.PRIVATE_KEY]: config.privateKey,
+            [Confluent.GcpKmsDriver.ACCOUNT_TYPE]: config.accountType,
+            [Confluent.GcpKmsDriver.CLIENT_ID]: config.clientId,
+            [Confluent.GcpKmsDriver.CLIENT_EMAIL]: config.clientEmail,
+            [Confluent.GcpKmsDriver.PRIVATE_KEY_ID]: config.privateKeyId,
+            [Confluent.GcpKmsDriver.PRIVATE_KEY]: config.privateKey,
         }),
         hcvault: (config) => ({
-            [HcVaultDriver.TOKEN_ID]: config.tokenId,
-            [HcVaultDriver.NAMESPACE]: config.namespace,
-            [HcVaultDriver.APPROLE_ROLE_ID]: config.approleRoleId,
-            [HcVaultDriver.APPROLE_SECRET_ID]: config.approleSecretId,
+            [Confluent.HcVaultDriver.TOKEN_ID]: config.tokenId,
+            [Confluent.HcVaultDriver.NAMESPACE]: config.namespace,
+            [Confluent.HcVaultDriver.APPROLE_ROLE_ID]: config.approleRoleId,
+            [Confluent.HcVaultDriver.APPROLE_SECRET_ID]: config.approleSecretId,
         }),
         local: (config) => ({
-            [LocalKmsDriver.SECRET]: config.secret,
+            [Confluent.LocalKmsDriver.SECRET]: config.secret,
         }),
     }),
 );
