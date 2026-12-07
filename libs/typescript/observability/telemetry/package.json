@@ -46,6 +46,7 @@
     },
     "devDependencies": {
         "@effect/opentelemetry": "catalog:",
+        "@effect/platform-node": "catalog:",
         "@opentelemetry/api": "catalog:",
         "@opentelemetry/api-config": "catalog:",
         "@opentelemetry/browser-api": "catalog:",
@@ -69,6 +70,7 @@
     },
     "peerDependencies": {
         "@effect/opentelemetry": "catalog:peers",
+        "@effect/platform-node": "catalog:peers",
         "@opentelemetry/api": "catalog:peers",
         "@opentelemetry/api-config": "catalog:peers",
         "@opentelemetry/browser-api": "catalog:peers",
@@ -91,6 +93,9 @@
     },
     "peerDependenciesMeta": {
         "@effect/opentelemetry": {
+            "optional": true
+        },
+        "@effect/platform-node": {
             "optional": true
         },
         "@opentelemetry/api": {
