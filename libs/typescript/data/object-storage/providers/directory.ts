@@ -20,7 +20,6 @@ const fail = StorageError.classify({ NotFound: 'NotFound', BadResource: 'Invalid
     code: PlatformError.isPlatformError(cause) ? cause.reason._tag : undefined,
     status: cause instanceof ObjectNotFoundError ? cause.status : undefined,
 }));
-const orMissing = <A, B, R>(effect: Effect.Effect<A, PlatformError.PlatformError, R>, missing: B) => Effect.catchReasons(effect, 'PlatformError', { NotFound: () => Effect.succeed(missing), BadResource: () => Effect.succeed(missing) });
 const makeBackend = Effect.fnUntraced(function* ({ root }: DirectoryConfig) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const resolvedRoot = path.resolve(root);
@@ -33,13 +32,13 @@ const makeBackend = Effect.fnUntraced(function* ({ root }: DirectoryConfig) {
                 Option.filter((candidate) => candidate !== resolvedRoot),
                 Effect.fromOption(invalid),
             );
-            const base = yield* orMissing(fs.realPath(resolvedRoot), resolvedRoot);
+            const base = yield* fs.realPath(resolvedRoot).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(resolvedRoot)));
             const found = yield* Effect.findFirstFilter(
                 Array.unfold(target, (current) => (current === resolvedRoot || path.dirname(current) === current ? Option.none() : Option.some([current, path.dirname(current)] as const))),
                 (candidate) =>
-                    orMissing(
-                        Effect.map(fs.realPath(candidate), (real) => Result.succeed({ candidate, real })),
-                        Result.failVoid,
+                    fs.realPath(candidate).pipe(
+                        Effect.map((real) => Result.succeed({ candidate, real })),
+                        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
                     ),
             );
             yield* Effect.when(invalid(), Effect.succeed(found.pipe(Option.exists(({ candidate, real }) => !path.resolveWithin(base, path.relative(base, real)).pipe(Option.exists((resolved) => candidate !== target || resolved !== base))))));
@@ -60,7 +59,8 @@ const makeBackend = Effect.fnUntraced(function* ({ root }: DirectoryConfig) {
         yield* (ifNoneMatch === '*' ? fs.link : fs.rename)(temporary, target);
     }, Effect.scoped);
     const walk = (folder: readonly string[]): Effect.Effect<readonly { readonly key: string }[], PlatformError.PlatformError> =>
-        orMissing(fs.readDirectoryEntries(path.join(resolvedRoot, ...folder)), Array.empty<FileSystem.DirectoryEntry>()).pipe(
+        fs.readDirectoryEntries(path.join(resolvedRoot, ...folder)).pipe(
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<FileSystem.DirectoryEntry>())),
             Effect.map(Array.filter(({ name }) => !name.startsWith(TEMPORARY))),
             Effect.flatMap(
                 Effect.forEach(({ name, type }) =>
@@ -92,9 +92,9 @@ const makeBackend = Effect.fnUntraced(function* ({ root }: DirectoryConfig) {
             const target = yield* resolveKey(key, 'delete');
             yield* Effect.when(
                 fs.remove(target, { force: true }),
-                orMissing(
-                    Effect.map(fs.lstat(target), ({ type }) => type !== 'Directory'),
-                    false,
+                fs.lstat(target).pipe(
+                    Effect.map(({ type }) => type !== 'Directory'),
+                    Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
                 ),
             ).pipe(Effect.mapError(fail('delete', key)));
         }),
