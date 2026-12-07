@@ -71,7 +71,7 @@ const lookup = Effect.fnUntraced(function* <E>(rows: readonly Application[], que
         return Predicate.isTupleOf(attached, 1) ? attached[0] : yield* Unmatched.of({ query: Option.some(query), subject: 'single application', candidates: attached.map(hrefOf) });
     }
     const exact = Array.isReadonlyArrayNonEmpty(listed) ? listed : more.filter((row) => matchesAny(row, query));
-    const ranked = Array.isReadonlyArrayNonEmpty(exact) ? undefined : new Set(Query.default.rank(query, all, (row) => [row.name]));
+    const ranked = Array.isReadonlyArrayNonEmpty(exact) ? undefined : new Set(Query.default.index(all, (row) => [row.name]).rank(query));
     const matched = ranked === undefined ? exact : all.filter((row) => ranked.has(row));
     if (Array.isReadonlyArrayEmpty(matched)) {
         return yield* Unmatched.of({ query: Option.some(query), subject: 'application installed or running', candidates: Array.dedupe(all.map(Struct.get('name'))) });

@@ -214,7 +214,7 @@ const seek = (read: InterfaceIndex, at: string, recalled: Option.Option<ReturnTy
             );
             const sectioned = nodes.flatMap((each) => (each.element._tag === 'control' && each.element.section !== undefined && Query.default.equivalence(each.element.section, last) && descends(Array.dropRight(each.above, 1)) ? byRef.pipe(HashMap.get(Array.lastNonEmpty(each.containers).ref), Option.toArray) : []));
             const candidates = Option.getOrElse(found, (): readonly Node[] => [...new Set(sectioned)]);
-            const nearest = () => Query.default.rank(last, pools.flat(), ({ name }) => Option.toArray(name));
+            const nearest = () => Query.default.index(pools.flat(), ({ name }) => Option.toArray(name)).rank(last);
             return Array.match(candidates, { onEmpty: () => miss('control, option, or container', nearest()), onNonEmpty: (several) => (Predicate.isTupleOf(several, 1) ? Result.succeed(several[0]) : miss('single control, option, or container', several)) });
         },
     });
@@ -222,14 +222,16 @@ const seek = (read: InterfaceIndex, at: string, recalled: Option.Option<ReturnTy
 const find = (read: InterfaceIndex, query: string, kind: Option.Option<(typeof Element.cases.control.Type)['kind']>, among: readonly Node[] = [...walk(read).nodes, ...remember(read).nodes]) => {
     const { last, descends } = split(query);
     const kept = among.filter((each) => descends(each.above) && (Option.isNone(kind) || (each.element._tag === 'control' && Option.contains(kind, each.element.kind))));
-    const ranked = Query.default.rank(last, kept, (each) => [
-        ...Array.getSomes([each.name, each.value]),
-        ...Match.value(each).pipe(
-            Match.when({ live: true }, ({ element }) => [...Array.fromNullishOr(element.help), ...(element._tag === 'control' ? (element.labels ?? []) : [])]),
-            Match.when({ element: { _tag: 'control' } }, ({ element }) => [...Option.toArray(element.help), ...Option.getOrElse(element.labels, Array.empty<string>)]),
-            Match.orElse(Array.empty<string>),
-        ),
-    ]);
+    const ranked = Query.default
+        .index(kept, (each) => [
+            ...Array.getSomes([each.name, each.value]),
+            ...Match.value(each).pipe(
+                Match.when({ live: true }, ({ element }) => [...Array.fromNullishOr(element.help), ...(element._tag === 'control' ? (element.labels ?? []) : [])]),
+                Match.when({ element: { _tag: 'control' } }, ({ element }) => [...Option.toArray(element.help), ...Option.getOrElse(element.labels, Array.empty<string>)]),
+                Match.orElse(Array.empty<string>),
+            ),
+        ])
+        .rank(last);
     return Array.sortWith(ranked, ({ live }) => live, Order.flip(Order.Boolean));
 };
 const open = (read: InterfaceIndex, wanted: Node): Result.Result<readonly Node[], ApplicationFailure | Unmatched> => {

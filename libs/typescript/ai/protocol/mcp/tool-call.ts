@@ -44,7 +44,7 @@ const nearestForms = (query: string, ast: SchemaAST.AST) => {
         { name: String(name), form: String(name) },
         ...Array.filterMap(SchemaAST.isUnion(type) ? type.types : [type], (member) => (SchemaAST.isLiteral(member) ? Result.succeed({ name: String(member.literal), form: `${String(name)}:${Formatter.format(member.literal)}` }) : Result.failVoid)),
     ]);
-    const nearest = Query.default.rank(query, forms, (form) => [form.name]);
+    const nearest = Query.default.index(forms, (form) => [form.name]).rank(query);
     if (Array.isReadonlyArrayNonEmpty(nearest)) {
         return `not a parameter, nearest ${Report.format.list(Array.map(Array.take(nearest, 3), Struct.get('form')), 'conjunction')}`;
     }

@@ -154,7 +154,7 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
             Effect.fromOption(() => Unmatched.of({ subject: 'document', candidates: Array.map(open, (each) => each.toSpecifier()) })),
         );
     });
-    static readonly selection = InDesign.use(({ app }) => Effect.try({ try: () => (app.windows.length === 0 ? [] : app.selection), catch: HostError.refused('selection') }).pipe(Effect.flatMap(Unmatched.single({ subject: 'selection', names: (item) => [item.toSpecifier()] }))));
+    static readonly selection = InDesign.use(({ app }) => Effect.try({ try: () => (app.windows.length === 0 ? [] : app.selection), catch: HostError.refused('selection') }).pipe(Effect.flatMap((selected) => Unmatched.single(selected, { subject: 'selection', names: (item) => [item.toSpecifier()] }))));
     static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>): Effect.Effect<A, E | HostError, R | InDesign> => InDesign.use((host) => undoStep(host, label, body));
 }
 

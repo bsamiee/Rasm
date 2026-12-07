@@ -1,10 +1,6 @@
 import { Format } from '@rasm/format/format';
-import { Array, Effect, ErrorReporter, Function, flow, type LogLevel, Option, Predicate, Record, Result, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Array, Effect, ErrorReporter, flow, Option, Record, Schema, SchemaGetter, String, Struct } from 'effect';
 import { Query } from '#/query';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Lookup<A> = Pick<Unmatched, 'subject'> & Partial<Pick<Unmatched, 'query'>> & { readonly names: (candidate: A) => Array.NonEmptyReadonlyArray<string> };
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -32,7 +28,7 @@ class Unmatched extends Schema.TaggedError<Unmatched, { readonly brand: unique s
                 onEmpty: () => refused,
                 onNonEmpty: (all) =>
                     wanted.pipe(
-                        Option.map((text) => Query.default.rank(text, all, Array.of)),
+                        Option.map((text) => Query.default.index(all, Array.of).rank(text)),
                         Option.filter(Array.isReadonlyArrayNonEmpty),
                         Option.match({
                             onSome: (nearest) => `${refused}, nearest: ${listing(nearest, 8)}`,
@@ -49,33 +45,17 @@ class Unmatched extends Schema.TaggedError<Unmatched, { readonly brand: unique s
 
     // --- [LOOKUPS]
 
-    static readonly matching: {
-        <A>(lookup: Lookup<A>): (candidates: Iterable<A>) => Effect.Effect<readonly A[], Unmatched>;
-        <A>(candidates: Iterable<A>, lookup: Lookup<A>): Effect.Effect<readonly A[], Unmatched>;
-    } = Function.dual(2, <A>(candidates: Iterable<A>, { subject, query = Option.none(), names }: Lookup<A>) => {
+    static readonly single = <A>(candidates: Iterable<A>, { subject, query = Option.none(), names }: Pick<Unmatched, 'subject'> & Partial<Pick<Unmatched, 'query'>> & { readonly names: (candidate: A) => Array.NonEmptyReadonlyArray<string> }) => {
         const all = Array.fromIterable(candidates);
-        return query.pipe(
-            Option.match({ onNone: () => all, onSome: (wanted) => all.filter(flow(names, Array.containsWith(Query.default.equivalence)(wanted))) }),
-            Result.liftPredicate(
-                (matched) => Option.isNone(query) || Array.isReadonlyArrayNonEmpty(matched),
-                () => Unmatched.of({ subject, query, candidates: Array.dedupe(all.map(flow(names, Array.headNonEmpty))) }),
-            ),
-            Effect.fromResult,
+        const matched = Option.match(query, { onNone: () => all, onSome: (wanted) => all.filter(flow(names, Array.containsWith(Query.default.equivalence)(wanted))) });
+        return Effect.fromOption(
+            Option.filter(Array.head(matched), () => matched.length === 1),
+            () => Unmatched.of({ query, ...Array.match(matched, { onEmpty: () => ({ subject, candidates: Array.dedupe(all.map(flow(names, Array.headNonEmpty))) }), onNonEmpty: (found) => ({ subject: `single ${subject}`, candidates: found.map(flow(names, Array.headNonEmpty)) }) }) }),
         );
-    });
-    static readonly single: {
-        <A>(lookup: Lookup<A>): (candidates: Iterable<A>) => Effect.Effect<A, Unmatched>;
-        <A>(candidates: Iterable<A>, lookup: Lookup<A>): Effect.Effect<A, Unmatched>;
-    } = Function.dual(2, <A>(candidates: Iterable<A>, { subject, query = Option.none(), names }: Lookup<A>) =>
-        Unmatched.matching(candidates, { subject, query, names }).pipe(
-            Effect.filterOrFail(Predicate.isTupleOf(1), (matched) => Unmatched.of({ subject: Array.isReadonlyArrayEmpty(matched) ? subject : `single ${subject}`, query, candidates: matched.map(flow(names, Array.headNonEmpty)) })),
-            Effect.map(Array.headNonEmpty),
-        ),
-    );
+    };
 
     // --- [REPORTING]
 
-    override readonly [ErrorReporter.severity]: LogLevel.Severity = 'Info';
     override get [ErrorReporter.attributes]() {
         return { subject: this.subject, ...Record.getSomes({ query: this.query }), candidateCount: this.candidates.length };
     }

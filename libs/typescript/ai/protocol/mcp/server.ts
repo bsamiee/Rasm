@@ -178,7 +178,7 @@ const rankCompletions =
     <C, R>(complete: (input: string, context: C) => Effect.Effect<McpSchema.CompleteResult, McpSchema.InternalError, R>) =>
     (input: string, context: C) =>
         Effect.map(complete(input, context), ({ completion: { values }, ...rest }) => {
-            const ordered = Query.default.rank(input, values, Array.of);
+            const ordered = Query.default.index(values, Array.of).rank(input);
             return McpSchema.CompleteResult.make({ ...rest, completion: { values: ordered, total: ordered.length } });
         });
 const hostValidation = (allowed: ReadonlySet<string>) => {

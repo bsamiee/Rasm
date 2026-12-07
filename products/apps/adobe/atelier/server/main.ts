@@ -44,7 +44,7 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
         <Sub extends Rpc.Any>(row: { readonly url: URL; readonly name: string }, group: RpcGroup.RpcGroup<Sub>) =>
         (peer: Connected) =>
             UxpPeer.runsIn(row)(peer.identity) && peer.serves(group);
-    const pick = (holds: Predicate.Predicate<Connected>, subject: string) => links.peers.pipe(Effect.map(Array.filter(holds)), Effect.flatMap(Unmatched.single({ subject, names: ({ key }) => [key] })));
+    const pick = (holds: Predicate.Predicate<Connected>, subject: string) => links.peers.pipe(Effect.flatMap((peers) => Unmatched.single(peers.filter(holds), { subject, names: ({ key }) => [key] })));
     const typesetter = Target.current.pipe(
         Effect.flatMap(({ row }) => pick(matching(row, Typeset.Rpcs), `linked plugin of ${row.name} serving typesetting`)),
         Effect.provide(built),

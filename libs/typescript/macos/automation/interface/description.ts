@@ -110,7 +110,13 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
             const taken = yield* current;
             return yield* taken.id === id ? Effect.void : Unmatched.of({ subject: 'active tool', query: Option.some(id), candidates: [taken.id, taken.label] });
         });
-        const resolve = (to: string) => (listed === undefined ? Effect.succeed(to) : listed.pipe(Effect.flatMap(Unmatched.single({ subject: 'tool', query: Option.some(to), names: ({ id, label }: Tool) => [label, id] })), Effect.map(Struct.get('id'))));
+        const resolve = (to: string) =>
+            listed === undefined
+                ? Effect.succeed(to)
+                : listed.pipe(
+                      Effect.flatMap((tools) => Unmatched.single(tools, { subject: 'tool', query: Option.some(to), names: ({ id, label }) => [label, id] })),
+                      Effect.map(Struct.get('id')),
+                  );
         const configure = Effect.fnUntraced(function* (key: string, path: Array.NonEmptyReadonlyArray<string>, to: (typeof Operation.cases.press.Type)['to']) {
             if (options === undefined) {
                 return yield* Unmatched.of({ subject: 'tool option', query: Option.some(key) });
