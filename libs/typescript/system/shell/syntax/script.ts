@@ -1,4 +1,4 @@
-import { Array, Boolean, Data, type Effect, Formatter, Inspectable, Option, Redactable, Redacted } from 'effect';
+import { Array, Data, type Effect, Formatter, Inspectable, Option, Redactable, Redacted } from 'effect';
 import type { CommandLine } from 'effect/process';
 import type { DblQuoted, Word } from 'sh-syntax';
 import type { Invocation } from '#/analysis/invocation';
@@ -47,10 +47,10 @@ class Script extends Data.Class<{
     // --- [DISPLAY]
 
     override toString() {
-        return Boolean.match(this.isRedacted, {
-            onFalse: () => this.source,
-            onTrue: () => {
-                const [rest, shown] = Array.mapAccum(this.redacted, 0, (at, { start, end, shown: hidden }) => [end, `${this.source.slice(at, start)}${Formatter.format(hidden)}`]);
+        return Array.match(this.redacted, {
+            onEmpty: () => this.source,
+            onNonEmpty: (spans) => {
+                const [rest, shown] = Array.mapAccum(spans, 0, (at, { start, end, shown: hidden }) => [end, `${this.source.slice(at, start)}${Formatter.format(hidden)}`]);
                 return `${shown.join('')}${this.source.slice(rest)}`;
             },
         });

@@ -8,14 +8,8 @@ import type { Scope } from '#/evaluation/scope';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Change = (text: string) => Option.Option<string>;
-type FlagToken = { readonly kind: 'join'; readonly value: string } | { readonly kind: 'split'; readonly value: string } | { readonly kind: 'lines' } | { readonly kind: 'upper' } | { readonly kind: 'lower' } | { readonly kind: 'spread' };
-interface Flags {
-    readonly empty: boolean;
-    readonly join: Option.Option<string>;
-    readonly split: Option.Option<string>;
-    readonly casing: Option.Option<'upper' | 'lower'>;
-    readonly spread: boolean;
-}
+type FlagToken = { readonly kind: 'join' | 'split'; readonly value: string } | { readonly kind: 'lines' | 'upper' | 'lower' | 'spread' };
+type Flags = { readonly empty: boolean; readonly join: Option.Option<string>; readonly split: Option.Option<string>; readonly casing: Option.Option<'upper' | 'lower'>; readonly spread: boolean };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -25,12 +19,7 @@ const singleFlags: Record.ReadonlyRecord<string, FlagToken> = { U: { kind: 'uppe
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-type Content = Data.TaggedEnum<{
-    Unset: object;
-    Scalar: { readonly text: string };
-    List: { readonly items: readonly string[]; readonly spread: boolean };
-    Unknown: { readonly origin: Origin; readonly many: boolean };
-}>;
+type Content = Data.TaggedEnum<{ Unset: object; Scalar: { readonly text: string }; List: { readonly items: readonly string[]; readonly spread: boolean }; Unknown: { readonly origin: Origin; readonly many: boolean } }>;
 const Content = Data.taggedEnum<Content>();
 
 class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: Content; readonly refusals: readonly { readonly origin: Origin; readonly certain: boolean }[] }> {
@@ -235,18 +224,15 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
             ),
         );
         return Option.map(Option.all(parsed), (tokens): Flags => {
-            const join = Option.map(
-                Array.findFirst(tokens, (token) => token.kind === 'join'),
-                ({ value }) => value,
-            );
-            const split = tokens.some(({ kind }) => kind === 'lines')
-                ? Option.some('\n')
-                : Option.map(
-                      Array.findFirst(tokens, (token) => token.kind === 'split'),
-                      ({ value }) => value,
-                  );
-            const casing = tokens.some(({ kind }) => kind === 'upper') ? Option.some('upper' as const) : Option.liftPredicate('lower' as const, () => tokens.some(({ kind }) => kind === 'lower'));
-            return { empty: Array.isReadonlyArrayEmpty(tokens), join, split, casing, spread: tokens.some(({ kind }) => kind === 'spread') };
+            const has = (kind: FlagToken['kind']) => tokens.some((token) => token.kind === kind);
+            const valueOf = (kind: 'join' | 'split') => Array.findFirst(tokens, (token) => (token.kind === kind ? Option.some(token.value) : Option.none()));
+            return {
+                empty: Array.isReadonlyArrayEmpty(tokens),
+                join: valueOf('join'),
+                split: has('lines') ? Option.some('\n') : valueOf('split'),
+                casing: has('upper') ? Option.some('upper' as const) : Option.liftPredicate('lower' as const, () => has('lower')),
+                spread: has('spread'),
+            };
         });
     }
 }

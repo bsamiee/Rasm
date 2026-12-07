@@ -2,19 +2,23 @@ import { Array, Effect, Equal, Filter, Function, HashMap, Option, Predicate, pip
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Encoded {
+type Arity = 'none' | 'one' | 'optional' | 'rest';
+type Role = 'read' | 'write' | 'create' | 'delete' | 'execute' | 'copy' | 'directory' | 'host' | 'user' | 'container' | 'assignment' | 'variable' | 'unset' | 'command' | 'shell' | 'script' | 'code' | 'placeholder';
+type EncodedFlag = readonly [Arity, string, ...string[]];
+type EncodedSlot = { readonly roles?: readonly Role[]; readonly count?: Exclude<Arity, 'none'>; readonly tree?: boolean; readonly appends?: boolean; readonly ends?: readonly string[]; readonly when?: readonly string[]; readonly unless?: readonly string[]; readonly holes?: RegExp };
+type Encoded = {
     readonly name: string;
     readonly aliases?: readonly string[];
-    readonly flags?: readonly (typeof FlagFromTuple.Encoded)[];
-    readonly inherited?: readonly (typeof FlagFromTuple.Encoded)[];
-    readonly values?: Record.ReadonlyRecord<string, typeof Slot.Encoded>;
-    readonly operands?: readonly (typeof Slot.Encoded)[];
-    readonly input?: typeof Slot.Encoded;
-    readonly output?: typeof Slot.Encoded;
+    readonly flags?: readonly EncodedFlag[];
+    readonly inherited?: readonly EncodedFlag[];
+    readonly values?: Record.ReadonlyRecord<string, EncodedSlot>;
+    readonly operands?: readonly EncodedSlot[];
+    readonly input?: EncodedSlot;
+    readonly output?: EncodedSlot;
     readonly abbreviates?: boolean;
     readonly interspersed?: boolean;
     readonly commands?: readonly Encoded[];
-}
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

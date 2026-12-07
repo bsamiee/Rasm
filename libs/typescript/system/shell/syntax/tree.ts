@@ -1,24 +1,21 @@
 import { Array, Equal, Match, Option, pipe } from 'effect';
 import { BinTestOperator, createSourceIndex, type File, type Node, type Redirect, RedirOperator, type Stmt, walk, type Word } from 'sh-syntax';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Link = { readonly node: Node; readonly parent: Node | null; readonly prop: string | null; readonly index: number | null };
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Tree {
     readonly syntax: File;
     readonly located: (offset: number) => number;
-    readonly links: ReadonlyMap<Node, { readonly node: Node; readonly parent: Node | null; readonly prop: string | null; readonly index: number | null }>;
+    readonly links: ReadonlyMap<Node, Link>;
     readonly ends: ReadonlyMap<Node, number>;
     readonly heredocs: readonly Redirect[];
-    readonly #children: ReadonlyMap<Node | null, readonly { readonly node: Node; readonly parent: Node | null; readonly prop: string | null; readonly index: number | null }[]>;
+    readonly #children: ReadonlyMap<Node | null, readonly Link[]>;
 
-    private constructor(at: {
-        readonly syntax: File;
-        readonly located: (offset: number) => number;
-        readonly links: ReadonlyMap<Node, { readonly node: Node; readonly parent: Node | null; readonly prop: string | null; readonly index: number | null }>;
-        readonly children: ReadonlyMap<Node | null, readonly { readonly node: Node; readonly parent: Node | null; readonly prop: string | null; readonly index: number | null }[]>;
-        readonly ends: ReadonlyMap<Node, number>;
-        readonly heredocs: readonly Redirect[];
-    }) {
+    private constructor(at: { readonly syntax: File; readonly located: (offset: number) => number; readonly links: ReadonlyMap<Node, Link>; readonly children: ReadonlyMap<Node | null, readonly Link[]>; readonly ends: ReadonlyMap<Node, number>; readonly heredocs: readonly Redirect[] }) {
         this.syntax = at.syntax;
         this.located = at.located;
         this.links = at.links;
@@ -44,7 +41,7 @@ class Tree {
         return Option.fromNullishOr(this.links.get(node)?.parent);
     }
 
-    path(node: Node): readonly { readonly node: Node; readonly parent: Node | null; readonly prop: string | null; readonly index: number | null }[] {
+    path(node: Node): readonly Link[] {
         const linkOf = (held: Node | null) => (held === null ? Option.none() : Option.fromUndefinedOr(this.links.get(held)));
         return Array.unfold(
             linkOf(node),
@@ -112,7 +109,7 @@ class Tree {
     // --- [CONSTRUCTION]
 
     static index(source: string, syntax: File): Tree {
-        const visits: { readonly node: Node; readonly parent: Node | null; readonly prop: string | null; readonly index: number | null }[] = [];
+        const visits: Link[] = [];
         walk(syntax, (node, parent, prop, at) => {
             visits.push({ node: Equal.byReferenceUnsafe(node), parent, prop, index: at });
         });

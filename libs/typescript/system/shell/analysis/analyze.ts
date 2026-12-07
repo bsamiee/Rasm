@@ -21,39 +21,19 @@ type Program = Invocation['program'];
 type Within = Invocation['within'][number];
 type Stdin = Invocation['stdin'];
 type Redirection = Invocation['redirections'][number];
-type Channel = keyof typeof channels;
+type Channel = 'zero' | 'nonzero' | 'breaks' | 'continues' | 'returns' | 'exits';
 type Form = (stmt: Stmt, state: State, context: Context) => Effect.Effect<Flow, ShellError>;
 type Transfer = (simple: SimpleCommand, invocation: Invocation) => Effect.Effect<Flow, ShellError>;
-interface Visit {
-    readonly node: Node;
-    readonly parent: Node | null;
-    readonly prop: string | null;
-}
-interface Hosts {
+type Visit = { readonly node: Node; readonly parent: Node | null; readonly prop: string | null };
+type Hosts = {
     readonly parse: (source: string, dialect: Script['dialect']) => Effect.Effect<Script, ShellError>;
     readonly probe: (shell: string, environment: Record.ReadonlyRecord<string, string>) => Effect.Effect<Option.Option<Script['dialect']>>;
     readonly read: (path: string) => Effect.Effect<Option.Option<string>, Cause.NoSuchElementError>;
     readonly directory: (path: string) => Effect.Effect<boolean>;
     readonly programs: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>;
-}
-interface Body {
-    readonly source: Effect.Effect<Option.Option<string>>;
-    readonly shell: boolean;
-    readonly zero: Option.Option<CommandWord>;
-    readonly operands: readonly CommandWord[];
-    readonly frames: readonly Within[];
-    readonly stdin: Stdin;
-}
-
-interface FlowFields {
-    readonly zero: Option.Option<State>;
-    readonly nonzero: Option.Option<State>;
-    readonly breaks: Option.Option<State>;
-    readonly continues: Option.Option<State>;
-    readonly returns: Option.Option<State>;
-    readonly exits: Option.Option<State>;
-    readonly found: readonly Invocation[];
-}
+};
+type Body = { readonly source: Effect.Effect<Option.Option<string>>; readonly shell: boolean; readonly zero: Option.Option<CommandWord>; readonly operands: readonly CommandWord[]; readonly frames: readonly Within[]; readonly stdin: Stdin };
+type FlowFields = Record.ReadonlyRecord<Channel, Option.Option<State>> & { readonly found: readonly Invocation[] };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -90,6 +70,10 @@ const Place = Data.taggedEnum<Place>();
 const Program = Data.taggedEnum<Program>();
 const Within = Data.taggedEnum<Within>();
 const Stdin = Data.taggedEnum<Stdin>();
+const rebindStatus = ({ zero, nonzero }: Pick<FlowFields, 'zero' | 'nonzero'>) => ({
+    zero: Option.map(zero, (state) => state.bind(status, Binding.Known({ value: '0' }))),
+    nonzero: Option.map(nonzero, (state) => state.bind(status, Binding.Unknown({ origins: HashSet.empty() }))),
+});
 const reached = Option.makeReducer(Combiner.make((self: State, that: State) => self.join(that)));
 const channels = Struct.Record(['zero', 'nonzero', 'breaks', 'continues', 'returns', 'exits'], reached);
 const flowReducer = Struct.makeReducer({ ...channels, found: Array.getReadonlyReducerConcat<Invocation>() });
@@ -102,7 +86,7 @@ class Flow extends Data.Class<FlowFields> {
     }
 
     static status(zero: Option.Option<State>, nonzero: Option.Option<State>, found: readonly Invocation[] = []): Flow {
-        return new Flow({ ...flowReducer.initialValue, zero: Option.map(zero, (state) => state.bind(status, Binding.Known({ value: '0' }))), nonzero: Option.map(nonzero, (state) => state.bind(status, Binding.Unknown({ origins: HashSet.empty() }))), found });
+        return new Flow({ ...flowReducer.initialValue, ...rebindStatus({ zero, nonzero }), found });
     }
 
     static havoc(state: State, found: readonly Invocation[]): Flow {
@@ -140,12 +124,12 @@ class Flow extends Data.Class<FlowFields> {
 
     conclude(change: (state: State) => State): Flow {
         const routed = this.route({ zero: ['zero', 'returns'], nonzero: ['nonzero', 'returns'], returns: [], breaks: [], continues: [] }).map(change);
-        return new Flow({ ...routed, zero: Option.map(routed.zero, (state) => state.bind(status, Binding.Known({ value: '0' }))), nonzero: Option.map(routed.nonzero, (state) => state.bind(status, Binding.Unknown({ origins: HashSet.empty() }))) });
+        return new Flow({ ...routed, ...rebindStatus(routed) });
     }
 
     negate(): Flow {
         const swapped = this.route({ zero: ['nonzero'], nonzero: ['zero'] });
-        return new Flow({ ...swapped, zero: Option.map(swapped.zero, (state) => state.bind(status, Binding.Known({ value: '0' }))), nonzero: Option.map(swapped.nonzero, (state) => state.bind(status, Binding.Unknown({ origins: HashSet.empty() }))) });
+        return new Flow({ ...swapped, ...rebindStatus(swapped) });
     }
 
     andThen<E, R>(step: (state: State) => Effect.Effect<Flow, E, R>): Effect.Effect<Flow, E, R> {
@@ -337,11 +321,7 @@ const record = (invocation: Invocation, context: Context, printed: Option.Option
             const output = Option.orElse(printed, () => copied);
             const redirected = redirections.flatMap((redirection) => (redirection.modes.includes('write') ? [{ target: redirection.target, written: Option.filter(output, () => opens(redirection, '1', 'print')), append: redirection.modes.includes('append') }] : []));
             const targets = [...args.effects.writes.map((field) => ({ target: Option.some(field), written: copied, append: false })), ...redirected];
-            const files = targets.flatMap(({ target, written, append }) =>
-                Option.flatMap(target, (field) => field.text)
-                    .pipe(Option.toArray)
-                    .map((file) => ({ file, written, append })),
-            );
+            const files = targets.flatMap(({ target, written, append }) => target.pipe(Option.flatMap(Struct.get('text')), Option.toArray).map((file) => ({ file, written, append })));
             return Effect.forEach(files, ({ file, written, append }) => context.store(file, written, append), { discard: true });
         },
     });
@@ -407,14 +387,7 @@ const unalias = (expr: CallExpr, stmt: Stmt, context: Context): Option.Option<{ 
         Option.liftPredicate(word.parts, (parts) => parts.length === 1).pipe(
             Option.flatMap(Array.head),
             Option.filter((part): part is Lit => part.type === 'Lit' && !part.value.includes('\\') && !context.aliased.has(part.value)),
-            Option.flatMap((part) =>
-                Option.map(dialect.alias(part.value, at === 0 && expr.assigns.length === 0), (written) => ({
-                    name: part.value,
-                    written,
-                    start: tree.located(word.start),
-                    end: tree.located(word.end),
-                })),
-            ),
+            Option.flatMap((part) => Option.map(dialect.alias(part.value, at === 0 && expr.assigns.length === 0), (written) => ({ name: part.value, written, start: tree.located(word.start), end: tree.located(word.end) }))),
             Option.toArray,
         ),
     );

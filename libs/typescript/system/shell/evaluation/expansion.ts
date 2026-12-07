@@ -11,51 +11,17 @@ import type { Dialect } from '#/syntax/dialect';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Role = 'Argument' | 'Assignment' | 'Heredoc' | 'VerbatimHeredoc' | 'Pattern' | 'Operand' | 'Redirect';
+type MatchSpec = { readonly kind: 'paths'; readonly dot: boolean; readonly unmatched: 'Kept' | 'Dropped' | 'Refused'; readonly fold: (pattern: string) => string; readonly modelled: boolean } | { readonly kind: 'strings'; readonly modelled: boolean };
 type Segment = Extract<Chunk, { readonly _tag: 'Text' | 'Unknown' }>;
 type Step = readonly [Scope, readonly Chunk[]];
 type Alternatives = Option.Option<readonly (readonly WordPart[])[]>;
 type Operator = (exp: ParamExp, carry: Carry, frame: Frame, plain: boolean) => Carry;
-interface Splitting {
-    readonly fields: readonly Draft[];
-    readonly current: Draft;
-    readonly started: boolean;
-    readonly spaced: boolean;
-    readonly after: boolean;
-    readonly exact: boolean;
-}
-interface Site {
-    readonly braces: boolean;
-    readonly split: boolean;
-    readonly single: boolean;
-    readonly sole: boolean;
-    readonly tilde: boolean;
-    readonly colons: boolean;
-    readonly named: boolean;
-    readonly heredoc: Option.Option<boolean>;
-    readonly glob: Option.Option<ReturnType<typeof globbing>>;
-}
-interface Frame {
-    readonly dialect: Dialect;
-    readonly zsh: boolean;
-    readonly site: Site;
-    readonly patterns: Site;
-    readonly quoted: boolean;
-    readonly result: boolean;
-    readonly secret: (part: WordPart) => boolean;
-}
-interface Carry {
-    readonly value: Parameter;
-    readonly scope: Scope;
-    readonly splice: Option.Option<readonly Chunk[]>;
-}
-interface Draft {
-    readonly segments: readonly Segment[];
-    readonly certain: boolean;
-}
-interface Braces {
-    readonly dialect: Dialect;
-    readonly split: (node: Word | DblQuoted) => Option.Option<Word>;
-}
+type Splitting = { readonly fields: readonly Draft[]; readonly current: Draft; readonly started: boolean; readonly spaced: boolean; readonly after: boolean; readonly exact: boolean };
+type Site = { readonly braces: boolean; readonly split: boolean; readonly single: boolean; readonly sole: boolean; readonly tilde: boolean; readonly colons: boolean; readonly named: boolean; readonly heredoc: Option.Option<boolean>; readonly glob: Option.Option<(active: string) => Option.Option<MatchSpec>> };
+type Frame = { readonly dialect: Dialect; readonly zsh: boolean; readonly site: Site; readonly patterns: Site; readonly quoted: boolean; readonly result: boolean; readonly secret: (part: WordPart) => boolean };
+type Carry = { readonly value: Parameter; readonly scope: Scope; readonly splice: Option.Option<readonly Chunk[]> };
+type Draft = { readonly segments: readonly Segment[]; readonly certain: boolean };
+type Braces = { readonly dialect: Dialect; readonly split: (node: Word | DblQuoted) => Option.Option<Word> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -82,15 +48,12 @@ const { Expanded, Refused, $is, $match } = Data.taggedEnum<Expansion>();
 
 // --- [CONTEXT]
 
-const globbing = ({ options, variant }: Dialect, paths: boolean) => {
+const globbing = ({ options, variant }: Dialect, paths: boolean): ((active: string) => Option.Option<MatchSpec>) => {
     const zsh = variant === LangVariant.LangZsh;
     const magic = zsh ? /[*?(]|\[.+\]/su : /[*?]|\[.+\]/su;
     const beyond = options.extendedglob ? /[()|^#~]|\*{3}/u : /[()|]|\*{3}/u;
     const stars = zsh ? /\\[\s\S]|\*{2,}(?!\/)/gu : /\\[\s\S]|\*{2,}/gu;
-    const policies = [
-        [options.nomatch, 'Refused'],
-        [options.nullglob, 'Dropped'],
-    ] as const;
+    const policies = [[options.nomatch, 'Refused'] as const, [options.nullglob, 'Dropped'] as const];
     const unmatched = Option.match(
         Array.findFirst(zsh ? policies.toReversed() : policies, ([set]) => set),
         { onNone: () => 'Kept' as const, onSome: ([, policy]) => policy },
@@ -98,7 +61,7 @@ const globbing = ({ options, variant }: Dialect, paths: boolean) => {
     const fold = (pattern: string) => (zsh || !options.globstar ? pattern.replaceAll(stars, (found) => (found.startsWith('\\') ? found : '*')) : pattern);
     return (active: string) => {
         const modelled = !(options.nocaseglob || (zsh && beyond.test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./u.test(active)));
-        const spec = paths ? ({ kind: 'paths', dot: options.dotglob, unmatched, fold, modelled } as const) : ({ kind: 'strings', modelled } as const);
+        const spec: MatchSpec = paths ? { kind: 'paths', dot: options.dotglob, unmatched, fold, modelled } : { kind: 'strings', modelled };
         return Option.liftPredicate(spec, () => (!paths || options.glob) && magic.test(active));
     };
 };

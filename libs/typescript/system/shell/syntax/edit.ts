@@ -21,15 +21,11 @@ type Edit = Result.Result<Array.NonEmptyReadonlyArray<{ readonly start: number; 
 type Change = Result.Result.Success<Edit>[number];
 type Rejected = Result.Result.Failure<Edit>;
 type Refused = Omit<Rejected, 'offset'>;
-interface Unit {
-    readonly start: number;
-    readonly end: number;
-    readonly container: Lit | SglQuoted;
-    readonly text: string;
-}
+type Unit = { readonly start: number; readonly end: number; readonly container: Lit | SglQuoted; readonly text: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const positionError = (): Refused => ({ kind: 'Position' });
 const hole = '\0';
 const opaque = '\u0001';
 const identifier = /^[A-Za-z_]\w*$/u;
@@ -54,17 +50,9 @@ const backslash = Record.map({ Unquoted: String.raw`\s\S`, Double: '$`"\\\\', He
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-type Quoting = Data.TaggedEnum<{
-    Unquoted: { readonly whole: boolean; readonly command: boolean };
-    Double: object;
-    Single: object;
-    Heredoc: { readonly expands: boolean };
-}>;
+type Quoting = Data.TaggedEnum<{ Unquoted: { readonly whole: boolean; readonly command: boolean }; Double: object; Single: object; Heredoc: { readonly expands: boolean } }>;
 const Quoting = Data.taggedEnum<Quoting>();
-type Content = Data.TaggedEnum<{
-    Words: { readonly words: readonly CommandLine.Word[]; readonly listed: boolean };
-    Source: { readonly fragment: Fragment; readonly command: boolean };
-}>;
+type Content = Data.TaggedEnum<{ Words: { readonly words: readonly CommandLine.Word[]; readonly listed: boolean }; Source: { readonly fragment: Fragment; readonly command: boolean } }>;
 const Content = Data.taggedEnum<Content>();
 
 class Editor {
@@ -145,12 +133,9 @@ class Editor {
         const adjacent = firstLink !== undefined && firstLink.parent !== null && (first === last || (lastLink !== undefined && firstLink.parent === lastLink.parent && firstLink.prop === lastLink.prop && firstLink.index !== null && lastLink.index !== null && firstLink.index <= lastLink.index));
         return refuse(start)(
             Result.gen(this, function* () {
-                const held = yield* adjacent ? contentOf(content) : Result.fail<Refused>({ kind: 'Position' });
+                const held = yield* adjacent ? contentOf(content) : Result.fail(positionError());
                 const fragment = yield* quote(this.#quoting(first), held, dialect);
-                const redirects = Option.match(stmt, {
-                    onNone: Array.empty<Redirect>,
-                    onSome: ({ redirs }) => redirs.filter((redirect) => tree.start(redirect) > start && tree.start(redirect) < end),
-                });
+                const redirects = Option.match(stmt, { onNone: Array.empty<Redirect>, onSome: ({ redirs }) => redirs.filter((redirect) => tree.start(redirect) > start && tree.start(redirect) < end) });
                 const crossed = redirects.map((redirect) => wrapFragment(sliceFragment(this.script, tree.start(redirect), tree.visible(redirect)), ' ', ''));
                 return yield* this.#kept(tree.path(first), Array.of({ start, end, fragment: concatFragments.combineAll([fragment, ...crossed]) }));
             }),
@@ -174,11 +159,11 @@ class Editor {
         const head = stmt.cmd?.type === 'CallExpr' ? Array.head(stmt.cmd.args) : Option.none();
         return refuse(tree.start(stmt))(
             Result.gen(this, function* () {
-                const word = yield* Result.fromOption(head, () => ({ kind: 'Position' as const }));
+                const word = yield* Result.fromOption(head, positionError);
                 const named = yield* Result.liftPredicate(
                     name,
                     (given) => identifier.test(given),
-                    () => ({ kind: 'Value' as const }),
+                    (): Refused => ({ kind: 'Value' }),
                 );
                 const fragment = yield* quote(Option.some(Quoting.Unquoted({ whole: false, command: false })), Content.Words({ words: [value], listed: false }), dialect);
                 return yield* this.#kept(tree.path(word).slice(0, -1), Array.of(insert(tree.start(word), wrapFragment(fragment, `${named}=`, ' '))));
@@ -234,12 +219,7 @@ class Editor {
             Match.when({ piped: true }, () => Array.of(insert(tree.visible(stmt), wrapFragment(fragment, text, '')))),
             Match.orElse(() => Array.make(insert(tree.start(stmt), fragmentOf('{ ')), insert(tree.visible(stmt), wrapFragment(fragment, text, '; }')))),
         );
-        return this.#place(
-            stmt,
-            fragment,
-            changes.map(({ start }) => start),
-            changes,
-        );
+        return this.#place(stmt, fragment, changes.map(Struct.get('start')), changes);
     }
 
     #bodies(node: Node, after: number): readonly Change[] {
@@ -256,7 +236,7 @@ class Editor {
         const { tree } = this.script;
         const joined = Option.isSome(tree.siblings(stmt)) || Option.exists(tree.parent(stmt), ({ type }) => type === 'BinaryCmd');
         const pending = (point: number) => tree.heredocs.some(({ start, hdoc }) => tree.located(start) < point && hdoc !== null && tree.start(hdoc) > point);
-        return refuse(tree.start(stmt))(joined && !(fragment.source.includes('\n') && at.some(pending)) ? Result.succeed(changes) : Result.fail({ kind: 'Position' }));
+        return refuse(tree.start(stmt))(joined && !(fragment.source.includes('\n') && at.some(pending)) ? Result.succeed(changes) : Result.fail(positionError()));
     }
 
     #excise(target: Word | readonly [Word, Word] | Redirect | Assign): Edit {
@@ -265,25 +245,21 @@ class Editor {
         const stmt = Array.findLast(tree.path(first).slice(0, -1), ({ node }) => (node.type === 'Stmt' ? Option.some(node) : Option.none()));
         return refuse(tree.start(first))(
             Result.gen(this, function* () {
-                const { cmd, redirs } = yield* Result.fromOption(stmt, () => ({ kind: 'Position' as const }));
+                const { cmd, redirs } = yield* Result.fromOption(stmt, positionError);
                 const args = cmd?.type === 'CallExpr' ? cmd.args : [];
                 const elements = Array.sortWith([...(cmd?.type === 'CallExpr' ? [...cmd.assigns, ...cmd.args] : Array.fromNullishOr(cmd)), ...redirs], Struct.get('start'), Number.Order);
                 const [from, to] = [elements.indexOf(first), elements.indexOf(last)];
                 const removed: readonly Node[] = elements.slice(from, to + 1);
                 const remaining = args.filter((word) => !removed.includes(word));
                 const run = !isSpan(target) || removed.every((node) => node.type === 'Word' && args.includes(node));
-                yield* Result.liftPredicate(
-                    removed,
-                    (nodes) => Number.between(from, { minimum: 0, maximum: to }) && run && elements.length > nodes.length && (args.length === 0 || remaining.length > 0),
-                    () => ({ kind: 'Position' as const }),
-                );
+                yield* Result.liftPredicate(removed, (nodes) => Number.between(from, { minimum: 0, maximum: to }) && run && elements.length > nodes.length && (args.length === 0 || remaining.length > 0), positionError);
                 const head = Option.filter(Array.head(remaining), () => Option.exists(Array.head(args), (program) => removed.includes(program)));
                 const leading = Option.some(Quoting.Unquoted({ whole: true, command: true }));
                 const respelled: readonly Change[] = yield* Option.match(head, {
                     onNone: () => Result.succeed<readonly Change[]>([]),
                     onSome: (firstWord) =>
                         Option.match(Expansion.text(Expansion.expand(firstWord, dialect).expansion), {
-                            onNone: () => (firstWord.parts[0]?.type === 'Lit' ? Result.fail<Refused>({ kind: 'Position' }) : Result.succeed<readonly Change[]>([])),
+                            onNone: () => (firstWord.parts[0]?.type === 'Lit' ? Result.fail(positionError()) : Result.succeed<readonly Change[]>([])),
                             onSome: (literal) => Result.map(quote(leading, Content.Words({ words: [literal], listed: true }), dialect), (fragment) => [{ start: tree.start(firstWord), end: tree.end(firstWord), fragment }]),
                         }),
                 });
@@ -316,15 +292,9 @@ class Editor {
                     const adjoins = (low: number, high: number) => !source.slice(low, high).includes('\n');
                     const next = Option.map(Array.get(all, all.indexOf(stmt) + 1), (held) => tree.start(held)).pipe(Option.filter((found) => adjoins(to, found)));
                     const previous = Option.map(Array.get(all, all.indexOf(stmt) - 1), (held) => tree.visible(held)).pipe(Option.filter((found) => adjoins(found, from)));
-                    return Match.value({
-                        listed: Option.isSome(listed),
-                        sole: all.length === 1,
-                        loop: parent?.type === 'WhileClause' && link?.prop === 'cond',
-                        filled: !emptiable.has(parent?.type ?? 'File'),
-                        owned: source.slice(opening, from).trim() === '' && source.slice(to, closing).trim() === '',
-                    }).pipe(
-                        Match.when({ listed: false }, () => Result.fail<Refused>({ kind: 'Position' })),
-                        Match.when({ sole: true, loop: true }, () => Result.fail<Refused>({ kind: 'Position' })),
+                    return Match.value({ listed: Option.isSome(listed), sole: all.length === 1, loop: parent?.type === 'WhileClause' && link?.prop === 'cond', filled: !emptiable.has(parent?.type ?? 'File'), owned: source.slice(opening, from).trim() === '' && source.slice(to, closing).trim() === '' }).pipe(
+                        Match.when({ listed: false }, () => Result.fail(positionError())),
+                        Match.when({ sole: true, loop: true }, () => Result.fail(positionError())),
                         Match.when({ sole: true, filled: true }, () => cut(start, tree.body(stmt), ':')),
                         Match.when({ owned: true }, () => cut(opening, Math.min(closing + 1, source.length))),
                         Match.orElse(() =>
@@ -347,9 +317,9 @@ class Editor {
             refuse(tree.start(word))(
                 Result.gen(this, function* () {
                     const literal = Option.isSome(tree.heredoc(word)) || Option.isSome(Expansion.text(Expansion.expand(word, dialect).expansion));
-                    const units = yield* Result.fromOption(literal ? this.#units(word) : Option.none(), () => ({ kind: 'Position' as const }));
+                    const units = yield* Result.fromOption(literal ? this.#units(word) : Option.none(), positionError);
                     const outer = yield* Result.all(changes.map((change) => this.#requote(word, units, change)));
-                    return yield* Result.fromOption(Option.liftPredicate(outer.flat(), Array.isArrayNonEmpty), () => ({ kind: 'Position' as const }));
+                    return yield* Result.fromOption(Option.liftPredicate(outer.flat(), Array.isArrayNonEmpty), positionError);
                 }),
             ),
         );
@@ -386,7 +356,7 @@ class Editor {
         const { tree, source, dialect } = this.script;
         const anchor = Option.map(Array.get(units, change.start), ({ start, container }) => ({ point: start, container })).pipe(Option.orElse(() => Option.map(Array.last(units), ({ end, container }) => ({ point: end, container }))));
         return Result.gen(this, function* () {
-            const { point, container } = yield* Result.fromOption(anchor, () => ({ kind: 'Position' as const }));
+            const { point, container } = yield* Result.fromOption(anchor, positionError);
             const offset = point - tree.start(container);
             const split = `${container.value.slice(0, offset)}${hole}${container.value.slice(offset)}`;
             const quoting = quotingAt(tree, container, (held) => (container.type === 'Lit' ? shapeOf(held, container, split) : shapeOf(held)), source.slice(tree.start(container), point), dialect);

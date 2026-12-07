@@ -10,11 +10,7 @@ import type { Dialect } from '#/syntax/dialect';
 type Outcome = readonly [Scope, Integer];
 type Value = bigint | boolean | Integer;
 type Apply = (x: bigint, y: bigint, zsh: boolean) => Value;
-type PlainOperator = Exclude<BinAritOperator, typeof BinAritOperator.Assgn | typeof BinAritOperator.Comma | typeof BinAritOperator.AndArit | typeof BinAritOperator.OrArit | typeof BinAritOperator.AndBoolAssgn | typeof BinAritOperator.OrBoolAssgn | typeof BinAritOperator.TernQuest | typeof BinAritOperator.TernColon>;
-interface Operands {
-    readonly dialect: Dialect;
-    readonly text: (word: Word, scope: Scope) => readonly [Scope, Option.Option<string>];
-}
+type Operands = { readonly dialect: Dialect; readonly text: (word: Word, scope: Scope) => readonly [Scope, Option.Option<string>] };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,58 +29,41 @@ const { Known, Unknown, Refused, $is, $match } = Data.taggedEnum<Integer>();
 const wrap = (value: Value): Integer => (Predicate.isObject(value) ? value : Known({ value: BigInt.asIntN(bits, BigInt(value)) }));
 const exceed = (zsh: boolean) => (zsh ? Unknown() : Refused());
 const raise: Apply = (x, y, zsh) => (y < 0n ? exceed(zsh) : Array.makeBy(bits, BigInt).reduce<readonly [bigint, bigint]>(([result, square], bit) => [((y >> bit) & 1n) === 1n ? BigInt.asIntN(bits, result * square) : result, BigInt.asIntN(bits, square * square)], [1n, x])[0]);
-const unary = {
+const unary: Record<UnAritOperator, (x: bigint) => Value> = {
     [UnAritOperator.Not]: (x) => x === 0n,
     [UnAritOperator.BitNegation]: (x) => ~x,
     [UnAritOperator.Minus]: (x) => -x,
     [UnAritOperator.Plus]: (x) => x,
     [UnAritOperator.Inc]: (x) => x + 1n,
     [UnAritOperator.Dec]: (x) => x - 1n,
-} as const satisfies Record<UnAritOperator, (x: bigint) => Value>;
-const op = (apply: Apply, stores = false) => ({ apply, stores });
-const add: Apply = (x, y) => x + y;
-const sub: Apply = (x, y) => x - y;
-const mul: Apply = (x, y) => x * y;
-const quo: Apply = (x, y) => (y === 0n ? Refused() : x / y);
-const rem: Apply = (x, y) => (y === 0n ? Refused() : x % y);
-const shl: Apply = (x, y) => x << (y & BigInt(bits - 1));
-const shr: Apply = (x, y) => x >> (y & BigInt(bits - 1));
-const bitAnd: Apply = (x, y) => x & y;
-const bitOr: Apply = (x, y) => x | y;
-const bitXor: Apply = (x, y) => x ^ y;
-const xorBool: Apply = (x, y) => (x !== 0n) !== (y !== 0n);
-const operators = {
-    [BinAritOperator.Add]: op(add),
-    [BinAritOperator.AddAssgn]: op(add, true),
-    [BinAritOperator.Sub]: op(sub),
-    [BinAritOperator.SubAssgn]: op(sub, true),
-    [BinAritOperator.Mul]: op(mul),
-    [BinAritOperator.MulAssgn]: op(mul, true),
-    [BinAritOperator.Quo]: op(quo),
-    [BinAritOperator.QuoAssgn]: op(quo, true),
-    [BinAritOperator.Rem]: op(rem),
-    [BinAritOperator.RemAssgn]: op(rem, true),
-    [BinAritOperator.Pow]: op(raise),
-    [BinAritOperator.PowAssgn]: op(raise, true),
-    [BinAritOperator.Shl]: op(shl),
-    [BinAritOperator.ShlAssgn]: op(shl, true),
-    [BinAritOperator.Shr]: op(shr),
-    [BinAritOperator.ShrAssgn]: op(shr, true),
-    [BinAritOperator.And]: op(bitAnd),
-    [BinAritOperator.AndAssgn]: op(bitAnd, true),
-    [BinAritOperator.Or]: op(bitOr),
-    [BinAritOperator.OrAssgn]: op(bitOr, true),
-    [BinAritOperator.Xor]: op(bitXor),
-    [BinAritOperator.XorAssgn]: op(bitXor, true),
-    [BinAritOperator.XorBool]: op(xorBool),
-    [BinAritOperator.XorBoolAssgn]: op(xorBool, true),
-    [BinAritOperator.Eql]: op((x, y) => x === y),
-    [BinAritOperator.Neq]: op((x, y) => x !== y),
-    [BinAritOperator.Lss]: op((x, y) => x < y),
-    [BinAritOperator.Gtr]: op((x, y) => x > y),
-    [BinAritOperator.Leq]: op((x, y) => x <= y),
-    [BinAritOperator.Geq]: op((x, y) => x >= y),
-} as const satisfies Record<PlainOperator, { readonly apply: Apply; readonly stores: boolean }>;
+};
+const paired = (entries: readonly (readonly [BinAritOperator, BinAritOperator, Apply])[]): readonly (readonly [BinAritOperator, { readonly apply: Apply; readonly stores: boolean }])[] =>
+    entries.flatMap(([plain, assign, apply]) => [
+        [plain, { apply, stores: false }],
+        [assign, { apply, stores: true }],
+    ]);
+const operators = new Map<BinAritOperator, { readonly apply: Apply; readonly stores: boolean }>([
+    ...paired([
+        [BinAritOperator.Add, BinAritOperator.AddAssgn, (x, y) => x + y],
+        [BinAritOperator.Sub, BinAritOperator.SubAssgn, (x, y) => x - y],
+        [BinAritOperator.Mul, BinAritOperator.MulAssgn, (x, y) => x * y],
+        [BinAritOperator.Quo, BinAritOperator.QuoAssgn, (x, y) => (y === 0n ? Refused() : x / y)],
+        [BinAritOperator.Rem, BinAritOperator.RemAssgn, (x, y) => (y === 0n ? Refused() : x % y)],
+        [BinAritOperator.Pow, BinAritOperator.PowAssgn, raise],
+        [BinAritOperator.Shl, BinAritOperator.ShlAssgn, (x, y) => x << (y & BigInt(bits - 1))],
+        [BinAritOperator.Shr, BinAritOperator.ShrAssgn, (x, y) => x >> (y & BigInt(bits - 1))],
+        [BinAritOperator.And, BinAritOperator.AndAssgn, (x, y) => x & y],
+        [BinAritOperator.Or, BinAritOperator.OrAssgn, (x, y) => x | y],
+        [BinAritOperator.Xor, BinAritOperator.XorAssgn, (x, y) => x ^ y],
+        [BinAritOperator.XorBool, BinAritOperator.XorBoolAssgn, (x, y) => (x !== 0n) !== (y !== 0n)],
+    ]),
+    [BinAritOperator.Eql, { apply: (x, y) => x === y, stores: false }],
+    [BinAritOperator.Neq, { apply: (x, y) => x !== y, stores: false }],
+    [BinAritOperator.Lss, { apply: (x, y) => x < y, stores: false }],
+    [BinAritOperator.Gtr, { apply: (x, y) => x > y, stores: false }],
+    [BinAritOperator.Leq, { apply: (x, y) => x <= y, stores: false }],
+    [BinAritOperator.Geq, { apply: (x, y) => x >= y, stores: false }],
+]);
 
 const lift = (values: readonly Integer[], apply: (...operands: readonly bigint[]) => Value): Integer =>
     Match.value(values).pipe(
@@ -197,12 +176,16 @@ const combine = (node: BinaryArithm, scope: Scope, at: Operands): Outcome => {
         Match.when(BinAritOperator.OrBoolAssgn, () => store(name(node.x), short(false))),
         Match.when(BinAritOperator.TernQuest, ternary),
         Match.when(BinAritOperator.TernColon, () => [after, Unknown()] as const),
-        Match.orElse((kind): Outcome => {
-            const { apply, stores } = operators[kind];
-            const [end, value] = right(after);
-            const result = [end, lift([left, value], (x, y) => apply(x, y, zsh))] as const;
-            return stores ? store(name(node.x), result) : result;
-        }),
+        Match.orElse((kind): Outcome =>
+            Option.match(Option.fromUndefinedOr(operators.get(kind)), {
+                onNone: () => [after, Unknown()],
+                onSome: ({ apply, stores }) => {
+                    const [end, value] = right(after);
+                    const result = [end, lift([left, value], (x, y) => apply(x, y, zsh))] as const;
+                    return stores ? store(name(node.x), result) : result;
+                },
+            }),
+        ),
     );
 };
 const Integer = { Known, Unknown, Refused, $is, $match, evaluate };

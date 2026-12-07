@@ -1,4 +1,4 @@
-import { Array, Boolean, Data, Function, Match, Option, Predicate, Record, String, Struct } from 'effect';
+import { Array, Data, Function, Match, Option, Predicate, Record, String, Struct } from 'effect';
 import type { Word } from 'sh-syntax';
 import { Binding } from '#/evaluation/binding';
 import { Field } from '#/evaluation/field';
@@ -9,24 +9,9 @@ import { Usage } from '#/programs/usage';
 
 type Flag = Usage['flags'][number];
 type Slot = Usage['values'][string];
-interface WordInput {
-    readonly field: Field;
-    readonly exact: boolean;
-    readonly node: Option.Option<Word>;
-}
-interface Argument {
-    readonly slot: Slot;
-    readonly words: readonly CommandWord[];
-}
-interface Reading extends Pick<Arguments, 'subcommands' | 'flags' | 'ambiguous'> {
-    readonly usage: Usage;
-    readonly operands: readonly CommandWord[];
-    readonly dashed: Option.Option<number>;
-    readonly ended: boolean;
-    readonly doubted: boolean;
-    readonly taking: number;
-    readonly ends: readonly string[];
-}
+type WordInput = { readonly field: Field; readonly exact: boolean; readonly node: Option.Option<Word> };
+type Argument = { readonly slot: Slot; readonly words: readonly CommandWord[] };
+type Reading = Pick<Arguments, 'subcommands' | 'flags' | 'ambiguous'> & { readonly usage: Usage; readonly operands: readonly CommandWord[]; readonly dashed: Option.Option<number>; readonly ended: boolean; readonly doubted: boolean; readonly taking: number; readonly ends: readonly string[] };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -143,7 +128,7 @@ class Arguments extends Data.Class<{
 
     // --- [EFFECTS]
 
-    get effects(): Record.ReadonlyRecord<keyof typeof effects, readonly Field[]> {
+    get effects(): Record.ReadonlyRecord<'reads' | 'writes' | 'deletes', readonly Field[]> {
         return touch(this);
     }
 
@@ -258,23 +243,21 @@ const place = (state: Reading, word: CommandWord): Reading =>
 const uncluster = (state: Reading, spelled: CommandWord, letters: readonly string[], dynamic: boolean): Reading => {
     const { read, open: unbound } = letters.reduce(
         ({ read: held, open: more }, letter, at) =>
-            Boolean.match(more, {
-                onFalse: () => ({ read: held, open: more }),
-                onTrue: () =>
-                    Option.match(held.usage.flag(`-${letter}`), {
-                        onNone: () => ({ read: doubt(held, spelled, `-${letters.slice(at).join('')}`, Option.none()), open: false }),
-                        onSome: (flag) => {
-                            const [lone, value] = [arities[flag.arity].attached === 0, letters.slice(at + 1).join('')];
-                            const attached = Match.value({ lone, dynamic, empty: value === '' }).pipe(
-                                Match.when({ lone: true }, Option.none<CommandWord>),
-                                Match.when({ dynamic: true }, () => Option.some(new CommandWord({ field: spelled.field.drop(at + 2), exact: false, node: Option.none() }))),
-                                Match.when({ empty: true }, Option.none<CommandWord>),
-                                Match.orElse(() => Option.some(CommandWord.of(value))),
-                            );
-                            return { read: open(held, flag, `-${letter}`, spelled, attached), open: lone };
-                        },
-                    }),
-            }),
+            more
+                ? Option.match(held.usage.flag(`-${letter}`), {
+                      onNone: () => ({ read: doubt(held, spelled, `-${letters.slice(at).join('')}`, Option.none()), open: false }),
+                      onSome: (flag) => {
+                          const [lone, value] = [arities[flag.arity].attached === 0, letters.slice(at + 1).join('')];
+                          const attached = Match.value({ lone, dynamic, empty: value === '' }).pipe(
+                              Match.when({ lone: true }, Option.none<CommandWord>),
+                              Match.when({ dynamic: true }, () => Option.some(new CommandWord({ field: spelled.field.drop(at + 2), exact: false, node: Option.none() }))),
+                              Match.when({ empty: true }, Option.none<CommandWord>),
+                              Match.orElse(() => Option.some(CommandWord.of(value))),
+                          );
+                          return { read: open(held, flag, `-${letter}`, spelled, attached), open: lone };
+                      },
+                  })
+                : { read: held, open: more },
         { read: state, open: true },
     );
     return dynamic && unbound ? doubt(read, spelled, `-${letters.join('')}`, Option.none()) : read;
