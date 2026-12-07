@@ -1,11 +1,9 @@
-import * as NxTesting from '@rasm/testing/nx';
+import type { Workspace } from '@rasm/testing/nx';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const it = NxTesting.it.extend('installed', { auto: true }, ({ workspace }) => {
-    workspace.install(import.meta.resolve('vitest/package.json'), import.meta.resolve('vite/package.json'), import.meta.resolve('@vitest/browser-playwright/package.json'));
-});
+const installVitest = (workspace: Workspace) => workspace.install(import.meta.resolve('vitest/package.json'), import.meta.resolve('vite/package.json'), import.meta.resolve('@vitest/browser-playwright/package.json'));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { it };
+export { installVitest };

@@ -2,8 +2,9 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-vitest';
 import { runVitest } from '@rasm/nx-vitest/executors/test';
+import { it } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
-import { it } from '#/installed';
+import { installVitest } from '#/installed';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -11,6 +12,10 @@ const ROOT = { 'package.json': '{"name":"repo","type":"module","workspaces":["li
 const BENCHMARK_FILE = "import { it } from 'vitest';\n\nit('adds', ({ bench }) => bench('sum', () => 1 + 1).run({ iterations: 1, time: 1, warmupIterations: 0, warmupTime: 0 }));\n";
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+it.beforeEach(({ workspace }) => {
+    installVitest(workspace);
+});
 
 describe('benchmark runs', () => {
     it('runs a real Vitest 5 benchmark file cleanly for a standalone project', async ({ workspace }) => {

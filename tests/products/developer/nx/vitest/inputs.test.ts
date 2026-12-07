@@ -2,19 +2,17 @@ import { readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vitest';
-import { outputs, type Workspace } from '@rasm/testing/nx';
+import { it, outputs, type Workspace } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect } from 'vitest';
-import { it } from '#/installed';
+import { installVitest } from '#/installed';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{"name":"repo","workspaces":["libs/*","packages/*"]}' };
 const LIB = { ...ROOT, 'libs/lib/package.json': '{"name":"lib"}' };
 const LOADS = 'tmp/loads';
-const LISTED =
-    "import { globSync, readFileSync } from 'node:fs';\nimport { dirname } from 'node:path';\n\nexport default { test: { projects: globSync('packages/*/package.json', { cwd: import.meta.dirname }).map((file) => ({ test: { name: JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf-8')).name, root: dirname(file) } })) } };\n";
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,6 +28,10 @@ const hashed = (workspace: Workspace, graph: ProjectGraph, project: string) => w
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+it.beforeEach(({ workspace }) => {
+    installVitest(workspace);
+});
+
 describe('test inference reused across graph runs', () => {
     it.for([
         {
@@ -38,7 +40,16 @@ describe('test inference reused across graph runs', () => {
             files: { 'shared/settings.ts': "export const setupFiles = ['../../tools/setup.mts'];\n" },
             options: {},
         },
-        { case: 'a manifest joins the workspace a root config lists projects from', before: { 'vitest.config.ts': LISTED, 'packages/a/package.json': '{"name":"a"}' }, files: { 'packages/b/package.json': '{"name":"b"}' }, options: {} },
+        {
+            case: 'a manifest joins the workspace a root config lists projects from',
+            before: {
+                'vitest.config.ts':
+                    "import { globSync, readFileSync } from 'node:fs';\nimport { dirname } from 'node:path';\n\nexport default { test: { projects: globSync('packages/*/package.json', { cwd: import.meta.dirname }).map((file) => ({ test: { name: JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf-8')).name, root: dirname(file) } })) } };\n",
+                'packages/a/package.json': '{"name":"a"}',
+            },
+            files: { 'packages/b/package.json': '{"name":"b"}' },
+            options: {},
+        },
         { case: 'the plugin options change', before: { 'libs/lib/vitest.config.ts': 'export default {};\n' }, files: {}, options: { outputPath: '.artifacts/second' } },
         { case: 'a project.json joins the folder of a config that held no project', before: { 'tools/a/vitest.config.ts': 'export default {};\n' }, files: { 'tools/a/project.json': '{"name":"a"}' }, options: {} },
     ])('infers from a warm cache what a cold read infers after $case', async ({ before, files, options }, { workspace }) => {

@@ -2,10 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import plugin from '@rasm/nx-vitest';
 import { runVitest } from '@rasm/nx-vitest/executors/test';
-import { taskTimes } from '@rasm/testing/nx';
+import { it, taskTimes } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { it } from '#/installed';
+import { installVitest } from '#/installed';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,14 +14,18 @@ const REFUSAL = 'Vitest received --browser flag, but no project had a browser co
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+it.beforeEach(({ workspace }) => {
+    installVitest(workspace);
+});
+
 describe('test runs', () => {
     const passing = "import { expect, test } from 'vitest';\n\ntest('holds', () => expect(1 + 1).toBe(2));\n";
 
     it.for([
         { case: 'no plugin options', options: undefined },
         { case: 'outputPath', options: { outputPath: '.artifacts/vitest/{projectName}' } },
-    ])('writes every file of a run under the declared outputs, with $case', async ({ options: settings }, { workspace }) => {
-        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': passing }).graph(plugin, settings);
+    ])('writes every file of a run under the declared outputs, with $case', async ({ options }, { workspace }) => {
+        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': passing }).graph(plugin, options);
         const before = workspace.files();
 
         const result = await workspace.execute(runVitest, graph, 'a', 'test');

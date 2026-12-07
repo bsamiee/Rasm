@@ -1,8 +1,8 @@
 import plugin from '@rasm/nx-vitest';
-import { unportable } from '@rasm/testing/nx';
+import { it, unportable } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { it } from '#/installed';
+import { installVitest } from '#/installed';
 
 vi.mock(import('node:path'), async (actual) => {
     const { windows } = await import('@rasm/testing/path');
@@ -10,6 +10,10 @@ vi.mock(import('node:path'), async (actual) => {
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+it.beforeEach(({ workspace }) => {
+    installVitest(workspace);
+});
 
 describe('@rasm/nx-vitest under Windows path separators', () => {
     it('hands Nx posix roots, inputs, and outputs for listed, nested, and parent-relative paths', async ({ workspace }) => {

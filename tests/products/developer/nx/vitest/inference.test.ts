@@ -3,11 +3,11 @@ import { join } from 'node:path';
 import { env } from 'node:process';
 import plugin from '@rasm/nx-vitest';
 import { refused } from '@rasm/testing/errors';
-import { listen } from '@rasm/testing/nx';
+import { it, listen } from '@rasm/testing/nx';
 import { Record, Schema } from 'effect';
 import { applyDaemonEnvFromClient } from 'nx/src/daemon/client/daemon-environment';
 import { describe, expect, vi } from 'vitest';
-import { it } from '#/installed';
+import { installVitest } from '#/installed';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,6 +15,10 @@ const ROOT = { 'package.json': '{"name":"repo","workspaces":["libs/*","packages/
 const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+it.beforeEach(({ workspace }) => {
+    installVitest(workspace);
+});
 
 describe('projects a Vitest configuration infers', () => {
     it.for([
