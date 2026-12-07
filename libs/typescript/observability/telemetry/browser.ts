@@ -2,7 +2,6 @@ import * as OtelLogger from '@effect/opentelemetry/OtelLogger';
 import * as OtelMetrics from '@effect/opentelemetry/OtelMetrics';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
 import * as Resource from '@effect/opentelemetry/Resource';
-import * as WebSdk from '@effect/opentelemetry/WebSdk';
 import { type Attributes, context, logs, propagation, type TextMapPropagator, type TracerProvider, trace } from '@opentelemetry/api';
 import type { Instrumentation, InstrumentationDeps } from '@opentelemetry/browser-api';
 import type { LogsConfig, RootConfig, TracesConfig } from '@opentelemetry/browser-sdk';
@@ -71,7 +70,6 @@ class BrowserTelemetry extends Context.Service<
         readonly sessionId: Effect.Effect<Option.Option<string>>;
     }
 >()('@rasm/telemetry/browser/BrowserTelemetry') {
-    static readonly sdkLayer = WebSdk.layer;
     static readonly layer = (options: BrowserOptions): Layer.Layer<BrowserTelemetry> => Layer.provideMerge(LogFilter.layer({ level: options.level, scopes: options.filter }), Layer.provideMerge(buildBrowserSdkLayer(options), LogRecord.layer(options.sinks ?? [Logger.consolePrettyBrowser()])));
 }
 

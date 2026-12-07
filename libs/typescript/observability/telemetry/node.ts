@@ -1,7 +1,6 @@
 import { homedir } from 'node:os';
 import { dirname, join, parse } from 'node:path';
 import process, { type ProcessEventMap } from 'node:process';
-import * as NodeSdk from '@effect/opentelemetry/NodeSdk';
 import * as OtelLogger from '@effect/opentelemetry/OtelLogger';
 import * as OtelMetrics from '@effect/opentelemetry/OtelMetrics';
 import * as OtelTracer from '@effect/opentelemetry/OtelTracer';
@@ -17,7 +16,6 @@ import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic
 import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating';
 import { Array, Cause, Config, ConfigProvider, Context, Duration, Effect, Equal, Exit, Formatter, Function, Layer, Logger, LogLevel, Match, Option, Predicate, Record, References, Result, Runtime, Schema, SchemaTransformation, type Scope, String, Struct } from 'effect';
 import { HttpTraceContext } from 'effect/http';
-import { PrometheusMetrics } from 'effect/observability';
 import { UserDirectories } from 'effect/persistence';
 import { LogFilter } from '#/log-filter';
 import { LogRecord } from '#/log-record';
@@ -573,14 +571,7 @@ const layerFromConfig = Effect.fnUntraced(function* (options: Omit<NodeOptions, 
 
 const teardown: Runtime.Teardown = (exit, onExit) => (isInterrupted(exit) ? onExit(0) : Runtime.defaultTeardown(exit, onExit));
 
-const NodeTelemetry = {
-    layer,
-    layerFromConfig,
-    teardown,
-    sdkLayer: NodeSdk.layer,
-    prometheusHttp: PrometheusMetrics.layerHttp,
-    formatPrometheus: PrometheusMetrics.format,
-} as const;
+const NodeTelemetry = { layer, layerFromConfig, teardown } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,5 +1,5 @@
 import { Array, Config, Effect, Formatter, Function, Layer, Logger, type LogLevel, Metric, Option, type Record, Schema, SchemaTransformation, type Scope, Struct } from 'effect';
-import { Otlp, OtlpSerialization, PrometheusMetrics } from 'effect/observability';
+import { Otlp, OtlpSerialization } from 'effect/observability';
 import { LogFilter } from '#/log-filter';
 import { LogRecord } from '#/log-record';
 
@@ -69,12 +69,7 @@ const layerFromConfig = (options: Omit<NonNullable<Parameters<typeof Otlp.layerF
     return applyLocal(exporter, otlp.resource, { level, filter, sinks });
 };
 
-const OtlpTelemetry = {
-    layer,
-    layerFromConfig,
-    prometheusHttp: PrometheusMetrics.layerHttp,
-    formatPrometheus: PrometheusMetrics.format,
-} as const;
+const OtlpTelemetry = { layer, layerFromConfig } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
