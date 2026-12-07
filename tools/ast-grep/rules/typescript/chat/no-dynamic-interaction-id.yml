@@ -1,18 +1,6 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
 language: tsxlang
 severity: error
-utils:
-    static-literal:
-        any:
-            - kind: string
-            - kind: template_string
-              not: { has: { kind: template_substitution } }
-            - kind: as_expression
-              has: { kind: string }
-    static-text:
-        any:
-            - matches: static-literal
-            - matches: { typescript-constant-value: { value: { matches: static-literal } } }
 rule:
     kind: call_expression
     all:
@@ -27,7 +15,7 @@ rule:
               has:
                   nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }
                   pattern: $ID
-                  not: { matches: static-text }
+                  not: { matches: typescript-static-text }
 labels:
     ID: { style: primary }
 message: '`$CALL` takes a static literal interaction id, pass dynamic payload through `value` or `metadata` instead of `$ID`'

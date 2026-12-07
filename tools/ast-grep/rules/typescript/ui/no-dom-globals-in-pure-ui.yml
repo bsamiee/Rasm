@@ -2,40 +2,8 @@
 language: tsxlang
 severity: error
 utils:
-    ui-component-builder:
-        kind: call_expression
-        has:
-            field: function
-            any:
-                - matches: { effect-module-member: { module: { regex: '(?-u:\b)Component$' }, member: { regex: '^define$' } } }
-                - matches: { effect-module-member: { module: { regex: '(?-u:\b)Html$' }, member: { regex: '^component$' } } }
-                - matches: { effect-module-member: { module: { regex: '(?-u:\b)OpenTui$' }, member: { regex: '^component$' } } }
-    make-object:
-        kind: object
-        inside:
-            kind: arguments
-            inside:
-                kind: call_expression
-                has:
-                    field: function
-                    kind: member_expression
-                    all:
-                        - has: { field: property, regex: '^make$' }
-                        - has: { field: object, matches: ui-component-builder }
     dom-global-name:
         regex: '^(window|document|navigator|localStorage|sessionStorage|location|history|MutationObserver|ResizeObserver|IntersectionObserver|requestAnimationFrame|cancelAnimationFrame|matchMedia|getComputedStyle|customElements)$'
-    in-pure-ui:
-        inside:
-            stopBy: end
-            any:
-                - kind: pair
-                  all:
-                      - has: { field: key, regex: '^(init|update|view|subscriptions|head|onPropsChange)$' }
-                      - inside: { matches: make-object }
-                - kind: method_definition
-                  all:
-                      - has: { field: name, regex: '^(init|update|view|subscriptions|head|onPropsChange)$' }
-                      - inside: { matches: make-object }
 rule:
     any:
         - kind: identifier
@@ -56,6 +24,6 @@ rule:
                     matches: dom-global-name
     all:
         - inside: { kind: program, stopBy: end, matches: { typescript-module-importer: { module: { regex: '^effect/ui(/|$)' } } } }
-        - matches: in-pure-ui
+        - matches: { effect-ui-callback: { name: { regex: '^(init|update|view|subscriptions|head|onPropsChange)$' } } }
         - not: { inside: { stopBy: end, kind: 'type_annotation, type_arguments, type_query, type_predicate, as_expression, satisfies_expression' } }
 message: '`$GLOBAL` accesses a browser DOM global inside a pure `effect/ui` callback, move DOM access into `Mount.make`, `HtmlCommand`, or `HtmlSubscription` so SSR and `TestHost` stay pure'

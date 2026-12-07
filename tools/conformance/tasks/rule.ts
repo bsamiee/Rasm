@@ -1,10 +1,10 @@
 import { realpathSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
-import { isAbsolute, posix, relative, resolve } from 'node:path';
+import { posix, relative, resolve } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import { escapeGlob, getOutputsForTargetAndConfiguration, normalizePath, type NxJsonConfiguration, type ProjectGraph, readNxJson, type Task, type TaskGraph } from '@nx/devkit';
 import { createProjectRootMappings, createTaskId, findProjectForPath, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, type ProjectRootMappings, resolveNxTokensInOptions } from '@nx/devkit/internal';
+import { paths } from '@rasm/nx/paths';
 import { Array, Cause, Config, ConfigProvider, Effect, Function, Graph, Match, Option, Order, Predicate, pipe, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { HashPlanInspector, HashPlanner } from 'nx/src/native';
 import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
@@ -16,6 +16,7 @@ import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 
 const DRIVE_ROOT = /^[A-Za-z]:$/u;
 const WINDOWS_EXTERNAL = /^(?:[A-Za-z]:[/\\]|\\\\)/u;
+const CLEANER = `${paths.library.name}:clean`;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,14 +25,7 @@ const RunOptions = Schema.Struct({
     commands: Schema.Union([Schema.String, Schema.Struct({ cwd: Schema.optionalKey(Schema.String) })]).pipe(Schema.Array, Schema.optionalKey),
 });
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const require = createRequire(import.meta.url);
-const CLEANER = `${Result.getOrThrow(Schema.decodeUnknownResult(Schema.Struct({ name: Schema.NonEmptyString }))(require('@rasm/nx/package.json'))).name}:clean`;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isContained = (rel: string) => rel === '' || (!isAbsolute(rel) && !posix.isAbsolute(rel) && rel !== '..' && !rel.startsWith('../') && !rel.startsWith('..\\'));
 
 const machinePathMatcher = (root: string): ((text: string) => boolean) => {
     const safeRealpath = UndefinedOr.liftThrowable((folder: string) => realpathSync(folder));
@@ -47,17 +41,17 @@ const machinePathMatcher = (root: string): ((text: string) => boolean) => {
     return pattern === undefined ? Function.constFalse : (text) => pattern.test(text);
 };
 
-const ancestorDirs = (at: string): readonly string[] =>
-    Array.unfold(Option.some(at), (current) =>
-        Option.map(current, (dir) => {
-            const parent = posix.dirname(dir);
-            return [dir, parent === dir ? Option.none() : Option.some(parent)] as const;
-        }),
-    );
+const ancestorDirs = (at: string): readonly string[] => {
+    const normalized = paths.normalizeRoot(at);
+    return normalized === '.' ? ['.'] : [normalized, ...paths.ancestors(normalized)];
+};
+
+const isUnknownArray = (value: unknown): value is readonly unknown[] => Array.isArray(value);
 
 const collectStrings = (value: unknown, at: string): readonly (readonly [at: string, text: string])[] =>
     Match.value(value).pipe(
-        Match.when(Predicate.isObjectOrArray, (held) => Object.entries(held).flatMap(([key, inner]) => collectStrings(inner, `${at}.${key}`))),
+        Match.when(isUnknownArray, (held) => held.flatMap((inner, index) => collectStrings(inner, `${at}.${index}`))),
+        Match.when(Predicate.isReadonlyObject, (held) => Record.toEntries(held).flatMap(([key, inner]) => collectStrings(inner, `${at}.${key}`))),
         Match.when(Predicate.isString, (text) => [[at, text] as const]),
         Match.orElse(() => []),
     );
@@ -73,10 +67,10 @@ const extractCwds = (merged: unknown): readonly string[] =>
 const selfContaminationViolations = (
     cached: readonly { readonly node: ProjectGraph['nodes'][string]; readonly id: string; readonly selfInputs: readonly string[] }[],
     inspected: readonly { readonly task: Task; readonly files: readonly string[] }[],
-    outputsByTask: Readonly<Record<string, readonly { readonly base: string }[]>>,
+    outputsByTask: Record.ReadonlyRecord<string, readonly { readonly base: string }[]>,
     isGitIgnored: (base: string) => boolean,
 ) => {
-    const ownedBases = (id: string) => (outputsByTask[id] ?? []).map(Struct.get('base')).filter((base) => base !== '.' && isContained(base));
+    const ownedBases = (id: string) => (outputsByTask[id] ?? []).map(Struct.get('base')).filter((base) => base !== '.' && paths.isContained(base));
     const candidates = [
         ...inspected.flatMap(({ task, files }) => {
             const own = ownedBases(task.id).filter(isGitIgnored);
@@ -90,7 +84,7 @@ const selfContaminationViolations = (
     return Array.dedupeWith(
         candidates.flatMap(({ project, id, own, item, folder }) =>
             own
-                .filter((base) => isContained(posix.relative(base, folder)))
+                .filter((base) => paths.isContained(posix.relative(base, folder)))
                 .map((base) => ({
                     sourceProject: project,
                     message: `${id} hashes ${item} inside its own output ${base}, exclude outputs from its inputs`,
@@ -102,20 +96,21 @@ const selfContaminationViolations = (
 
 const cachedCleanDependents = (tasks: readonly Task[], graph: TaskGraph, projectGraph: ProjectGraph) => {
     const cleaningIndices = tasks.flatMap((task, index) => (getExecutorNameForTask(task, projectGraph) === CLEANER ? [index] : []));
-    if (cleaningIndices.length === 0) {
-        return [];
-    }
-    const indexes = new Map(tasks.map(({ id }, index) => [id, index]));
-    const taskDeps = Graph.fromSnapshot({
-        type: 'directed',
-        nodes: tasks.map((data, index) => ({ index, data })),
-        edges: tasks.flatMap(({ id }, source) => [...(graph.dependencies[id] ?? []), ...(graph.continuousDependencies[id] ?? [])].flatMap((edge) => Array.fromNullishOr(indexes.get(edge.id))).map((target) => ({ source, target, data: undefined }))).map((edge, index) => ({ ...edge, index })),
-    });
-    return taskDeps.pipe(
-        Graph.dfs({ start: cleaningIndices, direction: 'incoming' }),
-        Graph.values,
-        Array.filterMap(({ id, cache, target }) => (cache ? Result.succeed({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${CLEANER} task, drop the cache or that dependsOn entry` }) : Result.failVoid)),
-    );
+    return cleaningIndices.length === 0
+        ? []
+        : (() => {
+              const indexes = new Map(tasks.map(({ id }, index) => [id, index]));
+              const taskDeps = Graph.fromSnapshot({
+                  type: 'directed',
+                  nodes: tasks.map((data, index) => ({ index, data })),
+                  edges: tasks.flatMap(({ id }, source) => [...(graph.dependencies[id] ?? []), ...(graph.continuousDependencies[id] ?? [])].flatMap((edge) => Array.fromNullishOr(indexes.get(edge.id))).map((target) => ({ source, target, data: undefined }))).map((edge, index) => ({ ...edge, index })),
+              });
+              return taskDeps.pipe(
+                  Graph.dfs({ start: cleaningIndices, direction: 'incoming' }),
+                  Graph.values,
+                  Array.filterMap(({ id, cache, target }) => (cache ? Result.succeed({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${CLEANER} task, drop the cache or that dependsOn entry` }) : Result.failVoid)),
+              );
+          })();
 };
 
 const inspectCacheable = (root: string, nxJson: NxJsonConfiguration, projectGraph: ProjectGraph, graph: TaskGraph, roots: ProjectRootMappings, cacheable: readonly Task[]) =>
@@ -141,7 +136,7 @@ const rule = createConformanceRule({
         Effect.gen(function* () {
             const { root } = tree;
             const matchesMachinePath = machinePathMatcher(root);
-            const outside = (path: string) => WINDOWS_EXTERNAL.test(path) || !isContained(relative(root, resolve(root, path)));
+            const outside = (path: string) => WINDOWS_EXTERNAL.test(path) || !paths.isContained(relative(root, resolve(root, path)));
             const ignored = createAncestorAwareIgnoreChecker(createIgnoreChainResolver((path) => tree.read(path, 'utf-8'), ['.gitignore'], true));
             const isGitIgnored = (base: string) => ignored.isIgnoredDirectory(base) || ignored.isIgnoredFile(base);
             const nxJson = readNxJson(tree) ?? {};
@@ -189,9 +184,11 @@ const rule = createConformanceRule({
                 );
             const taskViolations = [
                 ...cachedCleanDependents(tasks, graph, projectGraph),
-                ...outputFolders.filter(({ base }) => isContained(base) && (base === '.' || !isGitIgnored(base))).map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),
                 ...outputFolders
-                    .filter(({ base }) => isContained(base))
+                    .filter(({ base }) => paths.isContained(base) && (base === '.' || !isGitIgnored(base)))
+                    .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),
+                ...outputFolders
+                    .filter(({ base }) => paths.isContained(base))
                     .flatMap((inner) =>
                         ancestorDirs(inner.base)
                             .flatMap((folder) => writersByFolder[folder] ?? [])

@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
+id: typescript-static-text
+language: tsxlang
+utils:
+    static-literal:
+        any:
+            - kind: string
+            - kind: template_string
+              not: { has: { kind: template_substitution } }
+            - kind: as_expression
+              has: { kind: string }
+rule:
+    any:
+        - matches: static-literal
+        - matches: { typescript-constant-value: { value: { matches: static-literal } } }

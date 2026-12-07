@@ -2,17 +2,6 @@
 language: tsxlang
 severity: error
 utils:
-    static-literal:
-        any:
-            - kind: string
-            - kind: template_string
-              not: { has: { kind: template_substitution } }
-            - kind: as_expression
-              has: { kind: string }
-    static-text:
-        any:
-            - matches: static-literal
-            - matches: { typescript-constant-value: { value: { matches: static-literal } } }
     html-ui-file:
         inside:
             kind: program
@@ -57,7 +46,7 @@ rule:
         - kind: assignment_expression
           all:
               - has: { field: left, kind: member_expression, has: { field: property, pattern: $SINK, regex: '^(innerHTML|outerHTML)$' } }
-              - has: { field: right, not: { matches: static-text } }
+              - has: { field: right, not: { matches: typescript-static-text } }
         - kind: call_expression
           all:
               - has: { field: function, kind: member_expression, has: { field: property, pattern: $SINK, regex: '^insertAdjacentHTML$' } }
@@ -65,7 +54,7 @@ rule:
                     field: arguments
                     has:
                         nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } }
-                        not: { matches: static-text }
+                        not: { matches: typescript-static-text }
         - kind: call_expression
           all:
               - has: { field: function, kind: member_expression, has: { field: property, pattern: $SINK, regex: '^setHTMLUnsafe$' } }
@@ -73,7 +62,7 @@ rule:
                     field: arguments
                     has:
                         nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }
-                        not: { matches: static-text }
+                        not: { matches: typescript-static-text }
         - kind: call_expression
           all:
               - has:
@@ -95,7 +84,7 @@ rule:
                     field: arguments
                     has:
                         nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }
-                        not: { matches: static-text }
+                        not: { matches: typescript-static-text }
         - kind: call_expression
           all:
               - matches: html-ui-file
@@ -104,7 +93,7 @@ rule:
                     field: arguments
                     all:
                         - has: { nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }, matches: raw-html-key }
-                        - has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } }, not: { matches: static-text } }
+                        - has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } }, not: { matches: typescript-static-text } }
         - kind: call_expression
           all:
               - matches: html-ui-file
@@ -118,7 +107,7 @@ rule:
                             kind: pair
                             all:
                                 - has: { field: key, matches: raw-html-object-key }
-                                - has: { field: value, not: { matches: static-text } }
+                                - has: { field: value, not: { matches: typescript-static-text } }
         - kind: call_expression
           all:
               - matches: html-ui-file
@@ -127,7 +116,7 @@ rule:
                     field: arguments
                     all:
                         - has: { nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }, matches: srcdoc-key }
-                        - has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } }, not: { matches: static-text } }
+                        - has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } }, not: { matches: typescript-static-text } }
         - kind: call_expression
           all:
               - matches: html-ui-file
@@ -141,7 +130,7 @@ rule:
                             kind: pair
                             all:
                                 - has: { field: key, matches: srcdoc-object-key }
-                                - has: { field: value, not: { matches: static-text } }
+                                - has: { field: value, not: { matches: typescript-static-text } }
 labels:
     SINK: { style: primary }
 message: '`$SINK` injects dynamic raw HTML, render structured elements through `effect/ui/html` builders instead'
