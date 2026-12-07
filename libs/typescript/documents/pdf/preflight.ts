@@ -1,25 +1,60 @@
 import { Boolean, Context, Effect, Layer, Match, Option, Schema } from 'effect';
-import { binaryPath, check, type Level } from 'kura-pdf';
+import { check, type Level } from 'kura-pdf';
 import { type SafetyLimitsOptions, validatePdfBytes, ValidationProfile } from 'page-validation-wasm';
 import { validatePdfUA, validatePdfX } from 'pdfnative';
 import { PdfDocument } from '#/document';
 import { PdfError } from '#/error';
 import { Paper } from '#/paper';
+import { PdfSeparation } from '#/separation';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type PreflightProfileId = 'print-cmyk' | 'pdfx-1a' | 'pdfx-3' | 'pdfx-4' | 'pdfa-1a' | 'pdfa-1b' | 'pdfa-2a' | 'pdfa-2b' | 'pdfa-2u' | 'pdfa-3b' | 'pdfua-1' | 'custom';
-type PreflightSeverity = 'error' | 'warning' | 'info';
-type PreflightCategory = 'boxes' | 'bleed' | 'fonts' | 'images' | 'color' | 'transparency' | 'hairlines' | 'conformance' | 'metadata' | 'structure';
-type PreflightSource = 'mupdf' | 'pdfnative' | 'page-validation-wasm' | 'kura-pdf';
-type KuraEngineChoice = 'auto' | 'native' | 'wasm';
-type DocumentInspectionValue = Effect.Success<ReturnType<PdfDocument['Service']['inspect']>>;
-type PageGeometryValue = DocumentInspectionValue['pages'][number];
-type PageInventoryValue = DocumentInspectionValue['inventories'][number];
+type ProfileId = PreflightReport['profile'];
+type FindingSeverity = PreflightFinding['severity'];
+type FindingCategory = PreflightFinding['category'];
+type FindingSource = PreflightFinding['source'];
+
+interface PageGeometryValue {
+    readonly pageIndex: number;
+    readonly boxes: Paper['PageBoxesType'];
+}
+
+interface PageInventoryValue {
+    readonly pageIndex: number;
+    readonly fonts: readonly { readonly baseFont: string; readonly subtype: string; readonly embedded: boolean; readonly subset: boolean }[];
+    readonly images: readonly { readonly widthPixels: number; readonly heightPixels: number; readonly bitsPerComponent: number; readonly colorSpace: string; readonly effectiveDpiX: number; readonly effectiveDpiY: number; readonly imageMask: boolean }[];
+    readonly spotColors: readonly string[];
+    readonly hasDeviceRgb: boolean;
+    readonly hasTransparency: boolean;
+    readonly hasSoftMask: boolean;
+    readonly blendModes: readonly string[];
+    readonly minStrokePoints: Option.Option<number>;
+    readonly hairlines: readonly unknown[];
+}
+
+interface DocumentInspectionValue {
+    readonly metadata: { readonly outputIntents: readonly unknown[]; readonly repaired: boolean };
+    readonly pages: readonly PageGeometryValue[];
+    readonly inventories: readonly PageInventoryValue[];
+}
+
+interface PrintRuleThresholds {
+    readonly requireTrimOrArtBox: boolean;
+    readonly minBleedPoints: number;
+    readonly requireEmbeddedFonts: boolean;
+    readonly warnUnsubsettedFonts: boolean;
+    readonly minImageDpi: number;
+    readonly minBitmapDpi: number;
+    readonly forbidDeviceRgb: boolean;
+    readonly requireOutputIntent: boolean;
+    readonly maxSpotColors: number;
+    readonly forbidTransparency: boolean;
+    readonly minHairlinePoints: number;
+}
 
 interface PreflightRuleSet {
     readonly requireTrimOrArtBox: boolean;
-    readonly minBleedPt: Option.Option<number>;
+    readonly minBleedPoints: Option.Option<number>;
     readonly requireEmbeddedFonts: boolean;
     readonly warnUnsubsettedFonts: boolean;
     readonly minImageDpi: Option.Option<number>;
@@ -28,7 +63,7 @@ interface PreflightRuleSet {
     readonly requireOutputIntent: boolean;
     readonly maxSpotColors: Option.Option<number>;
     readonly forbidTransparency: boolean;
-    readonly minHairlinePt: Option.Option<number>;
+    readonly minHairlinePoints: Option.Option<number>;
     readonly runPdfNativeX4: boolean;
     readonly runPdfNativeUa: boolean;
     readonly pageValidationProfile: Option.Option<ValidationProfile>;
@@ -36,33 +71,21 @@ interface PreflightRuleSet {
 }
 
 interface PreflightOptions {
-    readonly profile?: PreflightProfileId;
+    readonly profile?: ProfileId;
     readonly password?: string;
-    readonly kuraEngine?: KuraEngineChoice;
+    readonly kuraEngine?: 'auto' | 'native' | 'wasm';
     readonly includeKura?: boolean;
-    readonly rules?: Partial<{
-        readonly requireTrimOrArtBox: boolean;
-        readonly minBleedPt: number;
-        readonly requireEmbeddedFonts: boolean;
-        readonly warnUnsubsettedFonts: boolean;
-        readonly minImageDpi: number;
-        readonly minBitmapDpi: number;
-        readonly forbidDeviceRgb: boolean;
-        readonly requireOutputIntent: boolean;
-        readonly maxSpotColors: number;
-        readonly forbidTransparency: boolean;
-        readonly minHairlinePt: number;
-    }>;
+    readonly rules?: Partial<PrintRuleThresholds>;
     readonly safetyLimits?: Partial<SafetyLimitsOptions>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const THREE_MM_PT = Paper.toPoints(3, 'mm');
+const THREE_MM_POINTS = Paper.toPoints(3, 'mm');
 
 const BASE_RULES: PreflightRuleSet = {
     requireTrimOrArtBox: false,
-    minBleedPt: Option.none(),
+    minBleedPoints: Option.none(),
     requireEmbeddedFonts: true,
     warnUnsubsettedFonts: false,
     minImageDpi: Option.none(),
@@ -71,112 +94,40 @@ const BASE_RULES: PreflightRuleSet = {
     requireOutputIntent: false,
     maxSpotColors: Option.none(),
     forbidTransparency: false,
-    minHairlinePt: Option.none(),
+    minHairlinePoints: Option.none(),
     runPdfNativeX4: false,
     runPdfNativeUa: false,
     pageValidationProfile: Option.none(),
     kuraLevel: Option.none(),
 };
 
+const PRINT_RULES: PreflightRuleSet = { ...BASE_RULES, requireTrimOrArtBox: true, minBleedPoints: Option.some(THREE_MM_POINTS), minImageDpi: Option.some(300), requireOutputIntent: true, minHairlinePoints: Option.some(0.25) };
+
 const PROFILE_PRESETS = {
-    'print-cmyk': {
-        ...BASE_RULES,
-        requireTrimOrArtBox: true,
-        minBleedPt: Option.some(THREE_MM_PT),
-        warnUnsubsettedFonts: true,
-        minImageDpi: Option.some(300),
-        minBitmapDpi: Option.some(600),
-        forbidDeviceRgb: true,
-        requireOutputIntent: true,
-        minHairlinePt: Option.some(0.25),
-    },
-    'pdfx-1a': {
-        ...BASE_RULES,
-        requireTrimOrArtBox: true,
-        minBleedPt: Option.some(THREE_MM_PT),
-        minImageDpi: Option.some(300),
-        minBitmapDpi: Option.some(600),
-        forbidDeviceRgb: true,
-        requireOutputIntent: true,
-        forbidTransparency: true,
-        minHairlinePt: Option.some(0.25),
-        kuraLevel: Option.some('x1a'),
-    },
-    'pdfx-3': {
-        ...BASE_RULES,
-        requireTrimOrArtBox: true,
-        minBleedPt: Option.some(THREE_MM_PT),
-        minImageDpi: Option.some(300),
-        requireOutputIntent: true,
-        forbidTransparency: true,
-        minHairlinePt: Option.some(0.25),
-        kuraLevel: Option.some('x3'),
-    },
-    'pdfx-4': {
-        ...BASE_RULES,
-        requireTrimOrArtBox: true,
-        minBleedPt: Option.some(THREE_MM_PT),
-        minImageDpi: Option.some(300),
-        minBitmapDpi: Option.some(600),
-        requireOutputIntent: true,
-        minHairlinePt: Option.some(0.25),
-        runPdfNativeX4: true,
-        kuraLevel: Option.some('x4'),
-    },
-    'pdfa-1a': {
-        ...BASE_RULES,
-        forbidTransparency: true,
-        pageValidationProfile: Option.some(ValidationProfile.PDF_A_1A),
-        kuraLevel: Option.some('1a'),
-    },
-    'pdfa-1b': {
-        ...BASE_RULES,
-        forbidTransparency: true,
-        pageValidationProfile: Option.some(ValidationProfile.PDF_A_1B),
-        kuraLevel: Option.some('1b'),
-    },
-    'pdfa-2a': {
-        ...BASE_RULES,
-        pageValidationProfile: Option.some(ValidationProfile.PDF_A_2A),
-        kuraLevel: Option.some('2a'),
-    },
-    'pdfa-2b': {
-        ...BASE_RULES,
-        pageValidationProfile: Option.some(ValidationProfile.PDF_A_2B),
-        kuraLevel: Option.some('2b'),
-    },
-    'pdfa-2u': {
-        ...BASE_RULES,
-        pageValidationProfile: Option.some(ValidationProfile.PDF_A_2U),
-        kuraLevel: Option.some('2u'),
-    },
-    'pdfa-3b': {
-        ...BASE_RULES,
-        pageValidationProfile: Option.some(ValidationProfile.PDF_A_3B),
-        kuraLevel: Option.some('3b'),
-    },
-    'pdfua-1': {
-        ...BASE_RULES,
-        runPdfNativeUa: true,
-        pageValidationProfile: Option.some(ValidationProfile.PDF_UA_1),
-    },
+    'print-cmyk': { ...PRINT_RULES, warnUnsubsettedFonts: true, minBitmapDpi: Option.some(600), forbidDeviceRgb: true },
+    'pdfx-1a': { ...PRINT_RULES, minBitmapDpi: Option.some(600), forbidDeviceRgb: true, forbidTransparency: true, kuraLevel: Option.some('x1a') },
+    'pdfx-3': { ...PRINT_RULES, forbidTransparency: true, kuraLevel: Option.some('x3') },
+    'pdfx-4': { ...PRINT_RULES, minBitmapDpi: Option.some(600), runPdfNativeX4: true, kuraLevel: Option.some('x4') },
+    'pdfa-1a': { ...BASE_RULES, forbidTransparency: true, pageValidationProfile: Option.some(ValidationProfile.PDF_A_1A), kuraLevel: Option.some('1a') },
+    'pdfa-1b': { ...BASE_RULES, forbidTransparency: true, pageValidationProfile: Option.some(ValidationProfile.PDF_A_1B), kuraLevel: Option.some('1b') },
+    'pdfa-2a': { ...BASE_RULES, pageValidationProfile: Option.some(ValidationProfile.PDF_A_2A), kuraLevel: Option.some('2a') },
+    'pdfa-2b': { ...BASE_RULES, pageValidationProfile: Option.some(ValidationProfile.PDF_A_2B), kuraLevel: Option.some('2b') },
+    'pdfa-2u': { ...BASE_RULES, pageValidationProfile: Option.some(ValidationProfile.PDF_A_2U), kuraLevel: Option.some('2u') },
+    'pdfa-3b': { ...BASE_RULES, pageValidationProfile: Option.some(ValidationProfile.PDF_A_3B), kuraLevel: Option.some('3b') },
+    'pdfua-1': { ...BASE_RULES, runPdfNativeUa: true, pageValidationProfile: Option.some(ValidationProfile.PDF_UA_1) },
     custom: BASE_RULES,
-} as const satisfies Record<PreflightProfileId, PreflightRuleSet>;
+} as const satisfies Record<ProfileId, PreflightRuleSet>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Profile = Schema.Literals(['print-cmyk', 'pdfx-1a', 'pdfx-3', 'pdfx-4', 'pdfa-1a', 'pdfa-1b', 'pdfa-2a', 'pdfa-2b', 'pdfa-2u', 'pdfa-3b', 'pdfua-1', 'custom']);
-const Severity = Schema.Literals(['error', 'warning', 'info']);
-const Category = Schema.Literals(['boxes', 'bleed', 'fonts', 'images', 'color', 'transparency', 'hairlines', 'conformance', 'metadata', 'structure']);
-const Source = Schema.Literals(['mupdf', 'pdfnative', 'page-validation-wasm', 'kura-pdf']);
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 class PreflightFinding extends Schema.Opaque<PreflightFinding>()(
     Schema.Struct({
         code: Schema.NonEmptyString,
-        severity: Severity,
-        category: Category,
-        source: Source,
+        severity: Schema.Literals(['error', 'warning', 'info']),
+        category: Schema.Literals(['boxes', 'bleed', 'fonts', 'images', 'color', 'transparency', 'hairlines', 'conformance', 'metadata', 'structure']),
+        source: Schema.Literals(['mupdf', 'pdfnative', 'page-validation-wasm', 'kura-pdf']),
         page: Schema.OptionFromUndefinedOr(NonNegativeInt),
         message: Schema.String,
         guidance: Schema.OptionFromUndefinedOr(Schema.String),
@@ -184,21 +135,12 @@ class PreflightFinding extends Schema.Opaque<PreflightFinding>()(
     }),
 ) {}
 
-class PreflightSummary extends Schema.Opaque<PreflightSummary>()(
-    Schema.Struct({
-        errors: NonNegativeInt,
-        warnings: NonNegativeInt,
-        infos: NonNegativeInt,
-        pageCount: NonNegativeInt,
-    }),
-) {}
-
 class PreflightReport extends Schema.Opaque<PreflightReport>()(
     Schema.Struct({
-        profile: Profile,
+        profile: Schema.Literals(['print-cmyk', 'pdfx-1a', 'pdfx-3', 'pdfx-4', 'pdfa-1a', 'pdfa-1b', 'pdfa-2a', 'pdfa-2b', 'pdfa-2u', 'pdfa-3b', 'pdfua-1', 'custom']),
         passed: Schema.Boolean,
-        summary: PreflightSummary,
-        engines: Schema.Array(Source),
+        summary: Schema.Struct({ errors: NonNegativeInt, warnings: NonNegativeInt, infos: NonNegativeInt, pageCount: NonNegativeInt }),
+        engines: Schema.Array(Schema.Literals(['mupdf', 'pdfnative', 'page-validation-wasm', 'kura-pdf'])),
         findings: Schema.Array(PreflightFinding),
     }),
 ) {}
@@ -208,62 +150,40 @@ class PreflightReport extends Schema.Opaque<PreflightReport>()(
 class PdfPreflight extends Context.Service<PdfPreflight>()('@rasm/pdf/preflight/PdfPreflight', {
     make: Effect.gen(function* () {
         const documents = yield* PdfDocument;
+
         const run = Effect.fn('PdfPreflight.run')(function* (bytes: Uint8Array, options?: PreflightOptions) {
-            const profile: PreflightProfileId = options?.profile ?? 'pdfx-4';
+            const profile: ProfileId = options?.profile ?? 'pdfx-4';
             const rules = resolveRuleSet(profile, options?.rules);
             const includeKura = options?.includeKura ?? true;
-            const kuraEngine: KuraEngineChoice = options?.kuraEngine ?? 'auto';
-            const inspection = yield* documents.inspect(bytes, {
-                ...(options?.password === undefined ? {} : { password: options.password }),
-                ...Option.match(rules.minHairlinePt, {
-                    onNone: () => ({}),
-                    onSome: (hairlineThresholdPt) => ({ hairlineThresholdPt }),
-                }),
-            });
-            const mupdfFindings = evaluateInspection(inspection, rules);
-            const nativeX4 = yield* Boolean.match(rules.runPdfNativeX4, {
-                onFalse: () => Effect.succeed<readonly PreflightFinding[]>([]),
-                onTrue: () => runPdfNativeX4Check(bytes),
-            });
-            const nativeUa = yield* Boolean.match(rules.runPdfNativeUa, {
-                onFalse: () => Effect.succeed<readonly PreflightFinding[]>([]),
-                onTrue: () => runPdfNativeUaCheck(bytes),
-            });
-            const wasmFindings = yield* Option.match(rules.pageValidationProfile, {
-                onNone: () => Effect.succeed<readonly PreflightFinding[]>([]),
-                onSome: (validationProfile) => runPageValidationCheck(bytes, validationProfile, options?.safetyLimits),
-            });
-            const kuraFindings = yield* Option.match(rules.kuraLevel.pipe(Option.filter(() => includeKura)), {
-                onNone: () => Effect.succeed<readonly PreflightFinding[]>([]),
-                onSome: (level) => runKuraCheck(bytes, level, kuraEngine, options?.password),
-            });
-            const findings: readonly PreflightFinding[] = [...mupdfFindings, ...nativeX4, ...nativeUa, ...wasmFindings, ...kuraFindings];
-            const engines: readonly PreflightSource[] = [
+            const kuraEngine = options?.kuraEngine ?? 'auto';
+            const [inspection, nativeX4, nativeUa, wasmFindings, kuraFindings] = yield* Effect.all(
+                [
+                    documents.inspect(bytes, {
+                        ...(options?.password === undefined ? {} : { password: options.password }),
+                        ...Option.match(rules.minHairlinePoints, { onNone: () => ({}), onSome: (hairlineThresholdPoints) => ({ hairlineThresholdPoints }) }),
+                    }),
+                    rules.runPdfNativeX4 ? runPdfNativeCheck(bytes, validatePdfX, { prefix: 'PDFX4', category: 'conformance', detail: 'PDF/X-4 structural validation failed' }) : Effect.succeed<readonly PreflightFinding[]>([]),
+                    rules.runPdfNativeUa ? runPdfNativeCheck(bytes, validatePdfUA, { prefix: 'PDFUA', category: 'structure', detail: 'PDF/UA structural validation failed' }) : Effect.succeed<readonly PreflightFinding[]>([]),
+                    Option.match(rules.pageValidationProfile, { onNone: () => Effect.succeed<readonly PreflightFinding[]>([]), onSome: (validationProfile) => runPageValidationCheck(bytes, validationProfile, options?.safetyLimits) }),
+                    Option.match(rules.kuraLevel.pipe(Option.filter(() => includeKura)), { onNone: () => Effect.succeed<readonly PreflightFinding[]>([]), onSome: (level) => runKuraCheck(bytes, level, kuraEngine, options?.password) }),
+                ],
+                { concurrency: 'unbounded' },
+            );
+            const findings: readonly PreflightFinding[] = [...evaluateInspection(inspection, rules), ...nativeX4, ...nativeUa, ...wasmFindings, ...kuraFindings];
+            const engines: readonly FindingSource[] = [
                 'mupdf',
-                ...Boolean.match(rules.runPdfNativeX4 || rules.runPdfNativeUa, { onTrue: () => ['pdfnative' as const], onFalse: () => [] }),
-                ...Option.match(rules.pageValidationProfile, { onSome: () => ['page-validation-wasm' as const], onNone: () => [] }),
-                ...Boolean.match(includeKura && Option.isSome(rules.kuraLevel), { onTrue: () => ['kura-pdf' as const], onFalse: () => [] }),
+                ...(rules.runPdfNativeX4 || rules.runPdfNativeUa ? ['pdfnative' as const] : []),
+                ...Option.toArray(rules.pageValidationProfile.pipe(Option.as('page-validation-wasm' as const))),
+                ...(includeKura && Option.isSome(rules.kuraLevel) ? ['kura-pdf' as const] : []),
             ];
             const errors = findings.filter((item) => item.severity === 'error').length;
             const warnings = findings.filter((item) => item.severity === 'warning').length;
             const infos = findings.filter((item) => item.severity === 'info').length;
-            return PreflightReport.make({
-                profile,
-                passed: errors === 0,
-                summary: PreflightSummary.make({
-                    errors,
-                    warnings,
-                    infos,
-                    pageCount: inspection.metadata.pageCount,
-                }),
-                engines,
-                findings,
-            });
+            return PreflightReport.make({ profile, passed: errors === 0, summary: { errors, warnings, infos, pageCount: inspection.metadata.pageCount }, engines, findings });
         });
 
         const isCompliant = Effect.fn('PdfPreflight.isCompliant')(function* (bytes: Uint8Array, options?: PreflightOptions) {
-            const report = yield* run(bytes, options);
-            return report.passed;
+            return (yield* run(bytes, options)).passed;
         });
 
         return { run, isCompliant } as const;
@@ -271,12 +191,7 @@ class PdfPreflight extends Context.Service<PdfPreflight>()('@rasm/pdf/preflight/
 }) {
     // --- [SCHEMAS]
 
-    static readonly Profile = Profile;
-    static readonly Severity = Severity;
-    static readonly Category = Category;
-    static readonly Source = Source;
     static readonly Finding = PreflightFinding;
-    static readonly Summary = PreflightSummary;
     static readonly Report = PreflightReport;
 
     // --- [LAYERS]
@@ -287,417 +202,148 @@ class PdfPreflight extends Context.Service<PdfPreflight>()('@rasm/pdf/preflight/
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const resolveRuleSet = (profile: PreflightProfileId, overrides?: PreflightOptions['rules']): PreflightRuleSet => {
+const overrideOption = (override: number | undefined, fallback: Option.Option<number>) => Option.fromUndefinedOr(override).pipe(Option.orElse(() => fallback));
+
+const resolveRuleSet = (profile: ProfileId, overrides?: Partial<PrintRuleThresholds>): PreflightRuleSet => {
     const preset = PROFILE_PRESETS[profile];
     return {
         ...preset,
         requireTrimOrArtBox: overrides?.requireTrimOrArtBox ?? preset.requireTrimOrArtBox,
-        minBleedPt: Option.fromUndefinedOr(overrides?.minBleedPt).pipe(Option.orElse(() => preset.minBleedPt)),
+        minBleedPoints: overrideOption(overrides?.minBleedPoints, preset.minBleedPoints),
         requireEmbeddedFonts: overrides?.requireEmbeddedFonts ?? preset.requireEmbeddedFonts,
         warnUnsubsettedFonts: overrides?.warnUnsubsettedFonts ?? preset.warnUnsubsettedFonts,
-        minImageDpi: Option.fromUndefinedOr(overrides?.minImageDpi).pipe(Option.orElse(() => preset.minImageDpi)),
-        minBitmapDpi: Option.fromUndefinedOr(overrides?.minBitmapDpi).pipe(Option.orElse(() => preset.minBitmapDpi)),
+        minImageDpi: overrideOption(overrides?.minImageDpi, preset.minImageDpi),
+        minBitmapDpi: overrideOption(overrides?.minBitmapDpi, preset.minBitmapDpi),
         forbidDeviceRgb: overrides?.forbidDeviceRgb ?? preset.forbidDeviceRgb,
         requireOutputIntent: overrides?.requireOutputIntent ?? preset.requireOutputIntent,
-        maxSpotColors: Option.fromUndefinedOr(overrides?.maxSpotColors).pipe(Option.orElse(() => preset.maxSpotColors)),
+        maxSpotColors: overrideOption(overrides?.maxSpotColors, preset.maxSpotColors),
         forbidTransparency: overrides?.forbidTransparency ?? preset.forbidTransparency,
-        minHairlinePt: Option.fromUndefinedOr(overrides?.minHairlinePt).pipe(Option.orElse(() => preset.minHairlinePt)),
+        minHairlinePoints: overrideOption(overrides?.minHairlinePoints, preset.minHairlinePoints),
     };
 };
 
-const makeFinding = (input: { readonly code: string; readonly severity: PreflightSeverity; readonly category: PreflightCategory; readonly source: PreflightSource; readonly page?: number; readonly message: string; readonly guidance?: string; readonly detail?: string }): PreflightFinding =>
-    PreflightFinding.make({
-        code: input.code,
-        severity: input.severity,
-        category: input.category,
-        source: input.source,
-        page: Option.fromUndefinedOr(input.page),
-        message: input.message,
-        guidance: Option.fromUndefinedOr(input.guidance),
-        detail: Option.fromUndefinedOr(input.detail),
-    });
+const makeFinding = (code: string, severity: FindingSeverity, category: FindingCategory, source: FindingSource, message: string, extra?: { readonly page?: number; readonly guidance?: string; readonly detail?: string }): PreflightFinding =>
+    PreflightFinding.make({ code, severity, category, source, message, page: Option.fromUndefinedOr(extra?.page), guidance: Option.fromUndefinedOr(extra?.guidance), detail: Option.fromUndefinedOr(extra?.detail) });
 
-const checkDocumentMetadata = (inspection: DocumentInspectionValue, rules: PreflightRuleSet): readonly PreflightFinding[] => [
-    ...Boolean.match(rules.requireOutputIntent && inspection.metadata.outputIntents.length === 0, {
-        onFalse: () => [],
-        onTrue: () => [
-            makeFinding({
-                code: 'MISSING_OUTPUT_INTENT',
-                severity: 'error',
-                category: 'color',
-                source: 'mupdf',
-                message: 'Document declares no OutputIntent ICC characterization for press reproduction.',
-                guidance: 'Embed a GTS_PDFX OutputIntent with an ICC output profile (e.g. ISO Coated v2 or GRACoL).',
-            }),
-        ],
-    }),
-    ...Boolean.match(inspection.metadata.repaired, {
-        onFalse: () => [],
-        onTrue: () => [
-            makeFinding({
-                code: 'REPAIRED_XREF',
-                severity: 'warning',
-                category: 'structure',
-                source: 'mupdf',
-                message: 'PDF cross-reference table required structural repair on open.',
-                guidance: 'Rewrite the PDF cleanly before submitting to print or archival workflows.',
-            }),
-        ],
-    }),
-];
+const findingWhen = (condition: boolean, build: () => PreflightFinding): readonly PreflightFinding[] => Boolean.match(condition, { onFalse: () => [], onTrue: () => [build()] });
+const findingFromOption = <Value>(option: Option.Option<Value>, build: (value: Value) => readonly PreflightFinding[]): readonly PreflightFinding[] => Option.match(option, { onNone: () => [], onSome: build });
 
 const checkPageBoxes = (page: PageGeometryValue, rules: PreflightRuleSet): readonly PreflightFinding[] => {
     const { media, bleed, trim, art } = page.boxes;
-    const hasTrimOrArt = Option.isSome(trim) || Option.isSome(art);
-    const missingBoxFinding = Boolean.match(rules.requireTrimOrArtBox && !hasTrimOrArt, {
-        onFalse: () => [],
-        onTrue: () => [
-            makeFinding({
-                code: 'MISSING_TRIM_OR_ART_BOX',
-                severity: 'error',
-                category: 'boxes',
-                source: 'mupdf',
-                page: page.pageIndex,
-                message: `Page ${page.pageIndex + 1} lacks both /TrimBox and /ArtBox.`,
-                guidance: 'Define an explicit /TrimBox specifying finished page dimensions after cutting.',
-            }),
-        ],
-    });
-    const bothTrimAndArtFinding = Boolean.match(Option.isSome(trim) && Option.isSome(art), {
-        onFalse: () => [],
-        onTrue: () => [
-            makeFinding({
-                code: 'BOTH_TRIM_AND_ART_BOX',
-                severity: 'warning',
-                category: 'boxes',
-                source: 'mupdf',
-                page: page.pageIndex,
-                message: `Page ${page.pageIndex + 1} defines both /TrimBox and /ArtBox (PDF/X allows only one).`,
-            }),
-        ],
-    });
-    const bleedNestingFinding = Option.match(bleed, {
-        onNone: () => [],
-        onSome: (bleedRect) =>
-            Boolean.match(Paper.rectContains(media, bleedRect), {
-                onTrue: () => [],
-                onFalse: () => [
-                    makeFinding({
-                        code: 'BLEED_EXCEEDS_MEDIA',
-                        severity: 'error',
-                        category: 'boxes',
-                        source: 'mupdf',
-                        page: page.pageIndex,
-                        message: `Page ${page.pageIndex + 1} /BleedBox extends outside /MediaBox.`,
-                    }),
-                ],
-            }),
-    });
-    const trimNestingFinding = Option.match(trim, {
-        onNone: () => [],
-        onSome: (trimRect) => {
-            const container = Option.getOrElse(bleed, () => media);
-            return Boolean.match(Paper.rectContains(container, trimRect), {
-                onTrue: () => [],
-                onFalse: () => [
-                    makeFinding({
-                        code: 'TRIM_EXCEEDS_BLEED_OR_MEDIA',
-                        severity: 'error',
-                        category: 'boxes',
-                        source: 'mupdf',
-                        page: page.pageIndex,
-                        message: `Page ${page.pageIndex + 1} /TrimBox extends outside its enclosing /BleedBox or /MediaBox.`,
-                    }),
-                ],
-            });
-        },
-    });
-    const bleedAdequacyFinding = Option.match(rules.minBleedPt, {
-        onNone: () => [],
-        onSome: (minBleedPt) =>
-            Option.match(trim, {
-                onNone: () => [],
-                onSome: (trimRect) => {
-                    const outer = Option.getOrElse(bleed, () => media);
-                    const margins = [trimRect.x0 - outer.x0, trimRect.y0 - outer.y0, outer.x1 - trimRect.x1, outer.y1 - trimRect.y1];
-                    const smallest = Math.min(...margins);
-                    return Boolean.match(smallest + 0.1 >= minBleedPt, {
-                        onTrue: () => [],
-                        onFalse: () => [
-                            makeFinding({
-                                code: 'INSUFFICIENT_BLEED',
-                                severity: 'warning',
-                                category: 'bleed',
-                                source: 'mupdf',
-                                page: page.pageIndex,
-                                message: `Page ${page.pageIndex + 1} minimum bleed is ${Paper.fromPoints(Math.max(0, smallest), 'mm').toFixed(2)} mm (required ${Paper.fromPoints(minBleedPt, 'mm').toFixed(2)} mm).`,
-                                guidance: 'Expand MediaBox/BleedBox outward from TrimBox by at least the required bleed allowance.',
-                            }),
-                        ],
-                    });
-                },
-            }),
-    });
-    return [...missingBoxFinding, ...bothTrimAndArtFinding, ...bleedNestingFinding, ...trimNestingFinding, ...bleedAdequacyFinding];
+    const pageNumber = page.pageIndex + 1;
+    const outerBleed = Option.getOrElse(bleed, () => media);
+    return [
+        ...findingWhen(rules.requireTrimOrArtBox && Option.isNone(trim) && Option.isNone(art), () =>
+            makeFinding('MISSING_TRIM_OR_ART_BOX', 'error', 'boxes', 'mupdf', `Page ${pageNumber} lacks both /TrimBox and /ArtBox.`, { page: page.pageIndex, guidance: 'Define an explicit /TrimBox specifying finished page dimensions after cutting.' }),
+        ),
+        ...findingWhen(Option.isSome(trim) && Option.isSome(art), () => makeFinding('BOTH_TRIM_AND_ART_BOX', 'warning', 'boxes', 'mupdf', `Page ${pageNumber} defines both /TrimBox and /ArtBox (PDF/X allows only one).`, { page: page.pageIndex })),
+        ...findingFromOption(bleed, (bleedRect) => findingWhen(!media.contains(bleedRect), () => makeFinding('BLEED_EXCEEDS_MEDIA', 'error', 'boxes', 'mupdf', `Page ${pageNumber} /BleedBox extends outside /MediaBox.`, { page: page.pageIndex }))),
+        ...findingFromOption(trim, (trimRect) => findingWhen(!outerBleed.contains(trimRect), () => makeFinding('TRIM_EXCEEDS_BLEED_OR_MEDIA', 'error', 'boxes', 'mupdf', `Page ${pageNumber} /TrimBox extends outside its enclosing /BleedBox or /MediaBox.`, { page: page.pageIndex }))),
+        ...findingFromOption(Option.all([rules.minBleedPoints, trim]), ([minBleedPoints, trimRect]) => {
+            const smallest = Math.min(trimRect.x0 - outerBleed.x0, trimRect.y0 - outerBleed.y0, outerBleed.x1 - trimRect.x1, outerBleed.y1 - trimRect.y1);
+            return findingWhen(smallest + 0.1 < minBleedPoints, () =>
+                makeFinding('INSUFFICIENT_BLEED', 'warning', 'bleed', 'mupdf', `Page ${pageNumber} minimum bleed is ${Paper.fromPoints(Math.max(0, smallest), 'mm').toFixed(2)} mm (required ${Paper.fromPoints(minBleedPoints, 'mm').toFixed(2)} mm).`, {
+                    page: page.pageIndex,
+                    guidance: 'Expand MediaBox/BleedBox outward from TrimBox by at least the required bleed allowance.',
+                }),
+            );
+        }),
+    ];
 };
 
-const checkPageFonts = (inventory: PageInventoryValue, rules: PreflightRuleSet): readonly PreflightFinding[] =>
-    inventory.fonts.flatMap((font) => [
-        ...Boolean.match(rules.requireEmbeddedFonts && !font.embedded, {
-            onFalse: () => [],
-            onTrue: () => [
-                makeFinding({
-                    code: 'FONT_NOT_EMBEDDED',
-                    severity: 'error',
-                    category: 'fonts',
-                    source: 'mupdf',
-                    page: inventory.pageIndex,
-                    message: `Page ${inventory.pageIndex + 1} font "${font.baseFont}" (${font.subtype}) is not embedded.`,
-                    guidance: 'Embed and subset all fonts before print or archival export.',
-                }),
-            ],
-        }),
-        ...Boolean.match(rules.warnUnsubsettedFonts && font.embedded && !font.subset && font.subtype !== 'Type3', {
-            onFalse: () => [],
-            onTrue: () => [
-                makeFinding({
-                    code: 'FONT_NOT_SUBSETTED',
-                    severity: 'info',
-                    category: 'fonts',
-                    source: 'mupdf',
-                    page: inventory.pageIndex,
-                    message: `Page ${inventory.pageIndex + 1} embedded font "${font.baseFont}" is not subsetted.`,
-                }),
-            ],
-        }),
+const checkPageInventory = (inventory: PageInventoryValue, rules: PreflightRuleSet): readonly PreflightFinding[] => {
+    const pageNumber = inventory.pageIndex + 1;
+    const fontFindings = inventory.fonts.flatMap((font) => [
+        ...findingWhen(rules.requireEmbeddedFonts && !font.embedded, () =>
+            makeFinding('FONT_NOT_EMBEDDED', 'error', 'fonts', 'mupdf', `Page ${pageNumber} font "${font.baseFont}" (${font.subtype}) is not embedded.`, { page: inventory.pageIndex, guidance: 'Embed and subset all fonts before print or archival export.' }),
+        ),
+        ...findingWhen(rules.warnUnsubsettedFonts && font.embedded && !font.subset && font.subtype !== 'Type3', () => makeFinding('FONT_NOT_SUBSETTED', 'info', 'fonts', 'mupdf', `Page ${pageNumber} embedded font "${font.baseFont}" is not subsetted.`, { page: inventory.pageIndex })),
     ]);
-
-const checkPageImages = (inventory: PageInventoryValue, rules: PreflightRuleSet): readonly PreflightFinding[] =>
-    inventory.images.flatMap((image) => {
-        const minDpi = Math.min(image.effectiveDpiX, image.effectiveDpiY);
-        const required = Boolean.match(image.bitsPerComponent === 1 || image.imageMask, {
-            onTrue: () => rules.minBitmapDpi.pipe(Option.orElse(() => rules.minImageDpi)),
-            onFalse: () => rules.minImageDpi,
-        });
-        return Option.match(required, {
-            onNone: () => [],
-            onSome: (threshold) =>
-                Boolean.match(minDpi > 0 && minDpi + 1 < threshold, {
-                    onFalse: () => [],
-                    onTrue: () => [
-                        makeFinding({
-                            code: 'LOW_IMAGE_RESOLUTION',
-                            severity: Boolean.match(minDpi < threshold * 0.5, { onTrue: () => 'error' as const, onFalse: () => 'warning' as const }),
-                            category: 'images',
-                            source: 'mupdf',
-                            page: inventory.pageIndex,
-                            message: `Page ${inventory.pageIndex + 1} image (${image.widthPx}x${image.heightPx}px, ${image.colorSpace}) effective resolution is ${Math.round(minDpi)} DPI (minimum ${threshold} DPI).`,
-                            guidance: 'Replace with a higher-resolution source image or reduce its placed dimensions.',
-                        }),
-                    ],
+    const imageFindings = inventory.images.flatMap((image) => {
+        const minimumDpi = Math.min(image.effectiveDpiX, image.effectiveDpiY);
+        const required = image.bitsPerComponent === 1 || image.imageMask ? rules.minBitmapDpi.pipe(Option.orElse(() => rules.minImageDpi)) : rules.minImageDpi;
+        return findingFromOption(required, (threshold) =>
+            findingWhen(minimumDpi > 0 && minimumDpi + 1 < threshold, () =>
+                makeFinding('LOW_IMAGE_RESOLUTION', minimumDpi < threshold * 0.5 ? 'error' : 'warning', 'images', 'mupdf', `Page ${pageNumber} image (${image.widthPixels}x${image.heightPixels}px, ${image.colorSpace}) effective resolution is ${Math.round(minimumDpi)} DPI (minimum ${threshold} DPI).`, {
+                    page: inventory.pageIndex,
+                    guidance: 'Replace with a higher-resolution source image or reduce its placed dimensions.',
                 }),
-        });
+            ),
+        );
     });
-
-const checkPageColorAndPaint = (inventory: PageInventoryValue, rules: PreflightRuleSet): readonly PreflightFinding[] => [
-    ...Boolean.match(rules.forbidDeviceRgb && inventory.hasDeviceRgb, {
-        onFalse: () => [],
-        onTrue: () => [
-            makeFinding({
-                code: 'DEVICE_RGB_DETECTED',
-                severity: 'error',
-                category: 'color',
-                source: 'mupdf',
+    return [
+        ...fontFindings,
+        ...imageFindings,
+        ...findingWhen(rules.forbidDeviceRgb && inventory.hasDeviceRgb, () =>
+            makeFinding('DEVICE_RGB_DETECTED', 'error', 'color', 'mupdf', `Page ${pageNumber} paints RGB color content under a CMYK-only print profile.`, { page: inventory.pageIndex, guidance: 'Convert RGB objects and images to the target CMYK ICC output profile.' }),
+        ),
+        ...findingFromOption(rules.maxSpotColors, (limit) =>
+            findingWhen(inventory.spotColors.length > limit, () => makeFinding('SPOT_COLOR_LIMIT_EXCEEDED', 'warning', 'color', 'mupdf', `Page ${pageNumber} uses ${inventory.spotColors.length} spot color(s) (limit ${limit}): ${inventory.spotColors.join(', ')}.`, { page: inventory.pageIndex })),
+        ),
+        ...findingWhen(rules.forbidTransparency && (inventory.hasTransparency || inventory.hasSoftMask || inventory.blendModes.length > 0), () =>
+            makeFinding('TRANSPARENCY_FORBIDDEN', 'error', 'transparency', 'mupdf', `Page ${pageNumber} contains live transparency or non-normal blend modes (${inventory.blendModes.join(', ') || 'alpha/soft-mask'}).`, {
                 page: inventory.pageIndex,
-                message: `Page ${inventory.pageIndex + 1} paints RGB color content under a CMYK-only print profile.`,
-                guidance: 'Convert RGB objects and images to the target CMYK ICC output profile.',
-            }),
-        ],
-    }),
-    ...Option.match(rules.maxSpotColors, {
-        onNone: () => [],
-        onSome: (limit) =>
-            Boolean.match(inventory.spotColors.length > limit, {
-                onFalse: () => [],
-                onTrue: () => [
-                    makeFinding({
-                        code: 'SPOT_COLOR_LIMIT_EXCEEDED',
-                        severity: 'warning',
-                        category: 'color',
-                        source: 'mupdf',
-                        page: inventory.pageIndex,
-                        message: `Page ${inventory.pageIndex + 1} uses ${inventory.spotColors.length} spot color(s) (limit ${limit}): ${inventory.spotColors.join(', ')}.`,
-                    }),
-                ],
-            }),
-    }),
-    ...Boolean.match(rules.forbidTransparency && (inventory.hasTransparency || inventory.hasSoftMask || inventory.blendModes.length > 0), {
-        onFalse: () => [],
-        onTrue: () => [
-            makeFinding({
-                code: 'TRANSPARENCY_FORBIDDEN',
-                severity: 'error',
-                category: 'transparency',
-                source: 'mupdf',
-                page: inventory.pageIndex,
-                message: `Page ${inventory.pageIndex + 1} contains live transparency or non-normal blend modes (${inventory.blendModes.join(', ') || 'alpha/soft-mask'}).`,
                 guidance: 'Flatten transparency or target PDF/X-4 / PDF/A-2 which support live transparency.',
             }),
-        ],
-    }),
-    ...Option.match(rules.minHairlinePt, {
-        onNone: () => [],
-        onSome: (minPt) =>
-            Boolean.match(inventory.hairlines.length > 0, {
-                onFalse: () => [],
-                onTrue: () => [
-                    makeFinding({
-                        code: 'HAIRLINE_STROKE_DETECTED',
-                        severity: 'warning',
-                        category: 'hairlines',
-                        source: 'mupdf',
-                        page: inventory.pageIndex,
-                        message: `Page ${inventory.pageIndex + 1} has ${inventory.hairlines.length} stroke(s) thinner than ${minPt} pt (minimum ${Option.getOrElse(inventory.minStrokePt, () => 0).toFixed(3)} pt).`,
-                        guidance: `Thicken hairline strokes to at least ${minPt} pt for reliable plate imaging.`,
-                    }),
-                ],
-            }),
-    }),
-];
+        ),
+        ...findingFromOption(rules.minHairlinePoints, (minimumPoints) =>
+            findingWhen(inventory.hairlines.length > 0, () =>
+                makeFinding('HAIRLINE_STROKE_DETECTED', 'warning', 'hairlines', 'mupdf', `Page ${pageNumber} has ${inventory.hairlines.length} stroke(s) thinner than ${minimumPoints} pt (minimum ${Option.getOrElse(inventory.minStrokePoints, () => 0).toFixed(3)} pt).`, {
+                    page: inventory.pageIndex,
+                    guidance: `Thicken hairline strokes to at least ${minimumPoints} pt for reliable plate imaging.`,
+                }),
+            ),
+        ),
+    ];
+};
 
 const evaluateInspection = (inspection: DocumentInspectionValue, rules: PreflightRuleSet): readonly PreflightFinding[] => [
-    ...checkDocumentMetadata(inspection, rules),
+    ...findingWhen(rules.requireOutputIntent && inspection.metadata.outputIntents.length === 0, () =>
+        makeFinding('MISSING_OUTPUT_INTENT', 'error', 'color', 'mupdf', 'Document declares no OutputIntent ICC characterization for press reproduction.', { guidance: 'Embed a GTS_PDFX OutputIntent with an ICC output profile (e.g. ISO Coated v2 or GRACoL).' }),
+    ),
+    ...findingWhen(inspection.metadata.repaired, () => makeFinding('REPAIRED_XREF', 'warning', 'structure', 'mupdf', 'PDF cross-reference table required structural repair on open.', { guidance: 'Rewrite the PDF cleanly before submitting to print or archival workflows.' })),
     ...inspection.pages.flatMap((page) => checkPageBoxes(page, rules)),
-    ...inspection.inventories.flatMap((inventory) => [...checkPageFonts(inventory, rules), ...checkPageImages(inventory, rules), ...checkPageColorAndPaint(inventory, rules)]),
+    ...inspection.inventories.flatMap((inventory) => checkPageInventory(inventory, rules)),
 ];
 
-const runPdfNativeX4Check = (bytes: Uint8Array): Effect.Effect<readonly PreflightFinding[], PdfError> =>
-    Effect.try({
-        try: () => validatePdfX(bytes),
-        catch: PdfError.of({ _tag: 'Preflight', engine: 'pdfnative', detail: 'PDF/X-4 structural validation failed' }, 'PdfPreflight.run'),
-    }).pipe(
-        Effect.map((result) => [
-            ...result.errors.map((message) =>
-                makeFinding({
-                    code: 'PDFX4_STRUCTURAL_ERROR',
-                    severity: 'error',
-                    category: 'conformance',
-                    source: 'pdfnative',
-                    message,
-                }),
-            ),
-            ...result.warnings.map((message) =>
-                makeFinding({
-                    code: 'PDFX4_STRUCTURAL_WARNING',
-                    severity: 'warning',
-                    category: 'conformance',
-                    source: 'pdfnative',
-                    message,
-                }),
-            ),
-        ]),
-    );
-
-const runPdfNativeUaCheck = (bytes: Uint8Array): Effect.Effect<readonly PreflightFinding[], PdfError> =>
-    Effect.try({
-        try: () => validatePdfUA(bytes),
-        catch: PdfError.of({ _tag: 'Preflight', engine: 'pdfnative', detail: 'PDF/UA structural validation failed' }, 'PdfPreflight.run'),
-    }).pipe(
-        Effect.map((result) => [
-            ...result.errors.map((message) =>
-                makeFinding({
-                    code: 'PDFUA_STRUCTURAL_ERROR',
-                    severity: 'error',
-                    category: 'structure',
-                    source: 'pdfnative',
-                    message,
-                }),
-            ),
-            ...result.warnings.map((message) =>
-                makeFinding({
-                    code: 'PDFUA_STRUCTURAL_WARNING',
-                    severity: 'warning',
-                    category: 'structure',
-                    source: 'pdfnative',
-                    message,
-                }),
-            ),
-        ]),
+const runPdfNativeCheck = (bytes: Uint8Array, validate: (input: Uint8Array) => { readonly errors: readonly string[]; readonly warnings: readonly string[] }, config: { readonly prefix: string; readonly category: FindingCategory; readonly detail: string }): Effect.Effect<readonly PreflightFinding[], PdfError> =>
+    Effect.try({ try: () => validate(bytes), catch: PdfError.of({ _tag: 'Preflight', engine: 'pdfnative', detail: config.detail }, 'PdfPreflight.run') }).pipe(
+        Effect.map((result) => [...result.errors.map((message) => makeFinding(`${config.prefix}_STRUCTURAL_ERROR`, 'error', config.category, 'pdfnative', message)), ...result.warnings.map((message) => makeFinding(`${config.prefix}_STRUCTURAL_WARNING`, 'warning', config.category, 'pdfnative', message))]),
     );
 
 const runPageValidationCheck = (bytes: Uint8Array, profile: ValidationProfile, safetyLimits?: Partial<SafetyLimitsOptions>): Effect.Effect<readonly PreflightFinding[], PdfError> =>
     Effect.tryPromise({
-        try: () =>
-            validatePdfBytes(bytes, {
-                profile,
-                ...(safetyLimits === undefined ? {} : { limits: safetyLimits }),
-            }),
+        try: () => validatePdfBytes(bytes, { profile, ...(safetyLimits === undefined ? {} : { limits: safetyLimits }) }),
         catch: PdfError.of({ _tag: 'Preflight', engine: 'page-validation-wasm', detail: `page-validation-wasm failed for profile ${profile}` }, 'PdfPreflight.run'),
     }).pipe(
         Effect.map((report) =>
             report.failures.map((failure) =>
-                makeFinding({
-                    code: failure.ruleId,
-                    severity: 'error',
-                    category: Match.value(failure.category).pipe(
+                makeFinding(
+                    failure.ruleId,
+                    'error',
+                    Match.value(failure.category).pipe(
                         Match.when('metadata', () => 'metadata' as const),
                         Match.when('conformance', () => 'conformance' as const),
                         Match.exhaustive,
                     ),
-                    source: 'page-validation-wasm',
-                    message: failure.message,
-                    ...Option.match(Option.fromNullishOr(failure.guidance), {
-                        onNone: () => ({}),
-                        onSome: (guide) => ({ guidance: `${guide.possibleCause} — ${guide.suggestedFix}` }),
-                    }),
-                }),
+                    'page-validation-wasm',
+                    failure.message,
+                    Option.match(Option.fromNullishOr(failure.guidance), { onNone: () => undefined, onSome: (guide) => ({ guidance: `${guide.possibleCause} — ${guide.suggestedFix}` }) }),
+                ),
             ),
         ),
     );
 
-const useNativeKura = (choice: KuraEngineChoice): boolean =>
-    Match.value(choice).pipe(
-        Match.when('native', () => true),
-        Match.when('wasm', () => false),
-        Match.when('auto', () => binaryPath() !== null),
-        Match.exhaustive,
-    );
-
-const runKuraCheck = (bytes: Uint8Array, level: Level, choice: KuraEngineChoice, password?: string): Effect.Effect<readonly PreflightFinding[], PdfError> => {
+const runKuraCheck = (bytes: Uint8Array, level: Level, choice: 'auto' | 'native' | 'wasm', password?: string): Effect.Effect<readonly PreflightFinding[], PdfError> => {
     const checkOptions = { analyze: true, ...(password === undefined ? {} : { password }) };
-    const invoke = Boolean.match(useNativeKura(choice), {
-        onTrue: () =>
-            Effect.tryPromise({
-                try: () => check(bytes, level, checkOptions),
-                catch: PdfError.of({ _tag: 'Preflight', engine: 'kura-pdf', detail: `kura-pdf check failed for level ${level}` }, 'PdfPreflight.run'),
-            }),
-        onFalse: () =>
-            Effect.tryPromise({
-                try: () => import('kura-pdf-wasm').then((wasm) => wasm.check(bytes, level, checkOptions)),
-                catch: PdfError.of({ _tag: 'Preflight', engine: 'kura-pdf-wasm', detail: `kura-pdf-wasm check failed for level ${level}` }, 'PdfPreflight.run'),
-            }),
+    const invoke = Boolean.match(PdfSeparation.useNativeKura(choice), {
+        onTrue: () => Effect.tryPromise({ try: () => check(bytes, level, checkOptions), catch: PdfError.of({ _tag: 'Preflight', engine: 'kura-pdf', detail: `kura-pdf check failed for level ${level}` }, 'PdfPreflight.run') }),
+        onFalse: () => Effect.tryPromise({ try: () => import('kura-pdf-wasm').then((wasm) => wasm.check(bytes, level, checkOptions)), catch: PdfError.of({ _tag: 'Preflight', engine: 'kura-pdf-wasm', detail: `kura-pdf-wasm check failed for level ${level}` }, 'PdfPreflight.run') }),
     });
     return invoke.pipe(
         Effect.map((result) => [
-            ...result.issues.map((issue) =>
-                makeFinding({
-                    code: issue.code,
-                    severity: Boolean.match(result.compliant, { onTrue: () => 'info' as const, onFalse: () => 'error' as const }),
-                    category: 'conformance',
-                    source: 'kura-pdf',
-                    message: issue.detail,
-                    detail: Boolean.match(issue.fixed, { onTrue: () => 'auto-remediable via PdfSeparation.convert', onFalse: () => 'requires manual remediation' }),
-                }),
-            ),
-            ...result.analysis.map((entry) =>
-                makeFinding({
-                    code: entry.code,
-                    severity: 'info',
-                    category: 'metadata',
-                    source: 'kura-pdf',
-                    message: entry.detail,
-                }),
-            ),
+            ...result.issues.map((issue) => makeFinding(issue.code, result.compliant ? 'info' : 'error', 'conformance', 'kura-pdf', issue.detail, { detail: issue.fixed ? 'auto-remediable via PdfSeparation.convert' : 'requires manual remediation' })),
+            ...result.analysis.map((entry) => makeFinding(entry.code, 'info', 'metadata', 'kura-pdf', entry.detail)),
         ]),
     );
 };

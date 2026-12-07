@@ -1,4 +1,4 @@
-import { ErrorReporter, type LogLevel, Match, Option, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Boolean, Effect, ErrorReporter, type LogLevel, Match, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,6 +46,12 @@ class PdfError extends Schema.TaggedError<PdfError, { readonly brand: unique sym
                 message: formatMessage(operation, reason),
             });
 
+    static readonly ensure = (condition: boolean, reason: PdfError['reason'], operation: string): Effect.Effect<void, PdfError> =>
+        Boolean.match(condition, {
+            onTrue: () => Effect.void,
+            onFalse: () => Effect.fail(PdfError.of(reason, operation)()),
+        });
+
     // --- [REPORTING]
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
@@ -64,7 +70,7 @@ class PdfError extends Schema.TaggedError<PdfError, { readonly brand: unique sym
         );
     }
 
-    override get [ErrorReporter.attributes](): Readonly<Record<string, unknown>> {
+    override get [ErrorReporter.attributes](): Record.ReadonlyRecord<string, unknown> {
         return {
             operation: this.operation,
             reason: this.reason._tag,
