@@ -3,6 +3,5 @@
         "test-host": {
             "dependsOn": ["...", { "target": "pack", "projects": ["Darkroom", "Arches"] }]
         }
-    },
-    "implicitDependencies": ["Arches"]
+    }
 }
