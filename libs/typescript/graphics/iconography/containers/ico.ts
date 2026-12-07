@@ -4,6 +4,14 @@ import * as FastPng from 'fast-png';
 import { Png } from '#/containers/png';
 import { IconographyError } from '#/error';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface EntryBounds {
+    readonly index: number;
+    readonly width: number;
+    readonly height: number;
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MAX_DIMENSION = 256;
@@ -45,12 +53,11 @@ const DibHeader = getStructCodec([
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const checkDimension = (subject: string, expected?: { readonly index: number; readonly width: number; readonly height: number }) => (width: number, height: number) =>
-    Effect.succeed({ width, height }).pipe(
-        Effect.filterOrFail((dims) => dims.width <= MAX_DIMENSION && dims.height <= MAX_DIMENSION, IconographyError.of({ _tag: 'Unsupported', detail: `ico entry ${width}x${height} outside 1..${MAX_DIMENSION}` }, subject)),
-        Effect.filterOrFail((dims) => expected === undefined || (dims.width === expected.width && dims.height === expected.height), IconographyError.of({ _tag: 'Unreadable', detail: `ico entry ${expected?.index ?? 0} dimension mismatch` }, subject)),
-        Effect.asVoid,
-    );
+const checkDimension = (subject: string, expected?: EntryBounds) =>
+    Effect.fnUntraced(function* (width: number, height: number) {
+        yield* IconographyError.ensure(width <= MAX_DIMENSION && height <= MAX_DIMENSION, { _tag: 'Unsupported', detail: `ico entry ${width}x${height} outside 1..${MAX_DIMENSION}` }, subject);
+        yield* IconographyError.ensure(expected === undefined || (width === expected.width && height === expected.height), { _tag: 'Unreadable', detail: `ico entry ${expected?.index ?? 0} dimension mismatch` }, subject);
+    });
 
 const requireUniqueDimensions = (entries: readonly { readonly width: number; readonly height: number }[], subject: string) =>
     pipe(
@@ -63,23 +70,19 @@ const requireUniqueDimensions = (entries: readonly { readonly width: number; rea
 
 const readAndAlpha = (bytes: Uint8Array, andBase: number | undefined, andStride: number, srcRow: number, x: number): number => (andBase !== undefined && ((bytes[andBase + srcRow * andStride + (x >>> 3)] ?? 0) & (0x80 >>> (x & 7))) !== 0 ? 0 : 255);
 
-const decodeBmpEntry = Effect.fnUntraced(function* (bytes: Uint8Array, subject: string, expected: NonNullable<Parameters<typeof checkDimension>[1]>) {
-    yield* Effect.filterOrFail(Effect.succeed(bytes), (data) => data.byteLength >= DibHeader.fixedSize, IconographyError.of({ _tag: 'Unreadable', detail: 'truncated ico bmp entry' }, subject));
+const decodeBmpEntry = Effect.fnUntraced(function* (bytes: Uint8Array, subject: string, expected: EntryBounds) {
+    yield* IconographyError.ensure(bytes.byteLength >= DibHeader.fixedSize, { _tag: 'Unreadable', detail: 'truncated ico bmp entry' }, subject);
     const { headerSize, width, rawHeight, planes, bpp, compression, colorsUsed } = DibHeader.decode(bytes);
-    yield* Effect.filterOrFail(
-        Effect.succeed({ headerSize, planes, compression, bpp }),
-        (header) => header.headerSize >= DibHeader.fixedSize && header.planes === 1 && header.compression === 0 && (header.bpp === 24 || header.bpp === 32),
-        IconographyError.of({ _tag: 'Unsupported', detail: `unsupported ico bmp format (${bpp}bpp)` }, subject),
-    );
+    yield* IconographyError.ensure(headerSize >= DibHeader.fixedSize && planes === 1 && compression === 0 && (bpp === 24 || bpp === 32), { _tag: 'Unsupported', detail: `unsupported ico bmp format (${bpp}bpp)` }, subject);
     const topDown = rawHeight < 0;
     const height = Math.abs(rawHeight) / 2;
-    yield* Effect.filterOrFail(Effect.succeed({ width, height }), (dims) => Number.isInteger(dims.height) && dims.width > 0 && dims.height > 0, IconographyError.of({ _tag: 'Unreadable', detail: 'invalid ico bmp dimensions' }, subject));
+    yield* IconographyError.ensure(Number.isInteger(height) && width > 0 && height > 0, { _tag: 'Unreadable', detail: 'invalid ico bmp dimensions' }, subject);
     yield* checkDimension(subject, expected)(width, height);
     const bytesPerPixel = bpp >>> 3;
     const xorBase = headerSize + colorsUsed * 4;
     const xorStride = Math.ceil((width * bytesPerPixel) / 4) * 4;
     const xorEnd = xorBase + xorStride * height;
-    yield* Effect.filterOrFail(Effect.succeed(xorEnd), (end) => end <= bytes.byteLength, IconographyError.of({ _tag: 'Unreadable', detail: 'truncated ico bmp pixel data' }, subject));
+    yield* IconographyError.ensure(xorEnd <= bytes.byteLength, { _tag: 'Unreadable', detail: 'truncated ico bmp pixel data' }, subject);
     const andStride = Math.ceil(width / 32) * 4;
     const andBase = xorEnd + andStride * height <= bytes.byteLength ? xorEnd : undefined;
     const pixelCount = width * height;
@@ -87,8 +90,7 @@ const decodeBmpEntry = Effect.fnUntraced(function* (bytes: Uint8Array, subject: 
     let hasAlpha = false;
     for (let pixel = 0; pixel < pixelCount; pixel += 1) {
         const x = pixel % width;
-        const y = (pixel - x) / width;
-        const srcRow = topDown ? y : height - 1 - y;
+        const srcRow = topDown ? (pixel - x) / width : height - 1 - (pixel - x) / width;
         const src = xorBase + srcRow * xorStride + x * bytesPerPixel;
         const dst = pixel * 4;
         const alpha = bpp === 32 ? (bytes[src + 3] ?? 0) : readAndAlpha(bytes, andBase, andStride, srcRow, x);
@@ -101,36 +103,23 @@ const decodeBmpEntry = Effect.fnUntraced(function* (bytes: Uint8Array, subject: 
     const fallbackPixels = bpp === 32 && andBase !== undefined && !hasAlpha ? pixelCount : 0;
     for (let pixel = 0; pixel < fallbackPixels; pixel += 1) {
         const x = pixel % width;
-        const y = (pixel - x) / width;
-        const srcRow = topDown ? y : height - 1 - y;
-        rgba[pixel * 4 + 3] = readAndAlpha(bytes, andBase, andStride, srcRow, x);
+        rgba[pixel * 4 + 3] = readAndAlpha(bytes, andBase, andStride, topDown ? (pixel - x) / width : height - 1 - (pixel - x) / width, x);
     }
     return { width, height, png: FastPng.encode({ width, height, data: rgba, depth: 8, channels: 4 }) } as const;
 });
 
 const encode = Effect.fn('Ico.encode')(function* (images: readonly Uint8Array[], subject?: string) {
     const label = IconographyError.label('ico', subject);
-    yield* Effect.succeed(images).pipe(
-        Effect.filterOrFail((list) => list.length > 0, IconographyError.of({ _tag: 'Unsupported', detail: 'ico requires at least one image' }, label)),
-        Effect.filterOrFail((list) => list.length <= MAX_COUNT, IconographyError.of({ _tag: 'Unsupported', detail: `ico entry count ${images.length} exceeds ${MAX_COUNT}` }, label)),
-    );
+    yield* IconographyError.ensure(images.length > 0, { _tag: 'Unsupported', detail: 'ico requires at least one image' }, label);
+    yield* IconographyError.ensure(images.length <= MAX_COUNT, { _tag: 'Unsupported', detail: `ico entry count ${images.length} exceeds ${MAX_COUNT}` }, label);
     const parsed = yield* Effect.forEach(images, (png) => Png.read(png, 'ico', label, checkDimension(label)), { concurrency: 'unbounded' });
     yield* requireUniqueDimensions(parsed, label);
     const directorySize = IcoDirectory.getSizeFromValue([]) + IcoEntry.fixedSize * parsed.length;
     const [total, entries] = Array.mapAccum(Array.zip(parsed, images), directorySize, (offset, [header, png]) => [
         offset + png.byteLength,
-        {
-            width: header.width,
-            height: header.height,
-            colorCount: header.indexed && header.depth < 8 ? 1 << header.depth : 0,
-            reserved: 0,
-            planes: 1,
-            bitCount: header.depth * header.channels,
-            size: png.byteLength,
-            offset,
-        },
+        { width: header.width, height: header.height, colorCount: header.indexed && header.depth < 8 ? 1 << header.depth : 0, reserved: 0, planes: 1, bitCount: header.depth * header.channels, size: png.byteLength, offset },
     ]);
-    yield* Effect.filterOrFail(Effect.succeed(total), (bytes) => bytes <= MAX_UINT32, IconographyError.of({ _tag: 'Unsupported', detail: 'ico exceeds 4 GiB limit' }, label));
+    yield* IconographyError.ensure(total <= MAX_UINT32, { _tag: 'Unsupported', detail: 'ico exceeds 4 GiB limit' }, label);
     const directory = new Uint8Array(directorySize);
     IcoDirectory.write(entries, directory, 0);
     return Bytes.concat([directory, ...images]);
@@ -140,21 +129,21 @@ const decode = Effect.fn('Ico.decode')(function* (bytes: Uint8Array, subject?: s
     const label = IconographyError.label('ico', subject);
     const invalidHeader = IconographyError.of({ _tag: 'Unreadable', detail: 'invalid ico header' }, label);
     const [rawEntries, directoryEnd] = yield* Effect.try({ try: () => IcoDirectory.read(bytes, 0), catch: invalidHeader });
-    const nonEmptyEntries = yield* Effect.filterOrFail(Effect.succeed(rawEntries), Array.isReadonlyArrayNonEmpty, invalidHeader);
+    const nonEmptyEntries = yield* Effect.fromOption(Option.liftPredicate(rawEntries, Array.isReadonlyArrayNonEmpty), invalidHeader);
     const badBounds = nonEmptyEntries.findIndex(({ size, offset }) => size === 0 || offset < directoryEnd || offset + size > bytes.byteLength);
-    yield* Effect.filterOrFail(Effect.succeed(badBounds), (index) => index === -1, IconographyError.of({ _tag: 'Unreadable', detail: `invalid ico entry ${badBounds} bounds` }, label));
+    yield* IconographyError.ensure(badBounds === -1, { _tag: 'Unreadable', detail: `invalid ico entry ${badBounds} bounds` }, label);
     const overlaps = pipe(
         nonEmptyEntries,
         Array.sortWith(Struct.get('offset'), Order.Number),
         Array.window(2),
         Array.some(([left, right]) => right.offset < left.offset + left.size),
     );
-    yield* Effect.filterOrFail(Effect.succeed(overlaps), (hasOverlap) => !hasOverlap, IconographyError.of({ _tag: 'Unreadable', detail: 'overlapping ico entries' }, label));
+    yield* IconographyError.ensure(!overlaps, { _tag: 'Unreadable', detail: 'overlapping ico entries' }, label);
     const entries = yield* Effect.forEach(
         nonEmptyEntries,
         ({ width, height, size, offset }, index) => {
             const entry = bytes.subarray(offset, offset + size);
-            const expected = { index, width, height };
+            const expected: EntryBounds = { index, width, height };
             return FastPng.hasPngSignature(entry) ? Png.read(entry, 'ico', label, checkDimension(label, expected)).pipe(Effect.as({ width, height, png: new Uint8Array(entry) })) : decodeBmpEntry(entry, label, expected);
         },
         { concurrency: 'unbounded' },
@@ -165,12 +154,7 @@ const decode = Effect.fn('Ico.decode')(function* (bytes: Uint8Array, subject?: s
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Ico = {
-    Dimension,
-    maxDimension: MAX_DIMENSION,
-    encode,
-    decode,
-} as const;
+const Ico = { Dimension, maxDimension: MAX_DIMENSION, encode, decode } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

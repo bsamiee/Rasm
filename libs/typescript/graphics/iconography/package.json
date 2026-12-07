@@ -18,13 +18,13 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./catalog": "./catalog.ts",
         "./error": "./error.ts",
         "./frame": "./frame.ts",
         "./icns": "./containers/icns.ts",
         "./ico": "./containers/ico.ts",
         "./icon": "./icon.ts",
         "./master": "./master.ts",
-        "./node/catalog": "./node/catalog.ts",
         "./node/icns": "./node/icns.ts",
         "./node/ico": "./node/ico.ts",
         "./node/renderer": "./node/renderer.ts",
@@ -38,13 +38,13 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
+            "./catalog": "./dist/catalog.js",
             "./error": "./dist/error.js",
             "./frame": "./dist/frame.js",
             "./icns": "./dist/containers/icns.js",
             "./ico": "./dist/containers/ico.js",
             "./icon": "./dist/icon.js",
             "./master": "./dist/master.js",
-            "./node/catalog": "./dist/node/catalog.js",
             "./node/icns": "./dist/node/icns.js",
             "./node/ico": "./dist/node/ico.js",
             "./node/renderer": "./dist/node/renderer.js",

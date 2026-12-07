@@ -1,8 +1,8 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, layer as withLayer } from '@effect/vitest';
+import { Catalog } from '@rasm/iconography/catalog';
 import { Icon } from '@rasm/iconography/icon';
 import { Master } from '@rasm/iconography/master';
-import { Catalog } from '@rasm/iconography/node/catalog';
 import { Box } from '@rasm/vector/box';
 import { Effect, FileSystem, Layer, Option, Path } from 'effect';
 import { Digest } from 'effect/crypto';

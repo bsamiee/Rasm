@@ -1,4 +1,4 @@
-import { ErrorReporter, type LogLevel, Option, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Effect, ErrorReporter, type LogLevel, Option, Predicate, Record, Schema, String, Struct } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -26,11 +26,16 @@ class IconographyError extends Schema.TaggedError<IconographyError, { readonly b
         });
     };
 
-    static readonly label = (fallback: string, subject?: string, secondary: Option.Option<string> = Option.none()): string => Option.getOrElse(Option.firstSomeOf([Option.filter(Option.fromUndefinedOr(subject?.trim()), String.isNonEmpty), secondary]), () => fallback);
+    static readonly ensure = (condition: boolean, reason: IconographyError['reason'], subject: string): Effect.Effect<void, IconographyError> => (condition ? Effect.void : IconographyError.of(reason, subject)());
+
+    static readonly label = (fallback: string, subject?: string, ...candidates: readonly Option.Option<string>[]): string => Option.getOrElse(Option.firstSomeOf([Option.filter(Option.fromUndefinedOr(subject?.trim()), String.isNonEmpty), ...candidates]), () => fallback);
 
     // --- [REPORTING]
 
     override readonly [ErrorReporter.severity]: LogLevel.Severity = this.reason._tag === 'Render' ? 'Warn' : 'Info';
+    override get [ErrorReporter.attributes](): Record.ReadonlyRecord<string, unknown> {
+        return { subject: this.subject, reason: this.reason._tag, ...Struct.omit(this.reason, ['_tag']) };
+    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

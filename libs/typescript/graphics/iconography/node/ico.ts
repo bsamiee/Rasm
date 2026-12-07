@@ -13,61 +13,27 @@ const isDimension = Schema.is(IcoCodec.Ico.Dimension);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const frameWithinLimit = Frame.matchOrElse(
-    {
-        Intrinsic: () => true,
-        Contain: ({ width, height }) => width <= IcoCodec.Ico.maxDimension && height <= IcoCodec.Ico.maxDimension,
-    },
-    ({ width }) => width <= IcoCodec.Ico.maxDimension,
-);
-
-const render = Effect.fn('Ico.render')(function* (
-    source: Master | Icon,
-    options?: {
-        readonly sizes?: readonly number[];
-        readonly theme?: Theme;
-        readonly frame?: (size: number) => Frame;
-        readonly dpi?: number;
-        readonly subject?: string;
-    },
-) {
+const render = Effect.fn('Ico.render')(function* (source: Master | Icon, options?: { readonly sizes?: readonly number[]; readonly theme?: Theme; readonly frame?: (size: number) => Frame; readonly dpi?: number; readonly subject?: string }) {
     const renderer = yield* Renderer;
     const { sizes = [16, 32, 48], theme, frame: buildFrame, dpi, subject } = options ?? {};
     const master = Icon.resolve(source);
-    const label = IconographyError.label(
-        'ico',
-        subject,
-        Option.orElse(master.sourcePath, () => master.baseDir),
-    );
-    yield* Effect.filterOrFail(Effect.succeed(sizes), (list) => list.length > 0, IconographyError.of({ _tag: 'Unsupported', detail: 'ico requires at least one size' }, label));
-    yield* Option.match(Array.findFirst(sizes, Predicate.not(isDimension)), {
-        onNone: () => Effect.void,
-        onSome: (invalidSize) => IconographyError.of({ _tag: 'Unsupported', detail: `ico size ${invalidSize} must be an integer in 1..${IcoCodec.Ico.maxDimension}` }, label)(),
-    });
-    const frames = yield* Effect.forEach(Array.dedupe(sizes), (size) =>
-        Effect.try({
-            try: () => buildFrame?.(size) ?? Frame.square(Icon.resolve(source, size), size),
-            catch: IconographyError.of({ _tag: 'Unsupported', detail: `invalid ico frame for ${size}px` }, label),
-        }),
-    );
-    yield* Effect.filterOrFail(Effect.succeed(frames), (list) => list.every(frameWithinLimit), IconographyError.of({ _tag: 'Unsupported', detail: `ico frame exceeds ${IcoCodec.Ico.maxDimension}px` }, label));
-    const renderOptions = {
-        ...(theme === undefined ? {} : { theme }),
-        ...(dpi === undefined ? {} : { dpi }),
+    const label = IconographyError.label('ico', subject, master.sourcePath, master.baseDir);
+    yield* IconographyError.ensure(sizes.length > 0, { _tag: 'Unsupported', detail: 'ico requires at least one size' }, label);
+    yield* Option.match(Array.findFirst(sizes, Predicate.not(isDimension)), { onNone: () => Effect.void, onSome: (invalidSize) => IconographyError.of({ _tag: 'Unsupported', detail: `ico size ${invalidSize} must be an integer in 1..${IcoCodec.Ico.maxDimension}` }, label)() });
+    const frames = yield* Effect.forEach(Array.dedupe(sizes), (size) => Effect.try({ try: () => buildFrame?.(size) ?? Frame.square(Icon.resolve(source, size), size), catch: IconographyError.of({ _tag: 'Unsupported', detail: `invalid ico frame for ${size}px` }, label) }));
+    const withinLimit = (frame: Frame): boolean => {
+        const { width, height } = Frame.viewport(frame, Icon.resolve(source, Option.getOrUndefined(Frame.targetWidth(frame))).size).size;
+        return Math.round(width) <= IcoCodec.Ico.maxDimension && Math.round(height) <= IcoCodec.Ico.maxDimension;
     };
+    yield* IconographyError.ensure(frames.every(withinLimit), { _tag: 'Unsupported', detail: `ico frame exceeds ${IcoCodec.Ico.maxDimension}px` }, label);
+    const renderOptions = { ...(theme === undefined ? {} : { theme }), ...(dpi === undefined ? {} : { dpi }) };
     const pngs = yield* Effect.forEach(frames, (frame) => renderer.png(source, { ...renderOptions, frame }), { concurrency: 'unbounded' });
     return yield* IcoCodec.Ico.encode(pngs, label);
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Ico = {
-    Dimension: IcoCodec.Ico.Dimension,
-    maxDimension: IcoCodec.Ico.maxDimension,
-    encode: IcoCodec.Ico.encode,
-    decode: IcoCodec.Ico.decode,
-    render,
-} as const;
+const Ico = { Dimension: IcoCodec.Ico.Dimension, maxDimension: IcoCodec.Ico.maxDimension, encode: IcoCodec.Ico.encode, decode: IcoCodec.Ico.decode, render } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

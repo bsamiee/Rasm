@@ -1,7 +1,10 @@
 {
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": {
-        "types": ["node"]
+        "types": ["node"],
+        "paths": {
+            "css-tree/dist/csstree.esm": ["./node_modules/@types/css-tree/index.d.ts"]
+        }
     },
     "include": ["**/*.ts"],
     "references": [

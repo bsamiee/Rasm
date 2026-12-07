@@ -10,9 +10,9 @@ const Prefix = Schema.Union([Schema.Literal(''), XmlId]);
 class SpriteRef extends Schema.Opaque<SpriteRef>()(
     Schema.Struct({
         id: XmlId,
-        href: Schema.NonEmptyString,
+        href: Schema.TemplateLiteral(['#', XmlId]),
         viewBox: Schema.NonEmptyString,
-    }),
+    }).check(Schema.makeFilter(({ id, href }) => href === `#${id}` || `href '${href}' must match '#${id}'`)),
 ) {
     // --- [SCHEMAS]
 
