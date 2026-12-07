@@ -1,10 +1,6 @@
 import { type Option, pipe, type Record, Schema, String, Struct } from 'effect';
 import type { ChildProcess } from 'effect/process';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Signal = ChildProcess.Signal;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SIGNALS = {
@@ -51,12 +47,8 @@ const SIGNALS = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Signal = Object.assign(Schema.Literals(Struct.keys(SIGNALS)), {
-    parse: (raw: string): Option.Option<Signal> => pipe(raw, String.trim, String.toUpperCase, (upper) => (upper.startsWith('SIG') ? upper : `SIG${upper}`), decodeSignal),
+    parse: (raw: string): Option.Option<ChildProcess.Signal> => pipe(raw, String.trim, String.toUpperCase, String.replace(/^(?!SIG)/u, 'SIG'), Schema.decodeUnknownOption(Signal)),
 });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeSignal = Schema.decodeUnknownOption(Signal);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
