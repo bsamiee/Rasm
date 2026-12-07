@@ -51,7 +51,8 @@
         "@types/node": "catalog:",
         "@types/npm-package-arg": "catalog:",
         "@typescript/native": "catalog:",
-        "nx": "catalog:"
+        "nx": "catalog:",
+        "typescript": "catalog:"
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",

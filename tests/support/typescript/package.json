@@ -33,6 +33,7 @@
         "@types/node": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",
+        "typescript": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     },

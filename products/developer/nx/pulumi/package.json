@@ -46,7 +46,8 @@
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@types/node": "catalog:"
+        "@types/node": "catalog:",
+        "typescript": "catalog:"
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers"
