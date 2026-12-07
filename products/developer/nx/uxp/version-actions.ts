@@ -7,7 +7,7 @@ import { Uxp } from '#/manifest';
 
 const UxpVersionActions: versionActions['Class'] = versionActions({
     manifests: [Uxp.MANIFEST_FILE],
-    readVersion: (text, file) =>
+    readVersion: ({ text, file }) =>
         Schema.decodeEffect(Uxp.ManifestJson)(text).pipe(
             Effect.mapBoth({
                 onSuccess: ({ version }) => SemVer.format(version),
@@ -15,7 +15,7 @@ const UxpVersionActions: versionActions['Class'] = versionActions({
             }),
         ),
     readRegistry: () => Effect.succeed({ currentVersion: null, logText: 'Adobe Developer Distribution has no read API' }),
-    writeVersion: Effect.fnUntraced(function* (text, next, file) {
+    writeVersion: Effect.fnUntraced(function* ({ text, file }, next) {
         const normalized = yield* versionActions.requireStableSemver(next, file);
         const written = applyEdits(text, modify(text, ['version'], normalized, { formattingOptions: versionActions.detectJsonFormatting(text) }));
         const { version } = yield* Schema.decodeEffect(Uxp.ManifestJson)(written).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode after writing ${normalized}`)));

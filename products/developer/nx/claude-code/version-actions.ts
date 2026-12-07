@@ -84,7 +84,7 @@ const planMarketplaceEdit = (tree: Tree, marketplacePath: string, pluginName: st
 const ClaudeCodeVersionActions = versionActions({
     options: Options,
     manifests: [MANIFEST_FILENAME],
-    readVersion: (text, file) => decodeManifest(text, file).pipe(Effect.map(Struct.get('version'))),
+    readVersion: ({ text, file }) => decodeManifest(text, file).pipe(Effect.map(Struct.get('version'))),
     updateVersion: Effect.fnUntraced(function* ({ actions: { projectGraphNode, releaseGroup }, tree, options, manifestPath, manifestsToUpdate }, newVersion) {
         const version = yield* versionActions.requireStableSemver(newVersion, manifestPath(MANIFEST_FILENAME));
         const edits = yield* Effect.forEach(

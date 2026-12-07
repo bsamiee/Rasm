@@ -13,12 +13,6 @@ type DependencyCollection = Extract<VersionActions['finalConfigForProject']['pre
 
 type VersionActionsConstructor = new (...args: ConstructorParameters<typeof VersionActions>) => VersionActions;
 
-interface JsonFormatting {
-    readonly insertSpaces: boolean;
-    readonly tabSize: number;
-    readonly eol: '\r\n' | '\n';
-}
-
 type ActionEffect<A> = Effect.Effect<A, Error | readonly Error[], NodeServices | Scope.Scope>;
 
 interface ActionsContext<Options> {
@@ -35,10 +29,10 @@ interface VersionActionsSpec<Options> {
     readonly excludeManifestsFromFormatting?: boolean;
     readonly validate?: (context: ActionsContext<Options>) => ActionEffect<void>;
     readonly readSource?: (context: ActionsContext<Options>) => ActionEffect<{ readonly currentVersion: string; readonly manifestPath: string } | null>;
-    readonly readVersion?: (text: string, file: string, context: ActionsContext<Options>) => ActionEffect<string>;
+    readonly readVersion?: (manifest: { readonly text: string; readonly file: string }, context: ActionsContext<Options>) => ActionEffect<string>;
     readonly readRegistry?: (context: ActionsContext<Options>, metadata: Record.ReadonlyRecord<string, unknown>) => ActionEffect<{ readonly currentVersion: string | null; readonly logText: string } | null>;
     readonly updateVersion?: (context: ActionsContext<Options>, newVersion: string) => ActionEffect<readonly string[]>;
-    readonly writeVersion?: (text: string, version: string, file: string, context: ActionsContext<Options>) => ActionEffect<string>;
+    readonly writeVersion?: (manifest: { readonly text: string; readonly file: string }, version: string, context: ActionsContext<Options>) => ActionEffect<string>;
     readonly readDependencies?: (context: ActionsContext<Options>, projectGraph: ProjectGraph) => ActionEffect<readonly ProjectGraphDependency[]>;
     readonly readDependency?: (context: ActionsContext<Options>, projectGraph: ProjectGraph, dependencyProjectName: string) => ActionEffect<{ readonly currentVersion: string | null; readonly dependencyCollection: string | null }>;
     readonly updateDependencies?: (context: ActionsContext<Options>, projectGraph: ProjectGraph, dependenciesToUpdate: Record.ReadonlyRecord<string, string>, resolveVersion?: ResolveVersionForDependency) => ActionEffect<readonly string[]>;
@@ -52,7 +46,7 @@ const ALL_DEPENDENCY_COLLECTIONS: readonly DependencyCollection[] = ['dependenci
 
 const readText = (tree: Tree, file: string) => Effect.fromOption(Option.fromNullishOr(tree.read(file, 'utf-8')), () => new Cause.NoSuchElementError(`${file} does not exist`));
 
-const detectJsonFormatting = (text: string): JsonFormatting => {
+const detectJsonFormatting = (text: string) => {
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
     return Option.fromUndefinedOr(/^(?<indent>[ \t]+)"/mu.exec(text)?.groups?.['indent'] ?? /^[ \t]+(?=\S)/mu.exec(text)?.[0]).pipe(
         Option.match({
@@ -113,8 +107,7 @@ const buildVersionActions = <Options>(spec: VersionActionsSpec<Options>, decode:
                         const existing = candidates.find((file) => tree.exists(file));
                         const discovered = existing === undefined ? candidates : [existing];
                         const manifestsToUpdate = this.#initialized ? this.manifestsToUpdate.map(Struct.get('manifestPath')) : discovered;
-                        const manifestPath = (fallback?: string) => this.manifestsToUpdate[0]?.manifestPath ?? existing ?? (fallback === undefined ? (candidates[0] ?? '') : joinPathFragments(root, fallback));
-                        return operate({ actions: this, tree, options, root, manifestPath, manifestsToUpdate });
+                        return operate({ actions: this, tree, options, root, manifestPath: (fallback) => this.manifestsToUpdate[0]?.manifestPath ?? existing ?? (fallback === undefined ? (candidates[0] ?? '') : joinPathFragments(root, fallback)), manifestsToUpdate });
                     }),
                 ),
             );
@@ -145,7 +138,7 @@ const buildVersionActions = <Options>(spec: VersionActionsSpec<Options>, decode:
                                   return file === ''
                                       ? yield* new Cause.NoSuchElementError(`No manifest configured for ${ctx.actions.projectGraphNode.name}`)
                                       : yield* readText(tree, file).pipe(
-                                            Effect.flatMap((text) => versionReader(text, file, ctx)),
+                                            Effect.flatMap((text) => versionReader({ text, file }, ctx)),
                                             Effect.map((currentVersion) => ({ currentVersion, manifestPath: file })),
                                         );
                               }),
@@ -178,7 +171,7 @@ const buildVersionActions = <Options>(spec: VersionActionsSpec<Options>, decode:
                                       ctx.manifestsToUpdate,
                                       Effect.fnUntraced(function* (file) {
                                           const text = yield* readText(tree, file);
-                                          return { file, text, updated: yield* writer(text, newVersion, file, ctx) };
+                                          return { file, text, updated: yield* writer({ text, file }, newVersion, ctx) };
                                       }),
                                   );
                                   return edits

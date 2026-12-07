@@ -22,8 +22,8 @@ const decodeManifest = (text: string, file: string) => Schema.decodeEffect(Plugi
 const UnrealVersionActions: versionActions['Class'] = versionActions({
     options: Options,
     manifests: (actions, { manifest }) => [manifest ?? `${actions.projectGraphNode.name}.uplugin`],
-    readVersion: (text, file) => Effect.map(decodeManifest(text, file), ({ VersionName }) => VersionName),
-    writeVersion: Effect.fnUntraced(function* (text, newVersion, file) {
+    readVersion: ({ text, file }) => Effect.map(decodeManifest(text, file), ({ VersionName }) => VersionName),
+    writeVersion: Effect.fnUntraced(function* ({ text, file }, newVersion) {
         const { Version } = yield* decodeManifest(text, file);
         const nextBuild = Version + 1;
         const options = { formattingOptions: versionActions.detectJsonFormatting(text) };

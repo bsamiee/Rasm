@@ -6,8 +6,8 @@ import { cmakeLists } from '#/cmake-lists';
 
 const CppVersionActions = versionActions({
     manifests: [cmakeLists.filename],
-    readVersion: (text, file) => cmakeLists.findVersion(text, file).pipe(Effect.map(({ value }) => value)),
-    writeVersion: Effect.fnUntraced(function* (text, newVersion, file) {
+    readVersion: ({ text, file }) => cmakeLists.findVersion(text, file).pipe(Effect.map(({ value }) => value)),
+    writeVersion: Effect.fnUntraced(function* ({ text, file }, newVersion) {
         const version = yield* versionActions.requireStableSemver(newVersion, file).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${file}: project(VERSION) takes major.minor.patch alone, not ${newVersion}`)));
         const { start, end } = yield* cmakeLists.findVersion(text, file);
         return `${text.slice(0, start)}${version}${text.slice(end)}`;

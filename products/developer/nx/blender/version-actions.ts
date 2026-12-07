@@ -39,8 +39,8 @@ const coversPlatforms = (listed: readonly string[] | undefined, required: readon
 const BlenderVersionActions: versionActions['Class'] = versionActions({
     options: Options,
     manifests: (_, { manifest: configured }) => [configured ?? manifest.file],
-    readVersion: (text, file) => Effect.map(manifest.parse(text, file), ({ version }) => version),
-    writeVersion: Effect.fnUntraced(function* (text, version, file) {
+    readVersion: ({ text, file }) => Effect.map(manifest.parse(text, file), ({ version }) => version),
+    writeVersion: Effect.fnUntraced(function* ({ text, file }, version) {
         const { document } = yield* manifest.parse(text, file);
         const updated = patch(text, { ...document, version });
         const verified = yield* manifest.parse(updated, file);

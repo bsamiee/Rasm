@@ -152,7 +152,7 @@ const applyDependencyUpdates = (tree: Tree, manifestsToUpdate: readonly string[]
 const PythonVersionActions: versionActions['Class'] = versionActions({
     manifests: [MANIFEST],
     options: Options,
-    readVersion: (text) => parseManifest(text).pipe(Effect.flatMap(({ project: { version } }) => toSemver(version))),
+    readVersion: ({ text }) => parseManifest(text).pipe(Effect.flatMap(({ project: { version } }) => toSemver(version))),
     readRegistry: Effect.fnUntraced(function* ({ actions, tree, options, root }) {
         const { name } = yield* readManifest(tree, actions.projectGraphNode);
         const cwd = join(tree.root, options.lock === undefined ? root : dirname(options.lock));
@@ -194,7 +194,7 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
             SchemaError: () => Effect.succeed(NONE),
         }),
     ),
-    writeVersion: (text, newVersion) => Effect.all([toPep440(newVersion), parseManifest(text)]).pipe(Effect.map(([version, parsed]) => patch(text, { ...parsed, project: { ...parsed.project, version } }))),
+    writeVersion: ({ text }, newVersion) => Effect.all([toPep440(newVersion), parseManifest(text)]).pipe(Effect.map(([version, parsed]) => patch(text, { ...parsed, project: { ...parsed.project, version } }))),
     updateDependencies: ({ actions, tree, manifestsToUpdate }, projectGraph, dependenciesToUpdate) =>
         Array.match(Record.toEntries(dependenciesToUpdate), {
             onEmpty: () => Effect.succeed(Array.empty<string>()),

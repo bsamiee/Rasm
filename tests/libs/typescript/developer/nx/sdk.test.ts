@@ -16,7 +16,7 @@ import { versionActions } from '@rasm/nx/version-actions';
 import { evaluate } from '@rasm/nx/worker';
 import { it, versionActions as loadVersionActions } from '@rasm/testing/nx';
 import { DateTime, Effect, Option, Schema, SemVer, Stream } from 'effect';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -166,13 +166,8 @@ describe('worker evaluate pool', () => {
     });
 
     it('syncs parent process.env changes to pooled workers and isolates config env mutations across tasks', async ({ workspace, onTestFinished }) => {
-        const previous = env['RASM_WORKER_SYNC_TEST'];
         onTestFinished(() => {
-            if (previous === undefined) {
-                delete env['RASM_WORKER_SYNC_TEST'];
-            } else {
-                env['RASM_WORKER_SYNC_TEST'] = previous;
-            }
+            vi.unstubAllEnvs();
         });
         workspace.write({
             'env-worker.mjs': [
@@ -187,9 +182,9 @@ describe('worker evaluate pool', () => {
         });
         const worker = pathToFileURL(join(workspace.root, 'env-worker.mjs')).href;
 
-        env['RASM_WORKER_SYNC_TEST'] = 'first';
+        vi.stubEnv('RASM_WORKER_SYNC_TEST', 'first');
         const first = await Effect.runPromise(evaluate({ worker, reply: Reply, workspaceRoot: workspace.root, file: 'a/config.mjs', task: { mutate: true } }));
-        env['RASM_WORKER_SYNC_TEST'] = 'second';
+        vi.stubEnv('RASM_WORKER_SYNC_TEST', 'second');
         const second = await Effect.runPromise(evaluate({ worker, reply: Reply, workspaceRoot: workspace.root, file: 'a/config.mjs', task: { mutate: false } }));
 
         expect([first.label, second.label, env['RASM_WORKER_LEAK_TEST']]).toStrictEqual(['first:clean', 'second:clean', undefined]);
@@ -322,8 +317,8 @@ describe(versionActions, () => {
     const CustomActions = versionActions({
         options: Options,
         manifests: (_actions, { file = 'manifest.json' }) => [file],
-        readVersion: (text) => Schema.decodeEffect(Manifest)(text).pipe(Effect.map(({ version }) => version)),
-        writeVersion: (text, next, file) => versionActions.requireStableSemver(next, file).pipe(Effect.map((stable) => text.replace(/"version":\s*"[^"]+"/u, `"version": "${stable}"`))),
+        readVersion: ({ text }) => Schema.decodeEffect(Manifest)(text).pipe(Effect.map(({ version }) => version)),
+        writeVersion: ({ text, file }, next) => versionActions.requireStableSemver(next, file).pipe(Effect.map((stable) => text.replace(/"version":\s*"[^"]+"/u, `"version": "${stable}"`))),
     });
 
     it('reads and updates source manifests with typed options, stable semver validation, and safe defaults', async ({ workspace }) => {
@@ -369,11 +364,11 @@ describe(versionActions, () => {
         const graph = { nodes: { pkg: { name: 'pkg', type: 'lib' as const, data: { root: 'pkg' } } }, dependencies: {} };
         const MultiActions = versionActions({
             manifests: ['first.json', 'second.json'],
-            readVersion: (text) => Schema.decodeEffect(Manifest)(text).pipe(Effect.map(({ version }) => version)),
+            readVersion: ({ text }) => Schema.decodeEffect(Manifest)(text).pipe(Effect.map(({ version }) => version)),
         });
         const EmptyActions = versionActions({
             manifests: null,
-            readVersion: (text) => Schema.decodeEffect(Manifest)(text).pipe(Effect.map(({ version }) => version)),
+            readVersion: ({ text }) => Schema.decodeEffect(Manifest)(text).pipe(Effect.map(({ version }) => version)),
         });
         const empty = await loadVersionActions(EmptyActions, tree, graph, 'pkg');
         const multi = new MultiActions(empty.releaseGroup, graph.nodes.pkg, empty.finalConfigForProject);
