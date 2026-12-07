@@ -1,4 +1,4 @@
-import { overlay } from '@rasm/web-overlay';
+import { Overlay } from '@rasm/web-ui/overlay';
 import type { Data } from 'effect';
 import type { Message } from '#/message';
 import stylesheet from '#/overlay.css?inline';
@@ -6,7 +6,7 @@ import stylesheet from '#/overlay.css?inline';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const mount = (key: string, closing: AbortController, frame: HTMLIFrameElement) => {
-    const panel = overlay({ tag: 'varaq-switcher', surface: 'div', mode: 'closed', css: stylesheet });
+    const panel = Overlay.open({ tag: 'varaq-switcher', surface: 'div', mode: 'closed', css: stylesheet, host: Overlay.webExtension });
     const loaded = Promise.withResolvers<void>();
     const end = (): void => {
         closing.abort();

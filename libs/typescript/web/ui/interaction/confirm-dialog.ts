@@ -5,37 +5,14 @@ import { AlertDialog } from 'effect/ui/kit';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ConfirmDialogProps = Schema.Struct({
-    triggerLabel: Schema.String,
-    title: Schema.String,
-    description: Schema.String,
-    confirmLabel: Schema.String,
-    cancelLabel: Schema.String,
-    disabled: Schema.optional(Schema.Boolean),
-    triggerClass: Schema.optional(Schema.String),
-    backdropClass: Schema.optional(Schema.String),
-    viewportClass: Schema.optional(Schema.String),
-    popupClass: Schema.optional(Schema.String),
-    actionsClass: Schema.optional(Schema.String),
-    confirmClass: Schema.optional(Schema.String),
-    cancelClass: Schema.optional(Schema.String),
-});
-
-const ConfirmDialogMessage = UiSchema.TaggedEnum({
-    RequestedOpen: {},
-    RequestedClose: {},
-    ClickedConfirm: {},
-});
-
-const ConfirmDialogEvents = UiSchema.TaggedEnum({
-    Confirmed: {},
-});
+const ConfirmDialogMessage = UiSchema.TaggedEnum({ RequestedOpen: {}, RequestedClose: {}, ClickedConfirm: {} });
+const ConfirmDialogEvents = UiSchema.TaggedEnum({ Confirmed: {} });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ConfirmDialog = Html.component({
     name: 'ConfirmDialog',
-    props: ConfirmDialogProps,
+    props: Schema.Struct({ triggerLabel: Schema.String, title: Schema.String, description: Schema.String, confirmLabel: Schema.String, cancelLabel: Schema.String, disabled: Schema.optional(Schema.Boolean) }),
     model: Schema.Struct({ open: Schema.Boolean }),
     message: ConfirmDialogMessage,
     events: ConfirmDialogEvents,
@@ -50,33 +27,16 @@ const ConfirmDialog = Html.component({
         const { props } = h;
         return AlertDialog(h, {
             props: { open: model.open, forceRenderBackdrop: true },
-            onEmit: {
-                RequestedOpen: () => ConfirmDialogMessage.RequestedOpen(),
-                RequestedClose: () => ConfirmDialogMessage.RequestedClose(),
-                Settled: () => undefined,
+            onEmit: { RequestedOpen: () => ConfirmDialogMessage.RequestedOpen(), RequestedClose: () => ConfirmDialogMessage.RequestedClose(), Settled: () => undefined },
+            view: (dialog) => {
+                const trigger = dialog.trigger(h.button.attrs({ 'data-confirm-dialog-trigger': '', disabled: props.disabled === true ? '' : undefined })).children(props.triggerLabel);
+                const actions = h.div
+                    .attr('data-confirm-dialog-actions', '')
+                    .children(dialog.initialFocus(dialog.close(h.button.attr('data-confirm-dialog-cancel', ''))).children(props.cancelLabel), h.button.attrs({ 'data-confirm-dialog-confirm': '', type: 'button' }).on('click', ConfirmDialogMessage.ClickedConfirm()).children(props.confirmLabel));
+                const popup = dialog.popup(h.div.attr('data-confirm-dialog-popup', '')).children(dialog.title(h.h2).children(props.title), dialog.description(h.p).children(props.description), actions);
+                const portal = dialog.portal(h.div)?.children(dialog.backdrop(h.div.attr('data-confirm-dialog-backdrop', '')), dialog.viewport(h.div.attr('data-confirm-dialog-viewport', '')).children(popup));
+                return h.div.attr('data-confirm-dialog', '').children(trigger, portal);
             },
-            view: (dialog) =>
-                h.div(
-                    dialog.trigger(h.button.class(props.triggerClass).attr('disabled', props.disabled === true ? '' : undefined)).children(props.triggerLabel),
-                    dialog
-                        .portal(h.div)
-                        ?.children(
-                            dialog.backdrop(h.div.class(props.backdropClass)),
-                            dialog
-                                .viewport(h.div.class(props.viewportClass))
-                                .children(
-                                    dialog
-                                        .popup(h.div.class(props.popupClass))
-                                        .children(
-                                            dialog.title(h.h2).children(props.title),
-                                            dialog.description(h.p).children(props.description),
-                                            h.div
-                                                .class(props.actionsClass)
-                                                .children(dialog.initialFocus(dialog.close(h.button.class(props.cancelClass))).children(props.cancelLabel), h.button.class(props.confirmClass).attr('type', 'button').on('click', ConfirmDialogMessage.ClickedConfirm()).children(props.confirmLabel)),
-                                        ),
-                                ),
-                        ),
-                ),
         });
     },
 });

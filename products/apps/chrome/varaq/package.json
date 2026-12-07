@@ -13,7 +13,7 @@
         "@material-symbols/svg-400": "catalog:",
         "@rasm/media": "workspace:*",
         "@rasm/search": "workspace:*",
-        "@rasm/web-overlay": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
         "effect": "catalog:",
         "idb-keyval": "catalog:"
     },

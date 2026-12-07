@@ -3,141 +3,122 @@ import type { View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Checkbox, SortableList, type SortableListAnnouncement } from 'effect/ui/kit';
 import { GripVertical } from 'lucide';
-import { Lucide } from '#/icons/lucide';
+import { Icon } from '#/icon';
 import { ActionMenu } from '#/interaction/action-menu';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Item {
-    readonly id: string;
-    readonly label: string;
+interface ViewOptions<T, Msg, R = never> {
+    readonly items: readonly T[];
+    readonly selected: readonly string[];
+    readonly keyOf: (item: T) => string;
+    readonly labelOf: (item: T) => string;
+    readonly moveLabel: string;
+    readonly disabled?: boolean | undefined;
+    readonly orientation?: 'horizontal' | 'vertical' | undefined;
+    readonly onToggle: (id: string, checked: boolean) => Msg;
+    readonly onReorder: (from: number, to: number) => Msg;
+    readonly onMove: (movedIds: readonly string[], targetId: string) => Msg;
+    readonly renderBulkActions?: ((selected: readonly string[]) => View.Content<Msg, R>) | undefined;
+    readonly renderItem: (item: T) => View.Content<Msg, R>;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const toggleSelection = (selected: readonly string[], id: string, checked: boolean): readonly string[] => (checked ? Array.dedupe([...selected, id]) : selected.filter((entry) => entry !== id));
 
-const pruneSelection = <T extends Item>(selected: readonly string[], items: readonly T[]): readonly string[] => {
-    const valid = new Set(items.map(({ id }) => id));
+const pruneSelection = <T>(selected: readonly string[], items: readonly T[], keyOf: (item: T) => string): readonly string[] => {
+    const valid = new Set(items.map(keyOf));
     return selected.filter((id) => valid.has(id));
 };
 
 const moveByIndex = <T>(items: readonly T[], from: number, to: number): readonly T[] =>
-    from === to || from < 0 || to < 0 || from >= items.length || to >= items.length
-        ? items
-        : Option.match(Array.get(items, from), {
-              onNone: () => items,
-              onSome: (moved) => {
-                  const without = Array.remove(items, from);
-                  return [...without.slice(0, to), moved, ...without.slice(to)];
-              },
-          });
+    Option.liftPredicate(from, (index) => index !== to && index >= 0 && to >= 0 && index < items.length && to < items.length).pipe(
+        Option.flatMap((index) => Array.get(items, index)),
+        Option.match({
+            onNone: () => items,
+            onSome: (moved) => {
+                const without = Array.remove(items, from);
+                return [...without.slice(0, to), moved, ...without.slice(to)];
+            },
+        }),
+    );
 
-const moveSelection = <T extends Item>(items: readonly T[], movedIds: ReadonlySet<string>, targetId: string): readonly T[] => {
-    const targetIndex = items.findIndex(({ id }) => id === targetId);
-    const firstMovedIndex = items.findIndex(({ id }) => movedIds.has(id));
-    if (targetIndex === -1 || firstMovedIndex === -1) {
-        return items;
-    }
-    const [before, after] = Array.splitAt(items, targetIndex + (targetIndex < firstMovedIndex ? 0 : 1));
-    return [...before.filter(({ id }) => !movedIds.has(id)), ...items.filter(({ id }) => movedIds.has(id)), ...after.filter(({ id }) => !movedIds.has(id))];
-};
+const moveSelection = <T>(items: readonly T[], movedIds: ReadonlySet<string>, targetId: string, keyOf: (item: T) => string): readonly T[] =>
+    Option.all([Array.findFirstIndex(items, (item) => keyOf(item) === targetId), Array.findFirstIndex(items, (item) => movedIds.has(keyOf(item)))]).pipe(
+        Option.match({
+            onNone: () => items,
+            onSome: ([targetIndex, firstMovedIndex]) => {
+                const [before, after] = Array.splitAt(items, targetIndex + (targetIndex < firstMovedIndex ? 0 : 1));
+                return [...before.filter((item) => !movedIds.has(keyOf(item))), ...items.filter((item) => movedIds.has(keyOf(item))), ...after.filter((item) => !movedIds.has(keyOf(item)))];
+            },
+        }),
+    );
 
-const formatAnnouncement = (items: readonly Item[], announcement: SortableListAnnouncement | undefined): string => {
-    if (announcement === undefined) {
-        return '';
-    }
-    const label = items.find(({ id }) => id === announcement.id)?.label ?? announcement.id;
-    const position = `position ${announcement.position} of ${announcement.count}.`;
-    return Match.valueTags(announcement, {
-        PickedUp: () => `${label} picked up, ${position} Use arrow keys to move, press again to drop, or Escape to cancel.`,
-        Moved: () => `${label} moved to ${position}`,
-        Dropped: () => `${label} dropped at ${position}`,
-        Cancelled: () => `${label} move cancelled, ${position}`,
+const formatAnnouncement = <T>(items: readonly T[], keyOf: (item: T) => string, labelOf: (item: T) => string, announcement: SortableListAnnouncement | undefined): string =>
+    Option.match(Option.fromUndefinedOr(announcement), {
+        onNone: () => '',
+        onSome: (event) => {
+            const label = Array.findFirst(items, (item) => keyOf(item) === event.id).pipe(
+                Option.map(labelOf),
+                Option.getOrElse(() => event.id),
+            );
+            const position = `position ${event.position} of ${event.count}.`;
+            return Match.valueTags(event, {
+                PickedUp: () => `${label} picked up, ${position} Use arrow keys to move, press again to drop, or Escape to cancel.`,
+                Moved: () => `${label} moved to ${position}`,
+                Dropped: () => `${label} dropped at ${position}`,
+                Cancelled: () => `${label} move cancelled, ${position}`,
+            });
+        },
     });
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const view = <T extends Item, Msg, R = never>(
-    h: Html.H<Msg>,
-    options: {
-        readonly items: readonly T[];
-        readonly selected: readonly string[];
-        readonly moveLabel: string;
-        readonly disabled?: boolean | undefined;
-        readonly orientation?: 'horizontal' | 'vertical' | undefined;
-        readonly classes?:
-            | {
-                  readonly root?: string | undefined;
-                  readonly bulkActions?: string | undefined;
-                  readonly list?: string | undefined;
-                  readonly item?: string | undefined;
-                  readonly checkbox?: string | undefined;
-                  readonly checkboxIndicator?: string | undefined;
-                  readonly handle?: string | undefined;
-                  readonly moveTrigger?: string | undefined;
-                  readonly movePopup?: string | undefined;
-                  readonly moveItem?: string | undefined;
-                  readonly status?: string | undefined;
-              }
-            | undefined;
-        readonly onToggle: (id: string, checked: boolean) => Msg;
-        readonly onReorder: (from: number, to: number) => Msg;
-        readonly onMove: (movedIds: readonly string[], targetId: string) => Msg;
-        readonly renderBulkActions?: ((selected: readonly string[]) => View.Content<Msg, R>) | undefined;
-        readonly renderItem: (item: T) => View.Content<Msg, R>;
-    },
-) => {
-    const { items, selected, moveLabel, disabled, orientation, classes, onToggle, onReorder, onMove, renderBulkActions, renderItem } = options;
-    const selectedSet = new Set(pruneSelection(selected, items));
+const view = <T, Msg, R = never>(h: Html.H<Msg>, options: ViewOptions<T, Msg, R>) => {
+    const { items, selected, keyOf, labelOf, moveLabel, disabled, orientation, onToggle, onReorder, onMove, renderBulkActions, renderItem } = options;
+    const selectedSet = new Set(pruneSelection(selected, items, keyOf));
     const activeSelected = [...selectedSet];
-    return h.div.class(classes?.root).children(
-        activeSelected.length > 0 && renderBulkActions !== undefined ? h.div.class(classes?.bulkActions).children(renderBulkActions(activeSelected)) : undefined,
+    return h.div.attr('data-reorderable', '').children(
+        activeSelected.length > 0 && renderBulkActions !== undefined ? h.div.attr('data-reorderable-bulk', '').children(renderBulkActions(activeSelected)) : undefined,
         SortableList(h, {
-            props: { items: items.map(({ id }) => id), disabled, orientation },
+            props: { items: items.map(keyOf), disabled, orientation },
             onEmit: ({ from, to }) => onReorder(from, to),
             view: (sortable) =>
                 h.div(
-                    sortable.list(h.ul.class(classes?.list)).children(
+                    sortable.list(h.ul.attr('data-reorderable-list', '')).children(
                         items.map((item) => {
-                            const isSelected = selectedSet.has(item.id);
-                            const moved = isSelected ? selectedSet : new Set([item.id]);
-                            return sortable.item({ element: h.li.class(classes?.item).key(item.id), id: item.id }).children(
+                            const id = keyOf(item);
+                            const label = labelOf(item);
+                            const isSelected = selectedSet.has(id);
+                            const moved = isSelected ? selectedSet : new Set([id]);
+                            return sortable.item({ element: h.li.attr('data-reorderable-item', '').key(id), id }).children(
                                 Checkbox(h, {
-                                    key: `select-${item.id}`,
+                                    key: `select-${id}`,
                                     props: { checked: isSelected, disabled },
-                                    onEmit: { Toggled: ({ checked }) => onToggle(item.id, checked) },
-                                    view: (checkbox) => checkbox.root(h.button.class(classes?.checkbox).attr('aria-label', `Select ${item.label}`)).children(checkbox.indicator(h.span.class(classes?.checkboxIndicator))),
+                                    onEmit: { Toggled: ({ checked }) => onToggle(id, checked) },
+                                    view: (cb) => cb.root(h.button.attrs({ 'data-reorderable-checkbox': '', 'aria-label': `Select ${label}` })).children(cb.indicator(h.span.attr('data-reorderable-checkbox-indicator', ''))),
                                 }),
                                 sortable
-                                    .handle({ element: h.button.class(classes?.handle), id: item.id })
-                                    .attr('aria-label', `Reorder ${item.label}`)
-                                    .children(Lucide(h, GripVertical, { size: 16 })),
+                                    .handle({ element: h.button.attr('data-reorderable-handle', ''), id })
+                                    .attr('aria-label', `Reorder ${label}`)
+                                    .children(Icon.lucide(h, GripVertical, { size: 16 })),
                                 ActionMenu(h, {
-                                    key: `move-${item.id}`,
-                                    props: {
-                                        label: moveLabel,
-                                        ariaLabel: `${moveLabel} ${item.label}`,
-                                        items: items.map((target) => ({ value: target.id, label: target.label, disabled: moved.has(target.id) })),
-                                        disabled,
-                                        triggerClass: classes?.moveTrigger,
-                                        popupClass: classes?.movePopup,
-                                        itemClass: classes?.moveItem,
-                                    },
+                                    key: `move-${id}`,
+                                    props: { label: moveLabel, ariaLabel: `${moveLabel} ${label}`, items: items.map((target) => ({ value: keyOf(target), label: labelOf(target), disabled: moved.has(keyOf(target)) })), disabled },
                                     onEmit: { Picked: ({ value }) => onMove([...moved], value) },
                                 }),
                                 renderItem(item),
                             );
                         }),
                     ),
-                    sortable.status(h.div.class(classes?.status)).children(formatAnnouncement(items, sortable.announcement)),
+                    sortable.status(h.div.attr('data-reorderable-status', '')).children(formatAnnouncement(items, keyOf, labelOf, sortable.announcement)),
                 ),
         }),
     );
 };
 
-const Reorderable = { toggleSelection, pruneSelection, moveByIndex, moveSelection, view } as const;
+const Reorderable = { toggleSelection, pruneSelection, moveByIndex, moveSelection, formatAnnouncement, view } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-ui",
     "version": "0.1.0",
-    "description": "Web UI design tokens, Lucide and SVG sprite icon rendering, schema validation, interactive patterns, and accessibility testing over effect/ui",
+    "description": "Web UI design tokens, Shadow DOM overlays, Lucide and SVG sprite icons, schema forms, and accessible interactive patterns over effect/ui",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -11,6 +11,7 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
+        "*.css",
         "styles/*.css"
     ],
     "type": "module",
@@ -18,72 +19,53 @@
         "./styles/*.css"
     ],
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#/*.css": "./*.css"
     },
     "exports": {
-        "./icons/lucide": "./icons/lucide.ts",
-        "./icons/sprite": "./icons/sprite.ts",
+        "./form": "./form.ts",
+        "./icon": "./icon.ts",
         "./interaction/action-menu": "./interaction/action-menu.ts",
         "./interaction/confirm-dialog": "./interaction/confirm-dialog.ts",
-        "./interaction/observer": "./interaction/observer.ts",
         "./interaction/reorderable": "./interaction/reorderable.ts",
+        "./overlay": "./overlay.ts",
+        "./overlay.css": "./overlay.css",
         "./styles/kit.css": "./styles/kit.css",
         "./styles/reset.css": "./styles/reset.css",
-        "./styles/theme": "./styles/theme.ts",
         "./styles/tokens.css": "./styles/tokens.css",
-        "./testing/axe": "./testing/axe.ts",
-        "./testing/html-validate": "./testing/html-validate.ts",
-        "./validation/schema": "./validation/schema.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
         "imports": {
-            "#/*": "./dist/*.js"
+            "#/*": "./dist/*.js",
+            "#/*.css": "./*.css"
         },
         "exports": {
-            "./icons/lucide": "./dist/icons/lucide.js",
-            "./icons/sprite": "./dist/icons/sprite.js",
+            "./form": "./dist/form.js",
+            "./icon": "./dist/icon.js",
             "./interaction/action-menu": "./dist/interaction/action-menu.js",
             "./interaction/confirm-dialog": "./dist/interaction/confirm-dialog.js",
-            "./interaction/observer": "./dist/interaction/observer.js",
             "./interaction/reorderable": "./dist/interaction/reorderable.js",
+            "./overlay": "./dist/overlay.js",
+            "./overlay.css": "./overlay.css",
             "./styles/kit.css": "./styles/kit.css",
             "./styles/reset.css": "./styles/reset.css",
-            "./styles/theme": "./dist/styles/theme.js",
             "./styles/tokens.css": "./styles/tokens.css",
-            "./testing/axe": "./dist/testing/axe.js",
-            "./testing/html-validate": "./dist/testing/html-validate.js",
-            "./validation/schema": "./dist/validation/schema.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
-        "@rasm/color": "workspace:*",
+        "@rasm/iconography": "workspace:*",
         "lucide": "catalog:"
     },
     "devDependencies": {
-        "axe-core": "catalog:",
+        "@types/chrome": "catalog:",
         "effect": "catalog:",
-        "html-validate": "catalog:",
-        "vitest": "catalog:"
+        "vite": "catalog:"
     },
     "peerDependencies": {
-        "axe-core": "catalog:peers",
-        "effect": "catalog:peers",
-        "html-validate": "catalog:peers",
-        "vitest": "catalog:peers"
-    },
-    "peerDependenciesMeta": {
-        "axe-core": {
-            "optional": true
-        },
-        "html-validate": {
-            "optional": true
-        },
-        "vitest": {
-            "optional": true
-        }
+        "effect": "catalog:peers"
     },
     "engines": {
         "node": ">=27.0.0-0"

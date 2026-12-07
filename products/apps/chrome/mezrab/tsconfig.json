@@ -9,7 +9,7 @@
     "include": ["**/*", "_locales/*/messages.json"],
     "references": [
         {
-            "path": "../../../../libs/typescript/web/overlay"
+            "path": "../../../../libs/typescript/web/ui"
         },
         {
             "path": "../../../../libs/typescript/developer/vite"
