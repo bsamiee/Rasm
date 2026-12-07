@@ -4,16 +4,9 @@ import { CloudEventError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface CloudEventInput<T = unknown> {
+interface CloudEventInput<T = unknown> extends Pick<CloudEvent, 'id' | 'source' | 'type'>, Partial<Pick<CloudEvent, 'datacontenttype' | 'dataschema' | 'subject' | 'time'>> {
     readonly specversion?: string | undefined;
-    readonly id: string;
-    readonly source: string;
-    readonly type: string;
-    readonly datacontenttype?: string | undefined;
-    readonly dataschema?: string | undefined;
-    readonly subject?: string | undefined;
-    readonly time?: DateTime.Utc | undefined;
-    readonly extensions?: Readonly<Record<string, CeAttributeValue>> | undefined;
+    readonly extensions?: CloudEvent['extensions'] | undefined;
     readonly data?: T | undefined;
 }
 
@@ -55,18 +48,6 @@ const { uri: URI_PATTERN, uriReference: URI_REFERENCE_PATTERN } = (() => {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const CeString = Schema.String.check(
-    Schema.makeFilter((value) => value.isWellFormed() && !DISALLOWED_CE_STRING.test(value), {
-        title: 'CeString',
-        expected: 'a valid CloudEvents Unicode string without C0/C1 controls, noncharacters, or lone surrogates',
-    }),
-);
-
-const CeInt32 = Schema.Finite.check(Schema.isInt32());
-
-const CeAttributeValue = Schema.Union([Schema.Boolean, CeInt32, CeString, Schema.Uint8Array, Schema.DateTimeUtc]);
-type CeAttributeValue = typeof CeAttributeValue.Type;
-
 class CloudEvent<T = unknown> {
     // --- [CONSTANTS]
 
@@ -76,10 +57,15 @@ class CloudEvent<T = unknown> {
 
     // --- [SCHEMAS]
 
-    static readonly CeString = CeString;
-    static readonly CeNonEmptyString = CeString.check(Schema.isNonEmpty());
+    static readonly CeString = Schema.String.check(
+        Schema.makeFilter((value) => value.isWellFormed() && !DISALLOWED_CE_STRING.test(value), {
+            title: 'CeString',
+            expected: 'a valid CloudEvents Unicode string without C0/C1 controls, noncharacters, or lone surrogates',
+        }),
+    );
+    static readonly CeNonEmptyString = CloudEvent.CeString.check(Schema.isNonEmpty());
     static readonly CeBoolean = Schema.Boolean;
-    static readonly CeInt32 = CeInt32;
+    static readonly CeInt32 = Schema.Finite.check(Schema.isInt32());
     static readonly CeBinary = Schema.Uint8Array;
     static readonly CeBinaryFromBase64 = Schema.Uint8ArrayFromBase64;
     static readonly CeUri = Schema.String.check(Schema.isPattern(URI_PATTERN, { title: 'CeUri', expected: 'a valid RFC 3986 absolute URI' }));
@@ -113,7 +99,7 @@ class CloudEvent<T = unknown> {
             expected: 'a producer CloudEvents attribute name matching ^[a-z][a-z0-9]{0,19}$ excluding data',
         }),
     );
-    static readonly CeAttributeValue = CeAttributeValue;
+    static readonly CeAttributeValue = Schema.Union([CloudEvent.CeBoolean, CloudEvent.CeInt32, CloudEvent.CeString, CloudEvent.CeBinary, Schema.DateTimeUtc]);
 
     // --- [PREDICATES]
 
@@ -264,21 +250,10 @@ class CloudEvent<T = unknown> {
     readonly dataschema: string | undefined;
     readonly subject: string | undefined;
     readonly time: DateTime.Utc | undefined;
-    readonly extensions: Readonly<Record<string, CeAttributeValue>>;
+    readonly extensions: Readonly<Record<string, typeof CloudEvent.CeAttributeValue.Type>>;
     readonly #data: Option.Option<T>;
 
-    private constructor(fields: {
-        readonly specversion: typeof SPEC_VERSION;
-        readonly id: string;
-        readonly source: string;
-        readonly type: string;
-        readonly datacontenttype: string | undefined;
-        readonly dataschema: string | undefined;
-        readonly subject: string | undefined;
-        readonly time: DateTime.Utc | undefined;
-        readonly extensions: Readonly<Record<string, CeAttributeValue>>;
-        readonly data: Option.Option<T>;
-    }) {
+    private constructor(fields: Pick<CloudEvent, Exclude<keyof CloudEventInput, 'data'>> & { readonly data: Option.Option<T> }) {
         this.specversion = fields.specversion;
         this.id = fields.id;
         this.source = fields.source;
@@ -305,13 +280,13 @@ class CloudEvent<T = unknown> {
         return this.#data;
     }
 
-    extension(name: string): Option.Option<CeAttributeValue> {
+    extension(name: string) {
         return Record.get(this.extensions, name);
     }
 
     // --- [TRANSITIONS]
 
-    withExtensions(additions: Readonly<Record<string, CeAttributeValue>>): Result.Result<CloudEvent<T>, CloudEventError> {
+    withExtensions(additions: CloudEvent['extensions']): Result.Result<CloudEvent<T>, CloudEventError> {
         return Result.map(validateExtensions(additions), (validated) => this.#with(this.#data, { extensions: { ...this.extensions, ...validated } }));
     }
 
@@ -331,7 +306,7 @@ class CloudEvent<T = unknown> {
         return this.#with<never>(Option.none());
     }
 
-    #with<U>(data: Option.Option<U>, overrides: { readonly datacontenttype?: string | undefined; readonly extensions?: Readonly<Record<string, CeAttributeValue>> | undefined } = {}): CloudEvent<U> {
+    #with<U>(data: Option.Option<U>, overrides: { readonly datacontenttype?: CloudEvent['datacontenttype']; readonly extensions?: CloudEvent['extensions'] | undefined } = {}): CloudEvent<U> {
         return new CloudEvent<U>({
             specversion: this.specversion,
             id: this.id,
@@ -354,7 +329,7 @@ const encodeJsonOption = Schema.encodeUnknownOption(Schema.fromJsonString(Schema
 
 const isValidDataContentType = (value: string): boolean => CloudEvent.isValidCeString(value) && MEDIA_TYPE_PATTERN.test(CloudEvent.mediaTypeEssence(value));
 
-const validateExtensions = (extensions: Readonly<Record<string, CeAttributeValue>>): Result.Result<Readonly<Record<string, CeAttributeValue>>, CloudEventError> =>
+const validateExtensions = (extensions: CloudEvent['extensions']) =>
     Result.all(
         Record.map(extensions, (value, key) =>
             Match.value({ key, value }).pipe(

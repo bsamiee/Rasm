@@ -248,21 +248,21 @@ const decodeProtoAttribute = (entry: unknown, key: string): Result.Result<CloudE
     if (!isPlainRecord(entry) || !isProtoAttr(entry['attr'])) {
         return Result.fail(CloudEventError.invalidAttribute(key, 'unsupported or malformed protobuf attribute value')());
     }
-    return ProtoAttr.match(entry['attr'], {
-        ce_boolean: ({ value }) => Result.succeed<CloudEvent['extensions'][string]>(value),
-        ce_integer: ({ value }) => Result.succeed<CloudEvent['extensions'][string]>(value),
-        ce_string: ({ value }) => Result.succeed<CloudEvent['extensions'][string]>(value),
-        ce_bytes: ({ value }) => Result.succeed<CloudEvent['extensions'][string]>(value),
-        ce_uri: ({ value }) => (CloudEvent.isValidUri(value) ? Result.succeed<CloudEvent['extensions'][string]>(value) : Result.fail(CloudEventError.invalidAttribute(key, 'must be a valid RFC 3986 absolute URI')())),
-        ce_uri_ref: ({ value }) => (CloudEvent.isValidUriReference(value) ? Result.succeed<CloudEvent['extensions'][string]>(value) : Result.fail(CloudEventError.invalidAttribute(key, 'must be a non-empty RFC 3986 URI-reference')())),
-        ce_timestamp: ({ value: { seconds: rawSeconds, nanos } }) => {
-            const seconds = Predicate.isBigInt(rawSeconds) ? Number(rawSeconds) : rawSeconds;
-            if (!Number.isSafeInteger(seconds) || seconds < PROTO_TIMESTAMP_SECONDS.min || seconds > PROTO_TIMESTAMP_SECONDS.max || !Number.isInteger(nanos) || nanos < 0 || nanos > 999_999_999) {
-                return Result.fail(CloudEventError.invalidAttribute(key, 'invalid protobuf Timestamp seconds or nanos')());
-            }
-            return Result.fromOption(DateTime.make(seconds * 1000 + Math.trunc(nanos / 1_000_000)), CloudEventError.invalidAttribute(key, 'protobuf Timestamp out of range'));
+    return ProtoAttr.matchOrElse(
+        entry['attr'],
+        {
+            ce_uri: ({ value }) => (CloudEvent.isValidUri(value) ? Result.succeed(value) : Result.fail(CloudEventError.invalidAttribute(key, 'must be a valid RFC 3986 absolute URI')())),
+            ce_uri_ref: ({ value }) => (CloudEvent.isValidUriReference(value) ? Result.succeed(value) : Result.fail(CloudEventError.invalidAttribute(key, 'must be a non-empty RFC 3986 URI-reference')())),
+            ce_timestamp: ({ value: { seconds: rawSeconds, nanos } }) => {
+                const seconds = Predicate.isBigInt(rawSeconds) ? Number(rawSeconds) : rawSeconds;
+                if (!Number.isSafeInteger(seconds) || seconds < PROTO_TIMESTAMP_SECONDS.min || seconds > PROTO_TIMESTAMP_SECONDS.max || !Number.isInteger(nanos) || nanos < 0 || nanos > 999_999_999) {
+                    return Result.fail(CloudEventError.invalidAttribute(key, 'invalid protobuf Timestamp seconds or nanos')());
+                }
+                return Result.fromOption(DateTime.make(seconds * 1000 + Math.trunc(nanos / 1_000_000)), CloudEventError.invalidAttribute(key, 'protobuf Timestamp out of range'));
+            },
         },
-    });
+        ({ value }) => Result.succeed(value),
+    );
 };
 
 const toProtoEventObject = (event: CloudEvent): Result.Result<Record<string, unknown>, CloudEventError> => {

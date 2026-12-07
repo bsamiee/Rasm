@@ -19,15 +19,8 @@ interface DefineOptions<Type extends string, DataSchema extends SyncSchema, ExtS
     readonly source?: string | undefined;
 }
 
-interface DecodedEvent<Type extends string, Data, Ext> {
+interface DecodedEvent<Type extends string, Data, Ext> extends Pick<CloudEvent, 'id' | 'source' | 'specversion' | 'datacontenttype' | 'dataschema' | 'subject' | 'time'> {
     readonly type: Type;
-    readonly id: string;
-    readonly source: string;
-    readonly specversion: typeof CloudEvent.SPEC_VERSION;
-    readonly datacontenttype: string | undefined;
-    readonly dataschema: string | undefined;
-    readonly subject: string | undefined;
-    readonly time: DateTime.Utc | undefined;
     readonly data: Data;
     readonly extensions: Ext;
     readonly envelope: CloudEvent<Data>;

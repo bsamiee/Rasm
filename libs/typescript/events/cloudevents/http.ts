@@ -1,4 +1,4 @@
-import { ByteSize, Effect, Match, Option, pipe, Predicate, Record, type Redacted, Result, type SchemaAST, Stream, String } from 'effect';
+import { ByteSize, Effect, Match, Option, pipe, Predicate, type Redacted, Result, type SchemaAST, Stream, String, Struct } from 'effect';
 import { Sse } from 'effect/encoding';
 import { FetchHttpClient, Headers, HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse, HttpIncomingMessage, HttpRouter, HttpServerError, HttpServerRequest, HttpServerResponse, HttpStatus, Url } from 'effect/http';
 import { ProtocolBinding } from '#/binding';
@@ -9,12 +9,9 @@ import { EventFormat } from '#/format';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type HttpFormatName = 'json' | 'protobuf';
+type HttpFormatName = (typeof FORMAT_NAMES)[number];
 type CatalogDefinitions = Parameters<typeof EventCatalog.make>[0];
 type CatalogHandlers<Defs extends CatalogDefinitions> = Parameters<EventCatalog<Defs>['handle']>[0];
-type CatalogHandlerEffect<Handlers, Keys extends PropertyKey> = {
-    [K in Keys & keyof Handlers]: Handlers[K] extends (...args: never) => infer Out ? Out : never;
-}[Keys & keyof Handlers];
 
 interface EncodeRequestOptions {
     readonly method?: 'POST' | 'PUT' | 'PATCH' | undefined;
@@ -44,17 +41,11 @@ interface AbuseProtectionOptions<ECallback = never, RCallback = never> {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const FORMATS = {
-    json: EventFormat.json,
-    protobuf: EventFormat.protobuf,
-} as const satisfies Record<HttpFormatName, typeof EventFormat.json | typeof EventFormat.protobuf>;
+const FORMAT_NAMES = ['json', 'protobuf'] as const;
+const FORMATS = Struct.pick(EventFormat, FORMAT_NAMES);
 
-const SUPPORTED_MEDIA_TYPES = Record.values(FORMATS)
-    .map((format) => format.mediaType)
-    .join(', ');
-const SUPPORTED_BATCH_MEDIA_TYPES = Record.values(FORMATS)
-    .map((format) => format.batchMediaType)
-    .join(', ');
+const SUPPORTED_MEDIA_TYPES = FORMAT_NAMES.map((format) => FORMATS[format].mediaType).join(', ');
+const SUPPORTED_BATCH_MEDIA_TYPES = FORMAT_NAMES.map((format) => FORMATS[format].batchMediaType).join(', ');
 const UNSIGNED_INT_PATTERN = /^\d+$/u;
 const POSITIVE_INT_PATTERN = /^[1-9]\d*$/u;
 const INVALID_ORIGIN_PATTERN = /[\s,]/u;
@@ -364,8 +355,8 @@ const route = <const Defs extends CatalogDefinitions, Handlers extends CatalogHa
         readonly uninterruptible?: boolean | undefined;
         readonly redactedParams?: readonly string[] | undefined;
     },
-): HttpRouter.Route<HttpServerError.HttpServerError | CloudEventError | Effect.Error<CatalogHandlerEffect<Handlers, Defs[number]['type']>>, Exclude<Effect.Services<CatalogHandlerEffect<Handlers, Defs[number]['type']>>, HttpRouter.Provided>> => {
-    const dispatch = catalog.handle(handlers, options?.parseOptions);
+) => {
+    const dispatch = catalog.handle<Handlers>(handlers, options?.parseOptions);
     const decodeOptions = options?.maxBodySize === undefined ? undefined : { maxBodySize: options.maxBodySize };
     return HttpRouter.route(
         'POST',
