@@ -15,24 +15,19 @@ interface Unit {
     readonly word: Span;
     readonly face: Face;
 }
-interface Pair {
-    readonly text: string;
-    readonly preceding: Unit;
-    readonly following: Unit;
-    readonly left: Profile;
-    readonly right: Profile;
-    readonly side: 'left' | 'right';
-    readonly stated: number;
-    readonly scale: number;
-}
-interface Calibration {
-    readonly fit: Option.Option<{ readonly pairs: number; readonly residual: number }>;
-    readonly kern: (pair: Pair, settings: Kerning) => Option.Option<{ readonly kerning: number; readonly rise: number }>;
-}
 interface ScriptKerning {
     readonly units: (text: string, word: Span) => readonly Span[];
     readonly separators: RegExp;
-    readonly calibrate: (face: Face) => Effect.Effect<Calibration, TypographyError>;
+    readonly calibrate: (face: Face) => Effect.Effect<
+        {
+            readonly fit: Option.Option<{ readonly pairs: number; readonly residual: number }>;
+            readonly kern: (
+                pair: { readonly text: string; readonly preceding: Unit; readonly following: Unit; readonly left: Profile; readonly right: Profile; readonly side: 'left' | 'right'; readonly stated: number; readonly scale: number },
+                settings: Kerning,
+            ) => Option.Option<{ readonly kerning: number; readonly rise: number }>;
+        },
+        TypographyError
+    >;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

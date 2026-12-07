@@ -8,14 +8,10 @@ import { Profile } from '#/shaping/profile';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Span } from '#/text/span';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Pair = Parameters<Effect.Success<ReturnType<ScriptKerning['calibrate']>>['kern']>[0];
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LONE_PUNCTUATION = /^\p{P}$/u;
-const DUAL_CACHE = new Map<'dual', readonly string[]>();
+const LETTERS = new WeakMap<JoiningType, readonly string[]>();
 const BY_FIT = Order.mapInput(Order.Tuple([Order.Number, Order.flip(Order.Number)]), ({ gap, rise }: { readonly gap: number; readonly rise: number }) => [gap - Math.abs(rise), Math.abs(rise)] as const);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -48,50 +44,41 @@ class Joining extends Schema.Class<Joining, { readonly brand: unique symbol }>('
                 .map(([start, end]) => Span.make({ start, end }))
                 .filter((span, at) => at % 2 === 1 || LONE_PUNCTUATION.test(span.slice(text))),
         separators: /^[\p{Zs}\u{200C}]?$/u,
-        calibrate: (face) => {
-            const draws = dualJoining().some((letter) => {
-                const single = face.draws(letter) ? new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter })).glyphs.map(Struct.get('glyph'))) : undefined;
-                const triple = single === undefined ? undefined : new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(3) })).glyphs.map(Struct.get('glyph')));
-                return single !== undefined && triple !== undefined && !triple.isSubsetOf(single);
-            });
-            return draws ? Effect.succeed({ fit: Option.none(), kern: (pair, { joins }) => joins.kern(pair) }) : TypographyError.unsupported(`Perso-Arabic joins of ${Option.getOrElse(Option.firstSomeOf([face.postscriptName, face.fullName, face.family]), () => 'unnamed face')}`);
-        },
+        calibrate: (face) =>
+            LETTERS.getOrInsertComputed(JoiningType.DualJoining, (type) =>
+                Array.unfold(CodePointMapData8.createJoiningType().iterRangesForValue(type.toIntegerValue()), (ranges) => {
+                    const next = ranges.next();
+                    return next.done ? Option.none() : Option.some([next, ranges] as const);
+                })
+                    .flatMap(({ start, end }) => (start <= end ? Array.range(start, end) : []))
+                    .map((point) => String.fromCodePoint(point))
+                    .filter((letter) => Option.contains(ScriptFamily.of(letter), 'perso-arabic')),
+            ).some((letter) => face.draws(letter) && !new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(3) })).glyphs.map(Struct.get('glyph'))).isSubsetOf(new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter })).glyphs.map(Struct.get('glyph')))))
+                ? Effect.succeed({ fit: Option.none(), kern: (pair, { joins }) => joins.kern(pair) })
+                : TypographyError.unsupported(`Perso-Arabic joins of ${Option.getOrElse(Option.firstSomeOf([face.postscriptName, face.fullName, face.family]), () => 'unnamed face')}`),
     };
 
-    kern(pair: Pair) {
-        return LONE_PUNCTUATION.test(pair.following.span.slice(pair.text)) ? Option.none() : this.#kernJoin(pair);
-    }
-
-    #kernJoin({ text, preceding, following, left, right, side, stated, scale }: Pair) {
-        const named = { following: new Set(Array.take(ArabicJoins.groups(text.slice(following.span.start, following.word.end)), 2).map(Struct.get('group'))), preceding: new Set(Array.takeRight(ArabicJoins.groups(preceding.span.slice(text)), 1).map(Struct.get('group'))) };
-        const { boundary, correction } = Array.findFirst(this.rows, (row) => !named[row.side].isDisjointFrom(new Set(row.groups))).pipe(Option.getOrElse(() => this.fallback));
-        const { ascender, descender } = preceding.face.metrics.extents.horizontal;
-        const limit = { slant: boundary.slant * scale, top: Option.getOrElse(boundary.top, () => ascender) * scale, foot: Option.getOrElse(boundary.foot, () => descender) * scale };
-        const [placedLeft, placedRight] = side === 'right' ? [left.bound('right', limit), right] : [left, right.bound('left', limit)];
-        const reach = Math.round(this.rise * left.bandsPerEm);
-        const fits = Array.filterMap(Array.range(-reach, reach), (lift) => {
-            const gaps = [...Profile.measureGaps(placedLeft, placedRight, { following: side, rise: lift }).values()];
-            return Array.isArrayNonEmpty(gaps) ? Result.succeed({ gap: Array.min(gaps, Order.Number), rise: lift / left.bandsPerEm }) : Result.failVoid;
-        });
-        return Option.liftPredicate(fits, Array.isArrayNonEmpty).pipe(
-            Option.map(Array.max(BY_FIT)),
-            Option.map(({ gap, rise }) => ({ kerning: Math.min(-correction - gap, stated), rise })),
+    kern({ text, preceding, following, left, right, side, stated, scale }: Parameters<Effect.Success<ReturnType<ScriptKerning['calibrate']>>['kern']>[0]) {
+        return Option.liftPredicate(following.span.slice(text), (unit) => !LONE_PUNCTUATION.test(unit)).pipe(
+            Option.flatMap(() => {
+                const named = { following: new Set(Array.take(ArabicJoins.groups(text.slice(following.span.start, following.word.end)), 2).map(Struct.get('group'))), preceding: new Set(Array.takeRight(ArabicJoins.groups(preceding.span.slice(text)), 1).map(Struct.get('group'))) };
+                const { boundary, correction } = Array.findFirst(this.rows, (row) => !named[row.side].isDisjointFrom(new Set(row.groups))).pipe(Option.getOrElse(() => this.fallback));
+                const { ascender, descender } = preceding.face.metrics.extents.horizontal;
+                const limit = { slant: boundary.slant * scale, top: Option.getOrElse(boundary.top, () => ascender) * scale, foot: Option.getOrElse(boundary.foot, () => descender) * scale };
+                const [placedLeft, placedRight] = side === 'right' ? [left.bound('right', limit), right] : [left, right.bound('left', limit)];
+                const reach = Math.round(this.rise * left.bandsPerEm);
+                const fits = Array.filterMap(Array.range(-reach, reach), (lift) => {
+                    const gaps = [...Profile.measureGaps(placedLeft, placedRight, { following: side, rise: lift }).values()];
+                    return Array.isArrayNonEmpty(gaps) ? Result.succeed({ gap: Array.min(gaps, Order.Number), rise: lift / left.bandsPerEm }) : Result.failVoid;
+                });
+                return Option.liftPredicate(fits, Array.isArrayNonEmpty).pipe(
+                    Option.map(Array.max(BY_FIT)),
+                    Option.map(({ gap, rise }) => ({ kerning: Math.min(-correction - gap, stated), rise })),
+                );
+            }),
         );
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const dualJoining = () =>
-    DUAL_CACHE.getOrInsertComputed('dual', () =>
-        Array.unfold(CodePointMapData8.createJoiningType().iterRangesForValue(JoiningType.DualJoining.toIntegerValue()), (ranges) => {
-            const next = ranges.next();
-            return next.done ? Option.none() : Option.some([next, ranges] as const);
-        })
-            .flatMap(({ start, end }) => (start <= end ? Array.range(start, end) : []))
-            .map((point) => String.fromCodePoint(point))
-            .filter((letter) => Option.contains(ScriptFamily.of(letter), 'perso-arabic')),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
