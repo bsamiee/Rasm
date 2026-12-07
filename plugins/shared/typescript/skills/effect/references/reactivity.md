@@ -46,7 +46,7 @@ Atoms dispose when no component mounts them:
 ## [03]-[UI_BRIDGE]
 
 `UiAtom` in `effect/ui` bridges `effect/reactivity` atoms into `effect/ui` components without third-party UI hooks:
-- `UiAtom.share(atom)` exposes a single atom to a component tree through `shares`, updating subscribed views whenever atom state changes
-- `UiAtom.family(atomFamily)` binds a keyed `Atom.family` into `effect/ui` subscriptions per key
+- `UiAtom.share(atom, { name, schema? })` exposes a single atom to components listing it in `reads` without an ancestor provider
+- `UiAtom.family(family, { name, schema? })` binds a keyed `Atom.family` into `effect/ui` subscriptions per key via `select`
 - `UiAtom` does not dehydrate during SSR (`HtmlServer.renderToHtml`); pass initial data as root `props` (`includeProps: true`, `decodeProps`)
 - SSR root state lives in root `Model` and `shares`; client-only async queries and mutations stay in `AtomHttpApi.Service` or `AtomRpc.Service`

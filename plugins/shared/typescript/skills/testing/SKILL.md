@@ -74,7 +74,7 @@ Assertions compare observed facts against values written in the test:
 - Absence and failure compare against cases (`Option.none()`, `Exit.fail(error)`); `@effect/vitest/utils` (`assertSome`, `assertFailure`) narrows
 - `Effect.flip` returns expected failures; assert `reason._tag` and subject so wrong failures cannot pass
 - `Effect.exit` keeps defects and interruptions for an `Exit` or `Cause` assertion
-- `addEqualityTesters()` registers no tester in 4.1.6, so values `Equal` compares (`HashSet`, `HashMap`) convert to sorted arrays first
+- `addEqualityTesters()` registers no tester in 4.2.1, so values `Equal` compares (`HashSet`, `HashMap`) convert to sorted arrays first
 - `expect.schemaMatching(Schema.toStandardSchemaV1(S))` accepts any value `S` decodes, for a field holding a value of one run (a span's instants)
 
 ## [03]-[TIME]
@@ -112,4 +112,4 @@ Suites are private packages, one per tested project:
 - Manifests name in `devDependencies` every package a suite imports, its product through `workspace:*`
 - `"imports": { "#/*": "./*.ts" }` reaches a suite's own helpers as `#/<file>`, and products import by package name
 - Shared rows and fixtures sit beside their suite (`fixtures.ts`, `rows.ts`); multi-suite harnesses move to a shared test package
-- Files end `.test.ts` for Vitest, `.cases.ts` for workbench scenes, `.workers.test.ts` for workerd, `.spec.ts` for Playwright, `.media.ts` for media
+- Suffixes: `.test.ts` (Node), `.browser.test.ts` (browser), `.workers.test.ts` (workerd), `.cases.ts`, `.spec.ts` (Playwright), `.media.ts`

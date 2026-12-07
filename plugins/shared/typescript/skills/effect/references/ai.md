@@ -63,4 +63,4 @@ Annotations state behavior to MCP clients and model providers, and `annotateMerg
 - Adapters deliver inbound events to `ChatHandler` at least once, `NotAccepted` refusing one and `ChatEvent.dedupeKey` keying deliveries
 - `ChatInteraction.button`, `select`, `modal`, and `command` declare static IDs (`Defer` and `followUp` answer within 3s), bound by `group`
 - Teams and Telegram webhooks require manual-redirect `FetchHttpClient` guards so redirects never leak bearer tokens or bot secrets
-- `ChatTest` supplies a 70-rule adapter conformance suite for validating platform implementations
+- `ChatTest` supplies a 69-rule adapter conformance suite for validating platform implementations
