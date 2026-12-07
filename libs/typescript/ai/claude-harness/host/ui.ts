@@ -225,7 +225,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
                 Option.orElse(() => synced.over),
                 Option.match({ onNone: () => call('theme.clear', plugin, () => $.theme.clear()), onSome: ({ attributes }) => call('theme.set', plugin, () => $.theme.set(attributes)) }),
             );
-            yield* synced.previews.includes(entry) ? Ref.set(themeState, { ...synced, previews: remaining }).pipe(Effect.andThen(Option.contains(Array.last(synced.previews), entry) ? restore : Effect.void)) : Effect.void;
+            yield* Ref.set(themeState, { ...synced, previews: remaining }).pipe(Effect.andThen(Effect.when(restore, Effect.succeed(Option.contains(Array.last(synced.previews), entry)))), Effect.when(Effect.succeed(synced.previews.includes(entry))));
         },
         Effect.uninterruptible,
         themeLock,
@@ -242,9 +242,14 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
             : Effect.gen(function* () {
                   const placed = Array.some(yield* listPanes, ({ id, isPlaced }) => id === pane.id && isPlaced);
                   const settled = PubSub.take(yield* PubSub.subscribe(drawn)).pipe(Effect.repeat({ until: (id) => id === pane.id }));
-                  const settleFirst = placed ? Effect.void : settled.pipe(Effect.andThen(invalidateRender), Effect.andThen(settled));
                   const opened = yield* open;
-                  yield* opened.isPlaced && opened.origin === undefined ? settleFirst.pipe(Effect.andThen(call('ui.scroll', pane.id, () => $.ui.scroll({ ...reveal, in: pane.id }), Struct.get('deny')))) : Effect.void;
+                  yield* settled.pipe(
+                      Effect.andThen(invalidateRender),
+                      Effect.andThen(settled),
+                      Effect.when(Effect.succeed(!placed)),
+                      Effect.andThen(call('ui.scroll', pane.id, () => $.ui.scroll({ ...reveal, in: pane.id }), Struct.get('deny'))),
+                      Effect.when(Effect.succeed(opened.isPlaced && opened.origin === undefined)),
+                  );
                   return opened;
               });
     }, Effect.scoped);
@@ -272,16 +277,20 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
     };
     const drawByComponent = <C extends RenderComponent>(table: ElementMap, held: { readonly [K in C]?: Row<K, S, R> }, state: S, component: C, e: Frozen<RenderInput<C>>, next: RenderNext<C>) => drawRow(table, held[component], state, e, next);
     const draw = Effect.fnUntraced(function* (table: ElementMap, e: Frozen<RenderInput>, next: RenderNext<RenderComponent>) {
-        yield* e.component === 'Placed' && e.props.plugin === plugin
-            ? updatePlacedRow(placedRows, e.props.id, e.requestId, (row) => ({
-                  ...row,
-                  fullscreen: e.surface === 'terminal' ? e.viewport?.isFullscreen === true : row.fullscreen,
-                  onScreen: e.props.onScreen === undefined ? Struct.omit(row.onScreen, [e.surface]) : { ...row.onScreen, [e.surface]: Option.fromNullOr(e.props.onScreen) },
-              }))
-            : Effect.void;
+        yield* Match.value(e).pipe(
+            Match.when({ component: 'Placed', props: { plugin } }, (placed) =>
+                updatePlacedRow(placedRows, placed.props.id, placed.requestId, (row) => ({
+                    ...row,
+                    fullscreen: placed.surface === 'terminal' ? placed.viewport?.isFullscreen === true : row.fullscreen,
+                    onScreen: placed.props.onScreen === undefined ? Struct.omit(row.onScreen, [placed.surface]) : { ...row.onScreen, [placed.surface]: Option.fromNullOr(placed.props.onScreen) },
+                })),
+            ),
+            Match.option,
+            Effect.transposeOption,
+        );
         const own = (e.component !== 'Placed' && e.component !== 'Backdrop') || e.props.plugin === plugin;
         const active = Option.filter(Option.all([render, yield* Ref.get(latest)]), () => own);
-        const announcePane = e.component === 'Pane' ? PubSub.publish(drawn, e.requestId) : Effect.void;
+        const announcePane = PubSub.publish(drawn, e.requestId).pipe(Effect.when(Effect.succeed(e.component === 'Pane')));
         return yield* Option.match(active, {
             onNone: () => call('ui.render', e.requestId, () => next(e)),
             onSome: ([held, current]) =>
@@ -310,10 +319,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
     });
     const pointer = Effect.fnUntraced(function* (e: Frozen<UiPointerInput>, next: Next<'ui.pointer'>) {
         const heard = Option.flatMap(render, (held) => Option.fromUndefinedOr(held.Backdrop?.[e.scene]?.pointer));
-        yield* Option.match(Option.all([heard, yield* Ref.get(latest)]), {
-            onNone: () => Effect.void,
-            onSome: ([handle, current]) => Effect.catchCause(handle(e, current), (cause) => Effect.logWarning('backdrop pointer handler failed', cause).pipe(Effect.annotateLogs({ scene: e.scene }))).pipe(Effect.andThen(invalidateRender)),
-        });
+        yield* Effect.transposeOption(Option.map(Option.all([heard, yield* Ref.get(latest)]), ([handle, current]) => Effect.catchCause(handle(e, current), (cause) => Effect.logWarning('backdrop pointer handler failed', cause).pipe(Effect.annotateLogs({ scene: e.scene }))).pipe(Effect.andThen(invalidateRender))));
         return yield* call('ui.pointer', e.scene, () => next(e));
     });
     const closePane = Effect.fnUntraced(function* (e: Frozen<PaneCloseInput>, next: Next<'ui.close'>) {
@@ -334,7 +340,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
             },
             panes: { open: openPane, close: (pane: PaneCloseArgs) => call('ui.close', pane.id, () => $.ui.close(pane)), list: listPanes },
             placed: {
-                place: (id: string) => call('ui.place', id, () => $.ui.place({ id })).pipe(Effect.tap(({ requestId }) => (requestId === undefined ? Effect.void : updatePlacedRow(placedRows, id, requestId)))),
+                place: (id: string) => call('ui.place', id, () => $.ui.place({ id })).pipe(Effect.tap(({ requestId }) => Effect.transposeOption(Option.map(Option.fromUndefinedOr(requestId), (held) => updatePlacedRow(placedRows, id, held))))),
                 blit: (args: UiBlitArgs) => Effect.asVoid(call('ui.blit', args.key, () => $.ui.blit(args), Struct.get('deny'))),
                 rows: SubscriptionRef.changes(placedRows).pipe(Stream.changes),
             },
