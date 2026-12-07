@@ -103,6 +103,10 @@ class Paper extends Schema.Class<Paper, { readonly brand: unique symbol }>('Pape
         return this.width * this.height;
     }
 
+    weight(gsm: number): number {
+        return (Paper.convert(this.width, 'pt', 'mm') * Paper.convert(this.height, 'pt', 'mm') * gsm) / 1e6;
+    }
+
     get orientation() {
         return ({ [-1]: 'portrait', 0: 'square', 1: 'landscape' } as const)[Order.Number(this.width, this.height)];
     }
