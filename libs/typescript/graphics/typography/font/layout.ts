@@ -1,8 +1,7 @@
 import { Array, Effect, Function, Option, Record, Schema, SchemaGetter, Struct } from 'effect';
-import { type Face, Feature, type FeatureNameIds } from 'harfbuzzjs';
+import { Feature, type FeatureNameIds } from 'harfbuzzjs';
 import { TypographyError } from '#/errors';
 import type { Member } from '#/font/member';
-import type { Names } from '#/font/names';
 import { Tables } from '#/font/tables';
 import type { ShapedText } from '#/shaping/shaped-text';
 
@@ -31,7 +30,30 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
                     Option.filter(({ length }) => length > 0),
                     Option.map(({ offset, length }) => new DataView(buffer.buffer, buffer.byteOffset + offset, length)),
                 );
-                return LayoutTable.literals.flatMap((table) => handle.getTableFeatureTags(table).map((tag, at) => ({ table, tag, lookups: handle.getFeatureLookups(table, at), labels: Option.map(Option.fromUndefinedOr(handle.getFeatureNameIds(table, at)), featureLabels(names, gsub, table, tag, at)) })));
+                return LayoutTable.literals
+                    .flatMap((table) => handle.getTableFeatureTags(table).map((tag, at) => ({ table, tag, at })))
+                    .map(({ table, tag, at }) => ({
+                        table,
+                        tag,
+                        lookups: handle.getFeatureLookups(table, at),
+                        labels: Option.map(Option.fromUndefinedOr(handle.getFeatureNameIds(table, at)), (ids) => ({
+                            ...Record.map(LABELS, (key) => names.findById(ids[key])),
+                            parameters: Array.getSomes(ids.paramUiLabelNameIds.map((id) => names.findById(id))),
+                            characters:
+                                table === 'GSUB' && VARIANT.test(tag)
+                                    ? Option.match(gsub, {
+                                          onNone: Array.empty<string>,
+                                          onSome: (view): readonly string[] => {
+                                              const list = view.getUint16(6);
+                                              const feature = list + view.getUint16(list + 2 + at * 6 + 4);
+                                              const params = feature + view.getUint16(feature);
+                                              const count = view.getUint16(params + 12);
+                                              return count === 0 ? [] : Array.makeBy(count, (index) => String.fromCodePoint(view.getUint16(params + 14 + index * 3) * 0x1_00 + view.getUint8(params + 16 + index * 3)));
+                                          },
+                                      })
+                                    : [],
+                        })),
+                    }));
             },
             catch: TypographyError.unreadable('GSUB FeatureParams'),
         });
@@ -46,8 +68,21 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
         const unlabeled = { ...Record.map(LABELS, () => Option.none<string>()), parameters: Array.empty<string>(), characters: Array.empty<string>() };
         const grouped = Array.groupBy([...records, ...tables.availableFeatures.map((tag) => ({ tag, labels: Option.none() }))], Struct.get('tag'));
         return Layout.make({
-            features: Record.collect(grouped, (tag, rows) => ({ tag, ...Option.getOrElse(Option.firstSomeOf(rows.map(Struct.get('labels'))), Function.constant(unlabeled)), rivals: rivalsOf(substitutions, Record.keys(grouped), tag) })),
-            languageSystems: languageSystems(handle),
+            features: Record.collect(grouped, (tag, rows) => ({
+                tag,
+                ...Option.getOrElse(Option.firstSomeOf(rows.map(Struct.get('labels'))), Function.constant(unlabeled)),
+                rivals: Record.keys(grouped).filter(
+                    (other) =>
+                        other !== tag &&
+                        (EXCLUSIVE.some((group) => group.has(tag) && group.has(other)) ||
+                            (STYLISTIC.test(tag) && STYLISTIC.test(other) && Option.exists(Option.all([Option.fromUndefinedOr(substitutions.get(tag)), Option.fromUndefinedOr(substitutions.get(other))]), ([own, rival]) => !own.coverage.isDisjointFrom(rival.coverage)))),
+                ),
+            })),
+            languageSystems: LayoutTable.literals
+                .flatMap((table) => handle.getTableScriptTags(table).map((script, at) => ({ table, script, at })))
+                .flatMap(({ table, script, at }) =>
+                    [[Option.none<string>(), 0xff_ff] as const, ...handle.getScriptLanguageTags(table, at).map((language, index) => [Option.some(language), index] as const)].map(([language, index]) => ({ table, script, language, features: handle.getLanguageFeatureTags(table, at, index) })),
+                ),
             substitutions,
         });
     });
@@ -71,36 +106,6 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
         return { ...Record.fromEntries(unsets), ...features };
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const featureLabels = (names: Names, gsub: Option.Option<DataView>, table: Layout['languageSystems'][number]['table'], tag: string, at: number) => (ids: FeatureNameIds) => ({
-    ...Record.map(LABELS, (key) => names.findById(ids[key])),
-    parameters: Array.getSomes(ids.paramUiLabelNameIds.map((id) => names.findById(id))),
-    characters: table === 'GSUB' && VARIANT.test(tag) ? Option.match(gsub, { onNone: Array.empty<string>, onSome: (view) => charactersAt(view, at) }) : [],
-});
-const charactersAt = (gsub: DataView, featureIndex: number): readonly string[] => {
-    const list = gsub.getUint16(6);
-    const feature = list + gsub.getUint16(list + 2 + featureIndex * 6 + 4);
-    const params = feature + gsub.getUint16(feature);
-    const count = gsub.getUint16(params + 12);
-    return count === 0
-        ? []
-        : Array.makeBy(count, (index) => {
-              const at = params + 14 + index * 3;
-              return String.fromCodePoint(gsub.getUint16(at) * 0x1_00 + gsub.getUint8(at + 2));
-          });
-};
-const rivalsOf = (substitutions: Layout['substitutions'], tags: readonly string[], tag: string) =>
-    tags.filter(
-        (other) =>
-            other !== tag &&
-            (EXCLUSIVE.some((group) => group.has(tag) && group.has(other)) || (STYLISTIC.test(tag) && STYLISTIC.test(other) && Option.exists(Option.all([Option.fromUndefinedOr(substitutions.get(tag)), Option.fromUndefinedOr(substitutions.get(other))]), ([own, rival]) => !own.coverage.isDisjointFrom(rival.coverage)))),
-    );
-const languageSystems = (handle: Face) =>
-    LayoutTable.literals
-        .flatMap((table) => handle.getTableScriptTags(table).map((script, at) => ({ table, script, at })))
-        .flatMap(({ table, script, at }) => [[Option.none<string>(), 0xff_ff] as const, ...handle.getScriptLanguageTags(table, at).map((language, index) => [Option.some(language), index] as const)].map(([language, index]) => ({ table, script, language, features: handle.getLanguageFeatureTags(table, at, index) })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

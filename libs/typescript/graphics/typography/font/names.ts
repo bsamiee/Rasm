@@ -4,23 +4,17 @@ import type { Face, NameEntry } from 'harfbuzzjs';
 import type { Tables } from '#/font/tables';
 import { Tag } from '#/font/tag';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type NameKind = keyof typeof NAME_IDS;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const [LEADING_ZERO, NON_ALPHANUMERIC, UTF8_ENCODER] = [/^(?<sign>-?)0\./u, /[^A-Za-z0-9]/gu, new TextEncoder()] as const;
-const NAME_IDS = { family: { typographicFamily: 16, family: 1 }, style: { typographicSubfamily: 17, subfamily: 2 }, fullName: { fullName: 4 }, version: { version: 5 }, postscriptName: { postscriptName: 6 }, prefix: { variationsPrefix: 25 } } as const satisfies Record.ReadonlyRecord<
-    string,
-    Record.ReadonlyRecord<string, number>
->;
-const ID_LISTS = Record.map(NAME_IDS, (entries: Record.ReadonlyRecord<string, number>) => Record.values(entries));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Names extends Data.Class<{ readonly handle: Face; readonly entries: readonly NameEntry[] }> {
-    static readonly ids = NAME_IDS;
+    static readonly ids = { family: { typographicFamily: 16, family: 1 }, style: { typographicSubfamily: 17, subfamily: 2 }, fullName: { fullName: 4 }, version: { version: 5 }, postscriptName: { postscriptName: 6 }, prefix: { variationsPrefix: 25 } } as const satisfies Record.ReadonlyRecord<
+        string,
+        Record.ReadonlyRecord<string, number>
+    >;
     static readonly spelled = (value: number) => {
         const fixed = Math.round(value * 2 ** 16);
         const shortest = Array.findFirst(Array.range(0, 16), (places) => Option.liftPredicate(Number.round(value, places), (rounded) => Math.round(rounded * 2 ** 16) === fixed));
@@ -37,8 +31,8 @@ class Names extends Data.Class<{ readonly handle: Face; readonly entries: readon
     );
     static readonly of = (handle: Face) => new Names({ handle, entries: Array.sortWith(handle.listNames(), ({ language }) => language !== 'en', Order.Boolean) });
 
-    find(kind: NameKind) {
-        return Array.findFirst(ID_LISTS[kind], (id: number) => this.findById(id));
+    find(kind: keyof typeof Names.ids) {
+        return Array.findFirst(Record.values<string, number>(Names.ids[kind]), (id) => this.findById(id));
     }
     findById(id: number | undefined) {
         return Array.findFirst(this.entries, ({ nameId, language }) => (nameId === id ? Schema.decodeOption(Schema.NonEmptyString)(this.handle.getName(nameId, language)) : Option.none()));

@@ -12,7 +12,6 @@ type Side = 'left' | 'right';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ORIGIN: Point = [0, 0];
-const TOLERANCE = 0.5;
 const SIDE_SIGN = { left: 1, right: -1 } as const satisfies Record<Side, number>;
 const FOLLOWING_RISE = { left: { lifted: 1, raised: 0 }, right: { lifted: 0, raised: 1 } } as const satisfies Record<Side, { readonly lifted: number; readonly raised: number }>;
 const BAND_BOUNDS = Struct.makeReducer({ left: Number.ReducerMin, right: Number.ReducerMax });
@@ -26,19 +25,52 @@ class OutlineTrace {
     readonly contours: Point[][] = [];
 }
 class Profile extends Data.Class<{ readonly left: ReadonlyMap<number, number>; readonly right: ReadonlyMap<number, number>; readonly advance: number; readonly bandsPerEm: number }> {
-    static readonly traceOutline = (font: Font, glyph: number): readonly (readonly Point[])[] =>
-        OUTLINES.getOrInsertComputed(font, () => new Map()).getOrInsertComputed(glyph, () => {
+    static readonly traceOutline = (font: Font, glyph: number): readonly (readonly Point[])[] => {
+        const funcs = DRAW.getOrInsertComputed('funcs', () => {
+            const created = new DrawFuncs();
+            created.setMoveToFunc((x, y, data) => {
+                Option.match(OutlineTrace.from(data), { onNone: Function.constVoid, onSome: (trace) => trace.contours.push([[x, y]]) });
+            });
+            created.setLineToFunc((x, y, data) => {
+                lastContour(data).pipe(
+                    Option.filter((c) => c.at(-1)?.[0] !== x || c.at(-1)?.[1] !== y),
+                    Option.match({ onNone: Function.constVoid, onSome: (c) => c.push([x, y]) }),
+                );
+            });
+            created.setQuadraticToFunc((cx, cy, x, y, data) => appendCurve(data, [cx, cy], [x, y]));
+            created.setCubicToFunc((...[c1x, c1y, c2x, c2y, x, y, data]) => appendCurve(data, [c1x, c1y], [c2x, c2y], [x, y]));
+            created.setClosePathFunc((data) => {
+                lastContour(data).pipe(
+                    Option.flatMap((c) => Option.all({ c: Option.some(c), s: Option.fromUndefinedOr(c.at(0)), e: Option.fromUndefinedOr(c.at(-1)) })),
+                    Option.filter(({ s, e }) => e[0] !== s[0] || e[1] !== s[1]),
+                    Option.match({ onNone: Function.constVoid, onSome: ({ c, s }) => c.push(s) }),
+                );
+            });
+            return created;
+        });
+        return OUTLINES.getOrInsertComputed(font, () => new Map()).getOrInsertComputed(glyph, () => {
             const trace = new OutlineTrace();
-            font.drawGlyph(glyph, drawFuncs(), trace);
+            font.drawGlyph(glyph, funcs, trace);
             return trace.contours.filter((contour) => contour.length >= 2);
         });
+    };
     static readonly of = (shaped: ShapedText, face: Pick<Face, 'font' | 'unitsPerEm' | 'metrics'>, { bandsPerEm = face.unitsPerEm, scale = 1 }: { readonly bandsPerEm?: number; readonly scale?: number } = {}) => {
         const slant = Math.tan((face.metrics.italicAngle * Math.PI) / 180);
-        const [, glyphHits] = Array.mapAccum(shaped.glyphs, ORIGIN, (pen, { glyph, xAdvance, yAdvance, xOffset, yOffset, scale: stretch }) => {
-            const place = ([x, y]: Point): Point => [((x * stretch + y * slant) / face.unitsPerEm + pen[0] + xOffset) * scale, (y / face.unitsPerEm + pen[1] + yOffset) * scale * bandsPerEm];
-            return [[pen[0] + xAdvance, pen[1] + yAdvance] as const, Profile.traceOutline(face.font, glyph).flatMap((contour) => Array.window(contour.map(place), 2).flatMap(crossings))];
+        const [, segments] = Array.mapAccum(shaped.glyphs, ORIGIN, (pen, placed) => [
+            [pen[0] + placed.xAdvance, pen[1] + placed.yAdvance] as const,
+            Profile.traceOutline(face.font, placed.glyph).flatMap((contour) =>
+                Array.window(
+                    contour.map(([x, y]): Point => [((x * placed.scale + y * slant) / face.unitsPerEm + pen[0] + placed.xOffset) * scale, (y / face.unitsPerEm + pen[1] + placed.yOffset) * scale * bandsPerEm]),
+                    2,
+                ),
+            ),
+        ]);
+        const hits = segments.flat().flatMap(([from, to]) => {
+            const [low, high] = [Math.min(from[1], to[1]), Math.max(from[1], to[1])];
+            const at = (y: number) => from[0] + ((to[0] - from[0]) * (y - from[1])) / (to[1] - from[1]);
+            return low === high ? [crossing(Math.floor(low), from[0], to[0])] : Array.range(Math.floor(low), Math.ceil(high) - 1).map((band) => crossing(band, at(Math.max(low, band)), at(Math.min(high, band + 1))));
         });
-        const reduced = [...Map.groupBy(glyphHits.flat(), Struct.get('band')).entries()].map(([band, rows]) => [band, BAND_BOUNDS.combineAll(rows)] as const);
+        const reduced = [...Map.groupBy(hits, Struct.get('band')).entries()].map(([band, rows]) => [band, BAND_BOUNDS.combineAll(rows)] as const);
         return new Profile({ left: new Map(reduced.map(([band, { left }]) => [band, left])), right: new Map(reduced.map(([band, { right }]) => [band, right])), advance: shaped.advance * scale, bandsPerEm });
     };
     static readonly measureGaps = (left: Profile, right: Profile, { following, rise }: { readonly following: Side; readonly rise: number }): ReadonlyMap<number, number> => {
@@ -59,7 +91,6 @@ class Profile extends Data.Class<{ readonly left: ReadonlyMap<number, number>; r
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const asPoint = ([x = 0, y = 0]: readonly number[]): Point => [x, y];
 const lastContour = (data: unknown): Option.Option<Point[]> => OutlineTrace.from(data).pipe(Option.flatMap((trace) => Option.fromUndefinedOr(trace.contours.at(-1))));
 const appendCurve = (data: unknown, ...controls: readonly Point[]) =>
     lastContour(data).pipe(
@@ -70,46 +101,14 @@ const appendCurve = (data: unknown, ...controls: readonly Point[]) =>
             onSome: ({ points, cursor }) => {
                 const curve = [[cursor[0], cursor[1]], ...controls.map(([x, y]) => [x, y])];
                 points.push(
-                    ...splitByDeviationFromStraightLine(curve, TOLERANCE)
+                    ...splitByDeviationFromStraightLine(curve, 0.5)
                         .slice(1)
-                        .map(flow(evaluate(curve), asPoint)),
+                        .map(flow(evaluate(curve), ([x = 0, y = 0]): Point => [x, y])),
                 );
             },
         }),
     );
 const crossing = (band: number, entry: number, exit: number) => ({ band, left: Math.min(entry, exit), right: Math.max(entry, exit) });
-const crossingBands = (from: Point, to: Point, low: number, high: number) => {
-    const at = (y: number) => from[0] + ((to[0] - from[0]) * (y - from[1])) / (to[1] - from[1]);
-    const [first, last] = [Math.floor(low), Math.ceil(high) - 1];
-    return first <= last ? Array.range(first, last).map((band) => crossing(band, at(Math.max(low, band)), at(Math.min(high, band + 1)))) : [];
-};
-const crossings = ([from, to]: readonly [Point, Point]) => {
-    const [low, high] = [Math.min(from[1], to[1]), Math.max(from[1], to[1])];
-    return low === high ? [crossing(Math.floor(low), from[0], to[0])] : crossingBands(from, to, low, high);
-};
-const drawFuncs = () =>
-    DRAW.getOrInsertComputed('funcs', () => {
-        const funcs = new DrawFuncs();
-        funcs.setMoveToFunc((x, y, data) => {
-            Option.match(OutlineTrace.from(data), { onNone: Function.constVoid, onSome: (trace) => trace.contours.push([[x, y]]) });
-        });
-        funcs.setLineToFunc((x, y, data) => {
-            lastContour(data).pipe(
-                Option.filter((c) => c.at(-1)?.[0] !== x || c.at(-1)?.[1] !== y),
-                Option.match({ onNone: Function.constVoid, onSome: (c) => c.push([x, y]) }),
-            );
-        });
-        funcs.setQuadraticToFunc((cx, cy, x, y, data) => appendCurve(data, [cx, cy], [x, y]));
-        funcs.setCubicToFunc((...[c1x, c1y, c2x, c2y, x, y, data]) => appendCurve(data, [c1x, c1y], [c2x, c2y], [x, y]));
-        funcs.setClosePathFunc((data) => {
-            lastContour(data).pipe(
-                Option.flatMap((c) => Option.all({ c: Option.some(c), s: Option.fromUndefinedOr(c.at(0)), e: Option.fromUndefinedOr(c.at(-1)) })),
-                Option.filter(({ s, e }) => e[0] !== s[0] || e[1] !== s[1]),
-                Option.match({ onNone: Function.constVoid, onSome: ({ c, s }) => c.push(s) }),
-            );
-        });
-        return funcs;
-    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

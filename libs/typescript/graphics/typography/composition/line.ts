@@ -1,7 +1,7 @@
 import { Array, Function, Option, Result, Schema, Struct } from 'effect';
 import { Justification } from '#/composition/justification';
 import { ScriptFamily } from '#/script-families/script-family';
-import { Bidi } from '#/shaping/bidi';
+import { BidiInfo } from '#/shaping/bidi';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Direction } from '#/text/direction';
 import { Span } from '#/text/span';
@@ -36,7 +36,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
         return Math.sumPrecise(this.runs.map(({ shaped }) => shaped.advance));
     }
     get extents() {
-        const visual = Bidi.reorderVisual(this.runs.map(Struct.get('level'))).map((index) => Array.getUnsafe(this.runs, index));
+        const visual = BidiInfo.reorderVisual(this.runs.map(Struct.get('level'))).map((index) => Array.getUnsafe(this.runs, index));
         const [, boxes] = Array.mapAccum(visual, this.offset, (left, { shaped }) => [left + shaped.advance, Option.map(shaped.extents, (box) => ({ ...box, minX: box.minX + left, maxX: box.maxX + left }))] as const);
         return ShapedText.enclose(Array.getSomes(boxes));
     }
@@ -55,7 +55,7 @@ const itemize = (runs: Array.NonEmptyReadonlyArray<Styled>) => {
     const text = placed.map(({ run, span }) => span.slice(run.text)).join('');
     const kerns = placed.flatMap(({ run, span, line }) => run.kerns.filter(({ index }) => span.contains(index)).map((row) => ({ ...row, index: row.index - span.start + line.start })));
     const overrides = Array.filterMap(placed, ({ run, line }) => Option.match(run.direction, { onNone: () => Result.failVoid, onSome: (overriding) => Result.succeed({ span: line, direction: overriding }) }));
-    const bidi = Bidi.resolve(text, Array.headNonEmpty(runs).settings.direction, overrides).resetLine();
+    const bidi = BidiInfo.resolve(text, Array.headNonEmpty(runs).settings.direction, overrides).resetLine();
     const items = Array.flatMap(placed, ({ face, run, settings, span, line }) =>
         Array.map(Array.match(bidi.splitRuns(line), { onEmpty: () => Array.of({ span: line, level: bidi.baseLevel, direction: bidi.base }), onNonEmpty: Function.identity }), ({ span: cut, level, direction }) => {
             const item = Span.make({ start: span.start + cut.start - line.start, end: span.start + cut.end - line.start });

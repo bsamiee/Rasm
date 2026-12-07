@@ -2,7 +2,7 @@ import { Array, Effect, Function, Number, Option, Order, Record, Result, Schema,
 import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, type GlyphPosition, otTagToLanguage, otTagToScript, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Tag } from '#/font/tag';
-import { Bidi } from '#/shaping/bidi';
+import { BidiInfo } from '#/shaping/bidi';
 import { Span } from '#/text/span';
 import { TextStyle } from '#/text/style';
 
@@ -87,7 +87,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             flags: Array.getUnsafe(GLYPH_FLAGS_BY_MASK, info.flags & GlyphFlag.DEFINED),
         }));
         const [first, last] = [infos.at(0)?.cluster ?? 0, infos.at(-1)?.cluster ?? 0];
-        const backward = !vertical && Option.match(direction, { onSome: (given) => given === 'RTL', onNone: () => (first === last ? Bidi.resolve(span.slice(text), Option.none()).base === 'RTL' : first > last) });
+        const backward = !vertical && Option.match(direction, { onSome: (given) => given === 'RTL', onNone: () => (first === last ? BidiInfo.resolve(span.slice(text), Option.none()).base === 'RTL' : first > last) });
         const marked = Option.liftPredicate(style.marks, (marks) => marks.x !== 0 || marks.y !== 0).pipe(
             Option.match({
                 onNone: () => shaped,

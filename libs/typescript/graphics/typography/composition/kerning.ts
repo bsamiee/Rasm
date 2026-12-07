@@ -5,7 +5,7 @@ import type { Face } from '#/font/face';
 import { ScriptKerning } from '#/script-families/kerning';
 import { Joining } from '#/script-families/perso-arabic/joining';
 import { ScriptFamily } from '#/script-families/script-family';
-import { Bidi } from '#/shaping/bidi';
+import { BidiInfo } from '#/shaping/bidi';
 import { Profile } from '#/shaping/profile';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Direction } from '#/text/direction';
@@ -17,7 +17,7 @@ import type { TextStyle } from '#/text/style';
 type Calibration = Effect.Success<ReturnType<ScriptKerning['calibrate']>>;
 type Pair = Parameters<Calibration['kern']>[0];
 type Run = { readonly span: Span; readonly face: Face; readonly settings: TextStyle; readonly size: number };
-type Placed = Pair['preceding'] & { readonly run: number; readonly item: Span; readonly level: number; readonly bidi: Bidi; readonly scriptFamily: Option.Option<ScriptFamily> };
+type Placed = Pair['preceding'] & { readonly run: number; readonly item: Span; readonly level: number; readonly bidi: BidiInfo; readonly scriptFamily: Option.Option<ScriptFamily> };
 type Facing = { readonly preceding: Placed; readonly following: Placed; readonly direction: Direction; readonly scriptFamily: ScriptFamily; readonly size: number };
 type OwnedAt = { readonly at: number; readonly unit: Placed };
 
@@ -46,15 +46,15 @@ class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('
     }
 }
 class Session extends Data.Class<{ readonly text: string; readonly runs: Array.NonEmptyReadonlyArray<Run>; readonly settings: Kerning }> {
-    readonly #bidi = new Map<Direction | undefined, Bidi>();
+    readonly #bidi = new Map<Direction | undefined, BidiInfo>();
     readonly #rewrites = new Map<number, ReturnType<TextStyle['formatDigits']>>();
-    readonly #visuals = new Map<Bidi, { readonly order: readonly number[]; readonly position: ReadonlyMap<number, number>; readonly nearest: Record<'left' | 'right', readonly Option.Option<OwnedAt>[]> }>();
+    readonly #visuals = new Map<BidiInfo, { readonly order: readonly number[]; readonly position: ReadonlyMap<number, number>; readonly nearest: Record<'left' | 'right', readonly Option.Option<OwnedAt>[]> }>();
     readonly #profiles = new Map<string, Profile>();
     readonly #seen = new Map<Face, Set<ScriptFamily>>();
     readonly #kernings = new Map<string, (preceding: Span, following: Span) => number>();
 
     bidi(direction: TextStyle['direction']) {
-        return this.#bidi.getOrInsertComputed(Option.getOrUndefined(direction), () => Bidi.resolve(this.text, direction));
+        return this.#bidi.getOrInsertComputed(Option.getOrUndefined(direction), () => BidiInfo.resolve(this.text, direction));
     }
     rewritten(index: number) {
         return this.#rewrites.getOrInsertComputed(index, () => {
@@ -175,7 +175,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
                 ShapedText.Run.make({
                     text: placed.map(Struct.get('text')).join(''),
                     item: Option.some(Span.make({ start: locate(preceding.run, preceding.item.start), end: locate(following.run, following.item.end) })),
-                    direction: Option.some(Bidi.directionOf(following.level)),
+                    direction: Option.some(BidiInfo.directionOf(following.level)),
                     features: placed.flatMap(({ text, settings, at }) => Record.collect(settings.features, (tag, value) => new Feature(tag, value, at, at + text.length))),
                 }),
             ),
@@ -187,7 +187,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     }
     shape(index: number, span: Span, level: number) {
         const run = Array.getUnsafe(this.runs, index);
-        return ShapedText.of(run.face, ShapedText.Run.make({ text: run.span.slice(this.text), item: Option.some(Span.make({ start: span.start - run.span.start, end: span.end - run.span.start })), direction: Option.some(Bidi.directionOf(level)) }), run.settings);
+        return ShapedText.of(run.face, ShapedText.Run.make({ text: run.span.slice(this.text), item: Option.some(Span.make({ start: span.start - run.span.start, end: span.end - run.span.start })), direction: Option.some(BidiInfo.directionOf(level)) }), run.settings);
     }
 }
 

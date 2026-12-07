@@ -10,7 +10,7 @@ type Row = ReturnType<Names['namedInstance']> & { readonly variations: Record.Re
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Member extends Data.Class<{ readonly index: number; readonly sfnt: unknown; readonly handle: Face; readonly names: Names; readonly axisInfos: readonly AxisInfo[]; readonly base: Row; readonly namedInstances: readonly Row[] }> {
-    static readonly of = (blob: Blob, sfnt: unknown, instances: Tables['fvar']['instance'], index: number) => {
+    static readonly of = (blob: Blob, { sfnt, instances, index }: Pick<Member, 'sfnt' | 'index'> & { readonly instances: Tables['fvar']['instance'] }) => {
         const handle = new Face(blob, index);
         const names = Names.of(handle);
         const axisInfos = Record.values(handle.getAxisInfos()).toSorted((left, right) => left.axisIndex - right.axisIndex);
@@ -27,9 +27,9 @@ class Member extends Data.Class<{ readonly index: number; readonly sfnt: unknown
         });
     };
     static readonly generated = Effect.fnUntraced(function* (members: readonly Member[], wanted: string) {
-        const { prefix, variations: decoded } = yield* Schema.decodeUnknownEffect(Names.Generated)(wanted);
-        const member = yield* Effect.fromOption(Array.findFirst(members, (candidate) => Option.contains(candidate.names.prefix, prefix) && Array.isReadonlyArrayEmpty(Array.difference(Record.keys(decoded), Record.keys(candidate.base.variations)))));
-        return { member, variations: { ...member.base.variations, ...decoded } };
+        const { prefix, variations } = yield* Schema.decodeUnknownEffect(Names.Generated)(wanted);
+        const member = yield* Effect.fromOption(Array.findFirst(members, (candidate) => Option.contains(candidate.names.prefix, prefix) && Array.isReadonlyArrayEmpty(Array.difference(Record.keys(variations), Record.keys(candidate.base.variations)))));
+        return { member, variations: { ...member.base.variations, ...variations } };
     });
 
     get rows(): readonly (Row & { readonly member: Member })[] {

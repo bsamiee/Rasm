@@ -82,50 +82,50 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
                 return yield* exit;
             }),
         );
-    static readonly #read = Effect.fnUntraced(function* ({ data, postscriptName: selection }: FontSource, { coordinates, variations, size }: Instance) {
-        const subject = Option.getOrElse(selection, () => 'default face');
-        const raw = yield* Effect.try({ try: () => create(data), catch: TypographyError.unreadable(subject) });
+    static readonly #read = Effect.fnUntraced(function* (source: FontSource, instance: Instance) {
+        const subject = Option.getOrElse(source.postscriptName, () => 'default face');
+        const raw = yield* Effect.try({ try: () => create(source.data), catch: TypographyError.unreadable(subject) });
         const container = yield* Tables.snapshot(raw, ['type', 'fonts'], subject).pipe(Effect.flatMap((snap) => Schema.decodeUnknownEffect(Tables.Container)(snap, { errors: 'all' })));
         const fonts = yield* Match.value(container).pipe(
             Match.whenOr({ type: 'WOFF' }, { type: 'WOFF2' }, ({ type }) => TypographyError.unsupported(`${type} container`)),
             Match.when({ type: 'TTF' }, () => Effect.succeed([raw])),
             Match.orElse((collection) => Effect.succeed(collection.fonts)),
         );
-        const blob = new Blob(data);
+        const blob = new Blob(source.data);
         const fvars = yield* Effect.forEach(fonts, (sfnt) => Tables.snapshot(sfnt, ['fvar'], subject)).pipe(Effect.flatMap((rawFvars) => Schema.decodeUnknownEffect(MemberFvars)(rawFvars, { errors: 'all' })));
-        const members = Array.zip(fonts, fvars).map(([sfnt, { fvar }], index) => Member.of(blob, sfnt, fvar.instance, index));
+        const members = Array.zip(fonts, fvars).map(([sfnt, { fvar }], index) => Member.of(blob, { sfnt, instances: fvar.instance, index }));
         const rows = members.flatMap(Struct.get('rows'));
-        const namedRow = Option.flatMap(selection, (wanted) => Array.findFirst(rows, flow(Struct.get('keys'), Array.containsWith(Query.default.equivalence)(wanted))));
-        const { member: chosen, variations: selectedVariations } = yield* Option.match(selection, {
-            onNone: () => Unmatched.single(members, { subject: 'face in collection', names: ({ base, index }) => [Option.getOrElse(base.names.postscriptName, Function.constant(`face ${index}`))] }).pipe(Effect.map((member) => ({ member, variations: member.base.variations }))),
+        const namedRow = Option.flatMap(source.postscriptName, (wanted) => Array.findFirst(rows, flow(Struct.get('keys'), Array.containsWith(Query.default.equivalence)(wanted))));
+        const { member, variations } = yield* Option.match(source.postscriptName, {
+            onNone: () => Unmatched.single(members, { subject: 'face in collection', names: ({ base, index }) => [Option.getOrElse(base.names.postscriptName, Function.constant(`face ${index}`))] }).pipe(Effect.map((single) => ({ member: single, variations: single.base.variations }))),
             onSome: (wanted) =>
                 Effect.fromOption(namedRow).pipe(
                     Effect.catch(() => Member.generated(members, wanted)),
-                    Effect.mapError(() => Unmatched.of({ subject: 'face or instance', query: selection, candidates: Array.getSomes(rows.map(flow(Struct.get('names'), Struct.get('postscriptName')))) })),
+                    Effect.mapError(() => Unmatched.of({ subject: 'face or instance', query: source.postscriptName, candidates: Array.getSomes(rows.map(flow(Struct.get('names'), Struct.get('postscriptName')))) })),
                 ),
         });
-        const tables = yield* Tables.snapshot(chosen.sfnt, Struct.keys(Tables.fields), subject).pipe(Effect.flatMap((rawTables) => Schema.decodeUnknownEffect(Tables)(rawTables, { errors: 'all' })));
-        const requested = { ...selectedVariations, ...Record.fromEntries(Array.zip(Array.map(chosen.axisInfos, Struct.get('tag')), coordinates)), ...variations, ...Record.getSomes({ opsz: size }) };
-        const axes = chosen.axisInfos.map(({ tag, nameId, flags, min, default: fallback, max }) => {
+        const tables = yield* Tables.snapshot(member.sfnt, Struct.keys(Tables.fields), subject).pipe(Effect.flatMap((rawTables) => Schema.decodeUnknownEffect(Tables)(rawTables, { errors: 'all' })));
+        const requested = { ...variations, ...Record.fromEntries(Array.zip(Array.map(member.axisInfos, Struct.get('tag')), instance.coordinates)), ...instance.variations, ...Record.getSomes({ opsz: instance.size }) };
+        const axes = member.axisInfos.map(({ tag, nameId, flags, min, default: fallback, max }) => {
             const value = Record.get(requested, tag).pipe(Option.getOrElse(Function.constant(fallback)), Number.clamp({ minimum: min, maximum: max }));
-            return { tag, name: chosen.names.findById(nameId), min, default: fallback, max, value, hidden: (flags & AxisFlags.HIDDEN) !== 0 };
+            return { tag, name: member.names.findById(nameId), min, default: fallback, max, value, hidden: (flags & AxisFlags.HIDDEN) !== 0 };
         });
         const rounded = Record.fromIterableWith(axes, ({ tag, value }) => [tag, Names.spelled(value)]);
         const moved = axes.filter(({ value, default: fallback }) => Names.spelled(value) !== Names.spelled(fallback));
-        const matched = Array.findFirst([...Option.toArray(namedRow), chosen.base, ...chosen.namedInstances], (row) => Equal.equals(Record.map(row.variations, Names.spelled), rounded));
+        const matched = Array.findFirst([...Option.toArray(namedRow), member.base, ...member.namedInstances], (row) => Equal.equals(Record.map(row.variations, Names.spelled), rounded));
         const identity = yield* Option.match(matched, {
-            onNone: () => Effect.map(chosen.names.generated(Record.fromIterableWith(moved, ({ tag, value }) => [tag, value])), (postscriptName) => ({ postscriptName, fullName: Option.none<string>(), style: Option.none<string>() })),
+            onNone: () => Effect.map(member.names.generated(Record.fromIterableWith(moved, ({ tag, value }) => [tag, value])), (postscriptName) => ({ postscriptName, fullName: Option.none<string>(), style: Option.none<string>() })),
             onSome: (row) => Effect.succeed(row.names),
         });
-        const font = new Font(chosen.handle);
+        const font = new Font(member.handle);
         font.setVariations(axes.map(({ tag, value }) => new Variation(tag, value)));
         return Face.make({
             ...identity,
-            family: chosen.names.find('family'),
-            version: chosen.names.find('version'),
-            unitsPerEm: chosen.handle.upem,
+            family: member.names.find('family'),
+            version: member.names.find('version'),
+            unitsPerEm: member.handle.upem,
             glyphCount: tables.numGlyphs,
-            codePoints: chosen.handle.collectUnicodes().length,
+            codePoints: member.handle.collectUnicodes().length,
             outlines: Array.findFirst(Outlines.literals, (tag) => Option.exists(Record.get(tables.directory.tables, tag), ({ length }) => length > 0)),
             embedding: Option.map(tables['OS/2'], ({ fsType: { noEmbedding, viewOnly, editable, noSubsetting, bitmapOnly } }) => ({
                 permission: Option.match(Record.findFirst({ editable, preview: viewOnly, restricted: noEmbedding }, Function.identity), { onNone: () => 'installable' as const, onSome: ([p]) => p }),
@@ -135,10 +135,10 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             ...Record.map({ weight: 'usWeightClass', width: 'usWidthClass' } as const, (field) => Option.map(tables['OS/2'], Struct.get(field))),
             monospace: tables.post.isFixedPitch,
             metrics: Metrics.of({ font, tables, axes }),
-            layout: yield* Layout.of(chosen, tables),
-            color: Color.of(chosen),
+            layout: yield* Layout.of(member, tables),
+            color: Color.of(member),
             axes,
-            namedInstances: chosen.namedInstances.map(({ names: { style, postscriptName }, variations: values }) => ({ style, postscriptName, variations: values })),
+            namedInstances: member.namedInstances.map((row) => ({ style: row.names.style, postscriptName: row.names.postscriptName, variations: row.variations })),
             extenders: Record.fromIterableWith(tables.JSTF.scriptList, ({ tag, script }) => [tag, Option.getOrElse(script.extenderGlyphs, Array.empty<number>)]),
             font,
         });
