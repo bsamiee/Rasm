@@ -31,22 +31,21 @@ type Input<D extends Definition, Id = { readonly id: string }> = Omit<Parameters
 class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Definition>> extends Data.Class<{ readonly definitions: Definitions }> {
     // --- [LOOKUP]
 
-    #definition(type: string): Result.Result<Definition, CloudEventError> {
-        return Result.fromOption(Record.get(this.definitions, type), CloudEventError.of({ _tag: 'UnknownEventType' }, type));
+    #definition(type: string) {
+        return Result.fromOption(Record.get(this.definitions, type), CloudEventError.of({ _tag: 'UnknownEventType' }, type)).pipe(Result.map(({ data = Schema.Unknown, extensions, ...definition }) => ({ ...definition, data, extensions: Option.fromUndefinedOr(extensions) })));
     }
 
     #fields(input: Omit<Input<Definition, { readonly id?: string | undefined }>, 'extensions'> & { readonly extensions?: unknown }) {
         const definition = this.#definition(input.type);
         return Result.gen(function* () {
-            const { data: schema = Schema.Unknown, extensions, ...defaults } = yield* definition;
+            const { data, extensions, ...defaults } = yield* definition;
             const source = yield* Result.fromOption(Option.fromUndefinedOr(input.source ?? defaults.source), CloudEventError.of({ _tag: 'Malformed' }, 'source'));
-            const data = yield* Result.mapError(Schema.decodeUnknownResult(Schema.toType(schema))(input.data), CloudEventError.of({ _tag: 'Malformed' }, 'data'));
             return {
                 ...defaults,
                 ...input,
                 source,
-                data: Option.fromUndefinedOr(data),
-                extensions: yield* Option.match(Option.all([Option.fromUndefinedOr(extensions), Option.fromUndefinedOr(input.extensions)]), {
+                data: Option.fromUndefinedOr(yield* Result.mapError(Schema.decodeUnknownResult(Schema.toType(data))(input.data), CloudEventError.of({ _tag: 'Malformed' }, 'data'))),
+                extensions: yield* Option.match(Option.all([extensions, Option.fromUndefinedOr(input.extensions)]), {
                     onNone: () => Result.mapError(Schema.decodeUnknownResult(CloudEvent.fields.extensions)(input.extensions ?? {}), CloudEventError.of({ _tag: 'Malformed' }, 'extensions')),
                     onSome: ([extension, values]) => extension.encode(values),
                 }),
@@ -72,12 +71,12 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
     decode(event: CloudEvent, options?: SchemaAST.ParseOptions): Result.Result<{ readonly event: CloudEvent; readonly data: unknown; readonly extensions: unknown }, CloudEventError> {
         const definition = this.#definition(event.type);
         return Result.gen(function* () {
-            const { data: schema = Schema.Unknown, extensions } = yield* definition;
-            const data = yield* Result.mapError(Schema.decodeUnknownResult(schema)(Option.getOrUndefined(event.data), options), CloudEventError.of({ _tag: 'Malformed' }, 'data'));
+            const { data, extensions } = yield* definition;
+            const value = yield* Result.mapError(Schema.decodeUnknownResult(data)(Option.getOrUndefined(event.data), options), CloudEventError.of({ _tag: 'Malformed' }, 'data'));
             return {
-                event: yield* event.with({ data: Option.fromUndefinedOr(data) }),
-                data,
-                extensions: yield* Option.match(Option.fromUndefinedOr(extensions), { onNone: () => Result.succeed(event.extensions), onSome: (extension) => extension.read(event) }),
+                event: yield* event.with({ data: Option.fromUndefinedOr(value) }),
+                data: value,
+                extensions: yield* Option.match(extensions, { onNone: () => Result.succeed(event.extensions), onSome: (extension) => extension.read(event) }),
             };
         });
     }
@@ -85,18 +84,17 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
     encode(event: CloudEvent, options?: SchemaAST.ParseOptions): Result.Result<CloudEvent, CloudEventError> {
         const definition = this.#definition(event.type);
         return Result.gen(function* () {
-            const { data: schema = Schema.Unknown, extensions } = yield* definition;
-            const data = yield* Result.transposeMapOption(event.data, (value) => Result.mapError(Schema.encodeUnknownResult(schema)(value, options), CloudEventError.of({ _tag: 'Malformed' }, 'data')));
-            const encoded = yield* event.with({ data });
-            return yield* Option.match(Option.fromUndefinedOr(extensions), { onNone: () => Result.succeed(encoded), onSome: (extension) => Result.flatMap(extension.read(encoded), (values) => extension.write(values)(encoded)) });
+            const { data, extensions } = yield* definition;
+            const encoded = yield* event.with({ data: yield* Result.transposeMapOption(event.data, (value) => Result.mapError(Schema.encodeUnknownResult(data)(value, options), CloudEventError.of({ _tag: 'Malformed' }, 'data'))) });
+            return yield* Option.match(extensions, { onNone: () => Result.succeed(encoded), onSome: (extension) => Result.flatMap(extension.read(encoded), (values) => extension.write(values)(encoded)) });
         });
     }
 
     is(event: CloudEvent): event is CloudEvent<Decoded<Definitions[keyof Definitions]>['data']> {
         return Result.isSuccess(
             this.#definition(event.type).pipe(
-                Result.filterOrFail(({ data = Schema.Unknown }) => Schema.is(Schema.Option(data))(event.data), CloudEventError.of({ _tag: 'Malformed' }, 'data')),
-                Result.flatMap(({ extensions }) => Result.transposeMapOption(Option.fromUndefinedOr(extensions), (extension) => extension.read(event))),
+                Result.filterOrFail(({ data }) => Schema.is(Schema.Option(data))(event.data), CloudEventError.of({ _tag: 'Malformed' }, 'data')),
+                Result.flatMap(({ extensions }) => Result.transposeMapOption(extensions, (extension) => extension.read(event))),
             ),
         );
     }
