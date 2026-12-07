@@ -1,5 +1,5 @@
 diff --git a/dist/rpc/RpcSerialization.js b/dist/rpc/RpcSerialization.js
-index dc09e7c..0c9d621 100644
+index f22dc11..161484a 100644
 --- a/dist/rpc/RpcSerialization.js
 +++ b/dist/rpc/RpcSerialization.js
 @@ -120,17 +120,19 @@ export const makeNdjson = options => {

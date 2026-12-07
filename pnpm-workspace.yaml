@@ -24,7 +24,7 @@ storeDir: .cache/pnpm/store
 patchedDependencies:
     '@leeoniya/ufuzzy@1.0.19': .config/patches/@leeoniya__ufuzzy@1.0.19.patch # Number unions in place of ambient const enums `isolatedModules` refuses, until the package declares `IntraMode` and `BoundMode` as values
     '@types/node@26.6.11': .config/patches/@types__node@26.6.11.patch # `ListenOptions.fd`, `DynamicLibrary` `functions` and `toFunction`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
-    effect@4.2.0: .config/patches/effect@4.2.0.patch # An NDJSON decode scanning each chunk once, until `RpcSerialization.makeNdjson` stops rescanning the held line per chunk
+    effect@4.2.1: .config/patches/effect@4.2.1.patch # An NDJSON decode scanning each chunk once, until `RpcSerialization.makeNdjson` stops rescanning the held line per chunk
     spectral.js@3.0.0: .config/patches/spectral.js@3.0.0.patch # TypeScript declarations for Kubelka-Munk pigment mixing, as the package ships none
 
 # --- [CATALOG] --------------------------------------------------------------------------
@@ -32,11 +32,13 @@ patchedDependencies:
 catalog:
     # --- [CORE]
 
-    '@effect/platform-browser': 4.2.0
-    '@effect/platform-bun': 4.2.0
-    '@effect/platform-cloudflare': 4.2.0
-    '@effect/platform-node': 4.2.0
-    effect: 4.2.0
+    '@effect/platform-browser': 4.2.1
+    '@effect/platform-bun': 4.2.1
+    '@effect/platform-cloudflare': 4.2.1
+    '@effect/platform-deno': 4.2.1
+    '@effect/platform-node': 4.2.1
+    '@effect/platform-node-shared': 4.2.1
+    effect: 4.2.1
 
     # --- [SERIALIZATION]
 
@@ -147,14 +149,23 @@ catalog:
     '@types/nodemailer': 8.0.2
     http-message-sig: 0.3.0 # RFC 9421 HTTP Message Signatures parser, signer, and verifier
     mqtt: 5.17.0
-    nodemailer: 10.6.3
+    nodemailer: 10.6.4
     standardwebhooks: 1.4.2 # Standard Webhooks signing and signature verification
     structured-headers: 2.1.1 # RFC 9651 and RFC 8941 structured field values parser and serializer
     zeromq: 6.8.0 # ZeroMQ sockets over the bundled libzmq build
 
+    # --- [CHAT]
+
+    '@effect/chat-discord': 4.2.1
+    '@effect/chat-slack': 4.2.1
+    '@effect/chat-teams': 4.2.1
+    '@effect/chat-telegram': 4.2.1
+    '@effect/chat-whatsapp': 4.2.1
+    dfx: 1.1.2
+
     # --- [OBSERVABILITY]
 
-    '@effect/opentelemetry': 4.2.0
+    '@effect/opentelemetry': 4.2.1
     '@opentelemetry/api': 1.10.0
     '@opentelemetry/api-config': 0.302.0
     '@opentelemetry/baggage-span-processor': 0.6.1
@@ -201,53 +212,52 @@ catalog:
 
     # --- [LANGUAGE_MODELS]
 
-    '@effect/ai-anthropic': 4.2.0
-    '@effect/ai-cloudflare': 4.2.0
-    '@effect/ai-openai': 4.2.0
-    '@effect/ai-openai-compat': 4.2.0
-    '@effect/ai-openrouter': 4.2.0
-    '@effect/ai-typesafe': 4.2.0
+    '@effect/ai-amazon-bedrock': 4.2.1
+    '@effect/ai-anthropic': 4.2.1
+    '@effect/ai-cloudflare': 4.2.1
+    '@effect/ai-openai': 4.2.1
+    '@effect/ai-openai-compat': 4.2.1
+    '@effect/ai-openrouter': 4.2.1
+    '@effect/ai-typesafe': 4.2.1
     '@modelcontextprotocol/ext-apps': 2.1.0 # MCP application protocol and browser client
 
     # --- [USER_INTERFACE]
 
+    '@dnd-kit/dom': 0.5.3
     '@dnd-kit/helpers': 0.5.3
-    '@dnd-kit/react': 0.5.3
-    '@effect/atom-react': 4.2.0
-    '@floating-ui/react': 0.27.20
+    '@effect/atom-react': 4.2.1
+    '@effect/ui-devtools': 4.2.1
+    '@effect/ui-opentui': 4.2.1
+    '@floating-ui/dom': 1.8.0
+    '@opentui/core': 0.9.15
     '@panzoom/panzoom': 4.6.2 # Pan and zoom gestures over snapshots
-    '@react-aria/live-announcer': 3.5.1
-    '@tanstack/react-table': 9.3.1
-    '@tanstack/react-virtual': 3.14.32
     '@tanstack/store': 0.11.3
+    '@tanstack/table-core': 9.3.1
+    '@tanstack/virtual-core': 3.19.17
     '@types/react': 19.3.3
     '@types/react-dom': 19.3.0
     '@use-gesture/react': 10.3.1
+    '@use-gesture/vanilla': 10.3.1
+    '@zag-js/splitter': 2.0.0-next.4
+    embla-carousel: 9.0.0-rc04
     embla-carousel-react: 9.0.0-rc04
-    nuqs: 2.10.3
     outlay: 1.4.1 # Content-sized web grid tracks
     react: 19.3.1
-    react-aria: 3.54.0
     react-aria-components: 1.23.0
-    react-compiler-runtime: 1.0.0
     react-dom: 19.3.1
     react-error-boundary: 6.1.6
-    react-resizable-panels: 4.27.1
-    react-stately: 3.52.0
     react-zoom-pan-pinch: 4.4.0
-    scheduler: 0.28.0
 
     # --- [STYLING]
 
-    class-variance-authority: 0.7.1
-    clsx: 2.1.1
     style-to-js: 2.0.2 # CSS inline style declaration parser for React style objects
 
     # --- [ICONS]
 
     '@material-symbols/svg-400': 0.50.0 # Material Symbols SVG masters, the glyph set Chrome's own UI draws
+    lucide: 1.88.0
     lucide-react: 1.88.0
-    resvg-napi: 0.15.0 # In-process resvg 0.50 and usvg native bindings for SVG theming, measurement, and rasterization
+    resvg-napi: 0.15.1 # In-process resvg 0.50 and usvg native bindings for SVG theming, measurement, and rasterization
     svgo: 4.1.0 # SVG icon optimization and sprite symbol ID prefixing
 
     # --- [ANIMATION]
@@ -278,15 +288,17 @@ catalog:
 
     '@clickhouse/client': 1.25.0 # ClickHouse HTTP client with row streams, typed settings, and query parameters
     '@clickhouse/client-web': 1.25.0 # ClickHouse HTTP client over `fetch` for browsers and Workers
-    '@effect/sql-clickhouse': 4.2.0
-    '@effect/sql-d1': 4.2.0
-    '@effect/sql-libsql': 4.2.0
-    '@effect/sql-pg': 4.2.0
-    '@effect/sql-pglite': 4.2.0
-    '@effect/sql-sqlite-bun': 4.2.0
-    '@effect/sql-sqlite-do': 4.2.0
-    '@effect/sql-sqlite-node': 4.2.0
-    '@effect/sql-sqlite-wasm': 4.2.0
+    '@effect/sql-clickhouse': 4.2.1
+    '@effect/sql-d1': 4.2.1
+    '@effect/sql-libsql': 4.2.1
+    '@effect/sql-mssql': 4.2.1
+    '@effect/sql-mysql2': 4.2.1
+    '@effect/sql-pg': 4.2.1
+    '@effect/sql-pglite': 4.2.1
+    '@effect/sql-sqlite-bun': 4.2.1
+    '@effect/sql-sqlite-do': 4.2.1
+    '@effect/sql-sqlite-node': 4.2.1
+    '@effect/sql-sqlite-wasm': 4.2.1
     '@effect/wa-sqlite': 0.2.1
     '@electric-sql/d2mini': 0.1.8
     '@electric-sql/d2ts': 0.1.8
@@ -315,7 +327,7 @@ catalog:
 
     # --- [GRAPHS]
 
-    '@xyflow/react': 13.0.3
+    '@xyflow/system': 1.0.1
     elkjs: 0.12.2
 
     # --- [GEOMETRY]
@@ -329,7 +341,7 @@ catalog:
     flo-graham-scan: 4.0.2 # Exact adaptive-precision 2D convex hull
     flo-mat: 5.0.7 # Medial and scale axis transform for skeleton and stroke thickness
     flo-vector2d: 4.0.6 # Exact adaptive-precision 2D orientation and segment predicates
-    svg-path-commander: 2.4.0 # SVG path grammar parsing, normalization, optimization, resampling, and morphing
+    svg-path-commander: 2.4.3 # SVG path grammar parsing, normalization, optimization, resampling, and morphing
     transformation-matrix: 3.1.0 # 2D affine matrix algebra and SVG transform attribute parsing
     watlas: 1.0.1
 
@@ -387,10 +399,10 @@ catalog:
 
     '@capsizecss/core': 4.1.3 # Leading trim and fallback metric overrides
     '@capsizecss/unpack': 4.0.1 # Font metrics and weighted width from font bytes
-    '@fontsource-variable/google-sans-flex': 5.3.2
-    '@fontsource-variable/inter': 5.3.0 # Inter variable font files for renders identical on every host
-    '@fontsource-variable/jetbrains-mono': 5.3.0
-    '@fontsource-variable/source-serif-4': 5.3.1
+    '@fontsource-variable/google-sans-flex': 5.3.5
+    '@fontsource-variable/inter': 5.3.1 # Inter variable font files for renders identical on every host
+    '@fontsource-variable/jetbrains-mono': 5.3.1
+    '@fontsource-variable/source-serif-4': 5.3.2
     '@persian-tools/persian-tools': 5.0.0-beta.0 # Persian number words
     '@quran.ws/tajwid-annotations': 0.1.0 # Tajweed spans pinned to a Mushaf edition
     '@quran.ws/tajwid-rules': 0.1.0 # Tajweed rule and hukm names
@@ -416,11 +428,6 @@ catalog:
     '@perspective-dev/viewer-charts': 5.11.0
     '@perspective-dev/viewer-datagrid': 5.11.0
     '@types/d3-array': 3.2.2
-    '@visx/axis': 4.0.0
-    '@visx/group': 4.0.0
-    '@visx/responsive': 4.0.0
-    '@visx/scale': 4.0.0
-    '@visx/shape': 4.0.0
     d3: 7.9.2
     d3-array: 3.2.5 # Nearest guide bisection on one axis
     uplot: 1.6.32
@@ -429,7 +436,6 @@ catalog:
 
     '@embedpdf/core-geometry': 3.6.0
     '@embedpdf/engine': 3.6.0
-    '@embedpdf/react': 3.6.0
     '@wasm-zoo/ghostscript': 0.7.2 # Ghostscript plate rasters and CMYK colorant coverage
     hucre: 1.4.0
     jspdf: 4.2.1
@@ -513,6 +519,10 @@ catalog:
     '@vite-pwa/assets-generator': 2.0.0 # Favicon, Apple touch icon and head links from one painted master
     '@vitejs/devtools': 0.9.1
     '@vitejs/devtools-kit': 0.9.1
+    '@vitejs/devtools-oxc': 0.9.1
+    '@vitejs/devtools-rolldown': 0.9.1
+    '@vitejs/devtools-vite': 0.9.1
+    '@vitejs/devtools-vitest': 0.9.1
     '@vitejs/plugin-react': 6.3.1
     cf: 1.0.0-rc.7 # Worker configuration and binding definitions, Worker type generation, and R2 object commands
     lightningcss: 1.33.0
@@ -520,31 +530,29 @@ catalog:
     oxc-transform-react: 0.158.0
     postcss: 8.5.34
     rolldown: 1.4.0
-    rollup-plugin-visualizer: 7.3.0
     tsdown: 0.23.8
     unplugin-macros: 0.23.4
     vite: 8.4.1
     vite-plugin-csp-guard: 4.0.1
     vite-plugin-image-optimizer: 2.0.3
-    vite-plugin-inspect: 12.1.0
     vite-plugin-pwa: 2.0.0
-    vite-plugin-svgr: 5.2.0
-    vite-plugin-webfont-dl: 3.14.1
 
     # --- [GENERATORS]
 
-    '@effect/docgen': 4.2.0
-    '@effect/graphql-generator': 4.2.0
-    '@effect/openapi-generator': 4.2.0
+    '@effect/docgen': 4.2.1
+    '@effect/graphql-generator': 4.2.1
+    '@effect/openapi-generator': 4.2.1
 
     # --- [LINTING]
 
+    '@arethetypeswrong/cli': 0.18.5
     '@csstools/css-syntax-patches-for-csstree': 1.1.17 # Grammar Stylelint reads over css-tree, read by the Stylelint config for the same value lists
+    '@oxlint/plugins': 1.96.0
     '@projectwallace/stylelint-plugin': 1.1.1
     '@types/css-tree': 3.2.0
     css-tree: 3.2.1
     eslint: 10.16.0 # Peer of the oxlint jsPlugins
-    knip: 6.52.0 # Unused files, internal exports, and dependencies per package, catalog rows never reported
+    knip: 6.53.0 # Unused files, internal exports, and dependencies per package, catalog rows never reported
     oxfmt: 0.81.0
     oxlint: 1.96.0
     publint: 0.3.25 # Published package layout checked over the tarball its package manager packs
@@ -579,7 +587,8 @@ catalog:
 
     '@axe-core/playwright': 4.14.2-ff3a772.0.sha-ff3a772
     '@cloudflare/vitest-plugin': 1.10.3
-    '@effect/vitest': 4.2.0
+    '@effect/doctest': 4.2.1
+    '@effect/vitest': 4.2.1
     '@octokit/webhooks-methods': 6.0.0 # GitHub reference sign and verify a webhook suite exchanges signatures with
     '@playwright/test': 1.66.0-alpha-2026-12-06
     '@storybook/addon-a11y': 11.1.0-alpha.0
@@ -592,7 +601,9 @@ catalog:
     '@vitest/browser-playwright': 5.2.0-beta.1
     '@vitest/ui': 5.2.0-beta.1
     ajv: 8.20.0 # JSON Schema validation of resolved Nx project configuration against Nx's own schema
+    axe-core: 4.14.1
     cloudevents: 10.0.0 # CloudEvents v1.0 HTTP structured mode reference a webhook suite exchanges payloads with
+    html-validate: 11.27.0
     selenium-webdriver: 4.54.0 # W3C WebDriver client that drives a stable Firefox through `geckodriver`, which no Playwright or Vitest provider reaches
     storybook: 11.1.0-alpha.0
     stripe: 23.3.0-alpha.2 # Stripe reference test header and event construction a webhook suite exchanges signatures with
@@ -610,18 +621,18 @@ catalogs:
         '@bufbuild/protobuf': ^2.17.0
         '@bufbuild/protovalidate': ^1.3.0
         '@cloudflare/build-output-utils': ^1.0.0-0
-        '@effect/opentelemetry': ^4.2.0
-        '@effect/platform-cloudflare': ^4.2.0
-        '@effect/platform-node': ^4.2.0
-        '@effect/sql-clickhouse': ^4.2.0
-        '@effect/sql-d1': ^4.2.0
-        '@effect/sql-libsql': ^4.2.0
-        '@effect/sql-pg': ^4.2.0
-        '@effect/sql-pglite': ^4.2.0
-        '@effect/sql-sqlite-bun': ^4.2.0
-        '@effect/sql-sqlite-do': ^4.2.0
-        '@effect/sql-sqlite-node': ^4.2.0
-        '@effect/sql-sqlite-wasm': ^4.2.0
+        '@effect/opentelemetry': ^4.2.1
+        '@effect/platform-cloudflare': ^4.2.1
+        '@effect/platform-node': ^4.2.1
+        '@effect/sql-clickhouse': ^4.2.1
+        '@effect/sql-d1': ^4.2.1
+        '@effect/sql-libsql': ^4.2.1
+        '@effect/sql-pg': ^4.2.1
+        '@effect/sql-pglite': ^4.2.1
+        '@effect/sql-sqlite-bun': ^4.2.1
+        '@effect/sql-sqlite-do': ^4.2.1
+        '@effect/sql-sqlite-node': ^4.2.1
+        '@effect/sql-sqlite-wasm': ^4.2.1
         '@electric-sql/pglite': ^0.6.1
         '@google-cloud/storage': ^9.0.0
         '@nx/devkit': '~24.2.0-0'
@@ -656,7 +667,7 @@ catalogs:
         '@vitejs/plugin-react': ^6.0.0
         avsc: ^5.7.9
         cf: ^1.0.0-0
-        effect: ^4.2.0
+        effect: ^4.2.1
         lightningcss: ^1.33.0
         miniflare: ^5.0.0-0
         nx: '~24.2.0-0'
@@ -689,7 +700,9 @@ peerDependencyRules:
     allowedVersions:
         '@adobe/eslint-plugin-premierepro>eslint': ^10.0.0 # Oxlint loads the plugin's syntactic rules through jsPlugins, whose @typescript-eslint/utils reads ESLint 10's classes alike
         '@axe-core/playwright>playwright-core': '>=1.0.0-0' # Semver keeps the catalog's Playwright alpha out of `>= 1.0.0`, a range stating any release
+        '@effect/doctest>vitest': '>=5.0.0-0'
         '@effect/sql-sqlite-wasm>@effect/wa-sqlite': ^0.2.1 # Its peer range stops below 0.2, while the package builds and tests on wa-sqlite 0.2.1
+        html-validate>vitest: '>=5.0.0-0'
         stylelint-use-nesting>stylelint: ^18.0.0 # Its peer range `> 18` reads as 19 and up, while the plugin builds and tests on Stylelint 18
 
 # --- [BUILDS] ---------------------------------------------------------------------------
