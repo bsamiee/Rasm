@@ -1,12 +1,8 @@
 import { Array, Option, Result } from 'effect';
 import Flatbush from 'flatbush';
 import { Box } from '#/box';
-import { VectorError } from '#/error';
+import { VectorError } from '#/errors';
 import type { Point } from '#/point';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type BoxFilter = (index: number, x0: number, y0: number, x1: number, y1: number) => boolean;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -21,26 +17,32 @@ class SpatialIndex {
 
     static readonly empty = new SpatialIndex(undefined);
 
-    static readonly of = (boxes: readonly Box[], options?: { readonly nodeSize?: number }): SpatialIndex =>
-        Array.match(boxes, {
-            onEmpty: () => SpatialIndex.empty,
-            onNonEmpty: (items) => {
-                const tree = new Flatbush(items.length, options?.nodeSize);
-                items.forEach(({ minX, minY, maxX, maxY }) => {
-                    tree.add(minX, minY, maxX, maxY);
-                });
-                tree.finish();
-                return new SpatialIndex(tree);
-            },
-        });
+    static readonly of = (boxes: readonly Box[], nodeSize?: number): SpatialIndex =>
+        new SpatialIndex(
+            Option.liftPredicate(boxes, Array.isReadonlyArrayNonEmpty).pipe(
+                Option.map((items) => {
+                    const tree = new Flatbush(items.length, nodeSize);
+                    items.forEach(({ minX, minY, maxX, maxY }) => {
+                        tree.add(minX, minY, maxX, maxY);
+                    });
+                    tree.finish();
+                    return tree;
+                }),
+                Option.getOrUndefined,
+            ),
+        );
 
     static readonly fromBuffer = (buffer: ArrayBufferLike, byteOffset = 0): Result.Result<SpatialIndex, VectorError> =>
-        buffer.byteLength === 0 && byteOffset === 0
-            ? Result.succeed(SpatialIndex.empty)
-            : Result.try({
-                  try: () => new SpatialIndex(Flatbush.from(buffer, byteOffset)),
-                  catch: VectorError.of('InvalidBuffer', 'spatial index buffer'),
-              });
+        Result.try({
+            try: () =>
+                new SpatialIndex(
+                    Option.liftPredicate(buffer, ({ byteLength }) => byteLength > 0 || byteOffset > 0).pipe(
+                        Option.map((data) => Flatbush.from(data, byteOffset)),
+                        Option.getOrUndefined,
+                    ),
+                ),
+            catch: VectorError.of('InvalidBuffer', 'spatial index buffer'),
+        });
 
     // --- [PROPERTIES]
 
@@ -53,33 +55,25 @@ class SpatialIndex {
 
     // --- [QUERIES]
 
-    search(box: Box, filter?: BoxFilter): readonly number[] {
+    search(box: Box, filter?: Parameters<Flatbush['search']>[4]): readonly number[] {
         return this.#tree?.search(box.minX, box.minY, box.maxX, box.maxY, filter) ?? [];
     }
-    collides(box: Box, filter?: BoxFilter): boolean {
+    collides(box: Box, filter?: Parameters<Flatbush['collides']>[4]): boolean {
         return this.#tree?.collides(box.minX, box.minY, box.maxX, box.maxY, filter) ?? false;
     }
-    nearest(point: Point, maxResults?: number, maxDistance?: number, filter?: (index: number) => boolean): readonly number[] {
+    nearest(point: Point, maxResults?: number, maxDistance?: number, filter?: Parameters<Flatbush['neighbors']>[4]): readonly number[] {
         return this.#tree?.neighbors(point.x, point.y, maxResults, maxDistance, filter) ?? [];
     }
 
     // --- [SERIALIZATION]
 
     toBuffer(): ArrayBuffer {
-        return this.#tree === undefined ? new ArrayBuffer(0) : new Uint8Array(this.#tree.data, this.#tree.byteOffset, treeByteLength(this.#tree)).slice().buffer;
+        return Option.match(Option.fromUndefinedOr(this.#tree), {
+            onNone: () => new ArrayBuffer(0),
+            onSome: ({ data, byteOffset, _indices }) => new Uint8Array(data, byteOffset, _indices.byteOffset + _indices.byteLength - byteOffset).slice().buffer,
+        });
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const treeByteLength = (tree: Flatbush): number => {
-    const parents = Array.unfold(Math.ceil(tree.numItems / tree.nodeSize), (n) => {
-        const next = n === 1 ? 0 : Math.ceil(n / tree.nodeSize);
-        return n === 0 ? Option.none() : Option.some([n, next] as const);
-    });
-    const numNodes = Math.sumPrecise([tree.numItems, ...parents]);
-    return 8 + numNodes * (4 * tree.ArrayType.BYTES_PER_ELEMENT + tree.IndexArrayType.BYTES_PER_ELEMENT);
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

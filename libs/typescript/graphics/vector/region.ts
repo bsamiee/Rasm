@@ -1,7 +1,7 @@
 import { booleanOpD, ClipType, EndType, inflatePathsD, minkowskiDiffD, minkowskiSumD, type PathD, type PathsD, rectClipD, rectClipLinesD } from 'clipper2-ts';
 import { Array, Match, Number, Option, Result, Schema, Struct } from 'effect';
 import { maxAbsCoordinate, rotate90, rotateNeg90 } from 'flo-bezier3';
-import * as FloBoolean from 'flo-boolean';
+import { get2ndMomentOfInertia, getCentroidOfWeightedPoints, getProdMomentOfInertia, getShapeArea, getShapeCentroid, isLoopInLoop, reverseShapeOrientation, type SimplifyOptions, simplifyPaths } from 'flo-boolean';
 import type { Box } from '#/box';
 import { Clipper } from '#/clipper';
 import { Path } from '#/path';
@@ -47,23 +47,23 @@ const maxLoopCoordinate = (loops: readonly number[][][][]): number => loops.flat
 
 const transformLoops = (loops: readonly number[][][][], mapCurve: CurveTransform): number[][][][] => loops.map((loop) => loop.map(mapCurve));
 
-const simplifyGroups = (loops: number[][][][], options?: FloBoolean.SimplifyOptions): number[][][][][] =>
+const simplifyGroups = (loops: number[][][][], options?: SimplifyOptions): number[][][][][] =>
     loops.length === 0 || maxLoopCoordinate(loops) === 0
         ? []
-        : Option.getOrElse(Option.firstSomeOf(Iterator.from(LOSSLESS_ROTATIONS).map(({ forward, inverse }) => Option.liftThrowable(() => FloBoolean.simplifyPaths(transformLoops(loops, forward), options).map((group) => transformLoops(group.map(Struct.get('beziers')), inverse)))())), Array.empty<number[][][][]>);
+        : Option.getOrElse(Option.firstSomeOf(Iterator.from(LOSSLESS_ROTATIONS).map(({ forward, inverse }) => Option.liftThrowable(() => simplifyPaths(transformLoops(loops, forward), options).map((group) => transformLoops(group.map(Struct.get('beziers')), inverse)))())), Array.empty<number[][][][]>);
 
 const normalizeNegative = (loops: number[][][][]): number[][][][] => simplifyGroups(loops, { forceOrientationNegative: true }).flat();
 
-const normalizePositive = (loops: number[][][][]): number[][][][] => normalizeNegative(loops).map(FloBoolean.reverseShapeOrientation);
+const normalizePositive = (loops: number[][][][]): number[][][][] => normalizeNegative(loops).map(reverseShapeOrientation);
 
-const differenceCurves = (loopsA: number[][][][], loopsB: number[][][][], options?: Pick<FloBoolean.SimplifyOptions, 'minLoopArea'>): Path =>
+const differenceCurves = (loopsA: number[][][][], loopsB: number[][][][], options?: Pick<SimplifyOptions, 'minLoopArea'>): Path =>
     Match.value({ emptyA: loopsA.length === 0 || maxLoopCoordinate(loopsA) === 0, emptyB: loopsB.length === 0 || maxLoopCoordinate(loopsB) === 0 }).pipe(
         Match.when({ emptyA: true }, () => Path.empty),
         Match.when({ emptyB: true }, () => Path.fromBeziers(simplifyGroups(loopsA, options).flat(), true)),
         Match.orElse(() =>
             Path.fromBeziers(
                 simplifyGroups([...normalizePositive(loopsA), ...normalizeNegative(loopsB)], options)
-                    .filter(([outer]) => outer !== undefined && FloBoolean.getShapeArea(outer) > 0)
+                    .filter(([outer]) => outer !== undefined && getShapeArea(outer) > 0)
                     .flat(),
                 true,
             ),
@@ -79,7 +79,7 @@ const principalAxesOf = (ixx: number, iyy: number, ixy: number) => {
     return { eigenValues: [avg - radius, avg + radius] as const, eigenVectors: [Point.of(cos, sin), Point.of(-sin + 0, cos)] as const };
 };
 
-const containingCount = (expMax: number, target: number[][][], loops: readonly number[][][][]): number => loops.filter((loop) => FloBoolean.isLoopInLoop(expMax, target, loop)).length;
+const containingCount = (expMax: number, target: number[][][], loops: readonly number[][][][]): number => loops.filter((loop) => isLoopInLoop(expMax, target, loop)).length;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -89,7 +89,7 @@ const Region = {
     Join,
     MinkowskiOperation,
     simplify: (path: Path, options?: { readonly forceOrientationNegative?: boolean }): Path => Path.fromBeziers(simplifyGroups(path.toBeziers(true), options).flat(), true),
-    combineCurves: (operation: Operation, subject: Path, clip: Path, options?: Pick<FloBoolean.SimplifyOptions, 'minLoopArea'>): Path => {
+    combineCurves: (operation: Operation, subject: Path, clip: Path, options?: Pick<SimplifyOptions, 'minLoopArea'>): Path => {
         const loopsA = subject.toBeziers(true);
         const loopsB = clip.toBeziers(true);
         return Match.value(operation).pipe(
@@ -127,20 +127,20 @@ const Region = {
     },
     moments: (path: Path) => {
         const entries = Array.filterMap(path.toBeziers(true), (loop) => {
-            const area = FloBoolean.getShapeArea(loop);
+            const area = getShapeArea(loop);
             return Math.abs(area) > 0 && Number.Number.isFinite(area) ? Result.succeed({ loop, area }) : Result.failVoid;
         });
         return Option.liftPredicate(Math.sumPrecise(entries.map(Struct.get('area'))), (area) => area !== 0 && Number.Number.isFinite(area)).pipe(
             Option.map((signedTotal) => {
                 const sign = signedTotal < 0 ? -1 : 1;
                 const loops = entries.map(Struct.get('loop'));
-                const secondMoments = loops.map(FloBoolean.get2ndMomentOfInertia);
+                const secondMoments = loops.map(get2ndMomentOfInertia);
                 const ixx = sign * Math.sumPrecise(secondMoments.map(([x = 0]) => x));
                 const iyy = sign * Math.sumPrecise(secondMoments.map(([, y = 0]) => y));
-                const ixy = sign * Math.sumPrecise(loops.map(FloBoolean.getProdMomentOfInertia));
+                const ixy = sign * Math.sumPrecise(loops.map(getProdMomentOfInertia));
                 return {
                     area: signedTotal * sign,
-                    centroid: Point.fromTuple(FloBoolean.getCentroidOfWeightedPoints(loops.map(FloBoolean.getShapeCentroid), entries.map(Struct.get('area')))),
+                    centroid: Point.fromTuple(getCentroidOfWeightedPoints(loops.map(getShapeCentroid), entries.map(Struct.get('area')))),
                     ixx,
                     iyy,
                     ixy,

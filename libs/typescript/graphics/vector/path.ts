@@ -1,9 +1,9 @@
 import { Array, Match, Number, Option, Order, Predicate, Result, Schema, Struct } from 'effect';
-import * as FloBezier from 'flo-bezier3';
+import { area, bezierBezierIntersection, bezierSelfIntersection, closestPointOnBezier, curvature, evalDeCasteljau, fromTo, getBoundingBox, getTAtLength, isReallyPoint, splitByDeviationFromStraightLine, totalLength, unitNormal, unitTangent } from 'flo-bezier3';
 import type { EqualizeOptions, NormalSegment, PathArray, PathSegment } from 'svg-path-commander';
 import { arcToCubic, equalize, isPointInPath, normalizePath, parsePathString, pathToString, resamplePath, reversePath, shapeToPathArray, simplifyPath } from 'svg-path-commander/util';
 import { Box } from '#/box';
-import { VectorError } from '#/error';
+import { VectorError } from '#/errors';
 import { Point } from '#/point';
 import { SpatialIndex } from '#/spatial-index';
 import type { Transform } from '#/transform';
@@ -185,10 +185,10 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         return Box.unionAll([...emptyBoxes, ...this.contours.flatMap(contourCurves).map(curveBox)]);
     }
     length(): number {
-        return Math.sumPrecise(this.contours.flatMap(contourCurves).map((curve) => FloBezier.totalLength(curve)));
+        return Math.sumPrecise(this.contours.flatMap(contourCurves).map((curve) => totalLength(curve)));
     }
     signedArea(): number {
-        return Math.sumPrecise(this.contours.filter(Struct.get('closed')).flatMap(contourCurves).map(FloBezier.area));
+        return Math.sumPrecise(this.contours.filter(Struct.get('closed')).flatMap(contourCurves).map(area));
     }
     area(): number {
         return Math.abs(this.signedArea());
@@ -203,12 +203,12 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
                     Array.findFirst(nonEmptySpans, ({ end }) => clamped <= end),
                     () => Array.lastNonEmpty(nonEmptySpans),
                 );
-                const t = length === 0 ? 0 : Number.clamp(FloBezier.getTAtLength(points, Number.clamp(clamped - start, { minimum: 0, maximum: length })), { minimum: 0, maximum: 1 });
+                const t = length === 0 ? 0 : Number.clamp(getTAtLength(points, Number.clamp(clamped - start, { minimum: 0, maximum: length })), { minimum: 0, maximum: 1 });
                 return Option.some({
-                    point: Point.fromTuple(FloBezier.evalDeCasteljau(points, t)),
-                    tangent: finitePoint(FloBezier.unitTangent(points, t)),
-                    normal: finitePoint(FloBezier.unitNormal(points, t)),
-                    curvature: Option.liftPredicate(FloBezier.curvature(points, t), Number.Number.isFinite),
+                    point: Point.fromTuple(evalDeCasteljau(points, t)),
+                    tangent: finitePoint(unitTangent(points, t)),
+                    normal: finitePoint(unitNormal(points, t)),
+                    curvature: Option.liftPredicate(curvature(points, t), Number.Number.isFinite),
                     t,
                     contourIndex,
                     segmentIndex,
@@ -219,7 +219,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     closestPoint(target: Point) {
         const targetTuple = toXY(target);
         const curveHits = indexedCurves(this).map(({ contourIndex, segmentIndex, points }) => {
-            const { p, d, t } = FloBezier.closestPointOnBezier(points, targetTuple);
+            const { p, d, t } = closestPointOnBezier(points, targetTuple);
             return { point: Point.fromTuple(p), distance: d, t, contourIndex, segmentIndex };
         });
         const pointHits = Array.filterMap(this.contours, ({ start, segments }, contourIndex) => (segments.length === 0 ? Result.succeed({ point: start, distance: Point.distance(start, target), t: 0, contourIndex, segmentIndex: 0 }) : Result.failVoid));
@@ -236,9 +236,9 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         const items = indexedBoxes(this);
         const index = SpatialIndex.of(items.map(Struct.get('box')));
         const cubicSelfHits = Array.filterMap(items, ({ curve }) => {
-            const [t1, t2] = curve.points.length === 4 ? FloBezier.bezierSelfIntersection(curve.points) : [];
+            const [t1, t2] = curve.points.length === 4 ? bezierSelfIntersection(curve.points) : [];
             const isClosedSeam = t1 !== undefined && t2 !== undefined && curve.closed && curve.orderCount === 1 && Math.min(t1, t2) <= ENDPOINT_EPSILON && Math.max(t1, t2) >= 1 - ENDPOINT_EPSILON;
-            return t1 !== undefined && t2 !== undefined && !isClosedSeam ? Result.succeed(hitOf(FloBezier.evalDeCasteljau(curve.points, t1), t1, t2, curve, curve)) : Result.failVoid;
+            return t1 !== undefined && t2 !== undefined && !isClosedSeam ? Result.succeed(hitOf(evalDeCasteljau(curve.points, t1), t1, t2, curve, curve)) : Result.failVoid;
         });
         const crossHits = items.flatMap((first, firstIndex) => Array.getSomes(index.search(first.box, (secondIndex) => secondIndex > firstIndex).map((i) => Array.get(items, i))).flatMap((second) => pairIntersections(first.curve, second.curve, first.curve.contourIndex === second.curve.contourIndex)));
         return [...cubicSelfHits, ...crossHits];
@@ -266,9 +266,9 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         const pieces = spans
             .filter(({ length, start, end }) => rangeEnd > rangeStart && length > 0 && end > rangeStart && start < rangeEnd)
             .map(({ contourIndex, points, start, length }) => {
-                const t0 = Number.clamp(FloBezier.getTAtLength(points, Math.max(0, rangeStart - start)), { minimum: 0, maximum: 1 });
-                const t1 = Number.clamp(FloBezier.getTAtLength(points, Math.min(length, rangeEnd - start)), { minimum: t0, maximum: 1 });
-                return { contourIndex, piece: FloBezier.fromTo(points, t0, t1) };
+                const t0 = Number.clamp(getTAtLength(points, Math.max(0, rangeStart - start)), { minimum: 0, maximum: 1 });
+                const t1 = Number.clamp(getTAtLength(points, Math.min(length, rangeEnd - start)), { minimum: t0, maximum: 1 });
+                return { contourIndex, piece: fromTo(points, t0, t1) };
             });
         return Path.fromBeziers(
             Map.groupBy(pieces, Struct.get('contourIndex'))
@@ -284,9 +284,9 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             const points = [
                 contour.start,
                 ...contourCurves(contour).flatMap((curve) =>
-                    FloBezier.splitByDeviationFromStraightLine(curve, maxDeviation)
+                    splitByDeviationFromStraightLine(curve, maxDeviation)
                         .slice(1)
-                        .map((t) => Point.fromTuple(FloBezier.evalDeCasteljau(curve, t))),
+                        .map((t) => Point.fromTuple(evalDeCasteljau(curve, t))),
                 ),
             ];
             const last = points.at(-1);
@@ -317,7 +317,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
 const toXY = ({ x, y }: Point): number[] => [x, y];
 
 const curveBox = (curve: number[][]): Box => {
-    const [[minX = 0, minY = 0] = [], [maxX = 0, maxY = 0] = []] = FloBezier.getBoundingBox(curve);
+    const [[minX = 0, minY = 0] = [], [maxX = 0, maxY = 0] = []] = getBoundingBox(curve);
     return Box.fromBounds(minX, minY, maxX, maxY);
 };
 
@@ -381,7 +381,7 @@ const isNearEndpoint = (t: number, target: number): boolean => Math.abs(t - targ
 const pairIntersections = (curveA: IndexedCurve, curveB: IndexedCurve, sameContour: boolean): readonly Intersection[] => {
     const adjacentForward = sameContour && curveB.orderIndex === curveA.orderIndex + 1;
     const adjacentWrap = sameContour && curveA.closed && curveA.orderIndex === 0 && curveB.orderIndex === curveA.orderCount - 1;
-    return FloBezier.bezierBezierIntersection(curveA.points, curveB.points)
+    return bezierBezierIntersection(curveA.points, curveB.points)
         .filter((hit) => hit.kind !== 6 && !(adjacentForward && isNearEndpoint(hit.t1, 1) && isNearEndpoint(hit.t2, 0)) && !(adjacentWrap && isNearEndpoint(hit.t1, 0) && isNearEndpoint(hit.t2, 1)))
         .map((hit) => hitOf(hit.p, hit.t1, hit.t2, curveA, curveB));
 };
@@ -411,13 +411,13 @@ const indexedCurves = (path: Path, skipZero = false): readonly IndexedCurve[] =>
     path.contours.flatMap((contour, contourIndex) => {
         const entries = contourCurves(contour)
             .map((points, segmentIndex) => ({ points, segmentIndex }))
-            .filter(({ points }) => !skipZero || !FloBezier.isReallyPoint(points));
+            .filter(({ points }) => !skipZero || !isReallyPoint(points));
         return entries.map(({ points, segmentIndex }, orderIndex) => ({ contourIndex, segmentIndex, orderIndex, orderCount: entries.length, closed: contour.closed, points }));
     });
 
 const arcSpans = (path: Path) =>
     Array.mapAccum(indexedCurves(path), 0, (start, curve) => {
-        const length = FloBezier.totalLength(curve.points);
+        const length = totalLength(curve.points);
         return [start + length, { ...curve, start, end: start + length, length }] as const;
     });
 

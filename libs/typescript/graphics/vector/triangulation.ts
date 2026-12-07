@@ -1,5 +1,5 @@
 import { booleanOpDWithPolyTree, ClipType, type FillRule, type PolyPathD, PolyTreeD } from 'clipper2-ts';
-import earcut, * as Earcut from 'earcut';
+import earcut, { deviation, refine } from 'earcut';
 import { Array, Number, Option, Result, Schema, Struct } from 'effect';
 import { Clipper } from '#/clipper';
 import type { Path } from '#/path';
@@ -30,7 +30,7 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
 const childrenOf = (node: PolyPathD): readonly PolyPathD[] => (node.count === 0 ? [] : Array.makeBy(node.count, (index) => node.child(index)));
 
 const refineTriangles = (triangles: number[], coords: number[]): number[] => {
-    Earcut.refine(triangles, coords, 2);
+    refine(triangles, coords, 2);
     return triangles;
 };
 
@@ -65,7 +65,7 @@ const triangulateNode = (outerNode: PolyPathD, shouldRefine: boolean): readonly 
                 const [, holes] = Array.mapAccum(holeRings, outerPolygon.length, (offset, ring) => [offset + ring.length, offset] as const);
                 const triangles = earcut(coords, holes, 2);
                 const refined = shouldRefine && triangles.length >= 3 ? refineTriangles(triangles, coords) : triangles;
-                const mesh = { vertices, indices: refined, deviation: Earcut.deviation(coords, holes, 2, refined) };
+                const mesh = { vertices, indices: refined, deviation: deviation(coords, holes, 2, refined) };
                 return [mesh, ...holeNodes.flatMap(childrenOf).flatMap((island) => triangulateNode(island, shouldRefine))];
             },
         }),

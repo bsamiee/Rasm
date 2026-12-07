@@ -19,7 +19,7 @@
     },
     "exports": {
         "./box": "./box.ts",
-        "./error": "./error.ts",
+        "./errors": "./errors.ts",
         "./medial-axis": "./medial-axis.ts",
         "./path": "./path.ts",
         "./point": "./point.ts",
@@ -36,7 +36,7 @@
         },
         "exports": {
             "./box": "./dist/box.js",
-            "./error": "./dist/error.js",
+            "./errors": "./dist/errors.js",
             "./medial-axis": "./dist/medial-axis.js",
             "./path": "./dist/path.js",
             "./point": "./dist/point.js",

@@ -1,29 +1,19 @@
-import { Function, Match, Number, Option, Result, Schema, Struct } from 'effect';
+import { Array, Function, Match, Number, Option, Result, Schema, Struct } from 'effect';
 import { applyToPoint, applyToPoints, compose, decomposeTSR, flipOrigin, flipX, flipY, fromDefinition, fromTransformAttribute, fromTriangles, identity, inverse, rotate, rotateDEG, scale, shear, skew, toCSS, toSVG, translate } from 'transformation-matrix';
 import { Box } from '#/box';
-import { VectorError } from '#/error';
+import { VectorError } from '#/errors';
 import { Point } from '#/point';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type AlignX = 'xMin' | 'xMid' | 'xMax';
-type AlignY = 'YMin' | 'YMid' | 'YMax';
-type MeetOrSlice = 'meet' | 'slice';
-type PreserveAspectRatio = 'none' | `${AlignX}${AlignY}` | `${AlignX}${AlignY} ${MeetOrSlice}`;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ALIGN_X: Record<AlignX, number> = { xMin: 0, xMid: 0.5, xMax: 1 };
-const ALIGN_Y: Record<AlignY, number> = { YMin: 0, YMid: 0.5, YMax: 1 };
-const SCALE_MODE: Record<MeetOrSlice, (a: number, b: number) => number> = { meet: Math.min, slice: Math.max };
+const ALIGN = { Min: 0, Mid: 0.5, Max: 1 };
+const FIT = { meet: Math.min, slice: Math.max };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const AlignX = Schema.Literals(Struct.keys(ALIGN_X));
-const AlignY = Schema.Literals(Struct.keys(ALIGN_Y));
-const MeetOrSlice = Schema.Literals(Struct.keys(SCALE_MODE));
-const Align = Schema.TemplateLiteral([AlignX, AlignY]);
-const ParsedAspectRatio = Schema.Union([Schema.TemplateLiteralParser([AlignX, AlignY, ' ', MeetOrSlice]), Schema.TemplateLiteralParser([AlignX, AlignY])]);
+const Align = Schema.Literals(Struct.keys(ALIGN));
+const Fit = Schema.Literals(Struct.keys(FIT));
+const AspectRatio = Schema.Union([Schema.TemplateLiteralParser(['x', Align, 'Y', Align]), Schema.TemplateLiteralParser(['x', Align, 'Y', Align, ' ', Fit])]);
 
 class Transform extends Schema.Class<Transform, { readonly brand: unique symbol }>('Transform')({
     a: Schema.Finite,
@@ -35,11 +25,11 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
 }) {
     // --- [SCHEMAS]
 
-    static readonly PreserveAspectRatio = Schema.Union([Schema.Literal('none'), Align, Schema.TemplateLiteral([Align, ' ', MeetOrSlice])]);
-    static readonly identity = Transform.make(identity());
+    static readonly PreserveAspectRatio = Schema.Union([Schema.Literal('none'), Schema.toEncoded(AspectRatio)]);
 
     // --- [CONSTRUCTORS]
 
+    static readonly identity = Transform.make(identity());
     static readonly of = (a: number, b: number, c: number, d: number, e: number, f: number): Transform => Transform.make({ a, b, c, d, e, f });
     static readonly translate = (tx: number, ty = 0): Transform => Transform.make(translate(tx, ty));
     static readonly scale = (sx: number, sy = sx, origin?: Point): Transform => Transform.make(scale(sx, sy, origin?.x, origin?.y));
@@ -50,24 +40,23 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
     static readonly flipX = (): Transform => Transform.make(flipX());
     static readonly flipY = (): Transform => Transform.make(flipY());
     static readonly flipOrigin = (): Transform => Transform.make(flipOrigin());
-    static readonly compose = (...transforms: readonly Transform[]): Transform => (transforms.length === 0 ? Transform.identity : Transform.make(compose([...transforms])));
+    static readonly compose = (...transforms: readonly Transform[]): Transform => Transform.make(compose([identity(), ...transforms]));
     static readonly fromTriangles = (from: readonly [Point, Point, Point], to: readonly [Point, Point, Point]): Option.Option<Transform> => Option.liftThrowable(fromTriangles)([...from], [...to]).pipe(Option.flatMap(Schema.decodeOption(Transform)));
-    static readonly parse = (svgTransform: string): Result.Result<Transform, VectorError> => {
-        const trimmed = svgTransform.trim();
-        const fail = VectorError.of('InvalidTransform', svgTransform);
-        return trimmed.length === 0
-            ? Result.succeed(Transform.identity)
-            : Result.try({
-                  try: () => {
-                      const matrices = fromDefinition(fromTransformAttribute(trimmed));
-                      return matrices.length === 0 ? identity() : compose(matrices);
-                  },
-                  catch: fail,
-              }).pipe(Result.flatMap(Function.flow(Schema.decodeResult(Transform), Result.mapError(fail))));
-    };
-    static readonly viewport = (viewBox: Box, viewport: Box | Box['size'], preserveAspectRatio: PreserveAspectRatio = 'xMidYMid meet'): Transform => {
-        const target = 'x' in viewport ? viewport : Box.of(0, 0, viewport.width, viewport.height);
-        return viewBox.isEmpty ? Transform.translate(target.x - viewBox.x, target.y - viewBox.y) : viewportTransform(viewBox, target, preserveAspectRatio);
+    static readonly parse = (svgTransform: string): Result.Result<Transform, VectorError> =>
+        Result.try({ try: () => compose([identity(), ...fromDefinition(Option.getOrElse(Option.fromNullishOr(fromTransformAttribute(svgTransform)), Array.empty))]), catch: Function.identity }).pipe(Result.flatMap(Schema.decodeResult(Transform)), Result.mapError(VectorError.of('InvalidTransform', svgTransform)));
+    static readonly viewport = (viewBox: Box, viewport: Box | Box['size'], preserveAspectRatio: typeof Transform.PreserveAspectRatio.Type = 'xMidYMid meet'): Transform => {
+        const target = Box.make({ x: 0, y: 0, ...viewport });
+        const stretch = Point.of(target.width / viewBox.width, target.height / viewBox.height);
+        const { factor, align } = Match.value({ empty: viewBox.isEmpty, aspect: Schema.decodeUnknownOption(AspectRatio)(preserveAspectRatio) }).pipe(
+            Match.when({ empty: true }, () => ({ factor: Point.of(1, 1), align: Point.zero })),
+            Match.when({ aspect: Option.isSome }, ({ aspect }) => {
+                const [, alignX, , alignY, , fit = 'meet'] = aspect.value;
+                const uniform = FIT[fit](stretch.x, stretch.y);
+                return { factor: Point.of(uniform, uniform), align: Point.of(ALIGN[alignX], ALIGN[alignY]) };
+            }),
+            Match.orElse(() => ({ factor: stretch, align: Point.zero })),
+        );
+        return Transform.make({ a: factor.x, b: 0, c: 0, d: factor.y, e: target.x + (target.width - viewBox.width * factor.x) * align.x - viewBox.x * factor.x, f: target.y + (target.height - viewBox.height * factor.y) * align.y - viewBox.y * factor.y });
     };
 
     // --- [PROPERTIES]
@@ -85,13 +74,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
     // --- [OPERATIONS]
 
     inverse(): Option.Option<Transform> {
-        return this.isInvertible ? Schema.decodeOption(Transform)(inverse(this)) : Option.none();
-    }
-    andThen(next: Transform): Transform {
-        return Transform.make(compose(next, this));
-    }
-    compose(other: Transform): Transform {
-        return Transform.make(compose(this, other));
+        return Option.liftPredicate(this, Struct.get('isInvertible')).pipe(Option.map(inverse), Option.flatMap(Schema.decodeOption(Transform)));
     }
     applyPoint(point: Point): Point {
         return applyToPoint(this, point);
@@ -119,23 +102,6 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
         return toCSS(this);
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const viewportTransform = (viewBox: Box, target: Box, preserveAspectRatio: PreserveAspectRatio): Transform => {
-    const scaleX = target.width / viewBox.width;
-    const scaleY = target.height / viewBox.height;
-    return Match.value(preserveAspectRatio).pipe(
-        Match.when('none', () => Transform.make({ a: scaleX, b: 0, c: 0, d: scaleY, e: target.x - viewBox.x * scaleX, f: target.y - viewBox.y * scaleY })),
-        Match.orElse((ratio) => {
-            const [alignX, alignY, , mode] = Option.getOrElse(Schema.decodeOption(ParsedAspectRatio)(ratio), () => ['xMid', 'YMid', ' ', 'meet'] as const);
-            const uniform = SCALE_MODE[mode ?? 'meet'](scaleX, scaleY);
-            const offsetX = (target.width - viewBox.width * uniform) * ALIGN_X[alignX];
-            const offsetY = (target.height - viewBox.height * uniform) * ALIGN_Y[alignY];
-            return Transform.make({ a: uniform, b: 0, c: 0, d: uniform, e: target.x + offsetX - viewBox.x * uniform, f: target.y + offsetY - viewBox.y * uniform });
-        }),
-    );
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

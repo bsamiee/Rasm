@@ -5,15 +5,12 @@ import { ccw } from 'flo-vector2d';
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Point extends Schema.Opaque<Point>()(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })) {
-    // --- [CONSTANTS]
-
-    static readonly zero: Point = { x: 0, y: 0 };
-
     // --- [CONSTRUCTORS]
 
+    static readonly zero: Point = { x: 0, y: 0 };
     static readonly of = (x: number, y: number): Point => ({ x, y });
     static readonly fromTuple = ([x = 0, y = 0]: readonly number[]): Point => ({ x, y });
-    static readonly toTuple = ({ x, y }: Point): readonly [number, number] => [x, y];
+    static readonly toTuple = ({ x, y }: Point): [number, number] => [x, y];
 
     // --- [ARITHMETIC]
 
@@ -28,27 +25,10 @@ class Point extends Schema.Opaque<Point>()(Schema.Struct({ x: Schema.Finite, y: 
 
     // --- [GEOMETRY]
 
-    static readonly normalize = ({ x, y }: Point): Option.Option<Point> => {
-        const magnitude = Math.hypot(x, y);
-        return magnitude > 0 && Number.Number.isFinite(magnitude) ? Option.some(Point.of(x / magnitude, y / magnitude)) : Option.none();
-    };
+    static readonly normalize = ({ x, y }: Point): Option.Option<Point> => Option.liftPredicate(Math.hypot(x, y), (magnitude) => magnitude > 0 && Number.Number.isFinite(magnitude)).pipe(Option.map((magnitude) => Point.of(x / magnitude, y / magnitude)));
     static readonly lerp = (a: Point, b: Point, t: number): Point => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-    static readonly midpoint = (a: Point, b: Point): Point => Point.lerp(a, b, 0.5);
-    static readonly rotate = (point: Point, radians: number, origin: Point = Point.zero): Point => {
-        const dx = point.x - origin.x;
-        const dy = point.y - origin.y;
-        const sin = Math.sin(radians);
-        const cos = Math.cos(radians);
-        return { x: origin.x + dx * cos - dy * sin, y: origin.y + dx * sin + dy * cos };
-    };
-    static readonly orient = (a: Point, b: Point, c: Point): number => ccw([a.x, a.y], [b.x, b.y], [c.x, c.y]);
-    static readonly convexHull = (points: readonly Point[], includeRedundant = false): readonly Point[] =>
-        (
-            grahamScan(
-                points.map(({ x, y }) => [x, y]),
-                includeRedundant,
-            ) ?? []
-        ).map(Point.fromTuple);
+    static readonly orient = (a: Point, b: Point, c: Point): number => ccw(Point.toTuple(a), Point.toTuple(b), Point.toTuple(c));
+    static readonly convexHull = (points: readonly Point[], includeRedundant = false): readonly Point[] => (grahamScan(points.map(Point.toTuple), includeRedundant) ?? []).map(Point.fromTuple);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
