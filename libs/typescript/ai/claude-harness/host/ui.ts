@@ -247,7 +247,7 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
                       Effect.andThen(invalidateRender),
                       Effect.andThen(settled),
                       Effect.when(Effect.succeed(!placed)),
-                      Effect.andThen(call('ui.scroll', pane.id, () => $.ui.scroll({ ...reveal, in: pane.id }), Struct.get('deny'))),
+                      Effect.andThen(call('ui.scroll', pane.id, { run: () => $.ui.scroll({ ...reveal, in: pane.id }), refusal: Struct.get('deny') })),
                       Effect.when(Effect.succeed(opened.isPlaced && opened.origin === undefined)),
                   );
                   return opened;
@@ -341,13 +341,13 @@ function makeUi<S, R>($: EngineInterface, { render: configuredRender, band, obse
             panes: { open: openPane, close: (pane: PaneCloseArgs) => call('ui.close', pane.id, () => $.ui.close(pane)), list: listPanes },
             placed: {
                 place: (id: string) => call('ui.place', id, () => $.ui.place({ id })).pipe(Effect.tap(({ requestId }) => Effect.transposeOption(Option.map(Option.fromUndefinedOr(requestId), (held) => updatePlacedRow(placedRows, id, held))))),
-                blit: (args: UiBlitArgs) => Effect.asVoid(call('ui.blit', args.key, () => $.ui.blit(args), Struct.get('deny'))),
+                blit: (args: UiBlitArgs) => Effect.asVoid(call('ui.blit', args.key, { run: () => $.ui.blit(args), refusal: Struct.get('deny') })),
                 rows: SubscriptionRef.changes(placedRows).pipe(Stream.changes),
             },
             theme: { set: setTheme, clear: clearTheme, preview: (attributes: ThemeSetArgs) => Effect.acquireRelease(acquirePreview(attributes), releasePreview).pipe(Effect.map(Tuple.get(0))) },
             ask,
-            focus: (args: UiFocusArgs) => Effect.asVoid(call('ui.focus', args.key, () => $.ui.focus(args), Struct.get('deny'))),
-            scroll: (args: UiScrollArgs) => Effect.asVoid(call('ui.scroll', args.in ?? Formatter.format(args.to), () => $.ui.scroll(args), Struct.get('deny'))),
+            focus: (args: UiFocusArgs) => Effect.asVoid(call('ui.focus', args.key, { run: () => $.ui.focus(args), refusal: Struct.get('deny') })),
+            scroll: (args: UiScrollArgs) => Effect.asVoid(call('ui.scroll', args.in ?? Formatter.format(args.to), { run: () => $.ui.scroll(args), refusal: Struct.get('deny') })),
         },
         follow: Option.match(render, {
             onNone: () => Layer.empty,

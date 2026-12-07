@@ -54,7 +54,7 @@ function makeEngine($: EngineInterface, { turns, band, tools, agents }: { readon
                 ),
         }).pipe(Semaphore.withPermit(notifyPermits));
     const appendUserMessage = (text: string, agent: Option.Option<string>) =>
-        Effect.asVoid(call('session.append', Option.getOrElse(agent, Function.constant('main')), () => $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] }, ...Option.match(agent, { onNone: () => ({}), onSome: (agentId) => ({ agentId }) }) }), Struct.get('deny')));
+        Effect.asVoid(call('session.append', Option.getOrElse(agent, Function.constant('main')), { run: () => $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] }, ...Option.match(agent, { onNone: () => ({}), onSome: (agentId) => ({ agentId }) }) }), refusal: Struct.get('deny') }));
     const updateBand = (group: string, shown: Record.ReadonlyRecord<string, string>) =>
         Effect.fromOption(band, () => PlatformError.badArgument({ module: 'Engine', method: 'deliver', description: `band not configured, group ${group}` })).pipe(
             Effect.flatMap(
@@ -90,8 +90,8 @@ function makeEngine($: EngineInterface, { turns, band, tools, agents }: { readon
         yield* (yield* isRunning(agent))
             ? appendUserMessage(text, agent)
             : Option.match(agent, {
-                  onSome: (agentId) => Effect.asVoid(call('session.send', agentId, () => $.session.send({ to: { agentId }, text }), Struct.get('reason'))),
-                  onNone: () => Effect.asVoid(call('prompt.submit', 'main', () => $.prompt.submit({ text }), Struct.get('drop'))),
+                  onSome: (agentId) => Effect.asVoid(call('session.send', agentId, { run: () => $.session.send({ to: { agentId }, text }), refusal: Struct.get('reason') })),
+                  onNone: () => Effect.asVoid(call('prompt.submit', 'main', { run: () => $.prompt.submit({ text }), refusal: Struct.get('drop') })),
               });
     });
     const deliver = (delivery: Delivery) =>
