@@ -37,7 +37,15 @@ const escapeIdentifier = Statement.defaultEscape('"');
 const Part = Schema.Struct({ kind: Schema.Literals(Struct.keys(tableParts)), name: Schema.String, digest: Schema.String, columns: Schema.Array(Schema.String) });
 const MergeTree = Schema.Struct({ key: Schema.Array(Schema.String), version: Schema.optionalKey(Schema.String), partition: Schema.optionalKey(Schema.String) });
 class TableMetadata extends Schema.Opaque<TableMetadata>()(Reconciliation.Identity.mapFields(Struct.assign({ mergeTree: MergeTree, expires: Schema.optionalKey(Schema.Int), codecs: Schema.Record(Schema.String, Schema.NonEmptyArray(Schema.String)), parts: Schema.Array(Part) }))) {}
-class ObservedColumn extends Schema.Class<ObservedColumn, { readonly brand: unique symbol }>('ObservedColumn')({ name: Schema.String, comment: Schema.String, definition: Schema.String, codec: Schema.String, copied: Schema.BooleanFromBit }) {
+class ObservedColumn extends Schema.Class<ObservedColumn, { readonly brand: unique symbol }>('ObservedColumn')({
+    name: Schema.String,
+    comment: Schema.String,
+    type: Schema.String,
+    preset: Schema.OptionFromNullOr(Schema.String),
+    definition: Schema.String,
+    codec: Schema.String,
+    copied: Schema.BooleanFromBit,
+}) {
     get identity() {
         return Reconciliation.Identity.decode(this.comment);
     }
@@ -126,10 +134,10 @@ const inspectCatalog = SqlSchema.findOne({
     execute: (staging) =>
         SqlClient.SqlClient.use(
             (sql) => sql`
-            SELECT groupArrayIf(CAST((t.name, t.comment, c.columns, p.parts), 'Tuple(name String, identity String, columns Array(Tuple(name String, comment String, definition String, codec String, copied UInt8)), parts Array(Tuple(kind String, name String, definition String)))'), NOT has(${staging}, t.name)) AS tables,
+            SELECT groupArrayIf(CAST((t.name, t.comment, c.columns, p.parts), 'Tuple(name String, identity String, columns Array(Tuple(name String, comment String, type String, preset Nullable(String), definition String, codec String, copied UInt8)), parts Array(Tuple(kind String, name String, definition String)))'), NOT has(${staging}, t.name)) AS tables,
                 groupArrayIf(t.name, has(${staging}, t.name)) AS staging
             FROM system.tables t
-            LEFT JOIN (SELECT table, groupArray((name, comment, concat(type, ' ', default_kind, ' ', default_expression), compression_codec, default_kind IN ('', 'DEFAULT'))) AS columns FROM system.columns WHERE database = currentDatabase() GROUP BY table) c ON c.table = t.name
+            LEFT JOIN (SELECT table, groupArray((name, comment, type, if(default_kind = 'DEFAULT', default_expression, NULL), concat(type, ' ', default_kind, ' ', default_expression), compression_codec, default_kind IN ('', 'DEFAULT'))) AS columns FROM system.columns WHERE database = currentDatabase() GROUP BY table) c ON c.table = t.name
             LEFT JOIN (SELECT table, groupArray((kind, name, definition)) AS parts FROM (${sql.join(' UNION ALL ', false)(Record.collect(tableParts, (kind, { source, definition }) => sql`SELECT table, ${kind} AS kind, name, ${sql.literal(definition)} AS definition FROM system.${sql.literal(source)} WHERE database = currentDatabase()`))}) GROUP BY table) p ON p.table = t.name
             WHERE t.database = currentDatabase() AND NOT t.is_temporary`,
         ),
@@ -193,6 +201,8 @@ const buildTable = (
     ...alterStatement(sql, target, recodeColumns(sql, declared, {})),
 ];
 const partKey = ({ kind, name }: Pick<TableMetadata['parts'][number], 'kind' | 'name'>) => ({ kind, name });
+const domainDrifted = ({ definition, found, recordedDigest }: MatchedTable['fields'][number]) =>
+    Option.isNone(definition.column.generated) && Option.exists(recordedDigest, (digest) => digest !== definition.digest) && Option.exists(found, ({ type, preset }) => type === definition.type && Equal.equals(preset, definition.defaultSql));
 const reconcileTable = (sql: SqlClient.SqlClient, entry: MatchedTable, wanted: readonly CompiledPart[]) => {
     const metadata = buildTableMetadata(entry.declared, entry.identity, wanted);
     const present = HashSet.fromIterable(entry.live.parts.map(partKey));
@@ -210,7 +220,7 @@ const reconcileTable = (sql: SqlClient.SqlClient, entry: MatchedTable, wanted: r
     });
     const undeclaredParts = entry.live.parts.filter((part) => !(HashSet.has(droppedParts, partKey(part)) || HashSet.has(declared, partKey(part))));
     const undeclaredIndexes = undeclaredParts.filter(({ kind }) => tableParts[kind].stored).map(Struct.get('name'));
-    const retyped = entry.fields.some(({ definition, found, recordedDigest }) => definition.column.retype && Option.isSome(found) && !Option.contains(recordedDigest, definition.digest));
+    const retyped = entry.fields.some((field) => (field.definition.column.retype && Option.isSome(field.found) && !Option.contains(field.recordedDigest, field.definition.digest)) || domainDrifted(field));
     const rebuildMatched = () => {
         const target = identifier(entry.staging);
         const elements = entry.retained.map(({ name, comment, definition, codec }) => sql.join(' ', false)([identifier(name), definition, 'COMMENT', escapeLiteral(comment), codec]));
@@ -301,7 +311,7 @@ const planReconciliation: Engine['Service']['plan'] = Effect.fnUntraced(
             replaced: matched.flatMap(Struct.get('replaced')),
             populated,
             concurrently: Effect.void,
-            drifted: ({ live: table }, { definition, recordedDigest }) => Option.isSome(table.identity) && !Option.contains(recordedDigest, definition.digest),
+            drifted: (entry, field) => Option.isSome(entry.live.identity) && !Option.contains(field.recordedDigest, field.definition.digest) && !domainDrifted(field),
             preamble: [],
             opening: matched.flatMap(Struct.get('opening')),
             statements: [...live.staging.map((name) => sql`DROP TABLE ${sql(name)} SYNC`), ...created.flat(), ...matched.flatMap(Struct.get('altered')), ...matched.flatMap(Struct.get('rebuilt'))],

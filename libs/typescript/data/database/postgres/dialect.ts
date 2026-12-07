@@ -121,17 +121,13 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
     columnChecks(column: string) {
         return HashSet.fromIterable(this.checks.filter(({ columns }) => Predicate.isTupleOf(columns, 1) && columns[0] === column).map(({ definition }) => normalizeCheck(column, definition)));
     }
-    hasColumnDrift(live: PgTable, now: PgAttribute, { definition, recordedDigest }: MatchedPgTable['fields'][number]) {
-        return Option.match(Record.get(this.named, definition.column.name), {
-            onNone: Function.constFalse,
-            onSome: (wants) =>
-                !now.bothGenerated(wants) &&
-                (!now.hasSameShape(wants) ||
-                    !Equal.equals(now.expression, wants.expression) ||
-                    Option.match(recordedDigest, {
-                        onSome: (digest) => digest !== definition.digest,
-                        onNone: () => !Equal.equals(live.columnChecks(now.name), this.columnChecks(definition.column.name)),
-                    })),
+    hasColumnDrift(now: PgAttribute, { definition }: MatchedPgTable['fields'][number]) {
+        return Option.exists(Record.get(this.named, definition.column.name), (wants) => !now.bothGenerated(wants) && (!now.hasSameShape(wants) || !Equal.equals(now.expression, wants.expression)));
+    }
+    hasCheckDrift(live: PgTable, now: PgAttribute, { definition, recordedDigest }: MatchedPgTable['fields'][number]) {
+        return Option.match(recordedDigest, {
+            onSome: (digest) => digest !== definition.digest,
+            onNone: () => !Equal.equals(live.columnChecks(now.name), this.columnChecks(definition.column.name)),
         });
     }
 }
@@ -285,12 +281,12 @@ const alignAccessControl = ({ sql, role, grantees }: PlanContext, { table, polic
     return [...granted, ...rls];
 };
 const alignColumns = ({ owned, fields, dropping, live }: MatchedPgTable, desired: PgTable) => {
-    const located = owned ? Array.filterMap(fields, ({ definition, found }) => Option.zipWith(Record.get(desired.named, definition.column.name), found, (wants, now) => ({ definition, wants, now })).pipe(Result.fromOption(Function.constVoid))) : [];
+    const located = owned ? Array.filterMap(fields, (field) => Option.zipWith(Record.get(desired.named, field.definition.column.name), field.found, (wants, now) => ({ ...field, wants, now })).pipe(Result.fromOption(Function.constVoid))) : [];
     const [derived, held] = Array.partition(
         located,
         Filter.fromPredicate(({ wants, now }) => now.bothGenerated(wants)),
     );
-    const retypedColumns = held.filter(({ definition }) => definition.column.retype);
+    const retypedColumns = held.filter((field) => field.definition.column.retype || (field.owned && desired.hasCheckDrift(live, field.now, field)));
     const moved = new Set(retypedColumns.filter(({ wants, now }) => now.type !== wants.type).map(({ now }) => now.name));
     const [expressed, regenerated] = Array.partition(
         derived,
@@ -609,7 +605,7 @@ const planPg: Engine['Service']['plan'] = Effect.fnUntraced(function* (sql: SqlC
         preamble,
         findings: [],
         replaced: [],
-        drifted: ({ declared, live: table }, field) => Option.zipWith(Record.get(staged, declared.name), field.found, (target, found) => target.hasColumnDrift(table, found, field)).pipe(Option.getOrElse(Function.constFalse)),
+        drifted: ({ declared }, field) => Option.zipWith(Record.get(staged, declared.name), field.found, (target, found) => target.hasColumnDrift(found, field)).pipe(Option.getOrElse(Function.constFalse)),
         opening: [
             ...environment.absent.map((extension) => sql`CREATE EXTENSION IF NOT EXISTS ${sql(extension)}`),
             ...environment.configurations.filter(({ configured }) => !configured).map(({ name, configuration }) => sql`CREATE TEXT SEARCH CONFIGURATION ${sql(name)} (COPY = ${sql.literal(configuration)})`),

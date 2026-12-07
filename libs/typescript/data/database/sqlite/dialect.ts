@@ -212,7 +212,9 @@ const planTable = (resolved: Reconciliation<InspectedTable>, entry: Reconciliati
                 Option.exists(
                     found,
                     ({ name, type, required, default: stored, identity }) =>
-                        (name !== definition.column.name && Option.isNone(identity)) || (definition.column.retype && (!Option.contains(type, definition.type) || required === definition.column.nullable || !Equal.equals(stored, definition.defaultSql) || !Option.contains(recordedDigest, definition.digest))),
+                        (name !== definition.column.name && Option.isNone(identity)) ||
+                        (Option.isNone(definition.column.generated) && Option.exists(recordedDigest, (digest) => digest !== definition.digest)) ||
+                        (definition.column.retype && (!Option.contains(type, definition.type) || required === definition.column.nullable || !Equal.equals(stored, definition.defaultSql) || !Option.contains(recordedDigest, definition.digest))),
                 ),
             ));
     return {
@@ -306,12 +308,7 @@ const reconcile = (snapshot: ObservedSchema, sql: SqlClient.SqlClient, resolved:
         replaced: rebuilds.map(({ live }) => live.name),
         populated: tables.filter(({ owned, required, live }) => Array.isReadonlyArrayNonEmpty(required) && (!owned || populatedSet.has(live.name))).map(({ live }) => live.name),
         concurrently: Effect.void,
-        drifted: ({ live }, { definition, found, recordedDigest }) =>
-            live.strict &&
-            Option.exists(
-                found,
-                ({ type, required, default: stored }) => !Option.contains(type, definition.type) || required === definition.column.nullable || !Equal.equals(stored, definition.defaultSql) || (Option.isNone(definition.column.generated) && Option.exists(recordedDigest, (digest) => digest !== definition.digest)),
-            ),
+        drifted: ({ live }, { definition, found }) => live.strict && Option.exists(found, ({ type, required, default: stored }) => !Option.contains(type, definition.type) || required === definition.column.nullable || !Equal.equals(stored, definition.defaultSql)),
         preamble: [],
         opening: Array.isReadonlyArrayNonEmpty(rebuilds) || Array.isReadonlyArrayNonEmpty(resolved.removed) ? [sql`PRAGMA defer_foreign_keys = on`] : [],
         statements: [
