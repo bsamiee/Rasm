@@ -67,7 +67,7 @@ const pages = Effect.fn('pages')(function* (file: File, { concurrency }: { reado
 
 const PdfDocument = Object.assign(
     Atom.family((source: Source & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`))),
-    { pages },
+    { open, pages },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

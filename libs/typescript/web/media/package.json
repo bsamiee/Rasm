@@ -2,7 +2,7 @@
     "name": "@rasm/media",
     "version": "0.1.0",
     "private": true,
-    "description": "Browser media for web apps: image renditions, Uppy uploads, and pdf.js and image viewers",
+    "description": "Browser media for web apps: image renditions, S3 multipart uploads, and pdf.js and panzoom viewers over effect/ui",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -16,76 +16,56 @@
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts",
-        "#/*.tsx": "./*.tsx"
+        "#/*": "./*.ts"
     },
     "exports": {
         "./error": "./error.ts",
         "./inspection": "./inspection.ts",
+        "./panzoom": "./panzoom.ts",
         "./pdf-document": "./pdf-document.ts",
-        "./pdf-viewer": "./pdf-viewer.tsx",
+        "./pdf-viewer": "./pdf-viewer.ts",
         "./rendition": "./rendition.ts",
         "./uploader": "./uploader.ts",
         "./vite": "./vite.ts",
-        "./zoom-viewer": "./zoom-viewer.tsx",
         "./package.json": "./package.json"
     },
     "publishConfig": {
         "imports": {
-            "#/*": "./dist/*.js",
-            "#/*.tsx": "./dist/*.js"
+            "#/*": "./dist/*.js"
         },
         "exports": {
             "./error": "./dist/error.js",
             "./inspection": "./dist/inspection.js",
+            "./panzoom": "./dist/panzoom.js",
             "./pdf-document": "./dist/pdf-document.js",
             "./pdf-viewer": "./dist/pdf-viewer.js",
             "./rendition": "./dist/rendition.js",
             "./uploader": "./dist/uploader.js",
             "./vite": "./dist/vite.js",
-            "./zoom-viewer": "./dist/zoom-viewer.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
-        "@use-gesture/react": "catalog:",
-        "lucide-react": "catalog:"
+        "@panzoom/panzoom": "catalog:",
+        "@rasm/object-storage": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
+        "@use-gesture/vanilla": "catalog:",
+        "lucide": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",
-        "@types/react": "catalog:",
-        "@uppy/core": "catalog:",
         "effect": "catalog:",
         "pdfjs-dist": "catalog:",
-        "react": "catalog:",
-        "react-aria-components": "catalog:",
-        "react-zoom-pan-pinch": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
-        "@uppy/core": "catalog:peers",
         "effect": "catalog:peers",
         "pdfjs-dist": "catalog:peers",
-        "react": "catalog:peers",
-        "react-aria-components": "catalog:peers",
-        "react-zoom-pan-pinch": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
-        "@uppy/core": {
-            "optional": true
-        },
         "pdfjs-dist": {
-            "optional": true
-        },
-        "react": {
-            "optional": true
-        },
-        "react-aria-components": {
-            "optional": true
-        },
-        "react-zoom-pan-pinch": {
             "optional": true
         },
         "vite": {

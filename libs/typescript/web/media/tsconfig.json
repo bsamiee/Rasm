@@ -1,9 +1,16 @@
 {
     "extends": "../../../../tsconfig.base.json",
     "compilerOptions": {
-        "jsx": "react-jsx",
-        "lib": ["esnext", "dom"],
+        "lib": ["esnext", "dom", "dom.iterable"],
         "types": ["node", "vite/client"]
     },
-    "include": ["**/*.ts", "**/*.tsx"]
+    "include": ["**/*.ts"],
+    "references": [
+        {
+            "path": "../ui"
+        },
+        {
+            "path": "../../data/object-storage/tsconfig.lib.json"
+        }
+    ]
 }

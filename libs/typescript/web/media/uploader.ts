@@ -1,102 +1,119 @@
-import type { Body, Meta, Processor, State, Uppy, UppyEventMap, UppyFile } from '@uppy/core';
-import { Effect, FiberSet, Predicate, type Types } from 'effect';
-import { Atom } from 'effect/reactivity';
+import { ObjectStorage } from '@rasm/object-storage/storage';
+import { Array, Duration, Effect, Option, Predicate, Schedule, Stream, String, type Types } from 'effect';
+import { Xml } from 'effect/encoding';
+import { Headers, HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { MediaError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type UploadError<M extends Meta, B extends Body> = Parameters<UppyEventMap<M, B>['upload-error']>[1];
-interface UploadStages<M extends Meta, B extends Body, R1 = never, R2 = never> {
-    readonly prepare?: { readonly run: (file: UppyFile<M, B>, data: Blob) => Effect.Effect<Partial<M>, UploadError<M, B>, R1>; readonly message?: string };
-    readonly finish?: { readonly run: (file: UppyFile<M, B>) => Effect.Effect<void, UploadError<M, B>, R2>; readonly message?: string };
+interface UploadProgress {
+    readonly uploaded: number;
+    readonly total: number;
 }
+
+interface UploadOptions<E = never, R = never> {
+    readonly key: string;
+    readonly file: Blob;
+    readonly contentType?: string | undefined;
+    readonly sign: (request: typeof ObjectStorage.UploadRequest.Type) => Effect.Effect<typeof ObjectStorage.Signed.Type, E, R>;
+    readonly partSize?: number | undefined;
+    readonly concurrency?: Types.Concurrency | undefined;
+    readonly retry?: Schedule.Schedule<unknown, HttpClientError.HttpClientError> | undefined;
+    readonly onProgress?: ((progress: UploadProgress) => void) | undefined;
+}
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const MULTIPART_THRESHOLD = 5 * 1024 * 1024;
+const MAX_PARTS = 10_000;
+const DEFAULT_CONCURRENCY = 3;
+const defaultRetry: Schedule.Schedule<unknown, HttpClientError.HttpClientError> = Schedule.exponential(Duration.millis(250)).pipe(Schedule.jittered, Schedule.upTo({ times: 3 }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const make = <M extends Meta = Meta, B extends Body = Record<string, never>>(create: (get: Atom.AtomContext) => Uppy<M, B>): Atom.Atom<Uppy<M, B>> =>
-    Atom.make((get) => {
-        const uppy = create(get);
-        get.addFinalizer(() => uppy.destroy());
-        return uppy;
-    });
-const select = <M extends Meta, B extends Body, A>(uploader: Atom.Atom<Uppy<M, B>>, project: (state: State<M, B>) => A): Atom.Atom<A> =>
-    Atom.make((get) => {
-        const current = get(uploader);
-        get.addFinalizer(current.store.subscribe((_, next) => get.setSelf(project(next))));
-        return project(current.getState());
-    });
-const awaitRemoval = <M extends Meta, B extends Body>(uppy: Uppy<M, B>, fileId: string) =>
-    Effect.callback<void>((resume) => {
-        if (uppy.getState().files[fileId] === undefined) {
-            resume(Effect.void);
-            return Effect.void;
-        }
-        const onRemoved = (item: UppyFile<M, B>) => {
-            if (item.id === fileId) {
-                uppy.off('file-removed', onRemoved);
-                resume(Effect.void);
-            }
-        };
-        uppy.on('file-removed', onRemoved);
-        return Effect.sync(() => uppy.off('file-removed', onRemoved));
-    });
-const withFile = <M extends Meta, B extends Body>(uppy: Uppy<M, B>, fileId: string, act: (current: UppyFile<M, B>) => void) =>
-    Effect.sync(() => {
-        const current = uppy.getState().files[fileId];
-        if (current !== undefined) {
-            act(current);
-        }
-    });
-const runStage = <M extends Meta, B extends Body, R>(uppy: Uppy<M, B>, file: UppyFile<M, B>, phase: 'preprocess' | 'postprocess', defectReason: 'Unreadable' | 'Unavailable', message: string | undefined, execute: () => Effect.Effect<void, UploadError<M, B>, R>) =>
-    Effect.scoped(
-        Effect.acquireRelease(
-            Effect.sync(() => uppy.emit(`${phase}-progress`, file, { mode: 'indeterminate', ...(message === undefined ? {} : { message }) })),
-            () => withFile(uppy, file.id, () => uppy.emit(`${phase}-complete`, file)),
-        ).pipe(
-            Effect.andThen(Effect.suspend(() => (uppy.getState().files[file.id] === undefined ? Effect.void : execute()))),
-            Effect.catchDefect(MediaError.of(defectReason, file.name)),
-            Effect.catch((error) => withFile(uppy, file.id, () => uppy.emit('upload-error', file, error))),
-            Effect.raceFirst(awaitRemoval(uppy, file.id)),
+const executeOk = (request: HttpClientRequest.HttpClientRequest, retry: Schedule.Schedule<unknown, HttpClientError.HttpClientError>) =>
+    HttpClient.HttpClient.use((client) => client.execute(request).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.retry(retry), Effect.provideService(HttpClient.TracerPropagationEnabled, false)));
+
+const readUploadId = (xml: string, key: string): Effect.Effect<string, MediaError> =>
+    Stream.make(xml).pipe(
+        Stream.pipeThroughChannel(Xml.decodeString()),
+        Stream.pipeThroughChannel(Xml.elements(['InitiateMultipartUploadResult', 'UploadId'])),
+        Stream.runHead,
+        Effect.mapError(MediaError.of('Unavailable', key)),
+        Effect.flatMap(
+            Option.match({
+                onNone: () => MediaError.of('Unavailable', key)(),
+                onSome: ({ children }) => {
+                    const value = children.filter(Predicate.isString).join('').trim();
+                    return String.isNonEmpty(value) ? Effect.succeed(value) : MediaError.of('Unavailable', key)();
+                },
+            }),
         ),
     );
-const attach = <M extends Meta, B extends Body, R>(
-    uppy: Uppy<M, B>,
-    run: <A, E>(effect: Effect.Effect<A, E, R>) => Promise<A>,
-    concurrency: Types.Concurrency,
-    add: (processor: Processor) => unknown,
-    remove: (processor: Processor) => unknown,
-    handle: (file: UppyFile<M, B> | undefined) => Effect.Effect<void, never, R>,
-) => {
-    const processor: Processor = (ids) => run(Effect.forEach(ids, (id) => handle(uppy.getState().files[id]), { concurrency, discard: true }));
-    return Effect.acquireRelease(
-        Effect.sync(() => add(processor)),
-        () => Effect.sync(() => remove(processor)),
+
+const encodeCompleteXml = (parts: readonly { readonly partNumber: number; readonly etag: string }[]): Effect.Effect<string, MediaError> =>
+    Stream.fromIterable(
+        Xml.toEvents({
+            name: 'CompleteMultipartUpload',
+            attributes: {},
+            children: parts.map(({ partNumber, etag }) => ({
+                name: 'Part',
+                attributes: {},
+                children: [
+                    { name: 'PartNumber', attributes: {}, children: [`${partNumber}`] },
+                    { name: 'ETag', attributes: {}, children: [etag] },
+                ],
+            })),
+        }),
+    ).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.mapError(MediaError.of('Unavailable', 'CompleteMultipartUpload')));
+
+const upload = Effect.fn('Uploader.upload')(function* <E = never, R = never>(options: UploadOptions<E, R>) {
+    const { key, file, sign, onProgress, concurrency = DEFAULT_CONCURRENCY, retry = defaultRetry } = options;
+    const contentType = options.contentType ?? (String.isNonEmpty(file.type) ? file.type : 'application/octet-stream');
+    if (file.size <= MULTIPART_THRESHOLD) {
+        const [{ url, headers }, bytes] = yield* Effect.all([sign(ObjectStorage.UploadRequest.cases.PutObject.make({ key })), Effect.tryPromise({ try: () => file.bytes(), catch: MediaError.of('Unreadable', key) })], { concurrency: 'unbounded' });
+        yield* executeOk(HttpClientRequest.put(url, { headers }).pipe(HttpClientRequest.bodyUint8Array(bytes, contentType)), retry);
+        onProgress?.({ uploaded: file.size, total: file.size });
+        return;
+    }
+    const created = yield* sign(ObjectStorage.UploadRequest.cases.CreateMultipartUpload.make({ key }));
+    const initXml = yield* executeOk(HttpClientRequest.post(created.url, { headers: created.headers }), retry).pipe(Effect.flatMap((response) => response.text));
+    const uploadId = yield* readUploadId(initXml, key);
+    const abort = sign(ObjectStorage.UploadRequest.cases.AbortMultipartUpload.make({ key, uploadId })).pipe(
+        Effect.flatMap(({ url, headers }) => executeOk(HttpClientRequest.delete(url, { headers }), Schedule.recurs(0))),
+        Effect.ignore,
     );
-};
-const applyMeta =
-    <M extends Meta, B extends Body>(uppy: Uppy<M, B>, fileId: string) =>
-    (meta: Partial<M>) =>
-        withFile(uppy, fileId, (current) => uppy.setFileMeta(fileId, { ...current.meta, ...meta }));
-const process = Effect.fn('Uploader.process')(function* <M extends Meta, B extends Body, R1 = never, R2 = never>(uppy: Uppy<M, B>, { prepare, finish }: UploadStages<M, B, R1, R2>, { concurrency }: { readonly concurrency: Types.Concurrency }) {
-    const run = yield* FiberSet.makeRuntimePromise<R1 | R2>();
-    if (prepare !== undefined) {
-        yield* attach(uppy, run, concurrency, uppy.addPreProcessor.bind(uppy), uppy.removePreProcessor.bind(uppy), (file) => {
-            if (!(file?.data instanceof Blob) || file.progress.uploadStarted !== null) {
-                return Effect.void;
-            }
-            const { data } = file;
-            return runStage(uppy, file, 'preprocess', 'Unreadable', prepare.message, () => Effect.flatMap(prepare.run(file, data), applyMeta(uppy, file.id)));
-        });
-    }
-    if (finish !== undefined) {
-        yield* attach(uppy, run, concurrency, uppy.addPostProcessor.bind(uppy), uppy.removePostProcessor.bind(uppy), (file) => (file?.progress.uploadComplete === true && Predicate.isNullish(file.error) ? runStage(uppy, file, 'postprocess', 'Unavailable', finish.message, () => finish.run(file)) : Effect.void));
-    }
+    const partSize = Math.max(options.partSize ?? MULTIPART_THRESHOLD, MULTIPART_THRESHOLD, Math.ceil(file.size / MAX_PARTS));
+    const partCount = Math.ceil(file.size / partSize);
+    const progress = { uploaded: 0 };
+    const uploadPartsAndComplete = Effect.gen(function* () {
+        const uploaded = yield* Effect.forEach(
+            Array.range(1, partCount),
+            Effect.fnUntraced(function* (partNumber) {
+                const start = (partNumber - 1) * partSize;
+                const end = Math.min(start + partSize, file.size);
+                const [{ url, headers }, chunk] = yield* Effect.all([sign(ObjectStorage.UploadRequest.cases.UploadPart.make({ key, uploadId, partNumber })), Effect.tryPromise({ try: () => file.slice(start, end).bytes(), catch: MediaError.of('Unreadable', key) })], { concurrency: 'unbounded' });
+                const response = yield* executeOk(HttpClientRequest.put(url, { headers }).pipe(HttpClientRequest.bodyUint8Array(chunk, 'application/octet-stream')), retry);
+                const etag = yield* Headers.get(response.headers, 'etag').pipe(Effect.fromOption(MediaError.of('Unavailable', key)));
+                progress.uploaded += chunk.byteLength;
+                onProgress?.({ uploaded: progress.uploaded, total: file.size });
+                return { partNumber, etag };
+            }),
+            { concurrency },
+        );
+        const [completed, body] = yield* Effect.all([sign(ObjectStorage.UploadRequest.cases.CompleteMultipartUpload.make({ key, uploadId })), encodeCompleteXml(uploaded)], { concurrency: 'unbounded' });
+        yield* executeOk(HttpClientRequest.post(completed.url, { headers: completed.headers }).pipe(HttpClientRequest.bodyText(body, 'application/xml')), retry);
+    });
+    yield* uploadPartsAndComplete.pipe(
+        Effect.onInterrupt(() => abort),
+        Effect.onError(() => abort),
+    );
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Uploader = Object.assign(make, { select, process });
+const Uploader = { upload, multipartThreshold: MULTIPART_THRESHOLD } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Uploader };
+export { Uploader, type UploadOptions, type UploadProgress };
