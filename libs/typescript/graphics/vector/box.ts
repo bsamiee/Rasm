@@ -4,9 +4,7 @@ import { Point } from '#/point';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SVG_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu;
 const EXTENTS = Struct.makeReducer({ minX: Number.ReducerMin, minY: Number.ReducerMin, maxX: Number.ReducerMax, maxY: Number.ReducerMax });
-const OVERLAP = Struct.makeReducer({ minX: Number.ReducerMax, minY: Number.ReducerMax, maxX: Number.ReducerMin, maxY: Number.ReducerMin });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -33,7 +31,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     static readonly parseViewBox = (text: string): Result.Result<Box, VectorError> => {
         const tokens = text.trim().split(/\s*,\s*|\s+/u);
         const [x, y, width, height] = tokens.map(Number.Number);
-        return Result.liftPredicate({ x, y, width, height }, () => tokens.length === 4 && tokens.every((token) => SVG_NUMBER.test(token)), Function.constUndefined).pipe(Result.flatMap(Schema.decodeUnknownResult(Box)), Result.mapError(VectorError.of('InvalidViewBox', text)));
+        return Result.liftPredicate({ x, y, width, height }, () => tokens.length === 4 && tokens.every((token) => /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu.test(token)), Function.constUndefined).pipe(Result.flatMap(Schema.decodeUnknownResult(Box)), Result.mapError(VectorError.of('InvalidViewBox', text)));
     };
 
     // --- [BOUNDS]
@@ -78,16 +76,13 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
         return Box.fromBounds(EXTENTS.combine(this, other));
     }
     intersect(other: Box): Option.Option<Box> {
-        return Option.liftPredicate(other, (candidate) => this.intersects(candidate)).pipe(Option.map((candidate) => Box.fromBounds(OVERLAP.combine(this, candidate))));
+        return Option.liftPredicate(other, (candidate) => this.intersects(candidate)).pipe(Option.map((candidate) => Box.fromBounds(Struct.makeReducer({ minX: Number.ReducerMax, minY: Number.ReducerMax, maxX: Number.ReducerMin, maxY: Number.ReducerMin }).combine(this, candidate))));
     }
     pad(horizontal: number, vertical = horizontal): Box {
         return Box.centered(this, Math.max(0, this.width + 2 * horizontal), Math.max(0, this.height + 2 * vertical));
     }
     inset(horizontal: number, vertical = horizontal): Option.Option<Box> {
         return Schema.decodeOption(Box)({ x: this.x + horizontal, y: this.y + vertical, width: this.width - 2 * horizontal, height: this.height - 2 * vertical });
-    }
-    corners(): readonly [Point, Point, Point, Point] {
-        return [Point.of(this.minX, this.minY), Point.of(this.maxX, this.minY), Point.of(this.maxX, this.maxY), Point.of(this.minX, this.maxY)];
     }
     toViewBox(): string {
         return `${this.x} ${this.y} ${this.width} ${this.height}`;

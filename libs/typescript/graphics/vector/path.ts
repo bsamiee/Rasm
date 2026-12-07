@@ -2,6 +2,7 @@ import { Array, Data, Match, Number, Option, Order, pipe, Predicate, Result, Sch
 import { area, bezierBezierIntersection, bezierSelfIntersection, closestPointOnBezier, curvature, evalDeCasteljau, fromTo, getBoundingBox, getTAtLength, isReallyPoint, splitByDeviationFromStraightLine, totalLength, unitNormal, unitTangent } from 'flo-bezier3';
 import type { EqualizeOptions, FillRule, NormalSegment, PathArray, PathSegment } from 'svg-path-commander';
 import { arcToCubic, equalize, isPointInPath, normalizePath, parsePathString, pathToString, resamplePath, reversePath, shapeToPathArray, simplifyPath } from 'svg-path-commander/util';
+import { applyToPoint, applyToPoints } from 'transformation-matrix';
 import { Box } from '#/box';
 import { VectorError } from '#/errors';
 import { Point } from '#/point';
@@ -182,7 +183,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     // --- [TRANSFORMS]
 
     transform(matrix: Transform): Path {
-        return Path.make({ contours: this.contours.map(({ start, segments, closed }) => ({ start: matrix.applyPoint(start), segments: segments.map((segment) => curveToSegment(matrix.applyPoints(segmentPoints(segment)))), closed })) });
+        return Path.make({ contours: this.contours.map(({ start, segments, closed }) => ({ start: applyToPoint(matrix, start), segments: segments.map((segment) => curveToSegment(applyToPoints(matrix, segmentPoints(segment)))), closed })) });
     }
     reversed(): Path {
         return fromPathArray(reversePath(toPathArray(this)));

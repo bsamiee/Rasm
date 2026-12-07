@@ -1,5 +1,5 @@
 import { Array, Function, Match, Number, Option, Result, Schema, Struct } from 'effect';
-import { applyToPoint, applyToPoints, compose, decomposeTSR, flipOrigin, flipX, flipY, fromDefinition, fromTransformAttribute, fromTriangles, identity, inverse, rotate, rotateDEG, scale, shear, skew, toCSS, toSVG, translate } from 'transformation-matrix';
+import { applyToPoints, compose, fromDefinition, fromTransformAttribute, identity, inverse } from 'transformation-matrix';
 import { Box } from '#/box';
 import { VectorError } from '#/errors';
 import { Point } from '#/point';
@@ -29,18 +29,6 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
 
     // --- [CONSTRUCTORS]
 
-    static readonly identity = Transform.make(identity());
-    static readonly translate = (tx: number, ty = 0): Transform => Transform.make(translate(tx, ty));
-    static readonly scale = (sx: number, sy = sx, origin?: Point): Transform => Transform.make(scale(sx, sy, origin?.x, origin?.y));
-    static readonly rotate = (radians: number, origin?: Point): Transform => Transform.make(rotate(radians, origin?.x, origin?.y));
-    static readonly rotateDeg = (degrees: number, origin?: Point): Transform => Transform.make(rotateDEG(degrees, origin?.x, origin?.y));
-    static readonly skew = (ax: number, ay: number): Transform => Transform.make(skew(ax, ay));
-    static readonly shear = (shx: number, shy: number): Transform => Transform.make(shear(shx, shy));
-    static readonly flipX = (): Transform => Transform.make(flipX());
-    static readonly flipY = (): Transform => Transform.make(flipY());
-    static readonly flipOrigin = (): Transform => Transform.make(flipOrigin());
-    static readonly compose = (...transforms: readonly Transform[]): Transform => Transform.make(compose([identity(), ...transforms]));
-    static readonly fromTriangles = (from: readonly [Point, Point, Point], to: readonly [Point, Point, Point]): Option.Option<Transform> => Option.liftThrowable(fromTriangles)([...from], [...to]).pipe(Option.flatMap(Schema.decodeOption(Transform)));
     static readonly parse = (svgTransform: string): Result.Result<Transform, VectorError> =>
         Result.try({ try: () => compose([identity(), ...fromDefinition(Option.getOrElse(Option.fromNullishOr(fromTransformAttribute(svgTransform)), Array.empty))]), catch: Function.identity }).pipe(Result.flatMap(Schema.decodeResult(Transform)), Result.mapError(VectorError.of('InvalidTransform', svgTransform)));
     static readonly viewport = (viewBox: Box, viewport: Box | Box['size'], preserveAspectRatio: typeof Transform.PreserveAspectRatio.Type = 'xMidYMid meet'): Transform => {
@@ -58,51 +46,13 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
         return Transform.make({ a: factor.x, b: 0, c: 0, d: factor.y, e: target.x + (target.width - viewBox.width * factor.x) * align.x - viewBox.x * factor.x, f: target.y + (target.height - viewBox.height * factor.y) * align.y - viewBox.y * factor.y });
     };
 
-    // --- [PROPERTIES]
-
-    get determinant(): number {
-        return this.a * this.d - this.b * this.c;
-    }
-    get isIdentity(): boolean {
-        return this.a === 1 && this.b === 0 && this.c === 0 && this.d === 1 && this.e === 0 && this.f === 0;
-    }
-    get isInvertible(): boolean {
-        return this.determinant !== 0 && Number.Number.isFinite(this.determinant);
-    }
-
     // --- [OPERATIONS]
 
     inverse(): Option.Option<Transform> {
-        return Option.liftPredicate(this, Struct.get('isInvertible')).pipe(Option.map(inverse), Option.flatMap(Schema.decodeOption(Transform)));
-    }
-    applyPoint(point: Point): Point {
-        return applyToPoint(this, point);
-    }
-    applyPoints(points: readonly Point[]): readonly Point[] {
-        return applyToPoints(this, [...points]);
+        return Option.liftPredicate(this, ({ a, b, c, d }) => Number.Number.isFinite(a * d - b * c)).pipe(Option.map(inverse), Option.flatMap(Schema.decodeOption(Transform)));
     }
     applyBox(box: Box): Box {
-        return Option.getOrElse(Box.fromPoints(this.applyPoints(box.corners())), () => Box.zero);
-    }
-    decompose(flipHorizontal = false, flipVertical = false) {
-        const {
-            translate: { tx, ty },
-            scale: { sx, sy },
-            rotation: { angle },
-        } = decomposeTSR(this, flipVertical, flipHorizontal);
-        return { translate: Point.of(tx, ty), scale: { x: sx, y: sy }, rotation: angle };
-    }
-    toRowMajor(): readonly [readonly [number, number, number], readonly [number, number, number]] {
-        return [
-            [this.a, this.c, this.e],
-            [this.b, this.d, this.f],
-        ];
-    }
-    toSvg(): string {
-        return toSVG(this);
-    }
-    toCss(): string {
-        return toCSS(this);
+        return Option.getOrElse(Box.fromPoints(applyToPoints(this, Array.cartesianWith([box.minX, box.maxX], [box.minY, box.maxY], Point.of))), () => Box.zero);
     }
 }
 

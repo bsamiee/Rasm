@@ -10,6 +10,7 @@ import { Transform } from '@rasm/vector/transform';
 import { Triangulation } from '@rasm/vector/triangulation';
 import { ClipType, EndType, JoinType } from 'clipper2-ts';
 import { Array, Effect, Number, Option, Result, Schema, Struct } from 'effect';
+import { applyToPoint, compose, scale, shear, translate } from 'transformation-matrix';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,7 +34,7 @@ describe('@rasm/vector', () => {
         assert.closeTo(shorthandEnd.point.x, 30, 1e-6, 'shorthand end x');
         assert.closeTo(shorthandEnd.point.y, 15, 1e-6, 'shorthand end y');
 
-        const affine = Transform.compose(Transform.translate(3, -4), Transform.shear(0.5, -0.25), Transform.scale(2, 3));
+        const affine = Transform.make(compose(translate(3, -4), shear(0.5, -0.25), scale(2, 3)));
         const unitSquare = Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 10, height: 6 });
         const transformed = unitSquare.transform(affine);
         assert.closeTo(transformed.area(), 405, 1e-9, 'affine analytic area 60 * 6.75');
@@ -48,17 +49,17 @@ describe('@rasm/vector', () => {
 
         const viewBox = Result.getOrThrow(Box.parseViewBox('0 0 100 50'));
         const target = Box.make({ x: 10, y: 20, width: 200, height: 200 });
-        const meetMax = Transform.viewport(viewBox, target, 'xMinYMin meet').applyPoint(Point.of(100, 50));
+        const meetMax = applyToPoint(Transform.viewport(viewBox, target, 'xMinYMin meet'), Point.of(100, 50));
         assert.closeTo(meetMax.x, 210, 1e-9, 'xMinYMin meet max x');
         assert.closeTo(meetMax.y, 120, 1e-9, 'xMinYMin meet max y');
-        const sliceOrigin = Transform.viewport(viewBox, target, 'xMaxYMax slice').applyPoint(Point.of(0, 0));
+        const sliceOrigin = applyToPoint(Transform.viewport(viewBox, target, 'xMaxYMax slice'), Point.of(0, 0));
         assert.closeTo(sliceOrigin.x, -190, 1e-9, 'xMaxYMax slice origin x');
         assert.closeTo(sliceOrigin.y, 20, 1e-9, 'xMaxYMax slice origin y');
-        const stretchedMax = Transform.viewport(viewBox, target, 'none').applyPoint(Point.of(100, 50));
+        const stretchedMax = applyToPoint(Transform.viewport(viewBox, target, 'none'), Point.of(100, 50));
         assert.closeTo(stretchedMax.x, 210, 1e-9, 'none max x');
         assert.closeTo(stretchedMax.y, 220, 1e-9, 'none max y');
 
-        assert.isTrue(Option.isNone(Transform.scale(0, 1).inverse()));
+        assert.isTrue(Option.isNone(Transform.make(scale(0, 1)).inverse()));
 
         const built = Path.fromCommands([
             Path.Command.Move({ to: Point.of(0, 0) }),
