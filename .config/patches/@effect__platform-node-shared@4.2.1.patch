@@ -1,0 +1,29 @@
+diff --git a/dist/internal/utils.js b/dist/internal/utils.js
+index 9b1f49f..4a1a473 100644
+--- a/dist/internal/utils.js
++++ b/dist/internal/utils.js
+@@ -28,6 +28,9 @@ export const handleErrnoException = (module, method) => (err, [path]) => {
+     case "ELOOP":
+       reason = "BadResource";
+       break;
++    case "ENAMETOOLONG":
++      reason = "BadResource";
++      break;
+   }
+   return PlatformError.systemError({
+     _tag: reason,
+diff --git a/src/internal/utils.ts b/src/internal/utils.ts
+index fcc1348..4bb8792 100644
+--- a/src/internal/utils.ts
++++ b/src/internal/utils.ts
+@@ -43,6 +43,10 @@ export const handleErrnoException = (module: SystemError["module"], method: stri
+     case "ELOOP":
+       reason = "BadResource"
+       break
++
++    case "ENAMETOOLONG":
++      reason = "BadResource"
++      break
+   }
+ 
+   return PlatformError.systemError({

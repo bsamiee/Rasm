@@ -22,6 +22,7 @@ storeDir: .cache/pnpm/store
 # --- [PATCHES] --------------------------------------------------------------------------
 
 patchedDependencies:
+    '@effect/platform-node-shared@4.2.1': .config/patches/@effect__platform-node-shared@4.2.1.patch # `ENAMETOOLONG` mapped to the `BadResource` reason `ENOTDIR` and `ELOOP` take, until `handleErrnoException` maps it in a release
     '@leeoniya/ufuzzy@1.0.19': .config/patches/@leeoniya__ufuzzy@1.0.19.patch # Number unions in place of ambient const enums `isolatedModules` refuses, until the package declares `IntraMode` and `BoundMode` as values
     '@types/node@26.6.11': .config/patches/@types__node@26.6.11.patch # `ListenOptions.fd`, `DynamicLibrary` `functions` and `toFunction`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
     colorjs.io@0.7.1: .config/patches/colorjs.io@0.7.1.patch # `ColorSpace` `hueId` and `hueIndex` getters, until the package's `ColorSpace.d.ts` declares the getters its source defines
