@@ -16,7 +16,7 @@ interface Pen {
     lineTo(x: number, y: number): Pen;
     quadTo(cx: number, cy: number, x: number, y: number): Pen;
     cubicTo(c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number): Pen;
-    arcTo(rx: number, ry: number, rotation: number, largeArc: boolean, sweep: boolean, x: number, y: number): Pen;
+    arcTo(arc: Omit<typeof Command.cases.ArcTo.Type, '_tag' | 'to'> & { readonly x: number; readonly y: number }): Pen;
     close(): Pen;
 }
 
@@ -37,7 +37,7 @@ interface Intersection {
 }
 
 interface CommandState {
-    readonly contours: Chunk.Chunk<typeof Contour.Type>;
+    readonly contours: Chunk.Chunk<Contour>;
     readonly current: { readonly start: Point; readonly segments: Chunk.Chunk<typeof Segment.Type>; readonly closed: boolean } | undefined;
     readonly cursor: Point;
 }
@@ -50,12 +50,6 @@ const Segment = Schema.TaggedUnion({
     Line: { to: Point },
     Quad: { control: Point, to: Point },
     Cubic: { control1: Point, control2: Point, to: Point },
-});
-
-const Contour = Schema.Struct({
-    start: Point,
-    segments: Schema.Array(Segment),
-    closed: Schema.Boolean,
 });
 
 const FillRule = Schema.Literals(['nonzero', 'evenodd']);
@@ -94,6 +88,14 @@ const Shape = Schema.TaggedUnion({
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+class Contour extends Schema.Opaque<Contour>()(
+    Schema.Struct({
+        start: Point,
+        segments: Schema.Array(Segment),
+        closed: Schema.Boolean,
+    }),
+) {}
+
 class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')({
     contours: Schema.Array(Contour),
 }) {
@@ -130,7 +132,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             lineTo: (x, y) => push({ _tag: 'LineTo', to: Point.of(x, y) }),
             quadTo: (cx, cy, x, y) => push({ _tag: 'QuadTo', control: Point.of(cx, cy), to: Point.of(x, y) }),
             cubicTo: (c1x, c1y, c2x, c2y, x, y) => push({ _tag: 'CubicTo', control1: Point.of(c1x, c1y), control2: Point.of(c2x, c2y), to: Point.of(x, y) }),
-            arcTo: (rx, ry, rotation, largeArc, sweep, x, y) => push({ _tag: 'ArcTo', rx, ry, rotation, largeArc, sweep, to: Point.of(x, y) }),
+            arcTo: ({ x, y, ...arc }) => push({ _tag: 'ArcTo', ...arc, to: Point.of(x, y) }),
             close: () => push({ _tag: 'Close' }),
         };
         draw(pen);
@@ -402,14 +404,14 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
 
 const finitePoint = (tuple: readonly number[] | undefined): Option.Option<Point> => (tuple === undefined ? Option.none() : Schema.decodeUnknownOption(Point)({ x: tuple[0], y: tuple[1] }));
 
-const lowerArc = (start: Point, rx: number, ry: number, rotation: number, largeArc: number, sweep: number, end: Point): readonly (typeof Segment.Type)[] => {
+const lowerArc = (start: Point, { rx, ry, rotation, largeArc, sweep, to: end }: typeof Command.cases.ArcTo.Type): readonly (typeof Segment.Type)[] => {
     if (start.x === end.x && start.y === end.y) {
         return [];
     }
     if (rx === 0 || ry === 0) {
         return [{ _tag: 'Line', to: end }];
     }
-    return Array.chunksOf(arcToCubic(start.x, start.y, rx, ry, rotation, largeArc, sweep, end.x, end.y), 6)
+    return Array.chunksOf(arcToCubic(start.x, start.y, rx, ry, rotation, largeArc ? 1 : 0, sweep ? 1 : 0, end.x, end.y), 6)
         .filter(Predicate.isTupleOf(6))
         .map(([c1x, c1y, c2x, c2y, x, y]): typeof Segment.Type => ({
             _tag: 'Cubic',
@@ -432,7 +434,7 @@ const stepCommand = (state: CommandState, command: typeof Command.Type): Command
         LineTo: ({ to }) => appendCommandSegments(state, [{ _tag: 'Line', to }], to),
         QuadTo: ({ control, to }) => appendCommandSegments(state, [{ _tag: 'Quad', control, to }], to),
         CubicTo: ({ control1, control2, to }) => appendCommandSegments(state, [{ _tag: 'Cubic', control1, control2, to }], to),
-        ArcTo: ({ rx, ry, rotation, largeArc, sweep, to }) => appendCommandSegments(state, lowerArc(state.cursor, rx, ry, rotation, largeArc ? 1 : 0, sweep ? 1 : 0, to), to),
+        ArcTo: (arc) => appendCommandSegments(state, lowerArc(state.cursor, arc), arc.to),
         Close: () => (state.current === undefined ? state : { ...state, current: { ...state.current, closed: true }, cursor: state.current.start }),
     });
 
@@ -491,7 +493,7 @@ const curveToSegment = (curve: readonly (readonly number[])[]): typeof Segment.T
     return { _tag: 'Line', to: Point.fromTuple(curve.at(-1) ?? []) };
 };
 
-const contourCurves = (contour: typeof Contour.Type): number[][][] => {
+const contourCurves = (contour: Contour): number[][][] => {
     const [end, curves] = Array.mapAccum(contour.segments, contour.start, (from, segment) => [segment.to, segmentToCurve(from, segment)]);
     return contour.closed && (end.x !== contour.start.x || end.y !== contour.start.y)
         ? [

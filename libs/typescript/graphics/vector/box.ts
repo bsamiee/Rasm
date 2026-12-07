@@ -5,7 +5,6 @@ import { Point } from '#/point';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-const Size = Schema.Struct({ width: NonNegative, height: NonNegative });
 const SVG_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu;
 const EXTENTS_REDUCER = Struct.makeReducer({
     minX: Num.ReducerMin,
@@ -16,6 +15,8 @@ const EXTENTS_REDUCER = Struct.makeReducer({
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+class Size extends Schema.Opaque<Size>()(Schema.Struct({ width: NonNegative, height: NonNegative })) {}
+
 class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     x: Schema.Finite,
     y: Schema.Finite,
@@ -24,7 +25,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
 }) {
     // --- [SCHEMAS]
 
-    static readonly Size: typeof Size = Size;
+    static readonly Size = Size;
     static readonly zero = Box.make({ x: 0, y: 0, width: 0, height: 0 });
 
     // --- [CONSTRUCTORS]
@@ -61,7 +62,7 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     get center(): Point {
         return Point.of(this.x + this.width / 2, this.y + this.height / 2);
     }
-    get size(): typeof Size.Type {
+    get size(): Size {
         return { width: this.width, height: this.height };
     }
     get area(): number {

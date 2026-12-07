@@ -4,14 +4,14 @@ import { type Circle, type CpNode, findMats, getAllVertices, getBranches, getMat
 import { Path } from '#/path';
 import { Point } from '#/point';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const Disk = Schema.Struct({
-    center: Point,
-    radius: Schema.Finite,
-});
-
 // --- [MODELS] --------------------------------------------------------------------------
+
+class Disk extends Schema.Opaque<Disk>()(
+    Schema.Struct({
+        center: Point,
+        radius: Schema.Finite,
+    }),
+) {}
 
 class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbol }>('MedialAxis')({
     skeleton: Path,
@@ -80,12 +80,12 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const circleToDisk = (circle: Circle): typeof Disk.Type => ({
+const circleToDisk = (circle: Circle): Disk => ({
     center: Point.fromTuple(circle.center),
     radius: Number.isFinite(circle.radius) ? circle.radius : 0,
 });
 
-const nodeToDisk = (node: CpNode): typeof Disk.Type => circleToDisk(node.pointOnShape.circle);
+const nodeToDisk = (node: CpNode): Disk => circleToDisk(node.pointOnShape.circle);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
