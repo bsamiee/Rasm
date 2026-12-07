@@ -1,27 +1,19 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runInNewContext } from 'node:vm';
-import { Array, Boolean, Context, Effect, Layer, Match, Option, Predicate, Result, Schema } from 'effect';
-import { binaryPath, convert, type KuraOptions, type Level } from 'kura-pdf';
+import { Script } from 'node:vm';
+import { Array, Context, Effect, Layer, Match, Option, Predicate, Result, Schema } from 'effect';
 import { buildSyntheticCmykProfile, buildSyntheticGrayProfile } from 'pdfnative/tools';
 import { PdfDocument } from '#/document';
 import { PdfError } from '#/error';
+import { Kura } from '#/kura';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type KuraEngineChoice = 'auto' | 'native' | 'wasm';
 type ColorStrategy = 'LeaveColorUnchanged' | 'CMYK' | 'RGB' | 'Gray';
-type GhostscriptStandard = 'none' | 'pdfx' | 'pdfa-2b';
+type GhostscriptStandard = 'none' | 'pdfx' | 'pdfa-1b' | 'pdfa-2b' | 'pdfa-3b';
 type SyntheticProfileKind = 'cmyk' | 'gray';
 type PdfHandle = Effect.Success<ReturnType<PdfDocument['Service']['open']>>;
-
-type KuraSharedOptions = Pick<KuraOptions, 'password' | 'convertColors' | 'intent' | 'destProfile' | 'defaultRgb' | 'defaultCmyk' | 'defaultGray' | 'keepSpots' | 'grayToK' | 'rgbGrayToK' | 'inkLimit' | 'outlineFonts' | 'imageMaxPpi' | 'outputCondition' | 'outputConditionInfo' | 'registry' | 'allowVisualRisk'>;
-
-interface ConvertOptions extends KuraSharedOptions {
-    readonly level: Level;
-    readonly engine?: KuraEngineChoice;
-}
 
 interface GhostscriptFs {
     readonly mkdirTree: (path: string) => void;
@@ -41,9 +33,8 @@ interface GhostscriptCore {
 type GhostscriptFactory = (options: { readonly wasmBinary: Uint8Array; readonly print: (line: string) => void; readonly printErr: (line: string) => void }) => Promise<GhostscriptCore>;
 
 interface GhostscriptAssets {
-    readonly scriptPath: string;
-    readonly scriptSource: string;
-    readonly wasmBytes: Uint8Array;
+    readonly script: Script;
+    readonly wasmModule: WebAssembly.Module;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -55,17 +46,13 @@ const EMPTY_CHANNEL = { cyan: 0, magenta: 0, yellow: 0, black: 0 } as const;
 const PROCESS_PLATE_NAMES = new Set(['Cyan', 'Magenta', 'Yellow', 'Black']);
 const INKCOV_LINE_PATTERN = /^\s*(?<cyan>[0-9]+(?:\.[0-9]+)?)\s+(?<magenta>[0-9]+(?:\.[0-9]+)?)\s+(?<yellow>[0-9]+(?:\.[0-9]+)?)\s+(?<black>[0-9]+(?:\.[0-9]+)?)\s+CMYK\s+OK/u;
 const TIFFSEP_FILE_PATTERN = /^page-(?<page>\d+)(?:\((?<plate>.+)\))?\.tif$/u;
-const KURA_NATIVE_RESOLVER = {
-    native: () => true,
-    wasm: () => false,
-    auto: () => binaryPath() !== null,
-} as const satisfies Record<KuraEngineChoice, () => boolean>;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separation/PdfSeparation', {
     make: Effect.gen(function* () {
         const documents = yield* PdfDocument;
+        const kura = yield* Kura.make;
         const loadGhostscriptAssets = yield* Effect.cached(readGhostscriptAssets);
 
         const inkCoverage = Effect.fn('PdfSeparation.inkCoverage')(function* (pdfBytes: Uint8Array) {
@@ -84,7 +71,7 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separati
         const measureTac = Effect.fn('PdfSeparation.measureTac')(function* (pdfBytes: Uint8Array, options?: { readonly dpi?: number; readonly limitPercent?: number; readonly pages?: readonly number[]; readonly password?: string }) {
             const dpi = options?.dpi ?? DEFAULT_TAC_DPI;
             const limitPercent = options?.limitPercent ?? DEFAULT_TAC_LIMIT_PERCENT;
-            const handle = yield* documents.open(pdfBytes, options?.password === undefined ? undefined : { password: options.password });
+            const handle = yield* documents.open(pdfBytes, { password: options?.password });
             const pageIndices = options?.pages ?? Array.makeBy(handle.pageCount, (index) => index);
             return yield* Effect.forEach(pageIndices, (pageIndex) => measurePageTac(handle, pageIndex, dpi, limitPercent));
         }, Effect.scoped);
@@ -101,11 +88,22 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separati
         const convertGhostscript = Effect.fn('PdfSeparation.convertGhostscript')(function* (pdfBytes: Uint8Array, options?: { readonly colorStrategy?: ColorStrategy; readonly compatibilityLevel?: '1.4' | '1.5' | '1.6' | '1.7'; readonly standard?: GhostscriptStandard; readonly outputProfile?: Uint8Array }) {
             const assets = yield* loadGhostscriptAssets;
             const standard: GhostscriptStandard = options?.standard ?? 'none';
+            const colorStrategy: ColorStrategy = options?.colorStrategy ?? 'CMYK';
+            const compatibilityLevel = options?.compatibilityLevel ?? (standard === 'pdfa-1b' ? '1.4' : '1.6');
             const profileOption = Option.fromUndefinedOr(options?.outputProfile);
+            const processColorModelArgs = Match.value(colorStrategy).pipe(
+                Match.when('CMYK', () => ['-dProcessColorModel=/DeviceCMYK']),
+                Match.when('RGB', () => ['-dProcessColorModel=/DeviceRGB']),
+                Match.when('Gray', () => ['-dProcessColorModel=/DeviceGray']),
+                Match.when('LeaveColorUnchanged', () => []),
+                Match.exhaustive,
+            );
             const standardArgs = Match.value(standard).pipe(
                 Match.when('none', () => []),
                 Match.when('pdfx', () => ['-dPDFX']),
+                Match.when('pdfa-1b', () => ['-dPDFA=1', '-dPDFACompatibilityPolicy=1']),
                 Match.when('pdfa-2b', () => ['-dPDFA=2', '-dPDFACompatibilityPolicy=1']),
+                Match.when('pdfa-3b', () => ['-dPDFA=3', '-dPDFACompatibilityPolicy=1']),
                 Match.exhaustive,
             );
             const args = [
@@ -113,9 +111,9 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separati
                 '-dNOPAUSE',
                 '-dBATCH',
                 '-sDEVICE=pdfwrite',
-                `-dCompatibilityLevel=${options?.compatibilityLevel ?? '1.6'}`,
-                `-sColorConversionStrategy=${options?.colorStrategy ?? 'CMYK'}`,
-                '-dProcessColorModel=/DeviceCMYK',
+                `-dCompatibilityLevel=${compatibilityLevel}`,
+                `-sColorConversionStrategy=${colorStrategy}`,
+                ...processColorModelArgs,
                 ...standardArgs,
                 ...Option.toArray(profileOption.pipe(Option.as('-sOutputICCProfile=/work/output.icc'))),
                 '-sOutputFile=/out/converted.pdf',
@@ -126,13 +124,9 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separati
             return output.bytes;
         });
 
-        return { inkCoverage, measureTac, separatePlates, convert: convertWithKura, convertGhostscript, syntheticProfile: buildSyntheticProfile } as const;
+        return { inkCoverage, measureTac, separatePlates, convert: kura.convert, convertGhostscript, syntheticProfile: buildSyntheticProfile } as const;
     }),
 }) {
-    // --- [HELPERS]
-
-    static readonly useNativeKura = (choice: KuraEngineChoice): boolean => KURA_NATIVE_RESOLVER[choice]();
-
     // --- [LAYERS]
 
     static readonly layer = Layer.effect(PdfSeparation, PdfSeparation.make);
@@ -175,14 +169,46 @@ const readGhostscriptAssets: Effect.Effect<GhostscriptAssets, PdfError> = Effect
         ],
         { concurrency: 2 },
     );
-    return { scriptPath, scriptSource, wasmBytes: new Uint8Array(wasmBuffer) };
+    const script = yield* Effect.try({
+        try: () => new Script(scriptSource, { filename: scriptPath }),
+        catch: PdfError.of({ _tag: 'Engine', engine: 'ghostscript', detail: 'failed to compile gs-core.js script' }, 'PdfSeparation.loadGhostscript'),
+    });
+    const wasmModule = yield* Effect.tryPromise({
+        try: () => WebAssembly.compile(new Uint8Array(wasmBuffer)),
+        catch: PdfError.of({ _tag: 'Engine', engine: 'ghostscript', detail: 'failed to compile gs-core.wasm module' }, 'PdfSeparation.loadGhostscript'),
+    });
+    return { script, wasmModule };
+});
+
+const createSandboxWebAssembly = (wasmModule: WebAssembly.Module) => ({
+    Module: WebAssembly.Module,
+    Instance: WebAssembly.Instance,
+    Memory: WebAssembly.Memory,
+    Table: WebAssembly.Table,
+    Global: WebAssembly.Global,
+    CompileError: WebAssembly.CompileError,
+    LinkError: WebAssembly.LinkError,
+    RuntimeError: WebAssembly.RuntimeError,
+    validate: WebAssembly.validate,
+    compile: WebAssembly.compile,
+    instantiate: (_binary: BufferSource, imports?: WebAssembly.Imports) => WebAssembly.instantiate(wasmModule, imports).then((instance) => ({ instance, module: wasmModule })),
 });
 
 const instantiateGhostscriptCore = (assets: GhostscriptAssets, stdout: string[], stderr: string[]): Effect.Effect<GhostscriptCore, PdfError> =>
     Effect.try({
         try: () => {
             const moduleHolder: { exports: unknown } = { exports: {} };
-            runInNewContext(assets.scriptSource, { module: moduleHolder, exports: moduleHolder.exports, URL, TextDecoder, TextEncoder, console, process, performance }, { filename: assets.scriptPath });
+            assets.script.runInNewContext({
+                module: moduleHolder,
+                exports: moduleHolder.exports,
+                URL,
+                TextDecoder,
+                TextEncoder,
+                console,
+                process,
+                performance,
+                WebAssembly: createSandboxWebAssembly(assets.wasmModule),
+            });
             return moduleHolder.exports;
         },
         catch: PdfError.of({ _tag: 'Engine', engine: 'ghostscript', detail: 'failed to evaluate gs-core.js module' }, 'PdfSeparation.executeGhostscript'),
@@ -192,7 +218,7 @@ const instantiateGhostscriptCore = (assets: GhostscriptAssets, stdout: string[],
             Effect.tryPromise({
                 try: () =>
                     factory({
-                        wasmBinary: new Uint8Array(assets.wasmBytes),
+                        wasmBinary: new Uint8Array(0),
                         print: (line) => {
                             stdout.push(line);
                         },
@@ -331,15 +357,6 @@ const computeTacFromCmykPixels = (pageIndex: number, dpi: number, limitPercent: 
         channelMaxPercent: { cyan: byteToPercent(totals.maxCyan), magenta: byteToPercent(totals.maxMagenta), yellow: byteToPercent(totals.maxYellow), black: byteToPercent(totals.maxBlack) },
     };
 };
-
-const convertWithKura = Effect.fn('PdfSeparation.convert')(function* (pdfBytes: Uint8Array, options: ConvertOptions) {
-    const { level, engine, ...kuraOptions } = options;
-    const result = yield* Boolean.match(KURA_NATIVE_RESOLVER[engine ?? 'auto'](), {
-        onTrue: () => Effect.tryPromise({ try: () => convert(pdfBytes, level, kuraOptions), catch: PdfError.of({ _tag: 'Conversion', engine: 'kura-pdf', level, detail: `conversion to ${level} failed` }, 'PdfSeparation.convert') }),
-        onFalse: () => Effect.tryPromise({ try: () => import('kura-pdf-wasm').then((wasm) => wasm.convert(pdfBytes, level, kuraOptions)), catch: PdfError.of({ _tag: 'Conversion', engine: 'kura-pdf-wasm', level, detail: `conversion to ${level} failed` }, 'PdfSeparation.convert') }),
-    });
-    return { pdf: new Uint8Array(result.pdf), level: result.level, engine: result.engine, issues: result.issues.map(({ code, detail, fixed }) => ({ code, detail, fixed })) };
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

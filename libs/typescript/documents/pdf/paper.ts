@@ -1,7 +1,7 @@
 import { Array, Boolean, type Brand, Match, Option, Result, Schema, Struct } from 'effect';
 import { all, find, type FindOptions, get, type PaperSize, series, seriesList } from 'papersizes-guide';
 import { buildPrinterMarksOps, type PageBox, type PrinterMarksOptions, type PrintOptions, resolvePrintBoxes, validatePrintOptions } from 'pdfnative';
-import { type BindingTypeId, type CustomSize, type GetDimensionsResult, get_custom_dimensions, get_service, type InkTypeId, list_services, type PaperTypeId, type Region, type ServicePublic, type SizeId, type UnitType } from 'printing-services';
+import { type BindingTypeId, type CustomSize, get_common_sizes, get_custom_dimensions, get_service, type GetDimensionsResult, type InkTypeId, list_services, type PaperTypeId, type Region, type ServicePublic, type SizeId, type UnitType } from 'printing-services';
 import { PdfError } from '#/error';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,6 +29,16 @@ type BookCoverRequest =
           readonly margin?: number;
           readonly gutter?: number;
       };
+
+interface ServiceOptionsQuery {
+    readonly unit?: 'mm' | 'in';
+    readonly binding?: BindingTypeId;
+    readonly paper?: PaperTypeId;
+    readonly ink?: InkTypeId;
+    readonly pages?: number;
+    readonly size?: SizeId;
+    readonly includeInvalid?: boolean;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -110,11 +120,14 @@ class Paper extends Schema.Class<Paper, { readonly brand: unique symbol }>('Pape
     standard: Schema.String,
     category: Schema.String,
     region: Schema.String,
+    aliases: Schema.Array(Schema.String),
     widthMm: PositiveFinite,
     heightMm: PositiveFinite,
     widthPoints: PositiveFinite,
     heightPoints: PositiveFinite,
+    diagonalMm: PositiveFinite,
     ratio: PositiveFinite,
+    ratioLabel: Schema.String,
     orientation: Orientation,
 }) {
     // --- [SCHEMAS]
@@ -216,8 +229,51 @@ class Paper extends Schema.Class<Paper, { readonly brand: unique symbol }>('Pape
 
     // --- [BOOKBINDING]
 
+    static readonly commonSizes = (unit?: 'mm' | 'in') => get_common_sizes({ ...(unit === undefined ? {} : { unit: toPrintingUnit(unit) }), numbers: 'number' }).map(({ id, name, width, height, unit: sizeUnit }) => ({ id, name, width, height, unit: fromPrintingUnit(sizeUnit) }));
     static readonly services = (country?: string) => list_services(country).map(toServiceSummary);
     static readonly serviceInfo = (id: PrintingServiceId) => toServiceSummary(get_service(id));
+
+    static readonly serviceOptions = (id: PrintingServiceId, query?: ServiceOptionsQuery) => {
+        const service = get_service(id);
+        const includeAll = query?.includeInvalid ?? false;
+        return {
+            id: service.id,
+            name: service.name,
+            pricing: service.url_pricing,
+            requirements: {
+                interiorRequiresBinding: service.interior_calc_requires_binding,
+                coverRequiresBinding: service.cover_calc_requires_binding,
+                coverRequiresPaper: service.cover_calc_requires_paper,
+                coverRequiresInk: service.cover_calc_requires_ink,
+            },
+            sizes: service
+                .get_sizes({
+                    ...(query?.binding === undefined ? {} : { binding_type: query.binding }),
+                    ...(query?.unit === undefined ? {} : { unit: toPrintingUnit(query.unit) }),
+                    all: includeAll,
+                    numbers: 'number',
+                })
+                .map(({ id: sizeId, name, expense, width, height, unit: sizeUnit, valid }) => ({ id: sizeId, name, expense, width, height, unit: fromPrintingUnit(sizeUnit), valid })),
+            bindings: service.get_binding_types({
+                ...(query?.pages === undefined ? {} : { pages: query.pages }),
+                ...(query?.size === undefined ? {} : { size: query.size }),
+                ...(query?.paper === undefined ? {} : { paper_type: query.paper }),
+                ...(query?.ink === undefined ? {} : { ink_type: query.ink }),
+                all: includeAll,
+            }),
+            papers: service.get_paper_types({
+                ...(query?.binding === undefined ? {} : { binding_type: query.binding }),
+                ...(query?.ink === undefined ? {} : { ink_type: query.ink }),
+                all: includeAll,
+            }),
+            inks: service.get_ink_types({
+                ...(query?.binding === undefined ? {} : { binding_type: query.binding }),
+                ...(query?.paper === undefined ? {} : { paper_type: query.paper }),
+                all: includeAll,
+            }),
+            covers: service.get_cover_types({ all: includeAll }),
+        };
+    };
 
     static readonly bookCover = (request: BookCoverRequest) =>
         Result.try({
@@ -303,15 +359,18 @@ const fromGuideSize = (size: PaperSize): Paper =>
         standard: size.std,
         category: size.cat,
         region: size.region,
+        aliases: size.aliases,
         widthMm: size.widthMm,
         heightMm: size.heightMm,
         widthPoints: size.widthPt,
         heightPoints: size.heightPt,
+        diagonalMm: size.diagonalMm,
         ratio: size.ratio,
+        ratioLabel: size.ratioLabel,
         orientation: classifyOrientation(size.widthPt, size.heightPt),
     });
 
-const toServiceSummary = ({ id, name, countries, quality, url_website, url_guide }: ServicePublic) => ({ id, name, countries: countries ?? [], quality, website: url_website, guide: url_guide });
+const toServiceSummary = ({ id, name, countries, quality, url_website, url_guide, url_pricing }: ServicePublic) => ({ id, name, countries: countries ?? [], quality, website: url_website, guide: url_guide, pricing: url_pricing });
 const toPrintingUnit = (unit: 'mm' | 'in'): UnitType => (unit === 'in' ? 'inch' : 'mm');
 const fromPrintingUnit = (unit: UnitType): 'mm' | 'in' => (unit === 'inch' ? 'in' : 'mm');
 const toBookRegion = ({ x, y, w, h }: Region<number>) => ({ x, y, width: Math.max(0, w), height: Math.max(0, h) });

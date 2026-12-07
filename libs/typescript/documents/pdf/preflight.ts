@@ -1,11 +1,12 @@
-import { Boolean, Context, Effect, Layer, Option, Schema } from 'effect';
-import { check, type Level } from 'kura-pdf';
-import { type SafetyLimitsOptions, validatePdfBytes, ValidationProfile } from 'page-validation-wasm';
-import { validatePdfUA, validatePdfX } from 'pdfnative';
+import { inflateSync } from 'node:zlib';
+import { Array, Boolean, Context, Effect, Layer, Match, Option, Schema } from 'effect';
+import type { CheckOnlyLevel, KuraCheckResult, Level } from 'kura-pdf';
+import { PageError, type SafetyLimitsOptions, validatePdfBytes, ValidationProfile } from 'page-validation-wasm';
+import { setInflateImpl, validatePdfUA, validatePdfX } from 'pdfnative';
 import { PdfDocument } from '#/document';
 import { PdfError } from '#/error';
+import { Kura } from '#/kura';
 import { Paper } from '#/paper';
-import { PdfSeparation } from '#/separation';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,7 +14,6 @@ type ProfileId = PreflightReport['profile'];
 type FindingSeverity = PreflightFinding['severity'];
 type FindingCategory = PreflightFinding['category'];
 type FindingSource = PreflightFinding['source'];
-
 type DocumentInspection = Effect.Success<ReturnType<PdfDocument['Service']['inspect']>>;
 type PageGeometry = DocumentInspection['pages'][number];
 type PageInventory = DocumentInspection['inventories'][number];
@@ -30,6 +30,9 @@ interface PrintRuleThresholds {
     readonly maxSpotColors: number;
     readonly forbidTransparency: boolean;
     readonly minHairlinePoints: number;
+    readonly forbidUnflattenedWidgets: boolean;
+    readonly warnAnnotations: boolean;
+    readonly warnOverprint: boolean;
 }
 
 interface PreflightRuleSet {
@@ -44,16 +47,20 @@ interface PreflightRuleSet {
     readonly maxSpotColors: Option.Option<number>;
     readonly forbidTransparency: boolean;
     readonly minHairlinePoints: Option.Option<number>;
+    readonly forbidUnflattenedWidgets: boolean;
+    readonly warnAnnotations: boolean;
+    readonly warnOverprint: boolean;
     readonly runPdfNativeX4: boolean;
     readonly runPdfNativeUa: boolean;
     readonly pageValidationProfile: Option.Option<ValidationProfile>;
-    readonly kuraLevel: Option.Option<Level>;
+    readonly kuraLevel: Option.Option<Level | CheckOnlyLevel>;
 }
 
 interface PreflightOptions {
     readonly profile?: ProfileId;
     readonly password?: string;
     readonly kuraEngine?: 'auto' | 'native' | 'wasm';
+    readonly kuraCheckLevel?: Level | CheckOnlyLevel;
     readonly includeKura?: boolean;
     readonly rules?: Partial<PrintRuleThresholds>;
     readonly safetyLimits?: Partial<SafetyLimitsOptions>;
@@ -75,25 +82,42 @@ const BASE_RULES: PreflightRuleSet = {
     maxSpotColors: Option.none(),
     forbidTransparency: false,
     minHairlinePoints: Option.none(),
+    forbidUnflattenedWidgets: false,
+    warnAnnotations: false,
+    warnOverprint: false,
     runPdfNativeX4: false,
     runPdfNativeUa: false,
     pageValidationProfile: Option.none(),
     kuraLevel: Option.none(),
 };
 
-const PRINT_RULES: PreflightRuleSet = { ...BASE_RULES, requireTrimOrArtBox: true, minBleedPoints: Option.some(THREE_MM_POINTS), minImageDpi: Option.some(300), requireOutputIntent: true, minHairlinePoints: Option.some(0.25) };
+const PRINT_RULES: PreflightRuleSet = {
+    ...BASE_RULES,
+    requireTrimOrArtBox: true,
+    minBleedPoints: Option.some(THREE_MM_POINTS),
+    minImageDpi: Option.some(300),
+    requireOutputIntent: true,
+    minHairlinePoints: Option.some(0.25),
+    forbidUnflattenedWidgets: true,
+    warnAnnotations: true,
+    warnOverprint: true,
+};
 
 const PROFILE_PRESETS = {
     'print-cmyk': { ...PRINT_RULES, warnUnsubsettedFonts: true, minBitmapDpi: Option.some(600), forbidDeviceRgb: true },
     'pdfx-1a': { ...PRINT_RULES, minBitmapDpi: Option.some(600), forbidDeviceRgb: true, forbidTransparency: true, kuraLevel: Option.some('x1a') },
     'pdfx-3': { ...PRINT_RULES, forbidTransparency: true, kuraLevel: Option.some('x3') },
     'pdfx-4': { ...PRINT_RULES, minBitmapDpi: Option.some(600), runPdfNativeX4: true, kuraLevel: Option.some('x4') },
+    'pdfx-6': { ...PRINT_RULES, minBitmapDpi: Option.some(600), kuraLevel: Option.some('x6') },
     'pdfa-1a': { ...BASE_RULES, forbidTransparency: true, pageValidationProfile: Option.some(ValidationProfile.PDF_A_1A), kuraLevel: Option.some('1a') },
     'pdfa-1b': { ...BASE_RULES, forbidTransparency: true, pageValidationProfile: Option.some(ValidationProfile.PDF_A_1B), kuraLevel: Option.some('1b') },
     'pdfa-2a': { ...BASE_RULES, pageValidationProfile: Option.some(ValidationProfile.PDF_A_2A), kuraLevel: Option.some('2a') },
     'pdfa-2b': { ...BASE_RULES, pageValidationProfile: Option.some(ValidationProfile.PDF_A_2B), kuraLevel: Option.some('2b') },
     'pdfa-2u': { ...BASE_RULES, pageValidationProfile: Option.some(ValidationProfile.PDF_A_2U), kuraLevel: Option.some('2u') },
+    'pdfa-3a': { ...BASE_RULES, pageValidationProfile: Option.some(ValidationProfile.PDF_A_3A), kuraLevel: Option.some('3a') },
     'pdfa-3b': { ...BASE_RULES, pageValidationProfile: Option.some(ValidationProfile.PDF_A_3B), kuraLevel: Option.some('3b') },
+    'pdfa-3u': { ...BASE_RULES, pageValidationProfile: Option.some(ValidationProfile.PDF_A_3U), kuraLevel: Option.some('3u') },
+    'pdfa-4': { ...BASE_RULES, kuraLevel: Option.some('4') },
     'pdfua-1': { ...BASE_RULES, runPdfNativeUa: true, pageValidationProfile: Option.some(ValidationProfile.PDF_UA_1) },
     custom: BASE_RULES,
 } as const satisfies Record<ProfileId, PreflightRuleSet>;
@@ -101,7 +125,7 @@ const PROFILE_PRESETS = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-const Source = Schema.Literals(['mupdf', 'pdfnative', 'page-validation-wasm', 'kura-pdf']);
+const Source = Schema.Literals(['mupdf', 'pdfnative', 'page-validation-wasm', 'kura-pdf', 'kura-pdf-wasm']);
 
 class PreflightFinding extends Schema.Opaque<PreflightFinding>()(
     Schema.Struct({
@@ -118,7 +142,7 @@ class PreflightFinding extends Schema.Opaque<PreflightFinding>()(
 
 class PreflightReport extends Schema.Opaque<PreflightReport>()(
     Schema.Struct({
-        profile: Schema.Literals(['print-cmyk', 'pdfx-1a', 'pdfx-3', 'pdfx-4', 'pdfa-1a', 'pdfa-1b', 'pdfa-2a', 'pdfa-2b', 'pdfa-2u', 'pdfa-3b', 'pdfua-1', 'custom']),
+        profile: Schema.Literals(['print-cmyk', 'pdfx-1a', 'pdfx-3', 'pdfx-4', 'pdfx-6', 'pdfa-1a', 'pdfa-1b', 'pdfa-2a', 'pdfa-2b', 'pdfa-2u', 'pdfa-3a', 'pdfa-3b', 'pdfa-3u', 'pdfa-4', 'pdfua-1', 'custom']),
         passed: Schema.Boolean,
         summary: Schema.Struct({ errors: NonNegativeInt, warnings: NonNegativeInt, infos: NonNegativeInt, pageCount: NonNegativeInt }),
         engines: Schema.Array(Source),
@@ -130,37 +154,33 @@ class PreflightReport extends Schema.Opaque<PreflightReport>()(
 
 class PdfPreflight extends Context.Service<PdfPreflight>()('@rasm/pdf/preflight/PdfPreflight', {
     make: Effect.gen(function* () {
+        setInflateImpl(inflateSync);
         const documents = yield* PdfDocument;
+        const kura = yield* Kura.make;
 
         const run = Effect.fn('PdfPreflight.run')(function* (bytes: Uint8Array, options?: PreflightOptions) {
             const profile: ProfileId = options?.profile ?? 'pdfx-4';
-            const rules = resolveRuleSet(profile, options?.rules);
+            const rules = resolveRuleSet(profile, options?.rules, options?.kuraCheckLevel);
             const includeKura = options?.includeKura ?? true;
-            const kuraEngine = options?.kuraEngine ?? 'auto';
-            const [inspection, nativeX4, nativeUa, wasmFindings, kuraFindings] = yield* Effect.all(
+            const kuraLevel = rules.kuraLevel.pipe(Option.filter(() => includeKura));
+            const [inspection, nativeX4, nativeUa, wasmFindings, kuraOutcome] = yield* Effect.all(
                 [
-                    documents.inspect(bytes, {
-                        ...(options?.password === undefined ? {} : { password: options.password }),
-                        ...Option.match(rules.minHairlinePoints, { onNone: () => ({}), onSome: (hairlineThresholdPoints) => ({ hairlineThresholdPoints }) }),
-                    }),
+                    documents.inspect(bytes, { password: options?.password, hairlineThresholdPoints: Option.getOrUndefined(rules.minHairlinePoints) }),
                     rules.runPdfNativeX4 ? runPdfNativeCheck(bytes, validatePdfX, { prefix: 'PDFX4', category: 'conformance', detail: 'PDF/X-4 structural validation failed' }) : Effect.succeed<readonly PreflightFinding[]>([]),
                     rules.runPdfNativeUa ? runPdfNativeCheck(bytes, validatePdfUA, { prefix: 'PDFUA', category: 'structure', detail: 'PDF/UA structural validation failed' }) : Effect.succeed<readonly PreflightFinding[]>([]),
                     Option.match(rules.pageValidationProfile, { onNone: () => Effect.succeed<readonly PreflightFinding[]>([]), onSome: (validationProfile) => runPageValidationCheck(bytes, validationProfile, options?.safetyLimits) }),
-                    Option.match(rules.kuraLevel.pipe(Option.filter(() => includeKura)), { onNone: () => Effect.succeed<readonly PreflightFinding[]>([]), onSome: (level) => runKuraCheck(bytes, level, kuraEngine, options?.password) }),
+                    Option.match(kuraLevel, {
+                        onNone: () => Effect.succeed(Option.none<{ readonly engine: 'kura-pdf' | 'kura-pdf-wasm'; readonly findings: readonly PreflightFinding[] }>()),
+                        onSome: (level) => kura.check(bytes, level, { engine: options?.kuraEngine, password: options?.password }).pipe(Effect.map(({ engine, result }) => Option.some({ engine, findings: mapKuraFindings(engine, result) }))),
+                    }),
                 ],
                 { concurrency: 'unbounded' },
             );
+            const kuraFindings = Option.match(kuraOutcome, { onNone: () => [], onSome: (outcome) => outcome.findings });
             const findings: readonly PreflightFinding[] = [...evaluateInspection(inspection, rules), ...nativeX4, ...nativeUa, ...wasmFindings, ...kuraFindings];
-            const engines: readonly FindingSource[] = [
-                'mupdf',
-                ...(rules.runPdfNativeX4 || rules.runPdfNativeUa ? ['pdfnative' as const] : []),
-                ...Option.toArray(rules.pageValidationProfile.pipe(Option.as('page-validation-wasm' as const))),
-                ...(includeKura && Option.isSome(rules.kuraLevel) ? ['kura-pdf' as const] : []),
-            ];
-            const errors = findings.filter((item) => item.severity === 'error').length;
-            const warnings = findings.filter((item) => item.severity === 'warning').length;
-            const infos = findings.filter((item) => item.severity === 'info').length;
-            return PreflightReport.make({ profile, passed: errors === 0, summary: { errors, warnings, infos, pageCount: inspection.metadata.pageCount }, engines, findings });
+            const engines: readonly FindingSource[] = ['mupdf', ...(rules.runPdfNativeX4 || rules.runPdfNativeUa ? ['pdfnative' as const] : []), ...Option.toArray(rules.pageValidationProfile.pipe(Option.as('page-validation-wasm' as const))), ...Option.toArray(kuraOutcome.pipe(Option.map((outcome) => outcome.engine)))];
+            const counts = summarizeFindings(findings);
+            return PreflightReport.make({ profile, passed: counts.errors === 0, summary: { ...counts, pageCount: inspection.metadata.pageCount }, engines, findings });
         });
 
         const isCompliant = Effect.fn('PdfPreflight.isCompliant')(function* (bytes: Uint8Array, options?: PreflightOptions) {
@@ -183,9 +203,9 @@ class PdfPreflight extends Context.Service<PdfPreflight>()('@rasm/pdf/preflight/
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const overrideOption = (override: number | undefined, fallback: Option.Option<number>) => Option.fromUndefinedOr(override).pipe(Option.orElse(() => fallback));
+const overrideOption = <Value>(override: Value | undefined, fallback: Option.Option<Value>) => Option.fromUndefinedOr(override).pipe(Option.orElse(() => fallback));
 
-const resolveRuleSet = (profile: ProfileId, overrides?: Partial<PrintRuleThresholds>): PreflightRuleSet => {
+const resolveRuleSet = (profile: ProfileId, overrides?: Partial<PrintRuleThresholds>, kuraCheckLevel?: Level | CheckOnlyLevel): PreflightRuleSet => {
     const preset = PROFILE_PRESETS[profile];
     return {
         ...preset,
@@ -200,6 +220,10 @@ const resolveRuleSet = (profile: ProfileId, overrides?: Partial<PrintRuleThresho
         maxSpotColors: overrideOption(overrides?.maxSpotColors, preset.maxSpotColors),
         forbidTransparency: overrides?.forbidTransparency ?? preset.forbidTransparency,
         minHairlinePoints: overrideOption(overrides?.minHairlinePoints, preset.minHairlinePoints),
+        forbidUnflattenedWidgets: overrides?.forbidUnflattenedWidgets ?? preset.forbidUnflattenedWidgets,
+        warnAnnotations: overrides?.warnAnnotations ?? preset.warnAnnotations,
+        warnOverprint: overrides?.warnOverprint ?? preset.warnOverprint,
+        kuraLevel: overrideOption(kuraCheckLevel, preset.kuraLevel),
     };
 };
 
@@ -252,6 +276,7 @@ const checkPageInventory = (inventory: PageInventory, rules: PreflightRuleSet): 
             ),
         );
     });
+    const overprintModeDetail = inventory.overprintModes.length > 0 ? ` (OPM: ${inventory.overprintModes.join(', ')})` : '';
     return [
         ...fontFindings,
         ...imageFindings,
@@ -275,6 +300,24 @@ const checkPageInventory = (inventory: PageInventory, rules: PreflightRuleSet): 
                 }),
             ),
         ),
+        ...findingWhen(rules.warnOverprint && inventory.hasOverprint, () =>
+            makeFinding('OVERPRINT_ACTIVE', 'warning', 'color', 'mupdf', `Page ${pageNumber} enables overprint graphics state${overprintModeDetail}.`, {
+                page: inventory.pageIndex,
+                guidance: 'Verify overprint preview on separated plates so white or light artwork does not disappear on press.',
+            }),
+        ),
+        ...findingWhen(rules.forbidUnflattenedWidgets && inventory.hasUnflattenedWidgets, () =>
+            makeFinding('UNFLATTENED_WIDGETS', 'error', 'structure', 'mupdf', `Page ${pageNumber} contains unflattened interactive form widget annotation(s).`, {
+                page: inventory.pageIndex,
+                guidance: 'Flatten interactive form fields via PdfDocument.flattenForm or PdfHandle.bake before press output.',
+            }),
+        ),
+        ...findingWhen(rules.warnAnnotations && inventory.annotationCount > 0, () =>
+            makeFinding('UNFLATTENED_ANNOTATIONS', 'warning', 'structure', 'mupdf', `Page ${pageNumber} contains ${inventory.annotationCount} annotation(s) that may not print consistently.`, {
+                page: inventory.pageIndex,
+                guidance: 'Bake or remove interactive annotations via PdfHandle.bake before print submission.',
+            }),
+        ),
     ];
 };
 
@@ -292,29 +335,39 @@ const runPdfNativeCheck = (bytes: Uint8Array, validate: (input: Uint8Array) => {
         Effect.map((result) => [...result.errors.map((message) => makeFinding(`${config.prefix}_STRUCTURAL_ERROR`, 'error', config.category, 'pdfnative', message)), ...result.warnings.map((message) => makeFinding(`${config.prefix}_STRUCTURAL_WARNING`, 'warning', config.category, 'pdfnative', message))]),
     );
 
+const formatPageValidationDetail = (profile: ValidationProfile, error: unknown): string =>
+    Match.value(error).pipe(
+        Match.when(Match.instanceOf(PageError), (pageError) => {
+            const ruleTag = pageError.ruleId === undefined ? '' : `:${pageError.ruleId}`;
+            return `page-validation-wasm failed for profile ${profile} [${pageError.kind}${ruleTag}]: ${pageError.message}`;
+        }),
+        Match.orElse(() => `page-validation-wasm failed for profile ${profile}`),
+    );
+
 const runPageValidationCheck = (bytes: Uint8Array, profile: ValidationProfile, safetyLimits?: Partial<SafetyLimitsOptions>): Effect.Effect<readonly PreflightFinding[], PdfError> =>
     Effect.tryPromise({
         try: () => validatePdfBytes(bytes, { profile, ...(safetyLimits === undefined ? {} : { limits: safetyLimits }) }),
-        catch: PdfError.of({ _tag: 'Preflight', engine: 'page-validation-wasm', detail: `page-validation-wasm failed for profile ${profile}` }, 'PdfPreflight.run'),
+        catch: (error) => PdfError.of({ _tag: 'Preflight', engine: 'page-validation-wasm', detail: formatPageValidationDetail(profile, error) }, 'PdfPreflight.run')(error),
     }).pipe(
         Effect.map((report) =>
             report.failures.map((failure) => makeFinding(failure.ruleId, 'error', failure.category, 'page-validation-wasm', failure.message, Option.match(Option.fromNullishOr(failure.guidance), { onNone: () => undefined, onSome: (guide) => ({ guidance: `${guide.possibleCause} — ${guide.suggestedFix}` }) }))),
         ),
     );
 
-const runKuraCheck = (bytes: Uint8Array, level: Level, choice: 'auto' | 'native' | 'wasm', password?: string): Effect.Effect<readonly PreflightFinding[], PdfError> => {
-    const checkOptions = { analyze: true, ...(password === undefined ? {} : { password }) };
-    const invoke = Boolean.match(PdfSeparation.useNativeKura(choice), {
-        onTrue: () => Effect.tryPromise({ try: () => check(bytes, level, checkOptions), catch: PdfError.of({ _tag: 'Preflight', engine: 'kura-pdf', detail: `kura-pdf check failed for level ${level}` }, 'PdfPreflight.run') }),
-        onFalse: () => Effect.tryPromise({ try: () => import('kura-pdf-wasm').then((wasm) => wasm.check(bytes, level, checkOptions)), catch: PdfError.of({ _tag: 'Preflight', engine: 'kura-pdf-wasm', detail: `kura-pdf-wasm check failed for level ${level}` }, 'PdfPreflight.run') }),
-    });
-    return invoke.pipe(
-        Effect.map((result) => [
-            ...result.issues.map((issue) => makeFinding(issue.code, result.compliant ? 'info' : 'error', 'conformance', 'kura-pdf', issue.detail, { detail: issue.fixed ? 'auto-remediable via PdfSeparation.convert' : 'requires manual remediation' })),
-            ...result.analysis.map((entry) => makeFinding(entry.code, 'info', 'metadata', 'kura-pdf', entry.detail)),
-        ]),
+const summarizeFindings = (findings: readonly PreflightFinding[]) =>
+    Array.reduce(findings, { errors: 0, warnings: 0, infos: 0 }, (acc, item) =>
+        Match.value(item.severity).pipe(
+            Match.when('error', () => ({ ...acc, errors: acc.errors + 1 })),
+            Match.when('warning', () => ({ ...acc, warnings: acc.warnings + 1 })),
+            Match.when('info', () => ({ ...acc, infos: acc.infos + 1 })),
+            Match.exhaustive,
+        ),
     );
-};
+
+const mapKuraFindings = (engine: 'kura-pdf' | 'kura-pdf-wasm', result: KuraCheckResult): readonly PreflightFinding[] => [
+    ...result.issues.map((issue) => makeFinding(issue.code, result.compliant ? 'info' : 'error', 'conformance', engine, issue.detail, { detail: issue.fixed ? 'auto-remediable via PdfSeparation.convert' : 'requires manual remediation' })),
+    ...result.analysis.map((entry) => makeFinding(entry.code, 'info', 'metadata', engine, entry.detail)),
+];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
