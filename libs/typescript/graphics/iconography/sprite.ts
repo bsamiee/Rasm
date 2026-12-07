@@ -1,5 +1,5 @@
 import { Box } from '@rasm/vector/box';
-import { type Atrule, clone, type CssNode, find, generate, type Identifier, ident, keyword, lexer, parse, property, type Selector, type SelectorList, type StringNode, walk, type WalkContext } from 'css-tree/dist/csstree.esm';
+import { type Atrule, clone, type CssNode, find, generate, type Identifier, ident, keyword, lexer, parse, property, type Selector, type StringNode, walk, type WalkContext } from 'css-tree/dist/csstree.esm';
 import { Array, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { _collections, optimize, type PluginConfig } from 'svgo/browser';
@@ -208,45 +208,6 @@ const prependScope = ({ children }: Selector, id: string, addCombinator: boolean
     children.prependData({ type: 'IdSelector', name: id });
 };
 
-const scopeSelector = (selector: Selector, ctx: RewriteContext): Option.Option<Selector> => {
-    const nodes = selector.children.toArray();
-    const [first, second] = nodes;
-    const isSymbolId = (node: CssNode | null | undefined) => node?.type === 'IdSelector' && node.name === ctx.symbol;
-    const dropsToHoisted = first !== undefined && (isRootToken(first) || isDefsToken(first) || isSymbolId(first)) && second?.type === 'Combinator' && hasHoistedId(nodes.slice(2), ctx.hoistedIds);
-    return Match.value({ keep: first === undefined || isSymbolId(first) || hasHoistedId(nodes, ctx.hoistedIds), dropsToHoisted, defsScoped: first !== undefined && isDefsToken(first) && second?.type === 'Combinator', rootScoped: first !== undefined && isRootToken(first) }).pipe(
-        Match.when({ keep: true }, Option.none<Selector>),
-        Match.when({ dropsToHoisted: true }, () => {
-            selector.children.shift();
-            selector.children.shift();
-            return Option.none<Selector>();
-        }),
-        Match.when({ defsScoped: true }, () => {
-            selector.children.shift();
-            prependScope(selector, ctx.hoistedGroup, false);
-            ctx.hoistedGroupUsed.add(ctx.hoistedGroup);
-            return Option.none<Selector>();
-        }),
-        Match.when({ rootScoped: true }, () => {
-            selector.children.shift();
-            runWhen(!isSymbolId(selector.children.first), () => prependScope(selector, ctx.symbol, false));
-            return Option.none<Selector>();
-        }),
-        Match.orElse(() => {
-            const mayMatchHoisted =
-                ctx.hoistedTags.size > 0 && !nodes.some((node) => node.type === 'IdSelector') && nodes.some((node) => (node.type === 'TypeSelector' && (node.name === '*' || ctx.hoistedTags.has(node.name.toLowerCase()))) || (node.type === 'ClassSelector' && ctx.hoistedClasses.has(ident.decode(node.name))));
-            const extra = (mayMatchHoisted ? Option.liftPredicate(clone(selector), isSelector) : Option.none<Selector>()).pipe(
-                Option.map((copy) => {
-                    prependScope(copy, ctx.hoistedGroup, true);
-                    ctx.hoistedGroupUsed.add(ctx.hoistedGroup);
-                    return copy;
-                }),
-            );
-            prependScope(selector, ctx.symbol, true);
-            return extra;
-        }),
-    );
-};
-
 const rewriteCssAst = (sheet: CssNode, ctx: RewriteContext): string => {
     walk(sheet, {
         leave(this: WalkContext, node: CssNode) {
@@ -273,22 +234,62 @@ const rewriteCssAst = (sheet: CssNode, ctx: RewriteContext): string => {
                         }).forEach(([token, renamed]) => writeKeyframeName(token, renamed));
                     });
                 }),
-                Match.when({ type: 'Rule' }, (rule) =>
-                    whenSome(
-                        Option.liftPredicate(rule.prelude, (prelude): prelude is SelectorList => prelude.type === 'SelectorList' && this.rule === null && (this.atrule === null || !isKeyframes(this.atrule))),
-                        (prelude) =>
-                            Array.getSomes(
-                                Iterator.from(prelude.children)
-                                    .filter(isSelector)
-                                    .map((selector) => scopeSelector(selector, ctx))
-                                    .toArray(),
-                            ).forEach((extra) => {
-                                prelude.children.appendData(extra);
-                            }),
-                    ),
-                ),
                 Match.orElse(() => undefined),
             );
+        },
+    });
+    walk(sheet, {
+        visit: 'Rule',
+        enter(this: WalkContext, rule) {
+            const prelude = rule.prelude.type === 'SelectorList' && this.rule === null && (this.atrule === null || !isKeyframes(this.atrule)) ? rule.prelude : undefined;
+            Iterator.from(prelude?.children ?? [])
+                .filter(isSelector)
+                .toArray()
+                .flatMap((selector) => {
+                    const nodes = selector.children.toArray();
+                    const [first, second] = nodes;
+                    const isSymbolId = (node: CssNode | null | undefined) => node?.type === 'IdSelector' && node.name === ctx.symbol;
+                    const dropsToHoisted = first !== undefined && (isRootToken(first) || isDefsToken(first) || isSymbolId(first)) && second?.type === 'Combinator' && hasHoistedId(nodes.slice(2), ctx.hoistedIds);
+                    return Option.toArray(
+                        Match.value({ keep: first === undefined || isSymbolId(first) || hasHoistedId(nodes, ctx.hoistedIds), dropsToHoisted, defsScoped: first !== undefined && isDefsToken(first) && second?.type === 'Combinator', rootScoped: first !== undefined && isRootToken(first) }).pipe(
+                            Match.when({ keep: true }, Option.none<Selector>),
+                            Match.when({ dropsToHoisted: true }, () => {
+                                selector.children.shift();
+                                selector.children.shift();
+                                return Option.none<Selector>();
+                            }),
+                            Match.when({ defsScoped: true }, () => {
+                                selector.children.shift();
+                                prependScope(selector, ctx.hoistedGroup, false);
+                                ctx.hoistedGroupUsed.add(ctx.hoistedGroup);
+                                return Option.none<Selector>();
+                            }),
+                            Match.when({ rootScoped: true }, () => {
+                                selector.children.shift();
+                                runWhen(!isSymbolId(selector.children.first), () => prependScope(selector, ctx.symbol, false));
+                                return Option.none<Selector>();
+                            }),
+                            Match.orElse(() => {
+                                const mayMatchHoisted =
+                                    ctx.hoistedTags.size > 0 &&
+                                    !nodes.some((node) => node.type === 'IdSelector') &&
+                                    nodes.some((node) => (node.type === 'TypeSelector' && (node.name === '*' || ctx.hoistedTags.has(node.name.toLowerCase()))) || (node.type === 'ClassSelector' && ctx.hoistedClasses.has(ident.decode(node.name))));
+                                const extra = (mayMatchHoisted ? Option.liftPredicate(clone(selector), isSelector) : Option.none<Selector>()).pipe(
+                                    Option.map((copy) => {
+                                        prependScope(copy, ctx.hoistedGroup, true);
+                                        ctx.hoistedGroupUsed.add(ctx.hoistedGroup);
+                                        return copy;
+                                    }),
+                                );
+                                prependScope(selector, ctx.symbol, true);
+                                return extra;
+                            }),
+                        ),
+                    );
+                })
+                .forEach((extra) => {
+                    prelude?.children.appendData(extra);
+                });
         },
     });
     return generate(sheet);
