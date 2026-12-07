@@ -6,8 +6,8 @@ import type { ProjectGraph } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import blender from '@rasm/nx-blender';
 import BlenderVersionActions from '@rasm/nx-blender/version-actions';
-import { execute as releasePublish } from '@rasm/nx/executors/release-publish';
-import { prependPath, versionActions, type Workspace, it as workspaced } from '@rasm/testing/nx';
+import { releasePublish } from '@rasm/nx/executors/release-publish';
+import * as NxTesting from '@rasm/testing/nx';
 import { Effect, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';
@@ -22,7 +22,7 @@ const RENDER = (version: string, extra = '') => `# Marks points\nschema_version 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inferred = Effect.fnUntraced(function* (workspace: Workspace, text: string) {
+const inferred = Effect.fnUntraced(function* (workspace: NxTesting.Workspace, text: string) {
     const graph = yield* Effect.promise(() =>
         workspace
             .write({
@@ -32,11 +32,11 @@ const inferred = Effect.fnUntraced(function* (workspace: Workspace, text: string
             .graph(blender),
     );
     const tree = new FsTree(workspace.root, false);
-    const actions = yield* Effect.promise(() => versionActions(BlenderVersionActions, tree, graph, PROJECT, readNxJson(workspace.root).release));
+    const actions = yield* Effect.promise(() => NxTesting.versionActions(BlenderVersionActions, tree, graph, PROJECT, readNxJson(workspace.root).release));
     return { actions, tree };
 });
 
-const packArchive = (workspace: Workspace, directory: string, archiveName: string, manifestText: string) => {
+const packArchive = (workspace: NxTesting.Workspace, directory: string, archiveName: string, manifestText: string) => {
     workspace.write({ [`${directory}/blender_manifest.toml`]: manifestText });
     execFileSync(...workspace.spawned('zip', ['--quiet', archiveName, 'blender_manifest.toml'], { cwd: join(workspace.root, directory) }));
     workspace.remove(`${directory}/blender_manifest.toml`);
@@ -44,7 +44,7 @@ const packArchive = (workspace: Workspace, directory: string, archiveName: strin
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced
+const it = NxTesting.it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('store', ({}) => {
         const answers = new Map<string, Response>();
@@ -64,7 +64,7 @@ describe('@rasm/nx-blender/version-actions', () => {
             const next = parts.join('.');
             const tree = createTreeWithEmptyWorkspace();
             tree.write(FILE, RENDER('1.0.0'));
-            const actions = yield* Effect.promise(() => versionActions(BlenderVersionActions, tree, GRAPH, PROJECT));
+            const actions = yield* Effect.promise(() => NxTesting.versionActions(BlenderVersionActions, tree, GRAPH, PROJECT));
 
             yield* Effect.promise(() => actions.updateProjectVersion(tree, next));
 
@@ -109,7 +109,7 @@ describe('@rasm/nx-blender/version-actions', () => {
 
     it('integrates with @rasm/nx:release-publish to skip published archives, upload unpublished ones, and gate on HEAD tags and credentials', async ({ workspace, store, log }) => {
         const curlLog = join(workspace.root, 'curl.log');
-        prependPath(join(workspace.root, '.bin'), { curl: `printf '%s\\n' "$*" >> "${curlLog}"` });
+        NxTesting.prependPath(join(workspace.root, '.bin'), { curl: `printf '%s\\n' "$*" >> "${curlLog}"` });
         vi.stubEnv('BLENDER_EXTENSIONS_TOKEN', 'secret-token');
         workspace
             .install(import.meta.resolve('@rasm/nx-blender/package.json'))

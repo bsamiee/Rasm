@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
-import { execute as testHost } from '@rasm/nx-blender/executors/test-host';
+import { testBlenderHost } from '@rasm/nx-blender/executors/test-host';
 import { it, prependPath, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
@@ -68,7 +68,7 @@ describe('@rasm/nx-blender:test-host', () => {
         setupSuite(workspace);
         const graph = await workspace.graph(blender, SETTINGS);
 
-        const result = await workspace.execute(testHost, graph, 'rasm-darkroom-tests', 'test-host', undefined, { blenderBin: '/opt/blender/bin/blender' });
+        const result = await workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host', undefined, { blenderBin: '/opt/blender/bin/blender' });
         const [mode, consumer, bin, archive, args] = readFileSync(dump, 'utf-8').trim().split('|');
 
         expect(result).toStrictEqual({ success: true });
@@ -101,7 +101,7 @@ describe('@rasm/nx-blender:test-host', () => {
         packArchive(workspace, '.artifacts/blender/probe-tests', 'probe_ext-1.0.0.zip', MANIFEST('probe_ext', '1.0.0'));
         const graph = await workspace.graph(blender, SETTINGS);
 
-        await workspace.execute(testHost, graph, 'probe-tests', 'test-host', 'ui');
+        await workspace.execute(testBlenderHost, graph, 'probe-tests', 'test-host', 'ui');
 
         expect(readFileSync(dump, 'utf-8').trim()).toBe('ui|1');
     });
@@ -122,7 +122,7 @@ describe('@rasm/nx-blender:test-host', () => {
         packArchive(workspace, '.artifacts/blender/rasm-darkroom', 'darkroom-1.2.2.zip', MANIFEST('darkroom', '1.2.2'));
         const graph = await workspace.graph(blender, SETTINGS);
 
-        await expect(workspace.execute(testHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow('rasm-darkroom-tests:test-host finds no blender_manifest.toml it takes in what its builds wrote');
+        await expect(workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow('rasm-darkroom-tests:test-host finds no blender_manifest.toml it takes in what its builds wrote');
     });
 
     it('refuses multiple matching archives for the same host platform', async ({ workspace }) => {
@@ -131,7 +131,7 @@ describe('@rasm/nx-blender:test-host', () => {
         packArchive(workspace, '.artifacts/blender/rasm-darkroom', 'darkroom-1.2.3-macos_arm64.zip', MANIFEST('darkroom', '1.2.3', 'platforms = ["macos-arm64"]\n'));
         const graph = await workspace.graph(blender, SETTINGS);
 
-        await expect(workspace.execute(testHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow(/found multiple darkroom 1\.2\.3 archives/u);
+        await expect(workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow(/found multiple darkroom 1\.2\.3 archives/u);
     });
 
     it.for([
@@ -160,6 +160,6 @@ describe('@rasm/nx-blender:test-host', () => {
         setupSuite(workspace);
         const graph = await workspace.graph(blender, SETTINGS);
 
-        await expect(workspace.execute(testHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow(pattern);
+        await expect(workspace.execute(testBlenderHost, graph, 'rasm-darkroom-tests', 'test-host')).rejects.toThrow(pattern);
     });
 });

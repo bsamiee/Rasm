@@ -1,17 +1,33 @@
 import { join, posix } from 'node:path';
-import { escapeGlob, normalizePath, type TargetConfiguration } from '@nx/devkit';
+import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
+import { paths } from '@rasm/nx/paths';
 import { createPlugin } from '@rasm/nx/plugin';
-import { Array, Cause, Effect, FileSystem, Record, Schema } from 'effect';
+import { Array, Cause, Effect, FileSystem, Record, Schema, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
+import which from 'which';
 import { manifest } from '#/manifest';
 import { resolveWorkspaces } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+interface CaseModes {
+    readonly hasCase: boolean;
+    readonly hasUi: boolean;
+    readonly hasBench: boolean;
+}
+
+interface SuiteTargetBase {
+    readonly executor: string;
+    readonly manifestFile: string;
+    readonly packTarget: string;
+    readonly testSupport: string;
+    readonly artifactsPath?: string;
+}
+
 interface Prepared {
     readonly installed: readonly string[];
-    readonly workspaces: Effect.Success<ReturnType<typeof resolveWorkspaces>>;
+    readonly workspaces: resolveWorkspaces;
     readonly suitesByManifest: ReadonlyMap<string, readonly string[]>;
     readonly pyprojectFiles: ReadonlySet<string>;
     readonly casesByDir: ReadonlyMap<string, readonly string[]>;
@@ -27,23 +43,12 @@ const ARCHIVE_OUTPUTS = '**/[!.]*.zip';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({
-    outputPath: Schema.optionalKey(Schema.NonEmptyString),
-    wheelStore: Schema.optionalKey(Schema.NonEmptyString),
-    storeUrl: Schema.optionalKey(Schema.NonEmptyString),
-    credential: Schema.optionalKey(Schema.NonEmptyString),
-    testSupport: Schema.optionalKey(Schema.NonEmptyString),
-    artifactsPath: Schema.optionalKey(Schema.NonEmptyString),
-    testsRoot: Schema.optionalKey(Schema.NonEmptyString),
-    suites: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString)),
-    packTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    checkTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    installTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    testHostTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    benchTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    attachTargetName: Schema.optionalKey(Schema.NonEmptyString),
-});
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        ...Struct.Record(['outputPath', 'wheelStore', 'storeUrl', 'credential', 'testSupport', 'artifactsPath', 'testsRoot', 'packTargetName', 'checkTargetName', 'installTargetName', 'testHostTargetName', 'benchTargetName', 'cleanTargetName', 'attachTargetName'], Schema.optionalKey(Schema.NonEmptyString)),
+        suites: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString)),
+    }),
+) {}
 
 const PyprojectName = Schema.Struct({
     project: Schema.Struct({ name: Schema.NonEmptyString }).pipe(Schema.optionalKey),
@@ -51,13 +56,11 @@ const PyprojectName = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const normalizeDir = (value: string): string => posix.normalize(normalizePath(value)).replace(/\/$/u, '') || '.';
-
 const joinDir = (dir: string, segment: string): string => (dir === '.' ? segment : posix.join(dir, segment));
 
 const globDir = (dir: string, pattern: string): string => (dir === '.' ? pattern : posix.join(escapeGlob(dir), pattern));
 
-const caseModes = (files: readonly string[]) => {
+const caseModes = (files: readonly string[]): CaseModes => {
     const names = files.map((file) => posix.basename(file));
     return {
         hasCase: names.some((name) => name.startsWith('case_')),
@@ -66,25 +69,7 @@ const caseModes = (files: readonly string[]) => {
     };
 };
 
-const suiteTargets = ({
-    executor,
-    manifestFile,
-    workspaceRoot,
-    packTarget,
-    dependsOn,
-    testSupport,
-    artifactsPath,
-    modes,
-}: {
-    readonly executor: string;
-    readonly manifestFile: string;
-    readonly workspaceRoot: string;
-    readonly packTarget: string;
-    readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']>;
-    readonly testSupport: string;
-    readonly artifactsPath: string | undefined;
-    readonly modes: ReturnType<typeof caseModes>;
-}) => {
+const suiteTargets = ({ executor, manifestFile, packTarget, testSupport, artifactsPath }: SuiteTargetBase, workspaceRoot: string, dependsOn: NonNullable<TargetConfiguration['dependsOn']>, modes: CaseModes) => {
     const inputs: NonNullable<TargetConfiguration['inputs']> = [
         'default',
         { dependentTasksOutputFiles: ARCHIVE_OUTPUTS },
@@ -93,6 +78,7 @@ const suiteTargets = ({
         posix.join('{workspaceRoot}', escapeGlob(joinDir(workspaceRoot, PYPROJECT))),
     ];
     const baseOptions = { manifest: manifestFile, workspace: workspaceRoot, testSupport, ...(artifactsPath !== undefined && { artifactsPath }) };
+    const testHostMode = modes.hasCase ? 'case' : 'ui';
     return [
         ...(modes.hasCase || modes.hasUi
             ? [
@@ -105,7 +91,7 @@ const suiteTargets = ({
                           ...(modes.hasUi && { parallelism: false }),
                           dependsOn,
                           inputs,
-                          options: { ...baseOptions, mode: modes.hasCase ? 'case' : 'ui' },
+                          options: { ...baseOptions, mode: testHostMode },
                           ...(modes.hasCase && modes.hasUi && { configurations: { ui: { mode: 'ui' } } }),
                           metadata: { description: `Runs Blender host tests against ${manifestFile} built by ${packTarget}` },
                       } satisfies TargetConfiguration,
@@ -145,10 +131,6 @@ const plugin = createPlugin({
         const { workspaceRoot, multiGlob } = context;
         const testsRoot = options.testsRoot ?? DEFAULT_TESTS_ROOT;
         const configuredSuites = options.suites ?? {};
-        const { default: which } = yield* Effect.tryPromise({
-            try: () => import('which'),
-            catch: (cause) => new Cause.UnknownError(cause, 'Failed to load executable locator'),
-        });
         const [uvBin, blenderExtBin, workspaces] = yield* Effect.all(
             [
                 Effect.tryPromise({ try: () => which('uv', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate uv on PATH') }),
@@ -158,18 +140,15 @@ const plugin = createPlugin({
             { concurrency: 'unbounded' },
         );
         const installed = [...Array.fromNullishOr(uvBin), ...Array.fromNullishOr(blenderExtBin)];
-        const extensionRoots = missed.map((file) => normalizeDir(posix.dirname(file)));
+        const extensionRoots = missed.map((file) => paths.normalizeRoot(posix.dirname(file)));
         const suitesByManifest = new Map(
             missed.map((file, index) => {
                 const extRoot = extensionRoots[index] ?? '.';
-                if (options.testSupport === undefined) {
-                    return [file, Array.empty<string>()] as const;
-                }
-                const mirrored = extRoot === '.' ? normalizeDir(testsRoot) : normalizeDir(posix.join(testsRoot, extRoot));
+                const mirrored = extRoot === '.' ? paths.normalizeRoot(testsRoot) : paths.normalizeRoot(posix.join(testsRoot, extRoot));
                 const explicit = Record.toEntries(configuredSuites)
-                    .filter(([, targetManifest]) => normalizeDir(targetManifest) === normalizeDir(file))
-                    .map(([dir]) => normalizeDir(dir));
-                return [file, Array.dedupe([mirrored, ...explicit]).filter((dir) => dir !== extRoot)] as const;
+                    .filter(([, targetManifest]) => paths.normalizeRoot(targetManifest) === paths.normalizeRoot(file))
+                    .map(([dir]) => paths.normalizeRoot(dir));
+                return [file, options.testSupport === undefined ? Array.empty<string>() : Array.dedupe([mirrored, ...explicit]).filter((dir) => dir !== extRoot)] as const;
             }),
         );
         const allDirs = Array.dedupe([...extensionRoots, ...[...suitesByManifest.values()].flat()]);
@@ -186,8 +165,8 @@ const plugin = createPlugin({
                     fs.readFileString(join(workspaceRoot, file)).pipe(
                         Effect.flatMap((text) => Effect.fromResult(Toml.parse(text))),
                         Effect.flatMap(Schema.decodeUnknownEffect(PyprojectName)),
-                        Effect.map((decoded) => [normalizeDir(posix.dirname(file)), decoded.project?.name] as const),
-                        Effect.orElseSucceed(() => [normalizeDir(posix.dirname(file)), undefined] as const),
+                        Effect.map((decoded) => [paths.normalizeRoot(posix.dirname(file)), decoded.project?.name] as const),
+                        Effect.orElseSucceed(() => [paths.normalizeRoot(posix.dirname(file)), undefined] as const),
                     ),
                 { concurrency: 'unbounded' },
             ),
@@ -197,7 +176,7 @@ const plugin = createPlugin({
     nodes: Effect.fnUntraced(function* (file, options, context, prepared: Prepared) {
         const fs = yield* FileSystem.FileSystem;
         const { workspaceRoot, exec, input, executor, nxExecutor, targetName, resolveOutput } = context;
-        const root = normalizeDir(posix.dirname(file));
+        const root = paths.normalizeRoot(posix.dirname(file));
         const parsed = yield* manifest.parse(yield* fs.readFileString(join(workspaceRoot, file)), file);
         const ownModes = caseModes(prepared.casesByDir.get(root) ?? []);
         const isProbe = ownModes.hasCase || ownModes.hasUi || ownModes.hasBench;
@@ -208,9 +187,10 @@ const plugin = createPlugin({
         const outputPath = resolveOutput(options.outputPath ?? '{projectRoot}', root, projectName);
         const storeUrl = options.storeUrl ?? manifest.defaultStore;
         const credential = options.credential ?? DEFAULT_CREDENTIAL;
-        const testSupport = options.testSupport === undefined ? undefined : normalizeDir(options.testSupport);
+        const testSupport = options.testSupport === undefined ? undefined : paths.normalizeRoot(options.testSupport);
         const packTarget = targetName('pack');
         const platforms = manifest.nodePlatforms(parsed.supported);
+        const suiteBase = testSupport === undefined ? undefined : { executor: executor('test-host'), manifestFile: file, packTarget, testSupport, ...(options.artifactsPath !== undefined && { artifactsPath: options.artifactsPath }) };
         const workspaceInputs: NonNullable<TargetConfiguration['inputs']> = ownerWorkspace === undefined ? [] : [`{workspaceRoot}/${escapeGlob(ownerWorkspace.lock)}`, `{workspaceRoot}/${escapeGlob(ownerWorkspace.manifest)}`];
         const baseInputs: NonNullable<TargetConfiguration['inputs']> = [source, `^${source}`, ...workspaceInputs, { runtime: manifest.runtimeHashCommand }];
         const uploadUrl = quoteShellArg(`${storeUrl.replace(/\/+$/u, '')}/api/v1/extensions/${encodeURIComponent(parsed.id)}/versions/upload/`);
@@ -251,7 +231,7 @@ const plugin = createPlugin({
                     },
                 } satisfies TargetConfiguration,
             },
-            ...(isProbe && ownerWorkspace !== undefined && testSupport !== undefined ? suiteTargets({ executor: executor('test-host'), manifestFile: file, workspaceRoot: ownerWorkspace.root, packTarget, dependsOn: [packTarget], testSupport, artifactsPath: options.artifactsPath, modes: ownModes }) : []),
+            ...(isProbe && ownerWorkspace !== undefined && suiteBase !== undefined ? suiteTargets(suiteBase, ownerWorkspace.root, [packTarget], ownModes) : []),
             ...(isProbe
                 ? []
                 : [
@@ -285,7 +265,7 @@ const plugin = createPlugin({
         ];
         const candidateSuites = prepared.suitesByManifest.get(file) ?? [];
         const externalSuites =
-            testSupport === undefined
+            suiteBase === undefined
                 ? {}
                 : Record.fromIterableWith(
                       candidateSuites.flatMap((suiteDir) => {
@@ -301,7 +281,7 @@ const plugin = createPlugin({
                                   name: prepared.projectNames.get(suiteDir) ?? `${parsed.id}-tests`,
                                   implicitDependencies: [ownerRef],
                                   ...(platforms !== undefined && { metadata: { platforms } }),
-                                  targets: suiteTargets({ executor: executor('test-host'), manifestFile: file, workspaceRoot: suiteWorkspace.root, packTarget, dependsOn: [{ projects: [ownerRef], target: packTarget }], testSupport, artifactsPath: options.artifactsPath, modes }),
+                                  targets: suiteTargets(suiteBase, suiteWorkspace.root, [{ projects: [ownerRef], target: packTarget }], modes),
                               },
                           ];
                       },

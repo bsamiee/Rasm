@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
-import { execute as pack } from '@rasm/nx-blender/executors/pack';
+import { packBlender } from '@rasm/nx-blender/executors/pack';
 import { it, listen, prependPath } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 
@@ -28,7 +28,7 @@ describe('@rasm/nx-blender:pack', () => {
             })
             .graph(blender, SETTINGS);
 
-        await workspace.execute(pack, graph, 'marker-tools', 'pack');
+        await workspace.execute(packBlender, graph, 'marker-tools', 'pack');
 
         const archive = '.artifacts/blender/marker-tools/marker_tools-1.2.3.zip';
 
@@ -50,7 +50,7 @@ describe('@rasm/nx-blender:pack', () => {
             })
             .graph(blender);
 
-        await workspace.execute(pack, graph, 'marker_tools', 'pack');
+        await workspace.execute(packBlender, graph, 'marker_tools', 'pack');
 
         expect(readdirSync(join(workspace.root, 'tools')).toSorted()).toStrictEqual(['blender_manifest.toml', 'marker_tools-1.2.3.zip', 'notes.txt']);
         expect(readFileSync(calls, 'utf-8')).not.toContain('export');
@@ -68,7 +68,7 @@ describe('@rasm/nx-blender:pack', () => {
             })
             .graph(blender, SETTINGS);
 
-        await expect(workspace.execute(pack, graph, 'marker-tools', 'pack')).rejects.toThrow(/a single Python minor/u);
+        await expect(workspace.execute(packBlender, graph, 'marker-tools', 'pack')).rejects.toThrow(/a single Python minor/u);
     });
 
     it('downloads split-platform wheels verified by SHA-256 into wheelStore and reuses cached wheels on subsequent packs', async ({ workspace }) => {
@@ -135,8 +135,8 @@ describe('@rasm/nx-blender:pack', () => {
             })
             .graph(blender, { ...SETTINGS, wheelStore });
 
-        await workspace.execute(pack, graph, 'marker-tools', 'pack');
-        await workspace.execute(pack, graph, 'marker-tools', 'pack');
+        await workspace.execute(packBlender, graph, 'marker-tools', 'pack');
+        await workspace.execute(packBlender, graph, 'marker-tools', 'pack');
 
         expect(fetches).toBe(2);
         expect(existsSync(join(workspace.root, wheelStore, `${linuxSha}.whl`))).toBe(true);
@@ -174,7 +174,7 @@ describe('@rasm/nx-blender:pack', () => {
             })
             .graph(blender, SETTINGS);
 
-        await workspace.execute(pack, graph, 'marker-tools', 'pack');
+        await workspace.execute(packBlender, graph, 'marker-tools', 'pack');
 
         const log = readFileSync(calls, 'utf-8');
 

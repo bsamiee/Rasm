@@ -1,6 +1,6 @@
 import { arch, platform } from 'node:process';
-import { ZipFile } from 'node:zlib';
 import { quoteShellArg } from '@nx/devkit/internal';
+import { readZipEntry } from '@rasm/nx/zip';
 import { Array, Cause, Effect, Path, Record, Schema } from 'effect';
 import { Toml } from 'effect/encoding';
 
@@ -11,7 +11,7 @@ interface ParsedManifest {
     readonly version: string;
     readonly platforms: readonly string[] | undefined;
     readonly supported: readonly string[] | undefined;
-    readonly document: Readonly<Record<string, unknown>>;
+    readonly document: Record.ReadonlyRecord<string, unknown>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -29,13 +29,13 @@ const BLENDER_OS: Partial<Record<NodeJS.Platform, string>> = {
     win32: 'windows',
 };
 
-const NODE_OS: Readonly<Record<string, 'darwin' | 'linux' | 'win32'>> = {
+const NODE_OS: Record.ReadonlyRecord<string, 'darwin' | 'linux' | 'win32'> = {
     macos: 'darwin',
     linux: 'linux',
     windows: 'win32',
 };
 
-const UV_TARGETS: Readonly<Record<string, string>> = {
+const UV_TARGETS: Record.ReadonlyRecord<string, string> = {
     'linux-x64': 'x86_64-manylinux_2_28',
     'macos-arm64': 'aarch64-apple-darwin',
     'macos-x64': 'x86_64-apple-darwin',
@@ -61,10 +61,7 @@ const ExtensionManifest = Schema.Struct({
 const isForeign = (supported: readonly string[] | undefined, hostPlatform: NodeJS.Platform = platform, hostArch: string = arch): boolean => supported !== undefined && !supported.includes(`${BLENDER_OS[hostPlatform] ?? hostPlatform}-${hostArch}`);
 
 const nodePlatforms = (supported: readonly string[] | undefined): readonly ('darwin' | 'linux' | 'win32')[] | undefined => {
-    if (supported === undefined) {
-        return undefined;
-    }
-    const mapped = Array.dedupe(supported.flatMap((entry) => Array.fromNullishOr(NODE_OS[entry.split('-')[0] ?? '']))).toSorted();
+    const mapped = supported === undefined ? [] : Array.dedupe(supported.flatMap((entry) => Array.fromNullishOr(NODE_OS[entry.split('-')[0] ?? '']))).toSorted();
     return mapped.length > 0 && mapped.length < Record.keys(NODE_OS).length ? mapped : undefined;
 };
 
@@ -84,19 +81,7 @@ const parse = (text: string, file: string): Effect.Effect<ParsedManifest, Cause.
         Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not decode`)),
     );
 
-const matchesManifestEntry = (entryPath: string): boolean => {
-    const normalized = entryPath.replaceAll('\\', '/').replace(/^(?:\.\/|\/)+/u, '');
-    return normalized === MANIFEST_FILE || (normalized.endsWith(`/${MANIFEST_FILE}`) && !normalized.slice(0, -(MANIFEST_FILE.length + 1)).includes('/'));
-};
-
-const extract = Effect.fnUntraced(function* (archivePath: string) {
-    const unreadable = (cause: unknown) => new Cause.UnknownError(cause, `${archivePath} does not read as a zip archive`);
-    const archive = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => ZipFile.open(archivePath), catch: unreadable }));
-    const member = yield* Effect.fromNullishOr(archive.keys().find(matchesManifestEntry)).pipe(Effect.mapError(() => new Cause.NoSuchElementError(`${archivePath} holds no ${MANIFEST_FILE}`)));
-    const entry = yield* Effect.try({ try: () => archive.getSync(member), catch: unreadable });
-    const bytes = yield* Effect.tryPromise({ try: () => entry.content(), catch: unreadable });
-    return yield* parse(new TextDecoder().decode(bytes), `${archivePath}/${MANIFEST_FILE}`);
-}, Effect.scoped);
+const extract = (archivePath: string) => readZipEntry(archivePath, MANIFEST_FILE).pipe(Effect.flatMap((bytes) => parse(new TextDecoder().decode(bytes), `${archivePath}/${MANIFEST_FILE}`)));
 
 const matchArchives = Effect.fnUntraced(function* (root: string, files: readonly string[], declared: Pick<ParsedManifest, 'id' | 'version'>, label: string) {
     const path = yield* Path.Path;
@@ -110,13 +95,15 @@ const matchArchives = Effect.fnUntraced(function* (root: string, files: readonly
         { concurrency: 'unbounded' },
     );
     const matching = inspected.filter(({ parsed }) => parsed.id === declared.id && parsed.version === declared.version && !isForeign(parsed.supported));
-    if (!Array.isReadonlyArrayNonEmpty(matching)) {
-        return yield* new Cause.NoSuchElementError(`${label} finds no ${MANIFEST_FILE} it takes in what its builds wrote`);
-    }
-    return matching;
+    return yield* Array.match(matching, {
+        onEmpty: () => Effect.fail(new Cause.NoSuchElementError(`${label} finds no ${MANIFEST_FILE} it takes in what its builds wrote`)),
+        onNonEmpty: Effect.succeed,
+    });
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+type manifest = ParsedManifest;
 
 const manifest = {
     file: MANIFEST_FILE,

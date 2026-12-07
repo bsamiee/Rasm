@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
-import { execute as install } from '@rasm/nx-blender/executors/install';
+import { installBlender } from '@rasm/nx-blender/executors/install';
 import { it, prependPath, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 
@@ -41,7 +41,7 @@ describe('@rasm/nx-blender:install', () => {
         packArchive(workspace, '.artifacts/blender/marker_tools', 'marker_tools-1.2.3-macos_arm64.zip', 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["macos-arm64"]\n');
         const graph = await workspace.graph(blender, SETTINGS);
 
-        const result = await workspace.execute(install, graph, 'marker_tools', 'install');
+        const result = await workspace.execute(installBlender, graph, 'marker_tools', 'install');
 
         expect(result).toStrictEqual({ success: true });
         expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(['--command', 'extension', 'install-file', '--repo', 'user_default', '--enable', join(workspace.root, '.artifacts/blender/marker_tools/marker_tools-1.2.3-macos_arm64.zip')]);
@@ -59,8 +59,8 @@ describe('@rasm/nx-blender:install', () => {
         packArchive(workspace, '.artifacts/blender/marker_tools', 'marker_tools-1.2.3.zip', 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n');
         const graph = await workspace.graph(blender, SETTINGS);
 
-        await workspace.execute(install, graph, 'marker_tools', 'install');
-        await workspace.execute(install, graph, 'marker_tools', 'install', undefined, { blenderBin: 'opt-blender' });
+        await workspace.execute(installBlender, graph, 'marker_tools', 'install');
+        await workspace.execute(installBlender, graph, 'marker_tools', 'install', undefined, { blenderBin: 'opt-blender' });
 
         expect(readFileSync(envLog, 'utf-8')).toBe('env');
         expect(readFileSync(optLog, 'utf-8')).toBe('opt');
@@ -72,7 +72,7 @@ describe('@rasm/nx-blender:install', () => {
         packArchive(workspace, '.artifacts/blender/marker_tools', 'marker_tools-1.2.3.zip', 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n');
         const graph = await workspace.graph(blender, SETTINGS);
 
-        await expect(workspace.execute(install, graph, 'marker_tools', 'install')).rejects.toThrow(/blender exited 0 without installing it/u);
+        await expect(workspace.execute(installBlender, graph, 'marker_tools', 'install')).rejects.toThrow(/blender exited 0 without installing it/u);
     });
 
     it('refuses when only foreign-platform or wrong-version archives exist', async ({ workspace }) => {
@@ -82,6 +82,6 @@ describe('@rasm/nx-blender:install', () => {
         packArchive(workspace, '.artifacts/blender/marker_tools', 'marker_tools-1.2.2-macos_arm64.zip', 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.2"\nplatforms = ["macos-arm64"]\n');
         const graph = await workspace.graph(blender, SETTINGS);
 
-        await expect(workspace.execute(install, graph, 'marker_tools', 'install')).rejects.toThrow('marker_tools:install finds no blender_manifest.toml it takes in what its builds wrote');
+        await expect(workspace.execute(installBlender, graph, 'marker_tools', 'install')).rejects.toThrow('marker_tools:install finds no blender_manifest.toml it takes in what its builds wrote');
     });
 });

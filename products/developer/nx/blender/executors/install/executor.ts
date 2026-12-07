@@ -5,7 +5,7 @@ import { manifest } from '#/manifest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const installBlender = executor(
     Schema.Struct({
         manifest: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to blender_manifest.toml of the extension' }),
         blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender' })),
@@ -22,9 +22,7 @@ const execute = executor(
             matching,
             Effect.fnUntraced(function* ({ at }) {
                 const { stdout } = yield* run([binary, '--command', 'extension', 'install-file', '--repo', 'user_default', '--enable', at, ...words]);
-                if (!expected.test(stdout)) {
-                    return yield* new Cause.UnknownError(stdout, `${at}: blender exited 0 without installing it: ${stdout.trim()}`);
-                }
+                yield* expected.test(stdout) ? Effect.void : Effect.fail(new Cause.UnknownError(stdout, `${at}: blender exited 0 without installing it: ${stdout.trim()}`));
                 yield* Console.log(`installed: ${at} through ${binary} --command extension install-file`);
             }),
             { discard: true },
@@ -34,4 +32,4 @@ const execute = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { installBlender };
