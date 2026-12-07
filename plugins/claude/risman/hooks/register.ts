@@ -47,16 +47,7 @@ class Bindings extends Context.Service<Bindings>()('@rasm/risman/hooks/register/
                     const query = { after: yield* Ref.get(follower.after), rows: revision, idle, wait: Duration.toSeconds(HTTP_FETCH_LIMIT) / 2 };
                     const polled = yield* follower.api.poll({ params: { handle: follower.handle }, query }).pipe(
                         Effect.tapError(() => show(follower.handle, {})),
-                        Effect.tapErrorTag('NotFound', () =>
-                            held.pipe(
-                                SynchronizedRef.update(
-                                    HashMap.modifyAt(
-                                        follower.binding,
-                                        Option.filter((each) => each !== follower),
-                                    ),
-                                ),
-                            ),
-                        ),
+                        Effect.tapErrorTag('NotFound', () => held.pipe(SynchronizedRef.update(HashMap.filter((each) => each !== follower)))),
                         Effect.asSome,
                         Effect.raceFirst(turned),
                     );
