@@ -1,16 +1,15 @@
-import { Array, Equal, Function, Match, Number, Option, Order, Predicate, Result, Struct, Tuple } from 'effect';
+import { Array, Equal, Function, Match, Number, Option, Order, Predicate, Struct, Tuple } from 'effect';
 import { Feature } from 'harfbuzzjs';
-import { JoiningGroup } from 'icu';
+import type { JoiningGroup } from 'icu';
 import type { Justification } from '#/composition/justification';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
 import { ArabicJoins } from '#/script-families/perso-arabic/joins';
-import { Kashida } from '#/script-families/perso-arabic/style';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Profile } from '#/shaping/profile';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Span } from '#/text/span';
-import type { TextStyle } from '#/text/style';
+import { TextStyle } from '#/text/style';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,7 +23,6 @@ const TATWEEL = String.fromCodePoint(TATWEEL_CODE_POINT);
 const BY_RANK = Order.Struct({ rank: Order.Number, cluster: Order.flip(Order.Number) });
 const BY_ADDED_WIDTH = Order.mapInput(Order.Number, (justification: Justification) => justification.addedWidth(MECHANISM));
 const SAFE_TO_INSERT = new WeakMap<ShapedText, Map<number, boolean>>();
-const GROUP_SETS = new WeakMap<readonly string[], ReadonlySet<JoiningGroup>>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,9 +34,8 @@ const nuqtaWidth = (face: Face) =>
             .filter(Number.isGreaterThan(0));
         return Array.isArrayNonEmpty(widths) ? Option.some(face.em(Array.min(widths, Order.Number))) : Option.none();
     });
-const elongationOf = (settings: Pick<TextStyle, 'kashida'>) => Option.liftPredicate(settings.kashida, Kashida.elongated);
-const groupSet = (listed: readonly string[]) => GROUP_SETS.getOrInsertComputed(listed, () => new Set(Array.filterMap(listed, (name) => Option.match(Option.fromNullishOr(JoiningGroup.tryFromStr(name)), { onNone: () => Result.failVoid, onSome: Result.succeed }))));
-const matchesGroups = (groups: Place['before']) => (group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: ({ groups: listed, except }) => groupSet(listed).has(group) !== except });
+const elongationOf = (settings: Pick<TextStyle, 'kashida'>) => Option.liftPredicate(settings.kashida, TextStyle.fields.kashida.schema.elongated);
+const matchesGroups = (groups: Place['before']) => (group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => set.groups.includes(group) !== set.except });
 const candidates = (text: string, join: Span, rows: readonly Place[]) => {
     const letters = ArabicJoins.groups(join.slice(text));
     const pairs = Array.window(letters, 2).map(([before, after], at) => ({ before, after, next: Option.map(Array.get(letters, at + 2), Struct.get('group')) }));

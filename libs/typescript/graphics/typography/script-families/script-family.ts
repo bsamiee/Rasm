@@ -1,5 +1,4 @@
-import { Effect, Option, Record, Schema, Struct } from 'effect';
-import { Kashida } from '#/script-families/perso-arabic/style';
+import { Option, Record, Schema, Struct, Tuple } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,14 +13,10 @@ const LETTER = new RegExp(Record.values(LETTERS).map(Struct.get('source')).join(
 
 const ScriptFamily = Object.assign(Schema.Literals(Struct.keys(LETTERS)), {
     of: (text: string): Option.Option<ScriptFamily> =>
-        Option.flatMap(Option.fromNullishOr(LETTER.exec(text)?.[0]), (letter) =>
-            Option.map(
-                Record.findFirst(LETTERS, (script) => script.test(letter)),
-                ([family]) => family,
-            ),
+        Option.fromNullishOr(LETTER.exec(text)?.[0]).pipe(
+            Option.flatMap((letter) => Record.findFirst(LETTERS, (script) => script.test(letter))),
+            Option.map(Tuple.get(0)),
         ),
-    fields: { kashida: Kashida.pipe(Schema.withConstructorDefault(Effect.sync(() => Kashida.cases.None.make({})))) },
-    partial: { kashida: Kashida },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,5 +1,5 @@
-import { Array, Effect, Option, Order, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
-import { CodePointMapData8, JoiningGroup, JoiningType } from 'icu';
+import { Array, Effect, Option, Order, Result, Schema, Struct } from 'effect';
+import { CodePointMapData8, JoiningType } from 'icu';
 import { TypographyError } from '#/errors';
 import type { ScriptKerning } from '#/script-families/kerning';
 import { ArabicJoins } from '#/script-families/perso-arabic/joins';
@@ -20,12 +20,6 @@ const BY_FIT = Order.mapInput(Order.Tuple([Order.Number, Order.flip(Order.Number
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const JoiningGroupName = Schema.String.annotate({ description: 'ICU joining group (Beh, FarsiYeh)' }).pipe(
-    Schema.decodeTo(Schema.instanceOf(JoiningGroup), {
-        decode: SchemaGetter.transformEffect((name: string, options) => Option.fromNullishOr(JoiningGroup.tryFromStr(name)).pipe(Effect.fromOption(() => new SchemaIssue.InvalidValue({ expected: 'an ICU joining group' }, name, options)))),
-        encode: SchemaGetter.transform((group: JoiningGroup) => group.value),
-    }),
-);
 const Boundary = Schema.Struct({
     slant: Schema.Finite.annotate({ description: 'Em from foot to top, positive toward preceding join' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
     top: Schema.OptionFromOptionalKey(Schema.Finite.annotate({ description: 'Height in em, face ascender when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
@@ -35,7 +29,7 @@ const Boundary = Schema.Struct({
     .check(Schema.makeFilter(({ top, foot }) => Option.match(Option.all([top, foot]), { onNone: () => true, onSome: ([upper, lower]) => lower < upper }), { expected: 'foot < top' }));
 const Rule = Schema.Struct({
     side: Schema.Literals(['following', 'preceding']).annotate({ description: 'Letters groups match: first two of following join or last of preceding join' }),
-    groups: Schema.Array(JoiningGroupName),
+    groups: Schema.Array(ArabicJoins.Group),
     boundary: Boundary.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed(Boundary.make({})))),
     correction: Schema.Finite.annotate({ description: 'Em join closes past its boundary, negative leaves a gap' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
 });

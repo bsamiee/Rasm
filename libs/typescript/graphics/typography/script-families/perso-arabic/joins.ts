@@ -1,4 +1,4 @@
-import { Array, Option } from 'effect';
+import { Array, Effect, Option, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { JoiningGroup, JoiningType } from 'icu';
 import { Span } from '#/text/span';
 
@@ -16,6 +16,12 @@ const closeJoin = ({ offset, open }: { readonly offset: number; readonly open: O
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ArabicJoins = {
+    Group: Schema.String.annotate({ description: 'ICU joining group (Beh, FarsiYeh)' }).pipe(
+        Schema.decodeTo(Schema.instanceOf(JoiningGroup), {
+            decode: SchemaGetter.transformEffect((name: string, options) => Option.fromNullishOr(JoiningGroup.tryFromStr(name)).pipe(Effect.fromOption(() => new SchemaIssue.InvalidValue({ expected: 'an ICU joining group' }, name, options)))),
+            encode: SchemaGetter.transform((group: JoiningGroup) => group.value),
+        }),
+    ),
     find: (text: string, word: Span) => {
         const [ending, joins] = Array.mapAccum(word.slice(text), { offset: word.start, open: Option.none<number>(), previous: JoiningType.NonJoining }, (state, character) => {
             const type = JoiningType.forChar(character.codePointAt(0) ?? 0);
@@ -29,7 +35,7 @@ const ArabicJoins = {
     groups: (text: string) =>
         text
             .matchAll(LETTERS)
-            .map(({ 0: letter, index: offset }) => ({ offset, group: JoiningGroup.forChar(letter.codePointAt(0) ?? 0) }))
+            .map((letter) => ({ offset: letter.index, group: JoiningGroup.forChar(letter[0].codePointAt(0) ?? 0) }))
             .toArray(),
 } as const;
 
