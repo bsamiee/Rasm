@@ -12,7 +12,6 @@ type Pair = readonly [name: string, value: string];
 type ShellName = 'zsh' | 'bash' | 'sh';
 type ShellFamily = 'zsh' | 'sh';
 type Feature = 'casing' | 'steps' | 'padding' | 'unicode' | 'wide' | 'narrow' | 'negative' | 'transforms' | 'nulls' | 'leadingNulls' | 'adjacentNulls' | 'expandedNulls' | 'listNulls' | 'listSpaces' | 'ifsJoin' | 'quotedArithmetic' | 'commandQuotes' | 'parameterQuotes';
-type ProbeInput = { readonly shell: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly source?: string; readonly timeout?: Duration.Input };
 type Listing = (call: CallExpr, literal: (word: Word | null | undefined) => Option.Option<string>) => readonly Pair[];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -116,8 +115,18 @@ class Dialect extends Data.Class<{
         return new Dialect({ binary, variant: shells.sh.variant, environment, features: new Set(), options: optionsOf('sh', []), builtins: new Set(), aliases: new Map(), suffixes: new Map(), variables: new Map(), parameters: new Map() });
     }
 
-    static readonly probe = Effect.fnUntraced(function* (at: ProbeInput, parse: (source: string, dialect: Dialect) => Effect.Effect<File, ShellError>): Effect.fn.Return<Dialect, ShellError, ChildProcessSpawner.ChildProcessSpawner> {
-        const printed = yield* ask(at).pipe(Effect.mapError(ShellError.of({ _tag: 'Host' }, at.shell)));
+    static readonly probe = Effect.fnUntraced(function* (
+        at: { readonly shell: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly source?: string; readonly timeout?: Duration.Input },
+        parse: (source: string, dialect: Dialect) => Effect.Effect<File, ShellError>,
+    ): Effect.fn.Return<Dialect, ShellError, ChildProcessSpawner.ChildProcessSpawner> {
+        const printed = yield* run([at.shell, '-c', report, at.shell, at.source ?? '', sentinel.format, ...Record.values(features).map(([snippet]) => snippet), '', ...Array.dedupe(['IFS', 'OLDPWD', ...Record.keys(at.environment).filter((name) => identifier.test(name))])], {
+            env: at.environment,
+            extendEnv: false,
+            within: at.timeout,
+        }).pipe(
+            Effect.flatMap(({ stdout }) => Effect.fromOption(Option.map(String.lastIndexOf(stdout, sentinel.text), (offset) => stdout.slice(offset + sentinel.text.length)))),
+            Effect.mapError(ShellError.of({ _tag: 'Host' }, at.shell)),
+        );
         const records = Array.chunksOf(printed.split('\0'), 3).filter(Predicate.isTupleOf(3));
         const stated = Array.groupBy(records, ([kind]) => kind);
         const shell = Option.getOrElse(
@@ -250,12 +259,6 @@ const listings: Record.ReadonlyRecord<string, Listing> = {
         return Option.toArray(Option.firstSomeOf([...assigned, spelled])).filter(([name]) => identifier.test(name));
     },
 };
-const ask = Effect.fnUntraced(function* (at: ProbeInput) {
-    const names = Array.dedupe(['IFS', 'OLDPWD', ...Record.keys(at.environment).filter((name) => identifier.test(name))]);
-    const snippets = Record.values(features).map(([snippet]) => snippet);
-    const { stdout: output } = yield* run([at.shell, '-c', report, at.shell, at.source ?? '', sentinel.format, ...snippets, '', ...names], { env: at.environment, extendEnv: false, within: at.timeout });
-    return yield* Option.map(String.lastIndexOf(output, sentinel.text), (offset) => output.slice(offset + sentinel.text.length)).pipe(Effect.fromOption);
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

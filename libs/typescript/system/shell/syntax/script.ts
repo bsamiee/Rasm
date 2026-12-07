@@ -47,13 +47,8 @@ class Script extends Data.Class<{
     // --- [DISPLAY]
 
     override toString() {
-        return Array.match(this.redacted, {
-            onEmpty: () => this.source,
-            onNonEmpty: (spans) => {
-                const [rest, shown] = Array.mapAccum(spans, 0, (at, { start, end, shown: hidden }) => [end, `${this.source.slice(at, start)}${Formatter.format(hidden)}`]);
-                return `${shown.join('')}${this.source.slice(rest)}`;
-            },
-        });
+        const [rest, spans] = Array.mapAccum(this.redacted, 0, (at, { start, end, shown }) => [end, `${this.source.slice(at, start)}${Formatter.format(shown)}`]);
+        return `${spans.join('')}${this.source.slice(rest)}`;
     }
 
     toJSON() {

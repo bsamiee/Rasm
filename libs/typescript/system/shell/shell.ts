@@ -57,7 +57,6 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                 Effect.map(({ type }) => type === 'Directory'),
                 Effect.orElseSucceed(() => false),
             );
-        const real = (path: Option.Option<string>) => Option.match(path, { onNone: () => Effect.succeedNone, onSome: (atPath) => Effect.option(fs.realPath(atPath)) });
         const parse = (source: string, dialect: Dialect) =>
             Effect.try({
                 try: () => facts.processor(source, { variant: dialect.variant }),
@@ -71,14 +70,14 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                         Match.orElse((error) => ShellError.of({ _tag: 'Host' }, dialect.binary)(error)),
                     ),
             });
-        const detect = (at: { readonly shell: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly source?: string; readonly timeout?: Duration.Input }) => Effect.provideService(Dialect.probe(at, parse), ChildProcessSpawner.ChildProcessSpawner, spawner);
+        const detect = (at: Parameters<typeof Dialect.probe>[0]) => Effect.provideService(Dialect.probe(at, parse), ChildProcessSpawner.ChildProcessSpawner, spawner);
         const dialects = yield* Cache.makeWith((at: { readonly shell: string; readonly environment: Record.ReadonlyRecord<string, string> }) => detect(at), { capacity: Number.POSITIVE_INFINITY, timeToLive: cacheOnSuccess });
         const locate = (dialect: Dialect, at: { readonly cwd?: string; readonly operands?: readonly string[] }) =>
             Option.match(Option.fromUndefinedOr(at.cwd), {
                 onNone: () => Effect.succeed(Scope.start({ dialect, operands: at.operands ?? [], pwd: Option.none() })),
                 onSome: Effect.fnUntraced(function* (cwd: string) {
                     const logical = Record.get(dialect.environment, 'PWD');
-                    const [physical, resolved] = yield* Effect.all([Effect.option(fs.realPath(cwd)), real(logical)], { concurrency: 'unbounded' });
+                    const [physical, resolved] = yield* Effect.all([Effect.option(fs.realPath(cwd)), Effect.map(Effect.transposeOption(Option.map(logical, (path) => Effect.option(fs.realPath(path)))), Option.flatten)], { concurrency: 'unbounded' });
                     const pwd = logical.pipe(
                         Option.filter(() => Option.isSome(physical) && Equal.equals(physical, resolved)),
                         Option.orElse(() => physical),
