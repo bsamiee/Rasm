@@ -7,6 +7,7 @@
         "@effect/vitest": "catalog:",
         "@rasm/vector": "workspace:*",
         "@types/node": "catalog:",
+        "clipper2-ts": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
     }

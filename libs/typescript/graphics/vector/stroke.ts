@@ -1,16 +1,16 @@
-import { booleanOpD, ClipType, EndType, inflatePathsD, JoinType } from 'clipper2-ts';
-import { Array, Effect, Number, Option, Schema, String, Tuple } from 'effect';
+import { booleanOpD, ClipType, EndType, FillRule, inflatePathsD, JoinType } from 'clipper2-ts';
+import { Array, Effect, Number, Option, Schema, Tuple } from 'effect';
 import { Box } from '#/box';
-import { Clipper } from '#/clipper';
 import { Path } from '#/path';
 import type { Point } from '#/point';
+import { polygons } from '#/polygons';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('Stroke')({
     width: Box.Size.fields.width.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
-    cap: Schema.Literals(['butt', 'round', 'square']).pipe(Schema.withConstructorDefault(Effect.succeed('butt'))),
-    join: Schema.Literals(['miter', 'round', 'bevel', 'square']).pipe(Schema.withConstructorDefault(Effect.succeed('miter'))),
+    cap: Schema.Literals([EndType.Butt, EndType.Round, EndType.Square]).pipe(Schema.withConstructorDefault(Effect.succeed(EndType.Butt))),
+    join: Schema.Enum(JoinType).pipe(Schema.withConstructorDefault(Effect.succeed(JoinType.Miter))),
     miterLimit: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(4))),
     dashArray: Schema.Array(Box.Size.fields.width).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
     dashOffset: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
@@ -32,15 +32,14 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
             : path;
     }
     expand(path: Path): Path {
-        const { tolerance, precision } = Clipper.metrics([path], { pad: this.width, minFeature: this.width / 2, tolerance: this.tolerance, precision: this.precision });
-        const { closed, open } = Clipper.toPaths(this.width > 0 ? this.dash(path) : Path.empty, tolerance, 2);
-        const join = JoinType[String.capitalize(this.join)];
-        return Clipper.fromPaths(
+        const { precision, rings } = polygons([path], { pad: this.width, minFeature: this.width / 2, tolerance: this.tolerance, precision: this.precision });
+        const { closed, open } = rings(this.width > 0 ? this.dash(path) : Path.empty, 2);
+        return Path.fromPolygons(
             booleanOpD(
                 ClipType.Union,
-                [...inflatePathsD(closed, this.width / 2, join, EndType.Joined, this.miterLimit, precision, this.arcTolerance), ...inflatePathsD(open, this.width / 2, join, EndType[String.capitalize(this.cap)], this.miterLimit, precision, this.arcTolerance)],
+                [Tuple.make(closed, EndType.Joined), Tuple.make(open, this.cap)].flatMap(([paths, end]) => inflatePathsD(paths, this.width / 2, this.join, end, this.miterLimit, precision, this.arcTolerance)),
                 null,
-                Clipper.fillRules.nonzero,
+                FillRule.NonZero,
                 precision,
             ),
         );

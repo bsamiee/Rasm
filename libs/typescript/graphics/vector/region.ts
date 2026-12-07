@@ -1,16 +1,11 @@
-import { booleanOpD, ClipType, EndType, inflatePathsD, JoinType, minkowskiDiffD, minkowskiSumD, rectClipD, rectClipLinesD } from 'clipper2-ts';
-import { Array, Number, Option, String, Struct, Tuple } from 'effect';
+import { booleanOpD, ClipType, EndType, FillRule, inflatePathsD, JoinType, minkowskiSumD, rectClipD, rectClipLinesD } from 'clipper2-ts';
+import { Array, Function, Number, Option, Struct, Tuple } from 'effect';
 import { maxAbsCoordinate, rotate90 } from 'flo-bezier3';
 import { get2ndMomentOfInertia, getCentroidOfWeightedPoints, getProdMomentOfInertia, getShapeArea, getShapeCentroid, isLoopInLoop, reverseShapeOrientation, type SimplifyOptions, simplifyPaths } from 'flo-boolean';
 import type { Box } from '#/box';
-import { Clipper } from '#/clipper';
 import { Path } from '#/path';
 import { Point } from '#/point';
-import type { Stroke } from '#/stroke';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Operation = 'union' | 'intersection' | 'difference' | 'xor';
+import { polygons } from '#/polygons';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,54 +22,54 @@ const simplifyGroups = (loops: number[][][][], options?: SimplifyOptions): numbe
         ? Option.getOrElse(Option.firstSomeOf(Iterator.from([0, 1, 3, 2]).map((quarterTurns) => Option.map(Option.liftThrowable(simplifyPaths)(rotated(loops, quarterTurns), options), (groups) => groups.map((group) => rotated(group.map(Struct.get('beziers')), (4 - quarterTurns) % 4))))), Array.empty)
         : [];
 
-const negativeLoops = (path: Path): number[][][][] => simplifyGroups(path.toBeziers(true), { forceOrientationNegative: true }).flat();
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Region = {
-    simplify: (path: Path, options?: { readonly forceOrientationNegative?: boolean }): Path => Path.fromBeziers(simplifyGroups(path.toBeziers(true), options).flat()),
-    combineCurves: (subject: Path, clip: Path, { operation, ...options }: Pick<SimplifyOptions, 'minLoopArea'> & { readonly operation: Operation }): Path => {
+    simplify: (path: Path, options?: SimplifyOptions): Path => Path.fromBeziers(simplifyGroups(path.toBeziers(true), options).flat()),
+    combineCurves: (subject: Path, clip: Path, { operation, ...options }: Pick<SimplifyOptions, 'minLoopArea'> & { readonly operation: Exclude<ClipType, ClipType.NoClip> }): Path => {
         const { booleanOp, orientClip } = (
             {
-                union: { booleanOp: 'OR', orientClip: reverseShapeOrientation },
-                intersection: { booleanOp: 'AND', orientClip: reverseShapeOrientation },
-                difference: { booleanOp: 'OR', orientClip: (loop) => loop },
-                xor: { booleanOp: 'XOR', orientClip: reverseShapeOrientation },
-            } satisfies Record<Operation, Pick<SimplifyOptions, 'booleanOp'> & { readonly orientClip: (loop: number[][][]) => number[][][] }>
+                [ClipType.Union]: { booleanOp: 'OR', orientClip: reverseShapeOrientation },
+                [ClipType.Intersection]: { booleanOp: 'AND', orientClip: reverseShapeOrientation },
+                [ClipType.Difference]: { booleanOp: 'OR', orientClip: Function.identity },
+                [ClipType.Xor]: { booleanOp: 'XOR', orientClip: reverseShapeOrientation },
+            } satisfies Record<Exclude<ClipType, ClipType.NoClip>, Pick<SimplifyOptions, 'booleanOp'> & { readonly orientClip: (loop: number[][][]) => number[][][] }>
         )[operation];
         return Path.fromBeziers(
-            simplifyGroups([...negativeLoops(subject).map(reverseShapeOrientation), ...negativeLoops(clip).map(orientClip)], { ...options, booleanOp })
+            simplifyGroups(
+                [Tuple.make(subject, reverseShapeOrientation), Tuple.make(clip, orientClip)].flatMap(([path, orient]) => simplifyGroups(path.toBeziers(true), { forceOrientationNegative: true }).flat().map(orient)),
+                { ...options, booleanOp },
+            )
                 .filter(([outer]) => outer !== undefined && getShapeArea(outer) > 0)
                 .flat(),
         );
     },
-    combine: (subject: Path, clip: Path, options: { readonly operation: Operation; readonly fillRule?: keyof typeof Clipper.fillRules; readonly tolerance?: number; readonly precision?: number }): Path => {
-        const { tolerance, precision } = Clipper.metrics([subject, clip], options);
-        return Clipper.fromPaths(booleanOpD(ClipType[String.capitalize(options.operation)], Clipper.toPaths(subject, tolerance).closed, Clipper.toPaths(clip, tolerance).closed, Clipper.fillRules[options.fillRule ?? 'nonzero'], precision));
+    combine: (subject: Path, clip: Path, { operation, fillRule = FillRule.NonZero, ...options }: { readonly operation: ClipType; readonly fillRule?: FillRule; readonly tolerance?: number; readonly precision?: number }): Path => {
+        const { precision, rings } = polygons([subject, clip], options);
+        return Path.fromPolygons(booleanOpD(operation, rings(subject).closed, rings(clip).closed, fillRule, precision));
     },
-    offset: (path: Path, delta: number, options?: { readonly join?: Stroke['join']; readonly miterLimit?: number; readonly tolerance?: number; readonly precision?: number; readonly arcTolerance?: number }): Path => {
-        const { tolerance, precision } = Clipper.metrics([path], { ...options, pad: Math.abs(delta), minFeature: Math.abs(delta) });
-        return Clipper.fromPaths(inflatePathsD(Clipper.toPaths(path, tolerance).closed, delta, JoinType[String.capitalize(options?.join ?? 'miter')], EndType.Polygon, options?.miterLimit, precision, options?.arcTolerance));
+    offset: (path: Path, delta: number, { join = JoinType.Miter, miterLimit, arcTolerance, ...options }: { readonly join?: JoinType; readonly miterLimit?: number; readonly tolerance?: number; readonly precision?: number; readonly arcTolerance?: number } = {}): Path => {
+        const { precision, rings } = polygons([path], { ...options, pad: Math.abs(delta), minFeature: Math.abs(delta) });
+        return Path.fromPolygons(inflatePathsD(rings(path).closed, delta, join, EndType.Polygon, miterLimit, precision, arcTolerance));
     },
-    minkowski: (pattern: Path, path: Path, options: { readonly operation: 'sum' | 'difference'; readonly closed?: boolean; readonly tolerance?: number; readonly precision?: number }): Path => {
-        const { tolerance, precision } = Clipper.metrics([pattern, path], options);
-        const closed = options.closed ?? true;
-        const targets = Clipper.toPaths(path, tolerance, closed ? 3 : 2);
-        return Clipper.fromPaths(
+    minkowski: (pattern: Path, path: Path, { operation = minkowskiSumD, closed = true, ...options }: { readonly operation?: typeof minkowskiSumD; readonly closed?: boolean; readonly tolerance?: number; readonly precision?: number } = {}): Path => {
+        const { precision, rings } = polygons([pattern, path], options);
+        const targets = rings(path, closed ? 3 : 2);
+        return Path.fromPolygons(
             booleanOpD(
                 ClipType.Union,
-                Array.cartesian(Clipper.toPaths(pattern, tolerance).closed, closed ? targets.closed : [...targets.closed, ...targets.open]).flatMap(([ring, target]) => ({ sum: minkowskiSumD, difference: minkowskiDiffD })[options.operation](ring, target, closed, precision)),
+                Array.cartesian(rings(pattern).closed, closed ? targets.closed : [...targets.closed, ...targets.open]).flatMap(([ring, target]) => operation(ring, target, closed, precision)),
                 null,
-                Clipper.fillRules.nonzero,
+                FillRule.NonZero,
                 precision,
             ),
         );
     },
     clipRect: (path: Path, rect: Box, options?: { readonly tolerance?: number; readonly precision?: number }): Path => {
-        const { tolerance, precision } = Clipper.metrics([path], { ...options, extraBox: rect });
-        const { closed, open } = Clipper.toPaths(path, tolerance);
+        const { precision, rings } = polygons([path], { ...options, extraBox: rect });
+        const { closed, open } = rings(path);
         const bounds = { left: rect.minX, top: rect.minY, right: rect.maxX, bottom: rect.maxY };
-        return Path.concat(Clipper.fromPaths(rectClipD(bounds, closed, precision)), Clipper.fromPaths(rectClipLinesD(bounds, open, precision), false));
+        return Path.concat(Path.fromPolygons(rectClipD(bounds, closed, precision)), Path.fromPolygons(rectClipLinesD(bounds, open, precision), false));
     },
     moments: (path: Path) => {
         const loops = path

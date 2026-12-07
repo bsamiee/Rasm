@@ -8,6 +8,7 @@ import { SpatialIndex } from '@rasm/vector/spatial-index';
 import { Stroke } from '@rasm/vector/stroke';
 import { Transform } from '@rasm/vector/transform';
 import { Triangulation } from '@rasm/vector/triangulation';
+import { ClipType, EndType, JoinType } from 'clipper2-ts';
 import { Array, Effect, Number, Option, Result, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -87,10 +88,10 @@ describe('@rasm/vector', () => {
         const circleA = Path.fromShape({ _tag: 'Circle', cx: 0, cy: 0, r: radius });
         const circleB = Path.fromShape({ _tag: 'Circle', cx: separation, cy: 0, r: radius });
 
-        const unionPath = Region.combineCurves(circleA, circleB, { operation: 'union' });
-        const intersectPath = Region.combineCurves(circleA, circleB, { operation: 'intersection' });
-        const diffPath = Region.combineCurves(circleA, circleB, { operation: 'difference' });
-        const xorPath = Region.combineCurves(circleA, circleB, { operation: 'xor' });
+        const unionPath = Region.combineCurves(circleA, circleB, { operation: ClipType.Union });
+        const intersectPath = Region.combineCurves(circleA, circleB, { operation: ClipType.Intersection });
+        const diffPath = Region.combineCurves(circleA, circleB, { operation: ClipType.Difference });
+        const xorPath = Region.combineCurves(circleA, circleB, { operation: ClipType.Xor });
 
         const circleArea = Math.PI * radius * radius;
         const lensArea = 2 * radius * radius * Math.acos(separation / (2 * radius)) - (separation / 2) * Math.sqrt(4 * radius * radius - separation * separation);
@@ -119,21 +120,21 @@ describe('@rasm/vector', () => {
 
         const emA = Path.fromShape({ _tag: 'Rect', x: 0.001, y: 0.001, width: 0.004, height: 0.004 });
         const emB = Path.fromShape({ _tag: 'Rect', x: 0.003, y: 0.001, width: 0.004, height: 0.004 });
-        assert.closeTo(Region.combine(emA, emB, { operation: 'union' }).area(), 2.4e-5, 1e-8, 'em-scale union area');
-        assert.closeTo(Region.offset(emA, 0.0005, { join: 'miter' }).area(), 2.5e-5, 1e-8, 'em-scale offset area');
+        assert.closeTo(Region.combine(emA, emB, { operation: ClipType.Union }).area(), 2.4e-5, 1e-8, 'em-scale union area');
+        assert.closeTo(Region.offset(emA, 0.0005, { join: JoinType.Miter }).area(), 2.5e-5, 1e-8, 'em-scale offset area');
         assert.closeTo(Region.clipRect(emA, Box.make({ x: 0.002, y: 0.002, width: 0.002, height: 0.002 })).area(), 4e-6, 1e-8, 'em-scale clipRect area');
     });
 
     it('expands closed and capped open strokes, dashes paths, and triangulates nested holes with islands', () => {
         const square = Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 20, height: 20 });
-        const expanded = Stroke.make({ width: 4, join: 'miter' }).expand(square);
+        const expanded = Stroke.make({ width: 4, join: JoinType.Miter }).expand(square);
         assert.strictEqual(expanded.contours.length, 2);
         assert.closeTo(expanded.area(), 24 * 24 - 16 * 16, 1e-3, 'hollow square stroke area');
 
         const line = Path.fromShape({ _tag: 'Line', x1: 0, y1: 0, x2: 20, y2: 0 });
-        assert.closeTo(Stroke.make({ width: 4, cap: 'butt' }).expand(line).area(), 80, 1e-2, 'butt cap stroke area');
-        assert.closeTo(Stroke.make({ width: 4, cap: 'square' }).expand(line).area(), 96, 1e-2, 'square cap stroke area');
-        assert.closeTo(Stroke.make({ width: 4, cap: 'round' }).expand(line).area(), 80 + Math.PI * 4, 0.25, 'round cap stroke area');
+        assert.closeTo(Stroke.make({ width: 4, cap: EndType.Butt }).expand(line).area(), 80, 1e-2, 'butt cap stroke area');
+        assert.closeTo(Stroke.make({ width: 4, cap: EndType.Square }).expand(line).area(), 96, 1e-2, 'square cap stroke area');
+        assert.closeTo(Stroke.make({ width: 4, cap: EndType.Round }).expand(line).area(), 80 + Math.PI * 4, 0.25, 'round cap stroke area');
 
         const longLine = Path.fromShape({ _tag: 'Line', x1: 0, y1: 0, x2: 100, y2: 0 });
         const dashed = Stroke.make({ dashArray: [10, 10], dashOffset: 5 }).dash(longLine);

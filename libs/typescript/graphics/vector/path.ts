@@ -206,7 +206,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
             false,
         );
     }
-    flatten(tolerance = 0.25): readonly { readonly points: readonly Point[]; readonly closed: boolean }[] {
+    flatten(tolerance = 0.25) {
         return this.contours.map((contour) => {
             const points = [
                 contour.start,
