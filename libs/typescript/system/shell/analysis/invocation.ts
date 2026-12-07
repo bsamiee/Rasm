@@ -15,8 +15,6 @@ type Stdin = Data.TaggedEnum<{ Inherited: object; Piped: { readonly pipeline: nu
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Stdin = Data.taggedEnum<Stdin>();
-
 class Invocation extends Data.Class<{
     readonly program: Program;
     readonly source: string;
@@ -41,6 +39,13 @@ class Invocation extends Data.Class<{
     readonly background: boolean;
     readonly repeated: Option.Option<{ readonly source: string; readonly start: number; readonly end: number; readonly condition: boolean }>;
 }> {
+    // --- [CASES]
+
+    static readonly Place = Data.taggedEnum<Place>();
+    static readonly Program = Data.taggedEnum<Program>();
+    static readonly Within = Data.taggedEnum<Within>();
+    static readonly Stdin = Data.taggedEnum<Stdin>();
+
     // --- [IDENTITY]
 
     get name(): Option.Option<string> {
@@ -136,7 +141,7 @@ class Invocation extends Data.Class<{
     // --- [PIPELINE]
 
     feeds(that: Invocation): boolean {
-        return this.source === that.source && Option.exists(this.stage, ({ pipeline, index }) => Equal.equals(that.stdin, Stdin.Piped({ pipeline, index })));
+        return this.source === that.source && Option.exists(this.stage, ({ pipeline, index }) => Equal.equals(that.stdin, Invocation.Stdin.Piped({ pipeline, index })));
     }
 }
 
