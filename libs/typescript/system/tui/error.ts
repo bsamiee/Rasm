@@ -6,10 +6,7 @@ class TuiError extends Schema.TaggedError<TuiError, { readonly brand: unique sym
     reason: Schema.TaggedUnion({
         Capability: { capability: Schema.Literals(['tty', 'color', 'interactive']) },
         Launch: {},
-        Clipboard: {
-            operation: Schema.Literals(['read', 'write', 'clear']),
-            status: Schema.Literals(['unsupported', 'failed']),
-        },
+        Clipboard: { operation: Schema.Literals(['read', 'write', 'clear']), status: Schema.Literals(['unsupported', 'failed']) },
         DevTools: { server: Schema.optionalKey(Schema.String) },
     }),
     subject: Schema.String,
@@ -21,13 +18,16 @@ class TuiError extends Schema.TaggedError<TuiError, { readonly brand: unique sym
             reason,
             subject,
             ...(cause === undefined ? undefined : { cause }),
-            message: [subject, String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag'])).filter(Predicate.isNotUndefined)].join(' '),
+            message: [subject, String.noCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag'])).filter(Predicate.isNotUndefined)].join(' '),
         });
-    static readonly capability = (capability: Extract<TuiError['reason'], { readonly _tag: 'Capability' }>['capability'], subject: string) => TuiError.of({ _tag: 'Capability', capability }, subject);
-    static readonly launch = (subject: string) => TuiError.of({ _tag: 'Launch' }, subject);
-    static readonly clipboard = (operation: Extract<TuiError['reason'], { readonly _tag: 'Clipboard' }>['operation'], status: Extract<TuiError['reason'], { readonly _tag: 'Clipboard' }>['status'], subject: string) => TuiError.of({ _tag: 'Clipboard', operation, status }, subject);
-    static readonly devtools = (subject: string, server?: string) => TuiError.of({ _tag: 'DevTools', ...(server === undefined ? undefined : { server }) }, subject);
-    override readonly [ErrorReporter.severity]: LogLevel.Severity = this.reason._tag === 'Launch' ? 'Error' : 'Warn';
+
+    override get [ErrorReporter.severity](): LogLevel.Severity {
+        return this.reason._tag === 'Launch' ? 'Error' : 'Warn';
+    }
+
+    override get [ErrorReporter.attributes]() {
+        return { reason: this.reason._tag, subject: this.subject };
+    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

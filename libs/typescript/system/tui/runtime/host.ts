@@ -1,29 +1,22 @@
 import process from 'node:process';
-import { type OpenTui, OpenTuiHost } from '@effect/ui-opentui';
+import { type OpenTui, OpenTuiCommand, OpenTuiHost } from '@effect/ui-opentui';
 import type { ThemeMode } from '@opentui/core';
 import { NodeTelemetry } from '@rasm/telemetry/node';
-import { Config, Context, Effect, Layer, Match, Option, Predicate, type Record, Result, Schema, String } from 'effect';
-import { Socket } from 'effect/socket';
+import { Config, Context, Effect, Layer, Match, Option, Predicate, Record, Result, Schema, String } from 'effect';
+import type { Socket } from 'effect/socket';
 import { type Component, type Router, RouterStack, type View } from 'effect/ui';
 import { TuiError } from '#/error';
-import { ColorDepth, type ThemeAppearance, TuiTokens } from '#/theme/tokens';
+import { TuiTokens } from '#/theme/tokens';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface TerminalStream {
-    readonly isTTY?: boolean | undefined;
-    readonly columns?: number | undefined;
-    readonly rows?: number | undefined;
-    readonly getColorDepth?: (() => number) | undefined;
-}
-
 interface TerminalIo {
-    readonly stdin?: Pick<TerminalStream, 'isTTY'> | undefined;
-    readonly stdout?: TerminalStream | undefined;
+    readonly stdin?: { readonly isTTY?: boolean | undefined } | undefined;
+    readonly stdout?: { readonly isTTY?: boolean | undefined; readonly columns?: number | undefined; readonly rows?: number | undefined; readonly getColorDepth?: (() => number) | undefined } | undefined;
     readonly env?: Record.ReadonlyRecord<string, string | undefined> | undefined;
 }
 
-interface DevToolsOptions {
+interface DevToolsConfig {
     readonly enabled?: boolean | undefined;
     readonly server?: string | undefined;
     readonly size?: number | undefined;
@@ -31,43 +24,33 @@ interface DevToolsOptions {
     readonly webSocket?: Layer.Layer<Socket.WebSocketConstructor> | undefined;
 }
 
-type TelemetryOptions = Omit<Parameters<typeof NodeTelemetry.layerFromConfig>[0], 'target'> & {
-    readonly target?: 'file' | 'stderr' | undefined;
-};
-
 interface RunOptions<V extends View.Elements, RF = never, Events = unknown> extends OpenTuiHost.MountOptions<V, RF, Events> {
     readonly io?: TerminalIo | undefined;
     readonly allowNonTty?: boolean | undefined;
-    readonly appearance?: ThemeAppearance | undefined;
-    readonly devTools?: DevToolsOptions | false | undefined;
-    readonly telemetry?: TelemetryOptions | false | undefined;
-}
-
-interface RunStackOptions<V extends View.Elements, RF = never, Events = unknown> extends RunOptions<V, RF, Events> {
-    readonly url?: string | undefined;
-    readonly load?: ((href: string) => void) | undefined;
-    readonly exit?: (() => void) | undefined;
+    readonly appearance?: (typeof TuiTokens.Appearance)['Type'] | undefined;
+    readonly devTools?: DevToolsConfig | false | undefined;
+    readonly telemetry?: (Omit<Parameters<typeof NodeTelemetry.layerFromConfig>[0], 'target'> & { readonly target?: 'file' | 'stderr' | undefined }) | false | undefined;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEFAULT_EXIT_SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+const FORCE_COLOR_DEPTH: Record.ReadonlyRecord<string, (typeof TuiTokens.ColorDepth)['Type']> = { '0': 'none', '1': 'ansi16', '2': 'ansi256', '3': 'truecolor' };
 const DISABLED_VALUES = new Set(['0', 'false', 'off', 'no']);
 const ENABLED_VALUES = new Set(['1', 'true', 'on', 'yes']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const AppearanceMode = Schema.Literals(['dark', 'light'] satisfies readonly ThemeMode[]);
-
-class TerminalCapabilities extends Schema.Class<TerminalCapabilities, { readonly brand: unique symbol }>('TerminalCapabilities')({
-    isTty: Schema.Boolean,
-    noColor: Schema.Boolean,
-    colorDepth: ColorDepth,
-    term: Schema.String,
-    appearance: AppearanceMode,
-    columns: Schema.Int,
-    rows: Schema.Int,
-}) {
+class TerminalCapabilities extends Schema.Opaque<TerminalCapabilities>()(
+    Schema.Struct({
+        isTty: Schema.Boolean,
+        noColor: Schema.Boolean,
+        colorDepth: TuiTokens.ColorDepth,
+        term: Schema.String,
+        appearance: Schema.Literals(['dark', 'light'] satisfies readonly ThemeMode[]),
+        columns: Schema.Int,
+        rows: Schema.Int,
+    }),
+) {
     static readonly detect = (io: TerminalIo = {}): Effect.Effect<TerminalCapabilities> =>
         Effect.sync(() => {
             const env = io.env ?? process.env;
@@ -77,13 +60,11 @@ class TerminalCapabilities extends Schema.Class<TerminalCapabilities, { readonly
                 Option.filter(String.isNonEmpty),
                 Option.getOrElse(() => 'unknown'),
             );
-            const isTty = stdin.isTTY === true && stdout.isTTY === true;
             const noColor = (env['NO_COLOR'] !== undefined && env['NO_COLOR'] !== '') || term === 'dumb';
-            const colorDepth = detectColorDepth(env, stdout, term, noColor);
             return TerminalCapabilities.make({
-                isTty,
+                isTty: stdin.isTTY === true && stdout.isTTY === true,
                 noColor,
-                colorDepth,
+                colorDepth: detectColorDepth(env, stdout, term, noColor),
                 term,
                 appearance: detectAppearance(env['COLORFGBG']),
                 columns: stdout.columns ?? 80,
@@ -93,25 +74,22 @@ class TerminalCapabilities extends Schema.Class<TerminalCapabilities, { readonly
 
     static readonly requireInteractive = (capabilities: TerminalCapabilities): Effect.Effect<TerminalCapabilities, TuiError> =>
         Match.value(capabilities).pipe(
-            Match.when({ isTty: false }, () => TuiError.capability('tty', 'terminal host requires an interactive TTY')()),
-            Match.when({ term: 'dumb' }, () => TuiError.capability('interactive', 'terminal host requires a capable TERM')()),
+            Match.when({ isTty: false }, () => TuiError.of({ _tag: 'Capability', capability: 'tty' }, 'terminal host requires an interactive TTY')()),
+            Match.when({ term: 'dumb' }, () => TuiError.of({ _tag: 'Capability', capability: 'interactive' }, 'terminal host requires a capable TERM')()),
             Match.orElse(() => Effect.succeed(capabilities)),
         );
 
-    tokens(preferred?: ThemeAppearance): TuiTokens {
-        return TuiTokens.resolve(this, preferred);
-    }
+    static readonly tokens = (capabilities: TerminalCapabilities, preferred?: (typeof TuiTokens.Appearance)['Type']): TuiTokens => TuiTokens.resolve(capabilities, preferred);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class TuiCapabilities extends Context.Service<TuiCapabilities, TerminalCapabilities>()('@rasm/tui/runtime/host/TuiCapabilities') {}
-
-class TuiTheme extends Context.Service<TuiTheme, TuiTokens>()('@rasm/tui/runtime/host/TuiTheme') {}
+class CapabilitiesService extends Context.Service<CapabilitiesService, TerminalCapabilities>()('@rasm/tui/runtime/host/CapabilitiesService') {}
+class ThemeService extends Context.Service<ThemeService, TuiTokens>()('@rasm/tui/runtime/host/ThemeService') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const detectColorDepth = (env: Record.ReadonlyRecord<string, string | undefined>, stdout: TerminalStream, term: string, noColor: boolean): ColorDepth => {
+const detectColorDepth = (env: Record.ReadonlyRecord<string, string | undefined>, stdout: NonNullable<TerminalIo['stdout']>, term: string, noColor: boolean): (typeof TuiTokens.ColorDepth)['Type'] => {
     if (noColor) {
         return 'none';
     }
@@ -119,18 +97,9 @@ const detectColorDepth = (env: Record.ReadonlyRecord<string, string | undefined>
     if (colorTerm.includes('truecolor') || colorTerm.includes('24bit')) {
         return 'truecolor';
     }
-    const forceColor = env['FORCE_COLOR']?.trim();
-    if (forceColor === '0') {
-        return 'none';
-    }
-    if (forceColor === '3') {
-        return 'truecolor';
-    }
-    if (forceColor === '2') {
-        return 'ansi256';
-    }
-    if (forceColor === '1') {
-        return 'ansi16';
+    const forced = Option.flatMap(Option.fromNullishOr(env['FORCE_COLOR']?.trim()), (value) => Record.get(FORCE_COLOR_DEPTH, value));
+    if (Option.isSome(forced)) {
+        return forced.value;
     }
     if (stdout.isTTY === true && Predicate.isFunction(stdout.getColorDepth)) {
         const bits = stdout.getColorDepth();
@@ -149,12 +118,11 @@ const detectColorDepth = (env: Record.ReadonlyRecord<string, string | undefined>
 };
 
 const detectAppearance = (colorFgBg: string | undefined): ThemeMode => {
-    const background = colorFgBg?.split(';').at(-1);
-    const parsed = background === undefined ? Option.none() : Schema.decodeOption(Schema.FiniteFromString)(background);
+    const parsed = Option.fromNullishOr(colorFgBg?.split(';').at(-1)).pipe(Option.flatMap(Schema.decodeOption(Schema.FiniteFromString)));
     return Option.isSome(parsed) && parsed.value >= 7 && parsed.value !== 8 ? 'light' : 'dark';
 };
 
-const parseDevToolsConfig = (raw: Option.Option<string>, options: DevToolsOptions | undefined): Option.Option<string | undefined> => {
+const resolveDevToolsServer = (raw: Option.Option<string>, options?: DevToolsConfig): Option.Option<string | undefined> => {
     if (options?.enabled === false) {
         return Option.none();
     }
@@ -164,66 +132,45 @@ const parseDevToolsConfig = (raw: Option.Option<string>, options: DevToolsOption
     return Option.flatMap(raw, (value) => {
         const trimmed = value.trim();
         const lower = String.toLowerCase(trimmed);
-        if (trimmed === '' || DISABLED_VALUES.has(lower)) {
-            return Option.none();
-        }
-        return Option.some(ENABLED_VALUES.has(lower) ? options?.server : trimmed);
+        return trimmed === '' || DISABLED_VALUES.has(lower) ? Option.none() : Option.some(ENABLED_VALUES.has(lower) ? options?.server : trimmed);
     });
 };
 
-const devToolsLayer = (options?: DevToolsOptions | false): Layer.Layer<never, TuiError> => {
+const decodeClipboardStatus = <S extends 'written' | 'cleared' | 'sent'>(operation: 'write' | 'clear', status: S | 'unsupported' | 'failed', subject = 'clipboard'): Result.Result<S, TuiError> =>
+    status === 'unsupported' || status === 'failed' ? Result.fail(TuiError.of({ _tag: 'Clipboard', operation, status }, subject)()) : Result.succeed(status);
+
+const decodeClipboardRead = (result: OpenTui.ClipboardRead, subject = 'clipboard'): Result.Result<Option.Option<string>, TuiError> =>
+    Match.value(result).pipe(
+        Match.when({ status: 'read' }, ({ text }) => Result.succeed(Option.some(text))),
+        Match.when({ status: 'empty' }, () => Result.succeed(Option.none<string>())),
+        Match.when({ status: 'unsupported' }, () => Result.fail(TuiError.of({ _tag: 'Clipboard', operation: 'read', status: 'unsupported' }, subject)())),
+        Match.when({ status: 'failed' }, () => Result.fail(TuiError.of({ _tag: 'Clipboard', operation: 'read', status: 'failed' }, subject)())),
+        Match.exhaustive,
+    );
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const devToolsLayer = (options?: DevToolsConfig | false): Layer.Layer<never, TuiError> => {
     if (options === false) {
         return Layer.empty;
     }
     return Effect.gen(function* () {
         const raw = yield* Config.String('EFFECT_UI_DEVTOOLS').pipe(Config.option, Effect.orElseSucceed(Option.none<string>));
-        const target = parseDevToolsConfig(raw, options);
+        const target = resolveDevToolsServer(raw, options);
         if (Option.isNone(target)) {
             return Layer.empty;
         }
         const server = target.value;
         const headless = yield* Effect.tryPromise({
             try: () => import('@effect/ui-devtools/DevToolsHeadless'),
-            catch: TuiError.devtools('@effect/ui-devtools/DevToolsHeadless', server),
+            catch: TuiError.of({ _tag: 'DevTools', ...(server === undefined ? undefined : { server }) }, '@effect/ui-devtools/DevToolsHeadless'),
         });
-        const wsLayer = options?.webSocket ?? Socket.layerWebSocketConstructorGlobal;
-        return headless
-            .layerWebSocket({
-                host: 'terminal',
-                ...(server === undefined ? undefined : { server }),
-                ...(options?.size === undefined ? undefined : { size: options.size }),
-                ...(options?.maxEntryBytes === undefined ? undefined : { maxEntryBytes: options.maxEntryBytes }),
-            })
-            .pipe(Layer.provide(wsLayer));
+        const config = { server, size: options?.size, maxEntryBytes: options?.maxEntryBytes };
+        return options?.webSocket === undefined ? headless.layer(config) : headless.layerWebSocket(config).pipe(Layer.provide(options.webSocket));
     }).pipe(Layer.unwrap);
 };
 
-const decodeClipboardWrite = (result: OpenTui.ClipboardWrite, subject = 'clipboard'): Result.Result<'written' | 'sent', TuiError> =>
-    Match.value(result.status).pipe(
-        Match.whenOr('written', 'sent', (status) => Result.succeed(status)),
-        Match.whenOr('unsupported', 'failed', (status) => Result.fail(TuiError.clipboard('write', status, subject)())),
-        Match.exhaustive,
-    );
-
-const decodeClipboardRead = (result: OpenTui.ClipboardRead, subject = 'clipboard'): Result.Result<Option.Option<string>, TuiError> =>
-    Match.value(result).pipe(
-        Match.when({ status: 'read' }, ({ text }) => Result.succeed(Option.some(text))),
-        Match.when({ status: 'empty' }, () => Result.succeed(Option.none<string>())),
-        Match.when({ status: 'unsupported' }, () => Result.fail(TuiError.clipboard('read', 'unsupported', subject)())),
-        Match.when({ status: 'failed' }, () => Result.fail(TuiError.clipboard('read', 'failed', subject)())),
-        Match.exhaustive,
-    );
-
-const decodeClipboardClear = (result: OpenTui.ClipboardClear, subject = 'clipboard'): Result.Result<'cleared' | 'sent', TuiError> =>
-    Match.value(result.status).pipe(
-        Match.whenOr('cleared', 'sent', (status) => Result.succeed(status)),
-        Match.whenOr('unsupported', 'failed', (status) => Result.fail(TuiError.clipboard('clear', status, subject)())),
-        Match.exhaustive,
-    );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const telemetryLayer = (telemetry: TelemetryOptions | false | undefined): Layer.Layer<never> => (telemetry === undefined || telemetry === false ? Layer.empty : NodeTelemetry.layerFromConfig({ ...telemetry, target: telemetry.target ?? 'file' }));
+const layer = (capabilities: TerminalCapabilities, appearance?: (typeof TuiTokens.Appearance)['Type']) => Layer.merge(Layer.succeed(CapabilitiesService, capabilities), Layer.succeed(ThemeService, TuiTokens.resolve(capabilities, appearance)));
 
 const run = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L, RF = never, RP = never>(
     component: Component.Members<Name, Props, Model, Msg, Events, R, V, L> & OpenTuiHost.OpenTuiRoot<V>,
@@ -233,55 +180,45 @@ const run = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg,
     const { io, allowNonTty = false, appearance, devTools, telemetry, renderer, ...mountOptions } = options;
     const detected = yield* TerminalCapabilities.detect(io);
     const capabilities = allowNonTty ? detected : yield* TerminalCapabilities.requireInteractive(detected);
-    const tokens = capabilities.tokens(appearance);
-    const contextLayer = Layer.mergeAll(Layer.succeed(TuiCapabilities, capabilities), Layer.succeed(TuiTheme, tokens), telemetryLayer(telemetry), devToolsLayer(devTools));
-    const rendererConfig: OpenTuiHost.LayerConfig = {
-        exitOnCtrlC: true,
-        exitSignals: [...DEFAULT_EXIT_SIGNALS],
-        clearOnShutdown: true,
-        ...renderer,
-    };
+    const tokens = TuiTokens.resolve(capabilities, appearance);
+    const telemetryLayer = telemetry === undefined || telemetry === false ? Layer.empty : NodeTelemetry.layerFromConfig({ ...telemetry, target: telemetry.target ?? 'file' });
+    const rendererConfig: OpenTuiHost.LayerConfig = { exitOnCtrlC: true, exitSignals: ['SIGINT', 'SIGTERM', 'SIGHUP'], clearOnShutdown: true, ...(tokens.surface.canvas === undefined ? undefined : { backgroundColor: tokens.surface.canvas }), ...renderer };
     yield* OpenTuiHost.run(component, props, { ...mountOptions, renderer: rendererConfig }).pipe(
-        Effect.provide(contextLayer),
-        Effect.withSpan('tui.run', {
-            attributes: {
-                'tui.component': component.definition.name,
-                'tui.term': capabilities.term,
-                'tui.color_depth': capabilities.colorDepth,
-                'tui.appearance': tokens.appearance,
-            },
-        }),
+        Effect.provide([layer(capabilities, appearance), telemetryLayer, devToolsLayer(devTools)]),
+        Effect.withSpan('tui.run', { attributes: { 'tui.component': component.definition.name, 'tui.term': capabilities.term, 'tui.color_depth': capabilities.colorDepth, 'tui.appearance': tokens.appearance } }),
     );
 });
 
 const runStack = <Name extends string, U extends Router.Routes, Model, Msg, Events, R, V extends View.Elements, L, RF = never>(
     component: Component.Members<Name, { readonly stack: RouterStack.Stack<U['Type']> }, Model, Msg, Events, R, V, L> & OpenTuiHost.OpenTuiRoot<V>,
     routes: U,
-    options: RunStackOptions<V, RF, Events> = {},
+    options: RunOptions<V, RF, Events> & Omit<RouterStack.Options, 'routes'> = {},
 ) => {
     const { url, load, exit, ...runOptions } = options;
-    const routerLayer = RouterStack.layer({
-        routes,
-        ...(url === undefined ? undefined : { url }),
-        ...(load === undefined ? undefined : { load }),
-        ...(exit === undefined ? undefined : { exit }),
-    });
-    return run(component, RouterStack.props(routes), runOptions).pipe(Effect.provide(routerLayer));
+    return run(component, RouterStack.props(routes), runOptions).pipe(Effect.provide(RouterStack.layer({ routes, url, load, exit })));
 };
 
 const TuiHost = {
+    Capabilities: TerminalCapabilities,
+    CapabilitiesService,
+    Theme: ThemeService,
     detect: TerminalCapabilities.detect,
     requireInteractive: TerminalCapabilities.requireInteractive,
+    layer,
     devToolsLayer,
-    decodeClipboardWrite,
-    decodeClipboardRead,
-    decodeClipboardClear,
+    clipboard: {
+        decodeWrite: (result: OpenTui.ClipboardWrite, subject = 'clipboard') => decodeClipboardStatus('write', result.status, subject),
+        decodeRead: decodeClipboardRead,
+        decodeClear: (result: OpenTui.ClipboardClear, subject = 'clipboard') => decodeClipboardStatus('clear', result.status, subject),
+        write: <Msg>(text: string, onResult: (result: Result.Result<'written' | 'sent', TuiError>) => Msg, options?: OpenTui.ClipboardOptions) => OpenTuiCommand.writeClipboardText(text, (result) => onResult(decodeClipboardStatus('write', result.status)), options),
+        read: <Msg>(onResult: (result: Result.Result<Option.Option<string>, TuiError>) => Msg, options?: OpenTui.ClipboardOptions) => OpenTuiCommand.readClipboardText((result) => onResult(decodeClipboardRead(result)), options),
+        clear: <Msg>(onResult: (result: Result.Result<'cleared' | 'sent', TuiError>) => Msg, options?: OpenTui.ClipboardOptions) => OpenTuiCommand.clearClipboard((result) => onResult(decodeClipboardStatus('clear', result.status)), options),
+    },
     run,
     runStack,
     teardown: NodeTelemetry.teardown,
-    layerCapabilities: (capabilities: TerminalCapabilities, appearance?: ThemeAppearance) => Layer.merge(Layer.succeed(TuiCapabilities, capabilities), Layer.succeed(TuiTheme, capabilities.tokens(appearance))),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { TerminalCapabilities, TuiCapabilities, TuiHost, TuiTheme, type DevToolsOptions, type RunOptions, type RunStackOptions, type TelemetryOptions, type TerminalIo, type TerminalStream };
+export { TuiHost };

@@ -1,175 +1,79 @@
 import type { OpenTui } from '@effect/ui-opentui';
-import { type BorderStyle, TextAttributes, type ThemeMode } from '@opentui/core';
-import { Match, Schema } from 'effect';
+import { BorderChars, TextAttributes, type ThemeMode } from '@opentui/core';
+import { Color } from '@rasm/color/color';
+import { Contrast } from '@rasm/color/contrast';
+import { Gamut } from '@rasm/color/gamut';
+import { Mix } from '@rasm/color/mix';
+import { Scale } from '@rasm/color/scale';
+import { Option, Record, Schema, Struct } from 'effect';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-type ColorDepth = typeof ColorDepth.Type;
-type ThemeAppearance = typeof ThemeAppearance.Type;
-type TextRole = keyof TuiTokens['text'];
+const DEFAULT_SEEDS = {
+    neutral: Color.of('oklch', [0.55, 0.014, 255]),
+    accent: Color.of('oklch', [0.62, 0.16, 250]),
+    success: Color.of('oklch', [0.64, 0.15, 148]),
+    warning: Color.of('oklch', [0.7, 0.14, 80]),
+    danger: Color.of('oklch', [0.6, 0.19, 25]),
+} as const;
 
-interface ThemeCapabilityInput {
-    readonly noColor: boolean;
-    readonly colorDepth: ColorDepth;
-    readonly appearance?: ThemeMode | undefined;
-}
+const NEUTRAL_STEPS = [50, 100, 150, 200, 300, 750, 800, 850, 900, 950] as const;
 
-interface PanelStyleOptions {
-    readonly focused?: boolean | undefined;
-    readonly elevated?: boolean | undefined;
-    readonly border?: boolean | undefined;
-}
-
-interface TextStyleOptions {
-    readonly bold?: boolean | undefined;
-    readonly dim?: boolean | undefined;
-    readonly inverse?: boolean | undefined;
-    readonly underline?: boolean | undefined;
-}
+const MODE_MAP = {
+    dark: { prefer: 'lighter', canvas: '950', panel: '900', elevated: '850', overlay: '800', subtle: '850', border: '750', mix: 0.28 },
+    light: { prefer: 'darker', canvas: '50', panel: '100', elevated: '150', overlay: '50', subtle: '200', border: '300', mix: 0.16 },
+} as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const ColorDepth = Schema.Literals(['none', 'ansi16', 'ansi256', 'truecolor']);
-const ThemeAppearance = Schema.Literals(['dark', 'light', 'monochrome']);
-const BorderStyleSchema = Schema.Literals(['single', 'double', 'rounded', 'heavy'] satisfies readonly BorderStyle[]);
-
-const SurfacePalette = Schema.Struct({
-    canvas: Schema.optionalKey(Schema.String),
-    panel: Schema.optionalKey(Schema.String),
-    elevated: Schema.optionalKey(Schema.String),
-    overlay: Schema.optionalKey(Schema.String),
-    selected: Schema.optionalKey(Schema.String),
-});
-
-const TextPalette = Schema.Struct({
-    primary: Schema.optionalKey(Schema.String),
-    secondary: Schema.optionalKey(Schema.String),
-    muted: Schema.optionalKey(Schema.String),
-    inverse: Schema.optionalKey(Schema.String),
-    accent: Schema.optionalKey(Schema.String),
-    success: Schema.optionalKey(Schema.String),
-    warning: Schema.optionalKey(Schema.String),
-    danger: Schema.optionalKey(Schema.String),
-});
-
-const BorderPalette = Schema.Struct({
-    subtle: Schema.optionalKey(Schema.String),
-    default: Schema.optionalKey(Schema.String),
-    focused: Schema.optionalKey(Schema.String),
-    accent: Schema.optionalKey(Schema.String),
-    danger: Schema.optionalKey(Schema.String),
-});
-
-const ChromeTokens = Schema.Struct({
-    style: BorderStyleSchema,
-    focusedStyle: BorderStyleSchema,
-    focusIndicator: Schema.String,
-    selectionIndicator: Schema.String,
-    activeIndicator: Schema.String,
-});
+const Appearance = Schema.Literals(['dark', 'light', 'monochrome']);
+const BorderStyleSchema = Schema.Literals(Struct.keys(BorderChars));
+const OptionalColor = Schema.optionalKey(Schema.String);
 
 class TuiTokens extends Schema.Class<TuiTokens, { readonly brand: unique symbol }>('TuiTokens')({
-    appearance: ThemeAppearance,
-    surface: SurfacePalette,
-    text: TextPalette,
-    border: BorderPalette,
-    chrome: ChromeTokens,
+    appearance: Appearance,
+    surface: Schema.Struct({ canvas: OptionalColor, panel: OptionalColor, elevated: OptionalColor, overlay: OptionalColor, selected: OptionalColor }),
+    text: Schema.Struct({ primary: OptionalColor, secondary: OptionalColor, muted: OptionalColor, inverse: OptionalColor, accent: OptionalColor, success: OptionalColor, warning: OptionalColor, danger: OptionalColor }),
+    border: Schema.Struct({ subtle: OptionalColor, default: OptionalColor, focused: OptionalColor, accent: OptionalColor, danger: OptionalColor }),
+    chrome: Schema.Struct({ style: BorderStyleSchema, focusedStyle: BorderStyleSchema, focusIndicator: Schema.String, selectionIndicator: Schema.String, activeIndicator: Schema.String }),
 }) {
-    // --- [PRESETS]
+    // --- [SCHEMAS]
 
-    static readonly dark: TuiTokens = TuiTokens.make({
-        appearance: 'dark',
-        surface: {
-            canvas: '#0f1117',
-            panel: '#161b22',
-            elevated: '#1f2630',
-            overlay: '#1b222c',
-            selected: '#264f78',
-        },
-        text: {
-            primary: '#e6edf3',
-            secondary: '#c9d1d9',
-            muted: '#8b949e',
-            inverse: '#0f1117',
-            accent: '#58a6ff',
-            success: '#3fb950',
-            warning: '#d29922',
-            danger: '#f85149',
-        },
-        border: {
-            subtle: '#21262d',
-            default: '#30363d',
-            focused: '#58a6ff',
-            accent: '#58a6ff',
-            danger: '#f85149',
-        },
-        chrome: {
-            style: 'rounded',
-            focusedStyle: 'heavy',
-            focusIndicator: '▸',
-            selectionIndicator: '›',
-            activeIndicator: '●',
-        },
-    });
+    static readonly ColorDepth = ColorDepth;
+    static readonly Appearance = Appearance;
+    static readonly defaultSeeds = DEFAULT_SEEDS;
 
-    static readonly light: TuiTokens = TuiTokens.make({
-        appearance: 'light',
-        surface: {
-            canvas: '#ffffff',
-            panel: '#f6f8fa',
-            elevated: '#eaeef2',
-            overlay: '#ffffff',
-            selected: '#ddf4ff',
-        },
-        text: {
-            primary: '#1f2328',
-            secondary: '#424a53',
-            muted: '#656d76',
-            inverse: '#ffffff',
-            accent: '#0969da',
-            success: '#1a7f37',
-            warning: '#9a6700',
-            danger: '#cf222e',
-        },
-        border: {
-            subtle: '#d8dee4',
-            default: '#afb8c1',
-            focused: '#0969da',
-            accent: '#0969da',
-            danger: '#cf222e',
-        },
-        chrome: {
-            style: 'rounded',
-            focusedStyle: 'heavy',
-            focusIndicator: '▸',
-            selectionIndicator: '›',
-            activeIndicator: '●',
-        },
-    });
+    // --- [CONSTRUCTORS]
 
-    static readonly monochrome: TuiTokens = TuiTokens.make({
-        appearance: 'monochrome',
-        surface: {},
-        text: {},
-        border: {},
-        chrome: {
-            style: 'single',
-            focusedStyle: 'double',
-            focusIndicator: '>',
-            selectionIndicator: '>',
-            activeIndicator: '*',
-        },
-    });
+    static readonly derive = (mode: ThemeMode, overrides?: Partial<typeof DEFAULT_SEEDS>): TuiTokens => {
+        const seeds = { ...DEFAULT_SEEDS, ...overrides };
+        const spec = MODE_MAP[mode];
+        const tones = Record.fromIterableWith(Scale.tonal(seeds.neutral, { steps: NEUTRAL_STEPS, minLightness: 0.17, maxLightness: 0.99 }).stops, (stop) => [stop.key, stop.color] as const);
+        const pick = (key: string): Color => Option.getOrElse(Record.get(tones, key), () => seeds.neutral);
+        const [canvas, panel, elevated, overlay] = [pick(spec.canvas), pick(spec.panel), pick(spec.elevated), pick(spec.overlay)];
+        const selected = Gamut.map(Mix.mix(panel, seeds.accent, { ratio: spec.mix }), { space: 'srgb', method: 'css' });
+        const solve = (seed: Color, target: number) => Option.getOrElse(Contrast.solve(seed, panel, { target, prefer: spec.prefer }), () => Gamut.map(seed, { space: 'srgb', method: 'css' })).toHex();
+        const [accent, danger] = [solve(seeds.accent, 4.6), solve(seeds.danger, 4.6)];
+        return TuiTokens.make({
+            appearance: mode,
+            surface: { canvas: canvas.toHex(), panel: panel.toHex(), elevated: elevated.toHex(), overlay: overlay.toHex(), selected: selected.toHex() },
+            text: { primary: solve(seeds.neutral, 9.1), secondary: solve(seeds.neutral, 6.6), muted: solve(seeds.neutral, 4.6), inverse: canvas.toHex(), accent, success: solve(seeds.success, 4.6), warning: solve(seeds.warning, 4.6), danger },
+            border: { subtle: pick(spec.subtle).toHex(), default: pick(spec.border).toHex(), focused: accent, accent, danger },
+            chrome: { style: 'rounded', focusedStyle: 'heavy', focusIndicator: '▸', selectionIndicator: '›', activeIndicator: '●' },
+        });
+    };
 
-    static readonly forAppearance = (appearance: ThemeAppearance): TuiTokens =>
-        Match.value(appearance).pipe(
-            Match.when('dark', () => TuiTokens.dark),
-            Match.when('light', () => TuiTokens.light),
-            Match.when('monochrome', () => TuiTokens.monochrome),
-            Match.exhaustive,
-        );
+    static readonly dark = TuiTokens.derive('dark');
+    static readonly light = TuiTokens.derive('light');
+    static readonly monochrome = TuiTokens.make({ appearance: 'monochrome', surface: {}, text: {}, border: {}, chrome: { style: 'single', focusedStyle: 'double', focusIndicator: '>', selectionIndicator: '>', activeIndicator: '*' } });
 
-    static readonly resolve = (capabilities: ThemeCapabilityInput, preferred?: ThemeAppearance): TuiTokens => (capabilities.noColor || capabilities.colorDepth === 'none' ? TuiTokens.monochrome : TuiTokens.forAppearance(preferred ?? capabilities.appearance ?? 'dark'));
+    static readonly #presets = { dark: TuiTokens.dark, light: TuiTokens.light, monochrome: TuiTokens.monochrome } as const;
+
+    static readonly forAppearance = (appearance: (typeof Appearance)['Type']): TuiTokens => TuiTokens.#presets[appearance];
+
+    static readonly resolve = (capabilities: { readonly noColor: boolean; readonly colorDepth: (typeof ColorDepth)['Type']; readonly appearance?: ThemeMode | undefined }, preferred?: (typeof Appearance)['Type']): TuiTokens =>
+        capabilities.noColor || capabilities.colorDepth === 'none' ? TuiTokens.monochrome : TuiTokens.#presets[preferred ?? capabilities.appearance ?? 'dark'];
 
     // --- [DERIVATIONS]
 
@@ -177,44 +81,57 @@ class TuiTokens extends Schema.Class<TuiTokens, { readonly brand: unique symbol 
         return this.appearance !== 'monochrome';
     }
 
-    panelStyle(options: PanelStyleOptions = {}): OpenTui.TagStyleMap['box'] {
-        const focused = options.focused === true;
-        const backgroundColor = options.elevated === true ? this.surface.elevated : this.surface.panel;
+    panelStyle(options?: { readonly focused?: boolean | undefined; readonly elevated?: boolean | undefined; readonly border?: boolean | undefined }): OpenTui.TagStyleMap['box'] {
+        const focused = options?.focused === true;
+        const backgroundColor = options?.elevated === true ? this.surface.elevated : this.surface.panel;
         const borderColor = focused ? this.border.focused : this.border.default;
+        const titleColor = focused ? this.text.accent : this.text.secondary;
         return {
-            ...(options.border === false ? { border: false } : { border: true, borderStyle: focused ? this.chrome.focusedStyle : this.chrome.style }),
+            ...(options?.border === false ? { border: false } : { border: true, borderStyle: focused ? this.chrome.focusedStyle : this.chrome.style }),
             ...(backgroundColor === undefined ? undefined : { backgroundColor }),
             ...(borderColor === undefined ? undefined : { borderColor }),
             ...(this.border.focused === undefined ? undefined : { focusedBorderColor: this.border.focused }),
+            ...(titleColor === undefined ? undefined : { titleColor }),
         };
     }
 
-    textStyle(role: TextRole = 'primary', options: TextStyleOptions = {}): OpenTui.TagStyleMap['text'] {
+    textStyle(role: keyof TuiTokens['text'] = 'primary', options?: { readonly bold?: boolean | undefined; readonly dim?: boolean | undefined; readonly inverse?: boolean | undefined; readonly underline?: boolean | undefined }): OpenTui.TagStyleMap['text'] {
         const fg = this.text[role];
         const attributes =
-            (options.bold === true ? TextAttributes.BOLD : TextAttributes.NONE) |
-            (options.dim === true || (!this.hasColor && role === 'muted') ? TextAttributes.DIM : TextAttributes.NONE) |
-            (options.inverse === true ? TextAttributes.INVERSE : TextAttributes.NONE) |
-            (options.underline === true || (!this.hasColor && role === 'accent') ? TextAttributes.UNDERLINE : TextAttributes.NONE);
+            (options?.bold === true ? TextAttributes.BOLD : TextAttributes.NONE) |
+            (options?.dim === true || (!this.hasColor && role === 'muted') ? TextAttributes.DIM : TextAttributes.NONE) |
+            (options?.inverse === true ? TextAttributes.INVERSE : TextAttributes.NONE) |
+            (options?.underline === true || (!this.hasColor && role === 'accent') ? TextAttributes.UNDERLINE : TextAttributes.NONE);
+        return { ...(fg === undefined ? undefined : { fg }), ...(attributes === TextAttributes.NONE ? undefined : { attributes }) };
+    }
+
+    #fieldColors() {
         return {
-            ...(fg === undefined ? undefined : { fg }),
-            ...(attributes === TextAttributes.NONE ? undefined : { attributes }),
+            ...(this.surface.panel === undefined ? undefined : { backgroundColor: this.surface.panel }),
+            ...(this.surface.elevated === undefined ? undefined : { focusedBackgroundColor: this.surface.elevated }),
+            ...(this.text.primary === undefined ? undefined : { textColor: this.text.primary, focusedTextColor: this.text.primary }),
+        };
+    }
+
+    inputStyle(): OpenTui.TagStyleMap['input'] {
+        return { ...this.#fieldColors(), ...(this.text.muted === undefined ? undefined : { placeholderColor: this.text.muted }) };
+    }
+
+    selectStyle(): OpenTui.TagStyleMap['select'] {
+        return {
+            ...this.#fieldColors(),
+            ...(this.text.primary === undefined ? undefined : { selectedTextColor: this.text.primary }),
+            ...(this.surface.selected === undefined ? undefined : { selectedBackgroundColor: this.surface.selected }),
+            ...(this.text.muted === undefined ? undefined : { descriptionColor: this.text.muted }),
+            ...(this.text.secondary === undefined ? undefined : { selectedDescriptionColor: this.text.secondary }),
         };
     }
 
     selectedRowStyle(focused = true): { readonly box: OpenTui.TagStyleMap['box']; readonly text: OpenTui.TagStyleMap['text'] } {
-        return this.hasColor
-            ? {
-                  box: this.surface.selected === undefined ? {} : { backgroundColor: this.surface.selected },
-                  text: this.textStyle('primary', { bold: focused }),
-              }
-            : {
-                  box: {},
-                  text: { attributes: TextAttributes.INVERSE | (focused ? TextAttributes.BOLD : TextAttributes.NONE) },
-              };
+        return this.hasColor ? { box: this.surface.selected === undefined ? {} : { backgroundColor: this.surface.selected }, text: this.textStyle('primary', { bold: focused }) } : { box: {}, text: { attributes: TextAttributes.INVERSE | (focused ? TextAttributes.BOLD : TextAttributes.NONE) } };
     }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ColorDepth, ThemeAppearance, TuiTokens, type PanelStyleOptions, type TextRole, type TextStyleOptions, type ThemeCapabilityInput };
+export { TuiTokens };
