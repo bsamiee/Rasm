@@ -19,11 +19,13 @@ const ANSWER = { bytes: ByteSize.mebibytes(4), token: /^\s*(?<word>\S{1,64})\s*$
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Ending = Data.taggedEnum<Ending>();
-const Run = Schema.Struct({
-    command: Schema.NonEmptyString.annotate({ description: 'One command: literal program, words, redirects, $(...) inside words, with no pipeline, list, &, or leading assignment' }),
-    description: Schema.NonEmptyString.annotate({ description: 'Run name shown on its agent row' }),
-    limit: Schema.DurationFromString.annotate({ description: 'Time the run ends after, as "90 minutes"' }),
-});
+class Run extends Schema.Opaque<Run>()(
+    Schema.Struct({
+        command: Schema.NonEmptyString.annotate({ description: 'One command: literal program, words, redirects, $(...) inside words, with no pipeline, list, &, or leading assignment' }),
+        description: Schema.NonEmptyString.annotate({ description: 'Run name shown on its agent row' }),
+        limit: Schema.DurationFromString.annotate({ description: 'Time the run ends after, as "90 minutes"' }),
+    }),
+) {}
 const Prompt = Schema.fromJsonString(Run);
 const Launched = Schema.Struct({ result: Schema.Struct({ agentId: Schema.String }) });
 const Fields = Schema.Record(Schema.String, Schema.Json);
@@ -112,7 +114,7 @@ const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<
     const invoked = Option.flatMap(Array.head(top), (invocation) => Option.map(invocation.name, (program) => Command.make({ program, words: Array.getSomes(Array.drop(invocation.words, 1).map(Struct.get('text'))) })));
     return { script, exec: opened.exec, cwd, refused, files, command: Option.filter(invoked, () => Array.isReadonlyArrayEmpty(refused)) };
 });
-const launch = Effect.fnUntraced(function* (run: typeof Run.Type, e: Frozen<ToolCallInput>) {
+const launch = Effect.fnUntraced(function* (run: Run, e: Frozen<ToolCallInput>) {
     const [engine, { agent: runner }] = yield* Effect.all([Engine, Runner]);
     const [{ command, refused }, prompt] = yield* Effect.all([read(run.command, Option.fromUndefinedOr(e.agentId)), Schema.encodeEffect(Prompt)(run)]);
     const started = Effect.all([engine.callTool({ tool: 'Agent', input: { subagent_type: runner, prompt, description: run.description }, ...Struct.pick(e, ['agentId']) }), engine.limits, engine.agents]);
@@ -177,7 +179,7 @@ const readAnswers = Effect.fnUntraced(function* (files: readonly string[], start
         return Effect.map(ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes) ? Effect.asSome(fs.readFileString(file)) : Effect.succeedNone, (text) => ({ head: ['answer'], value: shown, facts: [ByteSize.format(size)], rows: Option.match(text, { onNone: Array.empty, onSome: summarize }) }));
     });
 });
-const execute = Effect.fnUntraced(function* (run: typeof Run.Type, agent: string) {
+const execute = Effect.fnUntraced(function* (run: Run, agent: string) {
     const [fs, path, runner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Runner]);
     const parsed = yield* read(run.command, Option.some(agent));
     const command = yield* Effect.fromOption(parsed.command);
