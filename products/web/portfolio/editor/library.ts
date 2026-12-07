@@ -1,4 +1,4 @@
-import { Lucide } from '@rasm/web-ui/icons/lucide';
+import { Icon } from '@rasm/web-ui/icon';
 import { ActionMenu } from '@rasm/web-ui/interaction/action-menu';
 import { ConfirmDialog } from '@rasm/web-ui/interaction/confirm-dialog';
 import { Array, ByteSize, Option, Record } from 'effect';
@@ -67,8 +67,8 @@ const Library = <Msg>(
                                         .children(
                                             h.div.class('library-thumb').children(
                                                 Asset.match(asset, {
-                                                    pdf: () => Lucide(h, FileText, { size: 24 }),
-                                                    video: () => Lucide(h, Film, { size: 24 }),
+                                                    pdf: () => Icon.lucide(h, FileText, { size: 24 }),
+                                                    video: () => Icon.lucide(h, Film, { size: 24 }),
                                                     image: (image) =>
                                                         MediaFigure(h, {
                                                             key: `lib-${image.id}`,
@@ -106,10 +106,6 @@ const Library = <Msg>(
                                       props: {
                                           label: 'Add to entry',
                                           items: portfolio.entries.map((entry) => ({ value: entry.id, label: Labels.entryTitle(entry) })),
-                                          triggerClass: 'menu-trigger',
-                                          positionerClass: 'popup-positioner',
-                                          popupClass: 'popup-surface',
-                                          itemClass: 'popup-item',
                                       },
                                       onEmit: {
                                           Picked: ({ value }) => {

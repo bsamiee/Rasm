@@ -1,5 +1,5 @@
 import { MediaError } from '@rasm/media/error';
-import { Uploader as MediaUploader } from '@rasm/media/uploader';
+import { MediaUpload } from '@rasm/media/upload';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Array, type Cause, Effect, Match, Queue, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -90,13 +90,15 @@ const runUpload = ({ id, destination }: Command.ArgsOf<typeof uploadArgs>) =>
                 const ids = yield* Effect.forEach(placements, () => random.uuidV7());
                 const compositions = Array.zipWith(ids, placements, (compositionId, placement) => Composition.make({ id: Composition.fields.id.make(compositionId), items: [placement] }));
                 Queue.offerUnsafe(events, { _tag: 'Prepared', id, assetId: asset.id, compositionIds: compositions.map((item) => item.id) });
-                yield* MediaUploader.upload({
+                yield* MediaUpload.send({
                     key: attempt,
                     file,
                     contentType: file.type,
                     sign: (request) => api.assets.sign({ payload: request }),
-                    onProgress: ({ uploaded, total }) => {
-                        Queue.offerUnsafe(events, { _tag: 'Progress', id, uploaded, total });
+                    onEvent: (event) => {
+                        if (event._tag === 'Progress') {
+                            Queue.offerUnsafe(events, { _tag: 'Progress', id, uploaded: event.uploaded, total: event.total });
+                        }
                     },
                 });
                 Queue.offerUnsafe(events, { _tag: 'Saving', id });

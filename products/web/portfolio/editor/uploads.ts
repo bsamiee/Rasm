@@ -86,10 +86,6 @@ const Uploads = <Msg>(
                   props: {
                       label: 'File destinations',
                       items: files.map((item) => ({ value: item.id, label: item.name })),
-                      triggerClass: 'menu-trigger',
-                      positionerClass: 'popup-positioner',
-                      popupClass: 'popup-surface',
-                      itemClass: 'popup-item',
                   },
                   onEmit: { Picked: ({ value }) => onSelectFile(value) },
               })
@@ -189,10 +185,6 @@ const Uploads = <Msg>(
                       props: {
                           label: 'Choose uploaded sheets',
                           items: documents.map(({ value, label }) => ({ value, label })),
-                          triggerClass: 'menu-trigger',
-                          positionerClass: 'popup-positioner',
-                          popupClass: 'popup-surface',
-                          itemClass: 'popup-item',
                       },
                       onEmit: {
                           Picked: ({ value }) => {

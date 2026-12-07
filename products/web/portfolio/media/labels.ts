@@ -10,13 +10,6 @@ const format = new Format({ locales: 'en' });
 const confirmation = {
     cancelLabel: 'Keep',
     description: 'Source files stay in library. Published work changes on next publish',
-    triggerClass: 'button button-ghost',
-    backdropClass: 'modal-backdrop',
-    viewportClass: 'modal-viewport',
-    popupClass: 'confirm-dialog',
-    actionsClass: 'confirm-actions',
-    cancelClass: 'button button-outline',
-    confirmClass: 'button',
 } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

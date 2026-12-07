@@ -1,5 +1,5 @@
 import '#/editor/editor.css';
-import { Lucide } from '@rasm/web-ui/icons/lucide';
+import { Icon } from '@rasm/web-ui/icon';
 import { ConfirmDialog } from '@rasm/web-ui/interaction/confirm-dialog';
 import { Reorderable } from '@rasm/web-ui/interaction/reorderable';
 import { Array, Effect, Match, Optic, Option, Record, Schema, Stream, Struct } from 'effect';
@@ -356,13 +356,7 @@ const Editor = Html.component({
                       draft: EditorState.updatePortfolio(
                           Optic.id<Portfolio>()
                               .key('entries')
-                              .modify((entries) =>
-                                  Reorderable.moveSelection(
-                                      entries.map((entry) => ({ ...entry, label: Labels.entryTitle(entry) })),
-                                      new Set(movedIds),
-                                      targetId,
-                                  ).map(({ label: _, ...entry }) => entry),
-                              ),
+                              .modify((entries) => Reorderable.moveSelection(entries, new Set(movedIds), targetId, Struct.get('id'))),
                       )($.model.draft),
                   }),
         RemovedEntries: ($, { keys }) => {
@@ -406,12 +400,7 @@ const Editor = Html.component({
                       draft: EditorState.updateEntry(
                           entry,
                           Struct.evolve({
-                              compositions: (items) =>
-                                  Reorderable.moveSelection(
-                                      items.map((item) => ({ ...item, label: Labels.compositionLabel(item) })),
-                                      new Set(movedIds),
-                                      targetId,
-                                  ).map(({ label: _, ...item }) => item),
+                              compositions: (items) => Reorderable.moveSelection(items, new Set(movedIds), targetId, Struct.get('id')),
                           }),
                       )($.model.draft),
                   }),
@@ -672,7 +661,7 @@ const Editor = Html.component({
                             .children(`Add to ${Labels.entryTitle(placing.entry)}`),
                         Button(h, { onPress: EditorMessage.OpenedEntry({ entry: placing.entry.id, composition: null }) })
                             .class('button', 'button-ghost')
-                            .children(Lucide(h, ArrowLeft, { size: 16 }), 'Back to entry'),
+                            .children(Icon.lucide(h, ArrowLeft, { size: 16 }), 'Back to entry'),
                     ),
                     PlaceFile(h, {
                         key: `place-${placing.entry.id}-${placing.asset ?? 'none'}`,
@@ -920,7 +909,7 @@ const Editor = Html.component({
                                             Match.when('ready', () => undefined),
                                             Match.exhaustive,
                                         ),
-                                        dialog.close(h.button.class('icon-button').attrs({ 'aria-label': 'Close portfolio editor', disabled: working ? '' : undefined })).children(Lucide(h, X, { size: 20 })),
+                                        dialog.close(h.button.class('icon-button').attrs({ 'aria-label': 'Close portfolio editor', disabled: working ? '' : undefined })).children(Icon.lucide(h, X, { size: 20 })),
                                     ),
                                     model.draftStatus === 'failed' && model.loadError !== null ? h.div.class('editor-failure').children(RequestAlert(h, { error: model.loadError }), Button(h, { onPress: EditorMessage.RetriedLoad() }).class('button').children('Try again')) : undefined,
                                     ...(model.draft === null ? [] : renderDraft(model.draft)),

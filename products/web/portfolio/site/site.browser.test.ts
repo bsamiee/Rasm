@@ -1,6 +1,6 @@
 import '#/site/theme.css';
 import { describe, expect, it } from '@effect/vitest';
-import { Accessibility } from '@rasm/web-ui/testing/axe';
+import { Accessibility } from '@rasm/testing/axe';
 import { Effect } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { page, userEvent } from 'vitest/browser';

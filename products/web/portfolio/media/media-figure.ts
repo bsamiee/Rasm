@@ -1,10 +1,9 @@
-import { Lucide } from '@rasm/web-ui/icons/lucide';
-import { InView } from '@rasm/web-ui/interaction/observer';
+import { Icon } from '@rasm/web-ui/icon';
 import { Match, Schema } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
-import { Html, HtmlCommand } from 'effect/ui/html';
-import { Dialog } from 'effect/ui/kit';
-import { Expand, X } from 'lucide';
+import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
+import { Button, Dialog, Toolbar } from 'effect/ui/kit';
+import { ArrowUpRight, Expand, Minus, Plus, X } from 'lucide';
 import { Labels } from '#/media/labels';
 import { MediaElement } from '#/media/media-element';
 import { MediaStatus } from '#/media/status';
@@ -46,7 +45,55 @@ const MediaFigureMessage = UiSchema.TaggedEnum({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const LazyPanzoom = Component.lazy('Panzoom', () => import('@rasm/media/panzoom').then((module) => module.Panzoom));
+const LazyPanzoom = Component.lazy('Panzoom', () =>
+    import('@rasm/media/viewport').then(({ MediaViewport }) =>
+        Html.component({
+            name: 'Panzoom',
+            props: Schema.Struct({ href: Schema.String, reducedMotion: Schema.Boolean }),
+            model: MediaViewport.State,
+            message: MediaViewport.Action,
+            slots: ['content'] as const,
+        }).make({
+            init: () => MediaViewport.initial,
+            update: {
+                Pan: ($, action) => $.set(MediaViewport.reduce($.model, action)),
+                Scale: ($, action) => $.set(MediaViewport.reduce($.model, action)),
+                Reset: ($, action) => $.set(MediaViewport.reduce($.model, action)),
+            },
+            view: (h, model) => {
+                const factor = Math.exp(0.3);
+                return h.div.class('viewer-panzoom').children(
+                    h.div.class('viewer-controls').children(
+                        Toolbar(h, {
+                            key: 'panzoom-toolbar',
+                            props: { items: [{ value: 'zoom-out' }, { value: 'fit' }, { value: 'zoom-in' }] },
+                            view: (tb) =>
+                                tb
+                                    .root(h.div)
+                                    .attr('aria-label', 'Zoom')
+                                    .children(
+                                        Button(h, { element: tb.button({ element: h.button.key('zoom-out'), value: 'zoom-out' }), onPress: MediaViewport.Action.Scale({ factor: 1 / factor }) })
+                                            .attr('aria-label', 'Zoom out')
+                                            .children(Icon.lucide(h, Minus, { size: 16 })),
+                                        Button(h, { element: tb.button({ element: h.button.key('fit'), value: 'fit' }), onPress: MediaViewport.Action.Reset() }).children('Fit'),
+                                        Button(h, { element: tb.button({ element: h.button.key('zoom-in'), value: 'zoom-in' }), onPress: MediaViewport.Action.Scale({ factor }) })
+                                            .attr('aria-label', 'Zoom in')
+                                            .children(Icon.lucide(h, Plus, { size: 16 })),
+                                    ),
+                        }),
+                        h.a.attrs({ href: h.props.href, rel: 'noreferrer', target: '_blank' }).children('Original', Icon.lucide(h, ArrowUpRight, { size: 16 })),
+                    ),
+                    h.div.class('viewer-stage').children(
+                        h.div
+                            .style(MediaViewport.style(model, { reducedMotion: h.props.reducedMotion }))
+                            .onMount(MediaViewport.Mount({}))
+                            .children(h.slots.content),
+                    ),
+                );
+            },
+        }),
+    ),
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -92,12 +139,12 @@ const MediaFigure = Html.component({
             .class('media-figure')
             .attr('data-framing', framedStyle.framing)
             .style(framedStyle.style)
-            .onMount(InView({ rootMargin: '200px 0px' }).pipe(Mount.map((nearby) => MediaFigureMessage.ChangedNearby({ nearby }))))
+            .onMount(HtmlMount.OnScreen({ rootMargin: '200px 0px' }).pipe(Mount.map((nearby) => MediaFigureMessage.ChangedNearby({ nearby }))))
             .children(
                 h.div
                     .class('media-frame')
                     .style(thumbnailOwnsTransition ? { viewTransitionName: TRANSITION_NAME } : {})
-                    .onMount(InView({}).pipe(Mount.map((visible) => MediaFigureMessage.ChangedVisible({ visible }))))
+                    .onMount(HtmlMount.OnScreen({}).pipe(Mount.map((visible) => MediaFigureMessage.ChangedVisible({ visible }))))
                     .children(
                         showMedia
                             ? MediaElement(h, {
@@ -138,7 +185,7 @@ const MediaFigure = Html.component({
                                         },
                                         view: (dialog) =>
                                             h.div.class('viewer-trigger-host').children(
-                                                dialog.trigger(h.button.class('icon-button').attrs({ id: `d${h.id('viewer-trigger')}`, 'aria-label': `Expand ${Labels.placementTitle(viewer)}` })).children(Lucide(h, Expand, { size: 18, strokeWidth: 1.5 })),
+                                                dialog.trigger(h.button.class('icon-button').attrs({ id: `d${h.id('viewer-trigger')}`, 'aria-label': `Expand ${Labels.placementTitle(viewer)}` })).children(Icon.lucide(h, Expand, { size: 18, strokeWidth: 1.5 })),
                                                 dialog.portal(h.div)?.children(
                                                     dialog.backdrop(h.div.class('modal-backdrop', 'viewer-backdrop')),
                                                     dialog.viewport(h.div.class('modal-viewport')).children(
@@ -147,7 +194,7 @@ const MediaFigure = Html.component({
                                                                 .class('viewer-header')
                                                                 .children(
                                                                     dialog.title(h.h2.class('viewer-heading')).children(viewer.kind === 'pdf' ? viewer.asset.name : Labels.placementTitle(viewer)),
-                                                                    dialog.close(h.button.class('icon-button').attr('aria-label', 'Close viewer')).children(Lucide(h, X, { size: 24, strokeWidth: 1.5 })),
+                                                                    dialog.close(h.button.class('icon-button').attr('aria-label', 'Close viewer')).children(Icon.lucide(h, X, { size: 24, strokeWidth: 1.5 })),
                                                                 ),
                                                             viewer.kind === 'image' ? dialog.description(h.p.class('viewer-hint')).children('Scroll, pinch, or press + and − to zoom. Drag or press arrow keys to move') : undefined,
                                                             viewer.kind === 'pdf'
@@ -165,9 +212,6 @@ const MediaFigure = Html.component({
                                                                       props: {
                                                                           href: assetUrl(viewer.asset.id),
                                                                           reducedMotion,
-                                                                          className: 'viewer-panzoom',
-                                                                          controlsClass: 'viewer-controls',
-                                                                          stageClass: 'viewer-stage',
                                                                       },
                                                                       slots: {
                                                                           content: h.div

@@ -35,6 +35,9 @@
         },
         {
             "path": "../../../libs/typescript/graphics/color"
+        },
+        {
+            "path": "../../../tests/support/typescript"
         }
     ],
     "nx": {

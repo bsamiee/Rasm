@@ -1,4 +1,4 @@
-import { Lucide } from '@rasm/web-ui/icons/lucide';
+import { Icon } from '@rasm/web-ui/icon';
 import { Option, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
@@ -107,7 +107,7 @@ const Overview = Html.component({
                             dialog.backdrop(h.div.class('modal-backdrop', 'overview-backdrop')),
                             dialog.viewport(h.div.class('modal-viewport')).children(
                                 dialog.popup(h.div.class('overview')).children(
-                                    h.header(h.div(dialog.title(h.h2.class('eyebrow')).children('Contact sheet'), h.p(props.title)), dialog.close(h.button.class('icon-button').attr('aria-label', 'Close overview')).children(Lucide(h, X, { size: 20, strokeWidth: 1.5 }))),
+                                    h.header(h.div(dialog.title(h.h2.class('eyebrow')).children('Contact sheet'), h.p(props.title)), dialog.close(h.button.class('icon-button').attr('aria-label', 'Close overview')).children(Icon.lucide(h, X, { size: 20, strokeWidth: 1.5 }))),
                                     VirtualGrid(h, {
                                         key: 'overview-grid',
                                         props: {

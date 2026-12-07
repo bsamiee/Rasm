@@ -1,4 +1,4 @@
-import { Lucide } from '@rasm/web-ui/icons/lucide';
+import { Icon } from '@rasm/web-ui/icon';
 import { ActionMenu } from '@rasm/web-ui/interaction/action-menu';
 import { Array, Function, Option, Record, Result, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -73,10 +73,6 @@ const PlaceFile = Html.component({
                     label: Option.match(file, { onNone: () => 'Select file', onSome: Struct.get('name') }),
                     ariaLabel: 'Source file',
                     items: Record.values(assets).map((asset) => ({ value: asset.id, label: asset.name })),
-                    triggerClass: 'menu-trigger',
-                    positionerClass: 'popup-positioner',
-                    popupClass: 'popup-surface',
-                    itemClass: 'popup-item',
                 },
                 onEmit: {
                     Picked: ({ value }) => {
@@ -121,7 +117,7 @@ const PlaceFile = Html.component({
                                               checkbox
                                                   .root(h.button.class('editor-checkbox'))
                                                   .children(
-                                                      checkbox.indicator(h.span.class('checkbox-box')).children(Lucide(h, Check, { size: 14, className: 'lucide-check' })),
+                                                      checkbox.indicator(h.span.class('checkbox-box')).children(Icon.lucide(h, Check, { size: 14, className: 'lucide-check' })),
                                                       h.span.class('sheet-choice-label').children(Labels.sheetLabel(placement.page, pages.length), position === -1 ? undefined : h.span(`Order ${position + 1}`)),
                                                   ),
                                       }),

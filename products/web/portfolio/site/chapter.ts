@@ -1,8 +1,7 @@
-import { Lucide } from '@rasm/web-ui/icons/lucide';
-import { InView } from '@rasm/web-ui/interaction/observer';
+import { Icon } from '@rasm/web-ui/icon';
 import { type Cause, Effect, Option, Predicate, Queue, Record, Schema, Stream, String } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
-import { Html } from 'effect/ui/html';
+import { Html, HtmlMount } from 'effect/ui/html';
 import { Button, DialogTrigger, Toolbar } from 'effect/ui/kit';
 import EmblaCarousel from 'embla-carousel';
 import { ArrowLeft, ArrowRight, Grid2x2 } from 'lucide';
@@ -228,7 +227,7 @@ const Chapter = Html.component({
         return h.section
             .class('chapter')
             .attrs({ 'aria-labelledby': headingId, 'data-chapter-id': entry.id })
-            .onMount(InView({ rootMargin: '700px 0px' }).pipe(Mount.map((near) => ChapterMessage.ChangedNear({ near }))))
+            .onMount(HtmlMount.OnScreen({ rootMargin: '700px 0px' }).pipe(Mount.map((near) => ChapterMessage.ChangedNear({ near }))))
             .children(
                 h.div.class('chapter-heading').children(
                     h.div.class('chapter-meta', 'eyebrow').children(h.span.class('ordinal').children(String.capitalize(entry.kind)), h.span([entry.year, entry.location].filter(Predicate.isNotUndefined).join(' / '))),
@@ -247,7 +246,7 @@ const Chapter = Html.component({
                     ? h.section
                           .class('carousel')
                           .attrs({ 'aria-label': `${title} compositions`, 'aria-roledescription': 'carousel' })
-                          .onMount(InView({}).pipe(Mount.map((visible) => ChapterMessage.ChangedVisible({ visible }))))
+                          .onMount(HtmlMount.OnScreen({}).pipe(Mount.map((visible) => ChapterMessage.ChangedVisible({ visible }))))
                           .children(
                               entry.compositions.length > 1
                                   ? [
@@ -263,21 +262,21 @@ const Chapter = Html.component({
                                                             element: toolbar.button({ element: h.button.class('overview-trigger').key('overview'), value: 'overview' }),
                                                             props: { open: model.overviewOpen, popupId: overviewId },
                                                             onPress: ChapterMessage.OpenedOverview(),
-                                                        }).children(Lucide(h, Grid2x2, { size: 16, strokeWidth: 1.5 }), 'Overview'),
+                                                        }).children(Icon.lucide(h, Grid2x2, { size: 16, strokeWidth: 1.5 }), 'Overview'),
                                                         Button(h, {
                                                             element: toolbar.button({ element: h.button.class('button', 'button-ghost').key('prev'), value: 'prev' }),
                                                             props: { disabled: !model.canGoToPrev, focusableWhenDisabled: true },
                                                             onPress: ChapterMessage.IssuedCarousel({ action: { _tag: 'Prev' } }),
                                                         })
                                                             .attr('aria-label', 'Previous composition')
-                                                            .children(Lucide(h, ArrowLeft, { size: 20, strokeWidth: 1.5 })),
+                                                            .children(Icon.lucide(h, ArrowLeft, { size: 20, strokeWidth: 1.5 })),
                                                         Button(h, {
                                                             element: toolbar.button({ element: h.button.class('button', 'button-ghost').key('next'), value: 'next' }),
                                                             props: { disabled: !model.canGoToNext, focusableWhenDisabled: true },
                                                             onPress: ChapterMessage.IssuedCarousel({ action: { _tag: 'Next' } }),
                                                         })
                                                             .attr('aria-label', 'Next composition')
-                                                            .children(Lucide(h, ArrowRight, { size: 20, strokeWidth: 1.5 })),
+                                                            .children(Icon.lucide(h, ArrowRight, { size: 20, strokeWidth: 1.5 })),
                                                     ),
                                         }),
                                         Overview(h, {

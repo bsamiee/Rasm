@@ -1,14 +1,13 @@
-import { Lucide } from '@rasm/web-ui/icons/lucide';
+import { Icon } from '@rasm/web-ui/icon';
 import { ActionMenu } from '@rasm/web-ui/interaction/action-menu';
 import { ConfirmDialog } from '@rasm/web-ui/interaction/confirm-dialog';
 import { Reorderable } from '@rasm/web-ui/interaction/reorderable';
-import { String } from 'effect';
+import { String, Struct } from 'effect';
 import type { Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button, Checkbox, Field, Input, SortableList } from 'effect/ui/kit';
 import { Check, GripVertical } from 'lucide';
 import { Choice } from '#/editor/choice';
-import { formatReorderAnnouncement } from '#/editor/reorder-announcement';
 import { Labels } from '#/media/labels';
 import { Entry } from '#/model/portfolio';
 
@@ -29,10 +28,7 @@ const List = <Msg>(
     },
 ) => {
     const { entries, selectedIds, last, isLocked, onSelect, onToggle, onReorder, onMove, onRemove } = options;
-    const pruned = Reorderable.pruneSelection(
-        selectedIds,
-        entries.map((entry) => ({ id: entry.id, label: Labels.entryTitle(entry) })),
-    );
+    const pruned = Reorderable.pruneSelection(selectedIds, entries, Struct.get('id'));
     const selectedSet = new Set(pruned);
     return h.div.class('reorderable-region').children(
         pruned.length > 0
@@ -71,22 +67,18 @@ const List = <Msg>(
                                             key: `select-${item.id}`,
                                             props: { checked: isSelected },
                                             onEmit: { Toggled: ({ checked }) => onToggle(item.id, checked) },
-                                            view: (checkbox) => checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('aria-label', `Select ${title}`)).children(checkbox.indicator(h.span.class('checkbox-box')).children(Lucide(h, Check, { size: 14, className: 'lucide-check' }))),
+                                            view: (checkbox) => checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('aria-label', `Select ${title}`)).children(checkbox.indicator(h.span.class('checkbox-box')).children(Icon.lucide(h, Check, { size: 14, className: 'lucide-check' }))),
                                         }),
                                         sortable
                                             .handle({ element: h.button.class('sequence-handle'), id: item.id })
                                             .attr('aria-label', `Reorder ${title}`)
-                                            .children(Lucide(h, GripVertical, { size: 16, className: 'lucide-grip-vertical' })),
+                                            .children(Icon.lucide(h, GripVertical, { size: 16, className: 'lucide-grip-vertical' })),
                                         ActionMenu(h, {
                                             key: `move-${item.id}`,
                                             props: {
                                                 label: 'Move',
                                                 ariaLabel: `Move ${title}`,
                                                 items: moveTargets,
-                                                triggerClass: 'sequence-move',
-                                                positionerClass: 'popup-positioner',
-                                                popupClass: 'popup-surface',
-                                                itemClass: 'popup-item',
                                             },
                                             onEmit: { Picked: ({ value }) => onMove([...moved], value) },
                                         }),
@@ -111,7 +103,7 @@ const List = <Msg>(
                             );
                         }),
                     ),
-                    sortable.status(h.div.class('sr-only')).children(formatReorderAnnouncement(entries, Labels.entryTitle, sortable.announcement)),
+                    sortable.status(h.div.class('sr-only')).children(Reorderable.formatAnnouncement(entries, Struct.get('id'), Labels.entryTitle, sortable.announcement)),
                 ),
         }),
     );

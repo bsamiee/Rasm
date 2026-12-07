@@ -1,4 +1,4 @@
-import { SchemaValidation } from '@rasm/web-ui/validation/schema';
+import { Form } from '@rasm/web-ui/form';
 import { Array, Effect, Equivalence, Layer, Match, Optic, Option, Predicate, Schema, String, Struct } from 'effect';
 import { FetchHttpClient, type HttpClientError } from 'effect/http';
 import { type HttpApi, HttpApiClient, type HttpApiEndpoint, type HttpApiGroup } from 'effect/http-api';
@@ -103,12 +103,12 @@ const toPathSegments = (path: readonly PropertyKey[]): readonly (string | number
 const toRequestError = (error: RequestFailure): typeof RequestError.Type =>
     Match.value<RequestFailure>(error).pipe(
         Match.tag('SchemaError', ({ issue }) => {
-            const rawLines = SchemaValidation.lines(issue);
+            const rawLines = Form.lines(issue);
             const deduped = Array.dedupeWith(
                 rawLines.map((line) => ({ path: toPathSegments(line.path), message: line.message })),
                 Equivalence.mapInput(Equivalence.String, ({ path, message }) => `${path.join('.')}:${message}`),
             );
-            return { _tag: 'SchemaError' as const, lines: deduped, fields: SchemaValidation.fieldErrors(issue) };
+            return { _tag: 'SchemaError' as const, lines: deduped, fields: Form.fieldErrors(issue) };
         }),
         Match.tag('PlacementConflict', ({ placements }) => ({ _tag: 'PlacementConflict' as const, placements })),
         Match.tag('PreconditionFailed', ({ revision }) => ({ _tag: 'PreconditionFailed' as const, revision })),

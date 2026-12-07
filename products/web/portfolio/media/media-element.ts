@@ -1,4 +1,4 @@
-import { Inspection } from '@rasm/media/inspection';
+import { MediaAsset } from '@rasm/media/asset';
 import { Effect, Match, Schema, Stream } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -93,7 +93,7 @@ const MediaElement = Html.component({
                 loading: 'lazy',
                 sizes: 'auto, 100vw',
                 src: assetUrl(poster.id),
-                srcset: Inspection.sourceSet(poster, (rendition) => assetUrl(poster.id, rendition)),
+                srcset: MediaAsset.srcSet(poster, (rendition) => assetUrl(poster.id, rendition)),
                 width: `${placement.asset.width}`,
             });
         }
@@ -135,7 +135,7 @@ const MediaElement = Html.component({
                             loading: expanded || eager ? 'eager' : 'lazy',
                             sizes: eager ? '100vw' : 'auto, 100vw',
                             src: url,
-                            srcset: expanded ? undefined : Inspection.sourceSet(image.asset, (rendition) => assetUrl(image.asset.id, rendition)),
+                            srcset: expanded ? undefined : MediaAsset.srcSet(image.asset, (rendition) => assetUrl(image.asset.id, rendition)),
                             width: `${image.asset.width}`,
                         })
                         .on('error', MediaElementMessage.FailedLoad()),

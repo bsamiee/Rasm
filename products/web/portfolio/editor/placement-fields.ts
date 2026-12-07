@@ -61,10 +61,6 @@ const PlacementFields = <Msg, R = never>(
                             label: Labels.sheetLabel(sheet.page, sheet.asset.pages.length),
                             ariaLabel: 'Sheet',
                             items: sheet.asset.sheets.map((page) => ({ value: page.number.toString(), label: Labels.sheetLabel(page, sheet.asset.pages.length) })),
-                            triggerClass: 'menu-trigger',
-                            positionerClass: 'popup-positioner',
-                            popupClass: 'popup-surface',
-                            itemClass: 'popup-item',
                         },
                         onEmit: {
                             Picked: ({ value: picked }) => {
@@ -136,10 +132,6 @@ const PlacementFields = <Msg, R = never>(
                                 label: film.poster === undefined ? 'Choose poster image' : Labels.joinDetails(['Poster', film.poster.name]),
                                 ariaLabel: 'Video poster',
                                 items: images.map((asset) => ({ value: asset.id, label: asset.name })),
-                                triggerClass: 'menu-trigger',
-                                positionerClass: 'popup-positioner',
-                                popupClass: 'popup-surface',
-                                itemClass: 'popup-item',
                             },
                             onEmit: {
                                 Picked: ({ value: picked }) => {

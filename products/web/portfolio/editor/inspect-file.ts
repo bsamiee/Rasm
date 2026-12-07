@@ -1,17 +1,17 @@
-import { Inspection } from '@rasm/media/inspection';
+import { MediaAsset } from '@rasm/media/asset';
 import { Array, Effect, Schema, String, Struct } from 'effect';
 import { Asset, Rendition } from '#/model/asset';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const scaling = Inspection.Scaling.make({ minimumWidth: 256, ratio: 2 });
+const scaling = MediaAsset.Scaling.make({ minimumWidth: 256, ratio: 2 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) {
     const { mime } = Rendition.fields;
-    const inspection = yield* Inspection(file, { scaling, concurrency: 8, type: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) });
-    const { _tag, renditions, ...measured } = Inspection.$is('Image')(inspection) ? inspection : { ...inspection, renditions: [] };
+    const inspection = yield* MediaAsset(file, { scaling, concurrency: 8, type: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) });
+    const { _tag, renditions, ...measured } = MediaAsset.$is('Image')(inspection) ? inspection : { ...inspection, renditions: [] };
     return {
         asset: yield* Schema.decodeUnknownEffect(Asset)({
             ...measured,

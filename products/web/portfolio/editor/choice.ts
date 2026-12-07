@@ -1,4 +1,4 @@
-import { Lucide } from '@rasm/web-ui/icons/lucide';
+import { Icon } from '@rasm/web-ui/icon';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -86,7 +86,7 @@ const Choice = Html.component({
                     .class('choice-select')
                     .children(
                         select.label(h.div.class('field-label')).children(label),
-                        select.trigger(h.button.class('select-trigger')).children(select.value(h.span.class('select-value')), select.icon(h.span.class('select-icon')).children(Lucide(h, ChevronDown, { size: 16 }))),
+                        select.trigger(h.button.class('select-trigger')).children(select.value(h.span.class('select-value')), select.icon(h.span.class('select-icon')).children(Icon.lucide(h, ChevronDown, { size: 16 }))),
                         select.mounted
                             ? select.positioner(h.div.class('popup-positioner')).children(select.popup(h.div.class('popup-surface')).children(options.map((option) => select.item({ element: h.div.class('popup-item').key(option.id), value: option.id }).children(select.itemText(h.div).children(option.label)))))
                             : undefined,

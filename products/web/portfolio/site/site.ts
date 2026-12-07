@@ -1,5 +1,5 @@
 import { Session } from '@rasm/web-hosting/auth/session';
-import { Lucide } from '@rasm/web-ui/icons/lucide';
+import { Icon } from '@rasm/web-ui/icon';
 import { Array, Option, Schema } from 'effect';
 import { Component, Head, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlHead, HtmlSubscription } from 'effect/ui/html';
@@ -205,7 +205,7 @@ const Site = Html.component({
                             h.a
                                 .class('site-name')
                                 .attr('href', SiteNavigation.topHref)
-                                .children(portfolio.name ?? 'Portfolio', Lucide(h, Plus, { size: 36, strokeWidth: 2, attrs: { 'vector-effect': 'non-scaling-stroke' } })),
+                                .children(portfolio.name ?? 'Portfolio', Icon.lucide(h, Plus, { size: 36, strokeWidth: 2, attrs: { 'vector-effect': 'non-scaling-stroke' } })),
                             renderSessionControls(h, session, model),
                         ),
                         model.narrow
@@ -242,12 +242,12 @@ const Site = Html.component({
                                                 ? h.a
                                                       .class('plain-link')
                                                       .attr('href', SiteNavigation.workAnchor.href)
-                                                      .children('View work', Lucide(h, ArrowDown, { size: 12, strokeWidth: 1.5 }))
+                                                      .children('View work', Icon.lucide(h, ArrowDown, { size: 12, strokeWidth: 1.5 }))
                                                 : undefined,
                                         ),
                                     ),
                                     portfolio.hero === undefined
-                                        ? h.div.class('hero-placeholder').children(h.span.class('eyebrow').children('Hero placement'), Lucide(h, Plus, { size: 44, strokeWidth: 1, attrs: { 'vector-effect': 'non-scaling-stroke' } }))
+                                        ? h.div.class('hero-placeholder').children(h.span.class('eyebrow').children('Hero placement'), Icon.lucide(h, Plus, { size: 44, strokeWidth: 1, attrs: { 'vector-effect': 'non-scaling-stroke' } }))
                                         : h.div.class('hero-media').children(
                                               MediaFigure(h, {
                                                   key: `hero-${portfolio.hero.asset.id}`,
@@ -282,7 +282,7 @@ const Site = Html.component({
                                 h.a
                                     .class('plain-link')
                                     .attr('href', SiteNavigation.topHref)
-                                    .children('Back to top', Lucide(h, ArrowUp, { size: 20, strokeWidth: 1.5 })),
+                                    .children('Back to top', Icon.lucide(h, ArrowUp, { size: 20, strokeWidth: 1.5 })),
                             ),
                         ),
                     ),
