@@ -1,7 +1,7 @@
 import { AwsClient } from 'aws4fetch';
 import { Array, Bytes, ByteSize, Cause, Config, Context, type DateTime, Duration, Effect, Layer, Match, Option, Order, pipe, Predicate, type Record, Redacted, Result, Schema, type Scope, Stream } from 'effect';
 import { Headers, HttpServerRequest, HttpServerResponse, Url } from 'effect/http';
-import { type ObjectStore, parseRetryAfterSeconds } from 'partial-content';
+import type { ObjectStore } from 'partial-content';
 import { type ServeContext, type ServeObjectOptions, serveObjectRaw } from 'partial-content/web';
 import { StorageError } from '#/error';
 
@@ -79,11 +79,11 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                 Option.fromUndefinedOr(options?.range).pipe(
                     Option.filter((range) => !isValidRange(range)),
                     Option.match({
-                        onSome: (range) => StorageError.of({ reason: { _tag: 'Unsupported', detail: `invalid range ${range.start}-${range.end ?? ''}` }, operation: 'get', key }),
+                        onSome: () => StorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', key)(),
                         onNone: () => get(key, options),
                     }),
                 ),
-            put: (key: string, body: ObjectBody, options?: Parameters<Backend['put']>[2]) => (options?.ifMatch !== undefined && options.ifNoneMatch === '*' ? StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key }) : put(key, body, options)),
+            put: (key: string, body: ObjectBody, options?: Parameters<Backend['put']>[2]) => (options?.ifMatch !== undefined && options.ifNoneMatch === '*' ? StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)() : put(key, body, options)),
             list: (options: Parameters<Backend['list']>[0] = {}) => {
                 const limit = options.limit === undefined || options.limit === Number.POSITIVE_INFINITY ? undefined : Math.floor(options.limit);
                 const runList = () => {
@@ -96,16 +96,16 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                 };
                 return limit !== undefined && !(limit > 0) ? Stream.empty : runList();
             },
-            endpoint: endpoint ?? StorageError.of({ reason: { _tag: 'Unsupported', detail: 'provider exposes no HTTP endpoint' }, operation: 'endpoint' }),
-            abortUpload: abortUpload ?? ((key: string) => StorageError.of({ reason: { _tag: 'Unsupported', detail: 'provider does not support S3 multipart abort' }, operation: 'abort', key })),
-            sign: sign ?? ((target: StorageRequest) => StorageError.of({ reason: { _tag: 'Unsupported', detail: 'provider does not support presigned URLs' }, operation: 'sign', key: target.key })),
+            endpoint: endpoint ?? StorageError.of({ _tag: 'Unsupported' }, 'endpoint')(),
+            abortUpload: abortUpload ?? ((key: string) => StorageError.of({ _tag: 'Unsupported' }, 'abort', key)()),
+            sign: sign ?? ((target: StorageRequest) => StorageError.of({ _tag: 'Unsupported' }, 'sign', target.key)()),
             serve: Effect.fn('ObjectStorage.serve')(function* (object: ServeContext, options: Omit<ServeObjectOptions, 'onError'> = {}) {
                 const [request, context] = yield* Effect.all([HttpServerRequest.HttpServerRequest, Effect.context<never>()]);
                 const requestSignal = Predicate.hasProperty(request.source, 'signal') && request.source.signal instanceof AbortSignal ? request.source.signal : undefined;
                 const served = serveObjectRaw(objects, {
                     ...options,
                     onError: (error, { operation, key }) => {
-                        StorageError.of({ reason: { _tag: 'Unavailable' }, operation: Schema.is(StorageError.Operation)(operation) ? operation : 'get', key, cause: error }).pipe(Cause.fail, Effect.logError, Effect.runSyncWith(context)<void, never>);
+                        StorageError.of({ _tag: 'Unavailable' }, Schema.is(StorageError.fields.operation)(operation) ? operation : 'get', key)(error).pipe(Cause.fail, Effect.logError, Effect.runSyncWith(context)<void, never>);
                     },
                 });
                 const raw = yield* Effect.promise((signal) => served({ method: request.method, headers: { get: (name) => Option.getOrNull(Headers.get(request.headers, name)) }, signal: requestSignal === undefined ? signal : AbortSignal.any([signal, requestSignal]) }, object));
@@ -126,7 +126,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                         return HttpServerResponse.stream(
                             Stream.fromReadableStream({
                                 evaluate: () => body,
-                                onError: (cause) => StorageError.of({ reason: { _tag: 'Unavailable' }, operation: 'get', key: object.auditKey ?? object.key, cause }),
+                                onError: StorageError.of({ _tag: 'Unavailable' }, 'get', object.auditKey ?? object.key),
                             }),
                             { status: raw.status, statusText: raw.statusText, headers: responseHeaders, contentLength },
                         );
@@ -156,17 +156,13 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
             .map(encodeURIComponent)
             .join('/')
             .replaceAll(/[!'()*]/gu, (char) => `%${(char.codePointAt(0) ?? 0).toString(16).toUpperCase()}`);
-    static readonly retryAfter = (value: unknown): Option.Option<Duration.Duration> => Option.map(Option.fromUndefinedOr(parseRetryAfterSeconds(value, { allowHttpDate: true })), Duration.seconds);
     static readonly signExpiry = (key: string, expiresIn?: Duration.Input, maximum: Duration.Duration = SIGN_EXPIRY.maximum): Effect.Effect<Duration.Duration, StorageError> => {
         const duration = expiresIn === undefined ? SIGN_EXPIRY.default : Duration.fromInputUnsafe(expiresIn);
-        return Duration.isFinite(duration) && !Duration.isGreaterThan(duration, maximum)
-            ? duration.pipe(Duration.max(SIGN_EXPIRY.minimum), Effect.succeed)
-            : StorageError.of({ reason: { _tag: 'Unsupported', detail: Duration.isFinite(duration) ? `signed URL expiry exceeds ${Duration.format(maximum)}` : 'signed URL expiry must be finite' }, operation: 'sign', key });
+        return Duration.isFinite(duration) && !Duration.isGreaterThan(duration, maximum) ? duration.pipe(Duration.max(SIGN_EXPIRY.minimum), Effect.succeed) : StorageError.of({ _tag: 'ExpiryOutOfRange' }, 'sign', key)();
     };
     static readonly clampRange = Effect.fnUntraced(function* (key: string, range: { readonly start: number; readonly end?: number }, totalSize: ByteSize.ByteSize): Effect.fn.Return<{ readonly start: number; readonly end: number; readonly length: number }, StorageError> {
-        yield* isValidRange(range) ? Effect.void : StorageError.of({ reason: { _tag: 'Unsupported', detail: `invalid range ${range.start}-${range.end ?? ''}` }, operation: 'get', key });
         const size = ByteSize.toNumberUnsafe(totalSize);
-        yield* range.start >= size ? StorageError.of({ reason: { _tag: 'Unsupported', detail: `range ${range.start}-${range.end ?? ''} is unsatisfiable for ${size} bytes` }, operation: 'get', key }) : Effect.void;
+        yield* range.start >= size ? StorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', key)() : Effect.void;
         const end = Math.min(range.end ?? size - 1, size - 1);
         return { start: range.start, end, length: end - range.start + 1 };
     });
@@ -199,7 +195,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                 Effect.serviceOption(HttpServerRequest.HttpServerRequest).pipe(
                     Effect.map(Option.flatMap(HttpServerRequest.toURL)),
                     Effect.map(Option.flatMap((base) => Result.getSuccess(Url.fromString(stated, base)))),
-                    Effect.flatMap(Effect.fromOption(() => StorageError.of({ reason: { _tag: 'Unavailable' }, operation: 'endpoint', cause }))),
+                    Effect.flatMap(Effect.fromOption(() => StorageError.of({ _tag: 'Unavailable' }, 'endpoint')(cause))),
                 ),
         });
         const sign = Effect.fnUntraced(function* (target: StorageRequest, options: SignOptions = {}) {
@@ -227,7 +223,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
             const location = pipe(new URL(at.origin), Url.setPathname(`${at.pathname.endsWith('/') ? at.pathname : `${at.pathname}/`}${encoded}`), Url.setUrlParams({ ...query, 'X-Amz-Expires': `${expires}` }));
             const { url } = yield* Effect.tryPromise({
                 try: () => signer.sign(location, { method: target.method, headers: { ...headers, ...signed }, aws: { signQuery: true, allHeaders: true } }),
-                catch: (cause) => StorageError.of({ reason: { _tag: 'Unavailable' }, operation: 'sign', key: target.key, cause }),
+                catch: StorageError.of({ _tag: 'Unavailable' }, 'sign', target.key),
             });
             return Signed.make({ url, headers });
         });

@@ -14,7 +14,7 @@ import {
     type ServiceInputTypes,
     type ServiceOutputTypes,
 } from '@aws-sdk/client-s3';
-import { Array, ByteSize, Config, DateTime, Effect, Match, Option, Record, Redacted, type Scope, Stream, UndefinedOr } from 'effect';
+import { Array, ByteSize, Config, DateTime, Effect, Option, Predicate, type Record, Redacted, type Scope, Stream, UndefinedOr } from 'effect';
 import { isSha256Base64 } from 'partial-content';
 import { s3Store } from 'partial-content/s3';
 import { StorageError } from '#/error';
@@ -36,47 +36,35 @@ interface S3Config {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const S3_BATCH_LIMIT = 1000;
-const ACCESS_DENIED_CODES: ReadonlySet<string> = new Set(['AccessDenied', 'AccountProblem', 'AllAccessDisabled', 'ExpiredToken', 'InvalidAccessKeyId', 'SignatureDoesNotMatch']);
-const THROTTLED_CODES: ReadonlySet<string> = new Set(['ProvisionedThroughputExceededException', 'RequestThrottled', 'RequestThrottledException', 'SlowDown', 'ThrottlingException', 'TooManyRequests', 'TooManyRequestsException']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const s3Reason = ({ name, status, throttling = false, headers }: { readonly name?: string | undefined; readonly status?: number | undefined; readonly throttling?: boolean | undefined; readonly headers?: Record.ReadonlyRecord<string, string> | undefined }): StorageError['reason'] =>
-    Match.value({ name, status, throttling }).pipe(
-        Match.when({ name: 'NoSuchBucket' }, () => ({ _tag: 'Unavailable' as const })),
-        Match.when({ name: 'KeyTooLongError' }, () => ({ _tag: 'InvalidKey' as const })),
-        Match.whenOr({ status: 404 }, { name: 'NotFound' }, { name: 'NoSuchKey' }, { name: 'NoSuchUpload' }, () => ({ _tag: 'NotFound' as const })),
-        Match.whenOr({ status: 412 }, { name: 'PreconditionFailed' }, { name: 'ConditionalRequestConflict' }, () => ({ _tag: 'PreconditionFailed' as const })),
-        Match.when(
-            (input) => input.status === 401 || input.status === 403 || (input.name !== undefined && ACCESS_DENIED_CODES.has(input.name)),
-            () => ({ _tag: 'AccessDenied' as const }),
-        ),
-        Match.whenOr({ status: 416 }, { name: 'InvalidRange' }, () => ({ _tag: 'Unsupported' as const, detail: 'range is unsatisfiable' })),
-        Match.when(
-            (input) => input.status === 429 || input.status === 503 || input.throttling || (input.name !== undefined && THROTTLED_CODES.has(input.name)),
-            () => {
-                const rawRetry = headers === undefined ? undefined : Record.toEntries(headers).find(([header]) => header.toLowerCase() === 'retry-after')?.[1];
-                return { _tag: 'Throttled' as const, retryAfter: ObjectStorage.retryAfter(rawRetry) };
-            },
-        ),
-        Match.orElse(() => ({ _tag: 'Unavailable' as const })),
-    );
-const s3Error =
-    (operation: StorageError['operation'], key?: string) =>
-    (cause: unknown): StorageError => {
-        const s3 = cause instanceof S3ServiceException ? cause : undefined;
-        return StorageError.of({
-            reason: s3Reason({
-                name: Error.isError(cause) ? cause.name : undefined,
-                status: s3?.$metadata.httpStatusCode,
-                throttling: s3?.$retryable?.throttling,
-                headers: s3?.$response?.headers,
-            }),
-            operation,
-            ...(key === undefined ? {} : { key }),
-            cause,
-        });
-    };
+const fail = StorageError.classify(
+    {
+        NoSuchBucket: 'Unavailable',
+        KeyTooLongError: 'InvalidKey',
+        NotFound: 'NotFound',
+        NoSuchKey: 'NotFound',
+        NoSuchUpload: 'NotFound',
+        PreconditionFailed: 'PreconditionFailed',
+        ConditionalRequestConflict: 'PreconditionFailed',
+        InvalidRange: 'RangeNotSatisfiable',
+        AccessDenied: 'AccessDenied',
+        AccountProblem: 'AccessDenied',
+        AllAccessDisabled: 'AccessDenied',
+        ExpiredToken: 'AccessDenied',
+        InvalidAccessKeyId: 'AccessDenied',
+        SignatureDoesNotMatch: 'AccessDenied',
+        ProvisionedThroughputExceededException: 'Throttled',
+        RequestThrottled: 'Throttled',
+        RequestThrottledException: 'Throttled',
+        SlowDown: 'Throttled',
+        ThrottlingException: 'Throttled',
+        TooManyRequests: 'Throttled',
+        TooManyRequestsException: 'Throttled',
+    },
+    (cause) => (cause instanceof S3ServiceException ? { status: cause.$metadata.httpStatusCode, code: cause.name, headers: cause.$response?.headers } : { code: Predicate.hasProperty(cause, 'Code') && Predicate.isString(cause.Code) ? cause.Code : undefined }),
+);
 const objectInfo = (
     key: string,
     data: {
@@ -131,7 +119,7 @@ const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters
         (opened) => Effect.sync(() => opened.destroy()),
     );
     const send = <Input extends ServiceInputTypes, Output extends ServiceOutputTypes>(operation: StorageError['operation'], command: $Command<Input, Output, S3ClientResolvedConfig, ServiceInputTypes, ServiceOutputTypes>, key?: string) =>
-        Effect.tryPromise({ try: (abortSignal) => client.send(command, { abortSignal }), catch: s3Error(operation, key) });
+        Effect.tryPromise({ try: (abortSignal) => client.send(command, { abortSignal }), catch: fail(operation, key) });
     const head = (key: string) =>
         send('head', new HeadObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED' }), key).pipe(
             Effect.map((result) => Option.some(objectInfo(key, result))),
@@ -147,14 +135,14 @@ const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters
             const info = objectInfo(key, result.ContentRange === undefined ? result : { ...result, ChecksumSHA256: undefined });
             return yield* Option.fromUndefinedOr(result.Body).pipe(
                 Option.match({
-                    onNone: () => ((result.ContentLength ?? 0) > 0 ? StorageError.of({ reason: { _tag: 'Unavailable' }, operation: 'get', key }) : Effect.succeed(ObjectStorage.read(info, Stream.empty))),
+                    onNone: () => ((result.ContentLength ?? 0) > 0 ? StorageError.of({ _tag: 'Unavailable' }, 'get', key)() : Effect.succeed(ObjectStorage.read(info, Stream.empty))),
                     onSome: (body) =>
                         Effect.succeed(
                             ObjectStorage.read(
                                 info,
                                 Stream.fromReadableStream<Uint8Array, StorageError>({
                                     evaluate: () => body.transformToWebStream(),
-                                    onError: s3Error('get', key),
+                                    onError: fail('get', key),
                                 }),
                             ),
                         ),
@@ -200,13 +188,7 @@ const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters
                     yield* Option.fromUndefinedOr(failed).pipe(
                         Option.match({
                             onNone: () => Effect.void,
-                            onSome: (entry) =>
-                                StorageError.of({
-                                    reason: s3Reason({ name: entry.Code }),
-                                    operation: 'delete',
-                                    ...(entry.Key === undefined ? {} : { key: entry.Key }),
-                                    cause: result.Errors,
-                                }),
+                            onSome: (entry) => fail('delete', entry.Key)(entry),
                         }),
                     );
                 }),
@@ -239,7 +221,7 @@ const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters
         }),
         list: ({ prefix, delimiter, limit } = {}) =>
             Effect.abortSignal.pipe(
-                Effect.map((abortSignal) => Stream.fromAsyncIterable(paginateListObjectsV2({ client, stopOnSameToken: true, ...(limit === undefined ? {} : { pageSize: Math.min(limit, S3_BATCH_LIMIT) }) }, { Bucket: bucket, Prefix: prefix, Delimiter: delimiter }, { abortSignal }), s3Error('list', prefix))),
+                Effect.map((abortSignal) => Stream.fromAsyncIterable(paginateListObjectsV2({ client, stopOnSameToken: true, ...(limit === undefined ? {} : { pageSize: Math.min(limit, S3_BATCH_LIMIT) }) }, { Bucket: bucket, Prefix: prefix, Delimiter: delimiter }, { abortSignal }), fail('list', prefix))),
                 Stream.unwrap,
                 Stream.map((page) => [...(page.Contents ?? []).flatMap((item) => (item.Key === undefined ? [] : [{ _tag: 'Object' as const, info: objectInfo(item.Key, item) }])), ...(page.CommonPrefixes ?? []).flatMap((item) => (item.Prefix === undefined ? [] : [{ _tag: 'Prefix' as const, prefix: item.Prefix }]))]),
                 Stream.flattenIterable,

@@ -33,25 +33,7 @@ const NextPageToken = Schema.Struct({ pageToken: Schema.NonEmptyString });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const gcsError =
-    (operation: StorageError['operation'], key?: string) =>
-    (cause: unknown): StorageError => {
-        const gaxiosCode = cause instanceof GaxiosError ? (cause.status ?? cause.response?.status ?? cause.code) : undefined;
-        const raw = gaxiosCode ?? (Error.isError(cause) && Predicate.hasProperty(cause, 'code') ? cause.code : undefined);
-        const code = Predicate.isNumber(raw) || Predicate.isString(raw) ? Number(raw) : undefined;
-        const reason: StorageError['reason'] = Match.value(code).pipe(
-            Match.when(404, () => ({ _tag: 'NotFound' as const })),
-            Match.when(412, () => ({ _tag: 'PreconditionFailed' as const })),
-            Match.when(416, () => ({ _tag: 'Unsupported' as const, detail: 'range is unsatisfiable' })),
-            Match.whenOr(401, 403, () => ({ _tag: 'AccessDenied' as const })),
-            Match.whenOr(429, 503, () => ({
-                _tag: 'Throttled' as const,
-                retryAfter: ObjectStorage.retryAfter(cause instanceof GaxiosError ? cause.response?.headers.get('retry-after') : undefined),
-            })),
-            Match.orElse(() => ({ _tag: 'Unavailable' as const })),
-        );
-        return StorageError.of({ reason, operation, ...(key === undefined ? {} : { key }), cause });
-    };
+const fail = StorageError.classify({}, (cause) => (cause instanceof GaxiosError ? { status: cause.status ?? cause.response?.status, headers: cause.response?.headers } : { status: Predicate.hasProperty(cause, 'code') && Predicate.isNumber(cause.code) ? cause.code : undefined }));
 const fileInfo = (key: string, metadata: ObjectMetadata, digestMetadataKey?: string) => {
     const custom = metadata.metadata === undefined ? undefined : Record.filter(metadata.metadata, Predicate.isString);
     const digest = digestMetadataKey === undefined ? undefined : custom?.[digestMetadataKey];
@@ -71,11 +53,11 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
     const storage = config.storage ?? (yield* Effect.sync(() => new Storage(config.options)));
     const bucket = storage.bucket(config.bucket);
     const head: Backend['head'] = (key) =>
-        Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: gcsError('head', key) }).pipe(
+        Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: fail('head', key) }).pipe(
             Effect.map(([metadata]) => Option.some(fileInfo(key, metadata, config.digestMetadataKey))),
             Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
         );
-    const deleteOne: Backend['delete'] = (key) => Effect.tryPromise({ try: () => bucket.file(key).delete({ ignoreNotFound: true }), catch: gcsError('delete', key) }).pipe(Effect.asVoid);
+    const deleteOne: Backend['delete'] = (key) => Effect.tryPromise({ try: () => bucket.file(key).delete({ ignoreNotFound: true }), catch: fail('delete', key) }).pipe(Effect.asVoid);
     const backend: Backend = {
         objects: gcsStore({
             storage: {
@@ -112,23 +94,22 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
         }),
         head,
         get: Effect.fnUntraced(function* (key, options = {}) {
-            const [metadata] = yield* Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: gcsError('get', key) });
+            const [metadata] = yield* Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: fail('get', key) });
             const info = fileInfo(key, metadata, config.digestMetadataKey);
-            yield* options.ifMatch !== undefined && options.ifMatch !== '*' && info.etag !== options.ifMatch ? StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key }) : Effect.void;
+            yield* options.ifMatch !== undefined && options.ifMatch !== '*' && info.etag !== options.ifMatch ? StorageError.of({ _tag: 'PreconditionFailed' }, 'get', key)() : Effect.void;
             const range = options.range === undefined ? Option.none() : Option.some(yield* ObjectStorage.clampRange(key, options.range, info.size));
             const pinned = metadata.generation === undefined ? bucket.file(key) : bucket.file(key, { generation: metadata.generation });
             const readOptions = Option.match(range, { onNone: () => ({}), onSome: ({ start, end }) => ({ start, end }) });
             const reported = Option.match(range, { onNone: () => info, onSome: ({ length }) => ({ ...info, size: ByteSize.bytes(length) }) });
             const onStreamError = (cause: unknown): StorageError => {
-                const error = gcsError('get', key)(cause);
-                return options.ifMatch !== undefined && metadata.generation !== undefined && error.reason._tag === 'NotFound' ? StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'get', key, cause }) : error;
+                const error = fail('get', key)(cause);
+                return options.ifMatch !== undefined && metadata.generation !== undefined && error.reason._tag === 'NotFound' ? StorageError.of({ _tag: 'PreconditionFailed' }, 'get', key)(cause) : error;
             };
             return ObjectStorage.read(reported, Stream.fromAsyncIterable<Uint8Array, StorageError>(pinned.createReadStream({ decompress: false, ...readOptions }), onStreamError));
         }),
         put: Effect.fnUntraced(function* (key, body, options = {}) {
-            const current =
-                options.ifMatch === undefined ? undefined : (yield* Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: gcsError('put', key) }).pipe(Effect.catchReason('StorageError', 'NotFound', () => StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key }))))[0];
-            yield* options.ifMatch !== undefined && ((options.ifMatch !== '*' && current?.etag !== options.ifMatch) || current?.generation === undefined) ? StorageError.of({ reason: { _tag: 'PreconditionFailed' }, operation: 'put', key }) : Effect.void;
+            const current = options.ifMatch === undefined ? undefined : (yield* Effect.tryPromise({ try: () => bucket.file(key).getMetadata(), catch: fail('put', key) }).pipe(Effect.catchReason('StorageError', 'NotFound', StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key))))[0];
+            yield* options.ifMatch !== undefined && ((options.ifMatch !== '*' && current?.etag !== options.ifMatch) || current?.generation === undefined) ? StorageError.of({ _tag: 'PreconditionFailed' }, 'put', key)() : Effect.void;
             const preconditionOpts: PreconditionOptions | undefined = Match.value({
                 generation: current?.generation,
                 metageneration: current?.metageneration,
@@ -154,9 +135,9 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                             ...(options.metadata === undefined ? {} : { metadata: { ...options.metadata } }),
                         },
                     }),
-                catch: gcsError('put', key),
+                catch: fail('put', key),
             });
-            return file.metadata.etag !== undefined || file.metadata.size !== undefined ? fileInfo(key, file.metadata, config.digestMetadataKey) : yield* head(key).pipe(Effect.flatMap(Effect.fromOption(() => StorageError.of({ reason: { _tag: 'Unavailable' }, operation: 'put', key }))));
+            return file.metadata.etag !== undefined || file.metadata.size !== undefined ? fileInfo(key, file.metadata, config.digestMetadataKey) : yield* head(key).pipe(Effect.flatMap(Effect.fromOption(() => StorageError.of({ _tag: 'Unavailable' }, 'put', key)())));
         }),
         delete: deleteOne,
         deleteMany: (keys) => Effect.forEach(keys, deleteOne, { concurrency: 16, discard: true }),
@@ -168,7 +149,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                         ...(options.contentType === undefined ? {} : { contentType: options.contentType }),
                         ...(options.metadata === undefined ? {} : { metadata: { ...options.metadata } }),
                     }),
-                catch: gcsError('copy', destinationKey),
+                catch: fail('copy', destinationKey),
             });
             const metadata = Schema.decodeUnknownOption(CopyResource)(apiResponse).pipe(
                 Option.map((body) => ('data' in body ? body.data.resource : body.resource)),
@@ -197,7 +178,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                                 ...(limit === undefined ? {} : { maxResults: Math.min(limit, 1000) }),
                                 ...(pageToken === undefined ? {} : { pageToken }),
                             }),
-                        catch: gcsError('list', prefix),
+                        catch: fail('list', prefix),
                     });
                     const objects: readonly ListEntry[] = files.map((file) => ({ _tag: 'Object', info: fileInfo(file.name, file.metadata, config.digestMetadataKey) }));
                     const prefixes: readonly ListEntry[] = Option.match(Schema.decodeUnknownOption(ListPrefixes)(apiResponse), {
@@ -209,7 +190,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                 }),
             ),
         sign: Effect.fnUntraced(function* (target, options = {}) {
-            yield* target._tag === 'GetObject' || target._tag === 'PutObject' ? Effect.void : StorageError.of({ reason: { _tag: 'Unsupported', detail: `GCS V4 signing does not support ${target._tag}` }, operation: 'sign', key: target.key });
+            yield* target._tag === 'GetObject' || target._tag === 'PutObject' ? Effect.void : StorageError.of({ _tag: 'Unsupported' }, 'sign', target.key)();
             const duration = yield* ObjectStorage.signExpiry(target.key, options.expiresIn);
             const now = yield* DateTime.now;
             const accessibleAt = DateTime.toDateUtc(now);
@@ -235,7 +216,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
                         ...(contentType === undefined ? {} : { contentType }),
                         ...(isPut ? { extensionHeaders } : {}),
                     }),
-                catch: gcsError('sign', target.key),
+                catch: fail('sign', target.key),
             });
             return ObjectStorage.Signed.make({ url, headers });
         }),
