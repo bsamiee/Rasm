@@ -41,7 +41,6 @@ type Expansion = Data.TaggedEnum<{
     Expanded: { readonly fields: readonly Field[]; readonly exact: boolean; readonly refusals: readonly Origin[] };
     Refused: { readonly origin: Origin };
 }>;
-const { Expanded, Refused, $is, $match } = Data.taggedEnum<Expansion>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -632,7 +631,7 @@ const positional = (part: WordPart): boolean => (part.type === 'ParamExp' ? part
 const only = (expansion: Expansion): Option.Option<Field> => (expansion._tag === 'Expanded' ? Option.map(Option.liftPredicate(expansion.fields, Predicate.isTupleOf(1)), Array.headNonEmpty) : Option.none());
 const text = (expansion: Expansion): Option.Option<string> => (expansion._tag === 'Expanded' && expansion.exact ? Option.flatMap(only(expansion), (field) => field.text) : Option.none());
 const binding = (expansion: Expansion): Binding =>
-    $match(expansion, {
+    Expansion.$match(expansion, {
         Refused: ({ origin }) => Binding.Unknown({ origins: HashSet.make(origin) }),
         Expanded: (held) =>
             Binding.from(
@@ -664,7 +663,7 @@ const expand = (
     const kept = zsh && Option.exists(braces(word), ({ parts }) => parts.some((part) => part.type === 'BraceExp'));
     const opaque = { fields: [Field.unknown(Origin.Braces())], exact: false };
     return Option.match(site.braces ? alternate(Option.getOrElse(braces(word), () => word).parts, { dialect, split: braces }, choose) : Option.some([word.parts]), {
-        onNone: () => ({ expansion: Expanded({ ...opaque, refusals: [] }), scope }),
+        onNone: () => ({ expansion: Expansion.Expanded({ ...opaque, refusals: [] }), scope }),
         onSome: (alternatives) => {
             const [next, words] = Array.mapAccum(alternatives, scope, (from, parts) => {
                 const [to, chunks] = expandParts(parts, from, frame, true);
@@ -687,15 +686,15 @@ const expand = (
                 Option.map(Struct.get('origin')),
             );
             const refused = Option.orElse(certain, () => Option.liftPredicate(Origin.Ambiguous(), () => site.sole && exact && fields.length !== 1));
-            const expanded = Expanded({
+            const expanded = Expansion.Expanded({
                 ...(kept && words.some(({ chunks }) => chunks.some((chunk) => Chunk.$is('Break')(chunk) || (Chunk.$is('Items')(chunk) && chunk.items.length > 1))) ? opaque : { fields, exact }),
                 refusals: [...refusals.map(({ origin }) => origin), ...(site.sole && !exact ? [Origin.Ambiguous()] : [])],
             });
-            return { expansion: Option.match(refused, { onNone: () => expanded, onSome: (origin) => Refused({ origin }) }), scope: next };
+            return { expansion: Option.match(refused, { onNone: () => expanded, onSome: (origin) => Expansion.Refused({ origin }) }), scope: next };
         },
     });
 };
-const Expansion = { Expanded, Refused, $is, $match, expand, text, binding, matches };
+const Expansion = Object.assign(Data.taggedEnum<Expansion>(), { expand, text, binding, matches });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -13,22 +13,15 @@ type Binding = Data.TaggedEnum<{
     Listed: { readonly items: readonly string[] };
     Unknown: { readonly origins: HashSet.HashSet<Origin> };
 }>;
-const { Unset, Known, Listed, Unknown, $is, $match } = Data.taggedEnum<Binding>();
-const Binding = {
-    Unset,
-    Known,
-    Listed,
-    Unknown,
-    $is,
-    $match,
+const Binding = Object.assign(Data.taggedEnum<Binding>(), {
     from: (text: Option.Option<string>, origins?: Iterable<Origin>): Binding =>
         Option.match(text, {
-            onNone: () => Unknown({ origins: Option.match(Option.fromUndefinedOr(origins), { onNone: HashSet.empty, onSome: (given) => (HashSet.isHashSet(given) ? given : HashSet.fromIterable(given)) }) }),
-            onSome: (value) => Known({ value }),
+            onNone: () => Binding.Unknown({ origins: Option.match(Option.fromUndefinedOr(origins), { onNone: HashSet.empty, onSome: (given) => (HashSet.isHashSet(given) ? given : HashSet.fromIterable(given)) }) }),
+            onSome: (value) => Binding.Known({ value }),
         }),
     known: (held: Binding): Option.Option<string> => (held._tag === 'Known' ? Option.some(held.value) : Option.none()),
     origins: (held: Binding): HashSet.HashSet<Origin> => (held._tag === 'Unknown' ? held.origins : literal),
-};
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
