@@ -16,8 +16,8 @@ type Step = readonly [Scope, readonly Chunk[]];
 type Alternatives = Option.Option<readonly (readonly WordPart[])[]>;
 type Operator = (exp: ParamExp, carry: Carry, frame: Frame, plain: boolean) => Carry;
 type Splitting = { readonly fields: readonly Draft[]; readonly current: Draft; readonly started: boolean; readonly spaced: boolean; readonly after: boolean; readonly exact: boolean };
-type Site = { readonly braces: boolean; readonly split: boolean; readonly single: boolean; readonly sole: boolean; readonly tilde: boolean; readonly colons: boolean; readonly named: boolean; readonly heredoc: Option.Option<boolean>; readonly glob: Option.Option<ReturnType<typeof Field.matching>> };
-type Frame = { readonly dialect: Dialect; readonly zsh: boolean; readonly site: Site; readonly patterns: Site; readonly quoted: boolean; readonly result: boolean; readonly secret: (part: WordPart) => boolean };
+type Site = { readonly braces: boolean; readonly split: boolean; readonly single: boolean; readonly sole: boolean; readonly tilde: boolean; readonly colons: boolean; readonly named: boolean; readonly heredoc: Option.Option<boolean>; readonly glob: Option.Option<Option.Option.Value<Field['matching']>['_tag']> };
+type Frame = { readonly dialect: Dialect; readonly zsh: boolean; readonly site: Site; readonly quoted: boolean; readonly result: boolean; readonly secret: (part: WordPart) => boolean };
 type Carry = { readonly value: Parameter; readonly scope: Scope; readonly splice: Option.Option<readonly Chunk[]> };
 type Draft = { readonly segments: readonly Segment[]; readonly certain: boolean };
 type Braces = { readonly dialect: Dialect; readonly split: (node: Word | DblQuoted) => Option.Option<Word> };
@@ -46,14 +46,13 @@ type Expansion = Data.TaggedEnum<{
 
 // --- [CONTEXT]
 
-const place = (role: Role, dialect: Dialect): Site => {
-    const { options, variant } = dialect;
+const place = (role: Role, { options, variant }: Dialect): Site => {
     const single: Site = { braces: false, split: false, single: true, sole: false, tilde: true, colons: false, named: false, heredoc: Option.none(), glob: Option.none() };
     return Match.value(role).pipe(
-        Match.when('Argument', (): Site => ({ ...single, braces: options.braceexpand, split: true, single: false, named: variant === LangVariant.LangBash && !options.posix, glob: Option.some(Field.matching(dialect, true)) })),
-        Match.when('Redirect', (): Site => ({ ...single, braces: options.braceexpand, split: !options.posix, single: false, sole: !(variant === LangVariant.LangZsh && options.multios), glob: options.posix ? Option.none() : Option.some(Field.matching(dialect, true)) })),
+        Match.when('Argument', (): Site => ({ ...single, braces: options.braceexpand, split: true, single: false, named: variant === LangVariant.LangBash && !options.posix, glob: Option.some('Paths') })),
+        Match.when('Redirect', (): Site => ({ ...single, braces: options.braceexpand, split: !options.posix, single: false, sole: !options.multios, glob: options.posix ? Option.none() : Option.some('Paths') })),
         Match.when('Assignment', () => ({ ...single, colons: true })),
-        Match.when('Pattern', (): Site => ({ ...single, glob: Option.some(Field.matching(dialect, false)) })),
+        Match.when('Pattern', (): Site => ({ ...single, glob: Option.some('Strings') })),
         Match.when('Operand', () => single),
         Match.when('Heredoc', () => ({ ...single, tilde: false, heredoc: Option.some(true) })),
         Match.when('VerbatimHeredoc', () => ({ ...single, tilde: false, heredoc: Option.some(false) })),
@@ -196,9 +195,9 @@ const expandPattern = (word: Word | null | undefined, carry: Carry, frame: Frame
     Option.match(Option.fromNullishOr(word), {
         onNone: () => [carry, Option.none()],
         onSome: ({ parts }) => {
-            const within = { ...frame, site: frame.patterns, quoted: false, result: false };
+            const within = { ...frame, site: place('Pattern', frame.dialect), quoted: false, result: false };
             const [scope, chunks] = expandParts(parts, carry.scope, within, true);
-            return [{ ...carry, scope, value: carry.value.refuse(...chunks.filter(Chunk.$is('Refusal'))) }, Option.some(settle(gather(chunks), within))];
+            return [{ ...carry, scope, value: carry.value.refuse(...chunks.filter(Chunk.$is('Refusal'))) }, Option.some(Field.fromSegments(gather(chunks).segments, frame.dialect, within.site.glob))];
         },
     });
 const keep: Operator = (_, carry) => carry;
@@ -615,14 +614,6 @@ const equate = (draft: Draft, { site, dialect }: Frame): readonly [Draft, readon
             },
         }),
     );
-const settle = ({ segments }: Draft, { site }: Frame): Field => {
-    const active = segments.flatMap((segment) => (segment._tag === 'Text' && segment.glob ? [segment.text] : [])).join('');
-    return Field.fromSegments(
-        segments,
-        Option.flatMap(site.glob, (read) => read(active)),
-    );
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const quotes = (part: WordPart) => (part.type === 'SglQuoted' && !part.dollar && part.value === '') || (part.type === 'DblQuoted' && Array.isReadonlyArrayEmpty(part.parts));
@@ -658,7 +649,7 @@ const expand = (
     const secret = options?.secret ?? Function.constFalse;
     const zsh = dialect.variant === LangVariant.LangZsh;
     const site = place(role, dialect);
-    const frame: Frame = { dialect, zsh, site, patterns: place('Pattern', dialect), quoted: Option.isSome(site.heredoc), result: false, secret };
+    const frame: Frame = { dialect, zsh, site, quoted: Option.isSome(site.heredoc), result: false, secret };
     const kept = zsh && Option.exists(braces(word), ({ parts }) => parts.some((part) => part.type === 'BraceExp'));
     const opaque = { fields: [Field.unknown(Origin.Braces())], exact: false };
     return Option.match(site.braces ? alternate(Option.getOrElse(braces(word), () => word).parts, { dialect, split: braces }, choose) : Option.some([word.parts]), {
@@ -676,7 +667,7 @@ const expand = (
                 const equated = made.fields.map((draft) => equate(draft, frame));
                 return [to, { exact: made.exact, fields: kept && Array.isReadonlyArrayEmpty(equated) ? [{ ...blank, certain: true }] : equated.map(([draft]) => draft), chunks: [...chunks, ...equated.flatMap(([, refusals]) => refusals)] }] as const;
             });
-            const fields = words.flatMap((made) => made.fields.map((draft) => settle(draft, frame)));
+            const fields = words.flatMap((made) => made.fields.map((draft) => Field.fromSegments(draft.segments, dialect, site.glob)));
             const exact = words.every((made) => made.exact) && !fields.some(Struct.get('isPathGlob'));
             const unmatched = Array.filterMap(fields, Filter.fromPredicateOption(Struct.get('refusedGlob'))).map((origin) => ({ origin, certain: false }));
             const refusals = [...words.flatMap(({ chunks }) => chunks.filter(Chunk.$is('Refusal'))), ...unmatched];

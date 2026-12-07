@@ -141,40 +141,39 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         return new Field({ pieces: [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((piece) => piece._tag !== 'Text' || piece.text !== ''), matching: Option.none() });
     }
 
-    static fromSegments(segments: readonly SegmentInput[], matching: Option.Option<(pattern: Option.Option<string>) => Matching>): Field {
+    static fromSegments(segments: readonly SegmentInput[], { options, variant }: Dialect, glob: Option.Option<Matching['_tag']>): Field {
+        const zsh = variant === LangVariant.LangZsh;
+        const paths = Option.contains(glob, 'Paths');
+        const active = segments.flatMap((segment) => (segment._tag === 'Text' && segment.glob ? [segment.text] : [])).join('');
+        const globbed = Option.isSome(glob) && (!paths || options.glob) && (zsh ? /[*?(]|\[.+\]/su : /[*?]|\[.+\]/su).test(active);
         const pieces = segments.map(
             Match.type<SegmentInput>().pipe(
                 Match.when({ _tag: 'Unknown' }, ({ origin }) => Piece.Unknown({ origin })),
                 Match.when({ secret: true }, ({ text }) => Piece.Secret({ text: Redacted.make(text) })),
-                Match.when({ glob: true }, ({ text }) => (Option.isSome(matching) ? Piece.Wild({ text }) : Piece.Text({ text }))),
+                Match.when({ glob: true }, ({ text }) => (globbed ? Piece.Wild({ text }) : Piece.Text({ text }))),
                 Match.orElse(({ text }) => Piece.Text({ text })),
             ),
         );
-        const pattern = pipe(pieces.map(Piece.$match({ Text: ({ text }) => Option.some(Glob.escape(text)), Wild: ({ text }) => Option.some(text.replaceAll(/[{}]/gu, globalThis.String.raw`\$&`)), Secret: () => Option.none(), Unknown: () => Option.none() })), Option.all, Option.map(Array.join('')));
-        return new Field({ pieces, matching: Option.map(matching, (compile) => compile(pattern)) });
-    }
-
-    static matching({ options, variant }: Dialect, paths: boolean) {
-        const zsh = variant === LangVariant.LangZsh;
-        const magic = zsh ? /[*?(]|\[.+\]/su : /[*?]|\[.+\]/su;
-        const beyond = options.extendedglob ? /[()|^#~]|\*{3}/u : /[()|]|\*{3}/u;
-        const stars = zsh ? /\\[\s\S]|\*{2,}(?!\/)/gu : /\\[\s\S]|\*{2,}/gu;
+        const pattern = pipe(
+            pieces.map(Piece.$match({ Text: ({ text }) => Option.some(Glob.escape(text)), Wild: ({ text }) => Option.some(text.replaceAll(/[{}]/gu, globalThis.String.raw`\$&`)), Secret: () => Option.none(), Unknown: () => Option.none() })),
+            Option.all,
+            Option.map(Array.join('')),
+            Option.filter(() => !(options.nocaseglob || (zsh && (options.extendedglob ? /[()|^#~]|\*{3}/u : /[()|]|\*{3}/u).test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./u.test(active)))),
+        );
         const policies = [[options.nomatch, 'Refused'] as const, [options.nullglob, 'Dropped'] as const];
         const unmatched = Option.match(
             Array.findFirst(zsh ? policies.toReversed() : policies, ([set]) => set),
             { onNone: () => 'Kept' as const, onSome: ([, policy]) => policy },
         );
-        const fold = (pattern: string) => (zsh || !options.globstar ? pattern.replaceAll(stars, (found) => (found.startsWith('\\') ? found : '*')) : pattern);
-        return (active: string) =>
-            Option.liftPredicate(
-                (pattern: Option.Option<string>): Matching => {
-                    const glob = Option.filter(pattern, () => !(options.nocaseglob || (zsh && beyond.test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./u.test(active))));
-                    return paths
-                        ? Matching.Paths({ glob: Option.map(glob, (text) => Glob.make(fold(text), { dot: options.dotglob })), unmatched })
-                        : Matching.Strings({ glob: Option.map(glob, (text) => Glob.make(text.replaceAll('/', separator), { dot: true })) });
-                },
-                () => (!paths || options.glob) && magic.test(active),
-            );
+        const stars = zsh ? /\\[\s\S]|\*{2,}(?!\/)/gu : /\\[\s\S]|\*{2,}/gu;
+        const matching = Option.filter(glob, () => globbed).pipe(
+            Option.map(() =>
+                paths
+                    ? Matching.Paths({ glob: Option.map(pattern, (text) => Glob.make(zsh || !options.globstar ? text.replaceAll(stars, (found) => (found.startsWith('\\') ? found : '*')) : text, { dot: options.dotglob })), unmatched })
+                    : Matching.Strings({ glob: Option.map(pattern, (text) => Glob.make(text.replaceAll('/', separator), { dot: true })) }),
+            ),
+        );
+        return new Field({ pieces, matching });
     }
 }
 
