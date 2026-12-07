@@ -388,9 +388,10 @@ class Sftp extends Data.Class<{ readonly subject: string; readonly path: Path.Pa
                     const checkDirectory = Effect.scoped(this.openDirRaw(remotePath)).pipe(
                         Effect.when(Effect.succeed(wantRead)),
                         Effect.andThen(Effect.when(SshError.of({ _tag: 'Sftp', code: SshError.sftpStatus.permissionDenied, detail: `directory not writable: ${remotePath}` }, this.subject)(), Effect.succeed(wantWrite && info.mode !== 0 && (info.mode & 0o222) === 0))),
+                        Effect.asVoid,
                     );
-                    const checkFile = Effect.scoped(this.openRaw(remotePath, (wantRead ? flags.read : 0) | (wantWrite ? flags.write : 0)));
-                    yield* Effect.when(Effect.asVoid(info.type === 'Directory' ? checkDirectory : Effect.asVoid(checkFile)), Effect.succeed(wantRead || wantWrite));
+                    const checkFile = Effect.scoped(this.openRaw(remotePath, (wantRead ? flags.read : 0) | (wantWrite ? flags.write : 0))).pipe(Effect.asVoid);
+                    yield* Effect.when(info.type === 'Directory' ? checkDirectory : checkFile, Effect.succeed(wantRead || wantWrite));
                 }).pipe(mapFsError('access', remotePath)),
             copy: (fromPath, toPath, options) =>
                 Effect.gen({ self: this }, function* () {
