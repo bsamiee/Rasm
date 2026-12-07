@@ -2,7 +2,8 @@ import { definePlugin, defineRule, type ESTree } from '@oxlint/plugins';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ALLOWED_STRUCT_CHAINS = new Set(['annotate', 'check', 'mapFields', 'pipe']);
+const ALLOWED_STRUCT_CHAINS = new Set(['annotate', 'check', 'mapFields']);
+const STRUCT_PRESERVING_PIPE_STEPS = new Set(['annotate', 'brand', 'check', 'encodeKeys', 'mapFields']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,16 +25,23 @@ const collectSchemaBindings = (statements: readonly ESTree.Statement[]) => {
             return [];
         }),
     );
-    const structFns = new Set(
-        valueImports
-            .filter((declaration) => declaration.source.value === 'effect/Schema')
-            .flatMap((declaration) => declaration.specifiers)
-            .flatMap((specifier) => (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && specifier.imported.type === 'Identifier' && specifier.imported.name === 'Struct' ? [specifier.local.name] : [])),
-    );
-    return { namespaces, structFns };
+    const schemaSpecifiers = valueImports.filter((declaration) => declaration.source.value === 'effect/Schema').flatMap((declaration) => declaration.specifiers);
+    const structFns = new Set(schemaSpecifiers.flatMap((specifier) => (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && specifier.imported.type === 'Identifier' && specifier.imported.name === 'Struct' ? [specifier.local.name] : [])));
+    const pipeFns = new Set(schemaSpecifiers.flatMap((specifier) => (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && specifier.imported.type === 'Identifier' && STRUCT_PRESERVING_PIPE_STEPS.has(specifier.imported.name) ? [specifier.local.name] : [])));
+    return { namespaces, structFns, pipeFns };
 };
 
-const isPlainStructSchema = (expr: ESTree.Expression, namespaces: ReadonlySet<string>, structFns: ReadonlySet<string>): boolean => {
+const isStructPreservingPipeStep = (arg: ESTree.Argument, namespaces: ReadonlySet<string>, pipeFns: ReadonlySet<string>): boolean => {
+    if (arg.type !== 'CallExpression') {
+        return false;
+    }
+    if (arg.callee.type === 'Identifier') {
+        return pipeFns.has(arg.callee.name);
+    }
+    return arg.callee.type === 'MemberExpression' && !arg.callee.computed && arg.callee.object.type === 'Identifier' && namespaces.has(arg.callee.object.name) && arg.callee.property.type === 'Identifier' && STRUCT_PRESERVING_PIPE_STEPS.has(arg.callee.property.name);
+};
+
+const isPlainStructSchema = (expr: ESTree.Expression, namespaces: ReadonlySet<string>, structFns: ReadonlySet<string>, pipeFns: ReadonlySet<string>): boolean => {
     if (expr.type !== 'CallExpression') {
         return false;
     }
@@ -47,7 +55,10 @@ const isPlainStructSchema = (expr: ESTree.Expression, namespaces: ReadonlySet<st
     if (method === 'Struct' && expr.callee.object.type === 'Identifier') {
         return namespaces.has(expr.callee.object.name);
     }
-    return ALLOWED_STRUCT_CHAINS.has(method) ? isPlainStructSchema(expr.callee.object, namespaces, structFns) : false;
+    if (method === 'pipe') {
+        return expr.arguments.every((arg) => isStructPreservingPipeStep(arg, namespaces, pipeFns)) && isPlainStructSchema(expr.callee.object, namespaces, structFns, pipeFns);
+    }
+    return ALLOWED_STRUCT_CHAINS.has(method) ? isPlainStructSchema(expr.callee.object, namespaces, structFns, pipeFns) : false;
 };
 
 const moduleVariableDeclarations = (statements: readonly ESTree.Statement[]): readonly ESTree.VariableDeclaration[] =>
@@ -62,7 +73,7 @@ const moduleVariableDeclarations = (statements: readonly ESTree.Statement[]): re
     });
 
 const collectModuleStructSchemas = (program: ESTree.Program): ReadonlySet<string> => {
-    const { namespaces, structFns } = collectSchemaBindings(program.body);
+    const { namespaces, structFns, pipeFns } = collectSchemaBindings(program.body);
     if (namespaces.size === 0 && structFns.size === 0) {
         return new Set();
     }
@@ -70,7 +81,7 @@ const collectModuleStructSchemas = (program: ESTree.Program): ReadonlySet<string
         moduleVariableDeclarations(program.body)
             .filter((declaration) => declaration.kind === 'const')
             .flatMap((declaration) => declaration.declarations)
-            .flatMap((declarator) => (declarator.id.type === 'Identifier' && declarator.init !== null && isPlainStructSchema(declarator.init, namespaces, structFns) ? [declarator.id.name] : [])),
+            .flatMap((declarator) => (declarator.id.type === 'Identifier' && declarator.init !== null && isPlainStructSchema(declarator.init, namespaces, structFns, pipeFns) ? [declarator.id.name] : [])),
     );
 };
 

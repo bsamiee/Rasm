@@ -275,7 +275,7 @@
         },
         {
             "files": ["**/libs/typescript/**/*.{ts,tsx}"],
-            "excludeFiles": ["**/tests/**", "**/*.stories.{ts,tsx}", "**/.storybook/**", "**/libs/typescript/adobe/applications/**"],
+            "excludeFiles": ["**/tests/**", "**/libs/typescript/adobe/applications/**"],
             "rules": {
                 "rasm/single-export": "error"
             }

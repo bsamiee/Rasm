@@ -30,6 +30,8 @@ const colorFunctions = named('color-function', 'Type')
 
 const isolated = (root: Root) => root.some((node) => node.type === 'rule' && node.selectors.some((selector) => /^:host\b/iu.test(selector)));
 const layered = (root: Root, result: PostcssResult) => [root, ...result.stylelint.referenceRoots].some((sheet) => sheet.some((node) => node.type === 'atrule' && /^layer$/iu.test(node.name)));
+const tokenSheet = (root: Root) =>
+    root.some((node) => node.type === 'atrule' && /^layer$/iu.test(node.name) && node.params.trim() === 'tokens' && (node.nodes?.length ?? 0) > 0) && root.every((node) => node.type === 'comment' || (node.type === 'atrule' && /^layer$/iu.test(node.name) && (node.nodes === undefined || node.params.trim() === 'tokens')));
 const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: import.meta.dirname, encoding: 'utf-8' }).trim();
 const listed = (flags: readonly string[]) =>
     execFileSync('git', ['ls-files', '-z', ...flags, '--', '*.css'], { cwd: top, encoding: 'utf-8' })
@@ -42,9 +44,13 @@ const sheets = listed(['--cached', '--others', '--exclude-standard'])
         const at = join(top, file);
         const root = parse(readFileSync(at, 'utf-8'));
         const imports = root.nodes.flatMap((node) => (node.type === 'atrule' && /^import$/iu.test(node.name) ? [resolve(dirname(at), node.params.replaceAll(/^['"]|['"].*$/gu, ''))] : []));
-        return { at, imports, owner: isolated(root) ? at : findPackageJSON(pathToFileURL(at)) };
+        return { at, imports, owner: isolated(root) ? at : findPackageJSON(pathToFileURL(at)), tokens: tokenSheet(root) };
     });
-const referenced = sheets.map(({ at, imports, owner }) => ({ files: [at], referenceFiles: sheets.filter((other) => other.owner === owner || imports.includes(other.at) || other.imports.includes(at)).map((other) => other.at) }));
+const referenced = sheets.map(({ at, imports, owner, tokens }) => ({
+    files: [at],
+    referenceFiles: sheets.filter((other) => other.owner === owner || imports.includes(other.at) || other.imports.includes(at)).map((other) => other.at),
+    ...(tokens ? { rules: { 'projectwallace/no-unused-custom-properties': null } } : {}),
+}));
 
 // --- [GATES] ---------------------------------------------------------------------------
 
