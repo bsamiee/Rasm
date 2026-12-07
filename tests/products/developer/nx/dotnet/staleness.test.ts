@@ -8,17 +8,19 @@ import { replacePath, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, type MockInstance, vi } from 'vitest';
 import { node, report, it as serverless } from '#/analyzer';
 
-const analyzer = await vi.hoisted(async () => {
+const analyzerTemp = await vi.hoisted(async () => {
     const [fs, os, path] = await Promise.all([import('node:fs'), import('node:os'), import('node:path')]);
-    return fs.mkdtempSync(path.join(os.tmpdir(), 'dotnet-package-'));
+    return fs.mkdtempDisposableSync(path.join(os.tmpdir(), 'dotnet-package-'));
 });
 
 vi.mock(import('node:url'), async (actual) => {
     const url = await actual();
-    return { ...url, fileURLToPath: (at) => url.fileURLToPath(at).replace(/^.*(?=[/\\]analyzer[/\\]dist[/\\]MsbuildAnalyzer\.dll$)/u, () => analyzer) };
+    return { ...url, fileURLToPath: (at) => url.fileURLToPath(at).replace(/^.*(?=[/\\]analyzer[/\\]dist[/\\]MsbuildAnalyzer\.dll$)/u, () => analyzerTemp.path) };
 });
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+const analyzer = analyzerTemp.path;
 
 const LIBRARY = '<Project Sdk="Microsoft.NET.Sdk" />\n';
 const REPORT = report([node('apps/App/App.csproj')]);
@@ -57,7 +59,7 @@ const predates = (files: readonly string[]) => refused(new RegExp(`MsbuildAnalyz
 const it = serverless
     .extend('packaged', { scope: 'file', auto: true }, ({}, { onCleanup }) => {
         onCleanup(() => {
-            rmSync(analyzer, { recursive: true, force: true });
+            analyzerTemp[Symbol.dispose]();
         });
         return analyzer;
     })

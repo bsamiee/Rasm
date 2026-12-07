@@ -58,15 +58,11 @@ const executeSwaps = Effect.fnUntraced(function* (raw: unknown) {
         try: () => import('node:ffi'),
         catch: (cause) => new Cause.UnknownError(cause, 'Failed to load node:ffi'),
     });
-    const library = yield* Effect.acquireRelease(
+    const library = yield* Effect.acquireDisposable(
         Effect.try({
             try: () => new DynamicLibrary(native.library),
             catch: (cause) => new Cause.UnknownError(cause, `Failed to open ${native.library}`),
         }),
-        (loaded) =>
-            Effect.sync(() => {
-                loaded.close();
-            }),
     );
     const swap = yield* Effect.try({
         try: () => library.getFunction(native.symbol, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' }),

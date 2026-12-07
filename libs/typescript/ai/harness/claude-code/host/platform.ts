@@ -307,7 +307,7 @@ function makePlatform($: EngineInterface) {
             const { body, contentType } = yield* encodeRequestBody(request);
             const stripped = Headers.remove(request.headers, 'content-length');
             const headers = { ...(contentType === undefined ? stripped : Headers.set(stripped, 'content-type', contentType)) };
-            const feed = yield* Effect.acquireRelease(
+            const feed = yield* Effect.acquireDisposable(
                 Effect.try({
                     try: () => {
                         const opened = $.http.stream(url.href, { method: request.method, headers, ...(body === undefined ? {} : { body }) }, { as: 'bytes', signal });
@@ -316,7 +316,6 @@ function makePlatform($: EngineInterface) {
                     },
                     catch: transportError,
                 }),
-                (opened) => Effect.tryPromise({ try: () => opened[Symbol.asyncDispose](), catch: transportError }).pipe(Effect.ignore),
             );
             const pieces = yield* Effect.tryPromise({ try: () => globalThis.Array.fromAsync(feed, decodeBytesPiece), catch: transportError });
             const { status, headers: responseHeaders } = yield* Effect.tryPromise({ try: () => feed.result, catch: transportError });
