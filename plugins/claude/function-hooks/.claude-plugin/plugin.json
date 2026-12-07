@@ -1,7 +1,6 @@
 {
     "name": "function-hooks",
-    "version": "0.1.1",
-    "description": "Claude Code hooks that rewrite or refuse shell commands",
+    "description": "Loads mise's bash activation into every Claude Code Bash call",
     "author": {
         "name": "Bardia Samiee"
     }

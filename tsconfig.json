@@ -51,9 +51,6 @@
             "path": "./libs/typescript/web/media"
         },
         {
-            "path": "./plugins/claude/function-hooks"
-        },
-        {
             "path": "./libs/typescript/ai/protocol/mcp"
         },
         {
