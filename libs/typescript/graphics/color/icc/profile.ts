@@ -107,7 +107,7 @@ const described = (engine: jsColorEngine.Profile, bytes: Option.Option<Uint8Arra
     const made = IccProfile.make({
         name: engine.name,
         description: engine.description,
-        version: engine.header.version ?? `${versionMajor}.0.0`,
+        version: Predicate.isString(engine.header.version) ? engine.header.version : `${versionMajor}.0.0`,
         versionMajor,
         profileClass: (engine.header.pClass ?? '').trim(),
         colorSpace: engine.colorSpace.trim(),

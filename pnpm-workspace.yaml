@@ -348,7 +348,7 @@ catalog:
 
     '@texel/color': 1.1.11 # Cusp gamut mapping, Okhsl and Okhsv over RGB gamuts
     '@types/culori': 4.0.1
-    color-space: 3.6.0 # Conformance vectors, CVD, CCT and wavelength, gamut primaries, ICC v2 profile writer
+    color-space: 3.6.0 # Conformance vectors, CVD, CCT, wavelength, illuminant whitepoints, gamut primaries, ICC v2 profile writer
     colorjs.io: 0.7.1
     culori: 4.0.2 # Spline interpolators and hue fixups
     jscolorengine: 1.7.3 # ICC profile decode, rendering intents, black point, proofing

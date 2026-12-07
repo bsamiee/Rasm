@@ -113,28 +113,11 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
             ),
         );
 
-    static readonly fromCctDuv = (cct: number, duv = 0, alpha: Color['alpha'] = 1) =>
-        sanitized(
-            'xyz-d65',
-            colorSpace['cct-duv'].xyz(cct, duv).map((value) => value / 100),
-            alpha,
-        );
+    static readonly fromCctDuv = (cct: number, duv = 0, alpha: Color['alpha'] = 1) => fromXyz100(colorSpace['cct-duv'].xyz(cct, duv), alpha);
 
-    static readonly fromWavelength = (wavelength: number, alpha: Color['alpha'] = 1) =>
-        sanitized(
-            'xyz-d65',
-            colorSpace.wavelength.xyz(wavelength).map((value) => value / 100),
-            alpha,
-        );
+    static readonly fromWavelength = (wavelength: number, alpha: Color['alpha'] = 1) => fromXyz100(colorSpace.wavelength.xyz(wavelength), alpha);
 
-    static readonly fromIlluminant = (illuminant: string, observer: 2 | 10 = 2): Option.Option<Color> =>
-        Option.map(Record.get(whitepoint[observer], illuminant), (xyz) =>
-            sanitized(
-                'xyz-d65',
-                xyz.map((value) => value / 100),
-                1,
-            ),
-        );
+    static readonly fromIlluminant = (illuminant: string, observer: 2 | 10 = 2) => Option.flatMap(Record.get(whitepoint[observer], illuminant), (xyz) => fromXyz100(xyz, 1));
 
     static readonly describe = (space: Color['space']): ColorSpace => SPACES[space];
 
@@ -167,13 +150,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     }
 
     adapt(from: Color, target: Color, method = 'Bradford'): Option.Option<Color> {
-        return Option.map(Record.get(CATs, method), ({ id }) =>
-            sanitized(
-                'xyz-d65',
-                adapt(from.toXyz100(), target.toXyz100(), this.toXyz100(), { method: id }).map((value) => value / 100),
-                this.alpha,
-            ),
-        );
+        return Option.flatMap(Record.get(CATs, method), ({ id }) => fromXyz100(adapt(from.toXyz100(), target.toXyz100(), this.toXyz100(), { method: id }), this.alpha));
     }
 
     private toXyz100(): [number, number, number] {
@@ -229,6 +206,17 @@ const register = Function.memoize((table: Record.ReadonlyRecord<string, ColorSpa
 const finite = (value: number | null | undefined): number | null => (Predicate.isNumber(value) && Number.Number.isFinite(value) ? value : null);
 
 const sanitized = (space: Color['space'], coords: readonly (number | null | undefined)[], alpha: number | null | undefined): Color => Color.make({ space, coords: [finite(coords[0]), finite(coords[1]), finite(coords[2])], alpha: alpha === null ? null : Color.clampUnit(finite(alpha) ?? 1) });
+
+const fromXyz100 = (xyz: readonly number[], alpha: Color['alpha']) =>
+    Option.map(
+        Option.liftPredicate(xyz, (values) => values.every(Number.Number.isFinite)),
+        (values) =>
+            sanitized(
+                'xyz-d65',
+                values.map((value) => value / 100),
+                alpha,
+            ),
+    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
