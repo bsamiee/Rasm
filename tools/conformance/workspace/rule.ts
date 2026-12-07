@@ -4,7 +4,7 @@ import { createConformanceRule } from '@nx/conformance';
 import { joinPathFragments, normalizePath, parseJson, type ProjectGraphProjectNode, readNxJson, type Tree } from '@nx/devkit';
 import { readModulePackageJson, readNxMigrateConfig } from '@nx/devkit/internal';
 import { Ajv } from 'ajv';
-import { Array, Cause, Effect, Formatter, Option, Predicate, pipe, Record, Result, Schema } from 'effect';
+import { Array, Cause, Effect, Formatter, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -12,7 +12,6 @@ import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config
 const FABRICATED_TAG = /^(?:technology|os|host):/iu;
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const;
 const COLLECTION_FIELDS = ['executors', 'generators'] as const;
-const REMOVED_TS_OPTIONS = ['baseUrl', 'outFile', 'importsNotUsedAsValues', 'preserveValueImports', 'suppressImplicitAnyIndexErrors'] as const;
 const TSCONFIG_FILE = /^tsconfig(?:\..+)?\.json$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -40,6 +39,21 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
     }),
 ) {}
 
+const RemovedTsOptions = Schema.Struct({
+    baseUrl: Schema.optionalKey(Schema.Unknown),
+    out: Schema.optionalKey(Schema.Unknown),
+    outFile: Schema.optionalKey(Schema.Unknown),
+    charset: Schema.optionalKey(Schema.Unknown),
+    downlevelIteration: Schema.optionalKey(Schema.Unknown),
+    importsNotUsedAsValues: Schema.optionalKey(Schema.Unknown),
+    keyofStringsOnly: Schema.optionalKey(Schema.Unknown),
+    noImplicitUseStrict: Schema.optionalKey(Schema.Unknown),
+    noStrictGenericChecks: Schema.optionalKey(Schema.Unknown),
+    preserveValueImports: Schema.optionalKey(Schema.Unknown),
+    suppressExcessPropertyErrors: Schema.optionalKey(Schema.Unknown),
+    suppressImplicitAnyIndexErrors: Schema.optionalKey(Schema.Unknown),
+});
+
 const TsConfig = Schema.Struct({
     exclude: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     compilerOptions: Schema.optionalKey(
@@ -47,11 +61,7 @@ const TsConfig = Schema.Struct({
             resolveJsonModule: Schema.optionalKey(Schema.Boolean),
             noEmit: Schema.optionalKey(Schema.Boolean),
             emitDeclarationOnly: Schema.optionalKey(Schema.Boolean),
-            baseUrl: Schema.optionalKey(Schema.Unknown),
-            outFile: Schema.optionalKey(Schema.Unknown),
-            importsNotUsedAsValues: Schema.optionalKey(Schema.Unknown),
-            preserveValueImports: Schema.optionalKey(Schema.Unknown),
-            suppressImplicitAnyIndexErrors: Schema.optionalKey(Schema.Unknown),
+            ...RemovedTsOptions.fields,
         }),
     ),
 });
@@ -124,6 +134,14 @@ const exportAndImportViolations = (tree: Tree, name: string, root: string, { exp
     ...(rawImports !== undefined && publishConfig?.imports !== undefined ? subpathSymmetryViolations(name, 'imports', rawImports, publishConfig.imports) : []),
 ];
 
+const isRedundantDistExclude = (exclude: readonly string[] | undefined): boolean => {
+    if (exclude?.length !== 1) {
+        return false;
+    }
+    const normalized = posix.normalize(normalizePath(exclude[0] ?? '')).replace(/\/+$/u, '');
+    return normalized === 'dist' || normalized === 'dist/**';
+};
+
 const tsconfigViolations = (tree: Tree, name: string, root: string) =>
     tree
         .children(root)
@@ -134,8 +152,10 @@ const tsconfigViolations = (tree: Tree, name: string, root: string) =>
                 onNone: () => [],
                 onSome: ({ exclude, compilerOptions }) => [
                     ...(compilerOptions?.resolveJsonModule === true && compilerOptions.noEmit !== true && compilerOptions.emitDeclarationOnly !== true ? [{ sourceProject: name, message: `${name} sets compilerOptions.resolveJsonModule in ${tsconfigPath} while emitting JavaScript` }] : []),
-                    ...(compilerOptions?.noEmit !== true && exclude?.length === 1 && exclude[0] === 'dist' ? [{ sourceProject: name, message: `${name} sets redundant single-element exclude ["dist"] in ${tsconfigPath}, TypeScript excludes outDir automatically` }] : []),
-                    ...REMOVED_TS_OPTIONS.filter((option) => compilerOptions?.[option] !== undefined).map((option) => ({ sourceProject: name, message: `${name} sets removed TypeScript 6 compilerOptions.${option} in ${tsconfigPath}` })),
+                    ...(compilerOptions?.noEmit !== true && isRedundantDistExclude(exclude) ? [{ sourceProject: name, message: `${name} sets redundant single-element exclude ["dist"] in ${tsconfigPath}, TypeScript excludes outDir automatically` }] : []),
+                    ...Struct.keys(RemovedTsOptions.fields)
+                        .filter((option) => compilerOptions?.[option] !== undefined)
+                        .map((option) => ({ sourceProject: name, message: `${name} sets removed TypeScript 6 compilerOptions.${option} in ${tsconfigPath}` })),
                 ],
             });
         });

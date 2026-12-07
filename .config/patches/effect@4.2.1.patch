@@ -1,5 +1,5 @@
 diff --git a/dist/rpc/RpcSerialization.js b/dist/rpc/RpcSerialization.js
-index f22dc11..161484a 100644
+index f22dc11..62b1031 100644
 --- a/dist/rpc/RpcSerialization.js
 +++ b/dist/rpc/RpcSerialization.js
 @@ -120,17 +120,19 @@ export const makeNdjson = options => {
@@ -12,10 +12,11 @@ index f22dc11..161484a 100644
            });
            let position = 0;
 -          let nlIndex = buffer.indexOf("\n", position);
-+          let nlIndex = text.indexOf("\n", position);
++          let nlIndex;
            const items = [];
-           while (nlIndex !== -1) {
+-          while (nlIndex !== -1) {
 -            if (isBufferSizeExceeded(nlIndex - position, maxBufferSize)) {
++          while ((nlIndex = text.indexOf("\n", position)) !== -1) {
 +            if (isBufferSizeExceeded(buffer.length + nlIndex - position, maxBufferSize)) {
                failMaxBufferSize(maxBufferSize);
              }
@@ -26,12 +27,11 @@ index f22dc11..161484a 100644
              position = nlIndex + 1;
              if (line.length > 0) {
                try {
-@@ -148,9 +150,9 @@ export const makeNdjson = options => {
+@@ -148,9 +150,8 @@ export const makeNdjson = options => {
                  onDecodeError(error);
                }
              }
 -            nlIndex = buffer.indexOf("\n", position);
-+            nlIndex = text.indexOf("\n", position);
            }
 -          buffer = buffer.slice(position);
 +          buffer += text.slice(position);

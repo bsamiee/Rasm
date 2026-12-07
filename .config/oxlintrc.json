@@ -252,7 +252,6 @@
         "unicorn/no-instanceof-builtins": [
             "error",
             {
-                "include": ["Node", "Element", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "SVGElement", "Document", "ShadowRoot", "Text", "Event", "MouseEvent", "PointerEvent", "KeyboardEvent", "FocusEvent"],
                 "useErrorIsError": true
             }
         ],
@@ -269,9 +268,16 @@
 
     "overrides": [
         {
-            "files": ["**/*.config.ts"],
+            "files": ["**/*.config.{ts,mts,cts,mjs}"],
             "rules": {
                 "rasm/no-package-json-import": "error"
+            }
+        },
+        {
+            "files": ["**/libs/typescript/**/*.{ts,tsx}"],
+            "excludeFiles": ["**/*.stories.{ts,tsx}", "**/.storybook/**", "**/libs/typescript/adobe/applications/**"],
+            "rules": {
+                "rasm/single-export": "error"
             }
         },
         {

@@ -416,15 +416,14 @@ jobs:
                   import { DatabaseSync } from "node:sqlite";
                   const [dbPath] = globSync(".cache/nx/workspace-data/*.db");
                   if (!dbPath) process.exit(0);
-                  const db = new DatabaseSync(dbPath, { readOnly: true });
-                  let rows = [];
-                  try {
-                      rows = db.prepare("SELECT d.project, d.target, d.configuration, h.status, h.code, (h.end - h.start) AS ms FROM task_history h JOIN task_details d ON h.hash = d.hash").all();
-                  } catch {
-                      process.exit(0);
-                  } finally {
-                      db.close();
-                  }
+                  const rows = (() => {
+                      using db = new DatabaseSync(dbPath, { readOnly: true });
+                      try {
+                          return db.prepare("SELECT d.project, d.target, d.configuration, h.status, h.code, (h.end - h.start) AS ms FROM task_history h JOIN task_details d ON h.hash = d.hash").all();
+                      } catch {
+                          return [];
+                      }
+                  })();
                   if (rows.length === 0) process.exit(0);
                   const failed = rows.filter((r) => r.code !== 0).length;
                   const top = rows.toSorted((a, b) => b.ms - a.ms).slice(0, 10);

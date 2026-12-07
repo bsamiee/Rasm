@@ -132,7 +132,7 @@ export default {
         'time-min-milliseconds': [50, { ignore: ['delay'] }],
         'unit-layout-mappings': 'flow-relative',
         'unit-no-unknown': true,
-        'value-keyword-case': ['lower', { ignoreKeywords: [`/^(?:${systemColors});$/i`] }],
+        'value-keyword-case': ['lower', { ignoreKeywords: [`/^(?:${systemColors});?$/i`] }],
         'value-keyword-layout-mappings': 'flow-relative',
         'value-type-custom-property-required-list': [['color', 'easing-function'], { ignoreValues: ['transparent', 'currentcolor', `/^(?:${systemColors}|${easings})$/i`] }],
         ...Object.fromEntries(gates.map(({ name, settings }) => [name, settings])),

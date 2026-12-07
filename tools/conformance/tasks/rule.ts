@@ -120,7 +120,7 @@ const cachedCleanDependents = (tasks: readonly Task[], graph: TaskGraph, project
 
 const inspectCacheable = (root: string, nxJson: NxJsonConfiguration, projectGraph: ProjectGraph, graph: TaskGraph, roots: ProjectRootMappings, cacheable: readonly Task[]) =>
     cacheable.length === 0
-        ? Effect.succeed([] as readonly { readonly task: Task; readonly files: readonly string[]; readonly environment: readonly string[] }[])
+        ? Effect.succeed<readonly { readonly task: Task; readonly files: readonly string[]; readonly environment: readonly string[] }[]>([])
         : Effect.gen(function* () {
               const { externalReferences } = yield* Effect.tryPromise({
                   try: () => getNxWorkspaceFilesFromContext(root, Record.fromEntries(roots), false),

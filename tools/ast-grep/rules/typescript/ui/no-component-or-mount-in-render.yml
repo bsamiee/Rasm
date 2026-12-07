@@ -2,10 +2,18 @@
 language: tsxlang
 severity: error
 utils:
+    ui-component-builder:
+        kind: call_expression
+        has:
+            field: function
+            any:
+                - matches: { effect-module-member: { module: { regex: '(?-u:\b)Component$' }, member: { regex: '^define$' } } }
+                - matches: { effect-module-member: { module: { regex: '(?-u:\b)Html$' }, member: { regex: '^component$' } } }
+                - matches: { effect-module-member: { module: { regex: '(?-u:\b)OpenTui$' }, member: { regex: '^component$' } } }
     ui-definition:
         any:
             - matches: { effect-module-member: { module: { regex: '(?-u:\b)Component$' }, member: { regex: '^(define|lazy)$' } } }
-            - matches: { effect-module-member: { module: { regex: '(?-u:\b)Html$' }, member: { regex: '^component$' } } }
+            - matches: { effect-module-member: { module: { regex: '(?-u:\b)Html$' }, member: { regex: '^(component|customElement)$' } } }
             - matches: { effect-module-member: { module: { regex: '(?-u:\b)OpenTui$' }, member: { regex: '^component$' } } }
             - matches: { effect-module-member: { module: { regex: '(?-u:\b)Mount$' }, member: { regex: '^make(Stream)?$' } } }
     make-object:
@@ -14,7 +22,12 @@ utils:
             kind: arguments
             inside:
                 kind: call_expression
-                has: { field: function, kind: member_expression, has: { field: property, regex: '^make$' } }
+                has:
+                    field: function
+                    kind: member_expression
+                    all:
+                        - has: { field: property, regex: '^make$' }
+                        - has: { field: object, matches: ui-component-builder }
     in-view:
         inside:
             stopBy: end

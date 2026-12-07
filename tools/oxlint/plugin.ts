@@ -1,31 +1,18 @@
-import type { RuleTester } from 'oxlint/plugins-dev';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Rule = Parameters<RuleTester['run']>[1];
-type CreateRule = Extract<Rule, { readonly create: (...args: never[]) => unknown }>;
-type Plugin = { readonly meta: { readonly name: string }; readonly rules: Readonly<Record<string, Rule>> };
-type Visitor = ReturnType<CreateRule['create']>;
-type ProgramNode = Parameters<NonNullable<Visitor['Program']>>[0];
-type StatementNode = ProgramNode['body'][number];
-type VariableDeclarationNode = Extract<StatementNode, { readonly type: 'VariableDeclaration' }>;
-type VariableDeclaratorNode = VariableDeclarationNode['declarations'][number];
-type ExpressionNode = NonNullable<VariableDeclaratorNode['init']>;
-type ImportDeclarationNode = Extract<StatementNode, { readonly type: 'ImportDeclaration' }>;
+import { definePlugin, defineRule, type ESTree } from '@oxlint/plugins';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ALLOWED_STRUCT_CHAINS = new Set(['annotate', 'check', 'mapFields']);
+const ALLOWED_STRUCT_CHAINS = new Set(['annotate', 'check', 'mapFields', 'pipe']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isPackageJsonSpecifier = (specifier: string) => {
-    const bare = specifier.split('?', 1)[0] ?? specifier;
+    const bare = specifier.split(/[?#]/u, 1)[0] ?? specifier;
     return bare === 'package.json' || bare.endsWith('/package.json');
 };
 
-const collectSchemaBindings = (statements: ProgramNode['body']) => {
-    const valueImports = statements.filter((statement): statement is ImportDeclarationNode => statement.type === 'ImportDeclaration' && statement.importKind !== 'type');
+const collectSchemaBindings = (statements: readonly ESTree.Statement[]) => {
+    const valueImports = statements.filter((statement): statement is ESTree.ImportDeclaration => statement.type === 'ImportDeclaration' && statement.importKind !== 'type');
     const namespaces = new Set(
         valueImports.flatMap((declaration) => {
             if (declaration.source.value === 'effect') {
@@ -46,7 +33,7 @@ const collectSchemaBindings = (statements: ProgramNode['body']) => {
     return { namespaces, structFns };
 };
 
-const isPlainStructSchema = (expr: ExpressionNode, namespaces: ReadonlySet<string>, structFns: ReadonlySet<string>): boolean => {
+const isPlainStructSchema = (expr: ESTree.Expression, namespaces: ReadonlySet<string>, structFns: ReadonlySet<string>): boolean => {
     if (expr.type !== 'CallExpression') {
         return false;
     }
@@ -63,7 +50,7 @@ const isPlainStructSchema = (expr: ExpressionNode, namespaces: ReadonlySet<strin
     return ALLOWED_STRUCT_CHAINS.has(method) ? isPlainStructSchema(expr.callee.object, namespaces, structFns) : false;
 };
 
-const moduleVariableDeclarations = (statements: ProgramNode['body']): readonly VariableDeclarationNode[] =>
+const moduleVariableDeclarations = (statements: readonly ESTree.Statement[]): readonly ESTree.VariableDeclaration[] =>
     statements.flatMap((statement) => {
         if (statement.type === 'VariableDeclaration') {
             return [statement];
@@ -74,7 +61,7 @@ const moduleVariableDeclarations = (statements: ProgramNode['body']): readonly V
         return [];
     });
 
-const collectModuleStructSchemas = (program: ProgramNode): ReadonlySet<string> => {
+const collectModuleStructSchemas = (program: ESTree.Program): ReadonlySet<string> => {
     const { namespaces, structFns } = collectSchemaBindings(program.body);
     if (namespaces.size === 0 && structFns.size === 0) {
         return new Set();
@@ -87,9 +74,83 @@ const collectModuleStructSchemas = (program: ProgramNode): ReadonlySet<string> =
     );
 };
 
+const isExecutorCall = (callee: ESTree.Expression): boolean => {
+    if (callee.type === 'Identifier') {
+        return callee.name === 'executor';
+    }
+    return callee.type === 'MemberExpression' && !callee.computed && callee.object.type === 'Identifier' && callee.object.name === 'executor' && callee.property.type === 'Identifier' && callee.property.name === 'batch';
+};
+
+const collectBindingNames = (pattern: ESTree.BindingPattern | ESTree.BindingRestElement): readonly string[] => {
+    if (pattern.type === 'Identifier') {
+        return [pattern.name];
+    }
+    if (pattern.type === 'AssignmentPattern') {
+        return collectBindingNames(pattern.left);
+    }
+    if (pattern.type === 'RestElement') {
+        return collectBindingNames(pattern.argument);
+    }
+    if (pattern.type === 'ArrayPattern') {
+        return pattern.elements.flatMap((element) => (element === null ? [] : collectBindingNames(element)));
+    }
+    return pattern.properties.flatMap((property) => (property.type === 'RestElement' ? collectBindingNames(property.argument) : collectBindingNames(property.value)));
+};
+
+const exportedIdentifierName = (node: ESTree.IdentifierName | ESTree.StringLiteral): string => (node.type === 'Identifier' ? node.name : node.value);
+
+const collectExportedEntries = (statements: readonly ESTree.Statement[]): readonly { readonly name: string; readonly kind: 'type' | 'value'; readonly node: ESTree.Node }[] =>
+    statements.flatMap((statement) => {
+        if (statement.type === 'ExportDefaultDeclaration') {
+            return [{ name: 'default', kind: 'value' as const, node: statement }];
+        }
+        if (statement.type === 'ExportAllDeclaration') {
+            const kind = statement.exportKind === 'type' ? ('type' as const) : ('value' as const);
+            return [{ name: statement.exported === null ? '*' : exportedIdentifierName(statement.exported), kind, node: statement }];
+        }
+        if (statement.type !== 'ExportNamedDeclaration') {
+            return [];
+        }
+        const statementKind = statement.exportKind === 'type' ? ('type' as const) : ('value' as const);
+        const fromSpecifiers = statement.specifiers.map((specifier) => ({
+            name: exportedIdentifierName(specifier.exported),
+            kind: statementKind === 'type' || specifier.exportKind === 'type' ? ('type' as const) : ('value' as const),
+            node: specifier,
+        }));
+        const { declaration } = statement;
+        if (declaration === null) {
+            return fromSpecifiers;
+        }
+        if (declaration.type === 'VariableDeclaration') {
+            return [...fromSpecifiers, ...declaration.declarations.flatMap((declarator) => collectBindingNames(declarator.id).map((name) => ({ name, kind: 'value' as const, node: declarator.id })))];
+        }
+        if (declaration.type === 'TSModuleDeclaration') {
+            return [...fromSpecifiers, ...(declaration.id.type === 'Identifier' ? [{ name: declaration.id.name, kind: statementKind, node: declaration.id }] : [])];
+        }
+        const kind = declaration.type === 'TSTypeAliasDeclaration' || declaration.type === 'TSInterfaceDeclaration' ? ('type' as const) : statementKind;
+        return [...fromSpecifiers, ...(declaration.id === null ? [] : [{ name: declaration.id.name, kind, node: declaration.id }])];
+    });
+
+const reportExtraExports = (entries: readonly { readonly name: string; readonly node: ESTree.Node }[], report: (first: string, name: string, node: ESTree.Node) => void) => {
+    const seen = new Set<string>();
+    const unique = entries.filter(({ name }) => {
+        if (seen.has(name)) {
+            return false;
+        }
+        seen.add(name);
+        return true;
+    });
+    const [first, ...rest] = unique;
+    if (first !== undefined) {
+        for (const extra of rest) {
+            report(first.name, extra.name, extra.node);
+        }
+    }
+};
+
 // --- [RULES] ---------------------------------------------------------------------------
 
-const noReadonlyTypeLiteralWrapper: CreateRule = {
+const noReadonlyTypeLiteralWrapper = defineRule({
     meta: {
         type: 'suggestion',
         fixable: 'code',
@@ -100,7 +161,7 @@ const noReadonlyTypeLiteralWrapper: CreateRule = {
             redundantWrapper: 'Write readonly property modifiers directly on the object type literal instead of wrapping it in Readonly<{ ... }>.',
         },
     },
-    create: (context) => ({
+    createOnce: (context) => ({
         TSTypeReference: (node) => {
             if (node.typeName.type !== 'Identifier' || node.typeName.name !== 'Readonly' || node.typeArguments?.params.length !== 1) {
                 return;
@@ -109,20 +170,25 @@ const noReadonlyTypeLiteralWrapper: CreateRule = {
             if (inner?.type !== 'TSTypeLiteral') {
                 return;
             }
+            const canFix = inner.members.every((member) => member.type !== 'TSMethodSignature');
             context.report({
                 node,
                 messageId: 'redundantWrapper',
-                fix: (fixer) => [
-                    fixer.removeRange([node.range[0], inner.range[0]]),
-                    ...inner.members.filter((member) => (member.type === 'TSPropertySignature' || member.type === 'TSIndexSignature') && !member.readonly).map((member) => fixer.insertTextBefore(member, 'readonly ')),
-                    fixer.removeRange([inner.range[1], node.range[1]]),
-                ],
+                ...(canFix
+                    ? {
+                          fix: (fixer) => [
+                              fixer.removeRange([node.range[0], inner.range[0]]),
+                              ...inner.members.filter((member) => (member.type === 'TSPropertySignature' || member.type === 'TSIndexSignature') && !member.readonly).map((member) => fixer.insertTextBefore(member, 'readonly ')),
+                              fixer.removeRange([inner.range[1], node.range[1]]),
+                          ],
+                      }
+                    : {}),
             });
         },
     }),
-};
+});
 
-const preferSchemaOpaque: CreateRule = {
+const preferSchemaOpaque = defineRule({
     meta: {
         type: 'suggestion',
         docs: {
@@ -132,12 +198,35 @@ const preferSchemaOpaque: CreateRule = {
             preferOpaque: 'Declare `class {{name}} extends Schema.Opaque<{{name}}>()(...) {}` instead of pairing `const {{name}} = Schema.Struct(...)` with `typeof {{name}}.Type` or a duplicate interface.',
         },
     },
-    create: (context) => {
+    createOnce: (context) => {
         const structSchemas = new Set<string>();
+        const fieldsRequired = new Set<string>();
+        const pending: { readonly node: ESTree.Node; readonly name: string }[] = [];
         return {
+            before: () => {
+                structSchemas.clear();
+                fieldsRequired.clear();
+                pending.length = 0;
+            },
             Program: (program) => {
                 for (const name of collectModuleStructSchemas(program)) {
                     structSchemas.add(name);
+                }
+            },
+            MemberExpression: (node) => {
+                if (!node.computed && node.object.type === 'Identifier' && node.property.type === 'Identifier' && node.property.name === 'fields' && structSchemas.has(node.object.name)) {
+                    fieldsRequired.add(node.object.name);
+                }
+            },
+            TSQualifiedName: (node) => {
+                if (node.left.type === 'Identifier' && node.right.name === 'fields' && structSchemas.has(node.left.name)) {
+                    fieldsRequired.add(node.left.name);
+                }
+            },
+            CallExpression: (node) => {
+                const [first] = node.arguments;
+                if (first?.type === 'Identifier' && structSchemas.has(first.name) && isExecutorCall(node.callee)) {
+                    fieldsRequired.add(first.name);
                 }
             },
             TSTypeQuery: (node) => {
@@ -151,7 +240,7 @@ const preferSchemaOpaque: CreateRule = {
                 if (node.parent.type === 'TSUnionType' && node.parent.parent.type === 'TSTypeAliasDeclaration') {
                     return;
                 }
-                context.report({ node, messageId: 'preferOpaque', data: { name } });
+                pending.push({ node, name });
             },
             TSInterfaceDeclaration: (node) => {
                 const isModuleLevel = node.parent.type === 'Program' || node.parent.type === 'ExportNamedDeclaration';
@@ -159,13 +248,20 @@ const preferSchemaOpaque: CreateRule = {
                 if (!isModuleLevel || !structSchemas.has(name)) {
                     return;
                 }
-                context.report({ node: node.id, messageId: 'preferOpaque', data: { name } });
+                pending.push({ node: node.id, name });
+            },
+            'Program:exit': () => {
+                for (const { node, name } of pending) {
+                    if (!fieldsRequired.has(name)) {
+                        context.report({ node, messageId: 'preferOpaque', data: { name } });
+                    }
+                }
             },
         };
     },
-};
+});
 
-const noPackageJsonImport: CreateRule = {
+const noPackageJsonImport = defineRule({
     meta: {
         type: 'problem',
         docs: {
@@ -175,7 +271,7 @@ const noPackageJsonImport: CreateRule = {
             disallowed: 'Build helpers read the project manifest from the directory they take instead of importing package.json directly.',
         },
     },
-    create: (context) => ({
+    createOnce: (context) => ({
         ImportDeclaration: (node) => {
             if (isPackageJsonSpecifier(node.source.value)) {
                 context.report({ node: node.source, messageId: 'disallowed' });
@@ -197,18 +293,49 @@ const noPackageJsonImport: CreateRule = {
             }
         },
     }),
-};
+});
+
+const singleExport = defineRule({
+    meta: {
+        type: 'suggestion',
+        docs: {
+            description: 'Require each module to expose at most one exported concept name',
+        },
+        messages: {
+            multipleExports: 'Export at most one concept per module (`{{first}}` is already exported; fold `{{name}}` under `{{first}}` or split into its own module).',
+        },
+    },
+    createOnce: (context) => {
+        const report = (first: string, name: string, node: ESTree.Node) => {
+            context.report({ node, messageId: 'multipleExports', data: { first, name } });
+        };
+        return {
+            Program: (program) => {
+                const entries = collectExportedEntries(program.body);
+                reportExtraExports(
+                    entries.filter(({ kind }) => kind === 'value'),
+                    report,
+                );
+                reportExtraExports(
+                    entries.filter(({ kind }) => kind === 'type'),
+                    report,
+                );
+            },
+        };
+    },
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugin: Plugin = {
+const plugin = definePlugin({
     meta: { name: 'rasm' },
     rules: {
         'no-package-json-import': noPackageJsonImport,
         'no-readonly-type-literal-wrapper': noReadonlyTypeLiteralWrapper,
         'prefer-schema-opaque': preferSchemaOpaque,
+        'single-export': singleExport,
     },
-};
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
