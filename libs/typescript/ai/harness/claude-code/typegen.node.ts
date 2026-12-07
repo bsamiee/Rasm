@@ -20,7 +20,7 @@ const TERMINAL: Record.ReadonlyRecord<string, (argv: readonly [program: string, 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Trusted = (folder: string) => Schema.fromJsonString(Schema.Struct({ projects: Schema.Struct({ [folder]: Schema.Struct({ hasTrustDialogAccepted: Schema.Literal(true) }) }) }));
+const Trusted = Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Schema.String, Schema.Struct({ hasTrustDialogAccepted: Schema.Literal(true) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ const main = Effect.gen(function* () {
     const [fs, path, root] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.String('NX_WORKSPACE_ROOT')]);
     const terminal = yield* Effect.fromOption(Record.get(TERMINAL, process.platform), () => new Cause.NoSuchElementError(`unsupported platform: ${process.platform}`));
     const folder = yield* fs.makeTempDirectoryScoped({ prefix: 'claude-code-typegen-' }).pipe(Effect.flatMap(fs.realPath));
-    const trusted = yield* Schema.encodeEffect(Trusted(folder))({ projects: { [folder]: { hasTrustDialogAccepted: true } } }).pipe(Effect.orDie);
+    const trusted = yield* Schema.encodeEffect(Trusted)({ projects: { [folder]: { hasTrustDialogAccepted: true } } }).pipe(Effect.orDie);
     yield* Effect.forEach(
         Record.toEntries({ ...MOD, '.claude.json': trusted }),
         ([file, text]) => {

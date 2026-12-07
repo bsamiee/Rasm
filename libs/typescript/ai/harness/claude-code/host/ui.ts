@@ -45,6 +45,14 @@ interface UiOptions<S, R> {
     readonly observedTheme: MutableRef.MutableRef<ThemeObservation>;
     readonly run: Runner<R>;
 }
+type UiInstance<S, R> = ReturnType<typeof makeUi<S, R>>;
+interface makeUi<S = never, R = never> {
+    readonly Instance: UiInstance<S, R>;
+    readonly Service: UiInstance<S, R>['service'];
+    readonly Band: Pick<NonNullable<UiOptions<S, R>['band']>, 'press'>;
+    readonly Render: Render<S, R>;
+    readonly ThemeObservation: ThemeObservation;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -206,8 +214,9 @@ function makeUi<S, R>($: ClaudeCode.EngineInterface, { render: configuredRender,
             : Effect.gen(function* () {
                   const placed = Array.some(yield* listPanes, ({ id, isPlaced }) => id === pane.id && isPlaced);
                   const settled = PubSub.take(yield* PubSub.subscribe(drawn)).pipe(Effect.repeat({ until: (id) => id === pane.id }), Effect.timeoutOption(SETTLE_TIMEOUT));
+                  const settleFirst = placed ? Effect.void : settled.pipe(Effect.andThen(invalidateRender), Effect.andThen(settled));
                   const opened = yield* open;
-                  yield* opened.isPlaced && opened.origin === undefined ? (placed ? Effect.void : settled.pipe(Effect.andThen(invalidateRender), Effect.andThen(settled))).pipe(Effect.andThen(call('ui.scroll', pane.id, () => $.ui.scroll({ ...reveal, in: pane.id }), Struct.get('deny')))) : Effect.void;
+                  yield* opened.isPlaced && opened.origin === undefined ? settleFirst.pipe(Effect.andThen(call('ui.scroll', pane.id, () => $.ui.scroll({ ...reveal, in: pane.id }), Struct.get('deny')))) : Effect.void;
                   return opened;
               });
     }, Effect.scoped);

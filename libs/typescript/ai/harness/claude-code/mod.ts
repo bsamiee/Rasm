@@ -22,8 +22,8 @@ interface Mod<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>> {
     readonly hooks?: HookTable<NoInfer<A> | Provided>;
     readonly tools?: { readonly [K in keyof T]: ToolDefinition<T[K], NoInfer<A> | Provided> };
     readonly agents?: Record.ReadonlyRecord<string, Hooks['AgentDefinition']>;
-    readonly band?: Pick<NonNullable<Parameters<typeof makeUi<never, NoInfer<A> | Provided>>[1]['band']>, 'press'>;
-    readonly render?: Parameters<typeof makeUi<S, NoInfer<A> | Provided>>[1]['render'];
+    readonly band?: makeUi<never, NoInfer<A> | Provided>['Band'];
+    readonly render?: makeUi<S, NoInfer<A> | Provided>['Render'];
 }
 type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Hooks<HookEventName, A, Extra, S, T>['FirstMod'];
 type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Hooks<HookEventName, R, B, never, T>['ExtraMod'];

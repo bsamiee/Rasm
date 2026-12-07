@@ -1,6 +1,6 @@
 import type { Args, Caught, Chunk, EngineInterface, EventResult, Frozen, HookStream, Next, On, StreamNext, ToolSpec, TurnStepInput, TurnStepResult } from 'claude-code';
 import { Array, Cause, Channel, Effect, Exit, Formatter, Function, HashSet, Layer, ManagedRuntime, MutableRef, Option, type PlatformError, Predicate, Pull, Record, Ref, Schema, Scope, Struct, SubscriptionRef } from 'effect';
-import { Tool as AiTool } from 'effect/ai';
+import { Tool } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
 import { Engine } from '#/engine';
 import { call } from '#/host/call';
@@ -21,8 +21,9 @@ type ToolEntry<R> = Omit<ToolSpec, 'name' | 'inputSchema'> & { readonly input: S
 type ToolsFor<A> = Hooks<Hooks['NonStreamingEvent'], A>['ToolsFor'];
 type FirstMod<A, Extra, S, T extends ToolsFor<A | Extra>> = Hooks<Hooks['NonStreamingEvent'], A, Extra, S, T>['FirstMod'];
 type ExtraMod<R, B = never, T extends ToolsFor<R | B> = ToolsFor<R | B>> = Hooks<Hooks['NonStreamingEvent'], R, B, never, T>['ExtraMod'];
-type ThemeObservation = Parameters<typeof makeUi>[1]['observedTheme']['current'];
-type Live<R, S> = { readonly runtime: ManagedRuntime.ManagedRuntime<R | Hooks['Provided'], Hooks['Failure']>; readonly ui: ReturnType<typeof makeUi<S, R | Hooks['Provided']>>; readonly turns: SubscriptionRef.SubscriptionRef<HashSet.HashSet<Option.Option<string>>> };
+type SpecialEvent = 'session.compact' | 'agent.register' | 'tool.call' | 'ui.press' | 'ui.input' | 'ui.select';
+type ThemeObservation = makeUi['ThemeObservation'];
+type Live<R, S> = { readonly runtime: ManagedRuntime.ManagedRuntime<R | Hooks['Provided'], Hooks['Failure']>; readonly ui: makeUi<S, R | Hooks['Provided']>['Instance']; readonly turns: SubscriptionRef.SubscriptionRef<HashSet.HashSet<Option.Option<string>>> };
 type MountState<R, S> = {
     readonly layer: Layer.Layer<R, Hooks['Failure'], Hooks['Provided']>;
     readonly tables: readonly Hooks<Hooks['NonStreamingEvent'], R | Hooks['Provided']>['HookTable'][];
@@ -30,7 +31,7 @@ type MountState<R, S> = {
     readonly agents: Record.ReadonlyRecord<string, Hooks['AgentDefinition']>;
     readonly live: MutableRef.MutableRef<Option.Option<Live<R, S>>>;
     readonly observedTheme: MutableRef.MutableRef<ThemeObservation>;
-    readonly render?: Parameters<typeof makeUi<S, R | Hooks['Provided']>>[1]['render'];
+    readonly render?: makeUi<S, R | Hooks['Provided']>['Render'];
     readonly band?: NonNullable<Mod<R, S>['band']>;
 };
 
@@ -76,7 +77,7 @@ const PLAIN_EVENTS = [
     'classic.Notification',
     'classic.StopFailure',
     'classic.PostCompact',
-] as const satisfies readonly Exclude<keyof NonNullable<Mod['hooks']>, 'turn.step' | 'session.compact' | 'agent.register' | 'tool.call' | 'ui.press' | 'ui.input' | 'ui.select'>[];
+] as const satisfies readonly Exclude<keyof NonNullable<Mod['hooks']>, 'turn.step' | SpecialEvent>[];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -174,7 +175,7 @@ const guardStopHooks = <M extends { readonly hooks?: Mod<R>['hooks'] }, R>(item:
 const compileTool = <R>({ input, run, ...spec }: ToolEntry<R>): CompiledTool<R> => {
     const decode = Schema.decodeUnknownEffect(input);
     return {
-        spec: { ...spec, inputSchema: AiTool.getJsonSchemaFromSchema(input) },
+        spec: { ...spec, inputSchema: Tool.getJsonSchemaFromSchema(input) },
         run: (e, next) => Effect.flatMap(decode(Struct.omit(e, ['tool', 'tool_use_id', 'agentId', 'consent', 'requestMeta'])), (decoded) => run(decoded, e, next)),
     };
 };
@@ -260,7 +261,7 @@ function registerHooks<R, S>(on: On, state: MountState<R, S>) {
         'ui.press': () => on('ui.press', { plugin: '*' }, serve).catch(recoverHook),
         'ui.input': () => on('ui.input', { plugin: '*' }, serve).catch(recoverHook),
         'ui.select': () => on('ui.select', { plugin: '*' }, serve).catch(recoverHook),
-    } satisfies Record<Exclude<keyof NonNullable<Mod['hooks']>, 'turn.step' | (typeof PLAIN_EVENTS)[number]>, () => unknown>;
+    } satisfies Record<SpecialEvent, () => unknown>;
     PLAIN_EVENTS.filter(has).forEach((event) => {
         on(event, serve).catch(recoverHook);
     });
