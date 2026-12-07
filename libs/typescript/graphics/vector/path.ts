@@ -1,6 +1,6 @@
 import { booleanOpD, ClipType, EndType, FillRule, inflatePathsD, JoinType, minkowskiSumD, rectClipD, rectClipLinesD } from 'clipper2-ts';
 import { Array, Data, Function, Match, Number, Option, Order, pipe, Predicate, Result, Schema, String, Struct, Tuple } from 'effect';
-import { area, bezierBezierIntersection, bezierSelfIntersection, closestPointOnBezier, curvature, evalDeCasteljau, fromTo, getBoundingBox, getTAtLength, isReallyPoint, maxAbsCoordinate, rotate90, splitByDeviationFromStraightLine, totalLength, unitNormal, unitTangent } from 'flo-bezier3';
+import { area, bezierBezierIntersection, bezierSelfIntersection, closestPointOnBezier, curvature, evalDeCasteljau, fromTo, getBoundingBox, getTAtLength, isReallyPoint, maxAbsCoordinate, rotate90, rotateNeg90, splitByDeviationFromStraightLine, totalLength, unitNormal, unitTangent } from 'flo-bezier3';
 import { get2ndMomentOfInertia, getCentroidOfWeightedPoints, getProdMomentOfInertia, getShapeArea, getShapeCentroid, isLoopInLoop, reverseShapeOrientation, type SimplifyOptions, simplifyPaths } from 'flo-boolean';
 import type { EqualizeOptions, NormalSegment, PathArray, PathSegment, PointInPathOptions } from 'svg-path-commander';
 import { arcToCubic, equalize, isPointInPath, normalizePath, parsePathString, pathToString, resamplePath, reversePath, shapeToPathArray, simplifyPath } from 'svg-path-commander/util';
@@ -395,17 +395,16 @@ const toPathArray = (path: Path): PathArray => {
     return first?.[0] === 'M' ? [first, ...rest] : parsePathString('');
 };
 
-const rotated = (loops: number[][][][], quarterTurns: number): number[][][][] =>
-    quarterTurns > 0
-        ? rotated(
-              loops.map((loop) => loop.map(rotate90)),
-              quarterTurns - 1,
-          )
-        : loops;
-
 const simplifyGroups = (loops: number[][][][], options?: SimplifyOptions): number[][][][][] =>
     loops.flat().some((curve) => maxAbsCoordinate(curve) > 0)
-        ? Option.getOrElse(Option.firstSomeOf(Iterator.from([0, 1, 3, 2]).map((quarterTurns) => Option.map(Option.liftThrowable(simplifyPaths)(rotated(loops, quarterTurns), options), (groups) => groups.map((group) => rotated(group.map(Struct.get('beziers')), (4 - quarterTurns) % 4))))), Array.empty)
+        ? Option.getOrElse(
+              Option.firstSomeOf(
+                  Iterator.from([Tuple.make(Function.identity<number[][]>, Function.identity<number[][]>), Tuple.make(rotate90, rotateNeg90), Tuple.make(rotateNeg90, rotate90), Tuple.make(Function.flow(rotate90, rotate90), Function.flow(rotate90, rotate90))]).map(([turn, unturn]) =>
+                      Option.map(Option.liftThrowable(simplifyPaths)(loops.map(Array.map(turn)), options), Array.map(Array.map(Function.flow(Struct.get('beziers'), Array.map(unturn))))),
+                  ),
+              ),
+              Array.empty,
+          )
         : [];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
