@@ -15,11 +15,11 @@ import { Scale } from '@rasm/color/scale';
 import { ColorScheme } from '@rasm/color/scheme';
 import { Vision } from '@rasm/color/vision';
 import conformance from 'color-space/conformance.json' with { type: 'json' };
-import { Effect, Option, Result, Schema } from 'effect';
+import { Effect, Option, Order, Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+const clamp01 = Order.clamp(Order.Number)({ minimum: 0, maximum: 1 });
 
 const approx = (actual: number, expected: number, tolerance: number, label: string) => {
     assert.isBelow(Math.abs(actual - expected), tolerance, `${label}: expected ${actual} to be within ${tolerance} of ${expected}`);
