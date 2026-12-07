@@ -158,7 +158,7 @@ const Region = {
             innerLoops.length > 0 &&
             outerLoops.length > 0 &&
             maxCoordinate > 0 &&
-            Path.intersections(Path.fromBeziers(innerLoops, true), Path.fromBeziers(outerLoops, true)).length === 0 &&
+            Path.fromBeziers(innerLoops, true).intersections(Path.fromBeziers(outerLoops, true)).length === 0 &&
             innerLoops.every((loop) => containingCount(expMax, loop, outerLoops) % 2 === 1) &&
             outerLoops.every((loop) => containingCount(expMax, loop, innerLoops) % 2 === 0)
         );

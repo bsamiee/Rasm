@@ -8,7 +8,7 @@ import { SpatialIndex } from '@rasm/vector/spatial-index';
 import { Stroke } from '@rasm/vector/stroke';
 import { Transform } from '@rasm/vector/transform';
 import { Triangulation } from '@rasm/vector/triangulation';
-import { Array, Effect, Option, Result, Schema } from 'effect';
+import { Array, Effect, Option, Result, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -61,7 +61,7 @@ describe('@rasm/vector', () => {
         expectClose(shorthandEnd.point.y, 15, 1e-6, 'shorthand end y');
 
         const affine = Transform.compose(Transform.translate(3, -4), Transform.shear(0.5, -0.25), Transform.scale(2, 3));
-        const unitSquare = Path.fromBox(Box.of(0, 0, 10, 6));
+        const unitSquare = Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 10, height: 6 });
         const transformed = unitSquare.transform(affine);
         expectClose(transformed.area(), 405, 1e-9, 'affine analytic area 60 * 6.75');
         const actualStart = transformed.contours[0]?.start;
@@ -87,14 +87,18 @@ describe('@rasm/vector', () => {
 
         assert.isTrue(Option.isNone(Transform.scale(0, 1).inverse()));
 
-        const built = Path.build((pen) => {
-            pen.moveTo(0, 0).lineTo(10, 0).cubicTo(15, 0, 15, 10, 10, 10).quadTo(5, 15, 0, 10).close();
-        });
+        const built = Path.fromCommands([
+            Path.Command.Move({ to: Point.of(0, 0) }),
+            Path.Command.Line({ to: Point.of(10, 0) }),
+            Path.Command.Cubic({ control1: Point.of(15, 0), control2: Point.of(15, 10), to: Point.of(10, 10) }),
+            Path.Command.Quad({ control: Point.of(5, 15), to: Point.of(0, 10) }),
+            Path.Command.Close(),
+        ]);
         const roundTripped = Result.getOrThrow(Path.fromSvg(built.toSvg()));
         assert.strictEqual(roundTripped.contours[0]?.segments.length, 3);
         assert.strictEqual(roundTripped.contours[0]?.closed, true);
-        expectClose(roundTripped.length(), built.length(), 1e-6, 'Path.build SVG round-trip length');
-        expectClose(roundTripped.area(), built.area(), 1e-6, 'Path.build SVG round-trip area');
+        expectClose(roundTripped.length(), built.length(), 1e-6, 'Path.fromCommands SVG round-trip length');
+        expectClose(roundTripped.area(), built.area(), 1e-6, 'Path.fromCommands SVG round-trip area');
 
         const halfSample = Option.getOrThrow(circle.atLength(circle.length() / 2));
         expectClose(halfSample.point.x, -10, 1e-4, 'circle midpoint x');
@@ -126,48 +130,42 @@ describe('@rasm/vector', () => {
         expectClose(unionPath.area(), 2 * circleArea - lensArea, 0.6, 'curved union area');
         expectClose(xorPath.area(), 2 * analyticCrescent, 0.6, 'curved xor area');
 
-        const figure8 = Path.build((pen) => {
-            pen.moveTo(0, 0).lineTo(10, 10).lineTo(10, 0).lineTo(0, 10).close();
-        });
+        const figure8 = Path.fromShape({ _tag: 'Polygon', points: [Point.of(0, 0), Point.of(10, 10), Point.of(10, 0), Point.of(0, 10)] });
         const simplified = Region.simplify(figure8);
         assert.strictEqual(simplified.contours.length, 2);
         const totalLobeArea = simplified.contours.reduce((sum, contour) => sum + Path.make({ contours: [contour] }).area(), 0);
         expectClose(totalLobeArea, 50, 1e-4, 'figure-8 simplified lobe areas');
 
-        const composite = Path.concat(Path.fromBox(Box.of(0, 0, 10, 10)), Path.fromBox(Box.of(20, 0, 10, 20)));
+        const composite = Path.concat(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 10, height: 10 }), Path.fromShape({ _tag: 'Rect', x: 20, y: 0, width: 10, height: 20 }));
         const moments = Option.getOrThrow(Region.moments(composite));
         expectClose(Math.abs(moments.area), 300, 1e-6, 'multi-loop moments area');
         expectClose(moments.centroid.x, 55 / 3, 1e-6, 'multi-loop weighted centroid x');
         expectClose(moments.centroid.y, 25 / 3, 1e-6, 'multi-loop weighted centroid y');
 
-        const emA = Path.fromBox(Box.of(0.001, 0.001, 0.004, 0.004));
-        const emB = Path.fromBox(Box.of(0.003, 0.001, 0.004, 0.004));
+        const emA = Path.fromShape({ _tag: 'Rect', x: 0.001, y: 0.001, width: 0.004, height: 0.004 });
+        const emB = Path.fromShape({ _tag: 'Rect', x: 0.003, y: 0.001, width: 0.004, height: 0.004 });
         expectClose(Region.combine('union', emA, emB).area(), 2.4e-5, 1e-8, 'em-scale union area');
         expectClose(Region.offset(emA, 0.0005, { join: 'miter' }).area(), 2.5e-5, 1e-8, 'em-scale offset area');
         expectClose(Region.clipRect(emA, Box.of(0.002, 0.002, 0.002, 0.002)).area(), 4e-6, 1e-8, 'em-scale clipRect area');
     });
 
     it('expands closed and capped open strokes, dashes paths, and triangulates nested holes with islands', () => {
-        const square = Path.fromBox(Box.of(0, 0, 20, 20));
+        const square = Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 20, height: 20 });
         const expanded = Stroke.expand(square, { width: 4, join: 'miter' });
         assert.strictEqual(expanded.contours.length, 2);
         expectClose(expanded.area(), 24 * 24 - 16 * 16, 1e-3, 'hollow square stroke area');
 
-        const line = Path.build((pen) => {
-            pen.moveTo(0, 0).lineTo(20, 0);
-        });
+        const line = Path.fromShape({ _tag: 'Line', x1: 0, y1: 0, x2: 20, y2: 0 });
         expectClose(Stroke.expand(line, { width: 4, cap: 'butt' }).area(), 80, 1e-2, 'butt cap stroke area');
         expectClose(Stroke.expand(line, { width: 4, cap: 'square' }).area(), 96, 1e-2, 'square cap stroke area');
         expectClose(Stroke.expand(line, { width: 4, cap: 'round' }).area(), 80 + Math.PI * 4, 0.25, 'round cap stroke area');
 
-        const longLine = Path.build((pen) => {
-            pen.moveTo(0, 0).lineTo(100, 0);
-        });
+        const longLine = Path.fromShape({ _tag: 'Line', x1: 0, y1: 0, x2: 100, y2: 0 });
         const dashed = Stroke.dash(longLine, [10, 10], 5);
         assert.strictEqual(dashed.contours.length, 6);
         expectClose(dashed.length(), 50, 1e-6, 'dashed path total length with phase offset');
 
-        const nested = Path.concat(Path.fromBox(Box.of(0, 0, 40, 40)), Path.fromBox(Box.of(10, 10, 20, 20)).reversed(), Path.fromBox(Box.of(16, 16, 8, 8)));
+        const nested = Path.concat(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 40 }), Path.fromShape({ _tag: 'Rect', x: 10, y: 10, width: 20, height: 20 }).reversed(), Path.fromShape({ _tag: 'Rect', x: 16, y: 16, width: 8, height: 8 }));
         const mesh = Triangulation.of(nested, { refine: true });
         const expectedArea = 40 * 40 - 20 * 20 + 8 * 8;
         expectClose(nested.area(), expectedArea, 1e-6, 'nested path analytic area');
@@ -178,7 +176,7 @@ describe('@rasm/vector', () => {
     it.effect(
         'computes acyclic medial axis thickness and maintains spatial index invariants across empty and serialized trees',
         Effect.fnUntraced(function* () {
-            const bar = Path.fromBox(Box.of(0, 0, 40, 10));
+            const bar = Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 10 });
             const axis = MedialAxis.of(bar);
             expectClose(axis.maxRadius, 5, 0.05, '40x10 rectangle maximal inscribed disk radius');
             expectClose(axis.maxThickness, 10, 0.1, '40x10 rectangle max thickness');
@@ -208,10 +206,10 @@ describe('@rasm/vector', () => {
 
             const queryPoint = Point.of(5, 3);
             const oracleNearest = boxes
-                .map((box, i) => ({ index: i, dist: boxDistanceSquared(box, queryPoint) }))
+                .map((box, index) => ({ index, dist: boxDistanceSquared(box, queryPoint) }))
                 .toSorted((a, b) => a.dist - b.dist || a.index - b.index)
                 .slice(0, 3)
-                .map(({ index: i }) => i);
+                .map(Struct.get('index'));
             assert.deepStrictEqual(index.nearest(queryPoint, 3), oracleNearest);
 
             const restored = Result.getOrThrow(SpatialIndex.fromBuffer(index.toBuffer()));

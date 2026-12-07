@@ -86,8 +86,12 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
         return Option.getOrElse(Box.fromPoints(this.applyPoints(box.corners())), () => Box.zero);
     }
     decompose(flipHorizontal = false, flipVertical = false) {
-        const { translate: t, scale: s, rotation } = decomposeTSR(this, flipVertical, flipHorizontal);
-        return { translate: Point.of(t.tx, t.ty), scale: { x: s.sx, y: s.sy }, rotation: rotation.angle };
+        const {
+            translate: { tx, ty },
+            scale: { sx, sy },
+            rotation: { angle },
+        } = decomposeTSR(this, flipVertical, flipHorizontal);
+        return { translate: Point.of(tx, ty), scale: { x: sx, y: sy }, rotation: angle };
     }
     toRowMajor(): readonly [readonly [number, number, number], readonly [number, number, number]] {
         return [

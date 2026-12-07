@@ -42,7 +42,11 @@ const Clipper = {
             open: open.filter(({ points }) => points.length >= 2).map(({ points }) => [...points]),
         };
     },
-    fromPaths: (paths: readonly (readonly Point[])[], closed: boolean): Path => Path.concat(...paths.filter((ring) => ring.length >= (closed ? 3 : 2)).map((ring) => Path.fromPolygon(ring, closed))),
+    fromPaths: (paths: readonly (readonly Point[])[], closed: boolean): Path =>
+        Path.fromPolygons(
+            paths.filter((ring) => ring.length >= (closed ? 3 : 2)),
+            closed,
+        ),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
