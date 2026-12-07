@@ -2,7 +2,7 @@ import { encode } from '@rasm/object-model/encoding';
 import { HostError } from '@rasm/object-model/host-error';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/errors';
-import { TextStyle } from '@rasm/typography/style/text';
+import { TextStyle } from '@rasm/typography/text/style';
 import { UxpHost } from '@rasm/uxp/host';
 import type { EventListener, FindChangeDropShadowSetting, FindChangeInnerShadowSetting, InDesignDOMObject, MenuAction } from 'adobe:indesign';
 import { Array, Cause, Effect, Function, flow, identity, Match, Number, Option, Predicate, Record, Result, Schema, SchemaAST, Struct } from 'effect';

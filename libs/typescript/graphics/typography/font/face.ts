@@ -4,7 +4,7 @@ import { Array, Deferred, Effect, Equal, Exit, Function, flow, Match, MutableHas
 import { Digest } from 'effect/crypto';
 import { create } from 'fontkit';
 import { AxisFlags, Blob, Font, Variation } from 'harfbuzzjs';
-import { TypographyError } from '#/error';
+import { TypographyError } from '#/errors';
 import { Color } from '#/font/color';
 import { Layout } from '#/font/layout';
 import { Member } from '#/font/member';

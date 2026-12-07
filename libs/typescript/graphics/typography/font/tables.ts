@@ -1,5 +1,5 @@
 import { Array, Effect, Number, Option, Predicate, Record, Schema, SchemaGetter, Struct } from 'effect';
-import { TypographyError } from '#/error';
+import { TypographyError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 import { Array, Effect, Option, Order, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { CodePointMapData8, JoiningGroup, JoiningType } from 'icu';
-import { TypographyError } from '#/error';
+import { TypographyError } from '#/errors';
 import type { ScriptKerning } from '#/script-families/kerning';
 import { ArabicJoins } from '#/script-families/perso-arabic/joins';
 import { ScriptFamily } from '#/script-families/script-family';

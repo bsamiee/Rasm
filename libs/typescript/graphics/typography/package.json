@@ -18,19 +18,19 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./style/text": "./text/style.ts",
-        "./font/error": "./error.ts",
+        "./errors": "./errors.ts",
+        "./text/style": "./text/style.ts",
+        "./text/span": "./text/span.ts",
         "./font/source": "./font/source.ts",
         "./font/face": "./font/face.ts",
         "./font/character-sets": "./font/character-sets.ts",
-        "./shaping/span": "./text/span.ts",
         "./shaping/shaped-text": "./shaping/shaped-text.ts",
         "./composition/line": "./composition/line.ts",
         "./composition/kerning": "./composition/kerning.ts",
         "./composition/text-column": "./composition/text-column.ts",
         "./composition/verse": "./composition/verse.ts",
         "./script-families/perso-arabic/kashida": "./script-families/perso-arabic/kashida.ts",
-        "./script-families/perso-arabic/quran": "./quran.ts",
+        "./quran": "./quran.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -38,19 +38,19 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./style/text": "./dist/text/style.js",
-            "./font/error": "./dist/error.js",
+            "./errors": "./dist/errors.js",
+            "./text/style": "./dist/text/style.js",
+            "./text/span": "./dist/text/span.js",
             "./font/source": "./dist/font/source.js",
             "./font/face": "./dist/font/face.js",
             "./font/character-sets": "./dist/font/character-sets.js",
-            "./shaping/span": "./dist/text/span.js",
             "./shaping/shaped-text": "./dist/shaping/shaped-text.js",
             "./composition/line": "./dist/composition/line.js",
             "./composition/kerning": "./dist/composition/kerning.js",
             "./composition/text-column": "./dist/composition/text-column.js",
             "./composition/verse": "./dist/composition/verse.js",
             "./script-families/perso-arabic/kashida": "./dist/script-families/perso-arabic/kashida.js",
-            "./script-families/perso-arabic/quran": "./dist/quran.js",
+            "./quran": "./dist/quran.js",
             "./package.json": "./package.json"
         },
         "access": "public"

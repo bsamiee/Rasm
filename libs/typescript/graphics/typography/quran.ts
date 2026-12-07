@@ -4,7 +4,7 @@ import { Unmatched } from '@rasm/search/errors';
 import { Array, Effect, Equivalence, FileSystem, Number, Option, Order, Record, Schema, Stream, Struct } from 'effect';
 import { Csv } from 'effect/encoding';
 import { ayahsInPart, formatSurahAyah, generatePartBlocks, getListsOfRiwaya, isValidSurah, isValidSurahAyah, partNames, type RiwayaData, type RiwayaName, type SurahAyah, type SurahNames, surahNamesAr, surahNamesEn } from 'quran-meta';
-import { TypographyError } from '#/error';
+import { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
 import type { TextStyle } from '#/text/style';
 

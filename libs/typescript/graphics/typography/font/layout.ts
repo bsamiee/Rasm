@@ -1,6 +1,6 @@
 import { Array, Effect, Function, Option, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { type Face, Feature, type FeatureNameIds } from 'harfbuzzjs';
-import { TypographyError } from '#/error';
+import { TypographyError } from '#/errors';
 import type { Member } from '#/font/member';
 import type { Names } from '#/font/names';
 import { Tables } from '#/font/tables';

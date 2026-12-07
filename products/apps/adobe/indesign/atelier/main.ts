@@ -14,7 +14,7 @@ import { toolbar } from '@rasm/indesign/workspace/toolbar';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { PeerTools } from '@rasm/mcp/peer-tools';
 import { HostError } from '@rasm/object-model/host-error';
-import { TextStyle } from '@rasm/typography/style/text';
+import { TextStyle } from '@rasm/typography/text/style';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpPlugin } from '@rasm/uxp/plugin';

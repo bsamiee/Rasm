@@ -1,6 +1,6 @@
 import type { Effect, Option, Record } from 'effect';
 import type { Kerning } from '#/composition/kerning';
-import type { TypographyError } from '#/error';
+import type { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
 import { LatinKerning } from '#/script-families/latin';
 import { Joining } from '#/script-families/perso-arabic/joining';

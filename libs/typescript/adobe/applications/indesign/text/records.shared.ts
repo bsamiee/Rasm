@@ -1,5 +1,5 @@
 import { Specifier } from '@rasm/object-model/specifier';
-import { TextStyle } from '@rasm/typography/style/text';
+import { TextStyle } from '@rasm/typography/text/style';
 import type indesign from 'adobe:indesign';
 import { Schema, Struct } from 'effect';
 import { Collection, type FieldName, type Fields } from '#/scripting/records.shared';

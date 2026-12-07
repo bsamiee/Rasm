@@ -1,7 +1,7 @@
 import { Digits } from '@rasm/format/digits';
 import type { HostError } from '@rasm/object-model/host-error';
 import type { Unmatched } from '@rasm/search/errors';
-import { TextStyle } from '@rasm/typography/style/text';
+import { TextStyle } from '@rasm/typography/text/style';
 import type { CharacterDirectionOptions, DigitsTypeOptions, InDesignDOMObject, Justification, KashidasOptions, Leading, PageSideOptions, ParagraphDirectionOptions, ParagraphJustificationOptions, SingleWordJustification, Text, TextDefault } from 'adobe:indesign';
 import { Array, type Cause, Effect, Equal, identity, Match, Number, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 import { InDesign, type MemberName } from '#/scripting/application';
