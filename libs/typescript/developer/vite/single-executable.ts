@@ -81,11 +81,10 @@ const singleExecutable = (entry: string, name: string): Plugin => ({
         build: {
             ssr: true,
             emitAssets: true,
-            minify: 'oxc',
             sourcemap: true,
             rolldownOptions: {
                 input: { [name]: entry },
-                output: { entryFileNames: '[name].mjs', codeSplitting: false, minify: { compress: true, mangle: false, codegen: { removeWhitespace: true } } },
+                output: { entryFileNames: '[name].mjs', codeSplitting: false, minify: { mangle: false } },
             },
         },
         environments: { ssr: { resolve: { noExternal: true } } },

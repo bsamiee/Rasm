@@ -27,15 +27,17 @@ const REFUSED = new Set([
     'SOURCEMAP_BROKEN',
     'TOLERATED_TRANSFORM',
     'UNRESOLVED_ENTRY',
+    'UNRESOLVED_IMPORT',
     'UNSUPPORTED_TSCONFIG_OPTION',
 ]);
+const LOCAL_REFUSED = new Set(['CIRCULAR_DEPENDENCY', 'INEFFECTIVE_DYNAMIC_IMPORT', 'MODULE_LEVEL_DIRECTIVE']);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const checks = (): Plugin => ({
     name: '@rasm/vite/checks',
     sharedDuringBuild: true,
-    config: () => ({ build: { rolldownOptions: { checks: { circularDependency: true }, experimental: { lazyBarrel: true } } } }),
+    config: () => ({ build: { rolldownOptions: { checks: { circularDependency: true }, experimental: { lazyBarrel: true, importAttributes: true } } } }),
     configResolved({ build, environments }) {
         const hidden = [...Object.entries(environments).flatMap(([name, { build: envBuild }]) => (envBuild.sourcemap === 'hidden' ? [name] : [])), ...(build.sourcemap === 'hidden' ? ['build'] : [])];
         if (hidden.length > 0) {
@@ -63,8 +65,9 @@ const checks = (): Plugin => ({
         if (REFUSED.has(log.code)) {
             return this.error(log);
         }
-        if (log.code === 'CIRCULAR_DEPENDENCY') {
-            return log.ids !== undefined && log.ids.length > 0 && log.ids.every((id) => !NODE_MODULES.test(id)) ? this.error(log) : false;
+        if (LOCAL_REFUSED.has(log.code)) {
+            const ids = [...(log.id === undefined ? [] : [log.id]), ...(log.ids ?? [])];
+            return ids.length > 0 && ids.every((id) => !NODE_MODULES.test(id)) ? this.error(log) : false;
         }
         return null;
     },

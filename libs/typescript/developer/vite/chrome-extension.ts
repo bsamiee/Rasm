@@ -85,7 +85,7 @@ const bundleInjection = (entry: string, root: string, target: ResolvedBuildEnvir
                 root,
                 logLevel: 'warn',
                 plugins: [checks()],
-                build: { write: false, target, minify: true, sourcemap: false, assetsInlineLimit: () => true, lib: { entry, formats: ['iife'], name: INJECTION.global }, rolldownOptions: { output: { codeSplitting: false, exports: 'named' } } },
+                build: { write: false, target, sourcemap: false, assetsInlineLimit: () => true, lib: { entry, formats: ['iife'], name: INJECTION.global }, rolldownOptions: { output: { codeSplitting: false, exports: 'named' } } },
             }),
         catch: (cause) => new Cause.UnknownError(cause, `${entry} failed to bundle as an injection`),
     }).pipe(
