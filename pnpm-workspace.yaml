@@ -660,6 +660,7 @@ peerDependencyRules:
         '@axe-core/playwright>playwright-core': '>=1.0.0-0' # Semver keeps the catalog's Playwright alpha out of `>= 1.0.0`, a range stating any release
         '@effect/doctest>vitest': '>=5.0.0-0'
         '@effect/sql-sqlite-wasm>@effect/wa-sqlite': ^0.2.1 # Its peer range stops below 0.2, while the package builds and tests on wa-sqlite 0.2.1
+        bun-ffi-structs>typescript: '>=6.0.0-0' # Its peer range stops at 5, while its declarations, the one part reading TypeScript, type-check under 6 and 7
         html-validate>vitest: '>=5.0.0-0'
         stylelint-use-nesting>stylelint: ^18.0.0 # Its peer range `> 18` reads as 19 and up, while the plugin builds and tests on Stylelint 18
 
