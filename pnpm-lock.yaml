@@ -2297,6 +2297,9 @@ importers:
       '@rasm/premierepro':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/adobe/applications/premierepro
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/system/process
       '@rasm/rpc':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/network/rpc

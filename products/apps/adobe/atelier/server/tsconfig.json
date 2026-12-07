@@ -22,6 +22,9 @@
             "path": "../../../../../libs/typescript/network/rpc"
         },
         {
+            "path": "../../../../../libs/typescript/system/process"
+        },
+        {
             "path": "../../../../../libs/typescript/adobe/applications/premierepro"
         },
         {
