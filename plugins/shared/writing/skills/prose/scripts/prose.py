@@ -146,7 +146,9 @@ class _Grammar(msgspec.Struct, frozen=True):
     prose: bool = False
     mask: Callable[[str], str] = str
     gaps: tuple[Callable[[_Source, int, int], bool], ...] = ()
+    tight: tuple[Callable[[_Source, int, int], bool], ...] = ()
     statement: re.Pattern[str] | None = None
+    nested: bool = False
 
 
 class _Source(msgspec.Struct, frozen=True, dict=True):
@@ -442,16 +444,16 @@ def _markdown_findings(document: _Markdown) -> Iterator[_Finding]:
 # --- [SOURCE]
 
 
-def _comment(marker: str, text: str) -> _Comment:
+def _comment(grammar: _Grammar, text: str) -> _Comment:
     indent = text[: _indent(text)]
     match _LINE_COMMENT.fullmatch(text.strip()):
         case None:
             return _Comment(text)
         case found if found["label"]:
-            label, full = _label(found["label"]), found["fill"] is not None and not indent
+            label, full = _label(found["label"]), found["fill"] is not None and (grammar.nested or not indent)
             head = f"{indent}{found['marker']} --- {label}"
             return _Divider(f"{head} -".ljust(_DIVIDER_WIDTH, "-") if full else head, label, full)
-        case found if len(found["marker"]) > len(marker) or _DIRECTIVE.match(found["body"]):
+        case found if len(found["marker"]) > len(grammar.marker) or _DIRECTIVE.match(found["body"]):
             return _Comment(f"{indent}{found['marker']} {found['body']}")
         case found:
             return _Prose(f"{indent}{found['marker']} {_EMOJI.sub('', found['body'])}", found["body"])
@@ -471,9 +473,32 @@ def _lexed(grammar: _Grammar, texts: tuple[str, ...]) -> tuple[_Code, ...]:
         first = bisect_right(starts, opening) - 1
         last = tokens[bisect_right(starts, start + len(text.rstrip()) - 1) - 1][1]
         commented = starts[first] == opening and (tokens[first][1] in token.Comment.Single or tokens[first][1] in token.Comment.Hashbang)
-        return _Code(text, origin, stacks[bisect_left(offsets, start)], last, _comment(grammar.marker, text) if commented else None)
+        return _Code(text, origin, stacks[bisect_left(offsets, start)], last, _comment(grammar, text) if commented else None)
 
-    return tuple(map(coded, count(), accumulate((len(text) + 1 for text in texts), initial=0), texts))
+    lines = tuple(map(coded, count(), accumulate((len(text) + 1 for text in texts), initial=0), texts))
+    return _sectioned(lines) if grammar.nested else lines
+
+
+def _sectioned(lines: tuple[_Code, ...]) -> tuple[_Code, ...]:
+    def scope(section: tuple[int, ...], line: _Code) -> tuple[int, ...]:
+        match line.comment, _indent(line.text):
+            case _ if not line.text.strip():
+                return section
+            case _Divider(full=True), indent if indent <= min(section, default=indent):
+                return (indent,)
+            case _, indent if indent < min(section, default=indent):
+                return ()
+            case _:
+                return section
+
+    def demoted(line: _Code, section: tuple[int, ...]) -> _Code:
+        match line.comment, _indent(line.text):
+            case _Divider(text=text, label=label, full=True), indent if indent > min(section, default=indent):
+                return replace(line, comment=_Divider(text.rstrip("-").rstrip(), label, full=False))
+            case _:
+                return line
+
+    return tuple(map(demoted, lines, accumulate(lines, scope, initial=()), strict=False))
 
 
 def _beside(pattern: re.Pattern[str], document: _Source, above: int, below: int, *, divider_below: bool, kind: tuple[str, ...] | None = None) -> bool:
@@ -556,7 +581,7 @@ def _divider_spacing(document: _Source) -> Iterator[_Edit]:
     first = min(dividers, default=len(document.texts))
     preamble = all(document.lines[n].comment is not None for n in nonblank if n < first)
     return (
-        _Edit(above + 1, below, ("",) * (below != first or not preamble))
+        _Edit(above + 1, below, ("",) * ((below != first or not preamble) and not any(tight(document, above, below) for tight in document.grammar.tight)))
         for above, below in pairwise(nonblank)
         if (above in dividers or below in dividers) and not any(gap(document, above, below) for gap in document.grammar.gaps)
     )
@@ -595,7 +620,7 @@ _GRAMMARS: frozendict[str, _Grammar] = frozendict({
         gaps=(_block_opening, partial(_bracketed, "([{", ""), _top_level, partial(_beside, re.compile(r"^\s"), divider_below=True, kind=token.String.Doc)),
     ),
     ".sh": _Grammar("bash"),
-    ".nix": _Grammar("nix"),
+    ".nix": _Grammar("nix", tight=(partial(_beside, re.compile(r"[{[(]$|^\s*let$"), divider_below=True),), nested=True),
     ".toml": _Grammar("toml", prose=True, gaps=(partial(_beside, re.compile(r"^\[.*\]$|\[$"), divider_below=True),)),
     **dict.fromkeys((".yml", ".yaml"), _Grammar("yaml", prose=True, gaps=(_chomped, partial(_beside, re.compile(r":$"), divider_below=True, kind=token.Punctuation)))),
     ".cs": _CODE(
