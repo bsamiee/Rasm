@@ -1,6 +1,6 @@
 import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
-import { CHECK_ONLY_LEVELS, type KuraCheckResult, LEVELS } from 'kura-pdf';
-import { type SafetyLimitsOptions, type ValidationFailure, validatePdfBytes, ValidationProfile } from 'page-validation-wasm';
+import { CHECK_ONLY_LEVELS, LEVELS } from 'kura-pdf';
+import { type SafetyLimitsOptions, validatePdfBytes, ValidationProfile } from 'page-validation-wasm';
 import { validatePdfUA, validatePdfX } from 'pdfnative';
 import { PdfDocument } from '#/document';
 import { PdfError } from '#/errors';
@@ -130,7 +130,20 @@ class PdfPreflight extends Schema.Class<PdfPreflight, { readonly brand: unique s
             rules,
             pageCount: inspection.metadata.pageCount,
             engines: ['mupdf', ...rules.structural.pipe(Option.as('pdfnative' as const), Option.toArray), ...rules.pageValidation.pipe(Option.as('page-validation-wasm' as const), Option.toArray), ...rules.kuraLevel.pipe(Option.as(kura.engine), Option.toArray)],
-            findings: [...evaluate(inspection, rules), ...structural, ...validation.flatMap(({ failures }) => failures.map(readFailure)), ...conformance.flatMap((result) => readConformance(result, kura.engine))],
+            findings: [
+                ...DOCUMENT_RULES.flatMap(({ find, ...rule }) => find(inspection.metadata, rules).map((message) => PreflightFinding.make({ ...rule, source: 'mupdf', message }))),
+                ...Array.cartesian(inspection.pages, PAGE_RULES).flatMap(([page, { find, ...rule }]) => find(page, rules).map((message) => PreflightFinding.make({ ...rule, source: 'mupdf', page: page.pageIndex, message }))),
+                ...structural,
+                ...validation.flatMap(({ failures }) =>
+                    failures.map(({ ruleId, category, message, guidance }) =>
+                        PreflightFinding.make({ code: ruleId, severity: 'error', category, source: 'page-validation-wasm', message, ...Option.fromNullOr(guidance).pipe(Option.match({ onNone: () => ({}), onSome: ({ possibleCause, suggestedFix }) => ({ guidance: `${possibleCause} ${suggestedFix}` }) })) }),
+                    ),
+                ),
+                ...conformance.flatMap((result) => [
+                    ...result.issues.map((issue) => PreflightFinding.make({ code: issue.code, severity: result.compliant ? 'info' : 'error', category: 'conformance', source: kura.engine, message: issue.detail, ...(issue.fixed ? { guidance: 'Kura conversion to this level repairs it.' } : {}) })),
+                    ...result.analysis.map((entry) => PreflightFinding.make({ code: entry.code, severity: 'info', category: 'metadata', source: kura.engine, message: entry.detail })),
+                ]),
+            ],
         });
     });
 
@@ -270,11 +283,6 @@ const DOCUMENT_RULES: readonly Rule<Inspection['metadata']>[] = [
     { code: 'REPAIRED_XREF', severity: 'warning', category: 'structure', guidance: 'Rewrite the PDF before print or archival submission.', find: ({ repaired }) => ['Cross-reference table needed repair on open.'].filter(() => repaired) },
 ];
 
-const evaluate = (inspection: Inspection, rules: Rules): readonly PreflightFinding[] => [
-    ...DOCUMENT_RULES.flatMap(({ find, ...rule }) => find(inspection.metadata, rules).map((message) => PreflightFinding.make({ ...rule, source: 'mupdf', message }))),
-    ...Array.cartesian(inspection.pages, PAGE_RULES).flatMap(([page, { find, ...rule }]) => find(page, rules).map((message) => PreflightFinding.make({ ...rule, source: 'mupdf', page: page.pageIndex, message }))),
-];
-
 const validateStructure = (bytes: Uint8Array, structural: Rules['structural']) =>
     structural.pipe(
         Option.toArray,
@@ -288,14 +296,6 @@ const validateStructure = (bytes: Uint8Array, structural: Rules['structural']) =
         ),
         Effect.map(Array.flatten),
     );
-
-const readFailure = ({ ruleId, category, message, guidance }: ValidationFailure) =>
-    PreflightFinding.make({ code: ruleId, severity: 'error', category, source: 'page-validation-wasm', message, ...Option.fromNullOr(guidance).pipe(Option.match({ onNone: () => ({}), onSome: ({ possibleCause, suggestedFix }) => ({ guidance: `${possibleCause} ${suggestedFix}` }) })) });
-
-const readConformance = (result: KuraCheckResult, source: Kura['Service']['engine']) => [
-    ...result.issues.map((issue) => PreflightFinding.make({ code: issue.code, severity: result.compliant ? 'info' : 'error', category: 'conformance', source, message: issue.detail, ...(issue.fixed ? { guidance: 'Kura conversion to this level repairs it.' } : {}) })),
-    ...result.analysis.map((entry) => PreflightFinding.make({ code: entry.code, severity: 'info', category: 'metadata', source, message: entry.detail })),
-];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

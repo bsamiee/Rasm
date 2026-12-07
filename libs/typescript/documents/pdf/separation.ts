@@ -32,7 +32,35 @@ const STANDARDS = {
 class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separation/PdfSeparation', {
     make: Effect.gen(function* () {
         const documents = yield* PdfDocument;
-        const ghostscript = yield* Effect.cached(loadGhostscript);
+        const ghostscript = yield* Effect.cached(
+            Effect.gen(function* () {
+                const wasm = yield* Effect.try({ try: () => new URL(import.meta.resolve('@wasm-zoo/ghostscript/gs-core.wasm')), catch: ghostscriptError });
+                const { source, compiled } = yield* Effect.all(
+                    {
+                        source: Effect.tryPromise({ try: () => readFile(new URL('gs-core.js', wasm), 'utf-8'), catch: ghostscriptError }),
+                        compiled: Effect.tryPromise({ try: () => readFile(wasm), catch: ghostscriptError }).pipe(Effect.flatMap((binary) => Effect.tryPromise({ try: () => WebAssembly.compile(binary), catch: ghostscriptError }))),
+                    },
+                    { concurrency: 'unbounded' },
+                );
+                const scriptModule: { exports: unknown } = { exports: {} };
+                return yield* Effect.try({
+                    try: () => {
+                        Reflect.apply(compileFunction(source, ['module', 'exports', 'WebAssembly'], { filename: new URL('gs-core.js', wasm).href }), undefined, [
+                            scriptModule,
+                            scriptModule.exports,
+                            Object.create(WebAssembly, { instantiate: { value: (...[, imports]: [unknown, WebAssembly.Imports]) => WebAssembly.instantiate(compiled, imports).then((instance) => ({ instance, module: compiled })) } }),
+                        ]);
+                        return scriptModule.exports;
+                    },
+                    catch: ghostscriptError,
+                }).pipe(
+                    Effect.filterOrFail(
+                        (factory): factory is Ghostscript => Predicate.isFunction(factory),
+                        () => ghostscriptError(),
+                    ),
+                );
+            }),
+        );
         return {
             inkCoverage: Effect.fn('PdfSeparation.inkCoverage')(function* (bytes: Uint8Array, { dpi = 150, limit = 300, pages, ...options }: { readonly dpi?: number; readonly limit?: number; readonly pages?: readonly number[]; readonly password?: string } = {}) {
                 const document = yield* documents.open(bytes, options);
@@ -100,34 +128,6 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separati
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ghostscriptError = PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'PdfSeparation.ghostscript');
-
-const loadGhostscript = Effect.gen(function* () {
-    const wasm = yield* Effect.try({ try: () => new URL(import.meta.resolve('@wasm-zoo/ghostscript/gs-core.wasm')), catch: ghostscriptError });
-    const { source, compiled } = yield* Effect.all(
-        {
-            source: Effect.tryPromise({ try: () => readFile(new URL('gs-core.js', wasm), 'utf-8'), catch: ghostscriptError }),
-            compiled: Effect.tryPromise({ try: () => readFile(wasm), catch: ghostscriptError }).pipe(Effect.flatMap((binary) => Effect.tryPromise({ try: () => WebAssembly.compile(binary), catch: ghostscriptError }))),
-        },
-        { concurrency: 'unbounded' },
-    );
-    const scriptModule: { exports: unknown } = { exports: {} };
-    return yield* Effect.try({
-        try: () => {
-            Reflect.apply(compileFunction(source, ['module', 'exports', 'WebAssembly'], { filename: new URL('gs-core.js', wasm).href }), undefined, [
-                scriptModule,
-                scriptModule.exports,
-                Object.create(WebAssembly, { instantiate: { value: (...[, imports]: [unknown, WebAssembly.Imports]) => WebAssembly.instantiate(compiled, imports).then((instance) => ({ instance, module: compiled })) } }),
-            ]);
-            return scriptModule.exports;
-        },
-        catch: ghostscriptError,
-    }).pipe(
-        Effect.filterOrFail(
-            (factory): factory is Ghostscript => Predicate.isFunction(factory),
-            () => ghostscriptError(),
-        ),
-    );
-});
 
 const runGhostscript = Effect.fnUntraced(function* (ghostscript: Ghostscript, args: readonly string[], inputs: Record.ReadonlyRecord<string, Uint8Array>) {
     const stderr: string[] = [];

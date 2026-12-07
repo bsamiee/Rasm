@@ -29,7 +29,6 @@ interface SaveOptions {
 
 const SEPARATION_NAME = /^Separation\([^,]+,(?<spot>[^)]+)\)$/u;
 const SUBSET_PREFIX = /^[A-Z]{6}\+/u;
-const FONT_FILES = ['FontFile', 'FontFile2', 'FontFile3'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -183,7 +182,7 @@ const readPage = (page: PDFPage) =>
         catch: mupdf('PdfDocument.page'),
     });
 
-const readInventory = Effect.fnUntraced(function* (page: PDFPage, hairline: number) {
+const readInventory = Effect.fnUntraced(function* (page: PDFPage, hairline = 0.25) {
     const facts = yield* readPage(page);
     const root = page.getObject().getInheritable('Resources');
     const resources = [
@@ -259,7 +258,7 @@ const readInventory = Effect.fnUntraced(function* (page: PDFPage, hairline: numb
                 resource,
                 baseFont: font.get('BaseFont').asName() || resource,
                 subtype: font.get('Subtype').asName() || 'Unknown',
-                embedded: font.get('Subtype').asName() === 'Type3' || FONT_FILES.some((file) => !font.get('FontDescriptor', file).isNull() || !font.get('DescendantFonts', 0, 'FontDescriptor', file).isNull()),
+                embedded: font.get('Subtype').asName() === 'Type3' || ['FontFile', 'FontFile2', 'FontFile3'].some((file) => !font.get('FontDescriptor', file).isNull() || !font.get('DescendantFonts', 0, 'FontDescriptor', file).isNull()),
                 subset: SUBSET_PREFIX.test(font.get('BaseFont').asName()),
                 toUnicode: !font.get('ToUnicode').isNull(),
             })),
@@ -381,7 +380,7 @@ const open = Effect.fn('PdfDocument.open')(function* (bytes: Uint8Array, options
                 Effect.scoped,
             ),
         page: (pageIndex: number) => withPage(document, pageIndex, readPage),
-        inventory: (pageIndex: number, hairline = 0.25) => withPage(document, pageIndex, (page) => readInventory(page, hairline)),
+        inventory: (pageIndex: number, hairline?: number) => withPage(document, pageIndex, (page) => readInventory(page, hairline)),
         text: (pageIndex: number) => withPage(document, pageIndex, (page) => acquire(() => page.toStructuredText(''), mupdf('PdfDocument.text')).pipe(Effect.map((structured) => structured.asText()))),
         search: (pageIndex: number, needle: string) => withPage(document, pageIndex, (page) => Effect.try({ try: () => page.search(needle, undefined), catch: mupdf('PdfDocument.search') })),
         render: (pageIndex: number, { dpi = 150, colorspace = ColorSpace.DeviceRGB, box = 'CropBox', alpha = false }: { readonly dpi?: number; readonly colorspace?: ColorSpace; readonly box?: PageBox; readonly alpha?: boolean } = {}) =>
@@ -407,7 +406,7 @@ const open = Effect.fn('PdfDocument.open')(function* (bytes: Uint8Array, options
     };
 });
 
-const inspect = Effect.fn('PdfDocument.inspect')(function* (bytes: Uint8Array, { hairline = 0.25, ...options }: { readonly password?: string; readonly hairline?: number } = {}) {
+const inspect = Effect.fn('PdfDocument.inspect')(function* (bytes: Uint8Array, { hairline, ...options }: { readonly password?: string; readonly hairline?: number } = {}) {
     const document = yield* openPdf(bytes, options.password);
     const metadata = yield* readMetadata(document, bytes, options);
     const pages = yield* Effect.forEach(pageIndices(document), (pageIndex) => withPage(document, pageIndex, (page) => readInventory(page, hairline)));
