@@ -49,7 +49,7 @@ const ConfirmDialog = Html.component({
     view: (h, model) => {
         const { props } = h;
         return AlertDialog(h, {
-            props: { open: model.open },
+            props: { open: model.open, forceRenderBackdrop: true },
             onEmit: {
                 RequestedOpen: () => ConfirmDialogMessage.RequestedOpen(),
                 RequestedClose: () => ConfirmDialogMessage.RequestedClose(),
