@@ -35,12 +35,7 @@ const literal = (node: ESTree.Node | null): boolean =>
 const holderDepth = (sourceCode: SourceCode, node: ESTree.Node): Option.Option<number> =>
     Match.value(node.parent).pipe(
         Match.when({ type: 'Property', value: (value: unknown) => value === node }, (property) => Option.map(holderDepth(sourceCode, property.parent), Number.increment)),
-        Match.when({ type: 'PropertyDefinition', static: true, value: (value: unknown) => value === node }, (definition) =>
-            Option.fromNullishOr(definition.parent.parent).pipe(
-                Option.flatMap((holder) => holderDepth(sourceCode, holder)),
-                Option.map(Number.increment),
-            ),
-        ),
+        Match.when({ type: 'PropertyDefinition', static: true, value: (value: unknown) => value === node, parent: { type: 'ClassBody' } }, (definition) => Option.map(holderDepth(sourceCode, definition.parent.parent), Number.increment)),
         Match.when({ type: Match.is('TSAsExpression', 'TSSatisfiesExpression', 'VariableDeclaration') }, (parent) => holderDepth(sourceCode, parent)),
         Match.when({ type: 'VariableDeclarator', init: (init: unknown) => init === node }, (declarator) => holderDepth(sourceCode, declarator.parent)),
         Match.when({ type: 'CallExpression', callee: { type: 'MemberExpression', computed: false, object: { type: 'Identifier', name: 'Object' }, property: { name: 'assign' } }, arguments: (values: readonly unknown[]) => values.includes(node) }, (call) =>
@@ -126,15 +121,11 @@ export default definePlugin({
                 },
             },
             create: (context) => ({
-                ImportDeclaration: ({ specifiers }) => {
+                ImportDeclaration: ({ specifiers }) =>
                     specifiers
-                        .filter((specifier) => specifier.type === 'ImportSpecifier')
-                        .filter((specifier) => bindable(nameOf(specifier.imported)) && nameOf(specifier.imported) !== specifier.local.name)
-                        .forEach((node) => context.report({ node, messageId: 'aliasedImport', data: { imported: nameOf(node.imported), local: node.local.name } }));
-                },
-                ExportNamedDeclaration: ({ specifiers }) => {
-                    specifiers.filter(({ local, exported }) => bindable(nameOf(exported)) && nameOf(local) !== nameOf(exported)).forEach((node) => context.report({ node, messageId: 'aliasedExport', data: { local: nameOf(node.local), exported: nameOf(node.exported) } }));
-                },
+                        .filter((node): node is ESTree.ImportSpecifier => node.type === 'ImportSpecifier' && bindable(nameOf(node.imported)) && nameOf(node.imported) !== node.local.name)
+                        .forEach((node) => context.report({ node, messageId: 'aliasedImport', data: { imported: nameOf(node.imported), local: node.local.name } })),
+                ExportNamedDeclaration: ({ specifiers }) => specifiers.filter(({ local, exported }) => bindable(nameOf(exported)) && nameOf(local) !== nameOf(exported)).forEach((node) => context.report({ node, messageId: 'aliasedExport', data: { local: nameOf(node.local), exported: nameOf(node.exported) } })),
                 'ObjectPattern > Property[computed=false][shorthand=false]': (node: (ESTree.BindingProperty | ESTree.AssignmentTargetPropertyProperty) & { readonly parent: ESTree.ObjectPattern }) =>
                     Option.all({
                         key: Option.filter(keyOf(node.key), bindable),
@@ -147,7 +138,24 @@ export default definePlugin({
                         Option.filter(({ key, local }) => local !== key),
                         Option.let('scope', () => context.sourceCode.getScope(node)),
                         Option.let('discarded', ({ local, scope }) => node.parent.properties.some(({ type }) => type === 'RestElement') && Option.exists(Option.fromNullishOr(scope.set.get(local)), ({ references }) => references.every((reference) => !reference.isRead()))),
-                        Option.filter(({ key, local, scope, discarded }) => discarded || (!(/^[a-z][a-zA-Z\d]*$/u.test(local) && !/^[a-z][a-zA-Z\d]*$/u.test(key)) && !scope.set.has(key) && !scope.through.some(({ identifier }) => identifier.name === key))),
+                        Option.filter(
+                            ({ key, local, scope, discarded }) =>
+                                discarded ||
+                                (!(/^[a-z][a-zA-Z\d]*$/u.test(local) && !/^[a-z][a-zA-Z\d]*$/u.test(key)) &&
+                                    !scope.through.some(({ identifier }) => identifier.name === key) &&
+                                    !context.sourceCode.scopeManager.scopes.some(
+                                        (held) =>
+                                            held.block.range[0] <= node.range[0] &&
+                                            node.range[1] <= held.block.range[1] &&
+                                            (held.set.get(key)?.defs ?? []).some(
+                                                ({ type, name, node: declared, parent }) =>
+                                                    (held === scope || type === 'FunctionName' || name.range[1] <= node.range[0]) &&
+                                                    !['TSTypeAliasDeclaration', 'TSInterfaceDeclaration', 'TSTypeParameter'].includes(declared.type) &&
+                                                    !(declared.type === 'ImportSpecifier' && declared.importKind === 'type') &&
+                                                    !(parent?.type === 'ImportDeclaration' && parent.importKind === 'type'),
+                                            ),
+                                    )),
+                        ),
                         Option.match({ onNone: Function.constVoid, onSome: ({ key, local, discarded }) => context.report({ node, messageId: discarded ? 'discardedField' : 'aliasedField', data: { key, local } }) }),
                     ),
             }),
@@ -169,7 +177,7 @@ export default definePlugin({
             },
             create: (context) => {
                 const bound = new Set(context.sourceCode.scopeManager.scopes.flatMap(({ type, variables }) => variables.filter(({ defs }) => type === 'global' || (type === 'module' && defs.some((definition) => definition.type === 'ImportBinding'))).map(({ name }) => name)));
-                const report = (node: ESTree.ObjectProperty | ESTree.PropertyDefinition) => {
+                const report = (node: ESTree.ObjectProperty | ESTree.PropertyDefinition) =>
                     Option.all({
                         key: Option.filter(keyOf(node.key), isIdentifierName),
                         value: Option.fromNullishOr(node.value),
@@ -216,7 +224,6 @@ export default definePlugin({
                         ),
                         Option.match({ onNone: Function.constVoid, onSome: ({ messageId, key, value }) => context.report({ node, messageId, data: { key, value: context.sourceCode.getText(value) } }) }),
                     );
-                };
                 return {
                     'ObjectExpression > Property[kind="init"][method=false][computed=false]': report,
                     'ClassBody > PropertyDefinition[static=true][computed=false]': report,
@@ -302,22 +309,19 @@ export default definePlugin({
                 };
                 return {
                     ':not(ExportNamedDeclaration, ExportDefaultDeclaration) > FunctionDeclaration': (node: ESTree.Function) => report(node, node, () => callable(node)),
-                    'Program > TSTypeAliasDeclaration': (node: ESTree.TSTypeAliasDeclaration) => {
-                        const shaping = (node.typeParameters?.params ?? []).map(({ name, constraint }) =>
-                            (context.sourceCode.scopeManager.acquire(node)?.set.get(name.name)?.references ?? []).some(
-                                ({ identifier: { parent } }) => (parent === node.typeAnnotation && constraint !== null) || (parent.parent?.type === 'TSConditionalType' && parent.parent.checkType === parent) || (parent.parent?.type === 'TSTypeOperator' && parent.parent.parent.type === 'TSMappedType'),
-                            ),
-                        );
+                    'Program > TSTypeAliasDeclaration': (node: ESTree.TSTypeAliasDeclaration) =>
                         report(
                             node,
                             null,
                             (scope, read) =>
                                 scope.type === 'module' &&
-                                !Array.zip(shaping, read.parent?.type === 'TSTypeReference' ? (read.parent.typeArguments?.params ?? []) : []).some(
-                                    ([shaped, argument]) => shaped && !(argument.type === 'TSTypeReference' && Option.exists(resolve(context.sourceCode, argument.typeName), ({ identifiers }) => identifiers[0]?.parent.type === 'TSTypeParameter')),
+                                !Array.zip(node.typeParameters?.params ?? [], read.parent?.type === 'TSTypeReference' ? (read.parent.typeArguments?.params ?? []) : []).some(
+                                    ([{ name, constraint }, argument]) =>
+                                        (context.sourceCode.scopeManager.acquire(node)?.set.get(name.name)?.references ?? []).some(
+                                            ({ identifier: { parent } }) => (parent === node.typeAnnotation && constraint !== null) || (parent.parent?.type === 'TSConditionalType' && parent.parent.checkType === parent) || (parent.parent?.type === 'TSTypeOperator' && parent.parent.parent.type === 'TSMappedType'),
+                                        ) && !(argument.type === 'TSTypeReference' && Option.exists(resolve(context.sourceCode, argument.typeName), ({ identifiers }) => identifiers[0]?.parent.type === 'TSTypeParameter')),
                                 ),
-                        );
-                    },
+                        ),
                     'Program > TSInterfaceDeclaration': (node: ESTree.TSInterfaceDeclaration) => report(node, null, (scope) => scope.type === 'module' && !context.sourceCode.getTokens(node.body).some(({ value }) => value === 'this')),
                     ':not(ExportNamedDeclaration) > VariableDeclaration[kind="const"] > VariableDeclarator[id.type="Identifier"]': (node: ESTree.VariableDeclarator) => report(node, node.init, (scope) => callable(node.init) || (literal(node.init) && scope.type === 'module')),
                 };
@@ -326,12 +330,11 @@ export default definePlugin({
         'no-trivial-const-alias': defineRule({
             meta: { messages: { trivialAlias: 'Avoid trivial alias `const {{alias}} = {{target}}`; reference `{{target}}` directly.' } },
             create: (context) => ({
-                'VariableDeclaration[kind="const"] > VariableDeclarator[id.type="Identifier"][init.type="Identifier"]:not([id.typeAnnotation], [init.name=/^(?:Infinity|NaN|undefined)$/])': (declarator: ESTree.VariableDeclarator) => {
+                'VariableDeclaration[kind="const"] > VariableDeclarator[id.type="Identifier"][init.type="Identifier"]:not([id.typeAnnotation], [init.name=/^(?:Infinity|NaN|undefined)$/])': (declarator: ESTree.VariableDeclarator) =>
                     context.sourceCode
                         .getScope(declarator)
                         .references.filter(({ identifier, resolved }) => identifier === declarator.init && (resolved?.references.every((reference) => reference.init || !reference.isWrite()) ?? true))
-                        .forEach(({ identifier }) => context.report({ node: declarator, messageId: 'trivialAlias', data: { alias: context.sourceCode.getText(declarator.id), target: context.sourceCode.getText(identifier) } }));
-                },
+                        .forEach(({ identifier }) => context.report({ node: declarator, messageId: 'trivialAlias', data: { alias: context.sourceCode.getText(declarator.id), target: context.sourceCode.getText(identifier) } })),
             }),
         }),
         'prefer-schema-opaque': defineRule({
