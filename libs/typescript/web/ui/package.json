@@ -2,7 +2,7 @@
     "name": "@rasm/web-ui",
     "version": "0.1.0",
     "private": true,
-    "description": "Web UI design tokens, Lucide icon rendering, schema validation, interactive patterns, and accessibility testing over effect/ui",
+    "description": "Web UI design tokens, Lucide and SVG sprite icon rendering, schema validation, interactive patterns, and accessibility testing over effect/ui",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -23,6 +23,7 @@
     },
     "exports": {
         "./icons/lucide": "./icons/lucide.ts",
+        "./icons/sprite": "./icons/sprite.ts",
         "./interaction/action-menu": "./interaction/action-menu.ts",
         "./interaction/confirm-dialog": "./interaction/confirm-dialog.ts",
         "./interaction/observer": "./interaction/observer.ts",
@@ -41,6 +42,7 @@
         },
         "exports": {
             "./icons/lucide": "./dist/icons/lucide.js",
+            "./icons/sprite": "./dist/icons/sprite.js",
             "./interaction/action-menu": "./dist/interaction/action-menu.js",
             "./interaction/confirm-dialog": "./dist/interaction/confirm-dialog.js",
             "./interaction/observer": "./dist/interaction/observer.js",
@@ -56,6 +58,7 @@
         "access": "public"
     },
     "dependencies": {
+        "@rasm/color": "workspace:*",
         "lucide": "catalog:"
     },
     "devDependencies": {

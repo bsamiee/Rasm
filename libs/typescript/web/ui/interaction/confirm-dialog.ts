@@ -83,4 +83,4 @@ const ConfirmDialog = Html.component({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ConfirmDialog, ConfirmDialogEvents, ConfirmDialogProps };
+export { ConfirmDialog };

@@ -4,5 +4,10 @@
         "lib": ["esnext", "dom", "dom.iterable"],
         "types": []
     },
-    "include": ["**/*.ts"]
+    "include": ["**/*.ts"],
+    "references": [
+        {
+            "path": "../../graphics/color"
+        }
+    ]
 }

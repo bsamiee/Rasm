@@ -45,15 +45,9 @@ const ActionMenu = Html.component({
     },
     view: (h, model) => {
         const { props } = h;
-        const disabled = props.disabled === true || props.items.every((item) => item.disabled === true);
+        const disabled = props.disabled === true || props.items.every(({ disabled: itemDisabled }) => itemDisabled === true);
         return Menu(h, {
-            props: {
-                open: model.open,
-                items: props.items,
-                disabled,
-                side: props.side,
-                align: props.align,
-            },
+            props: { open: model.open, items: props.items, disabled, side: props.side, align: props.align },
             onEmit: {
                 RequestedOpen: () => ActionMenuMessage.RequestedOpen(),
                 RequestedClose: () => ActionMenuMessage.RequestedClose(),
@@ -73,4 +67,4 @@ const ActionMenu = Html.component({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ActionMenu, ActionMenuEvents, ActionMenuProps };
+export { ActionMenu };

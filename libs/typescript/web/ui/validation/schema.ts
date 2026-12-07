@@ -2,13 +2,6 @@ import { Array, Equivalence, Option, pipe, Record, Result, Schema, SchemaIssue, 
 import type { Renderer, Validation } from 'effect/ui';
 import { type Html, HtmlCommand } from 'effect/ui/html';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface IssueLine {
-    readonly path: readonly PropertyKey[];
-    readonly message: string;
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const standardFormatter = SchemaIssue.makeFormatterStandardSchemaV1();
@@ -16,7 +9,7 @@ const defaultFormatter = SchemaIssue.makeFormatterDefault();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const lines = (issue: SchemaIssue.Issue): readonly IssueLine[] =>
+const lines = (issue: SchemaIssue.Issue): readonly { readonly path: readonly PropertyKey[]; readonly message: string }[] =>
     standardFormatter(issue).issues.map(({ path = [], message }) => ({
         path: path.map((segment): PropertyKey => (typeof segment === 'object' ? segment.key : segment)),
         message,
@@ -30,15 +23,7 @@ const fieldErrors = (issue: SchemaIssue.Issue, formatPath: (path: readonly Prope
 
 const rule = <A, I>(schema: Schema.Codec<A, I>, message?: Validation.RuleMessage<I>): Validation.Rule<I> => {
     const decode = Schema.decodeResult(schema);
-    return [
-        (value) => Result.isSuccess(decode(value)),
-        message ??
-            ((value) =>
-                Result.match(decode(value), {
-                    onSuccess: () => '',
-                    onFailure: ({ issue }) => defaultFormatter(issue),
-                })),
-    ];
+    return [(value) => Result.isSuccess(decode(value)), message ?? ((value) => Result.match(decode(value), { onSuccess: () => '', onFailure: ({ issue }) => defaultFormatter(issue) }))];
 };
 
 const focusFirstInvalid = <K extends string, Msg>(order: readonly K[], errors: Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<string>>, refs: Readonly<Record<K, Renderer.Ref<HTMLElement>>>, onResult: (result: HtmlCommand.Found) => Msg, options?: Html.FocusOptions) =>
@@ -52,7 +37,7 @@ const summary = <Msg>(
         readonly className?: string | undefined;
         readonly listClassName?: string | undefined;
         readonly buttonClassName?: string | undefined;
-        readonly formatLine?: ((line: IssueLine) => string) | undefined;
+        readonly formatLine?: ((line: { readonly path: readonly PropertyKey[]; readonly message: string }) => string) | undefined;
         readonly onSelect?: ((path: readonly PropertyKey[]) => Msg) | undefined;
     },
 ) =>
@@ -97,4 +82,4 @@ const SchemaValidation = { lines, fieldErrors, rule, focusFirstInvalid, summary 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type IssueLine, SchemaValidation };
+export { SchemaValidation };
