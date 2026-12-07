@@ -10,31 +10,12 @@ import { Button, Checkbox, SortableList } from 'effect/ui/kit';
 import { Check, GripVertical } from 'lucide';
 import { Choice } from '#/editor/choice';
 import { PlacementFields } from '#/editor/placement-fields';
+import { formatReorderAnnouncement } from '#/editor/reorder-announcement';
 import { CompositionGrid } from '#/media/composition-grid';
 import { Labels } from '#/media/labels';
 import type { Assets } from '#/model/asset';
 import { Alignment, Composition, type Placement, Scale } from '#/model/placement';
 import type { Entry } from '#/model/portfolio';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const formatAnnouncement = (compositions: readonly Composition[], announcement: { readonly _tag: 'PickedUp' | 'Moved' | 'Dropped' | 'Cancelled'; readonly id: string; readonly position: number; readonly count: number } | undefined): string => {
-    if (announcement === undefined) {
-        return '';
-    }
-    const found = compositions.find(({ id }) => id === announcement.id);
-    const label = found === undefined ? announcement.id : Labels.compositionLabel(found);
-    if (announcement._tag === 'PickedUp') {
-        return `${label} picked up, position ${announcement.position} of ${announcement.count}. Use arrow keys to move, press again to drop, or Escape to cancel.`;
-    }
-    if (announcement._tag === 'Moved') {
-        return `${label} moved to position ${announcement.position} of ${announcement.count}.`;
-    }
-    if (announcement._tag === 'Dropped') {
-        return `${label} dropped at position ${announcement.position} of ${announcement.count}.`;
-    }
-    return `${label} move cancelled, position ${announcement.position} of ${announcement.count}.`;
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -229,7 +210,7 @@ const Compositions = <Msg>(
                                     );
                                 }),
                             ),
-                            sortable.status(h.div.class('sr-only')).children(formatAnnouncement(entry.compositions, sortable.announcement)),
+                            sortable.status(h.div.class('sr-only')).children(formatReorderAnnouncement(entry.compositions, Labels.compositionLabel, sortable.announcement)),
                         ),
                 }),
             ),

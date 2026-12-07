@@ -8,28 +8,11 @@ import type { Html } from 'effect/ui/html';
 import { Button, Checkbox, Field, Input, SortableList } from 'effect/ui/kit';
 import { Check, GripVertical } from 'lucide';
 import { Choice } from '#/editor/choice';
+import { formatReorderAnnouncement } from '#/editor/reorder-announcement';
 import { Labels } from '#/media/labels';
 import { Entry } from '#/model/portfolio';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const formatAnnouncement = (entries: readonly Entry[], announcement: { readonly _tag: 'PickedUp' | 'Moved' | 'Dropped' | 'Cancelled'; readonly id: string; readonly position: number; readonly count: number } | undefined): string => {
-    if (announcement === undefined) {
-        return '';
-    }
-    const found = entries.find(({ id }) => id === announcement.id);
-    const label = found === undefined ? announcement.id : Labels.entryTitle(found);
-    if (announcement._tag === 'PickedUp') {
-        return `${label} picked up, position ${announcement.position} of ${announcement.count}. Use arrow keys to move, press again to drop, or Escape to cancel.`;
-    }
-    if (announcement._tag === 'Moved') {
-        return `${label} moved to position ${announcement.position} of ${announcement.count}.`;
-    }
-    if (announcement._tag === 'Dropped') {
-        return `${label} dropped at position ${announcement.position} of ${announcement.count}.`;
-    }
-    return `${label} move cancelled, position ${announcement.position} of ${announcement.count}.`;
-};
 
 const List = <Msg>(
     h: Html.H<Msg>,
@@ -128,7 +111,7 @@ const List = <Msg>(
                             );
                         }),
                     ),
-                    sortable.status(h.div.class('sr-only')).children(formatAnnouncement(entries, sortable.announcement)),
+                    sortable.status(h.div.class('sr-only')).children(formatReorderAnnouncement(entries, Labels.entryTitle, sortable.announcement)),
                 ),
         }),
     );
