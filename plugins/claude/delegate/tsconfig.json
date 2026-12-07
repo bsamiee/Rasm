@@ -15,7 +15,7 @@
             "path": "../../../libs/typescript/ai/claude-harness"
         },
         {
-            "path": "../../../libs/typescript/ai/protocol/report"
+            "path": "../../../libs/typescript/data/format"
         },
         {
             "path": "../../../libs/typescript/developer/vite"

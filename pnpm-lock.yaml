@@ -2088,12 +2088,12 @@ importers:
 
   plugins/claude/delegate:
     devDependencies:
-      '@rasm/agent-report':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/ai/protocol/report
       '@rasm/claude-harness':
         specifier: workspace:*
         version: link:../../../libs/typescript/ai/claude-harness
+      '@rasm/format':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/data/format
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../libs/typescript/system/process

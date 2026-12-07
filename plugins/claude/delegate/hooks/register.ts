@@ -1,7 +1,7 @@
-import { Report } from '@rasm/agent-report';
 import { Bash } from '@rasm/claude-harness/bash';
 import { Engine } from '@rasm/claude-harness/engine';
 import { mount } from '@rasm/claude-harness/mount';
+import { Format } from '@rasm/format/format';
 import { ProcessTree } from '@rasm/process/tree';
 import { Shell } from '@rasm/shell/shell';
 import type { AgentReportResult, Frozen, On, SessionMessage, ToolCallInput, ToolCallResult, TurnStepInput } from 'claude-code';
@@ -15,6 +15,7 @@ type Ending = Data.TaggedEnum<{ Exited: { readonly code: number; readonly stderr
 
 const QUIET = { every: Duration.minutes(5), after: Duration.minutes(20) } as const;
 const ANSWER = { bytes: ByteSize.mebibytes(4), token: /^\s*(?<word>\S{1,64})\s*$/u } as const;
+const FORMAT = new Format({});
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -91,8 +92,6 @@ class Runner extends Context.Service<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const report = (row: Report['rows'][number]) => new Report({ rows: [row] }).render();
-const refuse = (reason: string, rows: readonly Report['rows'][number][]): ToolCallResult => ({ deny: report({ head: ['refused'], value: 'run', facts: [reason], rows }) });
 const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<string>) {
     const opened = yield* Bash.use((bash) => bash.shell(agent));
     const { dialect, cwd } = yield* opened.environment;
@@ -106,7 +105,7 @@ const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<
         { reason: 'more than one command', holds: top.length > 1 && top.some(({ stage }) => Option.isNone(stage)) },
         { reason: 'pipeline', holds: top.some(({ stage }) => Option.isSome(stage)) },
         { reason: 'background command', holds: top.some(({ background }) => background) },
-        { reason: 'leading assignment, which env states', holds: top.some(({ assigns }) => Array.isReadonlyArrayNonEmpty(assigns)) },
+        { reason: 'leading assignment in place of env', holds: top.some(({ assigns }) => Array.isReadonlyArrayNonEmpty(assigns)) },
         { reason: 'compound or multi-statement command', holds: Array.isReadonlyArrayNonEmpty(top) && !isSimpleCall && !top.some(({ stage }) => Option.isSome(stage)) && !top.some(({ background }) => background) },
         { reason: 'program named at run time', holds: top.some(({ name }) => Option.isNone(name)) },
     ].flatMap(({ reason, holds }) => (holds ? [reason] : []));
@@ -119,13 +118,13 @@ const launch = Effect.fnUntraced(function* (run: Run, e: Frozen<ToolCallInput>) 
     const [{ command, refused }, prompt] = yield* Effect.all([read(run.command, Option.fromUndefinedOr(e.agentId)), Schema.encodeEffect(Prompt)(run)]);
     const started = Effect.all([engine.callTool({ tool: 'Agent', input: { subagent_type: runner, prompt, description: run.description }, ...Struct.pick(e, ['agentId']) }), engine.limits, engine.agents]);
     return yield* Option.match(command, {
-        onNone: () => Effect.succeed(refuse(Report.format.list(refused), [])),
+        onNone: () => Effect.succeed<ToolCallResult>({ deny: `run refuses the command: ${FORMAT.list(refused)}` }),
         onSome: ({ label }) =>
-            Effect.map(started, ([answer, limits, agents]) => {
-                const count = { head: ['agents'], value: Report.format.count(Record.size(Record.filter(agents, ({ status }) => status === 'running')), { other: 'running' }), facts: [`limit ${Report.format.number(limits.concurrent)}`] };
+            Effect.map(started, ([answer, limits, agents]): ToolCallResult => {
+                const running = `${FORMAT.number(Record.size(Record.filter(agents, ({ status }) => status === 'running')))} of ${FORMAT.count(limits.concurrent, { one: 'agent', other: 'agents' })} running`;
                 return Option.match(Schema.decodeUnknownOption(Launched)(answer), {
-                    onNone: () => refuse(answer.deny ?? answer.text ?? 'Agent tool started no agent', [count]),
-                    onSome: ({ result }) => ({ result: report({ head: ['started'], value: label, facts: [`agent ${result.agentId}`], rows: [count] }) }),
+                    onNone: () => ({ deny: `run started no agent for ${label}: ${answer.deny ?? answer.text ?? 'the Agent tool answered no agent id'}, ${running}` }),
+                    onSome: ({ result }) => ({ result: `started ${label} as agent ${result.agentId}, ${running}` }),
                 });
             }),
     });
@@ -147,22 +146,17 @@ const watchQuiet = (pid: number) =>
 const describe = (held: Readonly<Record<string, Schema.Json>>, outer: boolean): readonly string[] =>
     Record.collect(held, (key, value) =>
         Match.value(value).pipe(
-            Match.when(Match.string, (text) => [`${key} ${ANSWER.token.exec(text)?.groups?.['word'] ?? Report.format.count(text.length, { one: 'char', other: 'chars' })}`]),
-            Match.when(globalThis.Array.isArray, (items) => [`${key} ${Report.format.count(items.length, { one: 'item', other: 'items' })}`]),
-            Match.when(Schema.is(Fields), (inner) => (outer ? describe(inner, false).map((field) => `${key}.${field}`) : [`${key} ${Report.format.count(Record.size(inner), { one: 'key', other: 'keys' })}`])),
+            Match.when(Match.string, (text) => [`${key} ${ANSWER.token.exec(text)?.groups?.['word'] ?? FORMAT.count(text.length, { one: 'char', other: 'chars' })}`]),
+            Match.when(globalThis.Array.isArray, (items) => [`${key} ${FORMAT.count(items.length, { one: 'item', other: 'items' })}`]),
+            Match.when(Schema.is(Fields), (inner) => (outer ? describe(inner, false).map((field) => `${key}.${field}`) : [`${key} ${FORMAT.count(Record.size(inner), { one: 'key', other: 'keys' })}`])),
             Match.orElse((scalar) => [`${key} ${JSON.stringify(scalar)}`]),
         ),
     ).flat();
-const summarize = (text: string): readonly Report['rows'][number][] =>
+const summarize = (text: string): readonly string[] =>
     Match.value({ held: Option.getOrUndefined(Schema.decodeOption(FieldsJson)(text)), word: ANSWER.token.exec(text)?.groups?.['word'] }).pipe(
-        Match.when({ held: Match.defined }, ({ held }) => Array.match(describe(held, true), { onEmpty: Array.empty, onNonEmpty: (all) => [{ head: ['fields'], value: Array.headNonEmpty(all), facts: Array.tailNonEmpty(all) }] })),
-        Match.when({ word: Match.string }, ({ word }) => [{ head: ['text'], value: word }]),
-        Match.orElse(() =>
-            Array.match(
-                text.split('\n').filter((line) => line.trim() !== ''),
-                { onEmpty: Array.empty, onNonEmpty: (lines) => [{ head: ['lines'], value: Report.format.number(lines.length) }] },
-            ),
-        ),
+        Match.when({ held: Match.defined }, ({ held }) => [describe(held, true)].filter(Array.isReadonlyArrayNonEmpty).map((fields) => `fields ${FORMAT.list(fields)}`)),
+        Match.when({ word: Match.string }, ({ word }) => [`text ${word}`]),
+        Match.orElse(() => [text.split('\n').filter((line) => line.trim() !== '')].filter(Array.isReadonlyArrayNonEmpty).map((lines) => FORMAT.count(lines.length, { one: 'line', other: 'lines' }))),
     );
 const readAnswers = Effect.fnUntraced(function* (files: readonly string[], start: DateTime.Utc, cwd: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
@@ -176,7 +170,7 @@ const readAnswers = Effect.fnUntraced(function* (files: readonly string[], start
     return yield* Effect.forEach(fresh, ({ file, size }) => {
         const relative = path.relative(cwd, file);
         const shown = Option.match(path.resolveWithin(cwd, relative), { onNone: () => file, onSome: () => relative });
-        return Effect.map(ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes) ? Effect.asSome(fs.readFileString(file)) : Effect.succeedNone, (text) => ({ head: ['answer'], value: shown, facts: [Report.format.bytes(size)], rows: Option.match(text, { onNone: Array.empty, onSome: summarize }) }));
+        return Effect.map(ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes) ? Effect.asSome(fs.readFileString(file)) : Effect.succeedNone, (text) => [`wrote ${shown}`, ByteSize.format(size), ...Option.match(text, { onNone: Array.empty, onSome: summarize })].join(', '));
     });
 });
 const execute = Effect.fnUntraced(function* (run: Run, agent: string) {
@@ -206,17 +200,18 @@ const execute = Effect.fnUntraced(function* (run: Run, agent: string) {
     );
     const ending = yield* Effect.raceAll([exited, run.limit.pipe(Effect.sleep, Effect.as(Ending.Limit())), watchQuiet(child.pid)]);
     const end = yield* DateTime.now;
-    const { state, rows } = yield* Ending.$match(ending, {
-        Exited: ({ code, stderr }) => Effect.map(readAnswers(parsed.files, start, parsed.cwd), (written) => ({ state: `exit ${code}`, rows: [...written, ...Option.toArray(stderr).map((line) => ({ head: ['stderr'], value: line }))] })),
-        Failed: ({ reason }) => Effect.succeed({ state: 'failed', rows: [{ head: ['reason'], value: reason }] }),
-        Limit: () => Effect.succeed({ state: 'ended at limit', rows: [] }),
+    const { state, lines } = yield* Ending.$match(ending, {
+        Exited: ({ code, stderr }) => Effect.map(readAnswers(parsed.files, start, parsed.cwd), (written) => ({ state: `exited ${code}`, lines: [...written, ...Option.toArray(stderr).map((line) => `last stderr line: ${line}`)] })),
+        Failed: ({ reason }) => Effect.succeed({ state: 'failed', lines: [`failure: ${reason}`] }),
+        Limit: () => Effect.succeed({ state: 'ended at its limit', lines: [] }),
         Quiet: ({ sample: { cpu, write } }) =>
             Effect.succeed({
                 state: 'ended quiet',
-                rows: [{ head: ['cpu'], value: Report.format.duration(cpu), facts: [`unchanged over ${Report.format.duration(QUIET.after)}`] }, ...Option.toArray(write).map(({ path: file, modified }) => ({ head: ['last write'], value: DateTime.formatIso(modified), facts: [file] }))],
+                lines: [`cpu time held at ${Duration.format(cpu)} over ${Duration.format(QUIET.after)}`, ...Option.toArray(write).map(({ path: file, modified }) => `last write to ${file} at ${DateTime.formatIso(modified)}`)],
             }),
     });
-    return report({ head: ['run'], value: command.label, facts: [state, Report.format.duration(DateTime.distance(start, end))], rows: [...Option.toArray(command.model).map((model) => ({ head: ['model'], value: model })), ...rows] });
+    const subject = Option.match(command.model, { onNone: () => command.label, onSome: (model) => `${command.label} on ${model}` });
+    return [`${subject} ${state} after ${Duration.format(DateTime.distance(start, end))}`, ...lines].join('\n');
 }, Effect.scoped);
 const answer = Effect.fnUntraced(function* (e: Frozen<TurnStepInput>, agent: string) {
     const [engine, { tool }] = yield* Effect.all([Engine, Runner]);
@@ -229,7 +224,7 @@ const answer = Effect.fnUntraced(function* (e: Frozen<TurnStepInput>, agent: str
         : Effect.succeed({
               answer: Array.findLast(messages.flatMap(Struct.get('toolUses')), (use) => use.tool === tool).pipe(
                   Option.flatMapNullishOr(Struct.get('text')),
-                  Option.getOrElse(() => report({ head: ['run'], value: 'no verdict' })),
+                  Option.getOrElse(() => 'run gave no verdict'),
               ),
               toolUses: [],
           });
@@ -239,7 +234,7 @@ const closeRecord = Effect.fnUntraced(function* (agent: string) {
     const record = path.join(runs, `${agent}.json`);
     const held = yield* fs.readFileString(record).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Started.json)), Effect.option);
     yield* fs.remove(record, { force: true });
-    return Option.map(held, ({ command, pid, start }) => report({ head: ['run'], value: command.label, facts: ['stopped', Report.format.duration(DateTime.distance(start, now))], rows: [{ head: ['pid'], value: `${pid}` }] }));
+    return Option.map(held, ({ command, pid, start }) => `${command.label} stopped after ${Duration.format(DateTime.distance(start, now))}, pid ${pid}`);
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -270,7 +265,7 @@ function register(on: On) {
         tools: {
             run: {
                 input: Run,
-                description: `Runs one outside agent command (codex exec, agy -p, any CLI agent) as a background agent and returns its agent id at once. The agent reports exit, time, model, each file the run wrote with its fields, and a failed run's last stderr line. A run ends at its limit, after ${Report.format.duration(QUIET.after)} with no CPU use and no write to its open files, or at TaskStop with the agent id`,
+                description: `Runs one outside agent command (codex exec, agy -p, any CLI agent) as a background agent and returns its agent id at once. The agent reports exit, time, model, each file the run wrote with its fields, and a failed run's last stderr line. A run ends at its limit, after ${Duration.format(QUIET.after)} with no CPU use and no write to its open files, or at TaskStop with the agent id`,
                 isDeferred: true,
                 run: Effect.fnUntraced(function* (input, e) {
                     return yield* Option.match(yield* Runner.use(({ runner }) => runner(Option.fromUndefinedOr(e.agentId))), { onNone: () => launch(input, e), onSome: (id) => Effect.map(execute(input, id), (result): ToolCallResult => ({ result })) });
