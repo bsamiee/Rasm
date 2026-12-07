@@ -5,10 +5,12 @@ import { Array, Effect, Order, Predicate, Record, Result, Schema, String, Struct
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-const Part = Schema.Struct({
-    ...Struct.Record(['fill', 'stroke', 'color', 'stopColor', 'floodColor', 'lightingColor'], Schema.optionalKey(Color.FromInput)),
-    ...Struct.Record(['opacity', 'fillOpacity', 'strokeOpacity'], Schema.optionalKey(Unit)),
-}).check(Schema.isMinProperties(1));
+class Part extends Schema.Opaque<Part>()(
+    Schema.Struct({
+        ...Struct.Record(['fill', 'stroke', 'color', 'stopColor', 'floodColor', 'lightingColor'], Schema.optionalKey(Color.FromInput)),
+        ...Struct.Record(['opacity', 'fillOpacity', 'strokeOpacity'], Schema.optionalKey(Unit)),
+    }).check(Schema.isMinProperties(1)),
+) {}
 const PartName = Schema.String.check(Schema.isPattern(/^-?[_a-zA-Z][_a-zA-Z0-9-]*$/u));
 
 class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Theme')({
@@ -31,7 +33,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
 const formatSrgb = (color: Color): string => color.to('srgb').toCss({ format: color.alpha !== null && color.alpha < 1 ? 'rgba_number' : 'rgb_number', inGamut: true });
 
-const formatDeclarations = (part: typeof Part.Type): string =>
+const formatDeclarations = (part: Part): string =>
     Array.filterMap(Struct.keys(Part.fields), (key) => {
         const value = part[key];
         return value === undefined ? Result.failVoid : Result.succeed(`${String.kebabCase(key)}: ${Predicate.isNumber(value) ? value : formatSrgb(value)}`);

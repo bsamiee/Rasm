@@ -235,7 +235,7 @@ const rewriteSvg = (
         Effect.flatMap(Effect.fromOption(IconographyError.of({ _tag: 'Unreadable', detail: 'missing svg root element' }, subject))),
         Effect.flatMap((root) => {
             const prefix = root.name.slice(0, root.name.indexOf(':') + 1);
-            const { attributes, backgroundNodes } = viewport === undefined ? { attributes: root.attributes, backgroundNodes: [] as readonly Xml.Element[] } : applyViewport(root.attributes, prefix, viewport);
+            const { attributes, backgroundNodes } = viewport === undefined ? { attributes: root.attributes, backgroundNodes: Array.empty<Xml.Element>() } : applyViewport(root.attributes, prefix, viewport);
             const styleNodes: readonly Xml.Element[] = css === undefined ? [] : [{ name: `${prefix}style`, attributes: {}, children: [css] }];
             const updated: Xml.Element = {
                 name: root.name,

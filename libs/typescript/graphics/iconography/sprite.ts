@@ -65,6 +65,17 @@ class Sprite extends Schema.Class<Sprite, { readonly brand: unique symbol }>('Sp
     href(name: string): Option.Option<string> {
         return Option.map(this.id(name), (symbolId) => `#${symbolId}`);
     }
+
+    viewBox(name: string): Option.Option<Box> {
+        return Record.get(this.symbols, name);
+    }
+
+    ref(name: string): Option.Option<{ readonly id: string; readonly href: string; readonly viewBox: string }> {
+        return Option.map(Record.get(this.symbols, name), (box) => {
+            const symbolId = `${this.prefix}${name}`;
+            return { id: symbolId, href: `#${symbolId}`, viewBox: box.toViewBox() };
+        });
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
