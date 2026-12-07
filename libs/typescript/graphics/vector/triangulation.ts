@@ -5,6 +5,15 @@ import { Clipper } from '#/clipper';
 import { Path } from '#/path';
 import { Point } from '#/point';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface TriangulationOptions {
+    readonly fillRule?: typeof Path.FillRule.Type;
+    readonly tolerance?: number;
+    readonly precision?: number;
+    readonly refine?: boolean;
+}
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FILL_RULES = Struct.pick(Clipper.fillRules, Path.FillRule.literals);
@@ -18,24 +27,23 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
 }) {
     static readonly empty = Triangulation.make({ vertices: [], indices: [], deviation: 0 });
 
-    static readonly of = (
-        path: Path,
-        options?: {
-            readonly fillRule?: typeof Path.FillRule.Type;
-            readonly tolerance?: number;
-            readonly precision?: number;
-            readonly refine?: boolean;
-        },
-    ): Triangulation => {
-        const metrics = Clipper.adaptiveMetrics([path]);
-        const closedPolygons = path.isEmpty ? [] : Clipper.toPaths(path, options?.tolerance ?? metrics.tolerance, true);
-        return closedPolygons.length === 0 ? Triangulation.empty : triangulatePolygons(closedPolygons, FILL_RULES[options?.fillRule ?? 'nonzero'], options?.precision ?? metrics.precision, options?.refine ?? false);
-    };
+    static readonly of = (path: Path, options?: TriangulationOptions): Triangulation => (path.isEmpty ? Triangulation.empty : triangulatePath(path, options));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const childrenOf = (node: PolyPathD): readonly PolyPathD[] => (node.count === 0 ? [] : Array.makeBy(node.count, (index) => node.child(index)));
+
+const refineTriangles = (triangles: number[], vertices: number[], dimensions: number): number[] => {
+    Earcut.refine(triangles, vertices, dimensions);
+    return triangles;
+};
+
+const triangulatePath = (path: Path, options?: TriangulationOptions): Triangulation => {
+    const metrics = Clipper.adaptiveMetrics([path]);
+    const closedPolygons = Clipper.toPaths(path, options?.tolerance ?? metrics.tolerance, true);
+    return closedPolygons.length === 0 ? Triangulation.empty : triangulatePolygons(closedPolygons, FILL_RULES[options?.fillRule ?? 'nonzero'], options?.precision ?? metrics.precision, options?.refine ?? false);
+};
 
 const triangulatePolygons = (closedPolygons: ReturnType<typeof Clipper.toPaths>, fillRule: (typeof FILL_RULES)[typeof Path.FillRule.Type], precision: number, shouldRefine: boolean): Triangulation => {
     const polyTree = new PolyTreeD();
@@ -59,7 +67,7 @@ const triangulateNode = (outerNode: PolyPathD, shouldRefine: boolean): readonly 
                 const holeRings = Array.filterMap(holeNodes, ({ poly }) => (poly !== null && poly.length >= 3 ? Result.succeed(poly) : Result.failVoid));
                 const flattened = Earcut.flatten([outerPolygon, ...holeRings].map((ring) => ring.map(Point.toTuple)));
                 const triangles = earcut(flattened.vertices, flattened.holes, flattened.dimensions);
-                const refined = shouldRefine && triangles.length >= 3 ? (Earcut.refine(triangles, flattened.vertices, flattened.dimensions), triangles) : triangles;
+                const refined = shouldRefine && triangles.length >= 3 ? refineTriangles(triangles, flattened.vertices, flattened.dimensions) : triangles;
                 const mesh = {
                     vertices: Array.chunksOf(flattened.vertices, 2).map(Point.fromTuple),
                     indices: refined,
