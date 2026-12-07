@@ -8,9 +8,9 @@ import { describe, expect } from 'vitest';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PNPM = { 'package.json': '{"name":"root"}', 'pnpm-lock.yaml': '' };
-const MANIFEST = { pinned: '{"name":"root","dependencies":{"@react-aria/live-announcer":"3.5.0"}}', moved: '{"name":"root","dependencies":{"@react-aria/live-announcer":"3.5.1"}}' };
-const CATALOG = { pinned: "packages: []\ncatalog:\n    '@react-aria/live-announcer': 3.5.0\n", moved: "packages: []\ncatalog:\n    '@react-aria/live-announcer': 3.5.1\n" };
-const ANNOUNCER = {
+const MANIFEST = { pinned: '{"name":"root","dependencies":{"@floating-ui/dom":"3.5.0"}}', moved: '{"name":"root","dependencies":{"@floating-ui/dom":"3.5.1"}}' };
+const CATALOG = { pinned: "packages: []\ncatalog:\n    '@floating-ui/dom': 3.5.0\n", moved: "packages: []\ncatalog:\n    '@floating-ui/dom': 3.5.1\n" };
+const PACKAGE_VERSIONS = {
     tags: { latest: '3.5.1', nightly: '3.0.0-nightly-2691598d3-261008' },
     time: { '3.5.0': '2026-04-14T22:43:40.020Z', '3.5.1': '2026-05-28T17:28:41.548Z', '3.0.0-nightly-2691598d3-261008': '2026-10-08T09:09:59.668Z' },
 };
@@ -32,14 +32,14 @@ describe('upgrade pins', () => {
     it.for([
         {
             case: 'a stable pin against a prerelease head of a higher release published before it',
-            name: 'react-aria-components',
+            name: 'embla-carousel',
             pin: '1.22.1',
             tags: { latest: '1.22.1', nightly: '3.0.0-nightly-2691598d3-261008' },
             time: { '1.22.1': '2026-10-09T20:23:49.939Z', '3.0.0-nightly-2691598d3-261008': '2026-10-08T09:09:47.605Z' },
         },
         {
             case: 'a prerelease pin against a stable head of a lower release published after it',
-            name: 'storybook',
+            name: 'vitest',
             pin: '11.0.0-beta.3',
             tags: { latest: '10.6.8', next: '11.0.0-beta.3' },
             time: { '10.6.8': '2026-11-20T08:21:41.941Z', '11.0.0-beta.3': '2026-11-13T15:44:40.887Z' },
@@ -61,7 +61,7 @@ describe('upgrade lock steps', () => {
         { manager: 'npm', files: { 'package.json': MANIFEST.pinned, 'package-lock.json': '' }, file: 'package.json', text: MANIFEST.moved, ran: ['npm install', 'npm dedupe'] },
     ])('moves a stable pin to the newer stable head and relocks with $manager', async ({ manager, files, file, text, ran: commands }, { workspace }) => {
         prependPath(join(workspace.root, '.bin'), answering(workspace.root, manager, 'npm'));
-        const graph = await workspace.write({ ...files, ...published('@react-aria/live-announcer', ANNOUNCER) }).graph(plugin);
+        const graph = await workspace.write({ ...files, ...published('@floating-ui/dom', PACKAGE_VERSIONS) }).graph(plugin);
 
         const { success } = await workspace.execute(execute, graph, 'root', `upgrade--${manager}`);
 

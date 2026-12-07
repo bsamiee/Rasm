@@ -13,11 +13,6 @@ import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Probe = typeof Probe.Type;
-type FalseInvalidation = typeof FalseInvalidation.Type;
-type ProbeResult = typeof ProbeResult.Type;
-type InvalidationSummary = typeof InvalidationSummary.Type;
-
 interface EcosystemDefinition {
     readonly id: typeof Ecosystem.Type;
     readonly technologies: readonly string[];
@@ -38,7 +33,7 @@ interface EvaluateInput {
 const DEFAULT_TARGETS = ['check', 'build', 'test'] as const;
 
 const ECOSYSTEMS: readonly EcosystemDefinition[] = [
-    { id: 'typescript', technologies: ['typescript', 'vite', 'vitest', 'playwright', 'storybook', 'chrome', 'uxp', 'cloudflare'], extensions: ['.ts', '.tsx', '.mts', '.cts'], testPattern: /\.(?:test|spec|bench|media)\.(?:[cm]?ts|tsx)$/u },
+    { id: 'typescript', technologies: ['typescript', 'vite', 'vitest', 'playwright', 'chrome', 'uxp', 'cloudflare'], extensions: ['.ts', '.mts', '.cts'], testPattern: /\.(?:test|spec|bench|media)\.[cm]?ts$/u },
     { id: 'python', technologies: ['python', 'uv', 'blender', 'pixi'], extensions: ['.py'], testPattern: /(?:^|\/)(?:(?:test|case|ui|bench)_[^/]+|[^/]+_test|conftest)\.py$/u },
     { id: 'rust', technologies: ['rust', 'cargo'], extensions: ['.rs'], testPattern: /(?:^|\/)(?:tests|benches)\//u },
     { id: 'dotnet', technologies: ['dotnet', 'csharp'], extensions: ['.cs'], testPattern: /(?:Tests?|Benchmarks?)\.cs$/u },
@@ -52,37 +47,45 @@ const Ecosystem = Schema.Literals(['typescript', 'python', 'rust', 'dotnet', 'cp
 const ProbeKind = Schema.Literals(['leaf-source', 'test-file', 'shared-lib', 'readme']);
 const JsonRecord = Schema.Record(Schema.String, Schema.Unknown);
 
-const Probe = Schema.Struct({
-    ecosystem: Ecosystem,
-    kind: ProbeKind,
-    project: Schema.String,
-    file: Schema.String,
-    allowedProjects: Schema.Array(Schema.String),
-});
+class Probe extends Schema.Opaque<Probe>()(
+    Schema.Struct({
+        ecosystem: Ecosystem,
+        kind: ProbeKind,
+        project: Schema.String,
+        file: Schema.String,
+        allowedProjects: Schema.Array(Schema.String),
+    }),
+) {}
 
-const FalseInvalidation = Schema.Struct({
-    taskId: Schema.String,
-    project: Schema.String,
-    target: Schema.String,
-    reason: Schema.String,
-});
+class FalseInvalidation extends Schema.Opaque<FalseInvalidation>()(
+    Schema.Struct({
+        taskId: Schema.String,
+        project: Schema.String,
+        target: Schema.String,
+        reason: Schema.String,
+    }),
+) {}
 
-const ProbeResult = Schema.Struct({
-    probe: Probe,
-    totalTasks: Schema.Int,
-    affectedTasks: Schema.Int,
-    cacheHitRatePct: Schema.Finite,
-    falseInvalidations: Schema.Array(FalseInvalidation),
-});
+class ProbeResult extends Schema.Opaque<ProbeResult>()(
+    Schema.Struct({
+        probe: Probe,
+        totalTasks: Schema.Int,
+        affectedTasks: Schema.Int,
+        cacheHitRatePct: Schema.Finite,
+        falseInvalidations: Schema.Array(FalseInvalidation),
+    }),
+) {}
 
-const InvalidationSummary = Schema.Struct({
-    targets: Schema.Array(Schema.String),
-    probesEvaluated: Schema.Int,
-    totalFalseInvalidations: Schema.Int,
-    readmeAffectedTasks: Schema.Int,
-    minLeafCacheHitRatePct: Schema.Finite,
-    results: Schema.Array(ProbeResult),
-});
+class InvalidationSummary extends Schema.Opaque<InvalidationSummary>()(
+    Schema.Struct({
+        targets: Schema.Array(Schema.String),
+        probesEvaluated: Schema.Int,
+        totalFalseInvalidations: Schema.Int,
+        readmeAffectedTasks: Schema.Int,
+        minLeafCacheHitRatePct: Schema.Finite,
+        results: Schema.Array(ProbeResult),
+    }),
+) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

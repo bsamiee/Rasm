@@ -2,7 +2,7 @@
     // --- [CONFIGURATION] ---------------------------------------------------------------
 
     "$schema": "../node_modules/@effect/tsgo/oxlint-schema.json",
-    "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node", "react", "jsx-a11y", "effecttsgo"],
+    "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node", "effecttsgo"],
     "jsPlugins": ["@adobe/eslint-plugin-premierepro", "../tools/oxlint/plugin.ts"],
     "categories": { "correctness": "error", "suspicious": "error", "pedantic": "error", "perf": "error", "style": "error", "restriction": "error", "nursery": "error" },
     "options": { "typeAware": true, "denyWarnings": true, "reportUnusedDisableDirectives": "error", "respectEslintDisableDirectives": false },
@@ -70,6 +70,7 @@
             "error",
             {
                 "paths": [
+                    { "name": "@effect/atom-react", "message": "Manage reactive UI state with `effect/ui` Model, `Component.sharedKey`, and `effect/reactivity`" },
                     { "name": "@effect/platform-browser", "message": "Import the module subpath (`@effect/platform-browser/BrowserRuntime`), the package entry evaluates every browser service module" },
                     { "name": "@effect/platform-bun", "message": "Import the module subpath (`@effect/platform-bun/BunRuntime`), the package entry evaluates every Bun service module" },
                     { "name": "@effect/platform-cloudflare", "message": "Import the module subpath (`@effect/platform-cloudflare/CloudflareWorker`), the package entry evaluates every Cloudflare service module" },
@@ -77,6 +78,9 @@
                     { "name": "@effect/platform-node", "message": "Import the module subpath (`@effect/platform-node/NodeRuntime`), the package entry evaluates every Node service module" },
                     { "name": "@slack/bolt", "message": "Build Slack bots through `@effect/chat-slack` and `effect/chat`" },
                     { "name": "@slack/web-api", "message": "Build Slack bots through `@effect/chat-slack` and `effect/chat`" },
+                    { "name": "@uppy/dashboard", "message": "Upload files through `FileDrop` from `effect/ui/kit` and `Uploader` from `@rasm/media/uploader`" },
+                    { "name": "@uppy/react", "message": "Upload files through `FileDrop` from `effect/ui/kit` and `Uploader` from `@rasm/media/uploader`" },
+                    { "name": "@use-gesture/react", "message": "Handle pointer gestures through `@use-gesture/vanilla` and `Mount` from `effect/ui`" },
                     { "name": "adm-zip", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
                     { "name": "archiver", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
                     { "name": "big.js", "message": "Represent exact decimal numbers through `BigDecimal` from `effect`" },
@@ -91,6 +95,7 @@
                     { "name": "diff", "message": "Diff text through `TextDiff` from `effect`" },
                     { "name": "discord.js", "message": "Build Discord bots through `@effect/chat-discord` and `effect/chat`" },
                     { "name": "effect/ui/html/HtmlServerVite", "message": "Render with `HtmlServer.renderToHtml` and `HtmlServer.document` through `@rasm/web-hosting`, as `HtmlServerVite` deletes `index.html` and collides with Cloudflare/Node builders" },
+                    { "name": "embla-carousel-react", "message": "Mount vanilla `embla-carousel` through `Mount` from `effect/ui`" },
                     { "name": "env-paths", "message": "Resolve per-user directories through `UserDirectories` from `effect/persistence`" },
                     { "name": "eventsource-parser", "message": "Parse Server-Sent Events through `Sse` from `effect/encoding`" },
                     { "name": "fast-glob", "message": "Match globs through `Glob` from `effect` or `fs.glob` from `node:fs`" },
@@ -108,10 +113,12 @@
                     { "name": "jsonc-parser", "importNames": ["parse", "parseTree"], "message": "Parse JSONC through `Jsonc.parse` from `effect/encoding`" },
                     { "name": "jsonpointer", "message": "Evaluate JSON Pointers through `JsonPointer` from `effect`" },
                     { "name": "jszip", "message": "Build and read ZIP archives through `node:zlib` in an experimental worker on Node, or `Zip` from `effect/encoding` on web/Workers" },
+                    { "name": "lucide-react", "message": "Render Lucide icons through `lucide` and `Lucide` from `@rasm/web-ui/icons/lucide`" },
                     { "name": "luxon", "message": "Represent and format dates through `DateTime` from `effect`" },
                     { "name": "micromatch", "message": "Match globs through `Glob` from `effect`" },
                     { "name": "minimatch", "message": "Match globs through `Glob` from `effect`" },
                     { "name": "moment", "message": "Represent and format dates through `DateTime` from `effect`" },
+                    { "name": "motion/react", "message": "Animate UI state through CSS transitions and `$.viewTransition()` from `effect/ui`" },
                     { "name": "ms", "message": "Represent and format durations through `Duration` from `effect`" },
                     { "name": "nanoid", "message": "Generate identifiers through `SecureRandom` from `effect/crypto`" },
                     { "name": "netmask", "message": "Parse and inspect IP CIDR blocks through `NetAddress` from `effect/net`" },
@@ -121,6 +128,12 @@
                     { "name": "papaparse", "message": "Parse CSV through `Csv` from `effect/encoding`" },
                     { "name": "picomatch", "message": "Match globs through `Glob` from `effect`" },
                     { "name": "pretty-bytes", "message": "Format byte sizes through `ByteSize` from `effect`" },
+                    { "name": "react", "message": "Build web UI through `effect/ui`, `effect/ui/html`, `effect/ui/kit`, and `@rasm/web-ui`" },
+                    { "name": "react-aria", "message": "Build accessible headless widgets through `effect/ui/kit` and `@rasm/web-ui`" },
+                    { "name": "react-aria-components", "message": "Build accessible headless widgets through `effect/ui/kit` and `@rasm/web-ui`" },
+                    { "name": "react-dom", "message": "Render and hydrate HTML through `effect/ui/html` and `@rasm/web-hosting/html/*`" },
+                    { "name": "react-error-boundary", "message": "Handle view errors through `Component.lazy` fallbacks and Effect typed errors in `effect/ui`" },
+                    { "name": "react-zoom-pan-pinch", "message": "Pan and zoom media through `Panzoom` from `@rasm/media/panzoom`" },
                     { "name": "rfc6902", "message": "Compute and apply JSON patches through `JsonPatch` from `effect`" },
                     { "name": "semver", "message": "Parse and compare semantic versions through `SemVer` and `SemVerRange` from `effect`" },
                     { "name": "shell-quote", "message": "Quote and format shell commands through `CommandLine` from `effect/process`" },
@@ -162,7 +175,6 @@
             "never",
             {
                 "checkTypeImports": true,
-                "tsx": "always",
                 "json": "always",
                 "css": "always",
                 "svg": "always",
@@ -177,11 +189,6 @@
         "import/no-nodejs-modules": "off", // Scoped to browser code, `no-restricted-globals` requires `node:` imports
         "import/no-unassigned-import": ["error", { "allow": ["**/*.css", "pdfjs-dist", "core-js/modules/*", "sh-syntax/vendors/wasm_exec"] }],
         "import/prefer-default-export": "off", // Contradicts `import/no-default-export`
-
-        // --- [JSX_A11Y]
-
-        "jsx-a11y/media-has-caption": "off", // Demands a `<track>`, where open captions burned into the frames, which WCAG 1.2.2 accepts, carry none
-        "jsx-a11y/no-autofocus": ["error", { "ignoreNonDOM": true }],
 
         // --- [NODE]
 
@@ -206,20 +213,6 @@
 
         "rasm/no-readonly-type-literal-wrapper": "error",
         "rasm/prefer-schema-opaque": "error",
-
-        // --- [REACT]
-
-        "react/capitalized-calls": "off", // Flags non-component constructors (`PdfDocument`)
-        "react/forbid-component-props": "off", // react-aria components take `className` and `style`
-        "react/function-component-definition": ["error", { "namedComponents": "arrow-function", "unnamedComponents": "arrow-function" }],
-        "react/jsx-filename-extension": ["error", { "extensions": ["tsx"] }],
-        "react/jsx-max-depth": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
-        "react/jsx-no-literals": "off", // Guards translation layers no project holds
-        "react/jsx-props-no-spreading": "off", // Components forward props to their react-aria component, `exceptions` lists each by hand
-        "react/no-multi-comp": ["error", { "ignoreStateless": true }],
-        "react/no-unstable-nested-components": ["error", { "allowAsProps": true }],
-        "react/react-in-jsx-scope": "off", // `jsx: react-jsx` imports the JSX runtime
-        "react/rules-of-hooks": "off", // Reads Effect and Playwright `use` calls as hooks, `**/*.tsx` enables it
 
         // --- [TYPESCRIPT]
 
@@ -282,7 +275,7 @@
             }
         },
         {
-            "files": ["**/*.config.ts", "**/server/main.ts", "**/nx/*/plugin.ts", "**/version-actions.ts", "**/conformance/*/rule.ts", "**/.storybook/*.{ts,tsx}", "**/tools/ast-grep/grammars/*.js", "**/tools/oxlint/plugin.ts"],
+            "files": ["**/*.config.ts", "**/server/main.ts", "**/nx/*/plugin.ts", "**/version-actions.ts", "**/conformance/*/rule.ts", "**/tools/ast-grep/grammars/*.js", "**/tools/oxlint/plugin.ts"],
             "rules": {
                 "import/no-default-export": "off" // Loaders read default exports
             }
@@ -311,7 +304,6 @@
             }
         },
         { "files": ["**/worker.ts"], "rules": { "unicorn/require-post-message-target-origin": "off" } }, // Worker `postMessage` takes no `targetOrigin`
-        { "files": ["**/*.tsx"], "rules": { "react/rules-of-hooks": "error" } },
         {
             "files": ["**/plugins/claude/*/hooks/*.ts", "**/plugins/claude/*/skills/*/templates/*.ts", "**/plugins/claude/*/skills/*/scripts/*/hooks/*.js", "**/libs/typescript/ai/harness/claude-code/**/*.ts"], // Claude Code engine modules: a plugin's hooks module files, a skill's template and script mods, and the modules of the engine boundary library
             "rules": {
@@ -329,13 +321,13 @@
             "rules": { "oxc/no-this-in-exported-function": "off" }
         },
         {
-            "files": ["**/*.test.{ts,tsx}", "**/*.spec.ts", "**/*.stories.tsx"],
+            "files": ["**/*.test.ts", "**/*.spec.ts"],
             "rules": {
-                "effecttsgo/async-function": "off" // Test runners and Storybook play functions take async callbacks
+                "effecttsgo/async-function": "off" // Test runners take async callbacks
             }
         },
         {
-            "files": ["**/*.test.{ts,tsx}"],
+            "files": ["**/*.test.ts"],
             "plugins": ["vitest"],
             "rules": {
                 "vitest/consistent-test-it": ["error", { "fn": "it" }],
@@ -372,7 +364,7 @@
             }
         },
         {
-            "files": ["**/products/apps/chrome/**/*.ts", "**/libs/typescript/web/media/**/*.{ts,tsx}", "**/libs/typescript/web/overlay/**/*.ts", "**/libs/typescript/web/ui/**/*.ts", "**/products/web/*/site/**/*.{ts,tsx}", "**/products/web/*/editor/**/*.{ts,tsx}", "**/products/web/*/model/**/*.ts"], // Browser modules ship to Chrome or web bundles, where `node:` built-ins never resolve
+            "files": ["**/products/apps/chrome/**/*.ts", "**/libs/typescript/web/media/**/*.ts", "**/libs/typescript/web/overlay/**/*.ts", "**/libs/typescript/web/ui/**/*.ts", "**/products/web/*/site/**/*.ts", "**/products/web/*/media/**/*.ts", "**/products/web/*/editor/**/*.ts", "**/products/web/*/model/**/*.ts"], // Browser modules ship to Chrome or web bundles, where `node:` built-ins never resolve
             "excludeFiles": ["**/*.config.ts", "**/vite*.ts", "**/pdfjs-assets.ts", "**/testing/**", "**/tests/**"],
             "rules": {
                 "import/no-nodejs-modules": "error"

@@ -4,8 +4,6 @@ import { pid } from 'node:process';
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, type PackageJson } from '@nx/devkit/internal';
-import { react } from '@rasm/testing/storybook';
-import { storybookTest } from '@storybook/addon-vitest/vitest-plugin';
 import { playwright } from '@vitest/browser-playwright';
 import { Duration, Match, Predicate } from 'effect';
 import { defaultExclude, defineConfig, type TestProjectInlineConfiguration } from 'vitest/config';
@@ -13,6 +11,7 @@ import type { BrowserConfigOptions, Vite } from 'vitest/node';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const BROWSER = '**/*.browser.test.ts';
 const WORKERS = '**/*.workers.test.ts';
 const ARTIFACTS = join(import.meta.dirname, '.artifacts/vitest');
 const LIMIT = Duration.toMillis(Duration.minutes(15));
@@ -57,10 +56,15 @@ const suites = (root: string, { name, devDependencies = {}, peerDependencies = {
     return 'vitest' in peerDependencies
         ? []
         : Match.value(devDependencies).pipe(
-              Match.when({ '@storybook/addon-vitest': Match.string }, () => [
-                  { plugins: [storybookTest({ configDir: join(import.meta.dirname, root, '.storybook') }), { name: 'dependency-cache', config: () => ({ cacheDir: join(import.meta.dirname, 'node_modules/.vite', name) }) }], test: { ...test, api: { allowWrite: true }, browser: browser(name) } },
-              ]),
-              Match.when({ 'vitest-browser-react': Match.string }, () => [{ root, plugins: [react], test: { ...test, browser: browser(name) } }]),
+              Match.when({ '@vitest/browser-playwright': Match.string }, () => {
+                  const cwd = join(import.meta.dirname, root);
+                  const hasBrowser = globSync(BROWSER, { cwd, exclude: ['**/node_modules/**'] }).length > 0;
+                  const hasNode = globSync('**/*.test.ts', { cwd, exclude: ['**/node_modules/**', BROWSER, WORKERS] }).length > 0;
+                  return [
+                      ...(hasNode ? [{ root, plugins: [bounded], test: { ...test, name: hasBrowser ? `${name} node` : name, exclude: [...defaultExclude, BROWSER, WORKERS] } }] : []),
+                      ...(hasBrowser ? [{ root, test: { ...test, name: hasNode ? `${name} browser` : name, include: [BROWSER], browser: browser(name) } }] : []),
+                  ];
+              }),
               Match.when({ '@cloudflare/vitest-plugin': Match.string }, () => [
                   { root, plugins: [bounded], test: { ...test, name: `${name} node`, exclude: [...defaultExclude, WORKERS] } },
                   { root, plugins: [cloudflareTest({ config: true })], test: { ...test, name: `${name} workers`, include: [WORKERS] } },

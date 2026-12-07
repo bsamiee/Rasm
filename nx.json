@@ -103,12 +103,6 @@
             }
         },
         {
-            "plugin": "@rasm/nx-storybook",
-            "options": {
-                "outputPath": ".artifacts/storybook/{projectName}"
-            }
-        },
-        {
             "plugin": "@rasm/nx-docker",
             "options": {
                 "memory": 8,
@@ -124,7 +118,7 @@
     },
     "namedInputs": {
         "default": ["{projectRoot}/**/*", "!{projectRoot}/README.md"],
-        "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/*.stories.*", "!{projectRoot}/.storybook/**/*", "!{projectRoot}/**/__snapshots__/**"],
+        "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],
         "platform": [{ "runtime": "node -p process.platform+process.arch" }]
     },
     "targetDefaults": {

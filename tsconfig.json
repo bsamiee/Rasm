@@ -57,9 +57,6 @@
             "path": "./libs/typescript/ai/protocol/mcp"
         },
         {
-            "path": "./libs/typescript/web/react-controls"
-        },
-        {
             "path": "./infra"
         },
         {
@@ -79,9 +76,6 @@
         },
         {
             "path": "./tests/libs/typescript/ai/protocol/mcp"
-        },
-        {
-            "path": "./tests/libs/typescript/web/react-controls"
         },
         {
             "path": "./tests/support/typescript"
@@ -112,9 +106,6 @@
         },
         {
             "path": "./tests/products/developer/nx/typescript"
-        },
-        {
-            "path": "./tests/products/developer/nx/storybook"
         },
         {
             "path": "./tests/products/developer/nx/docker"
@@ -163,9 +154,6 @@
         },
         {
             "path": "./tests/products/developer/nx/vite"
-        },
-        {
-            "path": "./products/developer/nx/storybook"
         },
         {
             "path": "./products/developer/nx/docker"
