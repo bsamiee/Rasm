@@ -76,7 +76,7 @@ const regenerate = Effect.fnUntraced(function* (root: string, memories: Ref.Ref<
         Effect.map((ok) => ({ ...ok, failed: false })),
         Effect.catchTag('ExitError', (exited) => Effect.succeed({ ...exited, failed: true })),
     );
-    yield* Option.match(Schema.decodeOption(Memories)(stdout), { onNone: () => Effect.void, onSome: (rows) => Ref.set(memories, rows.map(compiled)) });
+    yield* Effect.transposeOption(Option.map(Schema.decodeOption(Memories)(stdout), (rows) => Ref.set(memories, rows.map(compiled))));
     return { failed, report: stderr.trim() };
 });
 
@@ -95,7 +95,7 @@ const told = (memories: Ref.Ref<readonly Memory[]>, read: Ref.Ref<Opened>) =>
         yield* Ref.update(read, HashSet.union(HashSet.fromIterable(held.filter(({ file }) => reach.paths.includes(file)).map(({ memory }) => ({ agent, memory })))));
         return Array.getSomes(
             held.map((each) => {
-                const said = { subject: `memory ${each.memory}`, next: Report.toolCall('Read', { file_path: each.file }) };
+                const said = { subject: `memory ${each.memory}`, next: Report.toolCall({ name: 'Read' }, { file_path: each.file }) };
                 return Match.value({
                     refused: !HashSet.has(opened, { agent, memory: each.memory }) && (ran(each.refuse.programs, reach) || calls(each.refuse.tools, reach)),
                     pointed: touches(each.paths, reach) || ran(each.programs, reach) || calls(each.tools, reach) || Option.exists(reach.output, (text) => holds(each.output, text)),
