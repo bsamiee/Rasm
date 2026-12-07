@@ -45,9 +45,9 @@ async function observed($, e, next) {
         drawn.set(key, body);
     }
     const text = `{"order":${order},${body.slice(1)}`;
-    for (let at = 0; at < text.length; at += CHUNK) {
-        $.ui.log(`PREVIEW ${order} ${at + CHUNK < text.length ? 1 : 0} ${text.slice(at, at + CHUNK)}`, { to: 'debug' });
-    }
+    Array.from({ length: Math.ceil(text.length / CHUNK) }, (_, index) => text.slice(index * CHUNK, (index + 1) * CHUNK)).forEach((chunk, index, chunks) => {
+        $.ui.log(`PREVIEW ${order} ${index < chunks.length - 1 ? 1 : 0} ${chunk}`, { to: 'debug' });
+    });
     return answer;
 }
 
