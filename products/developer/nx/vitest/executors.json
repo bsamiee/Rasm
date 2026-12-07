@@ -1,19 +1,19 @@
 {
     "executors": {
         "test": {
-            "implementation": "./dist/executors/test/executor#execute",
-            "batchImplementation": "./dist/executors/test/executor#execute",
+            "implementation": "./dist/executors/test/executor#runVitest",
+            "batchImplementation": "./dist/executors/test/executor#runVitest",
             "schema": "./executors/test/schema.json",
             "preferBatch": true,
             "description": "Runs Vitest over configured projects (batched for test targets, serial for browser and benchmark targets), an error no project owns failing each task"
         },
         "browser": {
-            "implementation": "./dist/executors/test/executor#execute",
+            "implementation": "./dist/executors/test/executor#runVitest",
             "schema": "./executors/test/schema.json",
             "description": "Runs Vitest over configured projects (batched for test targets, serial for browser and benchmark targets), an error no project owns failing each task"
         },
         "bench": {
-            "implementation": "./dist/executors/test/executor#execute",
+            "implementation": "./dist/executors/test/executor#runVitest",
             "schema": "./executors/test/schema.json",
             "description": "Runs Vitest over configured projects (batched for test targets, serial for browser and benchmark targets), an error no project owns failing each task"
         }

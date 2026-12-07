@@ -1,5 +1,6 @@
 import plugin from '@rasm/nx-vitest';
 import { unportable } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/installed';
 
@@ -26,7 +27,7 @@ describe('@rasm/nx-vitest under Windows path separators', () => {
             })
             .graph(plugin, { outputPath: '.artifacts/vitest/{projectName}' });
 
-        expect(Object.fromEntries(Object.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['test'] === undefined ? [] : [[name, data.root]])))).toStrictEqual({ a: 'packages/a', b: 'packages/b', c: 'libs/deep/c' });
+        expect(Record.fromEntries(Record.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['test'] === undefined ? [] : [[name, data.root]])))).toStrictEqual({ a: 'packages/a', b: 'packages/b', c: 'libs/deep/c' });
         expect(graph.nodes['c']?.data.targets?.['test']?.inputs).toContainEqual({ json: '{workspaceRoot}/tsconfig.shared.json', fields: ['compilerOptions'] });
         expect(unportable(graph)).toStrictEqual([]);
     });

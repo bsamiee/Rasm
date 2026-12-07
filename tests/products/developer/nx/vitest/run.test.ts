@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import plugin from '@rasm/nx-vitest';
-import { execute } from '@rasm/nx-vitest/executors/test';
+import { runVitest } from '@rasm/nx-vitest/executors/test';
 import { taskTimes } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -24,7 +24,7 @@ describe('test runs', () => {
         const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': passing }).graph(plugin, settings);
         const before = workspace.files();
 
-        const result = await workspace.execute(execute, graph, 'a', 'test');
+        const result = await workspace.execute(runVitest, graph, 'a', 'test');
 
         const written = workspace.files().difference(before);
         const caches = [...written].filter((file) => basename(file) === 'CACHEDIR.TAG').map(dirname);
@@ -53,7 +53,7 @@ describe('test runs', () => {
             })
             .graph(plugin);
 
-        const result = await workspace.execute(execute, graph, 'a', 'test');
+        const result = await workspace.execute(runVitest, graph, 'a', 'test');
 
         expect(result).toMatchObject({ success: true });
         expect(existsSync(join(workspace.root, 'b-ran'))).toBe(false);
@@ -69,7 +69,7 @@ describe('test runs', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(execute, graph, 'a', 'test')).resolves.toMatchObject({ success: true });
+        await expect(workspace.execute(runVitest, graph, 'a', 'test')).resolves.toMatchObject({ success: true });
     });
 
     it.for([
@@ -79,7 +79,7 @@ describe('test runs', () => {
     ])('decides a run finding no test file from passWithNoTests $case', async ({ test, success }, { workspace }) => {
         const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': `export default { test: ${test} };\n` }).graph(plugin);
 
-        await expect(workspace.execute(execute, graph, 'a', 'test')).resolves.toMatchObject({ success });
+        await expect(workspace.execute(runVitest, graph, 'a', 'test')).resolves.toMatchObject({ success });
     });
 
     it.for([
@@ -98,7 +98,7 @@ describe('test runs', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(execute, graph, 'a', 'test')).resolves.toMatchObject({ success });
+        await expect(workspace.execute(runVitest, graph, 'a', 'test')).resolves.toMatchObject({ success });
     });
 
     it('states the error a test file fails to load with', async ({ workspace }) => {
@@ -106,14 +106,14 @@ describe('test runs', () => {
 
         const terminalOutput: unknown = expect.stringContaining('absent fixture');
 
-        await expect(workspace.batch(execute, graph, ['a'], 'test')).resolves.toMatchObject({ 'a:test': { success: false, terminalOutput } });
+        await expect(workspace.batch(runVitest, graph, ['a'], 'test')).resolves.toMatchObject({ 'a:test': { success: false, terminalOutput } });
     });
 
     it('prints the reason Vitest refuses to start a task run outside a batch', async ({ workspace }) => {
         const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.test.ts': passing }).graph(plugin);
         const log = vi.spyOn(console, 'log');
 
-        const result = await workspace.execute(execute, graph, 'a', 'test', undefined, { __unparsed__: ['--browser'] });
+        const result = await workspace.execute(runVitest, graph, 'a', 'test', undefined, { __unparsed__: ['--browser'] });
 
         expect(result).toMatchObject({ success: false });
         expect(log).toHaveBeenCalledWith(expect.stringContaining(REFUSAL));
@@ -135,7 +135,7 @@ describe('batched test tasks', () => {
             })
             .graph(plugin, { outputPath: '.artifacts/vitest/{projectName}' });
 
-        const results = await workspace.batch(execute, graph, ['a', 'b'], 'test');
+        const results = await workspace.batch(runVitest, graph, ['a', 'b'], 'test');
 
         expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'a:test': true, 'b:test': false });
         expect([results['a:test']?.terminalOutput.includes('stray'), results['b:test']?.terminalOutput.includes('FAIL b b.test.ts > breaks'), results['b:test']?.terminalOutput.includes('unhandled error')]).toStrictEqual([false, true, true]);
@@ -155,7 +155,7 @@ describe('batched test tasks', () => {
             .graph(plugin);
         const before = vi.getRealSystemTime();
 
-        const results = await workspace.batch(execute, graph, ['a', 'b'], 'test');
+        const results = await workspace.batch(runVitest, graph, ['a', 'b'], 'test');
 
         const after = vi.getRealSystemTime();
 
@@ -176,7 +176,7 @@ describe('batched test tasks', () => {
             })
             .graph(plugin);
 
-        const results = await workspace.batch(execute, graph, ['a', 'b'], 'test', { __unparsed__: ['--browser'] });
+        const results = await workspace.batch(runVitest, graph, ['a', 'b'], 'test', { __unparsed__: ['--browser'] });
 
         expect(Record.map(results, ({ success, terminalOutput }) => [success, terminalOutput.includes(REFUSAL)])).toStrictEqual({ 'a:test': [false, true], 'b:test': [false, true] });
     });

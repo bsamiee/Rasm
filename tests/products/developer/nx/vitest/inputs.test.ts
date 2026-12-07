@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vitest';
 import { outputs, type Workspace } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect } from 'vitest';
 import { it } from '#/installed';
@@ -21,9 +22,9 @@ const counted = (up: string) => `import { appendFileSync } from 'node:fs';\n\nap
 
 const loads = (root: string) => readFileSync(join(root, LOADS), 'utf-8').length;
 
-const targets = (graph: ProjectGraph) => Object.fromEntries(Object.values(graph.nodes).map(({ name, data }) => [name, data.targets]));
+const targets = (graph: ProjectGraph) => Record.fromEntries(Record.values(graph.nodes).map(({ name, data }) => [name, data.targets]));
 
-const external = (graph: ProjectGraph): ProjectGraph => ({ ...graph, externalNodes: Object.fromEntries(['vitest', 'vite'].map((name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}`, data: { packageName: name, version: '5.0.0', hash: `${name}@5.0.0` } }])) });
+const external = (graph: ProjectGraph): ProjectGraph => ({ ...graph, externalNodes: Record.fromEntries(['vitest', 'vite'].map((name) => [`npm:${name}`, { type: 'npm' as const, name: `npm:${name}`, data: { packageName: name, version: '5.0.0', hash: `${name}@5.0.0` } }])) });
 
 const hashed = (workspace: Workspace, graph: ProjectGraph, project: string) => workspace.planned(external(graph), project, 'test').then(({ files }) => files);
 
@@ -217,7 +218,7 @@ describe('test hashes the files a run loads outside its project', () => {
                 'libs/lib/vitest.config.ts': "export default { test: { projects: [{ test: { name: 'crate', root: './crate' } }] } };\n",
             })
             .graph({ createNodes: crated });
-        const owners = Object.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['test'] === undefined ? [] : [name]));
+        const owners = Record.values(graph.nodes).flatMap(({ name, data }) => (data.targets?.['test'] === undefined ? [] : [name]));
         const files = await Promise.all(owners.map((owner) => hashed(workspace, graph, owner)));
 
         expect({ owners, hashed: files.map((each) => each.includes('libs/lib/crate/a.test.ts')) }).toStrictEqual({ owners: ['lib'], hashed: [true] });

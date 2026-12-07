@@ -4,6 +4,7 @@ import { env } from 'node:process';
 import plugin from '@rasm/nx-vitest';
 import { refused } from '@rasm/testing/errors';
 import { listen } from '@rasm/testing/nx';
+import { Record, Schema } from 'effect';
 import { applyDaemonEnvFromClient } from 'nx/src/daemon/client/daemon-environment';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/installed';
@@ -11,6 +12,7 @@ import { it } from '#/installed';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{"name":"repo","workspaces":["libs/*","packages/*"]}' };
+const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -36,7 +38,7 @@ describe('projects a Vitest configuration infers', () => {
     ])('infers no test target beside $case', async ({ files }, { workspace }) => {
         const graph = await workspace.write({ ...ROOT, ...files }).graph(plugin);
 
-        expect(Object.values(graph.nodes).filter(({ data }) => 'test' in { ...data.targets })).toStrictEqual([]);
+        expect(Record.values(graph.nodes).filter(({ data }) => 'test' in { ...data.targets })).toStrictEqual([]);
     });
 });
 
@@ -130,7 +132,7 @@ describe('test mode', () => {
         vi.stubEnv('NODE_ENV', 'test');
         const test = await workspace.graph(plugin);
 
-        const owners = ({ nodes }: typeof test) => Object.values(nodes).flatMap(({ name, data }) => (data.targets?.['test'] === undefined ? [] : [name]));
+        const owners = ({ nodes }: typeof test) => Record.values(nodes).flatMap(({ name, data }) => (data.targets?.['test'] === undefined ? [] : [name]));
 
         expect([owners(production), owners(test)]).toStrictEqual([['a'], ['b']]);
     });
@@ -146,7 +148,7 @@ describe('test mode', () => {
 
         await workspace.graph(plugin);
 
-        expect(JSON.parse(readFileSync(join(workspace.root, 'libs/a/seen.json'), 'utf-8'))).toStrictEqual(seen);
+        await expect(Schema.decodePromise(Json)(readFileSync(join(workspace.root, 'libs/a/seen.json'), 'utf-8'))).resolves.toStrictEqual(seen);
     });
 });
 
