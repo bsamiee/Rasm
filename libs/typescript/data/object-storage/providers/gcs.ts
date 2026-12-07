@@ -50,7 +50,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
             metadata: custom,
         };
     };
-    const backend: Backend = {
+    return {
         objects: gcsStore({
             storage: {
                 bucket: () => ({
@@ -156,8 +156,7 @@ const makeBackend = Effect.fnUntraced(function* (config: GcsConfig) {
             });
             return ObjectStorage.Signed.make({ url, headers: request.headers });
         }),
-    };
-    return backend;
+    } satisfies Backend;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -14,7 +14,7 @@ import {
     type ServiceInputTypes,
     type ServiceOutputTypes,
 } from '@aws-sdk/client-s3';
-import { Array, ByteSize, Config, DateTime, Effect, Option, Predicate, type Record, Redacted, type Scope, Stream, UndefinedOr } from 'effect';
+import { Array, ByteSize, Config, DateTime, Effect, Option, Predicate, type Record, Redacted, Stream, UndefinedOr } from 'effect';
 import { isSha256Base64 } from 'partial-content';
 import { s3Store } from 'partial-content/s3';
 import { StorageError } from '#/error';
@@ -87,16 +87,7 @@ const objectInfo = (
     digest: Option.getOrUndefined(Option.liftPredicate(data.ChecksumSHA256, isSha256Base64)),
     metadata: data.Metadata,
 });
-const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters<typeof ObjectStorage.layer>[0]>, never, Scope.Scope> = Effect.fnUntraced(function* ({
-    bucket,
-    endpoint,
-    region,
-    accessKeyId,
-    secretAccessKey,
-    forcePathStyle = true,
-    publicEndpoint = Option.none(),
-    sessionToken = Option.none(),
-}: S3Config) {
+const makeBackend = Effect.fnUntraced(function* ({ bucket, endpoint, region, accessKeyId, secretAccessKey, forcePathStyle = true, publicEndpoint = Option.none(), sessionToken = Option.none() }: S3Config) {
     const client = yield* Effect.acquireRelease(
         Effect.sync(
             () =>
@@ -169,27 +160,24 @@ const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters
         copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options) {
             const replaceMetadata = options.contentType !== undefined || options.metadata !== undefined;
             const source = replaceMetadata ? yield* send('copy', new HeadObjectCommand({ Bucket: bucket, Key: sourceKey }), sourceKey) : undefined;
-            const contentType = options.contentType ?? source?.ContentType;
-            const metadata = options.metadata ?? source?.Metadata;
-            const copySource = ObjectStorage.encodePath([bucket, ...sourceKey.split('/')]);
-            const result = yield* send(
+            yield* send(
                 'copy',
                 new CopyObjectCommand({
                     Bucket: bucket,
                     Key: destinationKey,
-                    CopySource: copySource,
+                    CopySource: ObjectStorage.encodePath([bucket, ...sourceKey.split('/')]),
                     IfNoneMatch: options.ifNoneMatch,
                     MetadataDirective: replaceMetadata ? 'REPLACE' : undefined,
-                    ContentType: contentType,
+                    ContentType: options.contentType ?? source?.ContentType,
                     ContentEncoding: source?.ContentEncoding,
                     CacheControl: source?.CacheControl,
                     ContentDisposition: source?.ContentDisposition,
                     ContentLanguage: source?.ContentLanguage,
-                    Metadata: metadata,
+                    Metadata: options.metadata ?? source?.Metadata,
                 }),
                 destinationKey,
             );
-            return Option.getOrElse(yield* head(destinationKey), () => objectInfo(destinationKey, { ...result.CopyObjectResult, ContentLength: source?.ContentLength, ContentType: contentType, ContentEncoding: source?.ContentEncoding, Metadata: metadata }));
+            return yield* head(destinationKey).pipe(Effect.flatMap(Effect.fromOption(StorageError.of({ _tag: 'Unavailable' }, 'copy', destinationKey))));
         }),
         list: ({ prefix, delimiter, limit }) =>
             Effect.abortSignal.pipe(
@@ -203,7 +191,7 @@ const makeBackend: (config: S3Config) => Effect.Effect<Effect.Success<Parameters
                 Effect.asVoid,
                 Effect.catchReason('StorageError', 'NotFound', () => Effect.void),
             ),
-    };
+    } satisfies Effect.Success<Parameters<typeof ObjectStorage.layer>[0]>;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

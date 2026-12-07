@@ -47,7 +47,7 @@ const blobInfo = (
     contentEncoding: data.contentEncoding,
     metadata: data.metadata,
 });
-const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError> = Effect.fnUntraced(function* (config: AzureConfig) {
+const makeBackend = Effect.fnUntraced(function* (config: AzureConfig) {
     const containerClient = 'containerClient' in config ? config.containerClient : yield* Effect.try({ try: () => BlobServiceClient.fromConnectionString(Redacted.value(config.connectionString), config.options).getContainerClient(config.container), catch: fail('endpoint') });
     const head: Backend['head'] = (key) =>
         Effect.tryPromise({
@@ -212,7 +212,7 @@ const makeBackend: (config: AzureConfig) => Effect.Effect<Backend, StorageError>
             });
             return ObjectStorage.Signed.make({ url, headers: request.headers });
         }),
-    };
+    } satisfies Backend;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -38,7 +38,7 @@ const statFile = (target: string, key: string, operation: StorageError['operatio
         ),
         Effect.catchReason('StorageError', 'NotFound', () => Effect.succeedNone),
     );
-const makeBackend = (path: Path.Path, { root }: DirectoryConfig): Backend => {
+const makeBackend = (path: Path.Path, { root }: DirectoryConfig) => {
     const resolvedRoot = path.resolve(root);
     const ancestorsOf = (target: string) => Array.unfold(target, (current) => (current === resolvedRoot || path.dirname(current) === current ? Option.none() : Option.some([current, path.dirname(current)] as const)));
     const resolveKey = Effect.fnUntraced(function* (key: string, operation: StorageError['operation']) {
@@ -121,7 +121,7 @@ const makeBackend = (path: Path.Path, { root }: DirectoryConfig): Backend => {
                         : statFile(path.resolve(resolvedRoot, entry.info.key), entry.info.key, 'list').pipe(Effect.map(Option.match({ onNone: () => Result.failVoid, onSome: (info): Result.Result<ListEntry, void> => Result.succeed({ _tag: 'Object', info }) }))),
                 ),
             ),
-    };
+    } satisfies Backend;
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
