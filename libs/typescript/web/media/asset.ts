@@ -80,7 +80,7 @@ const probePdf = Effect.fnUntraced(function* (file: File, options: ProbeOptions)
     return Cases.Pdf({ pages: yield* Pdf.pages(file, options) });
 });
 
-const readVideo = (node: HTMLVideoElement): Option.Option<MediaAsset> => Option.liftPredicate(node, (el) => el.videoWidth > 0 && el.videoHeight > 0).pipe(Option.map((el) => Cases.Video({ width: el.videoWidth, height: el.videoHeight, duration: Duration.seconds(el.duration) })));
+const readVideo = (node: HTMLVideoElement): Option.Option<MediaAsset> => Option.liftPredicate(node, (el) => el.videoWidth > 0 && el.videoHeight > 0 && Number.isFinite(el.duration)).pipe(Option.map((el) => Cases.Video({ width: el.videoWidth, height: el.videoHeight, duration: Duration.seconds(el.duration) })));
 const readAudio = (node: HTMLAudioElement): Option.Option<MediaAsset> => Option.liftPredicate(node.duration, Number.isFinite).pipe(Option.map((seconds) => Cases.Audio({ duration: Duration.seconds(seconds) })));
 
 const probe = Effect.fn('MediaAsset.probe')((file: File, options: ProbeOptions) =>

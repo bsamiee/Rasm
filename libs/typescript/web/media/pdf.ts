@@ -162,7 +162,7 @@ const mount = Effect.fn('Pdf.mount')(function* (container: HTMLDivElement, optio
                           container,
                           {
                               onDrag: ({ delta: [x, y] }) => whenSome(Option.liftPredicate(panRef, Ref.getUnsafe), () => mounted.panBy(x, y)),
-                              onPinch: ({ offset: [target], origin }) => whenSome(Option.fromUndefinedOr(options.pinchDrawingDelayMs), (drawingDelay) => mounted.updateScale({ scaleFactor: target / mounted.currentScale, origin: [...origin], drawingDelay })),
+                              onPinch: ({ offset: [target], origin }) => mounted.updateScale({ scaleFactor: target / mounted.currentScale, origin: [...origin], ...defined({ drawingDelay: options.pinchDrawingDelayMs }) }),
                           },
                           { drag: { pointer: { touch: true } }, pinch: { from: () => [mounted.currentScale, 0], scaleBounds: SCALE_BOUNDS, pointer: { touch: true }, preventDefault: true }, eventOptions: { passive: false } },
                       );

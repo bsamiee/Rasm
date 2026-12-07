@@ -11,9 +11,6 @@ type ViewportAction = typeof Action.Type;
 class State extends Schema.Opaque<State>()(Schema.Struct({ scale: Schema.Finite, x: Schema.Finite, y: Schema.Finite })) {}
 class Bounds extends Schema.Opaque<Bounds>()(Schema.Struct({ minScale: Schema.Finite, maxScale: Schema.Finite })) {}
 const Action = UiSchema.TaggedEnum({ Pan: { dx: Schema.Finite, dy: Schema.Finite }, Scale: { factor: Schema.Finite }, Reset: {} });
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
 const INITIAL = State.make({ scale: 1, x: 0, y: 0 });
 const DEFAULT_BOUNDS = Bounds.make({ minScale: 1, maxScale: 4 });
 

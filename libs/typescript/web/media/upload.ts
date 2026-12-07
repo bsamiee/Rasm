@@ -76,7 +76,7 @@ const runSingle = Effect.fnUntraced(function* <E, R>({ key, file, sign }: Option
 });
 
 const runMultipart = Effect.fnUntraced(function* <E, R>(options: Options<E, R>, retry: Schedule.Schedule<unknown, HttpClientError.HttpClientError>, emit: (event: Event) => Effect.Effect<boolean>) {
-    const { key, file, sign, concurrency = PART_LIMITS.concurrency, resume, abortOnError = true } = options;
+    const { key, file, sign, concurrency = PART_LIMITS.concurrency, resume, abortOnError = resume === undefined } = options;
     const uploadId = yield* Option.match(Option.fromUndefinedOr(resume?.uploadId), {
         onSome: Effect.succeed,
         onNone: () =>
@@ -120,7 +120,7 @@ const stream = <E = never, R = never>(options: Options<E, R>): Stream.Stream<Eve
             const contentType = options.contentType ?? (String.isNonEmpty(options.file.type) ? options.file.type : 'application/octet-stream');
             const retry = options.retry ?? defaultRetry;
             const emit = (event: Event) => Queue.offer(events, event);
-            const task = options.file.size <= PART_LIMITS.minBytes && options.resume === undefined ? runSingle(options, contentType, retry, emit) : runMultipart(options, retry, emit);
+            const task = options.file.size === 0 || (options.file.size <= PART_LIMITS.minBytes && options.resume === undefined) ? runSingle(options, contentType, retry, emit) : runMultipart(options, retry, emit);
             yield* task.pipe(Queue.into(events), Effect.forkScoped);
             return Stream.fromQueue(events);
         }),
