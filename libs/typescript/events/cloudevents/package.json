@@ -18,7 +18,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./error": "./error.ts",
+        "./errors": "./errors.ts",
         "./event": "./event.ts",
         "./extension": "./extension.ts",
         "./catalog": "./catalog.ts",
@@ -35,7 +35,7 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./error": "./dist/error.js",
+            "./errors": "./dist/errors.js",
             "./event": "./dist/event.js",
             "./extension": "./dist/extension.js",
             "./catalog": "./dist/catalog.js",

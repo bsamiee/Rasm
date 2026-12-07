@@ -1,6 +1,6 @@
 import { Data, Effect, type JsonSchema, Option, Record, Result, Schema, type SchemaAST } from 'effect';
 import type { SecureRandom } from 'effect/crypto';
-import { CloudEventError } from '#/error';
+import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
 import type { Extension } from '#/extension';
 

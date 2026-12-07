@@ -1,6 +1,6 @@
 import { Array, Channel, Effect, Function, Option, Stream, String } from 'effect';
 import { Socket } from 'effect/socket';
-import type { CloudEventError } from '#/error';
+import type { CloudEventError } from '#/errors';
 import type { CloudEvent } from '#/event';
 import { EventFormat } from '#/format';
 

@@ -1,5 +1,5 @@
 import { Array, Data, Match, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
-import { CloudEventError } from '#/error';
+import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

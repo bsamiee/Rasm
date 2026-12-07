@@ -1,5 +1,5 @@
 import { Data, Option, Record, Result, Schema, Struct } from 'effect';
-import { CloudEventError } from '#/error';
+import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
 
 // --- [MODELS] --------------------------------------------------------------------------

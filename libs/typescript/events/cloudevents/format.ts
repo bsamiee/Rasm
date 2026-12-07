@@ -1,7 +1,7 @@
 import { Data, DateTime, Effect, Function, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct } from 'effect';
 import { Base64, JsonArray } from 'effect/encoding';
 import { ProtobufDescriptor, ProtobufDescriptorProto, ProtobufMessage } from 'effect/protobuf';
-import { CloudEventError } from '#/error';
+import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

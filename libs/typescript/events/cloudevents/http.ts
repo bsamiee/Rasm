@@ -2,7 +2,7 @@ import { Array, ByteSize, Effect, Function, Match, Option, Predicate, Record, Re
 import { Sse } from 'effect/encoding';
 import { FetchHttpClient, Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse, HttpIncomingMessage, HttpRouter, HttpServerError, HttpServerRequest, HttpServerResponse, HttpStatus, Url } from 'effect/http';
 import { ProtocolBinding } from '#/binding';
-import { CloudEventError } from '#/error';
+import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
 import { EventFormat } from '#/format';
 

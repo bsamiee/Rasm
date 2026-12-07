@@ -1,6 +1,6 @@
 import { DateTime, Effect, Function, Match, Number, Option, Predicate, Record, Result, Schema, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { CloudEventError } from '#/error';
+import { CloudEventError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
