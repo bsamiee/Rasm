@@ -1,40 +1,48 @@
+# --- [FORM] -----------------------------------------------------------------------------
+
 name: Bug
-description: Report product or library behavior differing from documentation
-labels: [bug]
+description: Report project behavior differing from its documentation
+type: Bug
+
+# --- [FIELDS] ---------------------------------------------------------------------------
+
 body:
     - type: input
-      id: product
       attributes:
-          label: Product
-          description: Product or library folder under products/ or libs/
-          placeholder: products/apps/rhino/Darkroom
+          label: Release
+          description: Release tag, or commit of a source build
+          placeholder: Darkroom@0.1.0
       validations:
           required: true
     - type: input
-      id: host
       attributes:
-          label: Host and system
-          description: Host application and operating system with versions
-          placeholder: Rhino 9 on macOS 27
+          label: Environment
+          description: Host application or runtime and operating system, with exact versions
+          placeholder: Rhino 9.2.26335.9001 on macOS 27.2.1
       validations:
           required: true
     - type: textarea
-      id: steps
       attributes:
           label: Steps
-          description: Steps reproducing behavior from fresh host session
+          description: Numbered actions reproducing the behavior from a fresh session
       validations:
           required: true
     - type: textarea
-      id: result
+      attributes:
+          label: Documentation
+          description: Quoted text stating the expected behavior, with its file path or link
+    - type: textarea
       attributes:
           label: Result
-          description: Expected and observed behavior
+          description: Behavior the steps produced
       validations:
           required: true
+    - type: upload
+      attributes:
+          label: Files
+          description: Input documents and crash reports as `.zip`, screenshots, or recordings
     - type: textarea
-      id: log
       attributes:
           label: Log
-          description: Host console output, crash report, or command output
+          description: Host console or command output
           render: text

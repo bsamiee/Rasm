@@ -3,11 +3,6 @@
 [deps]
 disable = ["ast-grep", "blender", "msbuild-analyzer", "nx-swift", "playwright", "vcpkg"]
 
-# --- [ENV] ------------------------------------------------------------------------------
-
-[env]
-RUSTUP_TOOLCHAIN = "stable"
-
 # --- [HOOKS] ----------------------------------------------------------------------------
 
 [hooks]
@@ -26,5 +21,11 @@ enable_tools = [
     "pnpm",
     "ripgrep",
     "ruff",
+    "rust",
     "uv",
 ]
+
+# --- [TOOLS] ----------------------------------------------------------------------------
+
+[tools]
+rust = { profile = "minimal", version = "{{ read_toml(path=config_root ~ '/rust-toolchain.toml')['toolchain']['channel'] }}" } # Nx graph's cargo metadata call needs the pinned nightly to parse bindeps manifests

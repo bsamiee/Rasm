@@ -70,3 +70,11 @@ conda_deps = [
     "libzlib-1.3.2-h25fd6f3_3@5ccb58a007fe5626d5765256a0c18b6f",
     "bzip2-1.0.8-hda65f42_10@5ccb58a007fe5626d5765256a0c18b6f",
 ]
+
+[[tools.rust]]
+version = "nightly-2026-11-12"
+backend = "core:rust"
+specifiers = ["nightly-2026-11-12"]
+
+[tools.rust.options]
+profile = "minimal"

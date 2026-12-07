@@ -18,6 +18,7 @@ enable_tools = [
     "node",
     "pnpm",
     "rust",
+    "uv",
     "yq",
 ]
 

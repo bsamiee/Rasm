@@ -160,6 +160,7 @@ steps {
     fix { command { argv = formatter + List("--replace", "{{files}}") } }
   }
   ["hk"] = Builtins.hk_validate
+  ["jactionlint-config"] = (everyFile("jactionlint")) { glob = ".github/jactionlint.yaml" }
   ["jactionlint"] = (Builtins.jactionlint) {
     local jactionlint = List("jactionlint", "--strict-exit")
     check { command { argv = jactionlint + List("--format", "gcc", "{{files}}") } }

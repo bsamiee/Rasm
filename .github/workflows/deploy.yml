@@ -1,4 +1,9 @@
+# --- [WORKFLOW] -------------------------------------------------------------------------
+
+# Applies Pulumi stacks on pushes affecting `@rasm/infra:deploy`, Doppler secret changes, daily digest refreshes, and dispatches
 name: Deploy
+
+run-name: ${{ case(github.event_name == 'schedule', 'Refresh moved image digests', github.event_name == 'repository_dispatch', 'Apply Doppler secret change', '') }}
 
 on:
     push:
@@ -19,22 +24,28 @@ env:
     GIT_CONFIG_COUNT: '1'
     GIT_CONFIG_KEY_0: advice.defaultBranchName
     GIT_CONFIG_VALUE_0: 'false'
+    NET_TIMEOUT_MINUTES: '5'
 
 defaults:
     run:
         shell: bash
 
+# --- [JOBS] -----------------------------------------------------------------------------
+
 jobs:
-    affected:
-        name: Affected
+    # --- [PLAN]
+
+    # Checks whether a push affects `@rasm/infra:deploy` since the last green Deploy push, other events skip it
+    plan:
+        name: Plan deploy
         if: ${{ github.event_name == 'push' && github.run_attempt == '1' }}
         runs-on: ubuntu-26.04
-        timeout-minutes: 20
+        timeout-minutes: 4
         permissions:
             contents: read
-            actions: read
+            actions: read # lists green Deploy push runs for resolve-base
         outputs:
-            infra: ${{ steps.affected.outputs.infra }}
+            affected: ${{ steps.affected.outputs.affected }}
         steps:
             - name: Check out history
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,58 +67,64 @@ jobs:
                       !.cache/nx/workspace-data/*.db*
                       !.cache/nx/workspace-data/xcode-packages
                       !.cache/nx/workspace-data/file-map.json
-                  key: nx-${{ runner.os }}-${{ github.job }}-
-            - name: Set up deploy check tools
+                  key: nx-${{ runner.os }}-deploy-
+            - &tools
+              name: Install mise environment ci-deploy
               uses: $/.github/actions/setup-runner
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   mise-env: ci-deploy
             - id: affected
-              name: Check if @rasm/infra deploy is affected
-              if: ${{ steps.base.outputs.base != '' }}
+              name: Check whether @rasm/infra:deploy is affected
               env:
                   NX_BASE: ${{ steps.base.outputs.base }}
               run: |-
-                  set -o pipefail
-                  projects="$(nx show projects --affected --projects=@rasm/infra --withTarget=deploy --json)"
-                  infra="$(jq 'length > 0' <<< "${projects}")"
-                  printf 'infra=%s\n' "${infra}" >> "${GITHUB_OUTPUT}"
+                  explain=null
+                  [[ -z "${NX_BASE}" ]] || explain="$(nx show projects --affected --withTarget=deploy --explain=stdout)"
+                  jq -L .github -r 'include "deploy"; verdict' <<< "${explain}" >> "${GITHUB_OUTPUT}"
+                  jq -L .github -r 'include "deploy"; plan' <<< "${explain}" | tee -a "${GITHUB_STEP_SUMMARY}"
+                  jq -L .github -r 'include "deploy"; reason_lines' <<< "${explain}"
             - &save
               name: Save Nx project graph cache
               if: ${{ !cancelled() && !endsWith(steps.graph.outputs.cache-matched-key, hashFiles('.cache/nx/workspace-data/*.hash')) }}
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: *graph
-                  key: nx-${{ runner.os }}-${{ github.job }}-${{ hashFiles('.cache/nx/workspace-data/*.hash') }}
+                  key: nx-${{ runner.os }}-deploy-${{ hashFiles('.cache/nx/workspace-data/*.hash') }}
 
+    # --- [DEPLOY]
+
+    # Bootstraps inventory hosts over Tailscale, applies Pulumi stacks, and verifies convergence
     deploy:
         name: Deploy
-        needs: affected
-        if: ${{ !cancelled() && !failure() && needs.affected.outputs.infra != 'false' }}
+        needs: plan
+        if: ${{ !cancelled() && !failure() && needs.plan.outputs.affected != 'false' }}
         runs-on: ubuntu-26.04
-        timeout-minutes: 120
-        environment: deploy
+        timeout-minutes: 45
+        environment:
+            name: deploy
+            url: https://app.pulumi.com/bsamiee/rasm-infra
         permissions:
             contents: read
-            id-token: write
+            id-token: write # exchanges for Google Cloud and Tailscale credentials
         steps:
             - name: Check out target commit
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  ref: ${{ case(github.event_name == 'push' && github.run_attempt == '1', github.sha, 'main') }}
+                  ref: ${{ case(github.event_name == 'push' && github.run_attempt == '1', github.sha, github.ref) }}
                   persist-credentials: false
             - *restore
-            - name: Set up deploy tools
-              uses: $/.github/actions/setup-runner
-              with:
-                  mise-env: ci-deploy
-                  github-token: ''
+            - *tools
             - name: Authenticate to Google Cloud
               uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
             - name: Join Tailscale network
               uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   oauth-client-id: ${{ vars.TAILSCALE_CLIENT_ID }}
                   audience: ${{ vars.TAILSCALE_AUDIENCE }}
@@ -115,17 +132,33 @@ jobs:
             - name: Accept machine SSH host keys on first contact
               run: mkdir -p ~/.ssh && printf '%s\n' 'Host *' '    StrictHostKeyChecking accept-new' >> ~/.ssh/config
             - id: bootstrap
-              name: Bootstrap remote machines
-              run: MISE_ENV="${MISE_ENV},remote" mise bootstrap remote --all --only accounts,packages,files,services --yes
-            - name: Apply Pulumi infrastructure stacks
+              name: Bootstrap inventory hosts
+              timeout-minutes: 10
+              run: MISE_ENV="${MISE_ENV},remote" mise bootstrap remote --all --parallel 4 --only accounts,packages,files,services --yes
+            - id: apply
+              name: Apply Pulumi infrastructure stacks
               if: ${{ !cancelled() && steps.bootstrap.outcome != 'skipped' }}
               env: &doppler
                   DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
               run: nx deploy @rasm/infra
             - name: Verify stack convergence
+              if: ${{ !cancelled() && steps.apply.outcome == 'success' }}
               env: *doppler
               run: nx dry-run @rasm/infra --configuration=converged
+            - name: Summarize Pulumi updates
+              if: ${{ !cancelled() && steps.apply.outcome != 'skipped' }}
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              env: *doppler
+              run: |-
+                  PULUMI_ACCESS_TOKEN="$(doppler secrets get PULUMI_ACCESS_TOKEN --config deploy --plain)"
+                  printf '::add-mask::%s\n' "${PULUMI_ACCESS_TOKEN}"
+                  export PULUMI_ACCESS_TOKEN
+                  stacks="$(pulumi stack ls --organization bsamiee --project rasm-infra --output json)"
+                  updates="$(jq --raw-output '.[].name' <<< "${stacks}" | while read -r stack; do
+                      pulumi stack history --stack "${stack}" --output json --page-size 1 | jq --compact-output --arg stack "${stack}" '.[] | .stack = $stack'
+                  done)"
+                  jq -L .github -rn --argjson stacks "${stacks}" 'include "deploy"; [inputs] | updates($stacks)' <<< "${updates}" | tee -a "${GITHUB_STEP_SUMMARY}"
             - *save
-            - name: Clean up BuildKit container builders
-              if: ${{ always() }}
+            - name: Remove BuildKit container builders
+              if: ${{ always() && steps.apply.outcome != 'skipped' }}
               run: docker buildx ls --format json | jq --raw-output 'select(.Driver == "docker-container") | .Name' | xargs --no-run-if-empty docker buildx rm --force

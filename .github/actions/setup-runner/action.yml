@@ -1,79 +1,68 @@
-name: Setup runner
-description: Prepares runner disk and environment paths, restores optional analyzer and uv caches, installs the job's mise environment, and saves updated caches on main pushes
+# --- [ACTION] ---------------------------------------------------------------------------
+
+name: Install mise environment
+description: Frees hosted Linux disk, exports tool paths, and installs a job's mise environment with its analyzer, uv, and macOS tool caches
+
+# --- [INPUTS] ---------------------------------------------------------------------------
 
 inputs:
     mise-env:
-        description: Mise environment(s) to activate for this job
+        description: Mise environment to install, naming one .config/mise.<env>.toml
         required: true
     analyzers:
-        description: Restore and save .NET and Swift Nx graph analyzers on GitHub-hosted runners
-        required: false
-        default: 'false'
-    rust:
-        description: Place RUSTUP_HOME and CARGO_HOME inside the mise tool directory instead of using the runner's preinstalled stable toolchain
-        required: false
-        default: 'false'
+        description: Restores Nx graph analyzers on GitHub-hosted runners, saving changed builds on main pushes
     uv-cache:
-        description: Restore and save .cache/uv before mise installs Python dependencies
-        required: false
-        default: 'false'
+        description: Restores .cache/uv on GitHub-hosted runners, saving it pruned on main pushes
     metal:
-        description: Ensure Xcode's MetalToolchain component is installed on macOS
-        required: false
-        default: 'false'
-    cache-mise:
-        description: Allow jdx/mise-action to read and write the macOS tool cache
-        required: false
-        default: 'true'
+        description: Installs Xcode's Metal toolchain on macOS where xcrun cannot run metal
     github-token:
-        description: Token passed to jdx/mise-action; pass empty string inside write-scoped jobs
-        required: false
+        description: Token mise sends to the GitHub API, empty in jobs holding a write scope
         default: ${{ github.token }}
+
+# --- [STEPS] ----------------------------------------------------------------------------
 
 runs:
     using: composite
     steps:
-        - name: Free Linux disk space when below 40 GiB
+        - name: Free Linux disk under 40 GiB
           if: ${{ runner.environment == 'github-hosted' && runner.os == 'Linux' }}
           shell: bash
           run: |-
-              free="$(df -BG / | awk 'NR==2 {gsub(/G/, "", $4); print $4}')"
-              ((free >= 40)) || sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-        - id: setup
-          name: Configure paths and compute mise cache hash
+              shopt -s inherit_errexit
+              avail() { df -BG --output=avail / | awk 'NR == 2 {print $1 + 0}'; }
+              free="$(avail)"
+              printf 'disk-free: %s GiB\n' "${free}"
+              ((free < 40)) || exit 0
+              sudo xargs -n 1 -P 0 rm -rf <<< '/usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL'
+              freed="$(avail)"
+              printf '::notice title=Linux disk freed::Deleted preinstalled SDKs in %ss, free space on / went from %s to %s GiB\n' "${SECONDS}" "${free}" "${freed}"
+        - id: paths
+          name: Export mise, Rust, and temp paths
           shell: bash
           env:
-              TOOLS: ${{ case(job.container.id != '', format('{0}/mise', runner.tool_cache), '') }}
-              INSTALL_RUST: ${{ inputs.rust }}
-              MISE_ENV_INPUT: ${{ inputs.mise-env }}
+              MISE_ENV_NAME: ${{ inputs.mise-env }}
+              SAVE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+              CONTAINER_TOOLS: ${{ case(job.container.id != '', format('{0}/mise', runner.tool_cache), '') }}
               ANALYZERS: |-
                   products/developer/nx/swift/analyzer/dist/out/Products/Release/nx-swift-analyzer
                   products/developer/nx/swift/analyzer/dist/out/Products/Release/nx-swift-analyzer.hash
                   products/developer/nx/dotnet/analyzer/dist
           run: |-
-              set -o pipefail
-              state="${MISE_STATE_DIR:-${HOME}/.local/state/mise}"
-              if [[ "${RUNNER_OS}" == Windows ]]; then TOOLS="${GITHUB_WORKSPACE:0:2}/mise"; state="${TOOLS}/state"; printf 'MISE_STATE_DIR=%s\n' "${state}" >> "${GITHUB_ENV}"; fi
-              [[ -z "${TOOLS}" ]] || printf 'MISE_DATA_DIR=%s\n' "${TOOLS}" >> "${GITHUB_ENV}"
-              tools="${TOOLS:-${HOME}/.local/share/mise}"
-              printf 'TMPDIR=%s\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
-              if [[ "${INSTALL_RUST}" == true ]]; then printf 'RUSTUP_HOME=%s/rustup\nCARGO_HOME=%s/cargo\nRUSTUP_INIT_SKIP_PATH_CHECK=yes\n' "${tools}" "${tools}" >> "${GITHUB_ENV}"; fi
-              files=(.config/mise.toml .config/mise.lock)
-              [[ "${RUNNER_OS}" != macOS ]] || files+=(.config/mise.macos.toml)
-              [[ "${INSTALL_RUST}" != true ]] || files+=(rust-toolchain.toml)
-              IFS=, read -ra envs <<< "${MISE_ENV_INPUT}"
-              for name in "${envs[@]}"; do
-                  for ext in toml lock; do [[ -f ".config/mise.${name}.${ext}" ]] && files+=(".config/mise.${name}.${ext}"); done
-              done
-              key_hash="$(cat "${files[@]}" | openssl dgst -sha256 | awk '{print $NF}')"
-              printf 'key-hash=%s\n' "${key_hash}" >> "${GITHUB_OUTPUT}"
-              printf 'analyzers<<PATHS\n%s\n%s/deps\nPATHS\n' "${ANALYZERS}" "${state}" >> "${GITHUB_OUTPUT}"
+              [[ -f ".config/mise.${MISE_ENV_NAME}.toml" ]] || { printf '::error title=Unknown mise environment::.config/mise.%s.toml does not exist, set mise-env to an existing environment\n' "${MISE_ENV_NAME}"; exit 1; }
+              tools="${CONTAINER_TOOLS:-${MISE_DATA_DIR:-${XDG_DATA_HOME:-${HOME}/.local/share}/mise}}" state="${MISE_STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/mise}"
+              [[ "${RUNNER_OS}" != Windows ]] || tools="${GITHUB_WORKSPACE:0:2}/mise" state="${GITHUB_WORKSPACE:0:2}/mise/state"
+              {
+                  printf 'TMPDIR=%s\n' "${RUNNER_TEMP}"
+                  [[ "${RUNNER_OS}" != Windows ]] || printf 'MISE_STATE_DIR=%s\n' "${state}"
+                  ! grep -Eq '^[[:space:]]*"rust",?$' ".config/mise.${MISE_ENV_NAME}.toml" || printf 'RUSTUP_HOME=%s/rustup\nCARGO_HOME=%s/cargo\nRUSTUP_INIT_SKIP_PATH_CHECK=yes\n' "${tools}" "${tools}"
+              } | tee -a "${GITHUB_ENV}"
+              printf 'save=%s\ntools=%s\nstate=%s\nanalyzers<<PATHS\n%s\n%s/deps\nPATHS\n' "${SAVE}" "${tools}" "${state}" "${ANALYZERS}" "${state}" | tee -a "${GITHUB_OUTPUT}"
         - id: analyzers
-          name: Restore Nx analyzers cache
+          name: Restore Nx graph analyzers
           if: ${{ runner.environment == 'github-hosted' && inputs.analyzers == 'true' }}
           uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
-              path: ${{ steps.setup.outputs.analyzers }}
+              path: ${{ steps.paths.outputs.analyzers }}
               key: analyzers-${{ runner.os }}-${{ inputs.mise-env }}-
         - id: uv
           name: Restore uv cache
@@ -83,48 +72,45 @@ runs:
               path: .cache/uv
               key: uv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock', '.config/pixi.lock') }}
               restore-keys: uv-${{ runner.os }}-${{ runner.arch }}-
-        - name: Install mise tools and dependencies
+        - name: Install mise tools
           uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
           with:
+              mise_dir: ${{ steps.paths.outputs.tools }}
               mise_env: ${{ inputs.mise-env }}
               auto_update: true
               minimum_release_age: 0s
               bootstrap: true
               bootstrap_args: --only tools
-              cache: ${{ inputs.cache-mise == 'true' && runner.os == 'macOS' }}
-              cache_save: ${{ inputs.cache-mise == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-              cache_key: '{{cache_key_prefix}}-{{platform}}-{{mise_env}}-{{bootstrap_hash}}-${{ steps.setup.outputs.key-hash }}'
+              # Restoring beats a cold install for these environments alone, the rest install faster than their entry restores
+              cache: ${{ runner.environment == 'github-hosted' && runner.os == 'macOS' && contains(fromJSON('["ci-derang", "ci-dotnet-macos"]'), inputs.mise-env) }}
+              cache_save: ${{ steps.paths.outputs.save }}
+              cache_key: "{{cache_key_prefix}}-{{platform}}-{{mise_env}}-{{bootstrap_hash}}-${{ hashFiles('.config/mise.toml', '.config/mise.lock', '.config/mise.macos.toml', 'rust-toolchain.toml', format('.config/mise.{0}.*', inputs.mise-env)) }}"
               github_token: ${{ inputs.github-token }}
-        - name: Install Xcode MetalToolchain when missing
+        - name: Install Xcode Metal toolchain when missing
           if: ${{ runner.os == 'macOS' && inputs.metal == 'true' }}
           shell: bash
-          run: |-
-              set -o pipefail
-              metal="$(git ls-files -- '*.metal')"
-              [[ -n "${metal}" ]] || exit 0
-              status="$(xcodebuild -showComponent MetalToolchain -json | jq --raw-output '.status')"
-              [[ "${status}" == installed ]] || xcodebuild -downloadComponent MetalToolchain
+          run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
         - id: freshness
-          name: Hash analyzer freshness state
-          if: ${{ steps.analyzers.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          name: Hash analyzer provider state
+          if: ${{ steps.analyzers.outcome == 'success' && steps.paths.outputs.save == 'true' }}
           shell: bash
+          env:
+              STATE: ${{ steps.paths.outputs.state }}
           run: |-
-              set -o pipefail
               shopt -s nullglob
-              state="${MISE_STATE_DIR:-${HOME}/.local/state/mise}"
-              files=("${state}"/deps/*.toml)
-              [[ "${#files[@]}" -gt 0 ]] || exit 0
-              sources="$(yq -p toml -o json '.providers | pick(["msbuild-analyzer", "nx-swift"])' "${files[@]}" | openssl dgst -sha256 | awk '{print $NF}')"
-              printf 'sources=%s\n' "${sources}" >> "${GITHUB_OUTPUT}"
-        - name: Save Nx analyzers cache
-          if: ${{ steps.freshness.outcome == 'success' && steps.freshness.outputs.sources != '' && !endsWith(steps.analyzers.outputs.cache-matched-key, steps.freshness.outputs.sources) }}
+              files=("${STATE}"/deps/*.toml)
+              ((${#files[@]})) || exit 0
+              sources="$(yq -p toml -o json '.providers | pick(["msbuild-analyzer", "nx-swift"])' "${files[@]}" | git hash-object --stdin)"
+              tee -a "${GITHUB_OUTPUT}" <<< "sources=${sources}"
+        - name: Save Nx graph analyzers
+          if: ${{ steps.freshness.outputs.sources != '' && !endsWith(steps.analyzers.outputs.cache-matched-key, steps.freshness.outputs.sources) }}
           uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
-              path: ${{ steps.setup.outputs.analyzers }}
+              path: ${{ steps.paths.outputs.analyzers }}
               key: analyzers-${{ runner.os }}-${{ inputs.mise-env }}-${{ steps.freshness.outputs.sources }}
         - id: uv-prune
-          name: Prune uv cache for CI save
-          if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.uv.outcome == 'success' && steps.uv.outputs.cache-hit != 'true' && hashFiles('.venv/pyvenv.cfg') != '' }}
+          name: Prune uv cache before save
+          if: ${{ steps.paths.outputs.save == 'true' && steps.uv.outcome == 'success' && steps.uv.outputs.cache-hit != 'true' && hashFiles('.venv/pyvenv.cfg') != '' }}
           shell: bash
           run: uv cache prune --ci
         - name: Save uv cache

@@ -37,7 +37,7 @@ Rasm/
 ├── assets/                   # Repo submodule durable assets no product owns
 ├── infra/                    # Pulumi programs for the repository, machines, and hosting
 ├── plugins/                  # Agent harness plugins, shared or per host
-├── docs/                     # Guides: Automation, ChromeExtensions, Icons, Infrastructure, Nx, Python, TypeScript, Workflows, typescript/
+├── docs/                     # Repo guidelines and standards
 ├── Package.swift             # Swift workspace and central package catalog
 ├── nx.json                   # Nx plugins, release, and conformance
 ├── package.json              # TypeScript

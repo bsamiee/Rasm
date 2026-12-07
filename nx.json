@@ -155,6 +155,7 @@
         "releaseTag": { "strictPreid": false },
         "version": {
             "conventionalCommits": true,
+            "fallbackCurrentVersionResolver": "disk",
             "releaseBoundaryCheck": "error"
         },
         "changelog": {

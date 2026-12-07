@@ -1,24 +1,26 @@
+# --- [FORM] -----------------------------------------------------------------------------
+
 name: Feature
-description: Propose capability for product or library
-labels: [enhancement]
+description: Propose behavior a project lacks
+type: Feature
+
+# --- [FIELDS] ---------------------------------------------------------------------------
+
 body:
     - type: input
-      id: product
       attributes:
-          label: Product
-          description: Product or library folder under products/ or libs/
-          placeholder: libs/typescript/web/ui
+          label: Project
+          description: Project name as `nx show projects` prints it
+          placeholder: Darkroom
       validations:
           required: true
     - type: textarea
-      id: problem
       attributes:
           label: Problem
-          description: Task product cannot do, with workaround in use
+          description: Task the project cannot do and any current workaround
       validations:
           required: true
     - type: textarea
-      id: proposal
       attributes:
           label: Proposal
-          description: Behavior solving problem, with host APIs or packages it uses
+          description: Behavior solving the problem and host APIs or packages to use

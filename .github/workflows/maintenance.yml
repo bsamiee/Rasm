@@ -1,13 +1,15 @@
+# --- [WORKFLOW] -------------------------------------------------------------------------
+
+# Checks advisories and prunes superseded Actions caches daily
 name: Maintenance
 
 on:
     schedule:
-        - cron: '0 9 * * 0'
+        - cron: '23 9 * * *'
     workflow_dispatch: {}
 
 concurrency:
     group: ${{ github.workflow }}
-    cancel-in-progress: false
 
 permissions: {}
 
@@ -20,52 +22,80 @@ defaults:
     run:
         shell: bash
 
+# --- [JOBS] -----------------------------------------------------------------------------
+
 jobs:
-    advisories:
-        name: Cargo advisories
+    # --- [CARGO]
+
+    # Checks Cargo.lock against RustSec advisories without the Nx cache, as new advisories leave the lock unchanged
+    cargo:
+        name: Check Cargo advisories
         runs-on: ubuntu-26.04
-        timeout-minutes: 20
+        timeout-minutes: 5
         permissions:
             contents: read
         steps:
-            - name: Check out workspace
+            - &checkout
+              name: Check out repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
-            - name: Set up Rust advisory tools
+            - name: Install mise environment ci-rust
               uses: $/.github/actions/setup-runner
               with:
                   mise-env: ci-rust
-                  rust: true
-            - name: Check Cargo security advisories
+            - name: Check Cargo.lock against RustSec advisories
               env:
                   NX_SKIP_NX_CACHE: 'true'
               run: nx run rasm:check--rust --configuration=advisories
 
-    prune-caches:
-        name: Prune Actions caches
-        runs-on: ubuntu-slim
-        timeout-minutes: 10
+    # --- [ACTIONS]
+
+    # Checks pinned action versions against advisories through online jactionlint rules
+    actions:
+        name: Check action pin advisories
+        runs-on: ubuntu-26.04
+        timeout-minutes: 5
         permissions:
-            actions: write
+            contents: read
         steps:
-            - name: Prune superseded and stale pull request caches
+            - *checkout
+            - name: Install mise environment ci-actions
+              uses: $/.github/actions/setup-runner
+              with:
+                  mise-env: ci-actions
+            - name: Lint workflows and actions with online pin checks
               env:
                   GH_TOKEN: ${{ github.token }}
-                  REPO: ${{ github.repository }}
+              run: jactionlint --strict-exit --online=strict --format github --show-doc-urls
+
+    # --- [CACHES]
+
+    # Deletes all but the newest entry of each cache family per ref
+    caches:
+        name: Prune Actions caches
+        runs-on: ubuntu-slim
+        timeout-minutes: 5
+        permissions:
+            actions: write # deletes superseded cache entries
+            contents: read
+        steps:
+            - name: Check out jq modules
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  sparse-checkout: |-
+                      .github/format.jq
+                      .github/maintenance.jq
+                  sparse-checkout-cone-mode: false
+                  persist-credentials: false
+            - name: Delete superseded cache entries
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
               run: |-
-                  set -o pipefail
-                  caches="$(gh api --paginate "repos/${REPO}/actions/caches?per_page=100" --jq '.actions_caches[]' | jq -s '.')"
-                  cutoff="$(date -u -d '3 days ago' '+%Y-%m-%dT%H:%M:%SZ')"
-                  stale="$(jq -r --arg cutoff "${cutoff}" '
-                      def prefix: (.key | sub("(-[0-9a-f]{8,})+$"; ""));
-                      (map(select((.ref | startswith("refs/pull/")) and .last_accessed_at < $cutoff)) | map(.id)) as $pr |
-                      (group_by([.ref, prefix]) | map(sort_by(.created_at) | reverse | .[1:] | map(.id)) | flatten) as $old |
-                      ($pr + $old) | unique | .[]' <<< "${caches}")"
-                  deleted=0
-                  while read -r id; do
-                      [[ -z "${id}" ]] || { gh api -X DELETE "repos/${REPO}/actions/caches/${id}" && ((deleted += 1)); }
-                  done <<< "${stale}"
-                  scanned="$(jq 'length' <<< "${caches}")"
-                  total_mb="$(jq '([.[].size_in_bytes] | add // 0) / 1048576 | floor' <<< "${caches}")"
-                  printf '## Actions Cache Prune\n\n- Scanned: %s entries (%s MiB)\n- Deleted: %s entries\n' "${scanned}" "${total_mb}" "${deleted}" >> "${GITHUB_STEP_SUMMARY}"
+                  gh api --paginate --slurp 'repos/{owner}/{repo}/actions/caches?per_page=100' | jq -L .github 'include "maintenance"; families' > "${RUNNER_TEMP}/families.json"
+                  jq -r '"::group::Delete \([.[].deleted[]] | length) superseded entries", (.[].deleted[] | .key), "::endgroup::"' "${RUNNER_TEMP}/families.json"
+                  jq -r '.[].deleted[].id' "${RUNNER_TEMP}/families.json" | xargs -r -n 1 -P 4 gh cache delete
+            - name: Write cache family summary
+              run: |-
+                  jq -L .github -r 'include "maintenance"; summary' "${RUNNER_TEMP}/families.json" | tee -a "${GITHUB_STEP_SUMMARY}"

@@ -1,46 +1,48 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/jactionlint/main/schema/jactionlint-config.json
 # --- [JACTIONLINT] ----------------------------------------------------------------------
 
-profile: correctness
-assume-default-permissions: restricted
+profile: pedantic
+online: true
+
+# --- [RULES] ----------------------------------------------------------------------------
+
+rules:
+    continue-on-error: { steps: true }
+    max-run-lines: { max: 20 }
+    self-hosted-runner: { allow: [ubuntu-*, xcode-*], pull-request-only: true }
+    timeout-too-long: { max: 120 }
+
+# --- [SELF_HOSTED_RUNNER] ---------------------------------------------------------------
 
 self-hosted-runner:
-    labels: [self-hosted, unreal, ubuntu-slim, ubuntu-26.04, xcode-27, windows-2025, macOS, ARM64, rhino-licensed, metal, blender-ui]
+    labels: [ubuntu-slim, ubuntu-26.04, xcode-27, self-hosted, unreal]
     strict-labels: true
+
+# --- [SHELLCHECK] -----------------------------------------------------------------------
+
+shellcheck:
+    reenable: [SC2043, SC2050, SC2157, SC2194] # Pedantic template-injection reports every ${{ }} in run: scripts
+
+# --- [IGNORES] --------------------------------------------------------------------------
+
+ignores:
+    - rule: secrets-outside-env
+      file: .github/workflows/ci.yml
+      reason: CI reads cache, signing, and registry secrets on every branch, so an environment adds no protection
+    - rule: secrets-outside-env
+      file: .github/workflows/host-tests.yml
+      reason: Host suites read Rhino license secrets on every branch, so an environment adds no protection
+    - rule: self-hosted-runner
+      file: .github/workflows/ci.yml
+      job: unreal
+      reason: jactionlint does not evaluate the job's if:, which skips pull_request events
+    - rule: unpinned-images
+      job: unreal
+      reason: Image tags are Unreal Engine versions from .uproject EngineAssociation and nx-unreal metadata.engines, which hold no digest
+    - rule: shellcheck
+      file: plugins/*/*/skills/*/templates/action.yml
+      reason: Skill templates hold <placeholder> commands
+
+# --- [UPDATE] ---------------------------------------------------------------------------
 
 update:
     freeze: true
-
-rules:
-    undefined-property: { strict-event-payloads: true }
-    concurrency-cancels-prs: true
-    concurrency-cancels-release: true
-    concurrency-limits: { pedantic: true }
-    duplicate-triggers: true
-    gate-job-skipped-on-failure: true
-    insufficient-permissions: { pedantic: true }
-    missing-timeout: true
-    timeout-too-long: { max: 120 }
-    pipeline-without-pipefail: true
-    shell-syntax: true
-    ubuntu-slim-limits: { pedantic: true }
-    unpinned-uses: true
-    unused-job-output: true
-    anonymous-definition: true
-    continue-on-error: { steps: true }
-    deprecated-node-runtime: true
-    deprecated-runner-label: true
-    event-name-never-received: true
-    fail-fast-action-inputs: true
-    macos-gnu-flags: true
-    max-run-lines: { max: 20 }
-    missing-version-comment: true
-    mutable-runner-label: true
-    require-expression-wrapping: true
-    require-shell: true
-    self-repository: true
-    unmatched-paths-filter: true
-    unused-ignore: true
-    unused-needs: true
-    unused-workflow-input: true
-    unused-workflow-secret: true

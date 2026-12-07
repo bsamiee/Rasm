@@ -1,31 +1,22 @@
+# --- [WORKFLOW] -------------------------------------------------------------------------
+
+# Changed files select matrix rows, each row runs its checks, and job `CI` reports the required status
 name: CI
 
 on:
     pull_request: {}
-    merge_group: {}
     push:
         branches: [main]
     workflow_dispatch:
         inputs:
-            suite:
-                description: Select ordinary CI or a host test suite
-                type: choice
-                required: true
-                default: checks
-                options:
-                    - checks
-                    - blender
-                    - blender-ui
-                    - rhino-windows
-                    - rhino-macos
-                    - metal
             uncached:
-                description: Bypass the Nx task cache for checks
+                description: Bypasses the Nx task cache in every row
                 type: boolean
                 default: false
 
+# Pull request runs cancel older runs of their pull request, reruns and pushes take a group of their own
 concurrency:
-    group: ${{ format('{0}-{1}', github.workflow, case(github.event_name == 'pull_request', github.ref, github.run_id)) }}
+    group: ${{ format('{0}-{1}', github.workflow, case(github.event_name != 'pull_request', github.run_id, github.run_attempt == 1, github.event.pull_request.number, github.sha)) }}
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
@@ -34,26 +25,31 @@ env:
     GIT_CONFIG_COUNT: '2'
     GIT_CONFIG_KEY_0: advice.defaultBranchName
     GIT_CONFIG_VALUE_0: 'false'
+    # Diffs list renamed files under both paths, so triggers match the old path too
     GIT_CONFIG_KEY_1: diff.renames
     GIT_CONFIG_VALUE_1: 'false'
     HK_LIBGIT2: 'false'
     NX_SKIP_NX_CACHE: ${{ inputs.uncached == true }}
     CARGO_INCREMENTAL: '0'
-    CARGO_UNSTABLE_MTIME_ON_USE: 'true'
+    NET_TIMEOUT_MINUTES: '5'
 
 defaults:
     run:
         shell: bash
 
+# --- [JOBS] -----------------------------------------------------------------------------
+
 jobs:
+    # --- [PLAN]
+
+    # Resolves the comparison base, then plans matrix rows and Unreal Engine versions from changed files
     plan:
         name: Plan CI matrix
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'checks' }}
         runs-on: ubuntu-slim
-        timeout-minutes: 10
+        timeout-minutes: 5
         permissions:
             contents: read
-            actions: read
+            actions: read # lists green CI push runs for resolve-base
         outputs:
             base: ${{ steps.base.outputs.base }}
             matrix: ${{ steps.select.outputs.matrix }}
@@ -68,58 +64,25 @@ jobs:
             - id: base
               name: Resolve comparison base
               uses: $/.github/actions/resolve-base
-              with:
-                  base-sha: ${{ github.event.merge_group.base_sha }}
             - id: select
-              name: Plan affected matrix rows and Unreal engines
+              name: Plan affected matrix rows and Unreal Engine versions
               env:
                   BASE: ${{ steps.base.outputs.base }}
-                  CATALOG: |-
-                      [
-                          {"name":"Lint","when":"lint","runner":"ubuntu-26.04","mise":"ci-lint","mode":"hk","hk_args":"--skip-step clang-format --skip-step clang-format-config --skip-step clang-tidy-config --skip-step cmake-presets --skip-step dotnet-file-apps --skip-step dotnet-format --skip-step file-names --skip-step gersemi --skip-step google-java-format --skip-step javac --skip-step pmd --skip-step ruff --skip-step ruff-format --skip-step rustfmt --skip-step ty-scripts --skip-step vcpkg --skip-step vulture"},
-                          {"name":"Lint Java","when":"java","runner":"ubuntu-26.04","mise":"ci-java","mode":"hk","hk_args":"--step javac --step pmd --step google-java-format"},
-                          {"name":"Linux TS","when":"ts","runner":"ubuntu-26.04","mise":"ci-ts","mode":"nx","group":"ts","targets":"check,test,build","root_targets":"check--typescript,check--jscpd,check--mise","checks":true,"save_pnpm":true},
-                          {"name":"Linux Python","when":"python","runner":"ubuntu-26.04","mise":"ci-python","mode":"nx","group":"python","targets":"check,test,build,pack","root_targets":"check--python","uv_cache":true,"hk_args":"--step ruff --step ruff-format --step ty-scripts --step vulture"},
-                          {"name":"Linux .NET","when":"dotnet","runner":"ubuntu-26.04","mise":"ci-dotnet","mode":"nx","group":"dotnet-linux","targets":"check,test,build","root_targets":"check--dotnet","analyzers":true,"nuget":true,"require_dotnet":true,"hk_args":"--step dotnet-format --step dotnet-file-apps --step file-names"},
-                          {"name":"Linux C++","when":"cpp","runner":"ubuntu-26.04","mise":"ci-cpp","mode":"nx","group":"cpp-linux","targets":"check,test,build","root_targets":"check--cpp","cmake":"llvm","hk_args":"--step clang-format --step clang-format-config --step clang-tidy-config --step cmake-presets --step gersemi --step vcpkg"},
-                          {"name":"Rust check","when":"rust","runner":"ubuntu-26.04","mise":"ci-rust","mode":"nx","group":"rust-linux","targets":"check","root_targets":"check--rust","rust":true,"cargo":"check","hk_args":"--step rustfmt"},
-                          {"name":"Rust test","when":"rust","runner":"ubuntu-26.04","mise":"ci-rust","mode":"nx","group":"rust-linux","targets":"test,build","rust":true,"cargo":"test"},
-                          {"name":"Rust Windows","when":"rust","runner":"windows-2025","mise":"ci-rust","mode":"nx","group":"rust-win32","targets":"check","config":"clippy","rust":true,"cargo":"windows"},
-                          {"name":"Rust macOS","when":"rust_darwin","runner":"xcode-27","mise":"ci-derang","mode":"nx","group":"rust-darwin","targets":"check,test,build","rust":true,"analyzers":true,"nuget":true,"require_dotnet":true,"cargo":"darwin"},
-                          {"name":"Browser","when":"browser","runner":"ubuntu-26.04","mise":"ci-browser","mode":"nx","group":"browser","targets":"check,test,build,pack","batch":"false"},
-                          {"name":"macOS Swift","when":"apple","runner":"xcode-27","mise":"ci-apple","mode":"nx","group":"apple","targets":"check,test,build","analyzers":true,"xcode_cache":true,"checks":true,"save_pnpm":true,"hk_args":"--step swiftlint --step swift-format --step plutil --step xcprojformatter"},
-                          {"name":"macOS .NET","when":"dotnet","runner":"xcode-27","mise":"ci-dotnet-macos","mode":"nx","group":"dotnet-darwin","targets":"check,test,build,pack","analyzers":true,"nuget":true,"require_dotnet":true,"cmake_only":"xcode","metal":true,"checks":true},
-                          {"name":"macOS C++ LLVM","when":"cpp","runner":"xcode-27","mise":"ci-cpp","mode":"nx","group":"cpp","targets":"check,test,build","cmake":"llvm"},
-                          {"name":"macOS C++ Xcode build","when":"cpp","runner":"xcode-27","mise":"ci-cpp","mode":"nx","group":"cpp","targets":"test,build","cmake":"xcode","metal":true},
-                          {"name":"macOS C++ Xcode lint","when":"cpp","runner":"xcode-27","mise":"ci-cpp","mode":"nx","group":"cpp","targets":"check","cmake_only":"xcode","metal":true},
-                          {"name":"Windows","when":"dotnet","runner":"windows-2025","mise":"ci-dotnet","mode":"nx","group":"dotnet-win32","targets":"check,test,build","analyzers":true,"nuget":true,"require_dotnet":true,"save_pnpm":true}
-                      ]
               run: |-
-                  set -o pipefail
                   changed='[]'
-                  [[ -z "${BASE}" ]] || changed="$(git diff --name-only "${BASE}" HEAD | jq -R -s 'split("\n") | map(select(length > 0))')"
-                  all_engines="$(git ls-files -z -- '*.uproject' | xargs -0 -r jq --slurp --compact-output 'map(.EngineAssociation | strings | select(test("^[0-9.]+$"))) | unique')"
-                  plan="$(jq -cn --arg base "${BASE}" --argjson files "${changed}" --argjson rows "${CATALOG}" --argjson eng "${all_engines:-[]}" '
-                      def anyf($re): any($files[]; test($re)); anyf("^(vitest\\.config\\.|tests/support/typescript/)") as $ts_test |
-                      ($base == "" or anyf("^(nx\\.json|\\.gitignore|\\.nxignore|\\.editorconfig|sgconfig\\.yml|\\.config/(mise\\.(toml|lock|(macos|linux|windows)\\.toml)|miserc\\.toml|hk\\.pkl)|\\.github/(actions/|workflows/ci\\.yml)|libs/typescript/developer/nx/|products/developer/nx/workspace/|tools/(conformance|ast-grep|oxlint)/)")) as $all |
-                      ($all or anyf("\\.(java)$|^\\.config/pmd\\.xml$|^\\.config/mise\\.ci-java\\.")) as $java |
-                      ($all or anyf("\\.(c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|metal|cmake)$|(^|/)(CMakeLists\\.txt|CMakePresets\\.json|vcpkg(-configuration)?\\.json|\\.clang-(tidy|format)|\\.clangd)$|^\\.config/(cmake/|mise\\.ci-cpp\\.)|^products/developer/nx/cpp/")) as $cpp |
-                      ($all or $ts_test or $cpp or anyf("\\.(cs|fs|vb|csproj|fsproj|vbproj|slnx?|props|targets)$|(^|/)(global\\.json|[Nn]u[Gg]et\\.[Cc]onfig|manifest\\.yml|packages\\.lock\\.json)$|^\\.config/(ClangSharp|licenses/|mise\\.ci-dotnet)|^(products|tests/products)/developer/nx/dotnet/")) as $dotnet |
-                      ($all or $ts_test or anyf("\\.rs$|(^|/)(Cargo\\.(toml|lock)|rust-toolchain\\.toml)$|^\\.cargo/|^\\.config/(clippy|deny|nextest|mise\\.ci-rust|mise\\.ci-derang)|^(products|tests/products)/developer/nx/rust/|^tools/dylint/")) as $rust |
-                      ($all or $ts_test or anyf("\\.pyi?$|(^|/)(pyproject\\.toml|uv\\.lock|blender_manifest\\.toml)$|^\\.config/(pixi\\.|mise\\.ci-python)|^(products|tests/products)/developer/nx/(python|blender)/|^tools/refurb/")) as $python |
-                      ($all or $ts_test or anyf("\\.([cm]?[jt]s|css|html|svg)$|(^|/)(package\\.json|pnpm-(lock\\.yaml|workspace\\.yaml)|tsconfig.*\\.json|vite\\.config\\.|\\.ox(lint|fmt)rc\\.json)$|^\\.config/(knip|jscpd|oxlintrc|stylelint|mise\\.ci-ts)|^(infra|plugins|(products|tests/products)/developer/nx/(typescript|vite|vitest|playwright|chrome|uxp|claude-code|docker|pulumi|blender|unreal|workspace|graph))/|^products/developer/nx/[^/]+/(executors|generators)(\\.json|/)")) as $ts |
-                      ($all or $ts_test or anyf("playwright\\.config\\.|\\.media\\.ts$|^(tests/(e2e|products/apps/chrome|libs/typescript/web|products/web)|products/(web|apps/chrome|developer/nx/(playwright|chrome|vite|vitest))|libs/typescript/(web|graphics|developer/vite))/|^\\.config/mise\\.ci-browser|^(pnpm-(lock\\.yaml|workspace\\.yaml)|tsconfig\\.base\\.json)$")) as $browser |
-                      ($all or $ts_test or $cpp or anyf("\\.swift$|(^|/)(Package\\.(swift|resolved)|Info\\.plist|\\.swiftlint\\.yml|\\.swift-format)$|\\.(xcodeproj|xcworkspace|xcconfig|xctestplan|xcscheme|entitlements|icon|xcassets)(/|$)|^\\.config/(ExportOptions\\.plist|mise\\.ci-apple)|^((products|tests/products)/developer/nx/swift|(libs|tests/libs)/swift|libs/typescript/(macos|ai|adobe|developer/vite|observability|network/rpc|data/search|graphics/harfbuzz)|tests/libs/typescript/(macos|adobe)|products/(macos|apps/adobe))/|^(pnpm-(lock\\.yaml|workspace\\.yaml)|tsconfig\\.base\\.json)$")) as $apple |
-                      ($all or $cpp or anyf("\\.(uproject|uplugin)$|^products/developer/nx/unreal/|^\\.config/mise\\.ci-unreal")) as $unreal |
-                      {lint: ($all or ($files | length) > 0), java: $java, ts: $ts, python: $python, dotnet: $dotnet, cpp: ($cpp or $ts_test or anyf("^tests/products/developer/nx/cpp/")), rust: $rust, rust_darwin: ($rust or $dotnet), browser: $browser, apple: $apple, unreal: $unreal} as $on |
-                      {matrix: ($rows | map(select($on[.when]))), engines: (if $unreal then $eng else [] end), count: ($files | length)}')"
-                  jq -r '"matrix=\(.matrix | tojson)\nengines=\(.engines | tojson)"' <<< "${plan}" >> "${GITHUB_OUTPUT}"
-                  jq -r --arg base "${BASE:-full}" '"## CI Plan (`\($base)`, \(.count) changed files)\n\n| Row | Runner | Mise Env |\n| :--- | :--- | :--- |\n" + (.matrix | map("| \(.name) | `\(.runner)` | `\(.mise)` |") | join("\n"))' <<< "${plan}" >> "${GITHUB_STEP_SUMMARY}"
+                  [[ -z "${BASE}" ]] || changed="$(git diff -z --name-only "${BASE}" HEAD | jq -Rsc 'split("\u0000") | map(select(. != ""))')"
+                  engines="$(git ls-files -z -- '*.uproject' | xargs -0 -r jq -cs -L .github 'include "ci"; engines')"
+                  plan="$(jq -cn -L .github --arg base "${BASE}" --argjson files "${changed}" --argjson engines "${engines:-[]}" 'include "ci"; plan($base; $files; $engines)')"
+                  jq -r '"matrix=\(.matrix | tojson)", "engines=\(.engines | tojson)"' <<< "${plan}" >> "${GITHUB_OUTPUT}"
+                  jq -r -L .github 'include "ci"; summary' <<< "${plan}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
+    # --- [CHECK]
+
+    # Runs one matrix row's hk steps and Nx tasks between cache restores and saves
     check:
         name: ${{ matrix.name }}
         needs: plan
-        if: ${{ !cancelled() && needs.plan.outputs.matrix != '' && needs.plan.outputs.matrix != '[]' }}
+        if: ${{ needs.plan.outputs.matrix != '[]' }}
         strategy:
             fail-fast: false
             matrix:
@@ -133,21 +96,25 @@ jobs:
             NX_HEAD: ${{ github.sha }}
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER: &nx-server ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: &nx-token ${{ case(github.event_name == 'pull_request', secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN, secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN) }}
-            NX_DOTNET_REQUIRE_PROJECT_GRAPH: ${{ matrix.require_dotnet == true }}
+            NX_DOTNET_REQUIRE_PROJECT_GRAPH: ${{ matrix.dotnet == true }}
             NX_BATCH_MODE: ${{ matrix.batch }}
             NUGET_PACKAGES: ${{ github.workspace }}/.cache/nuget
             S3_CACHE_ENABLED: ${{ secrets.AWS_ACCESS_KEY_ID != '' }}
-            APPLE_DEVELOPMENT_P12: ${{ secrets.APPLE_DEVELOPMENT_P12 }}
+            APPLE_SIGNING_ENABLED: ${{ secrets.APPLE_DEVELOPMENT_P12 != '' }}
         steps:
+            # --- [SETUP]
+
+            # Restores caches and installs row tools
             - &checkout
-              name: Check out workspace
+              name: Check out repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   fetch-depth: 0
                   filter: blob:none
                   persist-credentials: false
             - id: pnpm-cache
-              name: Restore pnpm store from S3 cache
+              name: Restore pnpm store from S3
               if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.mise != 'ci-java' }}
               uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: &bucket
@@ -163,7 +130,7 @@ jobs:
                   restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
             - id: nuget-cache
               name: Restore NuGet package cache from S3
-              if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.nuget == true }}
+              if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.dotnet == true }}
               uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
@@ -172,7 +139,7 @@ jobs:
                   restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
             - id: xcode-cache
               name: Restore Xcode compilation cache and SwiftPM packages from S3
-              if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.xcode_cache == true }}
+              if: ${{ env.S3_CACHE_ENABLED == 'true' && matrix.xcode == true }}
               uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
@@ -186,7 +153,7 @@ jobs:
                       xcode-${{ runner.arch }}-
             - id: graph
               name: Restore Nx project graph cache
-              if: ${{ matrix.mode == 'nx' }}
+              if: ${{ matrix.group != '' }}
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: &graph |-
@@ -198,95 +165,76 @@ jobs:
                   key: nx-${{ runner.os }}-${{ matrix.name }}-
             - id: vcpkg
               name: Restore vcpkg binary and registry cache
-              if: ${{ matrix.cmake != '' || matrix.cmake_only != '' }}
+              if: ${{ matrix.cmake != '' }}
               uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: &vcpkg |-
                       .cache/vcpkg/archives
                       .cache/vcpkg/registries
-                  key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake || matrix.cmake_only }}-
+                  key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-
                   restore-keys: vcpkg-${{ runner.os }}-${{ runner.arch }}-
             - name: Select latest stable Xcode
               if: ${{ runner.os == 'macOS' }}
               uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
               with:
                   xcode-version: latest-stable
-            - name: Set up runner tools and dependencies
+            - id: tools
+              name: Install mise environment ${{ matrix.mise }}
               uses: $/.github/actions/setup-runner
               with:
                   mise-env: ${{ matrix.mise }}
-                  analyzers: ${{ matrix.analyzers == true }}
-                  rust: ${{ matrix.rust == true }}
+                  analyzers: ${{ matrix.dotnet == true || matrix.xcode == true }}
                   uv-cache: ${{ matrix.uv_cache == true }}
-                  metal: ${{ matrix.metal == true }}
+                  metal: ${{ matrix.cmake == 'xcode' }}
             - name: Import Apple Development certificate
-              if: ${{ runner.os == 'macOS' && matrix.xcode_cache == true && env.APPLE_DEVELOPMENT_P12 != '' }}
+              if: ${{ matrix.xcode == true && env.APPLE_SIGNING_ENABLED == 'true' }}
               uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
               with:
-                  p12-file-base64: ${{ env.APPLE_DEVELOPMENT_P12 }}
+                  p12-file-base64: ${{ secrets.APPLE_DEVELOPMENT_P12 }}
                   p12-password: ${{ secrets.APPLE_DEVELOPMENT_P12_PASSWORD }}
             - name: Allow taskport debugging on macOS
-              if: ${{ runner.os == 'macOS' && (matrix.xcode_cache == true || matrix.cargo == 'darwin') }}
+              if: ${{ matrix.xcode == true || matrix.cargo == 'darwin' }}
               run: sudo security authorizationdb write system.privilege.taskport allow
             - name: Configure CMake preset family
-              if: ${{ matrix.cmake != '' || matrix.cmake_only != '' }}
+              if: ${{ matrix.cmake != '' }}
               env:
-                  FAMILY: ${{ matrix.cmake || matrix.cmake_only }}
+                  FAMILY: ${{ matrix.cmake }}
               run: nx run-many --targets=configure --configuration="${FAMILY}"
+
+            # --- [CHECKS]
+
+            # Runs hk steps and conformance checks in the background beside Nx tasks
             - name: Run hk lint checks
-              if: ${{ !cancelled() && matrix.mode == 'hk' }}
+              if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.hk != '' }}
+              background: true
               env:
-                  HK_ARGS: ${{ matrix.hk_args }}
+                  HK_ARGS: ${{ matrix.hk }}
+                  GH_TOKEN: ${{ github.token }}
+                  JACTIONLINT_ONLINE: strict
               run: |-
                   files=(--all)
                   [[ -z "${NX_BASE}" ]] || files=(--from-ref "${NX_BASE}" --to-ref "${NX_HEAD}")
-                  read -ra step_args <<< "${HK_ARGS}"
-                  hk check --github-annotations "${step_args[@]}" "${files[@]}"
+                  read -ra steps <<< "${HK_ARGS}"
+                  hk check --github-annotations "${steps[@]}" "${files[@]}"
             - name: Check Nx sync generators
-              if: ${{ !cancelled() && matrix.checks == true }}
+              if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.checks == true }}
               run: nx sync:check
             - name: Check Nx conformance rules
-              if: ${{ !cancelled() && matrix.checks == true }}
+              if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.checks == true }}
               background: true
               run: nx conformance:check
-            - name: Run ecosystem hk checks in background
-              if: ${{ !cancelled() && matrix.mode == 'nx' && matrix.hk_args != '' && runner.os != 'Windows' }}
-              background: true
-              env:
-                  HK_ARGS: ${{ matrix.hk_args }}
-              run: |-
-                  files=(--all)
-                  [[ -z "${NX_BASE}" ]] || files=(--from-ref "${NX_BASE}" --to-ref "${NX_HEAD}")
-                  read -ra step_args <<< "${HK_ARGS}"
-                  hk check --github-annotations "${step_args[@]}" "${files[@]}"
             - id: projects
               name: Select row projects from project graph metadata
-              if: ${{ !cancelled() && matrix.mode == 'nx' }}
+              if: ${{ !cancelled() && steps.tools.outcome == 'success' && matrix.group != '' }}
               env:
                   GROUP: ${{ matrix.group }}
               run: |-
-                  set -o pipefail
-                  scope=(); [[ -z "${NX_BASE}" ]] || scope=(--affected)
+                  scope=()
+                  [[ -z "${NX_BASE}" ]] || scope=(--affected)
                   nx show projects "${scope[@]}" --json > "${RUNNER_TEMP}/affected.json"
-                  list="$(jq --raw-output --slurpfile affected "${RUNNER_TEMP}/affected.json" --arg g "${GROUP}" '
-                      .nodes as $n | .dependencies as $d | ($affected[0] | INDEX(.)) as $a |
-                      def reaches_claude($s): {q: [$s], seen: {}} | until(.q | length == 0; .q[0] as $c | .q = .q[1:] | if .seen[$c] then . else .seen[$c] = true | .q += [($d[$c] // [])[].target] end) | .seen | keys | any((($n[.].data.metadata.host // null) == "claude-code") or ((($n[.].data.metadata.technologies // []) | index("claude-code")) != null));
-                      def claude: ((.data.metadata.technologies // []) | index("claude-code") != null) or (.data.metadata.host == "claude-code") or reaches_claude(.name);
-                      def browser: ((.data.metadata.technologies // []) | any(. == "playwright" or . == "webdriverio" or . == "webdriver")) or (.data.metadata.host == "browser");
-                      def os_ok($o): (.data.metadata.platforms == null) or ((.data.metadata.platforms | index($o)) != null);
-                      def has_os($o): ((.data.metadata.platforms // []) | index($o)) != null; def tech($t): ((.data.metadata.technologies // []) | index($t)) != null; def eco($e): .data.root == ("tests/products/developer/nx/" + $e);
-                      [.nodes[] | select($a[.name] != null and .data.root != "." and (
-                          if $g == "ts" then os_ok("linux") and (claude | not) and (browser | not) and (eco("dotnet") or eco("cpp") or eco("python") or eco("rust") | not) and (.data.metadata.host == null or .data.metadata.host == "adobe") and ((.data.metadata.technologies // []) | any(. == "typescript" or . == "vite" or . == "vitest" or . == "chrome" or . == "uxp" or . == "pulumi" or . == "docker" or . == "cloudflare" or . == "npm") and (any(. == "rust" or . == "python" or . == "blender" or . == "dotnet" or . == "cpp" or . == "unreal") | not))
-                          elif $g == "python" then (os_ok("linux") and (tech("python") or tech("blender"))) or eco("python")
-                          elif $g == "dotnet-linux" then (os_ok("linux") and (.data.metadata.host == null) and tech("dotnet")) or eco("dotnet")
-                          elif $g == "dotnet-darwin" then has_os("darwin") and (.data.metadata.host == null) and tech("dotnet")
-                          elif $g == "dotnet-win32" then has_os("win32") and (.data.metadata.host != "metal") and tech("dotnet")
-                          elif $g == "cpp-linux" then (os_ok("linux") and tech("cpp")) or eco("cpp") elif $g == "cpp" then os_ok("darwin") and tech("cpp") elif $g == "browser" then browser
-                          elif $g == "rust-linux" then (os_ok("linux") and tech("rust")) or eco("rust") elif $g == "rust-win32" then os_ok("win32") and tech("rust") elif $g == "rust-darwin" then has_os("darwin") and tech("rust")
-                          elif $g == "apple" then has_os("darwin") and (claude | not) and (.data.metadata.host == null) and ((.data.metadata.technologies // []) | any(. == "swift" or . == "xcode" or . == "typescript" or . == "vite" or . == "vitest")) else false end)) | .name] | join(",")' .cache/nx/workspace-data/project-graph.json)"
-                  printf 'list=%s\n' "${list}" >> "${GITHUB_OUTPUT}"
+                  jq -r -L .github --arg group "${GROUP}" --slurpfile affected "${RUNNER_TEMP}/affected.json" 'include "ci"; members($group; $affected[0]) | "list=\(.list)", "root=\(.root)"' .cache/nx/workspace-data/project-graph.json | tee -a "${GITHUB_OUTPUT}"
             - id: state
-              name: Restore Cargo state from S3 cache
+              name: Restore Cargo state from S3
               if: ${{ !cancelled() && env.S3_CACHE_ENABLED == 'true' && matrix.cargo != '' && steps.projects.outputs.list != '' }}
               uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
@@ -301,105 +249,88 @@ jobs:
                   key: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
                   restore-keys: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
             - name: Run Nx project tasks
-              if: ${{ !cancelled() && matrix.mode == 'nx' && steps.projects.outputs.list != '' }}
+              if: ${{ !cancelled() && steps.projects.outputs.list != '' }}
               env:
-                  GROUP: ${{ matrix.group }}
                   PROJECTS: ${{ steps.projects.outputs.list }}
                   TARGETS: ${{ matrix.targets }}
                   CONFIG: ${{ matrix.config }}
               run: |-
-                  run_nx() {
-                      if [[ -n "${NX_BASE}" ]]; then
-                          nx affected --exclude="*,!${PROJECTS//,/,!}" --targets="$1" ${CONFIG:+--configuration="${CONFIG}"}
-                      else
-                          nx run-many --projects="${PROJECTS}" --targets="$1" ${CONFIG:+--configuration="${CONFIG}"}
-                      fi
-                  }
-                  if [[ "${GROUP}" == ts && ",${TARGETS}," == *,build,* && ",${TARGETS}," == *,check,* ]]; then
-                      run_nx build
-                      rest="${TARGETS//build,/}"
-                      rest="${rest//,build/}"
-                      run_nx "${rest}"
-                  else
-                      run_nx "${TARGETS}"
-                  fi
+                  read -ra phases <<< "${TARGETS}"
+                  for phase in "${phases[@]}"; do
+                      nx run-many --projects="${PROJECTS}" --targets="${phase}" ${CONFIG:+--configuration="${CONFIG}"}
+                  done
             - name: Run Nx root ecosystem checks
-              if: ${{ !cancelled() && matrix.mode == 'nx' && matrix.root_targets != '' }}
+              if: ${{ !cancelled() && matrix.root_targets != '' && steps.projects.outputs.root != '' }}
               env:
+                  ROOT: ${{ steps.projects.outputs.root }}
                   ROOT_TARGETS: ${{ matrix.root_targets }}
-              run: |-
-                  if [[ -n "${NX_BASE}" ]]; then
-                      nx affected --exclude='*,!rasm' --targets="${ROOT_TARGETS}"
-                  else
-                      nx run-many --projects=rasm --targets="${ROOT_TARGETS}"
-                  fi
+              run: nx run-many --projects="${ROOT}" --targets="${ROOT_TARGETS}"
             - name: Run secondary CMake preset configurations
-              if: ${{ !cancelled() && matrix.cmake != '' && steps.projects.outputs.list != '' }}
+              if: ${{ !cancelled() && matrix.presets == true && steps.projects.outputs.list != '' }}
               env:
                   PROJECTS: ${{ steps.projects.outputs.list }}
               run: |-
-                  set -o pipefail
-                  jq --raw-output --arg projects "${PROJECTS}" '
-                      ($projects | split(",") | INDEX(.)) as $row |
-                      [.nodes[] | select($row[.name] != null) | .name as $p | .data.targets | .["build", "test"] // empty
-                       | .defaultConfiguration as $def | (.configurations // {}) | keys[] | select(. != $def) | {c: ., p: $p}]
-                      | group_by(.c)[] | "\(.[0].c) \(map(.p) | unique | join(","))"
-                  ' .cache/nx/workspace-data/project-graph.json | {
+                  jq -r -L .github --arg projects "${PROJECTS}" 'include "ci"; configurations($projects)' .cache/nx/workspace-data/project-graph.json | {
                       failed=0
-                      while read -r cfg list; do
-                          if [[ -n "${NX_BASE}" ]]; then
-                              nx affected --exclude="*,!${list//,/,!}" --targets=build,test --configuration="${cfg}" < /dev/null || failed=1
-                          else
-                              nx run-many --projects="${list}" --targets=build,test --configuration="${cfg}" < /dev/null || failed=1
-                          fi
+                      while read -r configuration list; do
+                          nx run-many --projects="${list}" --targets=build,test --configuration="${configuration}" < /dev/null || failed=1
                       done
                       exit "${failed}"
                   }
-            - wait-all: true
+            - name: Wait for background checks
+              wait-all: true
+
+            # --- [CACHES]
+
+            # Saves changed caches on pushes
             - id: pnpm-prune
               name: Prune pnpm store before S3 save
-              if: ${{ !cancelled() && env.S3_CACHE_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.save_pnpm == true && steps.pnpm-cache.outcome == 'success' && steps.pnpm-cache.outputs.cache-hit != 'true' }}
+              if: ${{ !cancelled() && github.event_name == 'push' && matrix.save_pnpm == true && steps.pnpm-cache.outcome == 'success' && steps.pnpm-cache.outputs.cache-hit != 'true' }}
               run: pnpm store prune
-            - name: Save pnpm store to S3 cache
-              if: ${{ steps.pnpm-prune.outcome == 'success' }}
+            - name: Save pnpm store to S3
+              if: ${{ !cancelled() && steps.pnpm-prune.outcome == 'success' }}
               uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
                   path: .cache/pnpm
                   key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
             - name: Save NuGet package cache to S3
-              if: ${{ !cancelled() && env.S3_CACHE_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nuget-cache.outcome == 'success' && steps.nuget-cache.outputs.cache-hit != 'true' }}
+              if: ${{ !cancelled() && github.event_name == 'push' && steps.nuget-cache.outcome == 'success' && steps.nuget-cache.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
                   path: .cache/nuget
                   key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
-            - name: Save Xcode compilation cache to S3
-              if: ${{ !cancelled() && env.S3_CACHE_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.xcode-cache.outcome == 'success' && steps.xcode-cache.outputs.cache-hit != 'true' }}
+            - name: Save Xcode compilation cache and SwiftPM packages to S3
+              if: ${{ !cancelled() && github.event_name == 'push' && steps.xcode-cache.outcome == 'success' && steps.xcode-cache.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
                   path: *xcode-cache
                   key: ${{ steps.xcode-cache.outputs.cache-primary-key }}
-            - name: Save Cargo state to S3 cache
-              if: ${{ !cancelled() && env.S3_CACHE_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
+            - name: Save Cargo state to S3
+              if: ${{ !cancelled() && github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:
                   path: *state
                   key: ${{ steps.state.outputs.cache-primary-key }}
             - name: Save Nx project graph cache
-              if: ${{ !cancelled() && matrix.mode == 'nx' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !endsWith(steps.graph.outputs.cache-matched-key, hashFiles('.cache/nx/workspace-data/*.hash')) }}
+              if: ${{ !cancelled() && github.event_name == 'push' && steps.graph.outcome == 'success' && !endsWith(steps.graph.outputs.cache-matched-key, hashFiles('.cache/nx/workspace-data/*.hash')) }}
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: *graph
                   key: nx-${{ runner.os }}-${{ matrix.name }}-${{ hashFiles('.cache/nx/workspace-data/*.hash') }}
             - name: Save vcpkg binary and registry cache
-              if: ${{ !cancelled() && (matrix.cmake != '' || matrix.cmake_only != '') && github.event_name == 'push' && github.ref == 'refs/heads/main' && !endsWith(steps.vcpkg.outputs.cache-matched-key, hashFiles('.cache/vcpkg/archives/**')) }}
+              if: ${{ !cancelled() && github.event_name == 'push' && steps.vcpkg.outcome == 'success' && !endsWith(steps.vcpkg.outputs.cache-matched-key, hashFiles('.cache/vcpkg/archives/**')) }}
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: *vcpkg
-                  key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake || matrix.cmake_only }}-${{ hashFiles('.cache/vcpkg/archives/**') }}
+                  key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ hashFiles('.cache/vcpkg/archives/**') }}
+
+            # --- [REPORTS]
+
+            # Collects crash reports, summarizes Nx tasks, and uploads row reports
             - name: Analyze .NET crash dumps
               if: ${{ failure() && hashFiles('.artifacts/dotnet/**/*.dmp') != '' }}
               run: find .artifacts/dotnet -name '*.dmp' -exec sh -c 'dotnet-dump analyze "$1" -c clrthreads -c "clrstack -all" -c exit > "$1.txt" 2>&1' _ {} \;
@@ -407,29 +338,12 @@ jobs:
               if: ${{ always() && runner.os == 'macOS' }}
               run: mkdir -p .artifacts/crashes && find ~/Library/Logs/DiagnosticReports -name '*.ips' -exec cp {} .artifacts/crashes/ \;
             - name: Write Nx task summary
-              if: ${{ always() && matrix.mode == 'nx' }}
-              env:
-                  ROW_NAME: ${{ matrix.name }}
+              if: ${{ always() && matrix.group != '' }}
               run: |-
-                  node --input-type=module <<'EOF'
-                  import { appendFileSync, globSync } from "node:fs";
-                  import { DatabaseSync } from "node:sqlite";
-                  const [dbPath] = globSync(".cache/nx/workspace-data/*.db");
-                  if (!dbPath) process.exit(0);
-                  const rows = (() => {
-                      using db = new DatabaseSync(dbPath, { readOnly: true });
-                      try {
-                          return db.prepare("SELECT d.project, d.target, d.configuration, h.status, h.code, (h.end - h.start) AS ms FROM task_history h JOIN task_details d ON h.hash = d.hash").all();
-                      } catch {
-                          return [];
-                      }
-                  })();
-                  if (rows.length === 0) process.exit(0);
-                  const failed = rows.filter((r) => r.code !== 0).length;
-                  const top = rows.toSorted((a, b) => b.ms - a.ms).slice(0, 10);
-                  const lines = [`### ${process.env.ROW_NAME}: ${rows.length} tasks (${failed} failed)`, "", "| Task | Duration | Status | Exit |", "| :--- | ---: | :--- | ---: |", ...top.map((r) => `| \`${r.project}:${r.target}${r.configuration ? ":" + r.configuration : ""}\` | ${(r.ms / 1000).toFixed(1)}s | \`${r.status}\` | ${r.code} |`), ""];
-                  appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
-                  EOF
+                  databases=(.cache/nx/workspace-data/*.db)
+                  [[ -f "${databases[0]}" ]] || exit 0
+                  node --input-type=module --eval 'import { DatabaseSync } from "node:sqlite"; using db = new DatabaseSync(process.argv[1], { readOnly: true }); let rows = []; try { rows = db.prepare("SELECT d.project, d.target, d.configuration, h.status, h.code, h.end - h.start AS ms FROM task_history h JOIN task_details d USING (hash)").all(); } catch {} console.log(JSON.stringify(rows));' "${databases[0]}" \
+                      | jq -r -L .github 'include "ci"; tasks' | tee -a "${GITHUB_STEP_SUMMARY}"
             - name: Upload row reports and Nx workspace data
               if: ${{ always() }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -453,136 +367,13 @@ jobs:
                       .cache/nx/workspace-data/project-graph.json
                       .cache/nx/workspace-data/*.db*
 
-    dotnet-host:
-        name: ${{ case(inputs.suite == 'rhino-windows', 'Rhino Windows headless', inputs.suite == 'rhino-macos', 'Rhino macOS interface', 'Metal') }}
-        if: ${{ github.event_name == 'workflow_dispatch' && contains(fromJSON('["rhino-windows","rhino-macos","metal"]'), inputs.suite) }}
-        runs-on: ${{ fromJSON(case(inputs.suite == 'rhino-windows', '["windows-2025"]', inputs.suite == 'rhino-macos', '["self-hosted","macOS","ARM64","rhino-licensed"]', '["self-hosted","macOS","ARM64","metal"]')) }}
-        timeout-minutes: 120
-        cache-mode: none
-        permissions:
-            contents: read
-        concurrency:
-            group: ${{ format('{0}-{1}', github.workflow, case(inputs.suite == 'rhino-windows', inputs.suite, 'macos')) }}
-            queue: max
-        env:
-            NX_SKIP_NX_CACHE: 'true'
-            NX_DOTNET_REQUIRE_PROJECT_GRAPH: 'true'
-            PROJECTS: ${{ case(inputs.suite == 'rhino-windows', 'Rasm.Rhino.Tests', inputs.suite == 'rhino-macos', 'Rasm.Rhino.Tests,Arches.Tests,Darkroom.Tests', 'Rasm.Metal.Tests') }}
-            CONFIGURATION: ${{ case(inputs.suite == 'rhino-windows', 'headless', '') }}
-        steps:
-            - &host-checkout
-              name: Check out workspace
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-            - &desktop-session
-              name: Verify the active desktop session
-              if: ${{ inputs.suite == 'rhino-macos' || inputs.suite == 'blender-ui' }}
-              run: |-
-                  console="$(stat -f %u /dev/console)"
-                  session="$(launchctl managername)"
-                  [[ "${console}" == "${UID}" && "${session}" == Aqua ]] || { printf 'Run the agent in the active Aqua session\n' >&2; exit 1; }
-            - name: Set up runner tools and dependencies
-              uses: $/.github/actions/setup-runner
-              with:
-                  mise-env: ${{ case(runner.os == 'Windows', 'ci-dotnet', 'ci-dotnet-macos') }}
-                  analyzers: true
-                  metal: ${{ inputs.suite == 'metal' }}
-                  cache-mise: false
-            - id: rhino
-              name: Read the Rhino for Windows major version
-              if: ${{ inputs.suite == 'rhino-windows' }}
-              shell: pwsh
-              run: |-
-                  [string] $major = dotnet msbuild Directory.Build.props -getProperty:RhinoSdkMajor
-                  if ($LASTEXITCODE -ne 0 -or $major -notmatch '^[0-9]+$') { throw 'MSBuild did not provide a Rhino SDK major version' }
-                  "major=$major" >> $env:GITHUB_OUTPUT
-            - name: Install Rhino on Windows
-              if: ${{ inputs.suite == 'rhino-windows' }}
-              uses: mcneel/setup-rhino3d@095a5ff63cdb7dc8383e229fc40ffa779915b0af # v4.0.0
-              with:
-                  email-address: ${{ secrets.RHINO_EMAIL }}
-                  major-version: ${{ steps.rhino.outputs.major }}
-                  release-version: rc
-            - name: Install the macOS workload for Metal tests
-              if: ${{ inputs.suite == 'metal' }}
-              run: dotnet workload install macos --version 11.0.100.1
-            - name: Configure native dependencies
-              if: ${{ runner.os == 'macOS' }}
-              run: nx run-many --targets=configure --configuration=xcode
-            - name: Verify .NET host test selection
-              run: |-
-                  set -o pipefail
-                  nx graph --print | jq --exit-status --arg projects "${PROJECTS}" --arg configuration "${CONFIGURATION}" '
-                      .graph.nodes as $nodes | ($projects | split(","))[] as $project |
-                      $nodes[$project].data.targets["test-host"] as $target |
-                      ($configuration | select(length > 0) // $target.defaultConfiguration) as $config |
-                      if $target.executor != "@rasm/nx-dotnet:test" then error("Missing .NET host test target: " + $project)
-                      elif $config != null and $target.configurations[$config] == null then error("Missing configuration " + $config + " for " + $project)
-                      else {$project, configuration: ($target.configurations[$config // ""].configuration // $target.options.configuration)}
-                      end'
-            - name: Run .NET host tests
-              env:
-                  RHINO_TOKEN: ${{ case(inputs.suite == 'rhino-windows', secrets.RHINO_TOKEN, '') }}
-              run: |-
-                  options=()
-                  if [[ "${RUNNER_OS}" == Windows ]]; then
-                      [[ -n "${RHINO_TOKEN}" ]] || { printf 'RHINO_TOKEN is required for Rhino Windows tests\n' >&2; exit 1; }
-                  fi
-                  [[ -z "${CONFIGURATION}" ]] || options=(--configuration="${CONFIGURATION}")
-                  nx run-many --projects="${PROJECTS}" --targets=test-host "${options[@]}" --parallel=1
-            - name: Upload .NET host test reports
-              if: ${{ !cancelled() }}
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              with:
-                  name: ${{ inputs.suite }}-reports
-                  overwrite: true
-                  if-no-files-found: &artifact-policy ${{ case(job.status == 'success', 'error', 'ignore') }}
-                  include-hidden-files: true
-                  path: |-
-                      .artifacts/dotnet/test
-                      .artifacts/dotnet/**/*.dmp
+    # --- [UNREAL]
 
-    blender:
-        name: ${{ case(inputs.suite == 'blender-ui', 'Blender interface', 'Blender CPU tests') }}
-        if: ${{ github.event_name == 'workflow_dispatch' && contains(fromJSON('["blender","blender-ui"]'), inputs.suite) }}
-        runs-on: ${{ fromJSON(case(inputs.suite == 'blender-ui', '["self-hosted","macOS","ARM64","blender-ui"]', '["ubuntu-26.04"]')) }}
-        timeout-minutes: 60
-        cache-mode: none
-        permissions:
-            contents: read
-        concurrency:
-            group: ${{ format('{0}-{1}', github.workflow, case(inputs.suite == 'blender-ui', 'macos', inputs.suite)) }}
-            queue: max
-        env:
-            NX_SKIP_NX_CACHE: 'true'
-            BLENDER_TEST_ARTIFACTS: &blender-reports .artifacts/blender
-            PROJECTS: ${{ case(inputs.suite == 'blender-ui', 'rasm-extension-tests', 'rasm-extension-tests,rasm-darkroom-tests') }}
-            CONFIGURATION: ${{ case(inputs.suite == 'blender-ui', 'ui', '') }}
-        steps:
-            - *host-checkout
-            - *desktop-session
-            - name: Set up pinned Blender and runner tools
-              uses: $/.github/actions/setup-runner
-              with:
-                  mise-env: ci-blender
-                  cache-mise: false
-            - name: Run Blender host suites
-              run: nx run-many --projects="${PROJECTS}" --targets=test-host ${CONFIGURATION:+--configuration="${CONFIGURATION}"} --parallel=1
-            - name: Upload Blender host test reports
-              if: ${{ !cancelled() }}
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              with:
-                  name: ${{ inputs.suite }}-reports
-                  overwrite: true
-                  if-no-files-found: *artifact-policy
-                  include-hidden-files: true
-                  path: *blender-reports
-
+    # Runs Unreal Engine projects in Epic's engine container on pushes and dispatches
     unreal:
-        name: Unreal Engine ${{ matrix.engine }}
+        name: Unreal Engine
         needs: plan
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.plan.outputs.engines != '' && needs.plan.outputs.engines != '[]' }}
+        if: ${{ github.event_name != 'pull_request' && needs.plan.outputs.engines != '[]' }}
         strategy:
             fail-fast: false
             matrix:
@@ -606,26 +397,17 @@ jobs:
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'
         steps:
             - *checkout
-            - name: Set up Unreal container tools
+            - name: Install mise environment ci-unreal
               uses: $/.github/actions/setup-runner
               with:
                   mise-env: ci-unreal
-                  rust: true
-                  cache-mise: false
             - name: Run Unreal project tasks
               run: |-
-                  set -o pipefail
                   scope=()
                   [[ -z "${NX_BASE}" ]] || scope=(--affected)
                   nx show projects "${scope[@]}" --json > "${RUNNER_TEMP}/affected.json"
-                  projects="$(jq --raw-output --slurpfile a "${RUNNER_TEMP}/affected.json" '($a[0] | INDEX(.)) as $set | [.nodes[] | select($set[.name] != null and ((.data.metadata.technologies // []) | index("unreal") != null)) | .name] | join(",")' .cache/nx/workspace-data/project-graph.json)"
-                  if [[ -n "${projects}" ]]; then
-                      if [[ -n "${NX_BASE}" ]]; then
-                          nx affected --exclude="*,!${projects//,/,!}" --targets=check,test,build
-                      else
-                          nx run-many --projects="${projects}" --targets=check,test,build
-                      fi
-                  fi
+                  projects="$(jq -r -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" 'include "ci"; members("unreal"; $affected[0]).list' .cache/nx/workspace-data/project-graph.json)"
+                  [[ -z "${projects}" ]] || nx run-many --projects="${projects}" --targets=check,test,build
             - name: Upload Unreal failure reports
               if: ${{ failure() }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -637,15 +419,19 @@ jobs:
                       .artifacts/unreal/*/report
                       **/Saved/Crashes
 
-    ci:
+    # --- [GATE]
+
+    # Fails the required `CI` status check when any job neither passed nor skipped
+    gate:
         name: CI
         needs: [plan, check, unreal]
-        if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.suite == 'checks') }}
+        if: ${{ !cancelled() }}
         runs-on: ubuntu-slim
         timeout-minutes: 5
         permissions: {}
         steps:
-            - name: Verify all required CI jobs passed
+            - name: Require every job to pass or skip
               env:
-                  RESULTS: ${{ toJSON(needs.*.result) }}
-              run: jq --exit-status 'all(.[]; . == "success" or . == "skipped")' <<< "${RESULTS}"
+                  NEEDS: ${{ toJSON(needs) }}
+              run: |-
+                  jq 'to_entries | map(select(.value.result | IN("success", "skipped") | not) | "::error title=Job did not pass::\(.key): \(.value.result)\n") | add // empty | halt_error(1)' <<< "${NEEDS}"

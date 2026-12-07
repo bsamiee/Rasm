@@ -1,107 +1,78 @@
 # [WORKFLOWS]
 
-Architecture, runner selection, tool environments, caching, and operations of `.github/` workflows.
+Architecture, runners, tool environments, and caches of `.github/` workflows.
+
+- Use `docs/Infrastructure.md` for Derby's Nx remote cache, S3 bucket `cargo`, and their retention
+- Use `.github/ci.jq` for CI triggers, selectors, matrix rows, and project groups
+- Use `.github/deploy.jq` for Deploy plans and Pulumi update summaries
+- Use `.github/release.jq` for Release tag routing and asset summaries
 
 ## [01]-[PRINCIPLES]
 
 Rules every workflow follows:
-- Unreal jobs use Derby's self-hosted runner, manual Mac host suites use labeled Apple silicon runners, and other jobs use GitHub-hosted runners
-- Top-level `permissions: {}` denies ambient grants, and each job declares only permissions its steps require
-- Write-scoped jobs pass an empty `github-token` to `setup-runner` so `jdx/mise-action` holds no write credential
-- Jobs install only tools their own steps read through single self-contained `mise.ci-*.toml` allowlists
-- Ordinary CI shares one Derby Nx remote cache with the owner's Mac (read-only on pull requests, read-write on pushes and manual runs)
-- Derby Nx remote cache retains task outputs for 30 days, and Derby S3 bucket `cargo` retains pnpm, NuGet, Xcode, and Cargo caches for 14 days
-- GitHub Actions caches retain graph, analyzer, uv, vcpkg, and macOS mise tool caches
-- `Deploy` and `Release` queue runs (`queue: max`) so GitHub never drops an intermediate request
-- Manual host suites and `Release` bypass Nx task caches (`cache-mode: none`) for fresh verification and clean artifacts
+- Top-level `permissions: {}` denies ambient grants, and each job grant past `contents: read` names its use in a trailing comment
+- Write-scoped jobs pass an empty `github-token` to `setup-runner`, so `jdx/mise-action` holds no write credential
+- `id-token: write` grants `GITHUB_TOKEN` no API scope, so a job holding it alone is not write-scoped
+- Checkout, API, and sign-in steps in jobs longer than `NET_TIMEOUT_MINUTES` time out after it
+- Cache steps take no timeout, so a slow cache misses in place of failing
+- Step summaries render tables, sizes, durations, and timestamps through `.github/format.jq`, byte-identical in Parametric_Forge
+- `Deploy`, `Release`, and `Host tests` queue runs (`concurrency.queue: max`), so GitHub never drops a pending run
+- `Host tests` and `Release` set `cache-mode: none`, so no restored entry reaches a test host or a release file
+- Unreal jobs run on Derby's `[self-hosted, unreal]` runner inside `ghcr.io/epicgames/unreal-engine:dev-slim-<engine>`
+- `jactionlint` checks workflows and actions at profile `pedantic`, and `CI` and `Maintenance` check each pin against GitHub in strict online mode
+- `Maintenance` checks `Cargo.lock` against RustSec advisories daily with Nx caching off, as a new advisory leaves the lock unchanged
 
 ## [02]-[CI]
 
-`CI` planning, comparison bases, and checkouts:
-- Pull request runs cancel superseded runs per ref; pushes and manual dispatches keep independent concurrency groups
-- Job `plan` runs on `ubuntu-slim` with `filter: tree:0` and resolves comparison base via `.github/actions/resolve-base`
-- `plan` emits dynamic JSON matrices (`matrix` and Unreal `engines`) from changed file paths
-- Pull requests resolve base via `HEAD^1` or `git merge-base`, merge groups use `merge_group.base_sha`, and pushes query green runs via `gh run list`
-- Manual `checks` dispatches and pushes without a prior green ancestor leave `base` empty and run full `nx run-many` and `hk check --all`
-- Shared workspace or Nx plugin changes enable every matrix row; scoped edits boot only affected runners and skip unaffected platforms
-- Matrix rows use partial clones (`filter: blob:none`), disable default-branch advice and rename detection, and set `HK_LIBGIT2=false`
+`CI` runs on pull requests, pushes to `main`, and dispatches, where input `uncached` bypasses Nx task caches in every row:
+- Job `plan` resolves the comparison base through `.github/actions/resolve-base`, then runs `ci.jq` `plan` over files changed since it
+- `resolve-base` returns `HEAD^1` of a pull request merge ref, or the nearest first-parent ancestor with a green push run of the calling workflow
+- Empty bases fire trigger `all`, so every row runs full `nx run-many` and `hk check --all`
+- Rows select projects from `project-graph.json` metadata through `ci.jq` `members`, excluding Claude Code hook projects and their dependents
+- Job `unreal` runs on pushes and dispatches when selector `unreal` fires, one matrix entry per Unreal Engine version in tracked `.uproject` files
+- Job `gate`, named `CI`, is the required status check
 
-## [03]-[CI_JOBS]
+## [03]-[HOST_TESTS]
 
-Ordinary `CI` splits work across 17 dynamic matrix rows and conditional `unreal`, selecting projects from `project-graph.json` `metadata` and `targets`:
-- `Lint` (`ubuntu-26.04`, `ci-lint`) runs cross-ecosystem `hk check` (ast-grep, oxfmt, stylelint, tombi, ryl, shellcheck, shfmt, jactionlint, pkl)
-- `Lint Java` (`ubuntu-26.04`, `ci-java`) boots only on `*.java` or `.config/pmd.xml` edits, running `javac` (ErrorProne, NullAway), `pmd`, formatter
-- `Linux TS` (`ubuntu-26.04`, `ci-ts`) runs TypeScript, Vite, Vitest, Chrome, UXP (`adobe`), Pulumi, Docker, and Cloudflare projects
-- `Linux TS` also runs root `check--typescript`, `check--jscpd`, `check--mise`, `nx sync:check`, and background `nx conformance:check`
-- `Linux Python` (`ubuntu-26.04`, `ci-python`) runs Python, Blender pack/check, `tests/products/developer/nx/python`, `check--python`, Python `hk`
-- `Linux .NET` (`ubuntu-26.04`, `ci-dotnet`) runs Linux .NET projects, `tests/products/developer/nx/dotnet`, root `check--dotnet`, and .NET `hk`
-- `Linux C++` (`ubuntu-26.04`, `ci-cpp`) configures CMake `llvm`, runs C++ projects, secondary presets, `tests/products/developer/nx/cpp`, C++ `hk`
-- `Rust check` and `Rust test` (`ubuntu-26.04`, `ci-rust`) split clippy/dylint/doc/`check--rust` from test+build+`tests/products/developer/nx/rust`
-- `Rust Windows` (`windows-2025`, `ci-rust`) runs `check --configuration=clippy`, and `Rust macOS` (`xcode-27`, `ci-derang`) runs macOS `derang` tests
-- `Browser` (`ubuntu-26.04`, `ci-browser`) runs Playwright, WebDriver, and `host == "browser"` projects outside batching (`NX_BATCH_MODE=false`)
-- `macOS Swift` (`xcode-27`, `ci-apple`) runs Swift, Xcode, and Darwin TypeScript projects, `nx sync:check`, `nx conformance:check`, and Apple `hk`
-- `macOS .NET` (`xcode-27`, `ci-dotnet-macos`) configures CMake `xcode`, runs Darwin .NET `check,test,build,pack`, `nx sync:check`, and conformance
-- `macOS C++ LLVM`, `macOS C++ Xcode build`, and `macOS C++ Xcode lint` (`xcode-27`, `ci-cpp`) run LLVM, Xcode build+test, and Xcode lint in parallel
-- `Windows` (`windows-2025`, `ci-dotnet`) runs `win32` .NET `check,test,build` (excluding `metal`) without background steps (`event.json` locks)
-- Claude Code hook projects (`claude-code` host or technology owners and dependents) stay excluded on CI runners
-- `unreal` runs on `[self-hosted, unreal]` on pushes and manual runs only inside `ghcr.io/epicgames/unreal-engine:dev-slim-<engine>`
-- Gate job `CI` (`ubuntu-slim`, `permissions: {}`) requires `plan`, `check`, and `unreal` to finish `success` or `skipped`
-
-Manual host suites in [CI](../.github/workflows/ci.yml) run under `workflow_dispatch` input `suite` (default `checks`):
-
-| [INDEX] | [SUITE]         | [RUNNER_AND_PREREQUISITES]                                                               |
-| :-----: | :-------------- | :--------------------------------------------------------------------------------------- |
-|  [01]   | `blender`       | Hosted Linux CPU using pinned `http:blender` from `.config/mise.lock`                    |
-|  [02]   | `blender-ui`    | Apple silicon Mac labeled `blender-ui` running in active Aqua desktop session            |
-|  [03]   | `rhino-windows` | Hosted Windows with `RHINO_EMAIL` and `RHINO_TOKEN`, installing RC for `RhinoSdkVersion` |
-|  [04]   | `rhino-macos`   | Apple silicon Mac labeled `rhino-licensed` with licensed Rhino in Aqua                   |
-|  [05]   | `metal`         | Apple silicon Mac labeled `metal` with Xcode; job installs .NET `macos` workload         |
+`Host tests` runs one suite per dispatch on the runner holding its host application:
+- `rhino-windows` installs the Rhino release candidate for `RhinoSdkMajor` on `windows-2025`, reading secrets `RHINO_EMAIL` and `RHINO_TOKEN`
+- `rhino-macos`, `metal`, and `blender-ui` run on Apple silicon Macs labeled `rhino-licensed`, `metal`, and `blender-ui`, sharing one queue
+- `rhino-macos` and `blender-ui` need the runner agent in the active Aqua desktop session
+- `blender` runs headless on `ubuntu-26.04` with pinned `http:blender`
 
 ## [04]-[TOOLS]
 
-Composite actions and lean mise environments:
-- Workflows invoke `.github/actions/resolve-base` and `.github/actions/setup-runner` via `$/` paths without YAML anchors in composite actions
-- `setup-runner` frees Linux disk space under 40 GiB, configures `TMPDIR`, Windows `<drive>/mise`, and container tool-cache paths
-- `setup-runner` restores analyzer and uv caches, runs `jdx/mise-action`, installs Xcode `MetalToolchain` when requested, and saves caches on `main`
-- Fifteen self-contained `.config/mise.ci-*.toml` allowlists prevent mise array replacement conflicts and omit unused tools (`http:emsdk`)
-- Non-Rust CI environments set `RUSTUP_TOOLCHAIN = "stable"` and override `[hooks] postinstall` so graph probing reuses preinstalled runner `cargo`
-- Only `ci-ts` (`conda:zsh`) and `ci-derang` (`http:lldb`) declare CI-only `[tools]` rows and `.lock` files (`mise.ci-ts.lock`, `mise.ci-derang.lock`)
+Jobs install tools through `.github/actions/setup-runner`, and its input `mise-env` names one `.config/mise.ci-<env>.toml`:
+- Environments stay self-contained, as mise replaces arrays (`enable_tools`, `[deps] disable`) in place of merging them across files
+- Environments building the Nx graph install the pinned nightly Rust (`minimal` profile) and uv, as `cargo metadata` and uv workspaces feed the graph
 
 ## [05]-[CACHE]
 
 Cache layers and save policies:
-- Derby S3 (`runs-on/cache`, 14-day retention) stores `.cache/pnpm`, `.cache/nuget`, Xcode `CompilationCache.noindex`, SwiftPM packages, Cargo state
-- GitHub Actions caches store per-row Nx project graph data (omitting `cache`, `*.db*`, `xcode-packages`, `file-map.json`), analyzers, uv, vcpkg, mise
-- Cache saves run only on pushes to `main`, running `pnpm store prune` and `uv cache prune --ci` before saving
+- Derby S3 (`runs-on/cache`) holds `.cache/pnpm`, `.cache/nuget`, Xcode compilation and SwiftPM caches, and Cargo state
+- GitHub Actions caches hold per-row Nx graph data, graph analyzers, uv, vcpkg, and hosted macOS `ci-derang` and `ci-dotnet-macos` tools
+- Saves run on pushes to `main` when an entry changed, after `pnpm store prune` and `uv cache prune --ci`
+- `Deploy` saves its Nx graph entry on any run that changed it
+- Job `caches` of `Maintenance` keeps the newest entry of each cache family per ref and cache version, and deletes the rest daily
 
 ## [06]-[DEPLOY]
 
-`Deploy` triggers, gating, and convergence:
-- Runs on pushes to `main`, daily at 08:00 UTC for moved digests, Doppler `deploy` webhooks (`repository_dispatch: deploy`), and manual dispatches
-- First-attempt pushes run `affected` (`ubuntu-26.04`, `ci-deploy`) to verify whether `@rasm/infra:deploy` is affected since last green deploy
-- Job `deploy` binds GitHub `deploy` (`main` only), authenticating to Google Cloud via OIDC and Tailscale via federated identity (`tag:deploy`)
-- `deploy` runs `mise bootstrap remote`, applies `nx deploy @rasm/infra`, checks drift via `nx dry-run @rasm/infra -c converged`, prunes builders
+`Deploy` applies `@rasm/infra`:
+- Triggers are pushes to `main`, a daily digest refresh at 08:00 UTC, Doppler `deploy` webhooks (`repository_dispatch`), and dispatches
+- First-attempt pushes skip job `deploy` when no change since the last green Deploy push affects `@rasm/infra:deploy`
+- Job `deploy` binds environment `deploy` and signs in to Google Cloud through OIDC and Tailscale through federated identity (`tag:deploy`)
 
 ## [07]-[RELEASE]
 
-`Release` versioning and parallel delivery channels:
-- Manual `workflow_dispatch` accepts `specifier`, `projects`, and `dry-run` (default `true`)
-- Job `version` (`xcode-27`, `ci-release`) checks out full history, configures CMake presets, runs `nx release --skip-publish`, classifies tags
-- `browser` (`ubuntu-26.04`), `deliver` (`xcode-27`), and `unreal` (`[self-hosted, unreal]`) run in parallel under `release` (`deployment: false`)
-- `browser` attaches Chrome archives and Playwright store media to GitHub Releases and publishes via Google Cloud OIDC to Chrome Web Store
-- `deliver` conditionally configures CMake presets and Apple certs, runs `attach -c release`, and runs OIDC logins for NuGet and crates.io
-- `deliver` runs `nx-release-publish -c release` for npm, PyPI, NuGet, crates.io, Yak, Blender Extensions, and Cloudflare R2 Sparkle feeds (`rclone`)
-- `unreal` attaches per-engine Unreal plugin archives to GitHub Releases
+`Release` versions and delivers projects tagged `release`:
+- Dispatch inputs `specifier`, `projects`, and `dry-run` (default `true`) map to `nx release`
+- Job `version` routes each new tag by project: Unreal to `unreal`, Chrome to `browser`, `attach` or `nx-release-publish` targets to `deliver`
+- Jobs sign in to Chrome Web Store, NuGet, crates.io, npm, and PyPI through OIDC, and to Yak, Blender Extensions, and Cloudflare R2 through secrets
+- Job `attest` attests every release asset with a digest through Sigstore
 
-## [08]-[MAINTENANCE]
+## [08]-[OBSERVABILITY]
 
-Weekly Sunday 09:00 UTC `Maintenance` jobs:
-- `advisories` (`ubuntu-26.04`, `ci-rust`) runs `nx run rasm:check--rust -c advisories` uncached to catch new advisories on unchanged locks
-- `prune-caches` (`ubuntu-slim`, `actions: write`) removes superseded caches per prefix and PR caches idle over 3 days, writing `$GITHUB_STEP_SUMMARY`
-
-## [09]-[TIMINGS]
-
-Run observability and artifacts:
-- `plan` writes the selected matrix table to `$GITHUB_STEP_SUMMARY`, and Nx rows append a top-10 task table from `.cache/nx/workspace-data/*.db`
-- Matrix rows upload `<row>-reports` with CMake, vcpkg, `.NET` TRX/dumps, Playwright, Vitest, `.xcresult`, `.ips`, `project-graph.json`, `*.db*`
-- `duckdb` queries task databases via `ATTACH '<file>' (TYPE sqlite)`, `gh api` exposes step timings, and `NX_PERF_LOGGING=true` profiles local runs
+Run summaries and artifacts:
+- Each workflow writes its decisions and results to `$GITHUB_STEP_SUMMARY`, and CI rows add their failed and slowest Nx tasks
+- Matrix rows upload `<row>-reports` with build logs, test results, crash dumps and reports, `project-graph.json`, and Nx task databases
+- `duckdb` reads task databases through `ATTACH '<file>' (TYPE sqlite)`, `gh api` returns step timings, and `NX_PERF_LOGGING=true` profiles local runs

@@ -1,0 +1,157 @@
+# --- [WORKFLOW] -------------------------------------------------------------------------
+
+# Runs one host suite per dispatch on the runner holding its host application
+name: Host tests
+run-name: Host tests (${{ inputs.suite }})
+
+on:
+    workflow_dispatch:
+        inputs:
+            suite:
+                description: Host suite to run
+                type: choice
+                required: true
+                options:
+                    - blender
+                    - blender-ui
+                    - rhino-windows
+                    - rhino-macos
+                    - metal
+
+concurrency:
+    group: ${{ format('{0}-{1}', github.workflow, case(inputs.suite == 'rhino-windows' || inputs.suite == 'blender', inputs.suite, 'macos')) }}
+    queue: max
+
+cache-mode: none
+
+permissions: {}
+
+env:
+    GIT_CONFIG_COUNT: '1'
+    GIT_CONFIG_KEY_0: advice.defaultBranchName
+    GIT_CONFIG_VALUE_0: 'false'
+    NX_SKIP_NX_CACHE: 'true'
+    NET_TIMEOUT_MINUTES: '5'
+
+defaults:
+    run:
+        shell: bash
+
+# --- [JOBS] -----------------------------------------------------------------------------
+
+jobs:
+    # --- [DOTNET_HOST]
+
+    # Runs .NET host suites for Rhino for Windows, Rhino for macOS, and Metal
+    dotnet-host:
+        name: .NET host tests
+        if: ${{ !startsWith(inputs.suite, 'blender') }}
+        runs-on: ${{ fromJSON(case(inputs.suite == 'rhino-windows', '["windows-2025"]', inputs.suite == 'rhino-macos', '["self-hosted","macOS","ARM64","rhino-licensed"]', '["self-hosted","macOS","ARM64","metal"]')) }}
+        timeout-minutes: 120
+        permissions:
+            contents: read
+        env:
+            NX_DOTNET_REQUIRE_PROJECT_GRAPH: 'true'
+            PROJECTS: ${{ case(inputs.suite == 'rhino-windows', 'Rasm.Rhino.Tests', inputs.suite == 'rhino-macos', 'Rasm.Rhino.Tests,Arches.Tests,Darkroom.Tests', 'Rasm.Metal.Tests') }}
+            CONFIGURATION: ${{ case(inputs.suite == 'rhino-windows', 'headless', '') }}
+        steps:
+            - &checkout
+              name: Check out repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              with:
+                  persist-credentials: false
+            - &desktop-session
+              name: Verify active desktop session
+              if: ${{ inputs.suite == 'rhino-macos' || inputs.suite == 'blender-ui' }}
+              run: |-
+                  console="$(stat -f %u /dev/console)"
+                  session="$(launchctl managername)"
+                  [[ "${console}" == "${UID}" && "${session}" == Aqua ]] || { printf '::error title=No desktop session::Run the runner agent in the active Aqua session\n'; exit 1; }
+            - name: Install mise environment
+              uses: $/.github/actions/setup-runner
+              with:
+                  mise-env: ${{ case(inputs.suite == 'rhino-windows', 'ci-dotnet', 'ci-dotnet-macos') }}
+                  metal: ${{ inputs.suite == 'metal' }}
+            - id: rhino
+              name: Read Rhino for Windows major version
+              if: ${{ inputs.suite == 'rhino-windows' }}
+              shell: pwsh
+              env:
+                  RHINO_TOKEN_SET: ${{ secrets.RHINO_TOKEN != '' }}
+              run: |-
+                  if ($env:RHINO_TOKEN_SET -ne 'true') { '::error title=Missing secret::Rhino for Windows tests need secret RHINO_TOKEN'; exit 1 }
+                  [string] $major = dotnet msbuild Directory.Build.props -getProperty:RhinoSdkMajor
+                  if ($LASTEXITCODE -ne 0 -or $major -notmatch '^[0-9]+$') { throw 'MSBuild returned no Rhino SDK major version' }
+                  "major=$major" >> $env:GITHUB_OUTPUT
+            - name: Install Rhino for Windows
+              if: ${{ inputs.suite == 'rhino-windows' }}
+              uses: mcneel/setup-rhino3d@095a5ff63cdb7dc8383e229fc40ffa779915b0af # v4.0.0
+              with:
+                  email-address: ${{ secrets.RHINO_EMAIL }}
+                  major-version: ${{ steps.rhino.outputs.major }}
+                  release-version: rc
+            - name: Install macOS workload for Metal tests
+              if: ${{ inputs.suite == 'metal' }}
+              run: dotnet workload install macos --version 11.0.100.1
+            - name: Configure native dependencies
+              if: ${{ runner.os == 'macOS' }}
+              run: nx run-many --targets=configure --configuration=xcode
+            - name: Verify .NET host test selection
+              run: |-
+                  nx graph --print | jq --exit-status --arg projects "${PROJECTS}" --arg configuration "${CONFIGURATION}" '
+                      .graph.nodes as $nodes | ($projects | split(","))[] as $project |
+                      $nodes[$project].data.targets["test-host"] as $target |
+                      ($configuration | select(length > 0) // $target.defaultConfiguration) as $config |
+                      if $target.executor != "@rasm/nx-dotnet:test" then error("\($project) has no .NET host test target")
+                      elif $config != null and $target.configurations[$config] == null then error("\($project) has no configuration \($config)")
+                      else {$project, configuration: ($target.configurations[$config // ""].configuration // $target.options.configuration)}
+                      end'
+            - name: Run .NET host tests
+              env:
+                  RHINO_TOKEN: ${{ case(inputs.suite == 'rhino-windows', secrets.RHINO_TOKEN, '') }}
+              run: nx run-many --projects="${PROJECTS}" --targets=test-host ${CONFIGURATION:+--configuration="${CONFIGURATION}"} --parallel=1
+            - name: Upload .NET host test reports
+              if: ${{ !cancelled() }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: ${{ inputs.suite }}-reports
+                  overwrite: true
+                  if-no-files-found: &artifact-policy ${{ case(job.status == 'success', 'error', 'ignore') }}
+                  include-hidden-files: true
+                  path: |-
+                      .artifacts/dotnet/test
+                      .artifacts/dotnet/**/*.dmp
+
+    # --- [BLENDER]
+
+    # Runs Blender extension suites headless on Linux or interactive on macOS
+    blender:
+        name: Blender host tests
+        if: ${{ startsWith(inputs.suite, 'blender') }}
+        runs-on: ${{ fromJSON(case(inputs.suite == 'blender-ui', '["self-hosted","macOS","ARM64","blender-ui"]', '["ubuntu-26.04"]')) }}
+        timeout-minutes: 60
+        permissions:
+            contents: read
+        env:
+            BLENDER_TEST_ARTIFACTS: &blender-reports .artifacts/blender
+            PROJECTS: ${{ case(inputs.suite == 'blender-ui', 'rasm-extension-tests', 'rasm-extension-tests,rasm-darkroom-tests') }}
+            CONFIGURATION: ${{ case(inputs.suite == 'blender-ui', 'ui', '') }}
+        steps:
+            - *checkout
+            - *desktop-session
+            - name: Install mise environment ci-blender
+              uses: $/.github/actions/setup-runner
+              with:
+                  mise-env: ci-blender
+            - name: Run Blender host tests
+              run: nx run-many --projects="${PROJECTS}" --targets=test-host ${CONFIGURATION:+--configuration="${CONFIGURATION}"} --parallel=1
+            - name: Upload Blender host test reports
+              if: ${{ !cancelled() }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: ${{ inputs.suite }}-reports
+                  overwrite: true
+                  if-no-files-found: *artifact-policy
+                  include-hidden-files: true
+                  path: *blender-reports
