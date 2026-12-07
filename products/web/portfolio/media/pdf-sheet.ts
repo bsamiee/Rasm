@@ -18,17 +18,6 @@ const FIT_SCALES = { 'page-fit': 'Fit page', 'page-width': 'Fit width' } as cons
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ViewerAction = Schema.TaggedUnion({
-    StepScale: { delta: Schema.Literals([-1, 1]) },
-    SetScale: { value: Pdf.ScaleValue },
-    StepPage: { delta: Schema.Literals([-1, 1]) },
-    GoToPage: { page: Schema.Int },
-    Rotate: {},
-    SetPan: { pan: Schema.Boolean },
-    Find: { query: Schema.String, kind: Schema.Literals(['', 'again', 'highlightallchange']), findPrevious: Schema.optional(Schema.Boolean) },
-    CloseFind: {},
-});
-
 const ViewerEvent = Schema.TaggedUnion({
     Ready: { pageLabels: Schema.Array(Schema.String), snapshot: Pdf.Snapshot },
     ViewChanged: { snapshot: Pdf.Snapshot },
@@ -53,14 +42,14 @@ class PdfSheetModel extends Schema.Opaque<PdfSheetModel>()(
         query: Schema.String,
         matchesCount: Pdf.MatchesCount,
         actionSeq: Schema.Int,
-        action: Schema.NullOr(ViewerAction),
+        action: Schema.NullOr(Pdf.Action),
     }),
 ) {}
 
 const PdfSheetMessage = UiSchema.TaggedEnum({
     ReceivedEvent: { event: ViewerEvent },
     ClickedRetry: {},
-    IssuedAction: { action: ViewerAction },
+    IssuedAction: { action: Pdf.Action },
     ToggledPan: { pan: Schema.Boolean },
     ToggledFind: { open: Schema.Boolean },
     UpdatedQuery: { query: Schema.String },
@@ -68,7 +57,7 @@ const PdfSheetMessage = UiSchema.TaggedEnum({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const MountPdf = Mount.makeStream('PdfSheet', { args: { url: Schema.String, page: Schema.Int, expanded: Schema.Boolean, attempt: Schema.Int, actionSeq: Schema.Int, action: Schema.NullOr(ViewerAction) } }, (container: HTMLDivElement, initialArgs, changes) =>
+const MountPdf = Mount.makeStream('PdfSheet', { args: { url: Schema.String, page: Schema.Int, expanded: Schema.Boolean, attempt: Schema.Int, actionSeq: Schema.Int, action: Schema.NullOr(Pdf.Action) } }, (container: HTMLDivElement, initialArgs, changes) =>
     Stream.unwrap(
         Effect.gen(function* () {
             const handle = yield* Pdf.mount(container, {
@@ -102,7 +91,7 @@ const MountPdf = Mount.makeStream('PdfSheet', { args: { url: Schema.String, page
             );
             return handle.events.pipe(
                 Stream.filterMap((event) =>
-                    Pdf.Event.$match(event, {
+                    Pdf.Event.match(event, {
                         Ready: ({ pageLabels, snapshot }) => Result.succeed<typeof ViewerEvent.Type>({ _tag: 'Ready', pageLabels: [...pageLabels], snapshot }),
                         ViewChanged: ({ snapshot }) => Result.succeed<typeof ViewerEvent.Type>({ _tag: 'ViewChanged', snapshot }),
                         FindUpdated: ({ matchesCount }) => Result.succeed<typeof ViewerEvent.Type>({ _tag: 'FindUpdated', matchesCount }),
@@ -128,7 +117,7 @@ const failureMessage = (reason: Exclude<PdfSheetModel['reason'], null>): string 
 
 const matchStatus = (query: string, { current, total }: { readonly current: number; readonly total: number }): string => (query === '' ? 'Search text' : total === 0 ? 'No matches' : `${current} of ${total}`);
 
-const issue = (action: typeof ViewerAction.Type) => PdfSheetMessage.IssuedAction({ action });
+const issue = (action: typeof Pdf.Action.Type) => PdfSheetMessage.IssuedAction({ action });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -167,7 +156,7 @@ const PdfSheet = Html.component({
                     h.div.key(`preview-${asset.id}-${page.number}-${model.attempt}`).class('sheet-preview').attr('inert', '').onMount(mount).children(h.div.class('pdfViewer')),
                 );
         }
-        const iconBtn = (label: string, icon: IconNode, action: typeof ViewerAction.Type, disabled = false) =>
+        const iconBtn = (label: string, icon: IconNode, action: typeof Pdf.Action.Type, disabled = false) =>
             Button(h, { props: { disabled }, onPress: issue(action) })
                 .attr('aria-label', label)
                 .children(Icon.lucide(h, icon, { size: 16 }));
