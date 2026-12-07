@@ -9,17 +9,7 @@ import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Task {
-    readonly entry: string;
-    readonly workspaceRoot: string;
-    readonly outDir?: string;
-}
-
 type ViteModule = { readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix };
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const READY_SIGNAL_NAME = 'nx-ready-signal';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -69,7 +59,7 @@ const resolveMode = Effect.fnUntraced(function* ({ vite, entry, outDir, command,
     const library = config.build.lib !== false;
     const page = join(config.root, 'index.html');
     const paged = existsSync(page);
-    const signals = config.plugins.some(({ name }) => name === READY_SIGNAL_NAME);
+    const signals = config.plugins.some(({ name }) => name === 'nx-ready-signal');
     return {
         page,
         cache: config.cacheDir,
@@ -89,7 +79,7 @@ const resolveMode = Effect.fnUntraced(function* ({ vite, entry, outDir, command,
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, outDir }: Task, edges: () => readonly (readonly [url: string, specifier: string])[]) {
+const handle = Effect.fnUntraced(function* ({ entry, workspaceRoot, outDir }: { readonly entry: string; readonly workspaceRoot: string; readonly outDir?: string }, edges: () => readonly (readonly [url: string, specifier: string])[]) {
     const require: (specifier: 'vite') => ViteModule = createRequire(entry);
     const vite = yield* Effect.try({
         try: () => require('vite'),
