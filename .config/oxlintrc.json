@@ -45,7 +45,7 @@
         "max-depth": ["error", { "max": 3 }],
         "max-lines": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
         "max-lines-per-function": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
-        "max-nested-callbacks": ["error", { "max": 3 }],
+        "max-nested-callbacks": "off", // `rasm/max-nested-callbacks` reads a generator its call binds or returns as the body it declares
         "max-params": "off", // `rasm/max-params` counts rest tuples and type signatures, and passes signatures a host fixes
         "max-statements": "off", // Counts push one-caller helper extraction CLAUDE.md forbids
         "new-cap": ["error", { "capIsNew": false }],
@@ -219,6 +219,7 @@
 
         // --- [RASM]
 
+        "rasm/max-nested-callbacks": "error",
         "rasm/max-params": "error",
         "rasm/no-aliased-binding": "error",
         "rasm/no-else": "error",

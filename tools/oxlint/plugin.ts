@@ -91,6 +91,41 @@ const plugin = definePlugin({
                 },
             }),
         }),
+        'max-nested-callbacks': defineRule({
+            meta: { messages: { nestedCallbacks: 'Flatten the {{depth}} callbacks holding this one into one pipe or one generator, three at most.' } },
+            create: (context) => {
+                const outer = (node: ESTree.Node): ESTree.Node | null =>
+                    Match.value(node.parent).pipe(
+                        Match.when({ type: Match.is('ParenthesizedExpression', 'TSAsExpression', 'TSSatisfiesExpression', 'TSInstantiationExpression', 'TSNonNullExpression', 'TSTypeAssertion') }, outer),
+                        Match.orElse((parent) => parent),
+                    );
+                const callback = (node: ESTree.Node) =>
+                    Match.value({ node, call: outer(node) }).pipe(
+                        Match.when({ node: { type: Match.is('FunctionExpression', 'ArrowFunctionExpression'), generator: false }, call: { type: 'CallExpression' } }, Function.constTrue),
+                        Match.when({ node: { type: 'FunctionExpression', generator: true }, call: { type: 'CallExpression' } }, ({ call }) => outer(call)?.type === 'CallExpression'),
+                        Match.orElse(Function.constFalse),
+                    );
+                return {
+                    ':matches(FunctionExpression, ArrowFunctionExpression)': (node: ESTree.Function | ESTree.ArrowFunctionExpression) => {
+                        Option.match(
+                            Option.liftPredicate(
+                                Array.unfold(
+                                    Option.some(context.sourceCode.getScope(node)),
+                                    Option.map((scope) => [scope, Option.fromNullishOr(scope.upper)] as const),
+                                ).filter(({ type, block }) => type === 'function' && callback(block)).length,
+                                (depth) => depth > 3 && callback(node),
+                            ),
+                            {
+                                onNone: Function.constVoid,
+                                onSome: (depth) => {
+                                    context.report({ node, messageId: 'nestedCallbacks', data: { depth: depth - 1 } });
+                                },
+                            },
+                        );
+                    },
+                };
+            },
+        }),
         'no-aliased-binding': defineRule({
             meta: {
                 messages: {
