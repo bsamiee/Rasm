@@ -76,7 +76,10 @@ const regenerate = Effect.fnUntraced(function* (root: string, memories: Ref.Ref<
         Effect.map((ok) => ({ ...ok, failed: false })),
         Effect.catchTag('ExitError', (exited) => Effect.succeed({ ...exited, failed: true })),
     );
-    yield* Effect.transposeOption(Option.map(Schema.decodeOption(Memories)(stdout), (rows) => Ref.set(memories, rows.map(compiled))));
+    yield* Schema.decodeOption(Memories)(stdout).pipe(
+        Option.map((rows) => Ref.set(memories, rows.map(compiled))),
+        Effect.transposeOption,
+    );
     return { failed, report: stderr.trim() };
 });
 

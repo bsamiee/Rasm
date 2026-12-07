@@ -24,7 +24,7 @@ class Report extends Data.Class<{
     readonly budget?: number;
 }> {
     static readonly page = 6000;
-    static readonly format = new Format({ locales: 'en', numberFormat: { useGrouping: false }, listFormat: { type: 'unit' }, durationFormat: { style: 'narrow' } });
+    static readonly format = new Format({ locales: 'en', numberFormat: { useGrouping: false }, listFormat: { style: 'narrow' }, durationFormat: { style: 'narrow' } });
     static readonly quoted = (text: string) => (/^\s|\s$|, |: |["\n]/u.test(text) ? Formatter.formatJson(text) : text);
     static readonly of = (value: unknown): Report => new Report({ rows: describe(value, Option.none()) });
     static readonly schema: Schema.Codec<Report, string> = Schema.String.pipe(Schema.decodeTo(Schema.instanceOf(Report), { decode: SchemaGetter.forbidden(() => 'report text is encode-only'), encode: SchemaGetter.transform((report) => report.render()) }));
