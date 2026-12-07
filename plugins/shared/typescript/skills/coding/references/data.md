@@ -1,114 +1,146 @@
 # [DATA]
 
-## [01]-[TRANSITIONS]
+## [01]-[TRANSITIONS_AND_COLLECTIONS]
 
-Transitions take their input first and return a function from one state to the next, the one shape `pipe`, `Ref.update`, `Stream.scan`, and a fold apply. Keyed state is the collection itself, and `HashMap.modifyAt` maps the held `Option` to the stored one, inserting, updating, and removing in one function:
-
-```ts
-const sighted = (key: string, at: string, value: Resource['value']) =>
-    HashMap.modifyAt(key, (held: Option.Option<Resource>) => Option.some({ value, uris: Option.match(held, { onNone: () => HashSet.make(key, at), onSome: ({ uris }) => HashSet.add(uris, at) }) }));
-```
-
-`Resource` holds an MCP resource's last read `value` and the `uris` it was read under. `SubscriptionRef.update(store, sighted(key, at, value))` applies one read, the first read of a key inserting it and a later one adding its URI, and a fold from `HashMap.empty()` replays a log of reads:
-- Transitions an input decides are steps folded once (`steps.reduce((state, step) => step(state), initial)`), each input case adding its steps
-- `Equal.equals` and `Hash.hash` compare plain objects, arrays, `Date`, `Map`, and `Set` by contents, class instances by own and prototype keys
-- `Hash.hash` and an outermost `Equal.equals` cache their result per object, and a value hashed or compared stays unchanged
-- `Equal.byReferenceUnsafe(node)` marks a syntax tree node or host handle for identity, `Equal.byReference` marking a proxy in its place
-- `Schema.toDifferJsonPatch(X)` states a change as JSON Patch for a peer or store, `diff` encoding both values and `patch` decoding through `X`
-
-## [02]-[STATE_MACHINES]
-
-State machines define each case and its valid fields once. `Data.taggedEnum` provides constructors and a fold for in-process values:
+Write state transitions taking inputs first and returning `(state) => next`, matching `pipe`, `Ref.update`, `Stream.scan`, and folds directly:
 
 ```ts
-import { Data } from 'effect';
+import { HashMap, HashSet, Option } from 'effect';
 
-const Batch = Data.taggedEnum<Data.TaggedEnum<{ Pending: { files: readonly string[] }; Complete: { total: number } }>>();
+interface Entry {
+    readonly value: string;
+    readonly sources: HashSet.HashSet<string>;
+}
 
-const finish = Batch.$match({ Pending: ({ files }) => Batch.Complete({ total: files.length }), Complete: (batch) => batch });
-finish(Batch.Pending({ files: ['notes.txt'] }));
+const recordRead = (key: string, source: string, value: string) =>
+    HashMap.modifyAt(key, (held: Option.Option<Entry>) =>
+        Option.some({
+            value,
+            sources: Option.match(held, {
+                onNone: () => HashSet.make(source),
+                onSome: ({ sources }) => HashSet.add(sources, source),
+            }),
+        }),
+    );
 ```
 
-`Data.TaggedEnum` supplies readonly modifiers for each case's fields. Declare readonly nested fields and collections where required; constructors do not freeze values:
-- Inline the case map when only generated members need it. Name the union when a signature or an independent consumer needs it
-- Qualify calls when the group clarifies case names; destructure selected members when their local names identify them
-- Constructor proxies have no enumerable own members. Spread and `Object.assign({}, constructors)` copy no members
-- Steps deciding a value beside the next state return `[value, next]` to `Ref.modify`, `Effect.flatten` running an effect value after the update
-- `SubscriptionRef.modify(links, (held) => [Record.get(held, name), Record.set(held, name, entry)])` swaps a peer and returns the replaced one
-- Loading states are `AsyncResult` from `effect/reactivity`, its `waiting` flag on every case keeping the last value shown while a refresh runs
-- Constructors build plain objects, so `Equal` compares cases by tag and fields and optics write through them
+`HashMap.modifyAt` inserts, updates, and deletes in one lookup by mapping held `Option` values to stored `Option` values:
+- Key `HashMap` and `HashSet` directly by structural tuples, structs, or tagged enum values; `Equal.equals` and `Hash.hash` inspect contents deeply
+- Mark syntax nodes or host handles for identity comparison with `Equal.byReferenceUnsafe` or `Equal.byReference`, keeping hashed values immutable
+- Apply batched updates to a transient copy with `HashMap.mutate`, returning one persistent map without intermediate allocations
+- Index arrays queried by key once through `Record.fromIterableBy(rows, Struct.get('id'))`, reading via `Record.get` in place of scans
+- Rekey and enrich records via `Record.mapEntries`; group by non-string keys via `Map.groupBy` and string keys via `Array.groupBy`
+- Concatenate shared sequence segments with `Chunk` instead of spreading arrays repeatedly, and return `[result, next]` tuples to `Ref.modify`
+- Build per-call memoization over immutable object keys via `Function.memoize` (backed by `WeakMap`) in place of hidden object caches
 
-## [03]-[COLLECTIONS]
+## [02]-[OPTICS]
 
-Persistent collections key on structural values: a composite key is a struct or tuple of its parts, a tagged enum case included, and a lookup builds an equal value:
+Compose `Optic` paths once to read, validate, and rebuild immutable nested structures without chained object spreads:
 
 ```ts
-const fresh = (heard: HashSet.HashSet<{ readonly text: string; readonly scope: Scope }>, agent: Action['agent']) => (notes: Tally['notes']) =>
-    notes.map(({ text, once }) => ({ text, scope: scopes[once]({ agent }) })).filter((note) => !HashSet.has(heard, note));
+import { Newtype, Optic, Schema } from 'effect';
+
+interface Price extends Newtype.Newtype<'Price', number> {}
+const PriceIso = Newtype.makeIso<Price>();
+
+class LineItem extends Schema.Opaque<LineItem>()(
+    Schema.Struct({
+        sku: Schema.NonEmptyString,
+        price: Schema.Number,
+        discount: Schema.optionalKey(Schema.Number),
+    }),
+) {}
+
+const discountOptic = Optic.id<LineItem>().optionalKey('discount');
+const positivePrice = Optic.fromChecks(Schema.isGreaterThan(0));
+const updatedPrice = PriceIso.set(42);
 ```
 
-`Scope` is a tagged enum of how long a policy note stays told (`Session`, `Agent` holding the agent, `Call`), and `scopes` builds one per `once` value. `fresh` keeps the notes the set lacks, where a `''` key for the session collided with the main agent's:
-- Rows read by key more than once index once through `Record.fromIterableBy(rows, Struct.get('name'))`, each read a `Record.get` in place of a `find`
-- Membership by name tests a `Set` of names, an `Array.difference` over whole records compared by `Equal` restating it
-- Records over a key list build through `Struct.Record(keys, value)` and `Record.map`, `Record.fromIterableWith` widening keys to `string`
-- Records rekeyed and enriched in one walk take `Record.mapEntries`, reading sibling records by the source key, a `mapKeys` per record restating it
-- `Map.groupBy` groups by a number or other non-string key, `Array.groupBy` by a string key into non-empty groups
-- Derivations repeated per key within one call fill a local `Map` through `getOrInsertComputed`, passed to their reader as a `(key) => value`
-- Indexes over one immutable value build once through `Function.memoize`, a `WeakMap` by identity, never a field or getter `Equal` and encoding read
-- `HashMap.mutate` applies a batch of updates to a transient copy no reader sees and returns one new map
-- `Trie` keys strings: `longestPrefixOf` finds the project owning a path, `valuesWithPrefix` the flags an abbreviation names
-- `Chunk` shares both sides of a concatenation in a balanced tree, where an array spread copies every element
+- Chain `.key`, `.optionalKey` (deleting keys set to `undefined`), and partial focuses `.tag`, `.refine`, and `.check`
+- Build custom optics with `Optic.makeIso`, `makeLens`, `makePrism`, `makeOptional`, `fromChecks`, `Schema.toIso`, and `Newtype.makeIso`
+- Focus containers via `Optic.some`, `none`, `success`, `failure`, and `entries`, traversing collections with `.forEach`, `getAll`, and `modifyAll`
+- Apply updates via `Optic.modify`, `Optic.replace`, and `Optic.set`; inspect failures with `Optic.getResult` and `Optic.replaceResult`
+- Use `Struct.evolve` or `Struct.assign` for flat one-level updates on plain records; use `Optic` when paths cross nested levels or union variants
+- Rebuild class instances (`Schema.Class`, `Data.Class`) via `Optic.makeLens` or `Schema.toIso`, as direct object-copy writes fail on prototypes
 
-## [04]-[OPTICS]
+## [03]-[ORDER_EQUIVALENCE_AND_REDUCERS]
 
-Optics state a path once and serve every read and write through it, rebuilding each enclosing value on write:
+Derive comparison, equality, and monoid folding from built-in algebraic instances instead of writing ad-hoc comparators or mutable accumulators:
 
 ```ts
-const loaded = Optic.id<Atom.Type<typeof draft>>()
-    .refine(AsyncResult.isSuccess)
-    .compose(Optic.makeLens((result: AsyncResult.Success<Atom.Success<typeof draft>, Atom.Failure<typeof draft>>) => result.value, AsyncResult.success));
-const hero = loaded.key('site').optionalKey('hero');
+import { Array, Number, Order, Schema, Struct } from 'effect';
+
+class Ticket extends Schema.Opaque<Ticket>()(
+    Schema.Struct({
+        priority: Schema.Literals(['low', 'normal', 'high', 'urgent']),
+    }),
+) {}
+
+class Bounds extends Schema.Opaque<Bounds>()(
+    Schema.Struct({
+        top: Schema.Number,
+        left: Schema.Number,
+        bottom: Schema.Number,
+        right: Schema.Number,
+    }),
+) {}
+
+const PriorityOrder = Order.mapInput(Number.Order, (value: Ticket['priority']) => Ticket.fields.priority.literals.indexOf(value));
+
+const BoundsReducer = Struct.makeReducer({
+    top: Number.ReducerMin,
+    left: Number.ReducerMin,
+    bottom: Number.ReducerMax,
+    right: Number.ReducerMax,
+});
+
+const enclose = (points: readonly (readonly [number, number])[]): Bounds =>
+    Bounds.make(BoundsReducer.combineAll(Array.map(points, ([x, y]) => ({ top: y, left: x, bottom: y, right: x }))));
 ```
 
-`draft` is the editor's atom holding an `AsyncResult` of the loaded draft, and `Site` an `Opaque` record with an optional `hero`. `Optic.replace(hero, placement)` sets the hero of a loaded draft, `Optic.replace(hero, undefined)` deletes the key, and a draft still loading passes unchanged:
-- `key` keeps a lens, `optionalKey` deletes a key written `undefined`, and `tag`, `refine`, and `check` focus a part that can be absent
-- `modify` and `replace` return a whole lacking the focus unchanged, `getResult` and `replaceResult` its `SchemaIssue`
-- `forEach((item) => item.tag('<Case>').key('<field>'))` focuses each element's field, `modifyAll` writing and `Optic.getAll` reading them
-- Writes copy plain objects and arrays, the values `Schema.Struct`, `Schema.Opaque`, `Schema.TaggedUnion`, and `Data.taggedEnum` build
-- Writes through a class instance (`Schema.Class`, `Data.Class`, `AsyncResult`) throw, a `makeLens` over its constructor rebuilding it
-- `Schema.toIso(X)` focuses a class instance by encoding on read and decoding on replace, a replaced value failing a check throwing
-- `Optic.some`, `Optic.success`, and `Optic.entries` focus inside an `Option`, a `Result`, and a record's entries
-- Plain objects changing one level deep take `Struct.evolve` or `Struct.assign`, an optic standing where a path crosses a level or a case
+- Compose orders with `Order.Struct`, `Tuple`, `mapInput`, `flip`, `Array.makeOrder`, `Option.makeOrder`, and `Newtype.makeOrder`
+- Sort by compound keys through `Array.sortWith(items, (item) => [item.active, item.rank] as const, Order.Tuple([Order.Boolean, Number.Order]))`
+- Derive equality via `Schema.toEquivalence`, `Struct.makeEquivalence`, `Tuple.makeEquivalence`, `Array.makeEquivalence`, and `Equivalence.mapInput`
+- Pass equivalences to `Array.dedupeWith`, `containsWith`, `differenceWith`, and `unionWith` in place of manual `===` comparisons
+- Fold records with `Struct.makeReducer`, `Tuple.makeReducer`, `Number.ReducerSum`/`Min`/`Max`, and `Boolean.ReducerAnd`/`Or`
+- Fold arrays and maps with `Array.getReadonlyReducerConcat()` and `Record.makeReducerUnion(Combiner.last())`
+- Lift semigroups (`Combiner.make(join)`) into monoids with `Option.makeReducer(combiner)` or an explicit identity via `Reducer.make`
 
-## [05]-[ORDER_AND_EQUIVALENCE]
+## [04]-[DOMAIN_VALUES]
 
-Orders compose from the orders value modules export and sit on their type as a static that `Array.max`, `Array.sort`, `Order.clamp`, and `Combiner.max` read. Literal schemas order by declaration through each value's index in `literals`:
+Select dedicated value modules for precision arithmetic, binary data, sizes, time, semantic versions, and secrets in place of raw numbers or strings:
+
+| [INDEX] | [DOMAIN]           | [MODULE]                 | [OPERATIONS]                                              |
+| :-----: | :----------------- | :----------------------- | :-------------------------------------------------------- |
+|  [01]   | Decimal arithmetic | `BigDecimal`             | Exact base-10 arithmetic, scale, rounding, `Order`        |
+|  [02]   | Exact ratios       | `Rational`               | Reduced `bigint` fractions, `fromBigDecimal`, `format`    |
+|  [03]   | Binary buffers     | `Bytes`                  | `concat`, structural `Equivalence`, `Order`               |
+|  [04]   | Storage capacities | `ByteSize`               | SI/IEC constructors, `fromString`, `format`, `ReducerSum` |
+|  [05]   | Durations and time | `Duration`, `DateTime`   | Arithmetic, zones, clamping, `Order`, `Equivalence`       |
+|  [06]   | Version ranges     | `SemVer`, `SemVerRange`  | `parse`, `caret`, `tilde`, `matches`, `maxSatisfying`     |
+|  [07]   | Secrets in memory  | `Redacted`, `Redactable` | `Redacted.make`, `Redacted.value` at final sink alone     |
+
+- Unwrap `Redacted` values strictly at the final client constructor or wire call; loggers and `Formatter.format` redact instances automatically
+- Prefer `Rational` for ratios staying exact across multiplication (`1/3`), converting via `toBigDecimal` only at display or payment boundaries
+
+## [05]-[DIFFS_AND_PATCHES]
+
+Compute, combine, invert, and apply structural and textual patches through built-in diff modules in place of custom comparison loops:
 
 ```ts
-const byRun = Order.mapInput(Number.Order, (run: (typeof Action.cases.Shell.Type)['run']) => Action.cases.Shell.fields.run.literals.indexOf(run));
+import { JsonPatch, JsonPointer, TextDiff } from 'effect';
+
+const edits = TextDiff.lines('alpha\nbeta\n', 'alpha\ngamma\n', { maxEdits: 512 });
+const formatted = TextDiff.unified(edits, { fromFile: 'a/doc.txt', toFile: 'b/doc.txt' });
+const applied = TextDiff.applyText('alpha\nbeta\n', edits);
+
+const patch = JsonPatch.get({ count: 1, tags: ['a'] }, { count: 2, tags: ['a', 'b'] });
+const next = JsonPatch.apply(patch, { count: 1, tags: ['a'] });
+const fragment = JsonPointer.formatUriFragment(['items', '0', 'name/key']);
 ```
 
-`Action` is the policy's union of agent tool calls, its `Shell` case listing `run` modes from `foreground` to `monitored`. A new mode is one literal at its rank, and a hand list of the modes passed to `indexOf` restates the schema:
-- `Order.Struct` and `Order.Tuple` compare fields in key or position order until one differs, `Order.mapInput` over one ordering by a part
-- Versions order through `Array.makeOrder(Order.Number)` over their numeric parts, `Option.makeOrder` ranking `None` below every `Some`
-- `Array.sortWith(items, (item) => [item.asking, item.focused] as const, Order.Tuple([Order.Boolean, Order.Boolean]))` ranks by a tuple of facts
-- `Order.Boolean` ranks `false` first and `Order.flip` `true` first, a `0 : 1` key restating them
-- `Schema.toEquivalence(X)` derives field equality, `Equivalence.mapInput(Equivalence.String, Struct.get('<key>'))` builds one by key
-- `Array.containsWith`, `dedupeWith`, `differenceWith`, `unionWith`, and `Stream.changesWith` read an `Equivalence` in place of a hand `===`
-- `Array.dedupe` and `HashSet` group through hash buckets in one pass, `Array.dedupeWith` compares each element with every kept one
-
-## [06]-[REDUCERS]
-
-Folds over records combine each field through the reducer its value module exports, and the reducer's identity stands for a part adding nothing:
-
-```ts
-const bounds = Struct.makeReducer({ top: Number.ReducerMin, left: Number.ReducerMin, bottom: Number.ReducerMax, right: Number.ReducerMax });
-const extent = (corners: readonly (readonly [number, number])[]) => Extent.make(bounds.combineAll(Array.map(corners, ([x, y]) => ({ top: y, left: x, bottom: y, right: x }))));
-```
-
-`corners` are the spread coordinates InDesign resolves for placed items' outer stroke bounds, and `Extent` the record of a box's edges. Each corner is a box of no size, and `combineAll` keeps the least top and left and the greatest bottom and right in one pass:
-- `Number.ReducerSum`, `ReducerMin`, `ReducerMax`, and `Boolean.ReducerAnd` hold their identity (`0`, `Infinity`, `-Infinity`, `true`)
-- `Array.getReadonlyReducerConcat()` concatenates `readonly A[]` fields, where `Array.makeReducerConcat()` types mutable arrays and fails them
-- `Record.makeReducerUnion(Combiner.last())` merges records a later one overrides, folding an inherited chain ordered from root to nearest
-- `Option.makeReducer(combiner)` lifts a `Combiner` with no identity (`Combiner.make(join)`) into a reducer whose identity is `None`
-- `Reducer.make(combine, initial)` states a fold no module exports, a hand `reduce` with a seed restating the pair
+- Pass `{ maxEdits }` to `TextDiff.diff`, `diffWith`, `lines`, and `codePoints` on large or untrusted inputs to bound worst-case work
+- Group line edits into hunks via `TextDiff.hunks(edits, { inline: true })`, invert via `TextDiff.invert`, and apply as `Result` (`TextDiffError`)
+- Derive schema-aware `Differ<T, JsonPatch>` codecs through `Schema.toDifferJsonPatch(S)` to transmit typed state deltas across peers or stores
+- Implement `Differ<T, Patch>` (`empty`, `diff`, `combine`, `patch`) when domain aggregates require custom patch algebra
+- Escape and parse RFC 6901 tokens through `JsonPointer.escapeToken`, `unescapeToken`, `parseUriFragment`, and `formatUriFragment`

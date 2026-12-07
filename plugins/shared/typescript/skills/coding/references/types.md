@@ -1,115 +1,131 @@
 # [TYPES]
 
-## [01]-[DERIVED_TYPES]
+## [01]-[ALGEBRAIC_CARDINALITY]
 
-Use inference when it preserves the needed type. Keep named types that state independent contracts and annotations that fix a boundary or supply information inference lacks (parameters, recursive returns, `unknown` over a host `any`). Derive required types from their existing declarations:
-
-| [INDEX] | [OWNER]            | [DERIVED_TYPE]                                                            |
-| :-----: | :----------------- | :------------------------------------------------------------------------ |
-|  [01]   | `Effect`, `Stream` | `<Module>.Success<typeof x>`, `<Module>.Error`, `<Module>.Services`       |
-|  [02]   | `Layer`            | `Layer.Success<typeof x>` built, `Layer.Services` read                    |
-|  [03]   | Service            | `X['Service']`, `keyof X['Service']` for a member name                    |
-|  [04]   | Schema class       | `X`, `X['<field>']`, `X['<list>'][number]['<field>']`                     |
-|  [05]   | Schema parameter   | `S['Type']`, `S['Encoded']`, `S['DecodingServices']`                      |
-|  [06]   | Union case         | `typeof X.cases.<Case>.Type`, `typeof X.fields.<field>.cases.<Case>.Type` |
-|  [07]   | Tagged enum case   | `Data.TaggedEnum.Value<U, '<Case>'>`                                      |
-|  [08]   | Joined error       | `Data.TaggedEnum.Value<Types.ReasonOf<E>, '<Reason>'>` for one reason     |
-|  [09]   | Command config     | `Command.Command.Config.Infer<typeof config>`                             |
-|  [10]   | Atom               | `Atom.Type<typeof x>`, `Atom.Success`, `Atom.Failure`                     |
-|  [11]   | Generic function   | `ReturnType<typeof f<A>>` at chosen type arguments                        |
-|  [12]   | Function parameter | `Parameters<typeof f>[n]`, an exported interface restating it             |
-
-`Data.TaggedEnum.Value` constrains its tag to the union's tags, where `Extract<U, { readonly _tag: '<Case>' }>`, `Types.ExtractTag`, and `Types.ExtractReason` take any string and yield `never` for a misspelled one. Use `ReturnType<typeof X.<Case>>` when the constructor alone states the case:
-- Decode results and match handlers infer from their schema. Use `typeof X.Type` or `typeof X.Encoded` where an explicit type is needed
-- Read a class's instance type directly (`X`) or by indexed access (`X['field']`). Do not construct instances or wrap values to obtain types
-- Package option types pass whole (`Types.Concurrency`, never a `number` narrowing it), and added fields join as `& { readonly <added>: A }`
-- Options a layer fills omit the keys of what fills them (`Omit<D1Client.D1ClientConfig, keyof Dialect['names']>`), a literal key list going stale
-- Host calls typed `any` return through `(): unknown =>` into a decode, an `any` annotated as a host type or decoded by `Schema.Any` being a cast
-- Fields typed by their own value map through `Struct.map(record, Struct.lambda<L>(f))`, `Struct.Apply<L, V>` naming one output in a mapped type
-- Code loading no Effect checks objects it builds against a type-only import of their class (`satisfies Pick<Unmatched, '_tag' | 'subject'>`)
-
-### [01.1]-[HOST_MEMBERS]
-
-Host members are read and called on an object the host's type package types or a struct schema decoding the host types, so a renamed or removed member fails to compile at each read. Strings naming a member, method, or event (`const TOOL = 'toolType'`, `app[TOOL]()`, an event named `'toolType'`) are refused with or without `satisfies keyof`, as rename and find-references miss them and each member gains a second name:
-- Members read, write, and call by property access on the typed host value (`toolBox.currentToolName`, `project.toolType = value`)
-- Names a result prints come from the host object (`menuActions.constructorName`) or its schema's keys (`Struct.keys(Reference.fields)`)
-- Literal copies of a host value restate it, a `satisfies typeof <type-only import>` check over the copy included
-- Key sets derive from the host's value (`Schema.Literals(Struct.keys(GlyphClass))`), `Record.findFirst(ToolType, (v) => v === code)` naming a code
-- Intrinsic string types filter `keyof` by spelling, `Extract<keyof typeof E, Uppercase<string>>` keeping each member's `UPPER_SNAKE` alias
-- Tables keyed by host members state their key type, `satisfies Record<Keys, A>` requiring a row per key and `Partial<Record<Keys, A>>` a subset
-- Host member types read by indexed access (`NonNullable<Parameters<PDFViewer['setDocument']>[0]>`), a restated field type or literal union drifting
-- `Parameters` and `ReturnType` read an overload set's last signature
-
-## [02]-[LITERAL_SETS]
-
-When a decoder needs a closed set, `Schema.Literals` supplies its values and type from one declaration:
+Model every domain state by exact cardinality: products multiply combinations (`A * B`), sums add combinations (`A + B`), and illegal flag combinations vanish when replaced by disjoint variants:
 
 ```ts
-const LineAlignment = Schema.Literals(['start', 'center', 'end', 'justified']);
-const Alignment = Schema.TaggedUnion({
-    Aligned: { side: LineAlignment.pick(['start', 'center', 'end']) },
-    Justified: { last: LineAlignment, single: LineAlignment },
-});
+import { Data } from 'effect';
+
+type OrderState = Data.TaggedEnum<{
+    readonly Draft: { readonly items: readonly string[] };
+    readonly Submitted: { readonly items: readonly string[]; readonly submittedAt: number };
+    readonly Cancelled: { readonly reason: string };
+}>;
+
+const OrderState = Data.taggedEnum<OrderState>();
 ```
 
-`pick` derives a subset schema with its own decoder and type, so `Aligned` refuses `justified` at decode and a literal the set lacks fails to compile. `Justified` sets its last line and a line holding one word to any member:
-- Readers of a set read `literals` (`Config.Literals(Unification.literals, name)`, completion values, menu options)
-- Literal sets no record holds type their operations generic over them, `<const T extends string>(literals: readonly T[])` keeping each literal
-- Rows holding data no rule decides are `as const` table rows, `Schema.Literals(Struct.keys(table))` decoding row keys in table order
-- `Schema.TemplateLiteral([Schema.Literals(['1', '12']), Schema.Literals(['m', 's'])])` types a product of parts, `TemplateLiteralParser` parsing each
-- Sets a host enumerates at run time (`Intl.supportedValuesOf('numberingSystem')`) build from the query, typed `string` and checked at decode
+`OrderState` eliminates impossible combinations (a cancelled order holding a submission timestamp, or a draft missing items) without runtime checks:
+- Replace paired booleans or nullable sibling fields (`loading`, `error`, `data`) with one tagged sum
+- Prefer `readonly` property modifiers on every interface, record, and tuple over `Readonly<{ … }>` wrappers
+- Collapse repeated structurally identical one-field helper types into richer domain types carrying their invariants
+- Make empty states impossible where required through `Array.NonEmptyReadonlyArray<A>` instead of checking `.length > 0`
 
-Forbidden forms take the rebuild in their row:
+## [02]-[NOMINAL_TYPES]
 
-| [INDEX] | [FORBIDDEN]                                                   | [REBUILD]                                            |
-| :-----: | :------------------------------------------------------------ | :--------------------------------------------------- |
-|  [01]   | Order by a hand list (`['foreground', ...].indexOf(run)`)     | `X.fields.run.literals.indexOf(run)` over the set    |
-|  [02]   | Positional read naming a member (`Channel.literals[0]`)       | Literal spelled where a field typed by the set reads |
-|  [03]   | Copied member list beside the set (completion, menu, setting) | `X.literals` read by each consumer                   |
-
-## [03]-[BRANDS]
-
-Brands mark a value a check validated and keep it apart from values of the same primitive type. Each constraint is stated once on the schema decoding enforces, and the value decodes at its source:
+Distinguish values sharing a runtime representation (`string`, `number`, `bigint`) with `Newtype` for zero-cost compile-time tags, `Brand` for runtime-refined values, and `Schema.Opaque` for validated records:
 
 ```ts
-class Instance extends Schema.Class<Instance, { readonly brand: unique symbol }>('Instance')({ instance: Schema.String.check(Schema.isPattern(/^\d+@\d+$/u)).pipe(Schema.brand('ProcessInstance')), url: Schema.URL }) {}
+import { Brand, Newtype, Schema } from 'effect';
+
+interface AccountId extends Newtype.Newtype<'AccountId', string> {}
+const AccountIdIso = Newtype.makeIso<AccountId>();
+
+type PositiveAmount = Brand.Branded<number, 'PositiveAmount'>;
+const PositiveAmount = Brand.check<PositiveAmount>(Schema.isFinite(), Schema.isGreaterThan(0));
+
+class Account extends Schema.Opaque<Account>()(
+    Schema.Struct({
+        id: Schema.String.pipe(Schema.fromBrand('AccountId', Brand.nominal<Brand.Branded<string, 'AccountId'>>())),
+        balance: Schema.Number.pipe(Schema.fromBrand('PositiveAmount', PositiveAmount)),
+    }),
+) {}
 ```
 
-Field `instance` holds a process ID and its kernel start time, unequal for a later process reusing the ID. Readers name it `Instance['instance']`, and a bare pid string passed where an instance belongs fails to compile:
-- Brands take their type from the record holding them, a class over a primitive failing to compile
-- Brands no record holds are a field missing from its record or a check their one reader decodes with, a hand `Brand.Branded` type restating them
-- Refinements derive from the brand they narrow (`Base.check(rule).pipe(Schema.brand('<Narrow>'))`), carrying both brands and both checks
-- Checks one record field reads stay field checks, and brands mark a value signatures across a package take
-- Bounds use their module's check (`Schema.isBetweenLength(n, n)` for an exact size, `Schema.makeIsGreaterThan({ order })` for another `Order`)
-- Arithmetic on a branded number yields `number`, and `X.makeOption(value)` reruns every check and returns the branded value or `Option.none()`
+`AccountIdIso.set(raw)` wraps and `Newtype.value(id)` unwraps with zero allocation, while `Newtype.makeEquivalence`, `Newtype.makeOrder`, `Newtype.makeCombiner`, and `Newtype.makeReducer` lift carrier instances directly:
+- Use `Newtype` for pure compile-time separation between identical carriers when no runtime predicate applies
+- Use `Brand.check` (over `Schema` checks) or `Brand.make` with `Schema.fromBrand` when an invariant requires runtime verification at boundaries
+- Use `Brand.nominal` for opaque tokens issued by trusted internal constructors
+- Compose refinements with `Brand.all(BrandA, BrandB)` in place of duplicating checks
 
-## [04]-[GENERICS]
+## [03]-[GENERIC_TAGGED_UNIONS]
 
-Shapes differing in one member schema are one function taking the schema:
+Parameterize in-memory sum types with `Data.TaggedEnum.WithGenerics`, preserving full type inference across constructors and `$match`:
 
 ```ts
-const recorded = <S extends Schema.Codec<unknown, string>>(stamp: S) => Schema.String.pipe(Schema.decodeTo(stamp.pipe(Schema.toType, Schema.Option), { decode: stamp.pipe(Schema.decodeOption, SchemaGetter.transform), encode: SchemaGetter.forbiddenEncoding }));
-```
+import { Data } from 'effect';
 
-`recorded(Schema.fromJsonString(TableStamp))` decodes the stamp a ClickHouse table comment holds to `Option<TableStamp>`, a comment holding none reading as absent, and the bound refuses a schema whose encoded side is not text:
-- Type parameters constrained to a schema read its views by indexed access (`S['Type']`, `S['Encoded']`)
-- `Schema.Constraint` accepts a schema a body passes to a constructor or decoder, `Schema.Top` one a body calls methods on (`check`, `pipe`)
-- `ConstraintDecoder<A, R>`, `ConstraintEncoder<I, R>`, and `ConstraintCodec<A, I, RD, RE>` fix the views a body reads, services joining the result
-- `Schema.Schema<A>`, `Decoder<A, R>`, or `Codec<A, I>` fix them where a body passes the schema to an API taking `Top`, never `Top & { Type }`
-- `Schema.WithoutConstructorDefault` bounds a schema a function adds a constructor default to
-- Functions passing an effect through keep `A`, `E`, and `R` as type parameters and add their own error and services to them
+type Page<A> = Data.TaggedEnum<{
+    readonly Empty: object;
+    readonly Loaded: { readonly items: readonly A[]; readonly nextCursor?: string };
+}>;
 
-Operations reading an option a constructor leaves optional bound the instance's option type, and a missing option fails to compile:
-
-```ts
-class Relation<const Shape extends Fields, const Options extends RelationOptions<Shape>> extends Data.Class<{ readonly schema: Schema.Struct<Shape>; readonly options: Option.Option<Options> }> {
-    static readonly withTenant = <F extends Fields, O extends RelationOptions<F> & { readonly tenant: NonNullable<RelationOptions<F>['tenant']> }, A, E, R>(relation: Relation<F, O>, id: F[O['tenant']['column']]['Type'], effect: Effect.Effect<A, E, R>) =>
-        scoped(relation, id, effect);
+interface PageDefinition extends Data.TaggedEnum.WithGenerics<1> {
+    readonly taggedEnum: Page<this['A']>;
 }
+
+const Page = Data.taggedEnum<PageDefinition>();
+type LoadedPage<A> = Data.TaggedEnum.Value<Page<A>, 'Loaded'>;
 ```
 
-`Fields` is a record of column schemas, `RelationOptions<F>` the table options with an optional `tenant` naming a column and a setting, and `scoped` runs `effect` with the tenant setting inside one transaction. `withTenant` types `id` as the decoded type of the column `tenant` names, and a relation declared without `tenant` fails to compile where an `Option` read fails the call at run time:
-- `const` type parameters keep each literal option on the instance type, and an operation's bound on `O` reads it
-- Key types derive from fields: `{ readonly [K in keyof F]: null extends F[K]['Encoded'] ? never : K }[keyof F]` admits non-null columns alone
-- Written rows omit derived columns by key (`Schema.Struct.Type<Omit<F, keyof O['projections']>>`), a second field list restating them
-- Parameters a type condition requires or lets callers omit are a conditional rest tuple (`...[o]: 'id' extends Present<F> ? [O?] : [O & { key }]`)
+`Data.TaggedEnum.Value<U, Tag>` and `Data.TaggedEnum.Args<U, Tag>` extract variant shapes and constructor arguments without `typeof` or `Extract` noise:
+- Inline a case map inside `Data.taggedEnum<Data.TaggedEnum<{ … }>>()` when no external signature names the union
+- Keep nested arrays and maps explicitly `readonly` inside variant fields, as `Data.TaggedEnum` marks top-level properties readonly alone
+- Avoid spreading or passing `Data.taggedEnum` proxies to `Object.assign`, as proxies expose no enumerable own keys
+- Use `Data.Class` or `Data.TaggedClass` only when a type needs structural `Equal`/`Hash` on class methods without wire serialization
+
+## [04]-[DERIVATION]
+
+Derive every type from its authoritative declaration, eliminating `typeof X.Type`, `typeof X.cases.Y.Type`, and manual interface duplicates:
+
+| [INDEX] | [DECLARATION]                              | [TYPE_FORM]                       | [NEVER_WRITE]                         |
+| :-----: | :----------------------------------------- | :-------------------------------- | :------------------------------------ |
+|  [01]   | `class Item extends Schema.Opaque<Item>()` | `Item`, `Item['field']`           | `typeof Item.Type`                    |
+|  [02]   | `class Item extends Schema.Class<Item>()`  | `Item`, `Item['field']`           | `Schema.Schema.Type<typeof Item>`     |
+|  [03]   | `Data.TaggedEnum<{ … }>`                   | `Data.TaggedEnum.Value<U, 'Tag'>` | `typeof U.cases.Tag.Type`             |
+|  [04]   | `class Store extends Context.Service()`    | `Store['Service']`                | `Context.Service.Shape<typeof Store>` |
+|  [05]   | `const Modes = Schema.Literals([…])`       | Companion `type Modes = …`        | Repeated union `'a' \| 'b'`           |
+|  [06]   | Lookup table `as const satisfies …`        | `keyof typeof Table` inside owner | Separate string enum or key array     |
+
+Companion type-and-value exports share one identifier (`export { Status }`), letting callers import one symbol for both type and runtime positions:
+- Derive field types by indexed access (`Order['status']`) in place of declaring parallel aliases for single fields
+- Derive literal unions once through `Schema.Literals(['pending', 'active', 'closed'])` and reuse `.literals` for config and ordering
+- Type foreign untyped host objects as interfaces describing exact called members, refining at the boundary instead of casting through `as`
+- Reject `as unknown as T`, `any`, non-null assertions (`!`), and `@ts-expect-error` outside intentional type tests
+
+## [05]-[VARIANCE_AND_GENERICS]
+
+Annotate generic variance explicitly (`in`, `out`, `in out`), preserve literal inference with `<const T>`, block accidental inference with `NoInfer<T>`, and validate tables with `as const satisfies`:
+
+```ts
+import { Array } from 'effect';
+
+interface Decoder<in Input, out Output> {
+    readonly decode: (input: Input) => Output;
+}
+
+type HandlerMap<Union extends { readonly _tag: string }, Out> = {
+    readonly [Tag in Union['_tag']]: {
+        handle(value: Extract<Union, { readonly _tag: Tag }>): Out;
+    }['handle'];
+};
+
+const choose = <const K extends string>(
+    allowed: readonly K[],
+    fallback: NoInfer<K>,
+): readonly K[] => Array.append(allowed, fallback);
+
+const Limits = {
+    small: 16,
+    medium: 64,
+    large: 256,
+} as const satisfies Record<string, number>;
+```
+
+Method syntax inside `HandlerMap` intentionally uses bivariant parameter checking when storing heterogeneous typed handlers in a single dispatch record, while property function syntax (`(value: T) => Out`) stays strictly contravariant:
+- Mark read-only outputs `out A`, write-only inputs `in A`, and bidirectional carriers `in out A` to catch unsound assignments
+- Add `const` to generic type parameters (`<const T extends readonly string[]>`) when callers pass literal tuples or records that must not widen
+- Wrap secondary reference parameters in `NoInfer<T>`, failing invalid arguments at the secondary position without widening `T`
+- Use `as const satisfies Shape` on static tables to check both literal keys/values and structural conformance together
+- Constrain polymorphic helpers over keys with `K extends PropertyKey` and avoid string-erased `Record<string, V>` when a finite key union exists

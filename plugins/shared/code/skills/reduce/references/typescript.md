@@ -1,202 +1,127 @@
 # [TYPESCRIPT]
 
-TypeScript targets hold `.ts`, `.mts`, `.cts`, `.js`, and `.mjs` files, read by `rg -t ts -t js`. Placeholders: `<project>` names project folder holding `package.json`, `<tsconfig>` project tsconfig with `include` holding target (`tsconfig.app.json` beside `tsconfig.json` of `references` alone), `<paths>` files each pass edits, `<dir>` session scratch folder, `<exports>` the export-listing script of `search:code`, `<scope>` the workspace's package scope, and `<config>` the folder holding the repository's checker configuration.
+TypeScript targets hold `.ts`, `.mts`, `.cts`, and `.tsx` files of projects the workspace manifest lists. Placeholders: `<project>` names a project folder holding `package.json`, `<paths>` files each pass touches, `<dir>` session scratch folder, `<roots>` folders holding TypeScript code, and `<config>` the checker configuration folder.
 
 ## [01]-[SKILLS]
 
-| [INDEX] | [TARGET]         | [SKILLS]                                  | [CONDITION]                                               |
-| :-----: | :--------------- | :---------------------------------------- | :-------------------------------------------------------- |
-|  [01]   | Any TypeScript   | `typescript:coding`, `typescript:effect`  | Every target, whatever it imports                         |
-|  [02]   | Tests            | `typescript:testing`                      | `*.test.ts`, test suite                                   |
-|  [03]   | Claude Code mod  | `plugin-authoring`, `sazandeh:mod-ui`     | Module `hooks/hooks.json` lists, host in tsconfig `files` |
-|  [04]   | Adobe UXP plugin | `adobe:coding`                            | Imports `adobe:<host>`, `@adobe/*`, types `@adobe-uxp-*`  |
-|  [05]   | ExtendScript     | `adobe:coding`                            | `tsconfig.extendscript.json` project, its callers         |
-|  [06]   | Chrome extension | `modern-web-guidance:chrome-extensions`   | `manifest.json` holding `manifest_version`                |
-|  [07]   | Browser UI       | `modern-web-guidance:modern-web-guidance` | Runs in a web page or holds `.css`                        |
+Core TypeScript skills load for every target regardless of imports, and focused skills load for each domain the target touches or writes by hand:
 
-ExtendScript files compile under `lib` `es5`, and forms compile there only where `es5` declares their members.
+| [INDEX] | [TARGET]                        | [SKILLS]                          | [CONDITION]                                      |
+| :-----: | :------------------------------ | :-------------------------------- | :----------------------------------------------- |
+|  [01]   | Any TypeScript                  | `typescript:coding`               | Every target, whatever it imports                |
+|  [02]   | Node runtime, configs, builds   | `typescript:node`                 | `node:*`, `package.json`, `tsconfig`, builds     |
+|  [03]   | HTTP, RPC, sockets, GraphQL     | `typescript:transport`            | Network APIs, clients, servers, sockets          |
+|  [04]   | Web, SSR, CSS, OpenTUI, UI kit  | `typescript:ui`                   | `effect/ui*`, reactivity, UI rendering           |
+|  [05]   | Platform, SQL, AI, CLI, crypto  | `typescript:effect`               | Effect domain modules or hand-rolled equivalents |
+|  [06]   | Runtime inspection and profiles | `typescript:debugging`            | Runtime failures, leaks, compiler profiles       |
+|  [07]   | Host application scripts        | `<host>:coding`                   | Imports host SDK or application globals          |
+|  [08]   | Tests                           | `typescript:testing`, `code:test` | Test suite, or pass changing one                 |
+
+`typescript:coding` states core language and `effect` forms across its references, each read whole with it.
 
 ## [02]-[SOURCES]
 
-TypeScript targets read `effect` with every subpath export and their runtime's platform package every session, whatever they import. Package reads, one command per step:
-1. Guide: `effect` release the project resolves, its `AGENTS.md` and `ai-docs/` files read whole
-2. Core: export listing of `effect`, groups as `.tsv` files, its `entries:` lines naming each subpath export
-3. Subpaths: export listing of every subpath export step 2 prints (`effect/http`, `effect/reactivity`), read against the target's jobs
-4. Platform: export listing of `@effect/platform-<runtime>` (`node`, `bun`, `browser`, `cloudflare`) for the target's runtime
-5. Runtime: `files`, `types`, and `lib` of `<tsconfig>`, for picking each platform layer `typescript:effect` lists per host
-6. Node: built-ins and flags of pinned Node, for code a Node process runs alone, never a build-time Node beside another host
-7. Host: each declaration file step 5 prints and every file augmenting its module, read at members the target calls or restates
-8. Workspace: each `<scope>/*` specifier the target imports, resolved from its project to a source file read whole
-9. Catalog: pnpm catalog listed whole, each package fitting a job the target does by hand read through steps 2 and 3, then added to its project
+TypeScript targets read core packages, standard library declarations, and host SDKs every session at lockfile-resolved releases, whatever the target currently imports. Package reads, one command per step:
+1. Version: exact package release resolved in the workspace lockfile and `node_modules/<pkg>/package.json`
+2. Exports: every public subpath and entry point in `node_modules/<pkg>/package.json`
+3. Core modules: full inventory of `node_modules/effect/dist/*.d.ts` and `effect/schema` before writing helpers by hand
+4. Domain modules: full `.d.ts` declarations for each module naming a target job's domain
+5. Standard library: V8 and DOM built-in declarations (`lib.esnext*.d.ts`, `@types/node`) for capabilities restated by hand
+6. Host SDK: host ambient types and `.d.ts` declarations the target calls or wraps
+7. Workspace: internal libraries the target imports, each resolved to its source and read whole
+8. Central manifest: workspace dependency catalog and `<project>/package.json` read whole to replace custom wrappers with installed capabilities
 
 ```bash
-jq -r .version <project>/node_modules/effect/package.json && fd -d 1 '^(AGENTS\.md|llms.*\.txt|ai-docs)$' <project>/node_modules/effect
-node <exports> <project> effect
-node <exports> <project> effect | awk '/^entries:/ { on = 1; next } on { print $1 }' | xargs -n 1 node <exports> <project>
-node <exports> <project> @effect/platform-<runtime>
-tsc --showConfig -p <tsconfig> | jq -c '{files: [.files[]? | select(endswith(".d.ts"))], types: .compilerOptions.types, lib: .compilerOptions.lib}'
-node -p "require('node:module').builtinModules.join('\n')" && node --help
-rg -l --no-ignore "^declare module '" <declaration-folder>
-rg -oNI "(?:from |import\()'(<scope>/[^']+)'" -r '$1' -t ts -t js <target> | sort -u |
-    (cd <project> && xargs node --input-type=module -e "import { fileURLToPath } from 'node:url'; for (const s of process.argv.slice(1)) console.log(s, fileURLToPath(import.meta.resolve(s)))")
-yq '.catalog, .catalogs' pnpm-workspace.yaml
+jq -r '.version' node_modules/effect/package.json
+jq -r '.exports | keys[]' node_modules/effect/package.json
+fd -e d.ts . node_modules/effect/dist
+rg '^export declare (const|function|class|type|interface)' node_modules/<pkg>/dist/<module>.d.ts
+jq '{dependencies, peerDependencies, devDependencies}' <project>/package.json
 ```
 
-Packages no project declares (platform package beside `@effect/platform-node`, catalog row) list from the tarball layout `search:code` names, with `<project>` as that layout's folder.
+Reads follow conditions below:
+- Subpaths: read `effect/schema`, `effect/http*`, `effect/rpc`, `effect/ui*`, and `@effect/platform-node/*` from exact subpath `.d.ts` files
+- Workspaces: resolve workspace package imports to source files in place of compiled `dist/` outputs
 
 ## [03]-[MAPPING]
 
-Maps list what each file of the target declares and exports and who reads it, one command per step, each run once over `<paths>`:
-1. Exports: exported names and kinds per file, for a pass to narrow
-2. Name families: exported names differing by case, plural, or builder or runner word, and sets of 3 or more sharing a first or last word
-3. Constants: exported upper-case constants, each traced to its readers and to the source owning its value
-4. Importers: files importing a module and the members each reads, package specifiers, `#/` subpaths, and renamed imports included
-5. Text: sites spelling a member call, key, header, path, or message a declaration holds, and mentions across docs, skills, and manifests
+Maps list what each file declares and exports, who imports each symbol, and where duplication or nesting concentrates, one command per step over `<paths>`:
+1. Levels: declarations per file at each visibility level, narrowing what a pass collapses
+2. Name families: names differing by case, plural, or builder/runner suffixes, read whole before pruning
+3. Constants: exported constants traced to every reader and to the declaration owning each value
+4. Importers: files importing each module and members read, verified by compiler symbol resolution
+5. Text: sites spelling a key, path, literal, or error tag across code, docs, skills, and manifests
 6. Like work: clone pairs touching the target across `<roots>`, ranked by lines times similarity
-7. Nesting: callback and block depth per site past one level, deepest first
-8. Entries: each `package.json` entry with its file, then every name importers outside the project read from it
+7. Nesting: control-flow depth past one level, deepest first
 
 ```bash
-ast-grep outline <paths> --items exports --json=stream | jq -r '.path as $p | .items[] | "\($p)\t\(.name)\t\(.symbolType)"'
-ast-grep outline <paths> --items exports --json=stream | jq -r '.items[].name' | sort -u |
-    awk '{ k = $1; if (k ~ /^(make|run|to|from|new|create|build|get|with)[A-Z]/) sub(/^(make|run|to|from|new|create|build|get|with)/, "", k)
-        k = tolower(k); sub(/(of|for|s)$/, "", k); g[k] = g[k] " " $1; n[k]++
-        w = $1; gsub(/[A-Z][a-z0-9]/, " &", w); m = split(tolower(w), p, " ")
-        if (m > 1) { g[p[1] "-"] = g[p[1] "-"] " " $1; n[p[1] "-"]++; g["-" p[m]] = g["-" p[m]] " " $1; n["-" p[m]]++ } }
-        END { for (k in g) if (n[k] > (k ~ /-/ ? 2 : 1)) print k ":" g[k] }'
-ast-grep outline <paths> --items exports --json=stream | jq -r '.path as $p | .items[] | select(.name | test("^[A-Z][A-Z0-9_]+$")) | "\($p)\t\(.name)"'
-knip --config <config>/knip.json --trace-file <file> --no-progress --no-config-hints
+ast-grep outline <paths> --view expanded
 rg -nw '<name>' .
-jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format typescript,javascript --reporters json --output <dir>/jscpd <roots>;
-    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[]
-    | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
-oxlint -c <dir>/nesting.json --format json <paths> |
-    jq -r '.diagnostics[] | select(.code | test("max-(nested-callbacks|depth)")) | [(.message | capture("\\((?<n>[0-9]+)\\)").n), .filename, .labels[0].span.line, .code] | @tsv' | sort -rn
-jq -r '.name as $n | .exports | to_entries[] | select(.value | test("\\.ts$")) | "\($n)/\(.key | ltrimstr("./"))\t\(.value)"' <project>/package.json
-rg -oNI --no-filename "from '<package>/[^']+'|import (?:type )?\{[^}]+\} from '<package>/[^']+'" -g '!<project>/**' -g '!**/node_modules/**' . | sort | uniq -c
+jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format typescript --reporters json --output <dir>/jscpd <roots>
+jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[] | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
+rg -n '\b(if|else|switch|for|while)\s*\(' <paths>
 ```
 
 Command outputs read by their own rules:
-- Families: `<stem>` lines join one concept's type, value, and builders, `<word>-` and `-<word>` lines group names sharing a first or last word
-- Shared words: case per type (`ImageAsset`, `PdfAsset`) becomes one tagged union, member per value (`saveRequest`, `deleteRequest`) one keyed member
-- Files: families across files are one concept split apart or a shared word, and reading each file whole decides which
-- Importers: knip prints each importer with the members it reads (`refs: [Action.cases.Shell.make]`), and exits 0 with no finding
-- Entries: knip counts every entry export as used, so entry names no outside import line, doc, or skill reads are exports findings
-- Clones: jscpd exits 1 whenever a pair prints, and the ranking reads its report regardless
-- Nesting: `nesting.json` holds `{"rules": {"max-nested-callbacks": ["error", {"max": 1}], "max-depth": ["error", {"max": 1}]}}`, exit 1 on any site
-- Limits: `max-nested-callbacks` and `max-depth` of oxlint config bound each site, counting `Effect.gen` and `Effect.fn` generators
+- Outline: run once over all target paths together to load rule catalogs once
+- Clones: `jscpd` exits 1 whenever a duplicate prints; parse `<dir>/jscpd/jscpd-report.json` regardless
+- Nesting: imperative `if`/`else`, `switch`, `for`, and `while` sites outside host adapters are primary reduction candidates
 
 ## [04]-[MECHANISMS]
 
-TypeScript keeps separate value and type spaces, merges declarations sharing a name, and computes types from values. Most cuts delete a declaration by deriving it from the declaration that states its fact. Compiler options and Oxlint decide which forms pass: `erasableSyntaxOnly` rejects `enum`, value `namespace`, and parameter properties, `noUncheckedIndexedAccess` types each read through a `string` key as `V | undefined`, and `oxlint --type-aware` under `@effect/tsgo` (`effecttsgo` plugin) fails on Effect lint rules while `tsc` keeps `"diagnostics": false` for LSP inlays alone.
+TypeScript states each domain concept once through algebraic classes, schemas, and expression combinators. Reductions collapse multi-export utility modules, `typeof` cascades, and branching statements into single declarations. Root compiler settings (`erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`) enforce erasable ESM output.
 
 [NAMES]:
-- Value and type: same-name declarations can expose runtime members and a type under one `export { X }` when callers need both
-- Classes: `Schema.Class`, `Schema.TaggedError`, `Data.Class`, and `Context.Service` classes already provide their own name in both spaces
-- Statics: class statics hold codecs, tables, builders, and services (`Manifest.json`, `Catalog.Store`) under the class name
-- Schema records: use inference over plain codecs, `Schema.Opaque` for a named decoded type, and `Schema.Class` for instance behavior
-- Unions, literals, and scalars use inference or a required type from the existing schema; classes over a non-object base fail TS2509
-- Expandos: `Object.assign(value, { members })` puts members on a value no class holds (union schema, function, component)
+- Single export: export one primary class, service, schema, or namespace object per file, keeping companion helpers as statics
+- Companion types: share one identifier between value and type (`class X extends Schema.Opaque<X>()(…) {}`, `export { X }`)
+- Zero aliasing: omit `import`/`export { X as Y }`; use `effect` barrels and namespace imports for non-barrel subpaths (`@effect/platform-node/*`)
+- Literal ownership: define finite string unions once through `Schema.Literals`, reusing `.literals` for config and ordering
 
 [DERIVATION]:
-- Schemas: named types read `typeof X.Type`, `typeof X.Encoded`, or `X['field']` where inference does not supply the type
-- Cases: `typeof U.cases.Tag.Type` of a `Schema.TaggedUnion`, as `Extract<typeof U.Type, { _tag: 'Tag' }>` returns `never` for a misspelled tag
-- Builders: `Effect.Success<ReturnType<typeof make>>` and `Effect.Error` of an effectful builder, as `ReturnType` alone gives its `Effect`
-- Generics: instantiation expression `ReturnType<typeof diff<PgTable>>` types a generic function's result at one type argument
-- Members: `Parameters<typeof f>[n]`, `Layer.Success` and `Layer.Error` of a layer, `NonNullable<X['k']>` of an optional field
-- Modifiers: `Partial`, `Required`, `Readonly`, and `-?` derive optional and complete forms of one record, in place of a copy per form
-- Keys: mapped types remap keys through an `as` clause over a template literal type (`` `on${Capitalize<K>}` ``), and one union states each name
-- Tables: `keyof typeof` a keyed record for its key union, `(typeof X)[K]` for one row, `Struct.keys` and `Record.map` for its key list and columns
-- Literal unions: a readonly tuple supplies values and a union; `Schema.Literals` supplies both where a decoder is needed
-- Host types: `Pick`, `Omit`, and indexed access (`Parameters<Client['session']['open']>[0]`) over a host or package declaration
-- Manifests: `import plugin from '#/package.json' with { type: 'json' }` types and reads name, version, or export map of the manifest
+- Schema classes: replace `Schema.Struct` with `typeof X.Type` by `Schema.Opaque`, `Schema.Class`, or `Schema.TaggedClass`
+- Union variants: extract cases through `Data.TaggedEnum.Value<U, 'Tag'>` and `Item['field']`, deleting `typeof X.cases.Y.Type` cascades
+- Service shapes: read shapes through `MyService['Service']` instead of duplicating interfaces or calling `Context.Service.Shape<typeof S>`
+- Entity projections: replace parallel wire, insert, update, and public structs with `Model.Class` and `VariantSchema.make`
+- Algebraic instances: derive `Order`, `Equivalence`, `Reducer`, and `Differ` from schemas, structs, and `Newtype` helpers
 
-[INFERENCE]:
-- `as const` keeps a table's keys, literal values, and tuple lengths, and `satisfies` checks it against a type without widening it
-- `as const satisfies Record<HostUnion, V>` proves every union case present and keeps each literal, where `: Record<string, V>` erases keys
-- `satisfies` over a record of handlers (`{ readonly [N in Events]: Hook<N> }`) types each handler by its key, in place of a stated type per handler
-- `const` type parameters (`<const L extends string>`) infer literal object fields and tuples from an argument, and callers drop `as const`
-- `Data.TaggedEnum.WithGenerics<1>` declares one generic tagged enum (`Answer<L>`) in place of one enum per element type
-- Generic enums keep alias `Answer<L>` beside definition interface `Answers`, as `this['A']` resolves only directly in `taggedEnum` (TS2526)
-- Drop annotations repeating inference; keep those fixing a boundary, retaining a type relation, or breaking an inference cycle
-- Derived types inferring one member as `never` take one stated type there, and a helper tying a key to its value type stays
-- Rest parameters of generic tuple type can collapse inference to their constraint, and a first parameter typed apart (`mod, ...mods`) keeps it
-- Inferred shapes naming a type no export reaches fail TS2883 (dependency internal) or TS4020 (another file's private type)
-- Stated shapes and exports those errors need stay until the type's owner exports it
-- Parameters typed `{ readonly [K in C]?: Row<K> }` read `table[c]` as `Row<C>`, and an intersection holding that mapped type fails TS2345
-- Distributive host types (`RenderInput<C>`) widen discriminants under generic `C`, so a helper taking `c: C` beside input stays
-- Optional tuple elements (`[A, A, A?, A?]`) type each element `A | undefined` when iterated, so a length range keeps its tuple union
+[RESULTS]:
+- Total outcomes: replace nullable flags and sentinel returns with `Option`, `Result`, and `Effect`
+- Domain errors: consolidate sibling error classes into one `Schema.TaggedError` carrying a typed `reason` union and `ErrorReporter` metadata
+- Recovery: handle failures via `Effect.catchTag`, `catchReason`, `catchReasons`, `unwrapReason`, and `catchFilter`
+- Scoped cleanup: replace `Effect.acquireUseRelease` with `Effect.acquireRelease` or `Effect.acquireDisposable` inside `Effect.scoped`
 
-[SCHEMA]:
-- Unions: `Schema.TaggedUnion` gives `cases`, `guards`, `isAnyOf`, `match`, and `matchOrElse`, and `Schema.toTaggedUnion` adds them to a `Union`
-- Codecs: `Schema.fromJsonString` decodes text in place of `JSON.parse`, `Schema.encodeKeys` renames wire keys with decoded type unchanged
-- Defaults: `withDecodingDefaultKey` and `withConstructorDefault` fill a value once, in place of `?? default` at each reader
-- Absence: `OptionFromOptionalKey` and `OptionFromNullOr` decode a missing or `null` field to `Option` at the boundary
-- Fields: `X.fields`, `Struct.pick(X.fields, keys)`, `mapFields`, and `Class.extend` share fields, as a restated field set drifts from its owner
-- Refinements: `Schema.is(X)`, `U.guards.Tag`, `$is`, and `Predicate` members are type guards, in place of a hand-written `(v): v is X =>`
+[EXPRESSIONS]:
+- Exhaustive dispatch: replace `if`/`else`, `switch`, and nested ternaries with `Match` (`tagsExhaustive`, `whenFilter`, `fn`) or handler tables
+- Filter algebra: replace ad-hoc guards and casts with `Filter` and `Predicate` combinators
+- Iteration: replace loops and `.push` accumulators with `Array.map`, `filterMap`, `mapAccum`, `unfold`, `Stream.paginate`, and `Reducer`
+- Traced effects: wrap operations with `Effect.fn`, `Effect.fnUntraced`, or `Effect.fnUntracedEager`, attaching transforms as trailing arguments
 
-[MODULES]:
-- ES modules export nothing by default, and declarations absent from the file's one `export { }` list under `[EXPORTS]` stay file-private
-- Package `exports` in `package.json` decides what other packages import, and module exports no entry lists stay package-internal through `#/` imports
-- Entries list files of public concepts alone, and builders, hook bodies, and dispatch other files of the package read sit in files no entry lists
-- `import/no-cycle` refuses value cycles and skips `import type`, so a tag deriving its shape from another file keeps a type edge alone
-
-[EFFECT]:
-- Functions: `Effect.fnUntraced(function* (args) { })` or `Effect.fn('name')` replaces `(args) => Effect.gen(function* () { })`
-- Services: `Context.Service<Self>()(id, { make })` infers its shape from `make` and holds it as `Self.make` under the tag's name
-- Cycles: builders reading their own tag keep the shape stated in `Context.Service<Self, Shape>()`, as inference fails TS2506 there
-- Keys: `deterministicKeys` computes each service and error key from package name and file path, and moved declarations take their new path's key
-- Cases: `Data.taggedEnum` for in-process variants, `Schema.TaggedUnion` for runtime codecs, and `Match` for an existing host or domain union
-- Reasons: `Effect.catchReason` and `Effect.catchTag` handle one reason meaning absence and leave every other failure in `E`
-- Clients: `HttpApiClient`, `RpcClient`, and `AtomHttpApi.Service` `query` and `mutation` derive a member per endpoint of their contract
-- Members: Effect members from the export listing (`Struct.evolve`, `Record.getSomes`, `Schema.OptionFromOptionalKey`) replace spreads and codecs
-
-Host rules apply where a host checks code, each proved by one run of its check over a fresh build:
-- Claude Code mods: `claude plugin validate` follows `$` past an import into a `function` declaration alone, and rejects a `const` bound to an arrow
-- Rejections: `$` passed through a member call (`Draft.build($)`), a parameter, a destructured `const`, or a module `let` fails
-- Builders: services built from `$` keep a `function` builder named by its verb, with shape `ReturnType<typeof makeDraft>`
-- Placement: builders sit in files no entry lists, and their class reads them in its public file through `import type`
-- Hooks: `on(...)` calls take statement position in a block-bodied thunk, as validate rejects `() => on(...).catch(h)` for returning its value
-- Event names: every `on(...)` event name is a string literal in the call, and registrations stay one thunk per event
+Host rules apply where a runtime or compiler restricts syntax, each proved by one probe build:
+- Erasable syntax: `enum`, runtime `namespace`, and constructor parameter properties fail compilation under `erasableSyntaxOnly`
+- Exact optionality: keep omitted keys (`Schema.optionalKey`) distinct from `undefined` (`Schema.optional`) under `exactOptionalPropertyTypes`
+- Host compatibility: verify Web, Worker, and embedded host globals against target runtime types before using runtime-specific built-ins
 
 ## [05]-[PATTERNS]
 
-TypeScript code repeats patterns below, each a candidate the map confirms before any rebuild:
+TypeScript code repeats patterns below, each a candidate the map confirms before any rebuild. Rows hold defects checkers miss, from language nature first and code idioms second:
 
-| [INDEX] | [PATTERN]          | [LOOK_FOR]                                                      | [REBUILD]                                         |
-| :-----: | :----------------- | :-------------------------------------------------------------- | :------------------------------------------------ |
-|  [01]   | Name families      | `X` beside `x`, `makeX`, `Xs`, `XES`, shared-word sets          | One name, union of cases, or one keyed member     |
-|  [02]   | Service shapes     | Shape stated beside `make`, `make<X>` and `ReturnType` shape    | `Context.Service` `make` option                   |
-|  [03]   | Standalone exports | Functions, tables, constructor wrappers exported beside a type  | Statics or generated members of that type         |
-|  [04]   | Exported constants | Upper-case names, file names, variable names in an export list  | Tool, manifest, host, or class static             |
-|  [05]   | Hand-rolled tables | `: Record<string, V>`, record restating a union, parallel lists | Source's values, else `as const satisfies`        |
-|  [06]   | Repeated shapes    | Interface repeating schema or builder, copy per optionality     | Inference, indexed access, `Partial`, `Required`  |
-|  [07]   | Hand-rolled cases  | Interface per case, `kind` string, `_tag === 'Tag'`, `Extract`  | Tagged union, `guards`, `isAnyOf`, `cases`        |
-|  [08]   | Hand-rolled guards | `(v): v is X =>` over `typeof`, `Array.isArray`, `length > 0`   | `Predicate`, `Array`, or `Schema.is` member       |
-|  [09]   | Hand-rolled codecs | `JSON.parse` then decode, rename after decode, `??` per reader  | `fromJsonString`, `encodeKeys`, decoding defaults |
-|  [10]   | Hand-rolled Effect | `(a) => Effect.gen`, `isSome(x) ? x.value`, call per endpoint   | `fnUntraced`, `Option.match`, contract client     |
-|  [11]   | Swallowed errors   | `Effect.option`, `Effect.ignore`, `orElseSucceed` over all of E | `catchReason` or `catchTag` for its one reason    |
-|  [12]   | Nested callbacks   | Nested `Option.match`, `Effect.flatMap`, generator at limit     | One `pipe` from innermost subject, `Match`        |
-|  [13]   | Entry per file     | Every source file an entry, builders beside public classes      | Concept entries, wiring in files no entry lists   |
-|  [14]   | Forwarded types    | Alias that only forwards a type to its reader                   | Inference or reference to owner                   |
+| [INDEX] | [PATTERN]                 | [LOOK_FOR]                                       | [REBUILD]                                          |
+| :-----: | :------------------------ | :----------------------------------------------- | :------------------------------------------------- |
+|  [01]   | Imperative branching      | `if`/`else`, `switch`, nested ternaries          | `Match`, `Option.match`, `Result.match`, table     |
+|  [02]   | `typeof` type cascades    | `typeof X.Type`, `X.cases.Y.Type`                | `Schema.Opaque`, `Class`, `TaggedEnum.Value`       |
+|  [03]   | Symbol aliasing           | `import { A as B }`, `export { A as B }`         | Direct names, `effect` barrels, subpath namespaces |
+|  [04]   | Multi-export modules      | Utility files exporting unrelated helpers        | One primary export, helpers as statics             |
+|  [05]   | Inline acquire-release    | `Effect.acquireUseRelease` calls                 | `acquireRelease` or `acquireDisposable`, `scoped`  |
+|  [06]   | Library runtime execution | `Effect.runSync` or `runPromise` outside roots   | Return `Effect`, execute once at entry points      |
+|  [07]   | Readonly wrappers         | `Readonly<{ … }>` around object types            | `readonly` modifiers on fields directly            |
+|  [08]   | Unchecked guard access    | `Option.isSome(x)` then `x.value`                | `Option.match`, `map`, `flatMap`, `getOrElse`      |
+|  [09]   | Mutable loops             | `for`/`while` pushing into local arrays          | `Array.map`, `filterMap`, `mapAccum`, `Reducer`    |
+|  [10]   | Duplicated entity DTOs    | Separate create, update, wire, and DB structs    | `Model.Class` or `VariantSchema.make`              |
+|  [11]   | Stringly error reasons    | Free-form `reason: string`, manual `_tag` checks | `Schema.TaggedError` with typed `reason` union     |
+|  [12]   | Hand-rolled utilities     | Custom diffs, globs, semver, ratios, codegen     | `TextDiff`, `JsonPatch`, `Glob`, `SemVerRange`     |
+|  [13]   | Ad-hoc locks and caches   | Module `Map` caches, manual lock ordering        | `Effect.tx` (`Tx*`), `Cache`, `RcMap`, `Pool`      |
 
-Rows hold under conditions below:
-- Row [01] -> families naming different jobs (`runHook` running effects beside type `Hook`) split, each taking its own job's word
-- Row [01] -> pairs an API forces (generic tagged enum alias and definition) stay
-- Row [02] -> builders taking `$` in a Claude Code mod stay `function` declarations
-- Row [02] -> builders reading their own tag, or naming a type their dependency never exports, keep their stated shape
-- Row [03] -> functions taking `$` stay top-level `function` declarations in files no package entry lists
-- Row [03] -> functions a host calls by name stay what its registration reads
-- Row [04] -> constants more than one reader shares with no source stating them stay, file-private where one file reads them
-- Row [05] -> tables read by a decoded `string` keep `string` keys, as `Record.get` rejects a `string` over literal keys (TS2345)
-- Row [06] -> shapes a host or contract spells keep their fields, and recursive functions keep their stated return type
-- Row [07] -> host union discriminants (`part.type === 'Lit'` of a parser's tree) narrow through host fields, as no schema holds them
-- Row [08] -> guards over a host class (`instanceof indesign.Enumerator`) stay where no `Predicate` member tests the class
-- Row [09] -> host values no schema decodes (callback arguments a host passes) keep `??` at their one read
-- Row [11] -> finalizer cleanup and best-effort steps logged through `Effect.ignore(effect, { log })` stay
-- Row [12] -> generators at the `max-nested-callbacks` limit keep curried members or generator statements, neither adding a level
-- Row [13] -> validate follows `$` into functions imported from the module's own files, so wiring moves out of entry files with no host rule broken
-- Row [14] -> a type correlating a generic key with its value, or read again by a stated shape a compiler needs, stays
+Leave imperative statements intact only at thin host-callback adapters where a foreign signature requires synchronous `void` return.
 
 ## [06]-[CHECK]
 
@@ -205,11 +130,10 @@ Checks run per pass, each command in its own background call, `<fix>` and `<chec
 ```bash
 <fix> <paths>
 <check> <paths>
-claude plugin validate <plugin build> --json
+<host validator over a fresh build>
 ```
 
-- Scope: repository-wide knip and jscpd stay out of pass checks, as they report findings outside pass paths
-- Manifest: `<paths>` holding `package.json` or `pnpm-lock.yaml` -> repository-wide checks run too
-- Plugin: Claude Code plugin or a library it bundles in `<paths>` -> validator over `<plugin build>`, the plugin's fresh build folder
-- Validate: `.success` holds the result, and each error prints a `message` naming bundle chunk and broken rule
-- Other host -> validator its host skill names (`adobe:coding`)
+- Scope: repository-wide checks (clone and unused-export scans) stay out of pass checks, as they report findings outside pass paths
+- Build: `<check>` runs formatting, linting, typechecking, and tests over each project a change reaches, dependents included
+- Manifest: `<paths>` holding `package.json`, `tsconfig*.json`, or lockfiles -> run repository-wide checks
+- Host: host-targeted code in `<paths>` -> run the host validator over a fresh build
