@@ -11,7 +11,7 @@ vi.mock(import('node:path'), async (actual) => {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const nested = Record.mapKeys({ ...tree, 'CMakePresets.json': presets({ default: {} }, {}, false) }, (file) => posix.join('nested/proj', file));
+const nested = Record.mapKeys({ ...tree, 'CMakePresets.json': presets({ default: {} }) }, (file) => posix.join('nested/proj', file));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

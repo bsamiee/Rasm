@@ -10,7 +10,7 @@ import { it as nx, replacePath, targetOptions } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
-import { configuredGraph, configureTrees, hostToolchain, presets, tree } from '#/fixtures';
+import { configuredGraph, configureTrees, presets, tree } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -71,8 +71,8 @@ describe('inferred projects', () => {
         const conditioned = JSON.stringify({
             version: 10,
             configurePresets: [
-                { name: 'portable', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}', cacheVariables: hostToolchain() },
-                { name: 'host-only', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}', condition: { type: 'equals', lhs: '${hostSystemName}', rhs: host }, cacheVariables: { ...hostToolchain(), FIXTURE_EXAMPLES: true } },
+                { name: 'portable', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}' },
+                { name: 'host-only', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}', condition: { type: 'equals', lhs: '${hostSystemName}', rhs: host }, cacheVariables: { FIXTURE_EXAMPLES: true } },
             ],
         });
         const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': conditioned }));
@@ -177,8 +177,8 @@ describe('graph cache', () => {
         const envPresets = JSON.stringify({
             version: 10,
             configurePresets: [
-                { name: 'variant', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}-$env{FIXTURE_VARIANT}', cacheVariables: hostToolchain() },
-                { name: 'temporary', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}', cacheVariables: { ...hostToolchain(), FIXTURE_EXAMPLES: true } },
+                { name: 'variant', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}-$env{FIXTURE_VARIANT}' },
+                { name: 'temporary', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}', cacheVariables: { FIXTURE_EXAMPLES: true } },
             ],
         });
         const first = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': envPresets }));

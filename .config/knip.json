@@ -3,7 +3,7 @@
     "exclude": ["catalog"],
     "treatConfigHintsAsErrors": true,
     "treatTagHintsAsErrors": true,
-    "ignoreBinaries": ["cmake", "make", "uv"],
+    "ignoreBinaries": ["make", "uv"],
     "ignoreDependencies": ["@effect/language-service", "adobe", "claude-code", "indesign-uxp-types"],
     "cycles": { "dynamicImports": true },
     "rules": { "cycles": "error" },

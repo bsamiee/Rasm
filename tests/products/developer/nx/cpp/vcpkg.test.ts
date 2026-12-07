@@ -1,3 +1,4 @@
+import { arch } from 'node:os';
 import { join } from 'node:path';
 import { it, outputs } from '@rasm/testing/nx';
 import { Schema } from 'effect';
@@ -52,7 +53,7 @@ describe('vcpkg overlay ports', () => {
         vi.stubEnv('VCPKG_DISABLE_METRICS', '1');
         const files = {
             ...ported({ VCPKG_TARGET_TRIPLET: 'custom', VCPKG_HOST_TRIPLET: 'custom' }, { configuration: { 'overlay-ports': ['ports'], 'overlay-triplets': ['triplets'] } }),
-            'triplets/custom.cmake': '# include(unused.cmake)\nset(VCPKG_TARGET_ARCHITECTURE arm64)\nset(VCPKG_CRT_LINKAGE dynamic)\nset(VCPKG_LIBRARY_LINKAGE static)\nif(NOT CMAKE_HOST_WIN32)\n    set(VCPKG_CMAKE_SYSTEM_NAME "${CMAKE_HOST_SYSTEM_NAME}")\nendif()\n',
+            'triplets/custom.cmake': `# include(unused.cmake)\nset(VCPKG_TARGET_ARCHITECTURE ${arch()})\nset(VCPKG_CRT_LINKAGE dynamic)\nset(VCPKG_LIBRARY_LINKAGE static)\nif(NOT CMAKE_HOST_WIN32)\n    set(VCPKG_CMAKE_SYSTEM_NAME "\${CMAKE_HOST_SYSTEM_NAME}")\nendif()\n`,
             'triplets/unused.cmake': 'set(VCPKG_TARGET_ARCHITECTURE x64)\nset(VCPKG_CRT_LINKAGE dynamic)\nset(VCPKG_LIBRARY_LINKAGE static)\nif(NOT CMAKE_HOST_WIN32)\n    set(VCPKG_CMAKE_SYSTEM_NAME "${CMAKE_HOST_SYSTEM_NAME}")\nendif()\n',
             'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(Fixture LANGUAGES CXX)\nadd_subdirectory(app)\n',
             'app/CMakeLists.txt': 'project(fixture_app LANGUAGES CXX)\nfind_package(fixture_port CONFIG REQUIRED)\nadd_executable(fixture_app main.cpp)\ntarget_link_libraries(fixture_app PRIVATE fixture_port::fixture_port)\n',
