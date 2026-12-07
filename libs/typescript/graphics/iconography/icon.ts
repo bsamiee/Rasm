@@ -1,4 +1,4 @@
-import { Array, Effect, FileSystem, Function, Order, Path, Schema } from 'effect';
+import { Array, Boolean, Effect, FileSystem, Function, Order, Path, Schema } from 'effect';
 import { IconographyError } from '#/error';
 import { Master } from '#/master';
 
@@ -55,16 +55,19 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
     static readonly resolve = (source: Master | Icon, targetWidth?: number): Master => (isMaster(source) ? source : source.select(targetWidth));
 
     select(targetWidth?: number): Master {
-        if (targetWidth === undefined || targetWidth === Number.POSITIVE_INFINITY) {
-            return this.largest;
-        }
-        const fitting = this.masters.filter(({ size: { width } }) => width <= targetWidth);
-        return Array.isArrayNonEmpty(fitting)
-            ? Array.max(
-                  fitting,
-                  Order.mapInput(Order.Tuple([Order.Number, Order.Number]), ({ size: { width } }) => [Math.floor(targetWidth / width) * width, width] as const),
-              )
-            : this.smallest;
+        return Boolean.match(targetWidth === undefined || targetWidth === Number.POSITIVE_INFINITY, {
+            onTrue: () => this.largest,
+            onFalse: () => {
+                const limit = targetWidth ?? 0;
+                const fitting = this.masters.filter(({ size: { width } }) => width <= limit);
+                return Array.isArrayNonEmpty(fitting)
+                    ? Array.max(
+                          fitting,
+                          Order.mapInput(Order.Tuple([Order.Number, Order.Number]), ({ size: { width } }) => [Math.floor(limit / width) * width, width] as const),
+                      )
+                    : this.smallest;
+            },
+        });
     }
 }
 

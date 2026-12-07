@@ -1,12 +1,13 @@
 import { assert, describe, it, layer as withLayer } from '@effect/vitest';
 import { Frame } from '@rasm/iconography/frame';
-import { Icns } from '@rasm/iconography/icns';
-import { Ico } from '@rasm/iconography/ico';
 import { Master } from '@rasm/iconography/master';
-import { Renderer } from '@rasm/iconography/renderer';
+import { Icns } from '@rasm/iconography/node/icns';
+import { Ico } from '@rasm/iconography/node/ico';
+import { Renderer } from '@rasm/iconography/node/renderer';
 import { Sprite } from '@rasm/iconography/sprite';
 import { Box } from '@rasm/vector/box';
-import { Array, Effect, Option, Stream } from 'effect';
+import { Array, Effect, Layer, Option, Stream } from 'effect';
+import { Digest } from 'effect/crypto';
 import { Xml } from 'effect/encoding';
 import { decode as decodePngBytes } from 'fast-png';
 
@@ -76,7 +77,7 @@ const buildBmpIco = (entries: readonly { readonly width: number; readonly height
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-withLayer(Renderer.layer, { excludeTestServices: true })('Containers', (live) => {
+withLayer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices: true })('Containers', (live) => {
     live.effect(
         'round-trips PNG and 24/32-bit BMP-in-ICO, emits ICNS TOC, and rejects corrupt containers',
         Effect.fnUntraced(function* () {
@@ -210,6 +211,6 @@ describe(Sprite, () => {
 
             const [empty, badPrefix] = yield* Effect.all([Effect.flip(Sprite.build({})), Effect.flip(Sprite.build({ star: a }, { prefix: '1bad' }))]);
             assert.deepStrictEqual([empty.reason._tag, badPrefix.reason._tag], ['Unsupported', 'Unsupported']);
-        }),
+        }, Effect.provide(Digest.layerWebCrypto)),
     );
 });

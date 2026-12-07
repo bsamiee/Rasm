@@ -2,8 +2,10 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, layer as withLayer } from '@effect/vitest';
 import { Icon } from '@rasm/iconography/icon';
 import { Master } from '@rasm/iconography/master';
+import { Catalog } from '@rasm/iconography/node/catalog';
 import { Box } from '@rasm/vector/box';
-import { Effect, FileSystem, Option, Path } from 'effect';
+import { Effect, FileSystem, Layer, Option, Path } from 'effect';
+import { Digest } from 'effect/crypto';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,7 +17,7 @@ const sizedSvg = (width: number, height = width) => `<svg xmlns="http://www.w3.o
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-withLayer(layer, { excludeTestServices: true })('Master & Icon', (live) => {
+withLayer(Layer.merge(layer, Digest.layerWebCrypto), { excludeTestServices: true })('Master & Icon', (live) => {
     live.effect(
         'parses, audits exact SVG events, normalizes to currentColor, emits CSS masks, and resolves directory icons with sourcePath',
         Effect.fnUntraced(function* () {
@@ -93,6 +95,10 @@ withLayer(layer, { excludeTestServices: true })('Master & Icon', (live) => {
             );
             const badStem = yield* Effect.flip(Icon.fromDirectory(dir, '../escape'));
             assert.strictEqual(badStem.reason._tag, 'Unsupported');
+            const catalog = yield* Catalog.fromDirectory(dir);
+            assert.deepStrictEqual(catalog.names, ['icon+1', 'linked-source']);
+            const catalogSprite = yield* catalog.sprite({ names: ['linked-source'], prefix: 'cat-' });
+            assert.strictEqual(Option.getOrUndefined(catalogSprite.href('linked-source')), '#cat-linked-source');
         }),
     );
 });

@@ -1,7 +1,7 @@
 import type { Color } from '@rasm/color/color';
 import { Box } from '@rasm/vector/box';
 import { Transform } from '@rasm/vector/transform';
-import { Array, Cache, Context, Duration, Effect, Exit, Layer, Option, Record, Schema, Stream } from 'effect';
+import { Array, Boolean, Cache, Context, Duration, Effect, Exit, Function, Layer, Number, Option, Record, Schema, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
 import { resvg, tiny_skia, usvg } from 'resvg-napi';
 import { optimize, type PluginConfig } from 'svgo';
@@ -22,7 +22,7 @@ const decodePar = Schema.decodeUnknownOption(Transform.PreserveAspectRatio);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Renderer extends Context.Service<Renderer>()('@rasm/iconography/renderer', {
+class Renderer extends Context.Service<Renderer>()('@rasm/iconography/node/renderer', {
     make: Effect.gen(function* () {
         const bboxCache = yield* Cache.makeWith(({ master, theme }: { readonly master: Master; readonly theme: Option.Option<Theme> }) => acquireTree(master, Option.getOrUndefined(theme), undefined).pipe(Effect.map(readInkBounds), Effect.scoped), {
             capacity: 256,
@@ -84,33 +84,41 @@ const readInkBounds = (tree: usvg.Tree): Option.Option<Box> => {
     return rect === null ? Option.none() : Option.some(Box.of(rect.x(), rect.y(), rect.width(), rect.height()));
 };
 
+const clampByte = Number.clamp({ minimum: 0, maximum: 255 });
+
 const fillBackground = (pixmap: tiny_skia.Pixmap, background: Option.Option<Color>) => {
-    if (Option.isNone(background)) {
-        return;
-    }
-    const srgb = background.value.to('srgb');
-    const alpha = Math.round((srgb.alpha ?? 1) * 255);
-    if (alpha <= 0) {
-        return;
-    }
-    const [r, g, b] = srgb.coords.map((channel) => Math.max(0, Math.min(255, Math.round((channel ?? 0) * 255))));
-    using color = tiny_skia.Color.fromRgba8(r ?? 0, g ?? 0, b ?? 0, alpha);
-    pixmap.fill(color);
+    Option.match(background, {
+        onNone: Function.constVoid,
+        onSome: (bg) => {
+            const srgb = bg.to('srgb');
+            const alpha = Math.round((srgb.alpha ?? 1) * 255);
+            Boolean.match(alpha > 0, {
+                onFalse: Function.constVoid,
+                onTrue: () => {
+                    const [r, g, b] = srgb.coords.map((channel) => clampByte(Math.round((channel ?? 0) * 255)));
+                    using color = tiny_skia.Color.fromRgba8(r ?? 0, g ?? 0, b ?? 0, alpha);
+                    pixmap.fill(color);
+                },
+            });
+        },
+    });
 };
 
 const renderSvg = Effect.fn('Renderer.svg')(function* (source: Master | Icon, options?: { readonly theme?: Theme; readonly frame?: Frame; readonly optimize?: boolean }) {
     const { frame, master, subject } = selectMaster(source, options?.frame);
     const optimizeFlag = options?.optimize === true;
-    if (frame._tag === 'Intrinsic' && options?.theme === undefined) {
-        return optimizeFlag ? yield* optimizeSvg(master.source, subject, false) : master.source;
-    }
-    const tree = yield* acquireTree(master, options?.theme, undefined);
-    const svg = yield* Effect.tryPromise({
-        try: (signal) => tree.toStringAsync(undefined, signal),
-        catch: IconographyError.of({ _tag: 'Render', tool: 'resvg' }, subject),
+    return yield* Boolean.match(frame._tag === 'Intrinsic' && options?.theme === undefined, {
+        onTrue: () => (optimizeFlag ? optimizeSvg(master.source, subject, false) : Effect.succeed(master.source)),
+        onFalse: Effect.fnUntraced(function* () {
+            const tree = yield* acquireTree(master, options?.theme, undefined);
+            const svg = yield* Effect.tryPromise({
+                try: (signal) => tree.toStringAsync(undefined, signal),
+                catch: IconographyError.of({ _tag: 'Render', tool: 'resvg' }, subject),
+            });
+            const framed = frame._tag === 'Intrinsic' ? svg : yield* rewriteSvg(svg, subject, { viewport: Frame.viewport(frame, readTreeSize(tree), frame._tag === 'OpticalPad' ? readInkBounds(tree) : Option.none()) });
+            return optimizeFlag ? yield* optimizeSvg(framed, subject, false) : framed;
+        }),
     });
-    const framed = frame._tag === 'Intrinsic' ? svg : yield* rewriteSvg(svg, subject, { viewport: Frame.viewport(frame, readTreeSize(tree), frame._tag === 'OpticalPad' ? readInkBounds(tree) : Option.none()) });
-    return optimizeFlag ? yield* optimizeSvg(framed, subject, false) : framed;
 }, Effect.scoped);
 
 const renderPixmap = Effect.fnUntraced(function* (source: Master | Icon, options?: { readonly theme?: Theme; readonly frame?: Frame; readonly dpi?: number }) {
@@ -187,27 +195,30 @@ const projectToViewBox = (rect: Box, master: Master, rawPar?: string) => {
     return { viewBox: projected, preserveNone: par === 'none' };
 };
 
-const buildBackgroundRect = (prefix: string, viewBox: Box, background: Option.Option<Color>): readonly Xml.Element[] => {
-    if (Option.isNone(background) || background.value.alpha === 0) {
-        return [];
-    }
-    const srgb = background.value.to('srgb');
-    return [
-        {
-            name: `${prefix}rect`,
-            attributes: {
-                x: String(viewBox.x),
-                y: String(viewBox.y),
-                width: String(viewBox.width),
-                height: String(viewBox.height),
-                style: `fill:${srgb.withAlpha(1).toHex({ collapse: false })};fill-opacity:${srgb.alpha ?? 1};stroke:none`,
+const buildBackgroundRect = (prefix: string, viewBox: Box, background: Option.Option<Color>): readonly Xml.Element[] =>
+    Option.filter(background, (bg) => bg.alpha !== 0).pipe(
+        Option.match({
+            onNone: Array.empty<Xml.Element>,
+            onSome: (bg) => {
+                const srgb = bg.to('srgb');
+                return [
+                    {
+                        name: `${prefix}rect`,
+                        attributes: {
+                            x: String(viewBox.x),
+                            y: String(viewBox.y),
+                            width: String(viewBox.width),
+                            height: String(viewBox.height),
+                            style: `fill:${srgb.withAlpha(1).toHex({ collapse: false })};fill-opacity:${srgb.alpha ?? 1};stroke:none`,
+                        },
+                        children: [],
+                    },
+                ];
             },
-            children: [],
-        },
-    ];
-};
+        }),
+    );
 
-const applyViewport = (attributes: Readonly<Record<string, string>>, prefix: string, viewport: ReturnType<typeof Frame.viewport> & { readonly projectFrom?: Master }) => {
+const applyViewport = (attributes: Record.ReadonlyRecord<string, string>, prefix: string, viewport: ReturnType<typeof Frame.viewport> & { readonly projectFrom?: Master }) => {
     const { viewBox, preserveNone } = viewport.projectFrom === undefined ? { viewBox: viewport.viewBox, preserveNone: false } : projectToViewBox(viewport.viewBox, viewport.projectFrom, attributes['preserveAspectRatio']);
     const base = preserveNone ? attributes : Record.filter(attributes, (_, key) => key !== 'preserveAspectRatio');
     return {

@@ -2,10 +2,11 @@ import { assert, describe, it, layer as withLayer } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { Frame } from '@rasm/iconography/frame';
 import { Master } from '@rasm/iconography/master';
-import { Renderer } from '@rasm/iconography/renderer';
+import { Renderer } from '@rasm/iconography/node/renderer';
 import { Theme } from '@rasm/iconography/theme';
 import { Box } from '@rasm/vector/box';
-import { Effect, Option, Schema } from 'effect';
+import { Effect, Layer, Option, Schema } from 'effect';
+import { Digest } from 'effect/crypto';
 import { decode as decodePngBytes } from 'fast-png';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -62,7 +63,7 @@ describe('Theme & Frame', () => {
     );
 });
 
-withLayer(Renderer.layer, { excludeTestServices: true })('Renderer', (live) => {
+withLayer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices: true })('Renderer', (live) => {
     live.effect(
         'measures, rasterizes straight RGBA/ARGB in-process via resvg-napi, scales DPI, and projects preserveAspectRatio',
         Effect.fnUntraced(function* () {
