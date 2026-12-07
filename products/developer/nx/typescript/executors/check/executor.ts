@@ -3,21 +3,21 @@ import { availableParallelism } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { env } from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { Worker } from 'node:worker_threads';
 import { type ExecutorContext, type ProjectGraphProjectNode, readJsonFile, type TaskGraph } from '@nx/devkit';
 import type { BatchExecutorTaskResult } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
+import { evaluate } from '@rasm/nx/worker';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Clock, Effect, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Clock, Effect, Number, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type BatchLintExecutor = (taskGraph: TaskGraph, inputs: Readonly<Record<string, Record<string, unknown>>>, overrides: Record<string, unknown>, context: ExecutorContext) => AsyncIterable<BatchExecutorTaskResult>;
+type BatchLintExecutor = (taskGraph: TaskGraph, inputs: Record.ReadonlyRecord<string, Record<string, unknown>>, overrides: Record<string, unknown>, context: ExecutorContext) => AsyncIterable<BatchExecutorTaskResult>;
 
 interface CheckTask {
     readonly id: string;
-    readonly options: typeof CheckOptions.Type & { readonly __unparsed__: readonly string[] };
+    readonly options: CheckOptions & { readonly __unparsed__: readonly string[] };
     readonly project: ProjectGraphProjectNode;
 }
 
@@ -25,19 +25,6 @@ interface SubcheckOutcome {
     readonly success: boolean;
     readonly output: string;
 }
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const OXLINT_WORKER_SOURCE = `
-import { parentPort, workerData } from 'node:worker_threads';
-const { batchUrl, taskGraph, inputs, root } = workerData;
-const { default: batchLint } = await import(batchUrl);
-if (typeof batchLint !== 'function') {
-    throw new Error(\`\${batchUrl} exports no default batch lint executor\`);
-}
-const results = await Array.fromAsync(batchLint(taskGraph, inputs, {}, { root }));
-parentPort?.postMessage(results);
-`;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -59,18 +46,32 @@ const KnipOptions = Schema.Struct({
     workspaces: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 
-const CheckOptions = Schema.Struct({
-    oxlint: OxlintOptions.pipe(Schema.optionalKey).annotate({ description: 'Oxlint options forwarded to @nx/oxlint in one batched process across all tasks' }),
-    tsc: TscOptions.pipe(Schema.optionalKey).annotate({ description: 'TypeScript noEmit type-checking commands run for projects without a build target' }),
-    publint: Schema.Boolean.annotate({ description: 'Lints the packed tarball against package.json with publint --strict', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-    knip: KnipOptions.pipe(Schema.optionalKey).annotate({ description: 'Workspace-wide unused files, exports, and dependencies check via knip' }),
-}).annotate({
-    description: 'Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, and knip workspace checks',
-});
+class CheckOptions extends Schema.Opaque<CheckOptions>()(
+    Schema.Struct({
+        oxlint: OxlintOptions.pipe(Schema.optionalKey).annotate({ description: 'Oxlint options forwarded to @nx/oxlint in one batched process across all tasks' }),
+        tsc: TscOptions.pipe(Schema.optionalKey).annotate({ description: 'TypeScript noEmit type-checking commands run for projects without a build target' }),
+        publint: Schema.Boolean.annotate({ description: 'Lints the packed tarball against package.json with publint --strict', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+        knip: KnipOptions.pipe(Schema.optionalKey).annotate({ description: 'Workspace-wide unused files, exports, and dependencies check via knip' }),
+    }).annotate({
+        description: 'Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, and knip workspace checks',
+    }),
+) {}
+
+const BatchResults = Schema.Array(
+    Schema.Struct({
+        task: Schema.String,
+        result: Schema.Struct({
+            success: Schema.Boolean,
+            terminalOutput: Schema.String,
+            startTime: Schema.Finite,
+            endTime: Schema.Finite,
+        }),
+    }),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const withLocalBins = (workspaceRoot: string, cwd: string): Readonly<Record<string, string>> => ({
+const withLocalBins = (workspaceRoot: string, cwd: string): Record.ReadonlyRecord<string, string> => ({
     PATH: [join(cwd, 'node_modules', '.bin'), join(workspaceRoot, 'node_modules', '.bin'), env['PATH'] ?? env['Path'] ?? ''].filter(String.isNonEmpty).join(delimiter),
 });
 
@@ -89,21 +90,20 @@ const resolveBatchLintUrl = Effect.fnUntraced(function* (workspaceRoot: string) 
     return pathToFileURL(resolve(dirname(manifestPath), target.endsWith('.js') ? target : `${target}.js`)).href;
 });
 
-const runOxlintInWorker = Effect.fnUntraced(function* (batchUrl: string, taskGraph: TaskGraph, inputs: Readonly<Record<string, Record<string, unknown>>>, root: string) {
-    const worker = yield* Effect.acquireDisposable(Effect.sync(() => new Worker(OXLINT_WORKER_SOURCE, { eval: true, workerData: { batchUrl, taskGraph, inputs, root } })));
-    return yield* Effect.callback<readonly BatchExecutorTaskResult[], Cause.UnknownError>((resume) => {
-        const settle = (outcome: Effect.Effect<readonly BatchExecutorTaskResult[], Cause.UnknownError>) => {
-            worker.removeAllListeners();
-            resume(outcome);
-        };
-        worker.once('message', (results: readonly BatchExecutorTaskResult[]) => settle(Effect.succeed(results)));
-        worker.once('error', (cause: Error) => new Cause.UnknownError(cause, '@nx/oxlint worker execution failed').pipe(Effect.fail, settle));
-        worker.once('exit', (code: number) => new Cause.UnknownError(code, `@nx/oxlint worker exited with code ${code}`).pipe(Effect.fail, settle));
-        return Effect.sync(() => {
-            worker.removeAllListeners();
-        });
+const runOxlintInWorker = (batchUrl: string, taskGraph: TaskGraph, inputs: Record.ReadonlyRecord<string, Record<string, unknown>>, root: string) =>
+    evaluate.once(new URL(import.meta.resolve('#/executors/check/worker')), { batchUrl, taskGraph, inputs, root }, '@nx/oxlint worker execution failed').pipe(Effect.flatMap(Schema.decodeUnknownEffect(BatchResults)));
+
+const runOxlintInProcess = Effect.fnUntraced(function* (batchUrl: string, taskGraph: TaskGraph, inputs: Record.ReadonlyRecord<string, Record<string, unknown>>, context: ExecutorContext) {
+    const loaded = yield* Effect.tryPromise({
+        try: (): Promise<{ readonly default?: BatchLintExecutor }> => import(batchUrl),
+        catch: (cause) => new Cause.UnknownError(cause, `${batchUrl} could not be imported from @nx/oxlint`),
     });
-}, Effect.scoped);
+    const batchLint = yield* Effect.fromNullishOr(loaded.default).pipe(Effect.mapError(() => new Cause.NoSuchElementError(`${batchUrl} exports no default batch lint executor`)));
+    return yield* Effect.tryPromise({
+        try: () => globalThis.Array.fromAsync(batchLint(taskGraph, inputs, {}, context)),
+        catch: (cause) => new Cause.UnknownError(cause, '@nx/oxlint batch execution failed'),
+    });
+});
 
 const runCaptured = (argv: Array.NonEmptyReadonlyArray<string>, cwd: string, workspaceRoot: string) =>
     run(argv, { cwd, env: withLocalBins(workspaceRoot, cwd) }).pipe(
@@ -111,11 +111,7 @@ const runCaptured = (argv: Array.NonEmptyReadonlyArray<string>, cwd: string, wor
         Effect.catchTag('ExitError', ({ stdout, stderr }) => Effect.succeed<SubcheckOutcome>({ success: false, output: [stdout, stderr].filter(String.isNonEmpty).join('\n') })),
     );
 
-const runOxlintBatch = Effect.fnUntraced(function* (tasks: readonly CheckTask[], context: ExecutorContext, offThread: boolean) {
-    const lintTasks = tasks.filter(({ options }) => options.oxlint !== undefined);
-    if (lintTasks.length === 0) {
-        return new Map<string, BatchExecutorTaskResult['result']>();
-    }
+const executeOxlintBatch = Effect.fnUntraced(function* (lintTasks: Array.NonEmptyReadonlyArray<CheckTask>, context: ExecutorContext, offThread: boolean) {
     const batchUrl = yield* resolveBatchLintUrl(context.root);
     const taskGraph: TaskGraph = {
         roots: lintTasks.map(Struct.get('id')),
@@ -124,27 +120,25 @@ const runOxlintBatch = Effect.fnUntraced(function* (tasks: readonly CheckTask[],
         continuousDependencies: Record.fromEntries(lintTasks.map(({ id }) => [id, []])),
     };
     const inputs = Record.fromEntries(lintTasks.map(({ id, options }) => [id, { ...options.oxlint, ...(options.__unparsed__.length > 0 && { __unparsed__: [...options.__unparsed__] }) }]));
-    if (offThread) {
-        return new Map((yield* runOxlintInWorker(batchUrl, taskGraph, inputs, context.root)).map(({ task, result }) => [task, result] as const));
-    }
-    const loaded = yield* Effect.tryPromise({
-        try: (): Promise<{ readonly default?: BatchLintExecutor }> => import(batchUrl),
-        catch: (cause) => new Cause.UnknownError(cause, `${batchUrl} could not be imported from @nx/oxlint`),
-    });
-    const batchLint = yield* Effect.fromNullishOr(loaded.default).pipe(Effect.mapError(() => new Cause.NoSuchElementError(`${batchUrl} exports no default batch lint executor`)));
-    const results = yield* Effect.tryPromise({
-        try: () => globalThis.Array.fromAsync(batchLint(taskGraph, inputs, {}, context)),
-        catch: (cause) => new Cause.UnknownError(cause, '@nx/oxlint batch execution failed'),
-    });
+    const results = yield* offThread ? runOxlintInWorker(batchUrl, taskGraph, inputs, context.root) : runOxlintInProcess(batchUrl, taskGraph, inputs, context);
     return new Map(results.map(({ task, result }) => [task, result] as const));
 });
+
+const runOxlintBatch = (tasks: readonly CheckTask[], context: ExecutorContext, offThread: boolean) =>
+    Array.match(
+        tasks.filter(({ options }) => options.oxlint !== undefined),
+        {
+            onEmpty: () => Effect.succeed(new Map<string, BatchExecutorTaskResult['result']>()),
+            onNonEmpty: (lintTasks) => executeOxlintBatch(lintTasks, context, offThread),
+        },
+    );
 
 const runTaskSubchecks = Effect.fnUntraced(function* ({ options, project }: CheckTask, workspaceRoot: string) {
     const projectDir = resolve(workspaceRoot, project.data.root);
     const startTime = yield* Clock.currentTimeMillis;
-    const activeCount = Number(options.oxlint !== undefined) + Number(options.tsc !== undefined) + Number(options.publint) + Number(options.knip !== undefined);
+    const activeCount = globalThis.Number(options.oxlint !== undefined) + globalThis.Number(options.tsc !== undefined) + globalThis.Number(options.publint) + globalThis.Number(options.knip !== undefined);
     const passthrough = activeCount === 1 ? options.__unparsed__ : [];
-    const checks: readonly Effect.Effect<readonly SubcheckOutcome[], Cause.UnknownError | Error, Effect.Services<ReturnType<typeof runCaptured>>>[] = [
+    const checks = [
         ...(options.tsc === undefined
             ? []
             : [
@@ -171,15 +165,15 @@ const combineResult = (id: string, lint: BatchExecutorTaskResult['result'] | und
         result: {
             success: (lint?.success ?? true) && outcomes.every(Struct.get('success')),
             terminalOutput: [lint?.terminalOutput ?? '', ...outcomes.map(Struct.get('output'))].filter(String.isNonEmpty).join('\n'),
-            startTime: starts.length > 0 ? Math.min(...starts) : fallbackNow,
-            endTime: ends.length > 0 ? Math.max(...ends) : fallbackNow,
+            startTime: Array.match(starts, { onEmpty: () => fallbackNow, onNonEmpty: Array.min(Number.Order) }),
+            endTime: Array.match(ends, { onEmpty: () => fallbackNow, onNonEmpty: Array.max(Number.Order) }),
         },
     };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor.batch(CheckOptions, (tasks, context) =>
+const checkTypescript = executor.batch(CheckOptions, (tasks, context) =>
     Stream.unwrap(
         Effect.gen(function* () {
             const hasSubchecks = tasks.some(({ options }) => options.tsc !== undefined || options.publint || options.knip !== undefined);
@@ -199,4 +193,4 @@ const execute = executor.batch(CheckOptions, (tasks, context) =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { checkTypescript };

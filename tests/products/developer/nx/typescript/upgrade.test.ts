@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-typescript';
-import { execute } from '@rasm/nx-typescript/executors/upgrade';
+import { upgradeTypescript } from '@rasm/nx-typescript/executors/upgrade';
 import { it, prependPath } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 
@@ -49,7 +49,7 @@ describe('upgrade pins', () => {
         const catalog = `packages: []\ncatalog:\n    ${name}: ${pin}\n`;
         const graph = await workspace.write({ ...PNPM, 'pnpm-workspace.yaml': catalog, ...published(name, { tags, time }) }).graph(plugin);
 
-        const { success } = await workspace.execute(execute, graph, 'root', 'upgrade--pnpm');
+        const { success } = await workspace.execute(upgradeTypescript, graph, 'root', 'upgrade--pnpm');
 
         expect([success, readFileSync(join(workspace.root, 'pnpm-workspace.yaml'), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, catalog, []]);
     });
@@ -63,7 +63,7 @@ describe('upgrade lock steps', () => {
         prependPath(join(workspace.root, '.bin'), answering(workspace.root, manager, 'npm'));
         const graph = await workspace.write({ ...files, ...published('@floating-ui/dom', PACKAGE_VERSIONS) }).graph(plugin);
 
-        const { success } = await workspace.execute(execute, graph, 'root', `upgrade--${manager}`);
+        const { success } = await workspace.execute(upgradeTypescript, graph, 'root', `upgrade--${manager}`);
 
         expect([success, readFileSync(join(workspace.root, file), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, text, commands]);
     });

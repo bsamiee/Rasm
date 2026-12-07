@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { readJsonFile } from '@nx/devkit';
 import { getCatalogManager } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
-import { run as runProcess } from '@rasm/process/run';
+import { run } from '@rasm/process/run';
 import { Array, Boolean, Cause, Console, DateTime, Effect, FileSystem, Filter, Match, Option, Order, Predicate, Record, Result, Schema, SemVer } from 'effect';
 import npa from 'npm-package-arg';
 import { fetchRegistryMetadata } from 'nx/src/utils/min-release-age/packument';
@@ -21,7 +21,7 @@ interface Pin {
     readonly version: SemVer.SemVer;
     readonly spelled: string;
 }
-type Bounds = Readonly<Record<string, readonly (readonly [tag: string, version: string])[]>>;
+type Bounds = Record.ReadonlyRecord<string, readonly (readonly [tag: string, version: string])[]>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ const read = (map: CST.Token | undefined) => {
     return items.flatMap(({ key, value }) => (value === undefined ? [] : Array.fromNullishOr(CST.resolveAsScalar(key)).map(({ value: name }) => ({ name, token: value }))));
 };
 
-const select = (token: CST.Token | undefined): ReturnType<typeof read> =>
+const select = (token: CST.Token | undefined): readonly { readonly name: string; readonly token: CST.Token }[] =>
     token?.type === 'document'
         ? select(token.value)
         : read(token).flatMap((section) =>
@@ -53,14 +53,14 @@ const releases = (registry: string) => Effect.tryPromise({ try: () => fetchRegis
 
 const manifest = (registry: string, version: string) => Effect.tryPromise({ try: () => packageRegistryView(registry, version, ['deprecated', 'dependencies', 'version', '--json']), catch: unanswered(`${registry}@${version}`) }).pipe(Effect.map(parseRegistryViewJson), Effect.flatMap(Schema.decodeUnknownEffect(Release)));
 
-const siblings = (dependencies: Readonly<Record<string, string>>, seen: ReadonlySet<string>) =>
+const siblings = (dependencies: Record.ReadonlyRecord<string, string>, seen: ReadonlySet<string>) =>
     Record.toEntries(dependencies).flatMap(([name, spec]) => {
         const parsed = npa.resolve(name, spec);
         const { type, name: registry, fetchSpec: version } = parsed.type === 'alias' ? parsed.subSpec : parsed;
         return type === 'version' && registry !== null && version !== null && !seen.has(registry) ? [{ registry, version, seen: new Set([...seen, registry]) }] : [];
     });
 
-const complete = (dependencies: Readonly<Record<string, string>>, seen: ReadonlySet<string>): Effect.Effect<boolean, Cause.UnknownError | Schema.SchemaError> => Effect.map(Effect.forEach(siblings(dependencies, seen), released, { concurrency: 'unbounded' }), Boolean.every);
+const complete = (dependencies: Record.ReadonlyRecord<string, string>, seen: ReadonlySet<string>): Effect.Effect<boolean, Cause.UnknownError | Schema.SchemaError> => Effect.map(Effect.forEach(siblings(dependencies, seen), released, { concurrency: 'unbounded' }), Boolean.every);
 
 const released = Effect.fnUntraced(function* ({ registry, version, seen }: { readonly registry: string; readonly version: string; readonly seen: ReadonlySet<string> }) {
     const { time } = yield* releases(registry);
@@ -95,7 +95,7 @@ const advance = Effect.fnUntraced(function* (pins: readonly Pin[], bounds: Bound
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(
+const upgradeTypescript = executor(
     Schema.Struct({
         dryRun: Schema.Boolean.annotate({ description: 'Default from NX_DRY_RUN' }).pipe(Schema.optionalKey),
         lock: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Commands run in order from the workspace root once a pin moves' }),
@@ -117,9 +117,9 @@ const execute = executor(
                     const document = yield* Effect.try({
                         try: () => {
                             const { resolve } = createRequire(createRequire(join(root, 'package.json')).resolve(`${owner}/package.json`));
-                            const { optionalDependencies = {} } = readJsonFile<{ readonly optionalDependencies?: object }>(resolve('./package.json'));
+                            const { optionalDependencies = {} } = readJsonFile<{ readonly optionalDependencies?: Record.ReadonlyRecord<string, unknown> }>(resolve('./package.json'));
                             const held = Array.filterMap(
-                                [`./${file}`, ...Object.keys(optionalDependencies).map((name) => `${name}/${file}`)],
+                                [`./${file}`, ...Record.keys(optionalDependencies).map((name) => `${name}/${file}`)],
                                 Filter.try((specifier) => resolve(specifier)),
                             );
                             return readJsonFile<object>(Array.getUnsafe(held, 0));
@@ -146,15 +146,15 @@ const execute = executor(
                 }),
             ),
         );
-        const runCommands = (commands: readonly Array.NonEmptyReadonlyArray<string>[], flags: readonly string[]) => Effect.forEach(commands, (argv) => runProcess(Array.appendAll(argv, flags), { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        const executeCommands = (commands: readonly Array.NonEmptyReadonlyArray<string>[], flags: readonly string[]) => Effect.forEach(commands, (argv) => run(Array.appendAll(argv, flags), { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
         const owners = new Set(Record.values(supported).map(({ package: owner }) => owner));
         const [limited, free] = Array.partition(pinned, (row) => (Record.has(supported, row.name) ? Result.succeed(row) : Result.fail(row)));
         const freed = yield* advance(free, {}, { root, dryRun });
         const staged = Array.isReadonlyArrayNonEmpty(limited) && freed.written.some(({ name }) => owners.has(name));
-        yield* staged ? runCommands(lock, unscripted) : Effect.void;
+        yield* staged ? executeCommands(lock, unscripted) : Effect.void;
         const held = yield* advance(limited, yield* installed, { root, dryRun });
-        yield* freed.written.length + held.written.length === 0 ? Effect.void : runCommands(lock, []);
-        yield* staged ? runCommands(pending, []) : Effect.void;
+        yield* freed.written.length + held.written.length === 0 ? Effect.void : executeCommands(lock, []);
+        yield* staged ? executeCommands(pending, []) : Effect.void;
         const failures = [...freed.failures, ...held.failures];
         yield* failures.length === 0 ? Effect.void : Effect.fail(failures);
     },
@@ -162,4 +162,4 @@ const execute = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { execute };
+export { upgradeTypescript };

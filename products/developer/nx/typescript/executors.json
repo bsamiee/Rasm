@@ -1,24 +1,24 @@
 {
     "executors": {
         "build": {
-            "implementation": "./dist/executors/build/executor#execute",
+            "implementation": "./dist/executors/build/executor#buildTypescript",
             "schema": "./executors/build/schema.json",
             "description": "Removes declared stale TypeScript emit globs, then compiles one or more TypeScript programs"
         },
         "check": {
-            "implementation": "./dist/executors/check/executor#execute",
-            "batchImplementation": "./dist/executors/check/executor#execute",
+            "implementation": "./dist/executors/check/executor#checkTypescript",
+            "batchImplementation": "./dist/executors/check/executor#checkTypescript",
             "preferBatch": true,
             "schema": "./executors/check/schema.json",
             "description": "Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, and knip workspace checks"
         },
         "pack": {
-            "implementation": "./dist/executors/pack/executor#execute",
+            "implementation": "./dist/executors/pack/executor#packTypescript",
             "schema": "./executors/pack/schema.json",
             "description": "Packs a workspace package into a tarball using the workspace package manager"
         },
         "upgrade": {
-            "implementation": "./dist/executors/upgrade/executor#execute",
+            "implementation": "./dist/executors/upgrade/executor#upgradeTypescript",
             "schema": "./executors/upgrade/schema.json",
             "description": "Moves exact versions in catalogs and package manifests, npm: aliases included, to the highest undeprecated dist-tag head or supported version published since with every exactly pinned dependency published, stable before prerelease, installs without scripts once a package holding supported versions moves, moves supported-limited names against the installed packages, then runs the lock commands and the commands building what the unscripted install skipped"
         }
