@@ -24,23 +24,13 @@ class PdfError extends Schema.TaggedError<PdfError, { readonly brand: unique sym
             PdfError.make({ reason, operation, ...(cause === undefined ? {} : { cause }), message: [operation, ...Record.values<string, string | number>(reason)].join(' ') });
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
-        return SEVERITY[this.reason._tag];
+        return ({ Malformed: 'Warn', PasswordRequired: 'Info', PasswordRejected: 'Info', Engine: 'Error', Exit: 'Error' } as const satisfies Record<PdfError['reason']['_tag'], LogLevel.Severity>)[this.reason._tag];
     }
 
     override get [ErrorReporter.attributes]() {
         return { operation: this.operation, reason: this.reason._tag };
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const SEVERITY = {
-    Malformed: 'Warn',
-    PasswordRequired: 'Info',
-    PasswordRejected: 'Info',
-    Engine: 'Error',
-    Exit: 'Error',
-} as const satisfies Record<PdfError['reason']['_tag'], LogLevel.Severity>;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
