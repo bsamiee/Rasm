@@ -1,5 +1,5 @@
 import { booleanOpD, ClipType, EndType, inflatePathsD, minkowskiDiffD, minkowskiSumD, rectClipD, rectClipLinesD } from 'clipper2-ts';
-import { Array, Boolean, Match, Option, Schema, Struct } from 'effect';
+import { Array, Match, Option, Schema, Struct } from 'effect';
 import { maxAbsCoordinate } from 'flo-bezier3';
 import * as FloBoolean from 'flo-boolean';
 import type { Box } from '#/box';
@@ -19,7 +19,7 @@ type MinkowskiOperation = typeof MinkowskiOperation.Type;
 const OPERATIONS = {
     union: { clipper: ClipType.Union, flo: 'OR' },
     intersection: { clipper: ClipType.Intersection, flo: 'AND' },
-    difference: { clipper: ClipType.Difference, flo: 'AND' },
+    difference: { clipper: ClipType.Difference },
     xor: { clipper: ClipType.Xor, flo: 'XOR' },
 } as const;
 
@@ -43,6 +43,15 @@ const normalizePositive = (loops: number[][][][]): number[][][][] => normalizeNe
 
 const runFloBoolean = (operation: 'AND' | 'OR' | 'XOR', loops: number[][][][], options?: Pick<FloBoolean.SimplifyOptions, 'minLoopArea'>): Path => (loops.length === 0 || maxLoopCoordinate(loops) === 0 ? Path.empty : Path.fromBeziers(FloBoolean.boolean(operation, loops, options), true));
 
+const differenceCurves = (subject: Path, loopsA: number[][][][], loopsB: number[][][][], options?: Pick<FloBoolean.SimplifyOptions, 'minLoopArea'>): Path => {
+    const positiveA = loopsA.length === 0 || loopsB.length === 0 ? [] : normalizePositive(loopsA);
+    return Match.value({ emptyA: loopsA.length === 0, emptyB: loopsB.length === 0 }).pipe(
+        Match.when({ emptyA: true }, () => Path.empty),
+        Match.when({ emptyB: true }, () => subject),
+        Match.orElse(() => runFloBoolean('AND', [...positiveA, ...positiveA, ...normalizeNegative(loopsB)], options)),
+    );
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Region = {
@@ -63,19 +72,7 @@ const Region = {
         const loopsA = subject.toBeziers(true);
         const loopsB = clip.toBeziers(true);
         return Match.value(operation).pipe(
-            Match.when('difference', () =>
-                Boolean.match(loopsA.length === 0, {
-                    onTrue: () => Path.empty,
-                    onFalse: () =>
-                        Boolean.match(loopsB.length === 0, {
-                            onTrue: () => subject,
-                            onFalse: () => {
-                                const positiveA = normalizePositive(loopsA);
-                                return runFloBoolean('AND', [...positiveA, ...positiveA, ...normalizeNegative(loopsB)], options);
-                            },
-                        }),
-                }),
-            ),
+            Match.when('difference', () => differenceCurves(subject, loopsA, loopsB, options)),
             Match.when('intersection', () => (loopsA.length === 0 || loopsB.length === 0 ? Path.empty : runFloBoolean('AND', [...normalizePositive(loopsA), ...normalizePositive(loopsB)], options))),
             Match.orElse((kind) => runFloBoolean(OPERATIONS[kind].flo, [...normalizePositive(loopsA), ...normalizePositive(loopsB)], options)),
         );

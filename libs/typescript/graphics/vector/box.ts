@@ -1,4 +1,4 @@
-import { Boolean, Number, Option, Result, Schema, Struct } from 'effect';
+import { Number, Option, Result, Schema, Struct } from 'effect';
 import { VectorError } from '#/error';
 import { Point } from '#/point';
 
@@ -37,13 +37,8 @@ class Box extends Schema.Class<Box, { readonly brand: unique symbol }>('Box')({
     static readonly parseViewBox = (text: string): Result.Result<Box, VectorError> => {
         const tokens = text.trim().split(/\s*,\s*|\s+/u);
         const fail = VectorError.of('InvalidViewBox', text);
-        return Boolean.match(tokens.length === 4 && tokens.every((token) => SVG_NUMBER.test(token)), {
-            onFalse: () => Result.fail(fail()),
-            onTrue: () => {
-                const [x, y, width, height] = tokens.map(Number.Number);
-                return Schema.decodeUnknownResult(Box)({ x, y, width, height }).pipe(Result.mapError(fail));
-            },
-        });
+        const [x, y, width, height] = tokens.map(Number.Number);
+        return tokens.length === 4 && tokens.every((token) => SVG_NUMBER.test(token)) ? Schema.decodeUnknownResult(Box)({ x, y, width, height }).pipe(Result.mapError(fail)) : Result.fail(fail());
     };
 
     // --- [BOUNDS]

@@ -1,4 +1,4 @@
-import { Array, Boolean, Chunk, Match, Number, Option, Order, Predicate, Result, Schema, Struct } from 'effect';
+import { Array, Chunk, Match, Number, Option, Order, Predicate, Result, Schema, Struct } from 'effect';
 import * as FloBezier from 'flo-bezier3';
 import { arcToCubic, equalize, isPointInPath, normalizePath, parsePathString, pathToString, resamplePath, reversePath, shapeToPathArray, simplifyPath } from 'svg-path-commander/util';
 import { Box } from '#/box';
@@ -184,14 +184,10 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         );
     };
 
-    static readonly equalize = (a: Path, b: Path, options?: Readonly<Pick<NonNullable<Parameters<typeof equalize>[2]>, 'points' | 'strategy' | 'align' | 'reverse' | 'mode' | 'close'>>): readonly [Path, Path] =>
-        Boolean.match(a.isEmpty || b.isEmpty, {
-            onTrue: () => [a, b] as const,
-            onFalse: () => {
-                const [equalizedA, equalizedB] = equalize(toPathArray(a), toPathArray(b), options);
-                return [fromPathArray(equalizedA), fromPathArray(equalizedB)] as const;
-            },
-        });
+    static readonly equalize = (a: Path, b: Path, options?: Pick<NonNullable<Parameters<typeof equalize>[2]>, 'points' | 'strategy' | 'align' | 'reverse' | 'mode' | 'close'>): readonly [Path, Path] => {
+        const equalized = a.isEmpty || b.isEmpty ? undefined : equalize(toPathArray(a), toPathArray(b), options);
+        return equalized === undefined ? ([a, b] as const) : ([fromPathArray(equalized[0]), fromPathArray(equalized[1])] as const);
+    };
 
     // --- [PROPERTIES]
 
@@ -353,25 +349,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         const [total, spans] = arcSpans(this);
         const rangeStart = Number.clamp(startDistance, { minimum: 0, maximum: total });
         const rangeEnd = Number.clamp(endDistance, { minimum: 0, maximum: total });
-        return Boolean.match(rangeEnd <= rangeStart, {
-            onTrue: () => Path.empty,
-            onFalse: () => {
-                const pieces = spans
-                    .filter(({ length, start, end }) => length > 0 && end > rangeStart && start < rangeEnd)
-                    .map(({ contourIndex, points, start, length }) => {
-                        const t0 = Number.clamp(FloBezier.getTAtLength(points, Math.max(0, rangeStart - start)), { minimum: 0, maximum: 1 });
-                        const t1 = Number.clamp(FloBezier.getTAtLength(points, Math.min(length, rangeEnd - start)), { minimum: t0, maximum: 1 });
-                        return { contourIndex, piece: FloBezier.fromTo(points, t0, t1) };
-                    });
-                return Path.fromBeziers(
-                    Map.groupBy(pieces, Struct.get('contourIndex'))
-                        .values()
-                        .map((group) => group.map(Struct.get('piece')))
-                        .toArray(),
-                    false,
-                );
-            },
-        });
+        return rangeEnd <= rangeStart ? Path.empty : sliceSpans(spans, rangeStart, rangeEnd);
     }
 
     flatten(tolerance = 0.25): readonly { readonly points: readonly Point[]; readonly closed: boolean }[] {
@@ -537,6 +515,23 @@ const toPathArray = (path: Path): PathArray => {
     const segments: PathSegment[] = path.contours.flatMap((contour): PathSegment[] => [['M', contour.start.x, contour.start.y], ...contour.segments.map(toSvgSegment), ...(contour.closed ? [CLOSE_SEGMENT] : [])]);
     const [first, ...rest] = segments;
     return first?.[0] === 'M' ? [first, ...rest] : [['M', 0, 0]];
+};
+
+const sliceSpans = (spans: ReturnType<typeof arcSpans>[1], rangeStart: number, rangeEnd: number): Path => {
+    const pieces = spans
+        .filter(({ length, start, end }) => length > 0 && end > rangeStart && start < rangeEnd)
+        .map(({ contourIndex, points, start, length }) => {
+            const t0 = Number.clamp(FloBezier.getTAtLength(points, Math.max(0, rangeStart - start)), { minimum: 0, maximum: 1 });
+            const t1 = Number.clamp(FloBezier.getTAtLength(points, Math.min(length, rangeEnd - start)), { minimum: t0, maximum: 1 });
+            return { contourIndex, piece: FloBezier.fromTo(points, t0, t1) };
+        });
+    return Path.fromBeziers(
+        Map.groupBy(pieces, Struct.get('contourIndex'))
+            .values()
+            .map((group) => group.map(Struct.get('piece')))
+            .toArray(),
+        false,
+    );
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
