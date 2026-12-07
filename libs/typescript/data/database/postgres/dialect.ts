@@ -553,7 +553,7 @@ const pgDdl: Omit<Engine['Service'], 'names' | 'plan'> = {
                 ),
             ),
         );
-        return ReconciliationError.unsupported(name, 'opclass', refused);
+        return ReconciliationError.unsupported(name, 'index', refused);
     },
     role: (sql) => Effect.map(readRole(undefined).pipe(Effect.provideService(SqlClient.SqlClient, sql)), Struct.get('role')),
     transactional: true,

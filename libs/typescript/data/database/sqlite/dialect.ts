@@ -300,10 +300,7 @@ const reconcile = (snapshot: ObservedSchema, sql: SqlClient.SqlClient, resolved:
     const needsOptimize =
         resolved.created.some(({ ddl }) => Array.isReadonlyArrayNonEmpty(ddl.indexes) || Option.isSome(ddl.virtual)) || altered.some(({ missing, search }) => Array.isReadonlyArrayNonEmpty(missing) || search.recreate) || rebuilding.some(({ indexes, search }) => Array.isReadonlyArrayNonEmpty(indexes) || search.recreate);
     return resolved.plan({
-        findings: rebuilds.flatMap((entry) => [
-            ...ReconciliationError.unsupported(entry.declared.name, 'generated', entry.retained.filter(({ hidden }) => hidden !== 0).map(Struct.get('name'))),
-            ...ReconciliationError.unsupported(entry.declared.name, 'retained', entry.retained.filter(({ hidden, constrained }) => hidden === 0 && constrained).map(Struct.get('name'))),
-        ]),
+        findings: rebuilds.flatMap((entry) => ReconciliationError.unsupported(entry.declared.name, 'retained', entry.retained.filter(({ hidden, constrained }) => hidden !== 0 || constrained).map(Struct.get('name')))),
         replaced: rebuilds.map(({ live }) => live.name),
         populated: tables.filter(({ owned, required, live }) => Array.isReadonlyArrayNonEmpty(required) && (!owned || populatedSet.has(live.name))).map(({ live }) => live.name),
         concurrently: Effect.void,

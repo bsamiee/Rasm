@@ -290,7 +290,7 @@ const ddlDialect: Omit<Engine['Service'], 'names' | 'plan' | 'execute'> = {
             ...ReconciliationError.unsupported(tableName, 'reference', references.flatMap(Struct.get('columns'))),
             ...ReconciliationError.unsupported(
                 tableName,
-                'unique',
+                'index',
                 indexes.filter(({ unique, where, method }) => unique || Array.isReadonlyArrayNonEmpty(where) || !indexMethods.includes(method)).flatMap(({ keys }) => keys.map(Struct.get('column'))),
             ),
             ...ReconciliationError.unsupported(tableName, 'collection', all.filter(({ name, nullable, collection, default: preset }) => Option.isSome(collection) && (nullable || Option.isSome(preset) || sources.has(name))).map(Struct.get('name'))),

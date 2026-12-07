@@ -4,30 +4,7 @@ import { Array, Effect, ErrorReporter, Option, Record, Schema, Struct } from 'ef
 
 const Reason = Schema.TaggedUnion({
     Unsupported: {
-        refusal: Schema.Literals([
-            'unbounded',
-            'mixed',
-            'reserved',
-            'generatedKey',
-            'tenant',
-            'search',
-            'casefold',
-            'opclass',
-            'generated',
-            'retained',
-            'invalid',
-            'mergeTree',
-            'reference',
-            'unique',
-            'fulltext',
-            'collection',
-            'mergeTreeColumn',
-            'mergeTreeExpires',
-            'duplicateTable',
-            'duplicateColumn',
-            'duplicateIndex',
-            'referenceArity',
-        ]),
+        refusal: Schema.Literals(['unbounded', 'mixed', 'reserved', 'generatedKey', 'tenant', 'search', 'casefold', 'index', 'retained', 'invalid', 'mergeTree', 'reference', 'fulltext', 'collection', 'mergeTreeColumn', 'mergeTreeExpires', 'duplicateTable', 'duplicateColumn', 'duplicateIndex', 'referenceArity']),
     },
     Required: {},
     Retype: {},
@@ -40,11 +17,11 @@ class ReconciliationError extends Schema.TaggedError<ReconciliationError, { read
     findings: Schema.NonEmptyArray(Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), reason: Reason })),
     message: Schema.String,
 }) {
-    static readonly finding = (table: string, columns: readonly string[], reason: ReconciliationError['findings'][number]['reason']): readonly ReconciliationError['findings'][number][] => Array.match(columns, { onEmpty: Array.empty, onNonEmpty: (nonEmpty) => [{ table, columns: Array.dedupe(nonEmpty), reason }] });
+    static readonly finding = (table: string, columns: readonly string[], reason: ReconciliationError['findings'][number]['reason']) => Array.match(columns, { onEmpty: Array.empty, onNonEmpty: (nonEmpty) => [{ table, columns: Array.dedupe(nonEmpty), reason }] });
     static readonly unsupported = (table: string, refusal: (typeof Reason.cases.Unsupported.Type)['refusal'], columns: readonly string[]) => ReconciliationError.finding(table, columns, { _tag: 'Unsupported', refusal });
-    static readonly raise = (findings: readonly ReconciliationError['findings'][number][]): Effect.Effect<void, ReconciliationError> =>
+    static readonly raise = (findings: readonly ReconciliationError['findings'][number][]) =>
         Option.liftPredicate(findings, Array.isReadonlyArrayNonEmpty).pipe(
-            Option.map((nonEmpty) => Effect.fail(ReconciliationError.make({ findings: nonEmpty, message: nonEmpty.map(({ table, columns, reason }) => [`${table} (${columns.join(', ')})`, ...Record.values<string, string>(reason)].join(' ')).join('\n') }))),
+            Option.map((nonEmpty) => ReconciliationError.make({ findings: nonEmpty, message: nonEmpty.map(({ table, columns, reason }) => [`${table} (${columns.join(', ')})`, ...Record.values<string, string>(reason)].join(' ')).join('\n') })),
             Effect.transposeOption,
             Effect.asVoid,
         );

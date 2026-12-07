@@ -116,9 +116,9 @@ const aged = Table.make('aged', { id: Schema.String, at: Schema.String }, { merg
 const revised = Table.make('revised', { id: Schema.String, version: Schema.String }, { mergeTree: { version: 'version' } });
 const refusals: readonly { readonly label: string; readonly table: Catalog['tables'][number]; readonly finding: object }[] = [
     { label: 'a reference', table: linked, finding: { table: 'linked', columns: ['person_id'], reason: { _tag: 'Unsupported', refusal: 'reference' } } },
-    { label: 'a unique index', table: single, finding: { table: 'single', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'unique' } } },
-    { label: 'a partial index', table: partial, finding: { table: 'partial', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'unique' } } },
-    { label: 'a search tree index', table: nearby, finding: { table: 'nearby', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'unique' } } },
+    { label: 'a unique index', table: single, finding: { table: 'single', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'index' } } },
+    { label: 'a partial index', table: partial, finding: { table: 'partial', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'index' } } },
+    { label: 'a search tree index', table: nearby, finding: { table: 'nearby', columns: ['email'], reason: { _tag: 'Unsupported', refusal: 'index' } } },
     { label: 'declared text search', table: worded, finding: { table: 'worded', columns: ['title'], reason: { _tag: 'Unsupported', refusal: 'fulltext' } } },
     { label: 'a tenant scope', table: rented, finding: { table: 'rented', columns: ['tenant'], reason: { _tag: 'Unsupported', refusal: 'tenant' } } },
     { label: 'a nullable collection', table: listed, finding: { table: 'listed', columns: ['tags'], reason: { _tag: 'Unsupported', refusal: 'collection' } } },
