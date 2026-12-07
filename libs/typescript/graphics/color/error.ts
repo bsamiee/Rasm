@@ -32,6 +32,10 @@ class ColorError extends Schema.TaggedError<ColorError, { readonly brand: unique
     // --- [REPORTING]
 
     override readonly [ErrorReporter.severity]: LogLevel.Severity = ColorError.fields.reason.isAnyOf(['Profile', 'Transform'])(this.reason) ? 'Warn' : 'Info';
+
+    override get [ErrorReporter.attributes]() {
+        return Record.filter({ subject: this.subject, reason: this.reason._tag, ...Struct.omit(this.reason, ['_tag']) }, Predicate.isNotUndefined);
+    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

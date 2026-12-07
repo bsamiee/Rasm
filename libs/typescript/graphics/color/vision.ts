@@ -1,11 +1,17 @@
 import { cvd, visible } from 'color-space/util';
-import { Match, Schema, Struct } from 'effect';
+import { Match, Schema } from 'effect';
 import { Color } from '#/color';
-import { Plain } from '#/plain';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Matrix9 = readonly [number, number, number, number, number, number, number, number, number];
+type Dichromacy = 'protanopia' | 'deuteranopia' | 'tritanopia';
+type Deficiency = Dichromacy | 'achromatopsia';
+type DeltaEMethod = NonNullable<Parameters<Color['deltaE']>[1]>;
+
+interface Vision {
+    readonly Deficiency: Deficiency;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -37,108 +43,70 @@ const MACHADO_DEUTER: readonly Matrix9[] = [
     [0.367322, 0.860646, -0.227968, 0.280085, 0.672501, 0.047413, -0.01182, 0.04294, 0.968881],
 ];
 
-const MACHADO_TRIT: readonly Matrix9[] = [
-    [1, 0, 0, 0, 1, 0, 0, 0, 1],
-    [0.92667, 0.092514, -0.019184, 0.021191, 0.964503, 0.014306, 0.008437, 0.054813, 0.93675],
-    [0.89572, 0.13333, -0.02905, 0.029997, 0.9454, 0.024603, 0.013027, 0.104707, 0.882266],
-    [0.905871, 0.127791, -0.033662, 0.026856, 0.941251, 0.031893, 0.01341, 0.148296, 0.838294],
-    [0.948035, 0.08949, -0.037526, 0.014364, 0.946792, 0.038844, 0.010853, 0.193991, 0.795156],
-    [1.017277, 0.027029, -0.044306, -0.006113, 0.958479, 0.047634, 0.006379, 0.248708, 0.744913],
-    [1.104996, -0.046633, -0.058363, -0.032137, 0.971635, 0.060503, 0.001336, 0.317922, 0.680742],
-    [1.193214, -0.109812, -0.083402, -0.058496, 0.97941, 0.079086, -0.002346, 0.403492, 0.598854],
-    [1.257728, -0.139648, -0.118081, -0.078003, 0.975409, 0.102594, -0.003316, 0.501214, 0.502102],
-    [1.278864, -0.125333, -0.153531, -0.084748, 0.957674, 0.127074, -0.000989, 0.601151, 0.399838],
-    [1.255528, -0.076749, -0.178779, -0.078411, 0.930809, 0.147602, 0.004733, 0.691367, 0.3039],
-];
-
-const DICHROMACIES = {
-    protanopia: { full: 'protan', table: MACHADO_PROT },
-    deuteranopia: { full: 'deutan', table: MACHADO_DEUTER },
-    tritanopia: { full: 'tritan', table: MACHADO_TRIT },
-} as const;
+const DICHROMACIES: readonly Dichromacy[] = ['protanopia', 'deuteranopia', 'tritanopia'];
+const JND_THRESHOLDS = { '76': 5, CMC: 5, '2000': 5, HCT: 5, Jz: 0.01, Helmlab: 0.02, OK: 0.04, OK2: 0.04, ITP: 15 } as const satisfies Record<DeltaEMethod, number>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Deficiency = Schema.Literals([...Struct.keys(DICHROMACIES), 'achromatopsia']);
+const Deficiency = Schema.Literals<readonly Deficiency[]>([...DICHROMACIES, 'achromatopsia']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const interpolateMatrix = (table: readonly Matrix9[], severity: number): Matrix9 => {
-    const scaled = Plain.clampUnit(severity) * (table.length - 1);
+const applyMachado = (table: readonly Matrix9[], severity: number, r: number, g: number, b: number): readonly [number, number, number] => {
+    const scaled = Color.clampUnit(severity) * (table.length - 1);
     const index = Math.min(table.length - 2, Math.floor(scaled));
     const weight = scaled - index;
     const low = table[index] ?? table[0] ?? [1, 0, 0, 0, 1, 0, 0, 0, 1];
     const high = table[index + 1] ?? low;
-    return [
-        low[0] + (high[0] - low[0]) * weight,
-        low[1] + (high[1] - low[1]) * weight,
-        low[2] + (high[2] - low[2]) * weight,
-        low[3] + (high[3] - low[3]) * weight,
-        low[4] + (high[4] - low[4]) * weight,
-        low[5] + (high[5] - low[5]) * weight,
-        low[6] + (high[6] - low[6]) * weight,
-        low[7] + (high[7] - low[7]) * weight,
-        low[8] + (high[8] - low[8]) * weight,
-    ];
+    const m = (i: number) => (low[i] ?? 0) + ((high[i] ?? 0) - (low[i] ?? 0)) * weight;
+    return [Color.clampUnit(m(0) * r + m(1) * g + m(2) * b), Color.clampUnit(m(3) * r + m(4) * g + m(5) * b), Color.clampUnit(m(6) * r + m(7) * g + m(8) * b)];
 };
 
-const applyMatrix = (matrix: Matrix9, r: number, g: number, b: number): readonly [number, number, number] => [Plain.clampUnit(matrix[0] * r + matrix[1] * g + matrix[2] * b), Plain.clampUnit(matrix[3] * r + matrix[4] * g + matrix[5] * b), Plain.clampUnit(matrix[6] * r + matrix[7] * g + matrix[8] * b)];
+const fullCvd = (r: number, g: number, b: number, kind: 'protan' | 'deutan' | 'tritan'): readonly [number, number, number] => {
+    const out = cvd('lrgb', [r, g, b], kind);
+    return [out[0] ?? 0, out[1] ?? 0, out[2] ?? 0];
+};
 
 const isVisible = (color: Color): boolean => {
     const xyz = color.to('xyz-d65');
     return visible('xyz', [(xyz.coords[0] ?? 0) * 100, (xyz.coords[1] ?? 0) * 100, (xyz.coords[2] ?? 0) * 100]);
 };
 
-const simulateLinear = (color: Color, deficiency: (typeof Deficiency)['Type'], severity: number): Color => {
+const simulateLinear = (color: Color, deficiency: Deficiency, severity: number): Color => {
     const linear = color.to('srgb-linear');
     const [r, g, b] = [linear.coords[0] ?? 0, linear.coords[1] ?? 0, linear.coords[2] ?? 0];
-    return Match.value(deficiency).pipe(
+    const coords = Match.value(deficiency).pipe(
         Match.when('achromatopsia', () => {
-            const lum = Plain.clampUnit(color.luminance());
-            return Color.of('srgb-linear', [r + (lum - r) * severity, g + (lum - g) * severity, b + (lum - b) * severity], color.alpha).to(color.space);
+            const lum = Color.clampUnit(color.luminance());
+            return [r + (lum - r) * severity, g + (lum - g) * severity, b + (lum - b) * severity] as const;
         }),
-        Match.orElse((dichromacy) => {
-            const entry = DICHROMACIES[dichromacy];
-            const full = () => {
-                const out = cvd('lrgb', [r, g, b], entry.full);
-                return [out[0] ?? 0, out[1] ?? 0, out[2] ?? 0] as const;
-            };
-            const coords = severity >= 1 ? full() : applyMatrix(interpolateMatrix(entry.table, severity), r, g, b);
-            return Color.of('srgb-linear', coords, color.alpha).to(color.space);
+        Match.when('tritanopia', () => {
+            const [tr, tg, tb] = fullCvd(r, g, b, 'tritan');
+            return [Color.clampUnit(r + (tr - r) * severity), Color.clampUnit(g + (tg - g) * severity), Color.clampUnit(b + (tb - b) * severity)] as const;
         }),
+        Match.when('protanopia', () => (severity >= 1 ? fullCvd(r, g, b, 'protan') : applyMachado(MACHADO_PROT, severity, r, g, b))),
+        Match.when('deuteranopia', () => (severity >= 1 ? fullCvd(r, g, b, 'deutan') : applyMachado(MACHADO_DEUTER, severity, r, g, b))),
+        Match.exhaustive,
     );
+    return Color.of('srgb-linear', coords, color.alpha).to(color.space);
 };
 
-const simulate = (color: Color, deficiency: (typeof Deficiency)['Type'], options?: { readonly severity?: number }): Color => {
-    const severity = Plain.clampUnit(options?.severity ?? 1);
+const simulate = (color: Color, deficiency: Deficiency, options?: { readonly severity?: number }): Color => {
+    const severity = Color.clampUnit(options?.severity ?? 1);
     return severity === 0 ? color : simulateLinear(color, deficiency, severity);
 };
 
-const confusable = (
-    a: Color,
-    b: Color,
-    options?: {
-        readonly deficiency?: (typeof Deficiency)['Type'];
-        readonly severity?: number;
-        readonly threshold?: number;
-        readonly method?: (typeof Color.DeltaEMethod)['Type'];
-    },
-): boolean => {
+const confusable = (a: Color, b: Color, options?: { readonly deficiency?: Deficiency; readonly severity?: number; readonly threshold?: number; readonly method?: DeltaEMethod }): boolean => {
     const method = options?.method ?? '2000';
-    const threshold = options?.threshold ?? (method === 'OK' || method === 'OK2' ? 0.04 : 5);
+    const threshold = options?.threshold ?? JND_THRESHOLDS[method];
     const severity = options?.severity ?? 1;
-    const targets = options?.deficiency === undefined ? Struct.keys(DICHROMACIES) : [options.deficiency];
+    const targets = options?.deficiency === undefined ? DICHROMACIES : [options.deficiency];
     return targets.some((deficiency) => simulate(a, deficiency, { severity }).deltaE(simulate(b, deficiency, { severity }), method) <= threshold);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Vision = {
-    Deficiency,
-    isVisible,
-    simulate,
-    confusable,
-} as const;
+const Vision = { Deficiency, isVisible, simulate, confusable } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
