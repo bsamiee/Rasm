@@ -3,7 +3,7 @@ import { mount } from '@rasm/claude-harness/mount';
 import { HandlesApi } from '@rasm/mcp/handles';
 import type { On, ToolMcpServer } from 'claude-code';
 import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Function, HashMap, HashSet, Layer, Match, Option, Predicate, Record, Ref, Result, Schema, Stream, Struct, SynchronizedRef } from 'effect';
-import { HttpClient, HttpClientError, HttpClientRequest, HttpStatus } from 'effect/http';
+import { HttpClient, HttpClientRequest, HttpStatus } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 import { Host, NetAddress } from 'effect/net';
 
@@ -32,7 +32,7 @@ class Bindings extends Context.Service<Bindings>()('@rasm/risman/hooks/register/
     make: Effect.gen(function* () {
         const [engine, http] = yield* Effect.all([Engine, HttpClient.HttpClient]);
         const show = (handle: string, rows: Record.ReadonlyRecord<string, string>) => Effect.catchCause(engine.deliver(Engine.Delivery.Band({ group: handle, rows })), Effect.logWarning);
-        const [origins, bound, held, polls] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, string>>({}), Ref.make<Record.ReadonlyRecord<string, boolean>>({}), SynchronizedRef.make(HashMap.empty<Binding, Follower>()), FiberMap.make<string>()]);
+        const [origins, refused, held, polls] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, string>>({}), Ref.make(HashSet.empty<string>()), SynchronizedRef.make(HashMap.empty<Binding, Follower>()), FiberMap.make<string>()]);
         const follow = (follower: Follower) =>
             Stream.paginate(
                 0,
@@ -102,9 +102,9 @@ class Bindings extends Context.Service<Bindings>()('@rasm/risman/hooks/register/
             local: (tool: string) => Ref.get(origins).pipe(Effect.map((known) => Record.has(known, tool))),
             bind: Effect.fnUntraced(function* (tool: string, agent: Option.Option<string>) {
                 yield* resume(agent);
-                const servers = yield* Ref.get(bound);
+                const refusing = yield* Ref.get(refused);
                 const origin = yield* Record.get(yield* Ref.get(origins), tool).pipe(
-                    Option.filter((at) => Option.getOrElse(Record.get(servers, at), Function.constTrue)),
+                    Option.filter((at) => !HashSet.has(refusing, at)),
                     Effect.fromOption,
                 );
                 const binding = new Binding({ origin, agent });
@@ -114,13 +114,9 @@ class Bindings extends Context.Service<Bindings>()('@rasm/risman/hooks/register/
                         Option.match({
                             onNone: Effect.fnUntraced(function* () {
                                 const api = yield* Effect.provideService(HttpApiClient.make(HandlesApi, { baseUrl: origin }), HttpClient.HttpClient, http);
-                                const claimed = yield* Effect.result(api.bind());
-                                const answered = Result.match(claimed, {
-                                    onSuccess: Function.constTrue,
-                                    onFailure: (failure) => HttpClientError.isHttpClientError(failure) && Option.exists(Option.fromUndefinedOr(failure.response), ({ status }) => status < HttpStatus.fromLiteral('InternalServerError')),
-                                });
-                                yield* bound.pipe(Ref.update(Record.set(origin, Result.isSuccess(claimed))), Effect.when(Effect.succeed(answered)));
-                                const { handle } = yield* Effect.fromResult(claimed);
+                                const { handle } = yield* api
+                                    .bind()
+                                    .pipe(Effect.tapErrorTag('HttpClientError', ({ response }) => refused.pipe(Ref.update(HashSet.add(origin)), Effect.when(Effect.succeed(Option.fromUndefinedOr(response).pipe(Option.exists(({ status }) => status < HttpStatus.fromLiteral('InternalServerError'))))))));
                                 const follower: Follower = { binding, handle, api, urls: HttpApiClient.urlBuilder(HandlesApi, { baseUrl: origin }), after: yield* Ref.make(0) };
                                 yield* FiberMap.run(polls, handle, follow(follower));
                                 return [handle, HashMap.set(known, binding, follower)] as const;
