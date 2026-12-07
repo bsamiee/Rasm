@@ -86,7 +86,7 @@ const converge = Effect.fnUntraced(function* (catalog: Catalog, runtime: Option.
     yield* Reconciliation.validate(engine, stored);
     const steps = engine.plan(client.withoutTransforms(), stored, runtime);
     const apply = (planned: Planned) => (engine.execute?.(planned.statements) ?? client.batch(planned.statements)).pipe(Effect.when(Effect.succeed(execute)), Effect.as(planned));
-    const retry = (planned: Planned): Effect.Effect<Planned, Effect.Error<typeof steps>> =>
+    const retry = (planned: Planned): ReturnType<Engine['Service']['plan']> =>
         Effect.catch(apply(planned), (failure) =>
             steps.pipe(
                 Effect.filterOrFail(

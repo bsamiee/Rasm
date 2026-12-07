@@ -211,23 +211,6 @@ const trigramNamespace = SqlSchema.findOne({
 // --- [DIALECT]
 
 const formatConstraint: NonNullable<Engine['Service']['constraint']> = (sql, name, text) => sql`CONSTRAINT ${sql(name)} ${text}`;
-const writes: Omit<typeof Engine.Writes.Service, 'batched'> = {
-    jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(field))}`,
-    rowSource: (sql, body, order) => sql`jsonb_array_elements(${body}) e(value) ORDER BY ${order}`,
-    upsert: ({ sql, table, onConflictDoNothing, keys, identity, insertInto, aliases }, body, set) => {
-        const previous = sql('#previous');
-        const parts = set.map(({ name }) => sql`${sql(name)}`);
-        const conflict = Array.isReadonlyArrayNonEmpty(parts)
-            ? sql`ON CONFLICT (${keys()}) DO UPDATE SET ${sql.csv(parts.map((part) => sql`${part} = excluded.${part}`))} WHERE (${sql.csv(parts.map((part) => sql`${table}.${part}`))}) IS DISTINCT FROM (${sql.csv(parts.map((part) => sql`excluded.${part}`))})`
-            : onConflictDoNothing;
-        return [insertInto(body, sql`WITH (OLD AS ${previous}) ${identity}, ${previous} IS NULL AS ${aliases.inserted}`, conflict)];
-    },
-    ensure: ({ sql, keys, projection, insertInto }, body) => {
-        const outer = sql.literal('t.');
-        const held = insertInto(body, sql.literal('*'), sql`ON CONFLICT (${keys()}) DO SELECT`);
-        return [sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${projection(outer)} FROM held t ORDER BY ${keys(outer)}`];
-    },
-};
 const pgDdl: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'rows'> = {
     identifier,
     type: ({ kind }) => columnStorage[kind].type,
@@ -291,6 +274,24 @@ const pgDdl: Omit<Engine['Service'], 'transformQueryNames' | 'plan' | 'rows'> = 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { readonly config: { readonly transformQueryNames?: ((name: string) => string) | undefined } }, { batched, singleConnection }: { readonly batched: boolean; readonly singleConnection: boolean }) {
+    const writes = Engine.Writes.of({
+        batched,
+        jsonField: (sql, field) => sql`e.value ->> ${sql.literal(Reconciliation.literal(field))}`,
+        rowSource: (sql, body, order) => sql`jsonb_array_elements(${body}) e(value) ORDER BY ${order}`,
+        upsert: ({ sql, table, onConflictDoNothing, keys, identity, insertInto, aliases }, body, set) => {
+            const previous = sql('#previous');
+            const parts = set.map(({ name }) => sql`${sql(name)}`);
+            const conflict = Array.isReadonlyArrayNonEmpty(parts)
+                ? sql`ON CONFLICT (${keys()}) DO UPDATE SET ${sql.csv(parts.map((part) => sql`${part} = excluded.${part}`))} WHERE (${sql.csv(parts.map((part) => sql`${table}.${part}`))}) IS DISTINCT FROM (${sql.csv(parts.map((part) => sql`excluded.${part}`))})`
+                : onConflictDoNothing;
+            return [insertInto(body, sql`WITH (OLD AS ${previous}) ${identity}, ${previous} IS NULL AS ${aliases.inserted}`, conflict)];
+        },
+        ensure: ({ sql, keys, projection, insertInto }, body) => {
+            const outer = sql.literal('t.');
+            const held = insertInto(body, sql.literal('*'), sql`ON CONFLICT (${keys()}) DO SELECT`);
+            return [sql`WITH held AS (${held}) SELECT DISTINCT ON (${keys(outer)}) ${projection(outer)} FROM held t ORDER BY ${keys(outer)}`];
+        },
+    });
     const extension = yield* Effect.cachedWithTTL(trigramNamespace(undefined).pipe(Effect.map(Struct.get('namespace'))), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero));
     return Context.make(Engine, {
         ...pgDdl,
@@ -570,7 +571,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
             insert: (context, body) => context.batch(writes).insertInto(body, context.projection()),
         },
     }).pipe(
-        Context.add(Engine.Writes, { ...writes, batched }),
+        Context.add(Engine.Writes, writes),
         Context.add(
             Engine.Search,
             Effect.fnUntraced(function* ({ sql, table, prefix, keys, projection, aliases }, { searchable, text, pattern, marks, limit }) {
