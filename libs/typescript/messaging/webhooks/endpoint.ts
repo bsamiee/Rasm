@@ -1,4 +1,4 @@
-import { type Array, ByteSize, Cause, Data, type DateTime, Duration, Effect, Option, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
+import { type Array, Boolean, ByteSize, Cause, Data, type DateTime, Duration, Effect, Function, Option, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import type { Headers, HttpServerResponse } from 'effect/http';
 import type { WebhookError } from '#/error';
@@ -55,14 +55,20 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
 
     static readonly make = <Proto extends Protocol, Payload extends Schema.Top>(options: EndpointOptions<Payload> & Pick<EndpointFields<Proto, Payload>, 'protocol' | 'payload'>) => {
         const tolerance = Duration.fromInputUnsafe(options.tolerance ?? Duration.minutes(5));
-        if (Duration.isNegative(tolerance)) {
-            throw new Cause.IllegalArgumentError(`tolerance must be non-negative, received ${Duration.format(tolerance)}`);
-        }
+        Boolean.match(Duration.isNegative(tolerance), {
+            onFalse: Function.constVoid,
+            onTrue: () => {
+                throw new Cause.IllegalArgumentError(`tolerance must be non-negative, received ${Duration.format(tolerance)}`);
+            },
+        });
         const [rawType, ...params] = String.split(String.trim(options.contentType ?? 'application/json'), ';');
         const essence = String.toLowerCase(String.trim(rawType));
-        if (!mediaTypePattern.test(essence)) {
-            throw new Cause.IllegalArgumentError(`contentType must be a valid media type, received "${options.contentType}"`);
-        }
+        Boolean.match(mediaTypePattern.test(essence), {
+            onTrue: Function.constVoid,
+            onFalse: () => {
+                throw new Cause.IllegalArgumentError(`contentType must be a valid media type, received "${options.contentType}"`);
+            },
+        });
         const maxBodySize = options.maxBodySize === undefined ? ByteSize.mebibytes(1) : ByteSize.fromInputUnsafe(options.maxBodySize);
         const { protocol, payload, idPrefix = 'msg_', eventType, deliveryId, timestamp, handshake } = options;
         return new Endpoint<Proto, Payload>({ protocol, payload, tolerance, maxBodySize, contentType: [essence, ...params].join(';'), idPrefix, eventType, deliveryId, timestamp, handshake });

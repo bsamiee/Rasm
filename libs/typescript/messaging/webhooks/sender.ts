@@ -1,5 +1,5 @@
 import { METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_SENT_MESSAGES } from '@opentelemetry/semantic-conventions/incubating';
-import { type Array, Cause, Context, DateTime, Duration, Effect, Function, Option, Predicate, type Result, Schedule, Schema, Struct, type Types } from 'effect';
+import { type Array, Cause, Context, DateTime, Duration, Effect, Function, Option, Predicate, type Record, type Result, Schedule, Schema, Struct, type Types } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
 import { FetchHttpClient, Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
@@ -150,10 +150,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         options?: { readonly origin?: string | undefined; readonly rate?: number | undefined; readonly callback?: string | URL | undefined; readonly timeout?: Duration.Input | undefined; readonly destination?: Destination | undefined },
     ): Effect.Effect<{ readonly allowedOrigin: string; readonly allowedRate: Option.Option<number> }, Cause.IllegalArgumentError | HttpClientError.HttpClientError | WebhookError, HttpClient.HttpClient> {
         return Effect.gen({ self: this }, function* () {
-            const origin = options?.origin === undefined ? this.origin : yield* Delivery.validateOriginDomain('origin', options.origin);
-            if (origin === undefined) {
-                return yield* new Cause.IllegalArgumentError('CloudEvents abuse protection preflight requires origin');
-            }
+            const origin = yield* options?.origin === undefined ? Effect.fromOption(Option.fromUndefinedOr(this.origin), () => new Cause.IllegalArgumentError('CloudEvents abuse protection preflight requires origin')) : Delivery.validateOriginDomain('origin', options.origin);
             const rate = options?.rate === undefined ? undefined : yield* Delivery.validatePositiveInteger('rate', options.rate);
             const rawCallback = options?.callback;
             const callback = Predicate.isString(rawCallback) ? (URL.parse(rawCallback)?.href ?? (yield* new Cause.IllegalArgumentError(`callback must be a valid URL, received "${rawCallback}"`))) : rawCallback?.href;
@@ -163,14 +160,10 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
             const headers = { 'webhook-request-origin': origin, ...(rate === undefined ? {} : { 'webhook-request-rate': `${rate}` }), ...(callback === undefined ? {} : { 'webhook-request-callback': callback }) };
             const response = yield* (yield* HttpClient.HttpClient).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(HttpClientRequest.options(target.href, { headers })).pipe(withManualRedirect);
             const rawAllowed = Option.getOrUndefined(Headers.get(response.headers, 'webhook-allowed-origin'))?.trim();
-            if (rawAllowed === undefined || (rawAllowed !== '*' && !Option.contains(Delivery.parseOriginDomain(rawAllowed), origin))) {
-                return yield* blocked('rejected origin')();
-            }
+            yield* rawAllowed !== undefined && (rawAllowed === '*' || Option.contains(Delivery.parseOriginDomain(rawAllowed), origin)) ? Effect.void : blocked('rejected origin')();
             const allowedOrigin = rawAllowed === '*' ? '*' : origin;
             const rawRate = Option.getOrUndefined(Headers.get(response.headers, 'webhook-allowed-rate'))?.trim();
-            if (rawRate === undefined && rate !== undefined) {
-                return yield* blocked('omitted allowed rate')();
-            }
+            yield* rawRate === undefined && rate !== undefined ? blocked('omitted allowed rate')() : Effect.void;
             const allowedRate = rawRate === undefined || rawRate === '*' ? Option.none<number>() : Option.some(yield* Effect.fromOption(Delivery.parsePositiveInteger(rawRate), blocked('returned invalid rate')));
             return { allowedOrigin, allowedRate };
         });
@@ -178,13 +171,8 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
 
     verifyEndpoint(url: string | URL, overrides?: { readonly challenge?: string | undefined; readonly timeout?: Duration.Input | undefined; readonly destination?: Destination | undefined }) {
         return Effect.gen({ self: this }, function* () {
-            const { verifyChallenge } = this.#config;
-            if (verifyChallenge === undefined) {
-                return yield* new Cause.IllegalArgumentError(`${this.endpoint.protocol.signatureHeader}: protocol does not define an endpoint verification challenge`);
-            }
-            if (overrides?.challenge === '') {
-                return yield* new Cause.IllegalArgumentError('challenge must be non-empty');
-            }
+            const verifyChallenge = yield* Effect.fromOption(Option.fromUndefinedOr(this.#config.verifyChallenge), () => new Cause.IllegalArgumentError(`${this.endpoint.protocol.signatureHeader}: protocol does not define an endpoint verification challenge`));
+            yield* overrides?.challenge === '' ? new Cause.IllegalArgumentError('challenge must be non-empty') : Effect.void;
             const timeout = yield* Delivery.validateNonNegativeDuration('timeout', overrides?.timeout, this.timeout);
             const target = yield* (overrides?.destination ?? this.destination).resolve(url);
             const random = overrides?.challenge === undefined ? Option.getOrUndefined(yield* Effect.serviceOption(SecureRandom.SecureRandom)) : undefined;
@@ -251,7 +239,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
         });
     }
 
-    #post(url: string | URL, body: Uint8Array, extra?: Readonly<Record<string, string>>) {
+    #post(url: string | URL, body: Uint8Array, extra?: Record.ReadonlyRecord<string, string>) {
         return HttpClientRequest.post(url, { body: HttpBody.uint8Array(body, this.endpoint.contentType), headers: { ...(this.origin === undefined ? {} : { 'webhook-request-origin': this.origin }), ...extra } });
     }
 

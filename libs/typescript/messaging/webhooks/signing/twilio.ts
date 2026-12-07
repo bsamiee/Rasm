@@ -1,4 +1,4 @@
-import { Array, Cause, Data, Effect, Equivalence, Option, Order, Redacted, Result, String } from 'effect';
+import { Array, Boolean, Cause, Data, Effect, Equivalence, Match, Option, Order, Redacted, Result, String } from 'effect';
 import { CryptoError, Digest, Mac } from 'effect/crypto';
 import { Base64, Hex } from 'effect/encoding';
 import { Headers } from 'effect/http';
@@ -31,9 +31,10 @@ class TwilioSignature extends Data.Class<{
 
     loadKey(input: Redacted.Redacted<string> | Mac.Key) {
         return Effect.gen({ self: this }, function* () {
-            if (Mac.isKey(input) && input.algorithm.name !== this.algorithm.name) {
-                return yield* new CryptoError.CryptoError({ module: 'Mac', method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${this.algorithm.name} key, received ${input.algorithm.name}` }) });
-            }
+            yield* Boolean.match(Mac.isKey(input) && input.algorithm.name !== this.algorithm.name, {
+                onFalse: () => Effect.void,
+                onTrue: () => new CryptoError.CryptoError({ module: 'Mac', method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${this.algorithm.name} key, received ${Mac.isKey(input) ? input.algorithm.name : ''}` }) }),
+            });
             const [mac, digest] = yield* Effect.all([Mac.Mac, Digest.Digest]);
             const key = Mac.isKey(input) ? input : yield* Mac.key(this.algorithm, encoder.encode(Redacted.value(input)));
             return {
@@ -70,30 +71,39 @@ class TwilioSignature extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const prepareMessage = (input: { readonly method: string; readonly url: string; readonly headers: Headers.Headers; readonly body: Uint8Array }): Result.Result<{ readonly data: Uint8Array; readonly digest: Option.Option<Uint8Array> }, WebhookError> => {
-    if (Option.exists(Headers.get(input.headers, 'content-type'), (value) => String.toLowerCase(String.trim(String.split(value, ';')[0])) === 'application/x-www-form-urlencoded')) {
-        return Result.try({
-            try: () => {
-                const text = decoder.decode(input.body);
-                const pairs = Array.dedupeAdjacentWith(Array.sort(new URLSearchParams(text.startsWith('?') ? `%3F${text.slice(1)}` : text), pairOrder), pairEquivalence);
-                return { data: encoder.encode(`${input.url}${pairs.map(([key, value]) => `${key}${value}`).join('')}`), digest: Option.none() };
+const prepareMessage = (input: { readonly method: string; readonly url: string; readonly headers: Headers.Headers; readonly body: Uint8Array }): Result.Result<{ readonly data: Uint8Array; readonly digest: Option.Option<Uint8Array> }, WebhookError> =>
+    Boolean.match(
+        Option.exists(Headers.get(input.headers, 'content-type'), (value) => String.toLowerCase(String.trim(String.split(value, ';')[0])) === 'application/x-www-form-urlencoded'),
+        {
+            onTrue: () =>
+                Result.try({
+                    try: () => {
+                        const text = decoder.decode(input.body);
+                        const pairs = Array.dedupeAdjacentWith(Array.sort(new URLSearchParams(text.startsWith('?') ? `%3F${text.slice(1)}` : text), pairOrder), pairEquivalence);
+                        return { data: encoder.encode(`${input.url}${pairs.map(([key, value]) => `${key}${value}`).join('')}`), digest: Option.none() };
+                    },
+                    catch: WebhookError.of({ _tag: 'Mismatch' }, 'body'),
+                }),
+            onFalse: () => {
+                const values = URL.parse(input.url, 'https://webhook.local')?.searchParams.getAll('bodySHA256') ?? [];
+                const data = encoder.encode(input.url);
+                return Match.value(values.length).pipe(
+                    Match.when(0, () => (String.toUpperCase(input.method) === 'GET' && input.body.length === 0 ? Result.succeed({ data, digest: Option.none<Uint8Array>() }) : Result.fail(WebhookError.of({ _tag: 'Unsigned' }, 'bodySHA256')()))),
+                    Match.when(1, () => {
+                        const first = values[0] ?? '';
+                        return String.isNonEmpty(first) ? Result.mapBoth(Hex.decode(first), { onSuccess: (digest) => ({ data, digest: Option.some(digest) }), onFailure: WebhookError.of({ _tag: 'Mismatch' }, 'bodySHA256') }) : Result.fail(WebhookError.of({ _tag: 'Unsigned' }, 'bodySHA256')());
+                    }),
+                    Match.orElse(() => Result.fail(WebhookError.of({ _tag: 'Mismatch' }, 'bodySHA256')())),
+                );
             },
-            catch: WebhookError.of({ _tag: 'Mismatch' }, 'body'),
-        });
-    }
-    const values = URL.parse(input.url, 'https://webhook.local')?.searchParams.getAll('bodySHA256') ?? [];
-    const data = encoder.encode(input.url);
-    if (!Array.isReadonlyArrayNonEmpty(values)) {
-        return String.toUpperCase(input.method) === 'GET' && input.body.length === 0 ? Result.succeed({ data, digest: Option.none() }) : Result.fail(WebhookError.of({ _tag: 'Unsigned' }, 'bodySHA256')());
-    }
-    if (values.length > 1) {
-        return Result.fail(WebhookError.of({ _tag: 'Mismatch' }, 'bodySHA256')());
-    }
-    return String.isNonEmpty(values[0]) ? Result.mapBoth(Hex.decode(values[0]), { onSuccess: (digest) => ({ data, digest: Option.some(digest) }), onFailure: WebhookError.of({ _tag: 'Mismatch' }, 'bodySHA256') }) : Result.fail(WebhookError.of({ _tag: 'Unsigned' }, 'bodySHA256')());
-};
+        },
+    );
 
 const verifyBodyDigest = (key: LoadedKey, body: Uint8Array, digest: Option.Option<Uint8Array>): Effect.Effect<void, WebhookError> =>
-    Option.isNone(digest) ? Effect.void : Effect.flatMap(key.digest(body), (expected) => (Mac.timingSafeEqual(expected, digest.value) ? Effect.void : WebhookError.of({ _tag: 'Mismatch' }, 'bodySHA256')()));
+    Option.match(digest, {
+        onNone: () => Effect.void,
+        onSome: (expectedDigest) => Effect.flatMap(key.digest(body), (expected) => (Mac.timingSafeEqual(expected, expectedDigest) ? Effect.void : WebhookError.of({ _tag: 'Mismatch' }, 'bodySHA256')())),
+    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
