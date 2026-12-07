@@ -4,7 +4,7 @@ import { SqlClient, type SqlError, SqlSchema, type Statement } from 'effect/sql'
 import type { Catalog } from '#/catalog';
 import { Column } from '#/column';
 import type { Engine } from '#/engine';
-import { ReconciliationError } from '#/error';
+import { ReconciliationError } from '#/errors';
 import type { Table } from '#/table';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -142,18 +142,20 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
             ...this.matched
                 .filter(({ live }) => populatedSet.has(live.name))
                 .flatMap(({ declared, required }) =>
-                    ReconciliationError.required(
+                    ReconciliationError.finding(
                         declared.name,
                         required.map(({ column }) => column.name),
+                        { _tag: 'Required' },
                     ),
                 ),
             ...this.matched.filter(Struct.get('owned')).flatMap((entry) =>
-                ReconciliationError.retype(
+                ReconciliationError.finding(
                     entry.declared.name,
                     entry.fields.filter((field) => field.owned && !field.definition.column.retype && parts.drifted(entry, field)).map(({ definition }) => definition.column.name),
+                    { _tag: 'Retype' },
                 ),
             ),
-            ...this.#undeclaredTables.flatMap(({ name, references }) => references.filter(({ target }) => dropped.has(target)).flatMap(({ columns: linked, target }) => ReconciliationError.retainedReference(name, linked, target))),
+            ...this.#undeclaredTables.flatMap(({ name, references }) => references.filter(({ target }) => dropped.has(target)).flatMap(({ columns: linked, target }) => ReconciliationError.finding(name, linked, { _tag: 'RetainedReference', target }))),
             ...(removedSet.size === 0
                 ? []
                 : this.matched.flatMap((entry) => {
@@ -162,7 +164,7 @@ class Reconciliation<L extends ObservedTable = ObservedTable> {
                       return entry.live.references.flatMap(({ columns, target }) => {
                           const retain = () => {
                               const linked = Array.map(columns, entry.renamed);
-                              return HashSet.has(declaredLinks, linked) ? [] : ReconciliationError.retainedReference(entry.declared.name, linked, target);
+                              return HashSet.has(declaredLinks, linked) ? [] : ReconciliationError.finding(entry.declared.name, linked, { _tag: 'RetainedReference', target });
                           };
                           return removedSet.has(target) && droppingNames.isDisjointFrom(new Set(columns)) ? retain() : [];
                       });

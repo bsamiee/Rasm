@@ -4,7 +4,7 @@ import { type ColumnConstraint, type ForeignKeyTableConstraint, parseStmt, type 
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
 import type { Engine } from '#/engine';
-import { ReconciliationError } from '#/error';
+import { ReconciliationError } from '#/errors';
 import { Reconciliation } from '#/reconciliation';
 import { Table } from '#/table';
 

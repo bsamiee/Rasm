@@ -3,7 +3,7 @@ import { Reactivity } from 'effect/reactivity';
 import { SqlClient, type SqlConnection, type SqlError, Statement } from 'effect/sql';
 import type { Catalog } from '#/catalog';
 import type { Column } from '#/column';
-import type { ReconciliationError } from '#/error';
+import type { ReconciliationError } from '#/errors';
 import type { Reconciliation } from '#/reconciliation';
 import type { Table } from '#/table';
 
@@ -139,17 +139,10 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
 
     static readonly atomic = <const S extends Array.NonEmptyReadonlyArray<Statement.Statement<unknown>>>(statements: S) => SqlClient.SqlClient.use((sql) => Engine.use((dialect) => runAtomic(sql, dialect, statements)));
     static readonly tenant = <A, E, R>(setting: string, value: Column['schema']['Encoded'], effect: Effect.Effect<A, E, R>) =>
-        SqlClient.SqlClient.use((sql) =>
-            Engine.use(({ rows }) =>
-                Option.match(Option.fromUndefinedOr(rows?.tenant), {
-                    onNone: () => unsupported(sql.driver, 'tenant scoping'),
-                    onSome: (tenant) => sql.withTransaction(Effect.andThen(tenant(sql, setting, value), effect)),
-                }),
-            ),
-        );
+        SqlClient.SqlClient.use((sql) => Engine.use(({ rows }) => Effect.flatMap(supported(sql.driver, 'tenant scoping', rows?.tenant), (tenant) => sql.withTransaction(Effect.andThen(tenant(sql, setting, value), effect)))));
     static readonly fragments = Effect.fnUntraced(function* ({ name, columns, key }: Pick<Table, 'name' | 'columns' | 'key'>) {
         const [sql, dialect] = yield* Effect.all([SqlClient.SqlClient, Engine]);
-        const rows = yield* Option.match(Option.fromUndefinedOr(dialect.rows), { onNone: () => unsupported(sql.driver, 'row operations'), onSome: Effect.succeed });
+        const rows = yield* supported(sql.driver, 'row operations', dialect.rows);
         const all = Record.values(columns);
         const writable = all.filter(({ generated }) => Option.isNone(generated));
         const unqualified = sql.literal('');
@@ -158,7 +151,7 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
         const keys = (scope = unqualified) => sql.csv(key.map((part) => sql`${scope}${sql(part)}`));
         const projection = (scope = unqualified) => sql.csv(all.map((entry) => rows.read(sql, entry, scope)));
         const context: RowContext = { sql, name, table, prefix, writable, keys, projection, aliases };
-        const returning = Option.map(Option.fromUndefinedOr(rows.returning), ({ jsonField, rowSource, upsert, ensure }) => {
+        const returning = Effect.map(supported(sql.driver, 'returning', rows.returning), ({ jsonField, rowSource, upsert, ensure }) => {
             const byName = Record.fromIterableBy(writable, Struct.get('name'));
             const element = (entry: Column) => rows.element(sql, entry, jsonField(sql, entry.name));
             const keyed = Array.filterMap(
@@ -231,67 +224,43 @@ class Engine extends Context.Service<Engine, Dialect>()('@rasm/database/engine')
             },
             count: (where: WhereRules) => sql`SELECT COUNT(*) AS ${sql('count')} FROM ${table} WHERE ${predicate(where)}`,
             exists: (where: WhereRules) => sql`SELECT 1 AS ${sql('present')} FROM ${table} WHERE ${predicate(where)} LIMIT 1`,
-            insert: (body: string, written: readonly Record.ReadonlyRecord<string, unknown>[] = []) =>
-                rows.insert?.(context, body, written) ??
-                Option.match(returning, {
-                    onNone: () => unsupported(sql.driver, 'insert'),
-                    onSome: ({ insertInto }) => insertInto(body, projection()),
-                }),
-            upsert: (body: string, set: readonly Column[]) =>
-                Option.match(returning, {
-                    onNone: () => unsupported(sql.driver, 'upsert'),
-                    onSome: ({ upsert }) =>
-                        Effect.map(
-                            upsert(body, set),
-                            Array.map(({ [aliases.inserted.value]: inserted, ...identity }: SqlConnection.Row) => ({ key: identity, inserted })),
+            insert: (body: string, written: readonly Record.ReadonlyRecord<string, unknown>[] = []) => rows.insert?.(context, body, written) ?? Effect.flatMap(returning, ({ insertInto }) => insertInto(body, projection())),
+            upsert: (body: string, set: readonly Column[]) => Effect.flatMap(returning, ({ upsert }) => upsert(body, set)).pipe(Effect.map(Array.map(({ [aliases.inserted.value]: inserted, ...identity }: SqlConnection.Row) => ({ key: identity, inserted })))),
+            ensure: (body: string) => Effect.flatMap(returning, ({ ensure }) => ensure(body)),
+            update: (where: WhereRules, patch: Record.ReadonlyRecord<string, WireScalar | undefined>) =>
+                Effect.andThen(
+                    returning,
+                    sql`UPDATE ${table} SET ${sql.csv(
+                        writable.flatMap((entry) =>
+                            Option.fromUndefinedOr(patch[entry.name]).pipe(
+                                Option.map((scalar) => sql`${sql(entry.name)} = ${rows.value(sql, entry, scalar)}`),
+                                Option.toArray,
+                            ),
                         ),
-                }),
-            ensure: (body: string) =>
-                Option.match(returning, {
-                    onNone: () => unsupported(sql.driver, 'ensure'),
-                    onSome: ({ ensure }) => ensure(body),
-                }),
-            update: (where: WhereRules, patch: Record.ReadonlyRecord<string, WireScalar | undefined>) => {
-                const assignments = writable.flatMap((entry) =>
-                    Option.fromUndefinedOr(patch[entry.name]).pipe(
-                        Option.map((scalar) => sql`${sql(entry.name)} = ${rows.value(sql, entry, scalar)}`),
-                        Option.toArray,
-                    ),
-                );
-                return Option.match(returning, {
-                    onNone: () => unsupported(sql.driver, 'update'),
-                    onSome: () => sql`UPDATE ${table} SET ${sql.csv(assignments)} WHERE ${predicate(where)} RETURNING ${projection()}`,
-                });
-            },
-            remove: (where: WhereRules) =>
-                Option.match(returning, {
-                    onNone: () => unsupported(sql.driver, 'remove'),
-                    onSome: () => sql`DELETE FROM ${table} WHERE ${predicate(where)} RETURNING ${projection()}`,
-                }),
+                    )} WHERE ${predicate(where)} RETURNING ${projection()}`,
+                ),
+            remove: (where: WhereRules) => Effect.andThen(returning, sql`DELETE FROM ${table} WHERE ${predicate(where)} RETURNING ${projection()}`),
             search: (searchable: Option.Option.Value<Table['search']>, text: string, marks: Option.Option<{ readonly open: string; readonly close: string }>, count: number) =>
-                Option.match(Option.fromUndefinedOr(rows.search), {
-                    onNone: () => unsupported(sql.driver, 'search'),
-                    onSome: (search) =>
-                        search(context, searchable, text, `%${text.replaceAll(/[\\%_]/gu, globalThis.String.raw`\$&`)}%`, marks, count).pipe(
-                            Effect.map(Array.map(({ [aliases.rank.value]: rank, [aliases.highlight.value]: highlight, ...row }: SqlConnection.Row) => ({ row, rank, highlight }))),
-                            Effect.when(Effect.succeed(String.hasNonWhitespace(text))),
-                            Effect.map(Option.getOrElse(Array.empty)),
-                        ),
-                }),
+                supported(sql.driver, 'search', rows.search).pipe(
+                    Effect.flatMap((search) => search(context, searchable, text, `%${text.replaceAll(/[\\%_]/gu, globalThis.String.raw`\$&`)}%`, marks, count)),
+                    Effect.map(Array.map(({ [aliases.rank.value]: rank, [aliases.highlight.value]: highlight, ...row }: SqlConnection.Row) => ({ row, rank, highlight }))),
+                    Effect.when(Effect.succeed(String.hasNonWhitespace(text))),
+                    Effect.map(Option.getOrElse(Array.empty)),
+                ),
         };
     });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const unsupported = (driver: string, operation: string) => Effect.die(new Cause.IllegalArgumentError(`${driver}: ${operation} unsupported`));
+const supported = <A = never>(driver: string, operation: string, member?: A) => Effect.catch(Effect.fromNullishOr(member), () => Effect.die(new Cause.IllegalArgumentError(`${driver}: ${operation} unsupported`)));
 const runAtomic = <const S extends Array.NonEmptyReadonlyArray<Statement.Statement<unknown>>>(sql: SqlClient.SqlClient, { transactional, rows }: Pick<Dialect, 'transactional' | 'rows'>, statements: S): Effect.Effect<{ readonly [K in keyof S]: Effect.Success<S[K]> }, SqlError.SqlError> => {
     const batch = sql.batch(statements);
     return Match.value({ batchAtomic: rows?.batchAtomic === true, transactional }).pipe(
         Match.when({ batchAtomic: true, transactional: true }, () => Effect.serviceOption(sql.transactionService).pipe(Effect.flatMap(Option.match({ onNone: () => batch, onSome: () => sql.withTransaction(batch) })))),
         Match.when({ batchAtomic: true }, () => batch),
         Match.when({ transactional: true }, () => sql.withTransaction(batch)),
-        Match.orElse(() => unsupported(sql.driver, 'atomic batches')),
+        Match.orElse(() => supported(sql.driver, 'atomic batches')),
     );
 };
 

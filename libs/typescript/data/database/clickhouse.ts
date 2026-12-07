@@ -4,7 +4,7 @@ import { SqlClient, type SqlConnection, SqlSchema, Statement } from 'effect/sql'
 import type { Catalog } from '#/catalog';
 import { Column } from '#/column';
 import { Engine } from '#/engine';
-import { ReconciliationError } from '#/error';
+import { ReconciliationError } from '#/errors';
 import { Reconciliation } from '#/reconciliation';
 import type { Table } from '#/table';
 
