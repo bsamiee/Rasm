@@ -24,30 +24,38 @@ const OrderState = Data.taggedEnum<OrderState>();
 
 ## [02]-[NOMINAL_TYPES]
 
-Distinguish values sharing a runtime representation (`string`, `number`, `bigint`) with `Newtype` for zero-cost compile-time tags, `Brand` for runtime-refined values, and `Schema.Opaque` for validated records:
+Distinguish values sharing a runtime representation (`string`, `number`, `bigint`) using the nominal or validated form matching call-site guarantees:
+
+| [INDEX] | [FORM]                             | [RELATION_AND_RUNTIME]                              | [USE_FOR]                                  |
+| :-----: | :--------------------------------- | :-------------------------------------------------- | :----------------------------------------- |
+|  [01]   | `Newtype`                          | Opaque (non-assignable to carrier), zero allocation | Compile-time separation, no checks         |
+|  [02]   | `Brand` (`check`/`make`/`nominal`) | Subtype of carrier with `.option`, `.result`, `.is` | Runtime-validated scalar invariants        |
+|  [03]   | `Schema.Opaque`                    | Validated plain object, zero prototype overhead     | Data records edited via `Optic` / `Struct` |
+|  [04]   | `Schema.Class` / `TaggedClass`     | Class instance with `Data.Class` equality, methods  | Domain entities with derived getters       |
 
 ```ts
 import { Brand, Newtype, Schema } from 'effect';
 
 interface AccountId extends Newtype.Newtype<'AccountId', string> {}
 const AccountIdIso = Newtype.makeIso<AccountId>();
+const accountId = AccountIdIso.set('acct-1');
+const rawAccountId: string = Newtype.value(accountId);
 
 type PositiveAmount = Brand.Branded<number, 'PositiveAmount'>;
 const PositiveAmount = Brand.check<PositiveAmount>(Schema.isFinite(), Schema.isGreaterThan(0));
 
 class Account extends Schema.Opaque<Account>()(
     Schema.Struct({
-        id: Schema.String.pipe(Schema.fromBrand('AccountId', Brand.nominal<Brand.Branded<string, 'AccountId'>>())),
+        code: Schema.NonEmptyString.pipe(Schema.brand('AccountCode')),
         balance: Schema.Number.pipe(Schema.fromBrand('PositiveAmount', PositiveAmount)),
     }),
 ) {}
 ```
 
-`AccountIdIso.set(raw)` wraps and `Newtype.value(id)` unwraps with zero allocation, while `Newtype.makeEquivalence`, `Newtype.makeOrder`, `Newtype.makeCombiner`, and `Newtype.makeReducer` lift carrier instances directly:
-- Use `Newtype` for pure compile-time separation between identical carriers when no runtime predicate applies
-- Use `Brand.check` (over `Schema` checks) or `Brand.make` with `Schema.fromBrand` when an invariant requires runtime verification at boundaries
-- Use `Brand.nominal` for opaque tokens issued by trusted internal constructors
-- Compose refinements with `Brand.all(BrandA, BrandB)` in place of duplicating checks
+`Newtype.makeEquivalence`, `makeOrder`, `makeCombiner`, and `makeReducer` lift carrier instances to newtypes without runtime wrappers:
+- Use `Schema.brand('Tag')` for nominal brands; use `Schema.fromBrand` with `Brand.check` or `Brand.make` to share a `Brand` constructor
+- Pipe separate `Schema.fromBrand` calls for multi-branded schemas; `Schema.fromBrand` enforces `EnsureSingleBrandKey` and rejects `Brand.all(...)`
+- Subclass `Schema.Class` via `Base.extend<Self>('Sub')({ … })` (passing `{}` for method-only extensions); plain `class Sub extends Base` fails
 
 ## [03]-[GENERIC_TAGGED_UNIONS]
 
@@ -79,14 +87,14 @@ type LoadedPage<A> = Data.TaggedEnum.Value<Page<A>, 'Loaded'>;
 
 Derive every type from its authoritative declaration, eliminating `typeof X.Type`, `typeof X.cases.Y.Type`, and manual interface duplicates:
 
-| [INDEX] | [DECLARATION]                              | [TYPE_FORM]                       | [NEVER_WRITE]                         |
-| :-----: | :----------------------------------------- | :-------------------------------- | :------------------------------------ |
-|  [01]   | `class Item extends Schema.Opaque<Item>()` | `Item`, `Item['field']`           | `typeof Item.Type`                    |
-|  [02]   | `class Item extends Schema.Class<Item>()`  | `Item`, `Item['field']`           | `Schema.Schema.Type<typeof Item>`     |
-|  [03]   | `Data.TaggedEnum<{ … }>`                   | `Data.TaggedEnum.Value<U, 'Tag'>` | `typeof U.cases.Tag.Type`             |
-|  [04]   | `class Store extends Context.Service()`    | `Store['Service']`                | `Context.Service.Shape<typeof Store>` |
-|  [05]   | `const Modes = Schema.Literals([…])`       | Companion `type Modes = …`        | Repeated union `'a' \| 'b'`           |
-|  [06]   | Lookup table `as const satisfies …`        | `keyof typeof Table` inside owner | Separate string enum or key array     |
+| [INDEX] | [DECLARATION]                                   | [TYPE_FORM]                       | [NEVER_WRITE]                         |
+| :-----: | :---------------------------------------------- | :-------------------------------- | :------------------------------------ |
+|  [01]   | `class Item extends Schema.Opaque<Item>()`      | `Item`, `Item['field']`           | `typeof Item.Type`                    |
+|  [02]   | `class Item extends Schema.Class<Item>('Item')` | `Item`, `Item['field']`           | `Schema.Schema.Type<typeof Item>`     |
+|  [03]   | `Data.TaggedEnum<{ … }>`                        | `Data.TaggedEnum.Value<U, 'Tag'>` | `typeof U.cases.Tag.Type`             |
+|  [04]   | `class Store extends Context.Service()`         | `Store['Service']`                | `Context.Service.Shape<typeof Store>` |
+|  [05]   | `const Modes = Schema.Literals([…])`            | Companion `type Modes = …`        | Repeated union `'a' \| 'b'`           |
+|  [06]   | Lookup table `as const satisfies …`             | `keyof typeof Table` inside owner | Separate string enum or key array     |
 
 Companion type-and-value exports share one identifier (`export { Status }`), letting callers import one symbol for both type and runtime positions:
 - Derive field types by indexed access (`Order['status']`) in place of declaring parallel aliases for single fields

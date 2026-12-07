@@ -1,6 +1,6 @@
 # [TYPESCRIPT]
 
-TypeScript targets hold `.ts`, `.mts`, `.cts`, and `.tsx` files of projects the workspace manifest lists. Placeholders: `<project>` names a project folder holding `package.json`, `<paths>` files each pass touches, `<dir>` session scratch folder, `<roots>` folders holding TypeScript code, and `<config>` the checker configuration folder.
+TypeScript targets hold `.ts`, `.mts`, `.cts`, and `.tsx` files of projects the workspace manifest lists. Placeholders: `<project>` names a project folder holding `package.json`, `<target>` names a target folder under `<roots>`, `<paths>` files each pass touches, `<dir>` session scratch folder, `<roots>` folders holding TypeScript code, and `<config>` the checker configuration folder.
 
 ## [01]-[SKILLS]
 
@@ -35,7 +35,7 @@ TypeScript targets read core packages, standard library declarations, and host S
 jq -r '.version' node_modules/effect/package.json
 jq -r '.exports | keys[]' node_modules/effect/package.json
 fd -e d.ts . node_modules/effect/dist
-rg '^export declare (const|function|class|type|interface)' node_modules/<pkg>/dist/<module>.d.ts
+rg '^export (declare )?(const|function|class|type|interface|namespace)' node_modules/<pkg>/dist/<module>.d.ts
 jq '{dependencies, peerDependencies, devDependencies}' <project>/package.json
 ```
 
@@ -56,16 +56,20 @@ Maps list what each file declares and exports, who imports each symbol, and wher
 
 ```bash
 ast-grep outline <paths> --view expanded
+rg -n '^export (const|function|class|type|interface)\s+\w+' <paths> | sort
+rg -n '^export const [A-Z0-9_]+\b' <paths>
+rg -n "from ['\"].*<module>['\"]" <roots>
 rg -nw '<name>' .
 jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format typescript --reporters json --output <dir>/jscpd <roots>
 jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[] | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
-rg -n '\b(if|else|switch|for|while)\s*\(' <paths>
+rg -n '\b(if|switch|for|while|catch)\s*\(|\b(else|try|do)\s*\{' <paths>
 ```
 
 Command outputs read by their own rules:
 - Outline: run once over all target paths together to load rule catalogs once
+- Importers: confirm text matches with compiler symbol resolution (`tsc --noEmit` after trial edits or language-service references)
 - Clones: `jscpd` exits 1 whenever a duplicate prints; parse `<dir>/jscpd/jscpd-report.json` regardless
-- Nesting: imperative `if`/`else`, `switch`, `for`, and `while` sites outside host adapters are primary reduction candidates
+- Nesting: pair the branch regex with AST or linter max-depth checks to catch nested ternaries and deep callbacks
 
 ## [04]-[MECHANISMS]
 
@@ -105,23 +109,23 @@ Host rules apply where a runtime or compiler restricts syntax, each proved by on
 
 TypeScript code repeats patterns below, each a candidate the map confirms before any rebuild. Rows hold defects checkers miss, from language nature first and code idioms second:
 
-| [INDEX] | [PATTERN]                 | [LOOK_FOR]                                       | [REBUILD]                                          |
-| :-----: | :------------------------ | :----------------------------------------------- | :------------------------------------------------- |
-|  [01]   | Imperative branching      | `if`/`else`, `switch`, nested ternaries          | `Match`, `Option.match`, `Result.match`, table     |
-|  [02]   | `typeof` type cascades    | `typeof X.Type`, `X.cases.Y.Type`                | `Schema.Opaque`, `Class`, `TaggedEnum.Value`       |
-|  [03]   | Symbol aliasing           | `import { A as B }`, `export { A as B }`         | Direct names, `effect` barrels, subpath namespaces |
-|  [04]   | Multi-export modules      | Utility files exporting unrelated helpers        | One primary export, helpers as statics             |
-|  [05]   | Inline acquire-release    | `Effect.acquireUseRelease` calls                 | `acquireRelease` or `acquireDisposable`, `scoped`  |
-|  [06]   | Library runtime execution | `Effect.runSync` or `runPromise` outside roots   | Return `Effect`, execute once at entry points      |
-|  [07]   | Readonly wrappers         | `Readonly<{ … }>` around object types            | `readonly` modifiers on fields directly            |
-|  [08]   | Unchecked guard access    | `Option.isSome(x)` then `x.value`                | `Option.match`, `map`, `flatMap`, `getOrElse`      |
-|  [09]   | Mutable loops             | `for`/`while` pushing into local arrays          | `Array.map`, `filterMap`, `mapAccum`, `Reducer`    |
-|  [10]   | Duplicated entity DTOs    | Separate create, update, wire, and DB structs    | `Model.Class` or `VariantSchema.make`              |
-|  [11]   | Stringly error reasons    | Free-form `reason: string`, manual `_tag` checks | `Schema.TaggedError` with typed `reason` union     |
-|  [12]   | Hand-rolled utilities     | Custom diffs, globs, semver, ratios, codegen     | `TextDiff`, `JsonPatch`, `Glob`, `SemVerRange`     |
-|  [13]   | Ad-hoc locks and caches   | Module `Map` caches, manual lock ordering        | `Effect.tx` (`Tx*`), `Cache`, `RcMap`, `Pool`      |
+| [INDEX] | [PATTERN]                     | [LOOK_FOR]                                     | [REBUILD]                                        |
+| :-----: | :---------------------------- | :--------------------------------------------- | :----------------------------------------------- |
+|  [01]   | Shuffled indirection          | Single-caller forwarding helpers or aliases    | Delete wrapper and update callers directly       |
+|  [02]   | Product facts in shared libs  | Hardcoded product names, schemas, or paths     | Parameterize operations over caller data/seams   |
+|  [03]   | Redundant service layers      | Single-impl `Context.Service`, no resource     | Replace with pure functions or statics           |
+|  [04]   | Parallel name families        | Sibling `Foo`, `FooSchema`, `makeFoo`, `isFoo` | Collapse into `Schema.Opaque` or `Schema.Class`  |
+|  [05]   | Parallel tag maps and scans   | Repeated `Array.find` or split tag maps        | Index via `Record.fromIterableBy` or one table   |
+|  [06]   | Non-shrinking error recovery  | Partial `catchReason` leaving wrapper in `E`   | Exhaust reasons, add `orElse`, or `unwrapReason` |
+|  [07]   | Redundant boundary decoding   | Re-validating domain values via `Struct`       | Decode once at boundary, pass domain classes     |
+|  [08]   | Duplicated entity DTOs        | Separate create, update, wire, and DB structs  | Derive via `Model.Class` or `VariantSchema`      |
+|  [09]   | Hand-rolled domain algorithms | Custom diffs, tries, graphs, semver, ratios    | `TextDiff`, `Trie`, `Graph`, `SemVerRange`       |
+|  [10]   | Ad-hoc locks and caches       | Module `Map` caches, locks, polling loops      | `Effect.tx`, `Cache`, `RcMap`, `Pool`            |
 
-Leave imperative statements intact only at thin host-callback adapters where a foreign signature requires synchronous `void` return.
+Rows hold under conditions below:
+- Single-implementation services: keep `Context.Service` when tests substitute doubles or startup acquires a scoped handle
+- Imperative host adapters: leave `void` statements intact only where foreign callback signatures forbid returning values
+- Explicit boundary codecs: keep a second decode only when crossing a trust boundary (network, disk, host IPC)
 
 ## [06]-[CHECK]
 

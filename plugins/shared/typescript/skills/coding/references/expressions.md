@@ -7,11 +7,8 @@ Compose transformations left-to-right with `pipe` for values and `flow` for poin
 ```ts
 import { Array, Function, Option, String, flow, pipe } from 'effect';
 
-const normalizeTags = flow(
-    Array.map(flow(String.trim, String.toLowerCase)),
-    Array.filter(String.isNonEmpty),
-    Array.dedupe,
-);
+const normalizeTags = (tags: readonly string[]): readonly string[] =>
+    pipe(tags, Array.map(flow(String.trim, String.toLowerCase)), Array.filter(String.isNonEmpty), Array.dedupe);
 
 const clampStep: {
     (max: number): (value: number) => number;
@@ -21,7 +18,7 @@ const clampStep: {
 const sample = pipe([' Alpha ', '', 'alpha', 'Beta'], normalizeTags, Array.head, Option.getOrElse(() => 'default'));
 ```
 
-- Prefer `flow` over `(x) => pipe(x, f, g)` when defining reusable transforms and callbacks
+- Prefer `flow` when its first step fixes input type (`flow(String.trim, String.toLowerCase)`); opening `flow` with `Array.map` widens to `any`
 - Use `Function.dual(arity, body)` or predicate `Function.dual(isDataFirst, body)` for operations called standalone and inside `pipe`
 - Partially apply data-last combinators (`Array.map(f)`, `Record.get(key)`, `Struct.get('id')`) instead of writing forwarding lambdas `(x) => x.id`
 - Keep every function body a single expression or linear generator; avoid `let` reassignment, early-return cascades, and nested ternaries
@@ -59,9 +56,9 @@ Select the `Match` entry point matching discrimination shape:
 - `Match.discriminatorsExhaustive('kind')(handlers)` matches unions keyed on custom discriminant properties
 - `Match.literalsExhaustive(handlers)` and `Match.literals(handlers)` match finite literal unions with zero string fallthrough
 - `Match.fn((...args) => target)` matches a projected value while forwarding every original argument to each arm handler
-- `Match.whenFilter(filter, handler)` narrows inputs through composable `Filter` values, passing the refined `Pass` output to `handler`
+- `Match.whenFilter(filter, handler)` narrows via `Filter` without shrinking `Remaining`; close with `Match.orElse`, `Match.option`, or `Match.result`
 - `Match.whenAnd`, `Match.whenOr`, `Match.tagStartsWith`, and `Match.not` combine structural patterns without nested conditionals
-- Close matchers with `Match.exhaustive`, `orElse`, `orElseAbsurd`, `option`, or `result`, adding `Match.withReturnType<R>()` to unify arm types
+- Close exhaustive matchers (`Remaining` is `never`) with `Match.exhaustive`, and partial ones with `orElse`, `orElseAbsurd`, `option`, or `result`
 
 ## [03]-[FILTERS_AND_PREDICATES]
 
@@ -76,20 +73,20 @@ interface Task {
     readonly label: string;
 }
 
+type Entry = Task | { readonly _tag: 'Note'; readonly body: string };
+
 const isUrgentTask = Predicate.Struct({
-    _tag: (tag: string): tag is 'Task' => tag === 'Task',
     priority: (n: number) => n >= 8,
     label: Predicate.isString,
 });
 
 const parseHighPriorityLabel = pipe(
-    Filter.tagged('Task'),
+    Filter.tagged<Entry>()('Task'),
     Filter.compose(Filter.fromPredicate(isUrgentTask)),
     Filter.map((task) => task.label),
 );
 
-const selectLabels = (inputs: readonly (Task | { readonly _tag: 'Note'; readonly body: string })[]) =>
-    Array.filterMap(inputs, parseHighPriorityLabel);
+const selectLabels = (inputs: readonly Entry[]) => Array.filterMap(inputs, parseHighPriorityLabel);
 ```
 
 - Combine `Predicate` guards with `and`, `or`, `not`, `compose`, `mapInput`, `Predicate.Struct`, and `Predicate.Tuple`
@@ -161,7 +158,7 @@ Select stack-safe iteration and recursion combinators over imperative loops:
 | [INDEX] | [ITERATION_SHAPE]         | [COMBINATOR]                                                |
 | :-----: | :------------------------ | :---------------------------------------------------------- |
 |  [01]   | Transform every element   | `Array.map`, `Array.flatMap`, `Array.filterMap`             |
-|  [02]   | Stateful pass over array  | `Array.mapAccum`, `Array.reduce`, `Reducer.combineAll`      |
+|  [02]   | Stateful pass over array  | `Array.mapAccum`, `Array.reduce`, `reducer.combineAll`      |
 |  [03]   | Generate from seed        | `Array.unfold` (pure), `Stream.paginate` (effectful)        |
 |  [04]   | Effectful batch traversal | `Effect.forEach` with `{ concurrency }`, `Stream.mapEffect` |
 |  [05]   | Effectful recurrence      | `Effect.repeat` with `Schedule`, `Stream.paginate`          |

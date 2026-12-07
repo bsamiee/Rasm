@@ -31,7 +31,7 @@ const formatPort = (raw: string): string =>
 Model expected failures as one domain `Schema.TaggedError` holding a typed `reason` tagged union, avoiding stringly reason fields and explosion of unrelated error classes:
 
 ```ts
-import { Effect, ErrorReporter, Match, Schema } from 'effect';
+import { ErrorReporter, Match, Schema } from 'effect';
 
 class NotFoundReason extends Schema.TaggedError<NotFoundReason>()('NotFound', {
     id: Schema.NonEmptyString,
@@ -72,41 +72,43 @@ class CatalogError extends Schema.TaggedError<CatalogError>()('CatalogError', {
 Handle typed errors structurally by tag, nested reason, or composable `Filter`, shrinking the error union at every recovery site:
 
 ```ts
-import { Effect, Filter } from 'effect';
+import { Effect } from 'effect';
 
-const fetchWithFallback = (load: Effect.Effect<string, CatalogError>) =>
+const fetchAllHandled = (load: Effect.Effect<string, CatalogError>): Effect.Effect<string> =>
     load.pipe(
-        Effect.catchReason('CatalogError', 'NotFound', () => Effect.succeed('empty')),
         Effect.catchReasons('CatalogError', {
+            NotFound: () => Effect.succeed('empty'),
             RateLimited: ({ retryAfterSeconds }) => Effect.sleep(`${retryAfterSeconds} seconds`).pipe(Effect.as('retried')),
         }),
     );
 
-const recoverTagged = (effect: Effect.Effect<string, CatalogError>) =>
-    effect.pipe(
-        Effect.catchFilter(Filter.reason('CatalogError', 'NotFound'), () => Effect.succeed('missing')),
+const recoverNotFoundOnly = (load: Effect.Effect<string, CatalogError>): Effect.Effect<string, RateLimitedReason> =>
+    load.pipe(
+        Effect.unwrapReason('CatalogError'),
+        Effect.catchTag('NotFound', () => Effect.succeed('missing')),
     );
 ```
 
 - Use `Effect.catchTag` and `Effect.catchTags` when recovering top-level tagged errors
-- Use `Effect.catchReason`, `Effect.catchReasons`, and `Effect.unwrapReason` for errors following the wrapper-with-`reason` pattern
-- Use `Effect.catchFilter` with `Filter.tagged` and `Filter.reason` when recovery depends on compound predicates across fields
+- Exhaust every reason in `Effect.catchReasons`, pass an `orElse` arm to `Effect.catchReason`, or lift reasons via `Effect.unwrapReason` to shrink `E`
+- Partial `catchReason`, `catchReasons`, and `Effect.catchFilter` with `Filter.reason` retain the wrapper error in `E`
+- Causes holding a defect beside a failure bypass `catchReason` and `catchReasons`, propagating as defects
 - Translate lower-layer errors at service boundaries with `Effect.mapError`, keeping internal driver errors out of public contracts
 
 ## [04]-[TRAVERSAL_AND_ACCUMULATION]
 
 Choose one traversal combinator matching desired failure and concurrency semantics:
 
-| [INDEX] | [COMBINATOR]                                         | [FAILURES]          | [ORDER_AND_CONCURRENCY]           |
-| :-----: | :--------------------------------------------------- | :------------------ | :-------------------------------- |
-|  [01]   | `Effect.all(items, { concurrency })`                 | Fail fast on first  | Preserves order, bounded parallel |
-|  [02]   | `Effect.all(items, { mode: 'result', concurrency })` | Captures every item | Returns `Result` per element      |
-|  [03]   | `Effect.validate(items, f, { concurrency })`         | Collects all errors | Fails with non-empty error array  |
-|  [04]   | `Effect.forEach(items, f, { concurrency })`          | Fail fast on first  | Preserves order, bounded parallel |
-|  [05]   | `Effect.partition(items, f, { concurrency })`        | Splits into tuple   | Returns `[failures, successes]`   |
-|  [06]   | `Effect.firstSuccessOf(effects)`                     | Succeeds on first   | Fails with last error if all fail |
-|  [07]   | `Effect.raceAll(effects)`                            | First success wins  | Interrupts slower fibers          |
-|  [08]   | `Result.all(results)`                                | Fail fast (pure)    | Synchronous tuple or record       |
+| [INDEX] | [COMBINATOR]                                         | [FAILURES]          | [ORDER_AND_CONCURRENCY]                     |
+| :-----: | :--------------------------------------------------- | :------------------ | :------------------------------------------ |
+|  [01]   | `Effect.all(items, { concurrency })`                 | Fail fast on first  | Preserves order, bounded parallel           |
+|  [02]   | `Effect.all(items, { mode: 'result', concurrency })` | Captures every item | Returns `Result` per element                |
+|  [03]   | `Effect.validate(items, f, { concurrency })`         | Collects all errors | Fails with non-empty error array            |
+|  [04]   | `Effect.forEach(items, f, { concurrency })`          | Fail fast on first  | Preserves order, bounded parallel           |
+|  [05]   | `Effect.partition(items, f, { concurrency })`        | Splits into tuple   | Returns `[passes, fails]` (successes first) |
+|  [06]   | `Effect.firstSuccessOf(effects)`                     | Succeeds on first   | Fails with last error if all fail           |
+|  [07]   | `Effect.raceAll(effects)`                            | First success wins  | Interrupts slower fibers                    |
+|  [08]   | `Result.all(results)`                                | Fail fast (pure)    | Synchronous tuple or record                 |
 
 - Set explicit `{ concurrency: N }` or `{ concurrency: 'unbounded' }` on independent I/O batches in place of sequential defaults
 - Pass `{ discard: true }` to `Effect.forEach` when only side effects matter, avoiding output array allocation

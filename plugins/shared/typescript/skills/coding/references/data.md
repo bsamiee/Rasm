@@ -51,14 +51,17 @@ class LineItem extends Schema.Opaque<LineItem>()(
     }),
 ) {}
 
-const discountOptic = Optic.id<LineItem>().optionalKey('discount');
-const positivePrice = Optic.fromChecks(Schema.isGreaterThan(0));
-const updatedPrice = PriceIso.set(42);
+const positivePrice = Optic.id<LineItem>().key('price').compose(Optic.fromChecks(Schema.isGreaterThan(0)));
+const discount = Optic.id<LineItem>().optionalKey('discount');
+const raisePrice = Optic.modify(positivePrice, (amount) => amount + 5);
+const tryPrice = Optic.replaceResult(positivePrice, -1);
+const removeDiscount = Optic.replace(discount, undefined);
+const updatedPrice: Price = PriceIso.set(42);
 ```
 
 - Chain `.key`, `.optionalKey` (deleting keys set to `undefined`), and partial focuses `.tag`, `.refine`, and `.check`
 - Build custom optics with `Optic.makeIso`, `makeLens`, `makePrism`, `makeOptional`, `fromChecks`, `Schema.toIso`, and `Newtype.makeIso`
-- Focus containers via `Optic.some`, `none`, `success`, `failure`, and `entries`, traversing collections with `.forEach`, `getAll`, and `modifyAll`
+- Compose `Optic.some()`, `none()`, `success()`, `failure()`, and `entries()` via `.compose(...)`; traverse via `.forEach`, `getAll`, `modifyAll`
 - Apply updates via `Optic.modify`, `Optic.replace`, and `Optic.set`; inspect failures with `Optic.getResult` and `Optic.replaceResult`
 - Use `Struct.evolve` or `Struct.assign` for flat one-level updates on plain records; use `Optic` when paths cross nested levels or union variants
 - Rebuild class instances (`Schema.Class`, `Data.Class`) via `Optic.makeLens` or `Schema.toIso`, as direct object-copy writes fail on prototypes
@@ -140,7 +143,8 @@ const fragment = JsonPointer.formatUriFragment(['items', '0', 'name/key']);
 ```
 
 - Pass `{ maxEdits }` to `TextDiff.diff`, `diffWith`, `lines`, and `codePoints` on large or untrusted inputs to bound worst-case work
-- Group line edits into hunks via `TextDiff.hunks(edits, { inline: true })`, invert via `TextDiff.invert`, and apply as `Result` (`TextDiffError`)
+- Group line edits into hunks via `TextDiff.hunks(edits, { inline: true, inlineMaxEdits: 256 })` (`inlineMaxEdits` defaults to `Infinity`)
+- Invert edit scripts via `TextDiff.invert` and apply through `Result` (`TextDiffError`); `JsonPatch.apply` throws on invalid paths or indices
 - Derive schema-aware `Differ<T, JsonPatch>` codecs through `Schema.toDifferJsonPatch(S)` to transmit typed state deltas across peers or stores
 - Implement `Differ<T, Patch>` (`empty`, `diff`, `combine`, `patch`) when domain aggregates require custom patch algebra
 - Escape and parse RFC 6901 tokens through `JsonPointer.escapeToken`, `unescapeToken`, `parseUriFragment`, and `formatUriFragment`

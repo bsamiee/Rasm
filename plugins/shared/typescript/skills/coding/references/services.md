@@ -42,12 +42,12 @@ Decode environment and external settings once during layer construction with `Co
 import { ByteSize, Config, ConfigProvider, Effect, Layer, Redacted } from 'effect';
 
 const StorageConfig = Config.all({
-    endpoint: Config.URL('STORAGE_ENDPOINT'),
-    port: Config.Port('STORAGE_PORT').pipe(Config.withDefault(443)),
-    maxUpload: Config.ByteSize('STORAGE_MAX_UPLOAD').pipe(Config.withDefault(ByteSize.fromStringUnsafe('10 MiB'))),
-    token: Config.Redacted('STORAGE_TOKEN'),
-    publicBase: Config.option(Config.URL('STORAGE_PUBLIC_URL')),
-});
+    endpoint: Config.URL('endpoint'),
+    port: Config.Port('port').pipe(Config.withDefault(443)),
+    maxUpload: Config.ByteSize('maxUpload').pipe(Config.withDefault(ByteSize.fromStringUnsafe('10 MiB'))),
+    token: Config.Redacted('token'),
+    publicBase: Config.option(Config.URL('publicBase')),
+}).pipe(Config.nested('storage'));
 
 const provider = ConfigProvider.fromEnv().pipe(
     ConfigProvider.nested('app'),
@@ -118,7 +118,7 @@ class DynamicStore extends LayerRef.Service<DynamicStore>()('@app/DynamicStore',
 - Bind shared layer factory calls to one `const` for reference memoization; wrap with `Layer.fresh` when consumers require distinct instances
 - Keep swappable dependencies open in library layer requirements, letting each entry point supply concrete implementations
 - Use `LayerMap.Service` or `LayerMap.fromRecord` when request keys select dynamic sub-graphs with automatic `idleTimeToLive` eviction
-- Use `LayerRef.make` or `LayerRef.Service` for one lazily built graph that supports explicit `invalidate` and rebuild on subsequent use
+- Use `LayerRef.make` (instance `ref.invalidate` / `ref.refresh`) or `LayerRef.Service` (static `ServiceClass.invalidate`) for lazy rebuildable graphs
 - Observe built services at startup with `Layer.tap`, and use `Layer.build` inside a `Scope` when handing services to foreign callbacks
 
 ## [05]-[MANAGED_RUNTIMES]

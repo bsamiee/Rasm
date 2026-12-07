@@ -31,12 +31,12 @@ const dependents = Graph.predecessors(dependencies, 0);
 - Analyze structure via `Graph.transitiveReduction`, `minimumSpanningForest`, `maximumFlow`, `minimumCut`, `bridges`, and `articulationPoints`
 - Export visual diagnostics directly through `Graph.toMermaid` and `Graph.toGraphViz`
 
-## [02]-[TRIES_HASH_RINGS_AND_PATH_FILTERS]
+## [02]-[TRIES_AND_HASH_RINGS]
 
-Use specialized indexing and matching structures in `effect` instead of regex loops, linear scans, or ad-hoc modulo sharding:
+Use specialized indexing structures in `effect` in place of linear prefix scans or ad-hoc modulo sharding:
 
 ```ts
-import { Glob, HashRing, IgnoreFile, PathFilter, PrimaryKey, Trie } from 'effect';
+import { HashRing, PrimaryKey, Trie } from 'effect';
 
 const routes = Trie.make(['/api', 'api'], ['/api/v2', 'api-v2'], ['/assets', 'static']);
 const owner = Trie.longestPrefixOf(routes, '/api/v2/items');
@@ -49,16 +49,13 @@ const makeShard = (name: string): PrimaryKey.PrimaryKey & { readonly name: strin
 const ring = HashRing.make<ReturnType<typeof makeShard>>().pipe(
     HashRing.addMany([makeShard('s1'), makeShard('s2')], { weight: 1 }),
 );
-
-const ignoreRules = IgnoreFile.gitignore('dist/\n*.log\n!important.log\n');
-const sourceMatcher = Glob.make('src/**/*.ts');
-const kept = Glob.match(sourceMatcher, 'src/index.ts') && !PathFilter.excludes(ignoreRules, 'src/index.ts');
+const shardTable = HashRing.getShards(ring, 16);
 ```
 
 - Query prefix ownership via `Trie.longestPrefixOf` and candidates via `Trie.keysWithPrefix`, `valuesWithPrefix`, and `entriesWithPrefix`
-- Route keys stably across dynamic shards with `HashRing.make`, `add`, `addMany`, `remove`, and `get` over `PrimaryKey` nodes
-- Match glob patterns through compiled `Glob.make` / `Glob.match` / `Glob.escape` in place of hand-written wildcard regexes
-- Parse ignore rules via `IgnoreFile.gitignore` and `dockerignore`, composing via `PathFilter.select`, `include`, `exclude`, `concat`, and `restrict`
+- Route keys across dynamic shards via `HashRing.make`, `add`, `addMany`, `remove`, and `get`; `add`, `addMany`, and `remove` mutate the ring in place
+- Precompute fixed shard tables via `HashRing.getShards(ring, count)` for O(1) shard indexing
+- Use `typescript:effect` for `Glob`, `IgnoreFile`, and `PathFilter` path matching
 
 ## [03]-[CODE_GENERATION]
 
@@ -86,6 +83,7 @@ const source = Option.match(titleBinding, {
 - Allocate declarations via `module.declare(preferredName)` and nested scopes via `module.scope(parent)` for deterministic disambiguation
 - Declare imports via `Codegen.importNamed`, `importNamespace`, and `importDefault` without hand-merging import statements
 - Assemble fragments via `Codegen.code`, `join`, `indent`, `deferred`, `literal`, `propertyKey`, and `docComment`
+- Embed `Codegen.Binding` values inside `Codegen.code` templates alone; coercing a binding directly to string throws
 - Emit schemas directly from AST representations with `module.addSchemas`, supplying eager initialization dependencies to `module.define`
 
 ## [04]-[PURE_TREE_INDEXING_AND_EVALUATION]
@@ -137,7 +135,7 @@ const liftBinary = (left: DomainValue, right: DomainValue, apply: (a: bigint, b:
 Run iterative convergence loops with `Stream.paginate` (zero stack growth) and validate batched source edits before splicing once:
 
 ```ts
-import { Array, Effect, Equal, Option, Result, Stream } from 'effect';
+import { Array, Effect, Equal, Number, Option, Order, Result, Stream } from 'effect';
 
 interface SpanEdit {
     readonly start: number;
@@ -153,7 +151,7 @@ const converge = <S>(initial: S, step: (state: S) => S) =>
 
 const applySpans = (source: string, edits: readonly SpanEdit[]): Result.Result<string, number> =>
     Result.gen(function* () {
-        const sorted = edits.toSorted((left, right) => left.start - right.start || left.end - right.end);
+        const sorted = Array.sortWith(edits, (edit) => [edit.start, edit.end] as const, Order.Tuple([Number.Order, Number.Order]));
         const overlap = Array.findFirst(Array.window(sorted, 2), ([left, right]) => right.start < left.end);
         yield* Option.match(overlap, { onNone: () => Result.void, onSome: ([, right]) => Result.fail(right.start) });
         const [cursor, chunks] = Array.mapAccum(sorted, 0, (at, { start, end, replacement }) => [end, `${source.slice(at, start)}${replacement}`]);

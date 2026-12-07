@@ -15,7 +15,7 @@ Core TypeScript and `effect` design rules: algebraic domain models, total expres
 - [05]-[DATA](references/data.md): Pure state transitions, persistent collections, optics, orders, reducers, domain values, and diffs
 - [06]-[SERVICES](references/services.md): Service keys, configuration providers, scoped lifetimes, layer graphs, and managed runtimes
 - [07]-[CONCURRENCY](references/concurrency.md): Fibers, streams, software transactional memory, coordination, caches, schedules, and execution plans
-- [08]-[ALGORITHMS](references/algorithms.md): Graphs, tries, hash rings, path filters, codegen, fixed points, and span edits
+- [08]-[ALGORITHMS](references/algorithms.md): Graphs, tries, hash rings, codegen, tree indexing, fixed points, and span edits
 
 ## [01]-[SEQUENCE]
 
@@ -52,7 +52,7 @@ Select one expression combinator matching control shape:
 | :-----: | :-------------------------------- | :--------------------------------------------------------------------------- |
 |  [01]   | Transform values in stages        | `pipe(value, f, g)` or point-free `flow(f, g)`                               |
 |  [02]   | Branch on tagged union or literal | `Match.tagsExhaustive`, `Match.literalsExhaustive`, `Data.taggedEnum`        |
-|  [03]   | Branch on predicates or filters   | `Match.type<T>()` with `Match.when`, `Match.whenFilter`, `Match.exhaustive`  |
+|  [03]   | Branch on predicates or filters   | `Match.type<T>()`: `when` with `exhaustive`, `whenFilter` with `orElse`      |
 |  [04]   | Filter and narrow in one pass     | `Filter.compose`, `Filter.tagged`, `Array.filterMap`, `Option.liftPredicate` |
 |  [05]   | Map union tags to behavior        | Handler record keyed by tag with bivariant method signatures                 |
 |  [06]   | Sequence effectful steps          | `Effect.fn('Name')(function* (…) { … })` or `Effect.fnUntracedEager`         |
@@ -78,6 +78,8 @@ Keep module boundaries flat, erasable, and side-effect free:
 - Omit `as` aliasing; import `effect` families from barrels and non-barrel subpaths as namespaces (`@effect/platform-node/NodeFileSystem`)
 - Module evaluation executes pure declarations alone, excluding IO, runtime execution, or module-scope mutable caches
 - Declarations stay erasable (no `enum`, runtime `namespace`, or parameter properties) and use `import type` for type-only imports
+- Shared library modules stay free of product facts, schemas, or paths, exposing parameterized operations defaulting `E = never, R = never`
+- Refactors delete removed forms and adjust callers directly, never shuffling deleted APIs into wrappers, aliases, or forwarding helpers
 
 [SIBLING_SKILLS]:
 - Use `typescript:node` for Node runtime execution, V8 globals, `node:*` built-ins, configuration files, and `@effect/platform-node` layers
