@@ -28,7 +28,6 @@ type Unit = { readonly start: number; readonly end: number; readonly container: 
 
 const positionError = (): Refused => ({ kind: 'Position' });
 const hole = '\0';
-const opaque = '\u0001';
 const escaping = /(?<!\\)(?:\\\\)*[\\$]$/u;
 const braces = /\{[\s\S]*(?:,|\.\.)[\s\S]*\}/u;
 const verbatim = /(?<plain>[\s\S])/gu;
@@ -78,7 +77,26 @@ class Editor {
         const marked = strings.reduce((written, part, order) => `${written}+${base}${order - 1}_${part}`);
         const syntax = yield* Effect.catchReason(at.parse(marked), 'ShellError', 'Syntax', (reason, error) => ShellError.of({ ...reason, offset: Option.map(reason.offset, (found) => marked.slice(0, found).replaceAll(pattern, '').length) }, error.subject)(error.cause));
         const tree = Tree.index(marked, syntax);
-        const contents = holes.map((given) => (isNode(given) ? carry(given, at.origin) : Result.succeed(templateWords(given))));
+        const contents = holes.map(
+            Match.type<CommandLine.TemplateExpression | Word | WordPart>().pipe(
+                Match.withReturnType<Result.Result<Content, Refused>>(),
+                Match.when({ type: Match.string }, (node) =>
+                    at.origin.pipe(
+                        Option.match({
+                            onNone: Option.none,
+                            onSome: (script) => {
+                                const path = script.tree.path(node);
+                                const held = path[path.length - (node.type === 'Word' ? 1 : 2)]?.node;
+                                const quoted = path.slice(0, -1).some((link) => link.node.type === 'CmdSubst' && link.node.backquotes);
+                                return Option.liftPredicate(Content.Source({ fragment: sliceFragment(script, script.tree.start(node), script.tree.located(node.end)), command: false }), () => held?.type === 'Word' && script.tree.role(held) === 'Argument' && !quoted);
+                            },
+                        }),
+                        Result.fromOption((): Refused => ({ kind: 'Value' })),
+                    ),
+                ),
+                Match.orElse((expression) => Result.succeed(Content.Words({ words: Array.ensure(expression).map((item) => (Predicate.isString(item) || Redacted.isRedacted(item) ? item : `${item}`)), listed: Array.isArray(expression) }))),
+            ),
+        );
         const raw = contents.map(Result.match({ onFailure: () => '', onSuccess: Content.$match({ Words: ({ words }) => words.map(reveal).join(' '), Source: ({ fragment }) => fragment.source }) }));
         const fill = (text: string, by: readonly string[]) => text.replaceAll(pattern, (_, order: string) => by[Number.Number(order)] ?? '');
         const literal = (word: Word) => Option.map(Expansion.text(Expansion.expand(word, at.dialect).expansion), (written) => fill(written, raw));
@@ -90,7 +108,7 @@ class Editor {
             marks,
             Effect.fnUntraced(function* ({ order, found, leaf }) {
                 const path = tree.path(leaf);
-                const quoting = quotingAt(tree, leaf, (word) => shapeOf(word).replace(found, hole), strings[order] ?? '', at.dialect);
+                const quoting = quotingAt({ tree, dialect: at.dialect }, leaf, { shape: (word) => shapeOf(word).replace(found, hole), preceding: strings[order] ?? '' });
                 const evaluated = yield* Effect.findFirst(commandsAt(path, literal), ({ words, target }) => evaluates(at.programs, words, target));
                 const words = path.flatMap(({ node }) => (node.type === 'Word' ? [{ order, word: node }] : []));
                 return { order, quoting: Option.filter(quoting, () => Option.isNone(evaluated)), words };
@@ -114,7 +132,7 @@ class Editor {
                 return fragment === undefined ? [] : [{ start: found.index, end: found.index + found[0].length, fragment }];
             })
             .toArray();
-        yield* Effect.transposeOption(Array.findFirst(words, ({ order, word }) => Option.map(breaks(tree, word, at.dialect, marked, changes), (kind) => ShellError.of({ _tag: 'Construction', hole: order, kind }, `hole ${order}`)())));
+        yield* Effect.transposeOption(Array.findFirst(words, ({ order, word }) => Option.map(breaks({ tree, dialect: at.dialect, source: marked }, word, changes), (kind) => ShellError.of({ _tag: 'Construction', hole: order, kind }, `hole ${order}`)())));
         return concatFragments.combineAll(strings.flatMap((text, order) => [fragmentOf(text), ...Array.fromNullishOr(fragments[order])]));
     });
 
@@ -168,9 +186,9 @@ class Editor {
     }
 
     #quoting(target: Word | WordPart): Option.Option<Quoting> {
-        const { tree, source, dialect } = this.script;
+        const { tree, source } = this.script;
         const parent = Option.getOrNull(tree.parent(target));
-        return target.type === 'Word' || parent === null ? quotingAt(tree, target, () => hole, '', dialect) : quotingAt(tree, parent, (word) => shapeOf(word, target), source.slice(tree.start(parent), tree.start(target)), dialect);
+        return target.type === 'Word' || parent === null ? quotingAt(this.script, target, { shape: () => hole, preceding: '' }) : quotingAt(this.script, parent, { shape: (word) => shapeOf(word, target), preceding: source.slice(tree.start(parent), tree.start(target)) });
     }
 
     #argument(word: Word, content: Replacement): Result.Result<Fragment, Refused> {
@@ -179,8 +197,7 @@ class Editor {
     }
 
     #kept<A extends readonly Change[]>(path: ReturnType<Tree['path']>, changes: A): Result.Result<A, Refused> {
-        const { tree, source, dialect } = this.script;
-        const broken = Array.findFirst(path, ({ node }) => (node.type === 'Word' ? breaks(tree, node, dialect, source, changes) : Option.none()));
+        const broken = Array.findFirst(path, ({ node }) => (node.type === 'Word' ? breaks(this.script, node, changes) : Option.none()));
         return Option.match(broken, { onNone: () => Result.succeed(changes), onSome: (kind) => Result.fail({ kind }) });
     }
 
@@ -194,7 +211,7 @@ class Editor {
         const { tree } = this.script;
         const [start, end] = [tree.start(stmt), tree.body(stmt)];
         const fragment = group(script, Option.isSome(tree.siblings(stmt)));
-        return this.#place(stmt, fragment, [start], Array.prepend(this.#bodies(stmt, end), { start, end, fragment }));
+        return this.#place(stmt, [start], Array.prepend(this.#bodies(stmt, end), { start, end, fragment }));
     }
 
     precede(script: Script, joint: Joint, stmt: Stmt): Edit {
@@ -202,7 +219,7 @@ class Editor {
         const { text, separates, pipes } = joints[joint];
         const [start, fragment] = [tree.start(stmt), group(script, separates)];
         const bare = Option.isSome(tree.siblings(stmt)) || (pipes && !stmt.negated);
-        return this.#place(stmt, fragment, [start], bare ? Array.of(insert(start, wrapFragment(fragment, '', text))) : Array.make(insert(start, wrapFragment(fragment, '{ ', text)), insert(tree.visible(stmt), fragmentOf('; }'))));
+        return this.#place(stmt, [start], bare ? Array.of(insert(start, wrapFragment(fragment, '', text))) : Array.make(insert(start, wrapFragment(fragment, '{ ', text)), insert(tree.visible(stmt), fragmentOf('; }'))));
     }
 
     follow(stmt: Stmt, joint: Joint, script: Script): Edit {
@@ -215,7 +232,7 @@ class Editor {
             Match.when({ piped: true }, () => Array.of(insert(tree.visible(stmt), wrapFragment(fragment, text, '')))),
             Match.orElse(() => Array.make(insert(tree.start(stmt), fragmentOf('{ ')), insert(tree.visible(stmt), wrapFragment(fragment, text, '; }')))),
         );
-        return this.#place(stmt, fragment, changes.map(Struct.get('start')), changes);
+        return this.#place(stmt, changes.map(Struct.get('start')), changes);
     }
 
     #bodies(node: Node, after: number): readonly Change[] {
@@ -228,11 +245,11 @@ class Editor {
         });
     }
 
-    #place(stmt: Stmt, fragment: Fragment, at: readonly number[], changes: Array.NonEmptyReadonlyArray<Change>): Edit {
+    #place(stmt: Stmt, at: readonly number[], changes: Array.NonEmptyReadonlyArray<Change>): Edit {
         const { tree } = this.script;
         const joined = Option.isSome(tree.siblings(stmt)) || Option.exists(tree.parent(stmt), ({ type }) => type === 'BinaryCmd');
         const pending = (point: number) => tree.heredocs.some(({ start, hdoc }) => tree.located(start) < point && hdoc !== null && tree.start(hdoc) > point);
-        return refuse(tree.start(stmt))(joined && !(fragment.source.includes('\n') && at.some(pending)) ? Result.succeed(changes) : Result.fail(positionError()));
+        return refuse(tree.start(stmt))(joined && !(changes.some(({ fragment }) => fragment.source.includes('\n')) && at.some(pending)) ? Result.succeed(changes) : Result.fail(positionError()));
     }
 
     #excise(target: Word | readonly [Word, Word] | Redirect | Assign): Edit {
@@ -275,8 +292,8 @@ class Editor {
         const parent = link?.parent;
         return refuse(start)(
             Match.value({ parent, prop: link?.prop }).pipe(
-                Match.when({ parent: { type: 'BinaryCmd' }, prop: 'x' }, ({ parent }) => cut(start, Option.match(Option.fromNullOr(parent.y), { onNone: () => end, onSome: (rhs) => tree.start(rhs) }))),
-                Match.when({ parent: { type: 'BinaryCmd' }, prop: 'y' }, ({ parent }) => cut(Option.match(Option.fromNullOr(parent.x), { onNone: () => start, onSome: (lhs) => tree.visible(lhs) }), end)),
+                Match.when({ parent: { type: 'BinaryCmd' }, prop: 'x' }, (binary) => cut(start, Option.match(Option.fromNullOr(binary.parent.y), { onNone: () => end, onSome: (rhs) => tree.start(rhs) }))),
+                Match.when({ parent: { type: 'BinaryCmd' }, prop: 'y' }, (binary) => cut(Option.match(Option.fromNullOr(binary.parent.x), { onNone: () => start, onSome: (lhs) => tree.visible(lhs) }), end)),
                 Match.orElse(() => {
                     const listed = tree.siblings(stmt);
                     const comments = stmt.comments.map((comment) => [tree.start(comment), tree.located(comment.end)] as const);
@@ -322,7 +339,7 @@ class Editor {
     }
 
     #units(word: Word): Option.Option<readonly Unit[]> {
-        const { tree, source, dialect } = this.script;
+        const { tree, source } = this.script;
         const strips = Option.exists(tree.heredoc(word), (heredoc) => heredoc.strips);
         const containers = word.parts.flatMap((part): readonly Option.Option<Lit | SglQuoted>[] =>
             Match.value(part).pipe(
@@ -332,16 +349,13 @@ class Editor {
             ),
         );
         const read = (container: Lit | SglQuoted) =>
-            Option.map(
-                quotingAt(tree, container, () => '', '', dialect),
-                (quoting) => {
-                    const origin = tree.start(container) + (container.type === 'SglQuoted' ? 1 : 0);
-                    return container.value
-                        .matchAll(grammarOf(quoting))
-                        .map((found) => ({ start: origin + found.index, end: origin + found.index + found[0].length, container, text: found.groups?.['escaped'] ?? found.groups?.['plain'] ?? '' }))
-                        .toArray();
-                },
-            );
+            Option.map(quotingAt(this.script, container, { shape: () => '', preceding: '' }), (quoting) => {
+                const origin = tree.start(container) + (container.type === 'SglQuoted' ? 1 : 0);
+                return container.value
+                    .matchAll(grammarOf(quoting))
+                    .map((found) => ({ start: origin + found.index, end: origin + found.index + found[0].length, container, text: found.groups?.['escaped'] ?? found.groups?.['plain'] ?? '' }))
+                    .toArray();
+            });
         return Option.map(Option.all(containers.map(Option.flatMap(read))), (found) => {
             const [, kept] = Array.mapAccum(found.flat(), true, (opening, unit) => (strips && opening && unit.text === '\t' ? [true, { ...unit, text: '' }] : [source[unit.end - 1] === '\n', unit]));
             return kept.flatMap((unit) => Array.makeBy(unit.text.length, (at) => ({ ...unit, text: unit.text.charAt(at) })));
@@ -355,7 +369,7 @@ class Editor {
             const { point, container } = yield* Result.fromOption(anchor, positionError);
             const offset = point - tree.start(container);
             const split = `${container.value.slice(0, offset)}${hole}${container.value.slice(offset)}`;
-            const quoting = quotingAt(tree, container, (held) => (container.type === 'Lit' ? shapeOf(held, container, split) : shapeOf(held)), source.slice(tree.start(container), point), dialect);
+            const quoting = quotingAt(this.script, container, { shape: (held) => (container.type === 'Lit' ? shapeOf(held, container, split) : shapeOf(held)), preceding: source.slice(tree.start(container), point) });
             const cuts = pipe([0, ...change.fragment.redacted.flatMap(({ start, end }) => [start, end]), change.fragment.source.length], Array.sort(Number.Order), Array.dedupe);
             const pieces = yield* Result.all(
                 Array.window(cuts, 2).map(([from, to]) => {
@@ -390,7 +404,7 @@ class Editor {
             );
             const changes = pipe(
                 settled.flat(),
-                Array.dedupeWith((left, right) => left.start === right.start && left.end === right.end && sameFragment(left.fragment, right.fragment)),
+                Array.dedupeWith((left, right) => left.start === right.start && left.end === right.end && Equal.equals(left.fragment, right.fragment)),
                 Array.sortWith((change) => [change.start, change.end] as const, Order.Tuple([Number.Order, Number.Order])),
             );
             const overlap = Array.findFirst(Array.window(changes, 2), ([left, right]) => right.start < left.end);
@@ -398,7 +412,16 @@ class Editor {
                 onNone: () => Result.succeed(changes),
                 onSome: ([left, right]) => Result.fail(ShellError.of({ _tag: 'Edit', offset: right.start, kind: 'Overlap' }, `edit ${right.order} over edit ${left.order}`)()),
             });
-            const [rest, pieces] = Array.mapAccum(disjoint, 0, (at, { start, end, fragment }) => [end, [sliceFragment(text, at, start), replaceFragment(sliceFragment(text, start, end), fragment)]]);
+            const [rest, pieces] = Array.mapAccum(disjoint, 0, (at, { start, end, fragment }) => {
+                const target = sliceFragment(text, start, end);
+                return [
+                    end,
+                    [
+                        sliceFragment(text, at, start),
+                        Array.isReadonlyArrayEmpty(target.redacted) || Array.isReadonlyArrayNonEmpty(fragment.redacted) ? fragment : { source: fragment.source, redacted: fragment.source === '' ? [] : Array.take(target.redacted, 1).map(({ shown }) => ({ start: 0, end: fragment.source.length, shown })) },
+                    ],
+                ];
+            });
             return concatFragments.combineAll([...pieces.flat(), sliceFragment(text, rest, text.source.length)]);
         });
     }
@@ -429,31 +452,28 @@ const sliceFragment = (fragment: Fragment, start: number, end: number): Fragment
     source: fragment.source.slice(start, end),
     redacted: fragment.redacted.map((span) => ({ ...span, start: Math.max(span.start, start) - start, end: Math.min(span.end, end) - start })).filter((span) => span.start < span.end),
 });
-const replaceFragment = (target: Fragment, by: Fragment): Fragment => {
-    const redacted = by.source === '' ? [] : Array.take(target.redacted, 1).map(({ shown }) => ({ start: 0, end: by.source.length, shown }));
-    return Array.isReadonlyArrayEmpty(target.redacted) || Array.isReadonlyArrayNonEmpty(by.redacted) ? by : { source: by.source, redacted };
-};
 const wrapFragment = (fragment: Fragment, prefix: string, suffix: string): Fragment => concatFragments.combineAll([fragmentOf(prefix), fragment, fragmentOf(suffix)]);
-const sameFragment = (left: Fragment, right: Fragment): boolean =>
-    left.source === right.source &&
-    left.redacted.length === right.redacted.length &&
-    left.redacted.every((span, at) => {
-        const other = right.redacted[at];
-        return other !== undefined && span.start === other.start && span.end === other.end && Equal.equals(span.shown, other.shown);
-    });
 
 // --- [QUOTING]
 
 const reveal = (word: CommandLine.Word) => (Redacted.isRedacted(word) ? Redacted.value(word) : word);
-const mask = (part: WordPart) => (part.type === 'Lit' ? part.value : opaque);
-const shapeOf = (word: Word, target?: WordPart, text = hole) => word.parts.map((part) => (part === target ? text : mask(part))).join('');
+const shapeOf = (word: Word, target?: WordPart, text = hole) =>
+    word.parts
+        .map((part) =>
+            Option.getOrElse(
+                Option.liftPredicate(text, () => part === target),
+                () => (part.type === 'Lit' ? part.value : '\u0001'),
+            ),
+        )
+        .join('');
 const grammarOf = Quoting.$match({
     Unquoted: () => backslash.Unquoted.units,
     Double: () => backslash.Double.units,
     Single: () => verbatim,
     Heredoc: ({ expands }) => (expands ? backslash.Heredoc.units : verbatim),
 });
-const breaks = (tree: Tree, word: Word, dialect: Dialect, source: string, changes: readonly Change[]): Option.Option<Refusal> => {
+const breaks = (script: Pick<Script, 'tree' | 'dialect' | 'source'>, word: Word, changes: readonly Change[]): Option.Option<Refusal> => {
+    const { tree, dialect, source } = script;
     const build = (node: Node) => {
         const [from, to] = [tree.start(node), tree.end(node)];
         const [last, spans] = Array.mapAccum(
@@ -485,11 +505,12 @@ const breaks = (tree: Tree, word: Word, dialect: Dialect, source: string, change
         },
     });
 };
-const quotingAt = (tree: Tree, node: Node, shape: (word: Word) => string, preceding: string, dialect: Dialect): Option.Option<Quoting> => {
+const quotingAt = (script: Pick<Script, 'tree' | 'dialect'>, node: Node, site: { readonly shape: (word: Word) => string; readonly preceding: string }): Option.Option<Quoting> => {
+    const { tree, dialect } = script;
     const path = tree.path(node);
     const [leaf, parent] = [path.at(-1)?.node, path.at(-2)?.node];
     const held = Array.findLast(path, (link) => (link.node.type === 'Word' && link.parent !== null ? Option.some({ ...link, node: link.node, parent: link.parent }) : Option.none()));
-    const shaped = Option.match(held, { onNone: () => '', onSome: (link) => shape(link.node) });
+    const shaped = Option.match(held, { onNone: () => '', onSome: (link) => site.shape(link.node) });
     const context = (whole: boolean, command = false) =>
         Match.value({ leaf: leaf?.type, parent: parent?.type }).pipe(
             Match.when({ leaf: 'SglQuoted' }, () => Quoting.Single()),
@@ -509,8 +530,8 @@ const quotingAt = (tree: Tree, node: Node, shape: (word: Word) => string, preced
         ),
     );
     const braced = !dialect.options.literalBraces && /\{[^{},]*\0[^{},]*\}/u.test(shaped);
-    const escapes = escaping.test(preceding);
-    const refused = (leaf?.type === 'SglQuoted' && leaf.dollar) || (leaf?.type === 'Lit' && parent?.type !== 'Word' && parent?.type !== 'DblQuoted') || path.some(({ node }) => node.type === 'CmdSubst' && node.backquotes);
+    const escapes = escaping.test(site.preceding);
+    const refused = (leaf?.type === 'SglQuoted' && leaf.dollar) || (leaf?.type === 'Lit' && parent?.type !== 'Word' && parent?.type !== 'DblQuoted') || path.some((link) => link.node.type === 'CmdSubst' && link.node.backquotes);
     const sound = Quoting.$match({ Unquoted: () => !braced && !escapes, Double: () => !escapes, Single: Function.constTrue, Heredoc: ({ expands }) => !(expands && escapes) });
     return Option.filter(placed, (quoting) => !refused && sound(quoting));
 };
@@ -553,42 +574,26 @@ const evaluates = Effect.fnUntraced(function* (programs: (program: string) => Ef
     return code.some(holds) || attached || Option.isSome(yield* Effect.findFirst(commands.filter(Array.some(holds)), (list) => evaluates(programs, list, target)));
 });
 const spell = (text: Option.Option<string>, node: Option.Option<Word>) => Arguments.word({ field: Option.match(text, { onNone: () => Field.unknown(Origin.Unsupported()), onSome: Field.known }), exact: true, node });
-const argvOf = (command: Node, literal: (word: Word) => Option.Option<string>, held: number | null, target: Option.Option<Word>): readonly Arguments['code'][number][] =>
-    Match.value(command).pipe(
-        Match.when({ type: 'CallExpr' }, ({ args }) => args.map((word) => spell(literal(word), Option.some(word)))),
-        Match.when({ type: 'DeclClause' }, ({ variant, args }) => [
-            spell(Option.fromNullishOr(variant?.value), Option.none()),
-            ...args.map(({ name, value }, at) => {
-                const assigned = Option.flatMap(Option.fromNullOr(value), literal).pipe(Option.map((text) => (name === null ? text : `${name.value}=${text}`)));
-                return spell(assigned, at === held ? target : Option.fromNullOr(value));
-            }),
-        ]),
-        Match.orElse(() => []),
-    );
 const commandsAt = (path: ReturnType<Tree['path']>, literal: (word: Word) => Option.Option<string>) =>
     Array.window(path, 2).flatMap(([outer, inner], depth) => {
         const target = Array.findFirst(path.slice(depth + 1), ({ node }) => (node.type === 'Word' ? Option.some(node) : Option.none()));
-        const words = inner.prop === 'args' ? argvOf(outer.node, literal, inner.index, target) : [];
+        const words =
+            inner.prop === 'args'
+                ? Match.value(outer.node).pipe(
+                      Match.withReturnType<readonly Arguments['code'][number][]>(),
+                      Match.when({ type: 'CallExpr' }, ({ args }) => args.map((word) => spell(literal(word), Option.some(word)))),
+                      Match.when({ type: 'DeclClause' }, ({ variant, args }) => [
+                          spell(Option.fromNullishOr(variant?.value), Option.none()),
+                          ...args.map(({ name, value }, at) => spell(Option.fromNullOr(value).pipe(Option.flatMap(literal), Option.match({ onNone: Option.none, onSome: (text) => Option.some(name === null ? text : `${name.value}=${text}`) })), at === inner.index ? target : Option.fromNullOr(value))),
+                      ]),
+                      Match.orElse(() => []),
+                  )
+                : [];
         return target.pipe(
             Option.flatMap((found) => Option.liftPredicate({ words, target: found }, () => Array.isReadonlyArrayNonEmpty(words))),
             Option.toArray,
         );
     });
-const templateWords = (given: CommandLine.TemplateExpression) => Content.Words({ words: Array.ensure(given).map((item) => (Predicate.isString(item) || Redacted.isRedacted(item) ? item : `${item}`)), listed: Array.isArray(given) });
-const isNode = (given: CommandLine.TemplateExpression | Word | WordPart): given is Word | WordPart => Predicate.hasProperty(given, 'type') && Predicate.isString(given.type);
-const carry = (node: Word | WordPart, origin: Option.Option<Script>): Result.Result<Content, Refused> =>
-    Result.fromOption(
-        Option.gen(function* () {
-            const script = yield* origin;
-            const path = script.tree.path(node);
-            const held = yield* Array.get(path, path.length - (node.type === 'Word' ? 1 : 2));
-            const word = yield* Option.liftPredicate(held.node, (found): found is Word => found.type === 'Word');
-            const quoted = path.slice(0, -1).some((link) => link.node.type === 'CmdSubst' && link.node.backquotes);
-            yield* Option.liftPredicate(word, (found) => script.tree.role(found) === 'Argument' && !quoted);
-            return Content.Source({ fragment: sliceFragment(script, script.tree.start(node), script.tree.located(node.end)), command: false });
-        }),
-        () => ({ kind: 'Value' as const }),
-    );
 const marker = (strings: readonly string[], base = 'hole'): string => (strings.some((part) => part.includes(base)) ? marker(strings, `${base}_`) : base);
 
 // --- [EDITS]
@@ -599,14 +604,14 @@ const refuse =
     <A>(outcome: Result.Result<A, Refused>) =>
         Result.mapError(outcome, (refused): Rejected => ({ ...refused, offset }));
 const insert = (at: number, fragment: Fragment): Change => ({ start: at, end: at, fragment });
-const scriptWords = (script: Script): Option.Option<Fragment> => {
-    const { tree } = script;
-    const plain = Option.filter(Array.head(tree.syntax.stmts), (stmt) => tree.syntax.stmts.length === 1 && stmt.redirs.length === 0 && stmt.comments.length === 0 && !stmt.background && !stmt.negated && !stmt.coprocess);
-    const args = Option.flatMap(plain, ({ cmd }) => (cmd?.type === 'CallExpr' && cmd.assigns.length === 0 ? Option.some(cmd.args) : Option.none()));
-    return Option.flatMap(args, (words) => Option.all([Array.head(words), Array.last(words)])).pipe(Option.map(([first, last]) => sliceFragment(script, tree.located(first.start), tree.located(last.end))));
-};
 const contentOf = (content: Replacement): Result.Result<Content, Refused> =>
-    content instanceof Script ? scriptWords(content).pipe(Option.match({ onNone: () => Result.fail({ kind: 'Position' as const }), onSome: (fragment) => Result.succeed(Content.Source({ fragment, command: true })) })) : Result.succeed(Content.Words({ words: content, listed: content.length !== 1 }));
+    content instanceof Script
+        ? Option.filter(Array.head(content.tree.syntax.stmts), (stmt) => content.tree.syntax.stmts.length === 1 && stmt.redirs.length === 0 && stmt.comments.length === 0 && !stmt.background && !stmt.negated && !stmt.coprocess).pipe(
+              Option.flatMap(({ cmd }) => (cmd?.type === 'CallExpr' && cmd.assigns.length === 0 ? Option.some(cmd.args) : Option.none())),
+              Option.flatMap((words) => Option.all([Array.head(words), Array.last(words)])),
+              Option.match({ onNone: () => Result.fail(positionError()), onSome: ([first, last]) => Result.succeed(Content.Source({ fragment: sliceFragment(content, content.tree.located(first.start), content.tree.located(last.end)), command: true })) }),
+          )
+        : Result.succeed(Content.Words({ words: content, listed: content.length !== 1 }));
 const group = (script: Script, list: boolean): Fragment => {
     const { tree } = script;
     const lined = tree.heredocs.length > 0 || tree.has('Comment');
