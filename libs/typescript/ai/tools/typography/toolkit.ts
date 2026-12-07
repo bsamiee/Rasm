@@ -185,10 +185,7 @@ const TypographyTools = {
                             const featured = settings.pipe(Option.flatMapNullishOr(Struct.get('features')), Option.isSome);
                             const faces = elongating || featured ? yield* Effect.flatMap(host.runs(target), ({ runs, start, length }) => openFaces(host, runs, Span.make({ start, end: start + length }), elongating ? KashidaJustification.tatweel : '')) : [];
                             const broken = elongating ? faces.filter(({ face, group }) => !KashidaJustification.isSupported(face, group.map(Struct.get('text')).join(''))) : [];
-                            yield* Array.match(broken, {
-                                onEmpty: () => Effect.void,
-                                onNonEmpty: (fonts) => new Cause.IllegalArgumentError(`kashida: no tatweel advance or jalt in ${Report.format.list(fonts.map(Struct.get('font')), 'disjunction')}, set None or apply a face with either`),
-                            });
+                            yield* Effect.when(new Cause.IllegalArgumentError(`kashida: no tatweel advance or jalt in ${Report.format.list(broken.map(Struct.get('font')), 'disjunction')}, set None or apply a face with either`), Effect.succeed(Array.isReadonlyArrayNonEmpty(broken)));
                             return yield* host.typeset({ target, settings: Option.map(settings, Struct.evolve({ features: (features = {}) => faces.reduce((exclusive, { face }) => face.layout.exclusive(exclusive), features) })) });
                         }, Effect.scoped),
                         quran: Effect.fnUntraced(function* ({ source, selection, face: name, numberingSystem, separator }) {
