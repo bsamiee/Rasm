@@ -11,62 +11,6 @@ const PROTOBUF_MEDIA_TYPE = /^application\/protobuf$|\+protobuf$/u;
 const { LABEL_OPTIONAL, LABEL_REPEATED } = ProtobufDescriptor.FieldDescriptorProto_Label;
 const { TYPE_BOOL, TYPE_BYTES, TYPE_INT32, TYPE_INT64, TYPE_MESSAGE, TYPE_STRING } = ProtobufDescriptor.FieldDescriptorProto_Type;
 const numbered = (...fields: readonly Omit<ProtobufDescriptorProto.FieldDescriptorProto, 'number'>[]): readonly ProtobufDescriptorProto.FieldDescriptorProto[] => fields.map((field, index) => ({ label: LABEL_OPTIONAL, ...field, number: index + 1 }));
-const registry = Result.getOrThrow(
-    ProtobufDescriptor.make([
-        {
-            name: 'google/protobuf/timestamp.proto',
-            package: 'google.protobuf',
-            syntax: 'proto3',
-            message_type: [{ name: 'Timestamp', field: numbered({ name: 'seconds', type: TYPE_INT64, options: { jstype: ProtobufDescriptorProto.FieldOptions_JSType.JS_NUMBER } }, { name: 'nanos', type: TYPE_INT32 }) }],
-        },
-        {
-            name: 'google/protobuf/any.proto',
-            package: 'google.protobuf',
-            syntax: 'proto3',
-            message_type: [{ name: 'Any', field: numbered({ name: 'type_url', type: TYPE_STRING }, { name: 'value', type: TYPE_BYTES }) }],
-        },
-        {
-            name: 'cloudevents.proto',
-            package: 'io.cloudevents.v1',
-            syntax: 'proto3',
-            dependency: ['google/protobuf/any.proto', 'google/protobuf/timestamp.proto'],
-            message_type: [
-                {
-                    name: 'CloudEvent',
-                    field: numbered(
-                        { name: 'id', type: TYPE_STRING },
-                        { name: 'source', type: TYPE_STRING },
-                        { name: 'spec_version', type: TYPE_STRING },
-                        { name: 'type', type: TYPE_STRING },
-                        { name: 'attributes', type: TYPE_MESSAGE, label: LABEL_REPEATED, type_name: '.io.cloudevents.v1.CloudEvent.AttributesEntry' },
-                        { name: 'binary_data', type: TYPE_BYTES, oneof_index: 0 },
-                        { name: 'text_data', type: TYPE_STRING, oneof_index: 0 },
-                        { name: 'proto_data', type: TYPE_MESSAGE, type_name: '.google.protobuf.Any', oneof_index: 0 },
-                    ),
-                    oneof_decl: [{ name: 'data' }],
-                    nested_type: [
-                        { name: 'AttributesEntry', options: { map_entry: true }, field: numbered({ name: 'key', type: TYPE_STRING }, { name: 'value', type: TYPE_MESSAGE, type_name: '.io.cloudevents.v1.CloudEvent.CloudEventAttributeValue' }) },
-                        {
-                            name: 'CloudEventAttributeValue',
-                            oneof_decl: [{ name: 'attr' }],
-                            field: numbered(
-                                { name: 'ce_boolean', type: TYPE_BOOL, oneof_index: 0 },
-                                { name: 'ce_integer', type: TYPE_INT32, oneof_index: 0 },
-                                { name: 'ce_string', type: TYPE_STRING, oneof_index: 0 },
-                                { name: 'ce_bytes', type: TYPE_BYTES, oneof_index: 0 },
-                                { name: 'ce_uri', type: TYPE_STRING, oneof_index: 0 },
-                                { name: 'ce_uri_ref', type: TYPE_STRING, oneof_index: 0 },
-                                { name: 'ce_timestamp', type: TYPE_MESSAGE, type_name: '.google.protobuf.Timestamp', oneof_index: 0 },
-                            ),
-                        },
-                    ],
-                },
-                { name: 'CloudEventBatch', field: numbered({ name: 'events', type: TYPE_MESSAGE, label: LABEL_REPEATED, type_name: '.io.cloudevents.v1.CloudEvent' }) },
-            ],
-        },
-    ]),
-);
-const messages = Record.map({ event: 'io.cloudevents.v1.CloudEvent', batch: 'io.cloudevents.v1.CloudEventBatch' }, (name) => Option.getOrThrow(Option.fromUndefinedOr(registry.getMessage(name))));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -217,23 +161,79 @@ class EventFormat<A = CloudEvent, W extends string | Uint8Array = string | Uint8
         ),
     });
 
+    static readonly protobufRegistry = Result.getOrThrow(
+        ProtobufDescriptor.make([
+            {
+                name: 'google/protobuf/timestamp.proto',
+                package: 'google.protobuf',
+                syntax: 'proto3',
+                message_type: [{ name: 'Timestamp', field: numbered({ name: 'seconds', type: TYPE_INT64, options: { jstype: ProtobufDescriptorProto.FieldOptions_JSType.JS_NUMBER } }, { name: 'nanos', type: TYPE_INT32 }) }],
+            },
+            {
+                name: 'google/protobuf/any.proto',
+                package: 'google.protobuf',
+                syntax: 'proto3',
+                message_type: [{ name: 'Any', field: numbered({ name: 'type_url', type: TYPE_STRING }, { name: 'value', type: TYPE_BYTES }) }],
+            },
+            {
+                name: 'cloudevents.proto',
+                package: 'io.cloudevents.v1',
+                syntax: 'proto3',
+                dependency: ['google/protobuf/any.proto', 'google/protobuf/timestamp.proto'],
+                message_type: [
+                    {
+                        name: 'CloudEvent',
+                        field: numbered(
+                            { name: 'id', type: TYPE_STRING },
+                            { name: 'source', type: TYPE_STRING },
+                            { name: 'spec_version', type: TYPE_STRING },
+                            { name: 'type', type: TYPE_STRING },
+                            { name: 'attributes', type: TYPE_MESSAGE, label: LABEL_REPEATED, type_name: '.io.cloudevents.v1.CloudEvent.AttributesEntry' },
+                            { name: 'binary_data', type: TYPE_BYTES, oneof_index: 0 },
+                            { name: 'text_data', type: TYPE_STRING, oneof_index: 0 },
+                            { name: 'proto_data', type: TYPE_MESSAGE, type_name: '.google.protobuf.Any', oneof_index: 0 },
+                        ),
+                        oneof_decl: [{ name: 'data' }],
+                        nested_type: [
+                            { name: 'AttributesEntry', options: { map_entry: true }, field: numbered({ name: 'key', type: TYPE_STRING }, { name: 'value', type: TYPE_MESSAGE, type_name: '.io.cloudevents.v1.CloudEvent.CloudEventAttributeValue' }) },
+                            {
+                                name: 'CloudEventAttributeValue',
+                                oneof_decl: [{ name: 'attr' }],
+                                field: numbered(
+                                    { name: 'ce_boolean', type: TYPE_BOOL, oneof_index: 0 },
+                                    { name: 'ce_integer', type: TYPE_INT32, oneof_index: 0 },
+                                    { name: 'ce_string', type: TYPE_STRING, oneof_index: 0 },
+                                    { name: 'ce_bytes', type: TYPE_BYTES, oneof_index: 0 },
+                                    { name: 'ce_uri', type: TYPE_STRING, oneof_index: 0 },
+                                    { name: 'ce_uri_ref', type: TYPE_STRING, oneof_index: 0 },
+                                    { name: 'ce_timestamp', type: TYPE_MESSAGE, type_name: '.google.protobuf.Timestamp', oneof_index: 0 },
+                                ),
+                            },
+                        ],
+                    },
+                    { name: 'CloudEventBatch', field: numbered({ name: 'events', type: TYPE_MESSAGE, label: LABEL_REPEATED, type_name: '.io.cloudevents.v1.CloudEvent' }) },
+                ],
+            },
+        ]),
+    );
+
+    static readonly #messages = Record.map({ event: 'io.cloudevents.v1.CloudEvent', batch: 'io.cloudevents.v1.CloudEventBatch' }, (name) => Option.getOrThrow(Option.fromUndefinedOr(EventFormat.protobufRegistry.getMessage(name))));
+
     static readonly protobuf = EventFormat.of<CloudEvent, Uint8Array>(
         'application/cloudevents+protobuf',
-        { encode: Function.flow(toProtoEvent, Result.flatMap(ProtobufMessage.encode(messages.event))), decode: Function.flow(Schema.decodeUnknownResult(Schema.Uint8Array), Result.flatMap(ProtobufMessage.decode(messages.event)), Result.flatMap(fromProtoEvent)) },
+        { encode: Function.flow(toProtoEvent, Result.flatMap(ProtobufMessage.encode(EventFormat.#messages.event))), decode: Function.flow(Schema.decodeUnknownResult(Schema.Uint8Array), Result.flatMap(ProtobufMessage.decode(EventFormat.#messages.event)), Result.flatMap(fromProtoEvent)) },
         Option.some('cloudevents.proto'),
     );
 
     static readonly protobufBatch = EventFormat.of<readonly CloudEvent[], Uint8Array>('application/cloudevents-batch+protobuf', {
-        encode: (events) => Result.flatMap(Result.all(events.map(toProtoEvent)), (batch) => ProtobufMessage.encode(messages.batch)({ events: batch })),
+        encode: (events) => Result.flatMap(Result.all(events.map(toProtoEvent)), (batch) => ProtobufMessage.encode(EventFormat.#messages.batch)({ events: batch })),
         decode: Function.flow(
             Schema.decodeUnknownResult(Schema.Uint8Array),
-            Result.flatMap(ProtobufMessage.decode(messages.batch)),
+            Result.flatMap(ProtobufMessage.decode(EventFormat.#messages.batch)),
             Result.flatMap(Schema.decodeUnknownResult(Schema.Struct({ events: Schema.Array(Schema.Unknown) }))),
             Result.flatMap(({ events }) => Result.all(events.map(fromProtoEvent))),
         ),
     });
-
-    static readonly protobufRegistry = registry;
 
     static readonly decodeJsonStream = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>, options?: JsonArray.DecodeOptions): Stream.Stream<CloudEvent, E | CloudEventError, R> =>
         bytes.pipe(
