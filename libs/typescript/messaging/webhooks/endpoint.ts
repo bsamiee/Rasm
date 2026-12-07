@@ -1,4 +1,4 @@
-import { type Array, Boolean, ByteSize, Cause, Data, type DateTime, Duration, Effect, Function, Option, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
+import { type Array, ByteSize, Cause, Data, type DateTime, Duration, Effect, Option, Predicate, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import type { Headers, HttpServerResponse } from 'effect/http';
 import type { WebhookError } from '#/error';
@@ -54,21 +54,18 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
     // --- [CONSTRUCTORS]
 
     static readonly make = <Proto extends Protocol, Payload extends Schema.Top>(options: EndpointOptions<Payload> & Pick<EndpointFields<Proto, Payload>, 'protocol' | 'payload'>) => {
-        const tolerance = Duration.fromInputUnsafe(options.tolerance ?? Duration.minutes(5));
-        Boolean.match(Duration.isNegative(tolerance), {
-            onFalse: Function.constVoid,
-            onTrue: () => {
-                throw new Cause.IllegalArgumentError(`tolerance must be non-negative, received ${Duration.format(tolerance)}`);
-            },
-        });
+        const rawTolerance = Duration.fromInputUnsafe(options.tolerance ?? Duration.minutes(5));
+        const tolerance = Option.liftPredicate(rawTolerance, Predicate.not(Duration.isNegative)).pipe(
+            Option.getOrElse((): never => {
+                throw new Cause.IllegalArgumentError(`tolerance must be non-negative, received ${Duration.format(rawTolerance)}`);
+            }),
+        );
         const [rawType, ...params] = String.split(String.trim(options.contentType ?? 'application/json'), ';');
-        const essence = String.toLowerCase(String.trim(rawType));
-        Boolean.match(mediaTypePattern.test(essence), {
-            onTrue: Function.constVoid,
-            onFalse: () => {
+        const essence = Option.liftPredicate(String.toLowerCase(String.trim(rawType)), (value) => mediaTypePattern.test(value)).pipe(
+            Option.getOrElse((): never => {
                 throw new Cause.IllegalArgumentError(`contentType must be a valid media type, received "${options.contentType}"`);
-            },
-        });
+            }),
+        );
         const maxBodySize = options.maxBodySize === undefined ? ByteSize.mebibytes(1) : ByteSize.fromInputUnsafe(options.maxBodySize);
         const { protocol, payload, idPrefix = 'msg_', eventType, deliveryId, timestamp, handshake } = options;
         return new Endpoint<Proto, Payload>({ protocol, payload, tolerance, maxBodySize, contentType: [essence, ...params].join(';'), idPrefix, eventType, deliveryId, timestamp, handshake });

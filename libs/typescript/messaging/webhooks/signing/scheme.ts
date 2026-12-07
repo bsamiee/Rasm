@@ -1,4 +1,4 @@
-import { Array, Boolean, Bytes, Cause, Data, DateTime, Duration, Effect, Function, Match, Option, Predicate, Redacted, Result, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Array, Bytes, Cause, Data, DateTime, Duration, Effect, Function, Match, Option, Predicate, Redacted, Result, Schema, SchemaGetter, String, Struct } from 'effect';
 import { CryptoError, Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
 import { Base64, type EncodingError, Hex } from 'effect/encoding';
 import { Headers } from 'effect/http';
@@ -36,16 +36,15 @@ class SymmetricKey extends Data.Class<{ readonly algorithm: Mac.Algorithm; reado
     }
 }
 
+const buildTokenKey = (value: string) => {
+    const bytes = encoder.encode(value);
+    return Effect.succeed({ label: '', canSign: true, sign: Function.constant(Effect.succeed(bytes)), verify: (signature: Uint8Array) => Effect.succeed(Mac.timingSafeEqual(signature, bytes)), challenge: undefined });
+};
+
 const tokenKey = {
     load: (input: Redacted.Redacted<string>): Effect.Effect<LoadedKey<never>, CryptoError.CryptoError> => {
         const value = Redacted.value(input);
-        return Boolean.match(String.isNonEmpty(value), {
-            onFalse: () => new CryptoError.CryptoError({ module: 'Mac', method: 'key', reason: new CryptoError.InvalidKey({ description: 'token secret must be non-empty' }) }),
-            onTrue: () => {
-                const bytes = encoder.encode(value);
-                return Effect.succeed({ label: '', canSign: true, sign: Function.constant(Effect.succeed(bytes)), verify: (signature) => Effect.succeed(Mac.timingSafeEqual(signature, bytes)), challenge: undefined });
-            },
-        });
+        return String.isNonEmpty(value) ? buildTokenKey(value) : new CryptoError.CryptoError({ module: 'Mac', method: 'key', reason: new CryptoError.InvalidKey({ description: 'token secret must be non-empty' }) });
     },
 };
 
@@ -55,18 +54,16 @@ const standardKey = {
             Match.when(Mac.isKey, (macKey) => loadMacKey('v1', Mac.hmacSha256, macKey)),
             Match.when(Redacted.isRedacted, (secret) => {
                 const text = Redacted.value(secret);
-                return Boolean.match(text.startsWith(prefixes.private) || text.startsWith(prefixes.public), {
-                    onTrue: () => loadEd25519Key('v1a', decodePrefixedEd25519(text), Effect.succeedNone),
-                    onFalse: () =>
-                        loadMacKey(
-                            'v1',
-                            Mac.hmacSha256,
-                            Base64.decode(stripPrefix(text, prefixes.secret)).pipe(
-                                Effect.fromResult,
-                                Effect.flatMap((bytes) => Mac.key(Mac.hmacSha256, bytes)),
-                            ),
-                        ),
-                });
+                return text.startsWith(prefixes.private) || text.startsWith(prefixes.public)
+                    ? loadEd25519Key('v1a', decodePrefixedEd25519(text), Effect.succeedNone)
+                    : loadMacKey(
+                          'v1',
+                          Mac.hmacSha256,
+                          Base64.decode(stripPrefix(text, prefixes.secret)).pipe(
+                              Effect.fromResult,
+                              Effect.flatMap((bytes) => Mac.key(Mac.hmacSha256, bytes)),
+                          ),
+                      );
             }),
             Match.orElse((ed25519Key) => loadEd25519Key('v1a', ed25519Key, Effect.succeedNone)),
         ),
@@ -116,12 +113,12 @@ class Scheme<out ESecret = EncodingError.EncodingError, out ESign = CryptoError.
         });
 
     static readonly standardAsymmetric = (endpointId: string) =>
-        Boolean.match(String.isNonEmpty(endpointId) && !endpointId.includes('.'), {
-            onTrue: () => new Scheme({ ...Scheme.standard, content: { separator: '.', prefix: endpointId }, challenge: 'v2a', loader: new PrehashedEd25519Key({ endpointId }) }),
-            onFalse: () => {
+        Option.liftPredicate(endpointId, (id) => String.isNonEmpty(id) && !id.includes('.')).pipe(
+            Option.map((id) => new Scheme({ ...Scheme.standard, content: { separator: '.', prefix: id }, challenge: 'v2a', loader: new PrehashedEd25519Key({ endpointId: id }) })),
+            Option.getOrElse((): never => {
                 throw new Cause.IllegalArgumentError('endpointId must be non-empty and must not contain "."');
-            },
-        });
+            }),
+        );
 
     static readonly keyed = (
         signatureHeader: string,
@@ -360,23 +357,14 @@ const verifyChallengeWithKeys = function (
     const { challenge: label, signatureHeader } = this;
     return Effect.gen(function* () {
         const challengeLabel = yield* Effect.fromOption(Option.fromUndefinedOr(label), () => unsupportedChallenge(signatureHeader));
-        yield* Boolean.match(String.isNonEmpty(header), {
-            onTrue: () => Effect.void,
-            onFalse: () => WebhookError.of({ _tag: 'Unsigned' }, 'webhook-challenge-response')(),
-        });
+        yield* String.isNonEmpty(header) ? Effect.void : WebhookError.of({ _tag: 'Unsigned' }, 'webhook-challenge-response')();
         const challengers = yield* Array.match(keys.map(Struct.get('challenge')).filter(Predicate.isNotUndefined), {
             onEmpty: () => missingChallenger(signatureHeader),
             onNonEmpty: Effect.succeed,
         });
         const received = encoder.encode(header);
         const expected = yield* Effect.forEach(challengers, (derive) => derive(challengeLabel, challenge));
-        yield* Boolean.match(
-            expected.some((candidate) => Mac.timingSafeEqual(received, encoder.encode(candidate))),
-            {
-                onTrue: () => Effect.void,
-                onFalse: () => WebhookError.of({ _tag: 'Mismatch' }, 'webhook-challenge-response')(),
-            },
-        );
+        yield* expected.some((candidate) => Mac.timingSafeEqual(received, encoder.encode(candidate))) ? Effect.void : WebhookError.of({ _tag: 'Mismatch' }, 'webhook-challenge-response')();
     });
 };
 
@@ -393,10 +381,7 @@ const readExtractable = (effect: Effect.Effect<Uint8Array, CryptoError.CryptoErr
 
 const loadMacKey = Effect.fnUntraced(function* <EKey = never>(label: string, algorithm: Mac.Algorithm, input: Mac.Key | Effect.Effect<Mac.Key, EKey>) {
     const key = Effect.isEffect(input) ? yield* input : input;
-    yield* Boolean.match(key.algorithm.name === algorithm.name, {
-        onTrue: () => Effect.void,
-        onFalse: () => new CryptoError.CryptoError({ module: 'Mac', method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${algorithm.name} key, received ${key.algorithm.name}` }) }),
-    });
+    yield* key.algorithm.name === algorithm.name ? Effect.void : new CryptoError.CryptoError({ module: 'Mac', method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${algorithm.name} key, received ${key.algorithm.name}` }) });
     const [mac, bytes] = yield* Effect.all([Mac.Mac, readExtractable(Mac.toBytes(key))]);
     return {
         label,

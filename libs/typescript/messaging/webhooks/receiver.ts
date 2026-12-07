@@ -1,5 +1,5 @@
 import { METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { type Array, Boolean, type Cause, DateTime, Duration, Effect, Function, type Layer, Number, Option, Predicate, type Schema, type Scope, String, TxHashSet, type Types } from 'effect';
+import { type Array, type Cause, DateTime, Duration, Effect, Function, type Layer, Number, Option, Predicate, type Schema, type Scope, String, TxHashSet, type Types } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, HttpEffect, type HttpMiddleware, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { type PersistedQueue, Persistence } from 'effect/persistence';
@@ -201,10 +201,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
         return Effect.gen({ self: this }, function* () {
             const incoming = yield* HttpServerRequest.HttpServerRequest;
             const { abuseProtection: policy } = this.#config;
-            return yield* Boolean.match(incoming.method === 'POST' || (policy !== undefined && incoming.method === 'OPTIONS'), {
-                onFalse: () => Effect.succeed(HttpServerResponse.empty({ status: 405, headers: { allow: policy === undefined ? 'POST' : 'POST, OPTIONS' } })),
-                onTrue: () => this.#receiveAllowed(incoming, accept),
-            });
+            return yield* incoming.method === 'POST' || (policy !== undefined && incoming.method === 'OPTIONS') ? this.#receiveAllowed(incoming, accept) : Effect.succeed(HttpServerResponse.empty({ status: 405, headers: { allow: policy === undefined ? 'POST' : 'POST, OPTIONS' } }));
         });
     }
 
@@ -274,15 +271,7 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
                     const allowedOrigin = allowedOrigins === '*' ? Option.as(parsedOrigin, '*') : Option.filter(parsedOrigin, (origin) => allowedOrigins.has(origin));
                     return Option.match(allowedOrigin, {
                         onNone: () => (incoming.method === 'OPTIONS' || policy.requireOriginHeader || Option.isSome(rawOrigin) ? WebhookError.of({ _tag: 'DisallowedOrigin', origin: rawOrigin }, 'webhook-request-origin')() : Effect.succeedNone),
-                        onSome: (origin) =>
-                            Boolean.match(incoming.method === 'OPTIONS', {
-                                onFalse: () => Effect.succeedNone,
-                                onTrue: () => {
-                                    const limit = policy.allowedRate;
-                                    const allowedRate = limit === '*' ? '*' : `${Headers.get(incoming.headers, 'webhook-request-rate').pipe(Option.flatMap(Delivery.parsePositiveInteger), Option.match({ onNone: () => limit ?? '*', onSome: (rate) => Math.min(rate, limit ?? globalThis.Number.POSITIVE_INFINITY) }))}`;
-                                    return Effect.succeedSome(HttpServerResponse.empty({ status: 200, headers: { allow: 'POST, OPTIONS', 'webhook-allowed-origin': origin, 'webhook-allowed-rate': allowedRate } }));
-                                },
-                            }),
+                        onSome: (origin) => (incoming.method === 'OPTIONS' ? buildPreflightResponse(incoming.headers, origin, policy.allowedRate) : Effect.succeedNone),
                     });
                 },
             }),
@@ -313,6 +302,11 @@ class Receiver<S extends Schema.Top = Schema.Top, EResolve = never, RResolve = n
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const buildPreflightResponse = (headers: Headers.Headers, origin: string, limit: number | '*' | undefined) => {
+    const allowedRate = limit === '*' ? '*' : `${Headers.get(headers, 'webhook-request-rate').pipe(Option.flatMap(Delivery.parsePositiveInteger), Option.match({ onNone: () => limit ?? '*', onSome: (rate) => Math.min(rate, limit ?? globalThis.Number.POSITIVE_INFINITY) }))}`;
+    return Effect.succeedSome(HttpServerResponse.empty({ status: 200, headers: { allow: 'POST, OPTIONS', 'webhook-allowed-origin': origin, 'webhook-allowed-rate': allowedRate } }));
+};
+
 const emptyServerResponse = () => HttpServerResponse.empty();
 
 const toServerResponse = (result: unknown) => (HttpServerResponse.isHttpServerResponse(result) ? result : HttpServerResponse.empty());
@@ -321,29 +315,20 @@ const buildAtomicDeduplication = Effect.fnUntraced(function* (storeId: string, e
     const store = yield* (yield* Persistence.BackingPersistence).make(storeId);
     const inFlight = yield* TxHashSet.empty<string>();
     const tryClaim = (id: string) =>
-        Effect.tx(
-            Effect.gen(function* () {
-                const active = yield* TxHashSet.has(inFlight, id);
-                return yield* Boolean.match(active, {
-                    onTrue: () => Effect.succeed(false),
-                    onFalse: () => TxHashSet.add(inFlight, id).pipe(Effect.as(true)),
-                });
-            }),
+        TxHashSet.has(inFlight, id).pipe(
+            Effect.flatMap((active) => (active ? Effect.succeed(false) : TxHashSet.add(inFlight, id).pipe(Effect.as(true)))),
+            Effect.tx,
         );
     const executeAndMark = Effect.fnUntraced(function* <A, E, R>(id: string, work: Effect.Effect<A, E, R>) {
         const result = yield* work;
         yield* store.set(id, { seen: true }, expires);
         return Option.some(result);
     });
+    const runIfUnseen = <A, E, R>(id: string, work: Effect.Effect<A, E, R>) => Effect.flatMap(store.get(id), (existing) => (Predicate.isNotUndefined(existing) ? Effect.succeedNone : executeAndMark(id, work)));
     const runOnce = <A, E, R>(id: string, work: Effect.Effect<A, E, R>): Effect.Effect<Option.Option<A>, E | Persistence.PersistenceError, R> =>
-        Effect.acquireUseRelease(
-            tryClaim(id),
-            (claimed) =>
-                Boolean.match(claimed, {
-                    onFalse: () => Effect.succeedNone,
-                    onTrue: () => Effect.flatMap(store.get(id), (existing) => (Predicate.isNotUndefined(existing) ? Effect.succeedNone : executeAndMark(id, work))),
-                }),
-            (claimed) => (claimed ? TxHashSet.remove(inFlight, id).pipe(Effect.asVoid) : Effect.void),
+        Effect.acquireRelease(tryClaim(id), (claimed) => (claimed ? TxHashSet.remove(inFlight, id).pipe(Effect.asVoid) : Effect.void)).pipe(
+            Effect.flatMap((claimed) => (claimed ? runIfUnseen(id, work) : Effect.succeedNone)),
+            Effect.scoped,
         );
     return { runOnce } as const;
 });

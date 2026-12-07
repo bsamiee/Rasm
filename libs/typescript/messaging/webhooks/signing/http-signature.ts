@@ -1,4 +1,4 @@
-import { Array, Boolean, Cause, Data, DateTime, Duration, Effect, Exit, Function, Match, Option, Order, Predicate, Record, Redacted, String, Struct } from 'effect';
+import { Array, Cause, Data, DateTime, Duration, Effect, Exit, Function, Match, Option, Order, Predicate, Record, Redacted, String, Struct } from 'effect';
 import { CryptoError, Digest, KeyFormat, Mac, Signature } from 'effect/crypto';
 import { Headers } from 'effect/http';
 import { component, componentIdentity, createSignature, isSignatureError, type SignatureComponent, type SignatureError, type SignatureFields, type VerifiedSignature, verifySignature } from 'http-message-sig';
@@ -68,19 +68,27 @@ class HttpSignature<Alg extends Algorithm = Algorithm, CD extends ContentDigestA
 
     static make<Alg extends Algorithm, CD extends ContentDigestAlgorithm | undefined = 'sha-256'>(options: Options<Alg, CD>): HttpSignature<Alg, CD>;
     static make(options: Options): HttpSignature {
-        const expires = options.expires === undefined ? undefined : Duration.fromInputUnsafe(options.expires);
-        Boolean.match(expires !== undefined && (!Duration.isFinite(expires) || Duration.isNegative(expires)), {
-            onFalse: Function.constVoid,
-            onTrue: () => {
-                throw new Cause.IllegalArgumentError(`expires must be a finite non-negative duration, received ${expires === undefined ? '' : Duration.format(expires)}`);
-            },
-        });
-        Boolean.match(options.label !== undefined && !isValidKeyStr(options.label), {
-            onFalse: Function.constVoid,
-            onTrue: () => {
-                throw new Cause.IllegalArgumentError(`label must be an RFC 8941 structured-field key, received "${options.label}"`);
-            },
-        });
+        const expires = Option.fromUndefinedOr(options.expires).pipe(
+            Option.map(Duration.fromInputUnsafe),
+            Option.map((value) =>
+                Option.liftPredicate(value, (duration) => Duration.isFinite(duration) && !Duration.isNegative(duration)).pipe(
+                    Option.getOrElse((): never => {
+                        throw new Cause.IllegalArgumentError(`expires must be a finite non-negative duration, received ${Duration.format(value)}`);
+                    }),
+                ),
+            ),
+            Option.getOrUndefined,
+        );
+        const label = Option.fromUndefinedOr(options.label).pipe(
+            Option.map((value) =>
+                Option.liftPredicate(value, isValidKeyStr).pipe(
+                    Option.getOrElse((): never => {
+                        throw new Cause.IllegalArgumentError(`label must be an RFC 8941 structured-field key, received "${value}"`);
+                    }),
+                ),
+            ),
+            Option.getOrUndefined,
+        );
         const contentDigest = 'contentDigest' in options ? options.contentDigest : 'sha-256';
         const idHeader = options.idHeader === undefined ? undefined : String.toLowerCase(options.idHeader);
         const base = options.components ?? ['@method', '@target-uri'];
@@ -88,7 +96,7 @@ class HttpSignature<Alg extends Algorithm = Algorithm, CD extends ContentDigestA
         const needDigest = contentDigest !== undefined && !identities.has(componentIdentity('content-digest')) && !identities.has(componentIdentity(component('content-digest', { key: contentDigest })));
         const needId = idHeader !== undefined && !identities.has(componentIdentity(idHeader)) && !(needDigest && idHeader === 'content-digest');
         const components = needDigest || needId ? [...base, ...(needDigest ? ['content-digest'] : []), ...(needId ? [idHeader] : [])] : base;
-        return new HttpSignature({ signatureHeader: 'signature', algorithm: options.algorithm, label: options.label, components, contentDigest, tag: options.tag, expires, idHeader });
+        return new HttpSignature({ signatureHeader: 'signature', algorithm: options.algorithm, label, components, contentDigest, tag: options.tag, expires, idHeader });
     }
 
     static readonly ed25519 = HttpSignature.make({ algorithm: 'ed25519' });
@@ -121,10 +129,7 @@ class HttpSignature<Alg extends Algorithm = Algorithm, CD extends ContentDigestA
             const baseLabel = this.label ?? 'sig1';
             const { components, contentDigest, tag, idHeader } = this;
             const digestFn = keys.find((key) => key.digest !== undefined)?.digest;
-            yield* Boolean.match(contentDigest !== undefined && digestFn === undefined, {
-                onTrue: () => new Cause.IllegalArgumentError('content-digest: key was not loaded with a digest service'),
-                onFalse: () => Effect.void,
-            });
+            yield* contentDigest !== undefined && digestFn === undefined ? new Cause.IllegalArgumentError('content-digest: key was not loaded with a digest service') : Effect.void;
             const extra = Headers.fromInput({
                 ...(idHeader === undefined ? {} : { [idHeader]: input.id }),
                 ...(contentDigest === undefined || digestFn === undefined ? {} : { 'content-digest': serializeDictionary({ [contentDigest]: new Uint8Array(yield* digestFn(input.body)) }) }),
@@ -279,10 +284,7 @@ const verifyContentDigest = Effect.fnUntraced(function* (headers: Headers.Header
         Option.flatMap((entry) => (!isInnerList(entry) && entry[0] instanceof ArrayBuffer ? Option.some(new Uint8Array(entry[0])) : Option.none())),
         Effect.fromOption(WebhookError.of({ _tag: 'Unsigned' }, 'content-digest')),
     );
-    yield* Boolean.match(Mac.timingSafeEqual(yield* computeDigest(body), expectedBytes), {
-        onTrue: () => Effect.void,
-        onFalse: () => WebhookError.of({ _tag: 'Mismatch' }, 'content-digest')(),
-    });
+    yield* Mac.timingSafeEqual(yield* computeDigest(body), expectedBytes) ? Effect.void : WebhookError.of({ _tag: 'Mismatch' }, 'content-digest')();
 });
 
 const signatureErrorReason = Match.type<SignatureError['code']>().pipe(
