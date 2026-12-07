@@ -1,5 +1,5 @@
 import { Array, Config, Effect, Formatter, Function, Layer, Logger, type LogLevel, Metric, Option, type Record, Schema, SchemaTransformation, type Scope, Struct } from 'effect';
-import { Otlp, OtlpSerialization } from 'effect/observability';
+import { Otlp, OtlpSerialization, PrometheusMetrics } from 'effect/observability';
 import { LogFilter } from '#/log-filter';
 import { LogRecord } from '#/log-record';
 
@@ -30,10 +30,7 @@ const Protocol = Schema.Literals(Struct.keys(SERIALIZATIONS));
 
 const readSignalEnabled = Effect.fnUntraced(function* (signal: 'LOGS' | 'METRICS' | 'TRACES', hasBaseEndpoint: boolean) {
     const exporters = yield* Config.Array(Token, `OTEL_${signal}_EXPORTER`).pipe(Effect.orElseSucceed(Array.empty<string>));
-    if (!Array.contains(exporters, 'otlp')) {
-        return false;
-    }
-    return hasBaseEndpoint || (yield* Effect.isSuccess(Config.URL(`OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`)));
+    return Array.contains(exporters, 'otlp') ? hasBaseEndpoint || (yield* Effect.isSuccess(Config.URL(`OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`))) : false;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -65,16 +62,19 @@ const layerFromConfig = (options: Omit<NonNullable<Parameters<typeof Otlp.layerF
             Option.filter(Schema.is(Protocol)),
             Option.map((protocol) => SERIALIZATIONS[protocol]),
         );
-        if (Option.isSome(raw) && Option.isNone(serialization)) {
-            yield* Effect.logWarning(`OTEL_EXPORTER_OTLP_PROTOCOL unrecognized, using ${DEFAULT_PROTOCOL}`).pipe(Effect.annotateLogs({ protocol: raw.value }));
-        }
+        yield* Effect.logWarning(`OTEL_EXPORTER_OTLP_PROTOCOL unrecognized, using ${DEFAULT_PROTOCOL}`).pipe(Effect.annotateLogs({ protocol: Option.getOrUndefined(raw) }), Effect.when(Effect.succeed(Option.isSome(raw) && Option.isNone(serialization))));
         const metricsEnabled = runtimeMetrics ?? metrics;
         return Layer.merge(Otlp.layerFromConfig({ ...otlp, loggerMergeWithExisting: true }), metricsEnabled ? Metric.enableRuntimeMetricsLayer : Layer.empty).pipe(Layer.provide(Option.getOrElse(serialization, () => SERIALIZATIONS[DEFAULT_PROTOCOL])));
     }).pipe(Layer.unwrap);
     return applyLocal(exporter, otlp.resource, { level, filter, sinks });
 };
 
-const OtlpTelemetry = { layer, layerFromConfig } as const;
+const OtlpTelemetry = {
+    layer,
+    layerFromConfig,
+    prometheusHttp: PrometheusMetrics.layerHttp,
+    formatPrometheus: PrometheusMetrics.format,
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

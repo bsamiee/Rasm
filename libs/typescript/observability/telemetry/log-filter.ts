@@ -51,24 +51,24 @@ class LogFilter extends Context.Service<
     static readonly layer = (options?: { readonly level?: LogLevel.LogLevel | undefined; readonly scopes?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined; readonly enforceFloor?: boolean | undefined }): Layer.Layer<never> => {
         const scopes = options?.scopes ?? {};
         const hasScopes = !Record.isEmptyRecord(scopes);
-        if (!hasScopes && options?.enforceFloor !== true) {
-            return options?.level === undefined ? Layer.empty : Layer.succeed(References.MinimumLogLevel, options.level);
-        }
-        return Layer.unwrap(
-            Effect.gen(function* () {
-                const level = options?.level ?? (yield* References.MinimumLogLevel);
-                const snapshot = hasScopes ? { ...scopes } : {};
-                const threshold = hasScopes ? Array.min([level, ...Record.values(snapshot)], LogLevel.Order) : level;
-                const loggers = yield* Logger.CurrentLoggers;
-                return Layer.merge(
-                    Layer.succeed(References.MinimumLogLevel, threshold),
-                    Layer.succeed(
-                        Logger.CurrentLoggers,
-                        filterLoggers(loggers, (entry) => allowsEntry(entry, level, snapshot)),
-                    ),
-                );
-            }),
-        );
+        const simple = options?.level === undefined ? Layer.empty : Layer.succeed(References.MinimumLogLevel, options.level);
+        return !hasScopes && options?.enforceFloor !== true
+            ? simple
+            : Layer.unwrap(
+                  Effect.gen(function* () {
+                      const level = options?.level ?? (yield* References.MinimumLogLevel);
+                      const snapshot = hasScopes ? { ...scopes } : {};
+                      const threshold = hasScopes ? Array.min([level, ...Record.values(snapshot)], LogLevel.Order) : level;
+                      const loggers = yield* Logger.CurrentLoggers;
+                      return Layer.merge(
+                          Layer.succeed(References.MinimumLogLevel, threshold),
+                          Layer.succeed(
+                              Logger.CurrentLoggers,
+                              filterLoggers(loggers, (entry) => allowsEntry(entry, level, snapshot)),
+                          ),
+                      );
+                  }),
+              );
     };
 
     static readonly reloadable = (options?: { readonly level?: LogLevel.LogLevel | undefined; readonly scopes?: Record.ReadonlyRecord<string, LogLevel.LogLevel> | undefined; readonly floor?: LogLevel.LogLevel | undefined }): Layer.Layer<LogFilter> =>
@@ -110,14 +110,13 @@ class LogFilter extends Context.Service<
 
 const matchScope = (name: string, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): Option.Option<LogLevel.LogLevel> => {
     const matched = name === '' ? Option.none<LogLevel.LogLevel>() : Record.get(scopes, name);
-    if (Option.isSome(matched)) {
-        return matched;
-    }
-    const dot = name.lastIndexOf('.');
-    return dot <= 0 ? Option.none() : matchScope(name.slice(0, dot), scopes);
+    return Option.orElse(matched, () => {
+        const dot = name.lastIndexOf('.');
+        return dot <= 0 ? Option.none() : matchScope(name.slice(0, dot), scopes);
+    });
 };
 
-const matchSpan = (span: Tracer.AnySpan | undefined, scopes: typeof Scopes.Type): Option.Option<LogLevel.LogLevel> => (span?._tag === 'Span' ? Option.orElse(matchScope(span.name, scopes), () => matchSpan(Option.getOrUndefined(span.parent), scopes)) : Option.none());
+const matchSpan = (span: Tracer.AnySpan | undefined, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): Option.Option<LogLevel.LogLevel> => (span?._tag === 'Span' ? Option.orElse(matchScope(span.name, scopes), () => matchSpan(Option.getOrUndefined(span.parent), scopes)) : Option.none());
 
 const allowsEntry = (entry: Logger.Options<unknown>, minimum: LogLevel.LogLevel, scopes: Record.ReadonlyRecord<string, LogLevel.LogLevel>): boolean => {
     const floor = Record.isEmptyRecord(scopes)

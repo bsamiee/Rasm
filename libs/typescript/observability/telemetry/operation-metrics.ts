@@ -1,5 +1,5 @@
 import { ATTR_ERROR_TYPE, ERROR_TYPE_VALUE_OTHER } from '@opentelemetry/semantic-conventions';
-import { Cause, Clock, Duration, Effect, Exit, Metric, Predicate, Result, Stream, String } from 'effect';
+import { Cause, Clock, Duration, Effect, Exit, Metric, Option, Predicate, Result, Stream, String } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,14 +21,10 @@ class OperationMetrics<Count extends Metric.Counter<number> | undefined = undefi
     // --- [CLASSIFICATION]
 
     static readonly errorType = (cause: Cause.Cause<unknown>): string => {
-        if (Cause.hasInterruptsOnly(cause)) {
-            return 'cancelled';
-        }
         const value = cause.pipe(Cause.findError, Result.orElse(Cause.findDefect), Result.getOrUndefined);
-        if (Predicate.hasProperty(value, '_tag') && Predicate.isString(value._tag) && String.isNonEmpty(value._tag)) {
-            return value._tag;
-        }
-        return Error.isError(value) && String.isNonEmpty(value.name) ? value.name : ERROR_TYPE_VALUE_OTHER;
+        const tagged = Predicate.hasProperty(value, '_tag') && Predicate.isString(value._tag) && String.isNonEmpty(value._tag) ? Option.some(value._tag) : Option.none<string>();
+        const label = Option.getOrElse(tagged, () => (Error.isError(value) && String.isNonEmpty(value.name) ? value.name : ERROR_TYPE_VALUE_OTHER));
+        return Cause.hasInterruptsOnly(cause) ? 'cancelled' : label;
     };
 
     static readonly failureAttributes = (exit: Exit.Exit<unknown, unknown>): Metric.Metric.AttributeSet => (Exit.isSuccess(exit) ? {} : { [ATTR_ERROR_TYPE]: OperationMetrics.errorType(exit.cause) });

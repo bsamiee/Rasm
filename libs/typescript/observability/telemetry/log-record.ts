@@ -1,7 +1,7 @@
-import type { SourceMap } from 'node:module';
+import type { findSourceMap } from 'node:module';
 import { isValidSpanId, isValidTraceId, SeverityNumber, TraceFlags } from '@opentelemetry/api';
 import { ATTR_CODE_FUNCTION_NAME, ATTR_CODE_STACKTRACE, ATTR_EXCEPTION_MESSAGE, ATTR_EXCEPTION_STACKTRACE, ATTR_EXCEPTION_TYPE, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
-import { Array, Cause, Context, Effect, ErrorReporter, Formatter, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, Schema, SchemaTransformation, String, Struct, Tracer } from 'effect';
+import { Array, Cause, Context, Effect, ErrorReporter, Formatter, Function, Layer, Logger, LogLevel, Match, Option, Order, Predicate, Record, Redactable, References, Schema, String, Struct, Tracer } from 'effect';
 import type { OtlpResource } from 'effect/observability';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -12,16 +12,8 @@ const INVALID_KEY_CHAR = new RegExp(NEEDS_QUOTING.source, 'gu');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const NullableText = Schema.NullOr(Schema.String).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: (value) => value ?? '', encode: (value) => value })));
-const SourceMapJson = Schema.fromJsonString(
-    Schema.Struct({
-        version: Schema.Literal(3),
-        mappings: Schema.String,
-        sources: Schema.Array(NullableText),
-        sourceRoot: NullableText.pipe(Schema.optionalKey),
-    }),
-);
-const SourceOrigin = Schema.Struct({ fileName: Schema.NonEmptyString, lineNumber: Schema.Int, columnNumber: Schema.Int });
+class SourceOrigin extends Schema.Opaque<SourceOrigin>()(Schema.Struct({ fileName: Schema.NonEmptyString, lineNumber: Schema.Int, columnNumber: Schema.Int })) {}
+
 const ConcreteSeverity = Schema.Literals(LogLevel.values.filter((level) => level !== 'All' && level !== 'None'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -31,62 +23,37 @@ const formatValue = (value: unknown) => {
     return Predicate.isString(redacted) ? redacted : Formatter.format(redacted);
 };
 
-const resolveTraceContext = (span: Tracer.AnySpan | undefined): { readonly trace_id: string; readonly span_id: string; readonly trace_flags: string } | undefined => {
-    if (span === undefined) {
-        return undefined;
-    }
-    const traceId = Context.get(span.annotations, Tracer.DisablePropagation) ? '' : span.traceId.padStart(32, '0');
-    if (isValidTraceId(traceId) && isValidSpanId(span.spanId)) {
-        return { trace_id: traceId, span_id: span.spanId, trace_flags: (span.sampled ? TraceFlags.SAMPLED : TraceFlags.NONE).toString(16).padStart(2, '0') };
-    }
-    return span._tag === 'Span' ? span.parent.pipe(Option.getOrUndefined, resolveTraceContext) : undefined;
-};
-
-const probeSourceMapBuiltins = (runtime: NodeJS.Process) =>
-    Option.liftThrowable(() => {
-        const fsModule = runtime.getBuiltinModule('node:fs');
-        const moduleApi = runtime.getBuiltinModule('node:module');
-        return { readFile: fsModule.readFileSync, SourceMapClass: moduleApi.SourceMap };
-    })().pipe(Option.filter(({ readFile, SourceMapClass }) => Predicate.isFunction(readFile) && Predicate.isFunction(SourceMapClass)));
-
-const sourceMapCache = new Map<string, Option.Option<SourceMap>>();
-const builtinsByProcess = new WeakMap<NodeJS.Process, ReturnType<typeof probeSourceMapBuiltins>>();
-
-const loadSourceMap = (file: string, { readFile, SourceMapClass }: Option.Option.Value<ReturnType<typeof probeSourceMapBuiltins>>) => {
-    const parsed = URL.parse(file);
-    if (parsed !== null && parsed.protocol !== 'file:' && parsed.protocol.length > 2) {
-        return Option.none<SourceMap>();
-    }
-    const path = parsed?.protocol === 'file:' ? Object.assign(parsed, { pathname: `${parsed.pathname}.map`, search: '', hash: '' }) : `${file}.map`;
-    const key = Predicate.isString(path) ? path : path.href;
-    const map = sourceMapCache.getOrInsertComputed(key, () =>
-        Option.liftThrowable(() => readFile(path, 'utf-8'))().pipe(
-            Option.flatMap(Schema.decodeOption(SourceMapJson)),
-            Option.flatMap(Option.liftThrowable(({ version, mappings, sources, sourceRoot }) => new SourceMapClass({ version, mappings, sources: [...sources], file: '', sourceRoot: sourceRoot ?? '', names: [], sourcesContent: [] }))),
-        ),
+const resolveTraceContext = (span: Tracer.AnySpan | undefined): { readonly trace_id: string; readonly span_id: string; readonly trace_flags: string } | undefined =>
+    Option.fromUndefinedOr(span).pipe(
+        Option.flatMap((active) => {
+            const traceId = Context.get(active.annotations, Tracer.DisablePropagation) ? '' : active.traceId.padStart(32, '0');
+            const current = isValidTraceId(traceId) && isValidSpanId(active.spanId) ? Option.some({ trace_id: traceId, span_id: active.spanId, trace_flags: (active.sampled ? TraceFlags.SAMPLED : TraceFlags.NONE).toString(16).padStart(2, '0') }) : Option.none();
+            return Option.orElse(current, () => (active._tag === 'Span' ? Option.fromUndefinedOr(active.parent.pipe(Option.getOrUndefined, resolveTraceContext)) : Option.none()));
+        }),
+        Option.getOrUndefined,
     );
-    const oldest = sourceMapCache.size > 256 ? sourceMapCache.keys().next().value : undefined;
-    if (oldest !== undefined) {
-        sourceMapCache.delete(oldest);
-    }
-    return map;
+
+const isFindSourceMap = (value: unknown): value is typeof findSourceMap => Predicate.isFunction(value);
+
+const getFindSourceMap = (): Option.Option<typeof findSourceMap> => {
+    const runtime = globalThis.process;
+    return Predicate.isObject(runtime) && Predicate.isFunction(runtime.getBuiltinModule) ? Option.liftThrowable(() => runtime.getBuiltinModule('node:module').findSourceMap)().pipe(Option.filter(isFindSourceMap)) : Option.none();
 };
 
-const resolveStack = (stack: string) => {
-    const runtime = globalThis.process;
-    const builtins = Predicate.isObject(runtime) && Predicate.isFunction(runtime.getBuiltinModule) ? builtinsByProcess.getOrInsertComputed(runtime, probeSourceMapBuiltins) : Option.none();
-    if (Option.isNone(builtins)) {
-        return stack;
-    }
-    return stack.replaceAll(STACK_FRAME, (location, file: string, line: string, column: string) => {
-        const sourceMap = loadSourceMap(file, builtins.value);
-        if (Option.isNone(sourceMap)) {
-            return location;
-        }
-        const origin = Schema.decodeUnknownOption(SourceOrigin)(sourceMap.value.findOrigin(Number(line), Number(column)));
-        return Option.isSome(origin) ? `${origin.value.fileName}:${origin.value.lineNumber}:${origin.value.columnNumber}` : location;
+const resolveStack = (stack: string) =>
+    Option.match(getFindSourceMap(), {
+        onNone: Function.constant(stack),
+        onSome: (lookupSourceMap) =>
+            stack.replaceAll(STACK_FRAME, (location, file: string, line: string, column: string) =>
+                Option.liftThrowable(() => lookupSourceMap(file))().pipe(
+                    Option.flatMap(Option.fromUndefinedOr),
+                    Option.flatMap((sourceMap) => Option.liftThrowable(() => sourceMap.findOrigin(Number(line), Number(column)))()),
+                    Option.flatMap(Schema.decodeUnknownOption(SourceOrigin)),
+                    Option.map(({ fileName, lineNumber, columnNumber }) => `${fileName}:${lineNumber}:${columnNumber}`),
+                    Option.getOrElse(Function.constant(location)),
+                ),
+            ),
     });
-};
 
 const make = (resource: Parameters<typeof OtlpResource.make>[0] = {}) => {
     const resourceAttributes = {
@@ -131,7 +98,7 @@ const formatText = ({ body, attributes }: { readonly body: string; readonly attr
             .toSorted(Order.String)
             .map((key) => {
                 const text = formatValue(attributes[key]);
-                return `${(key === '' ? '_' : key).replaceAll(INVALID_KEY_CHAR, '_')}=${text === '' || NEEDS_QUOTING.test(text) ? JSON.stringify(text) : text}`;
+                return `${(key === '' ? '_' : key).replaceAll(INVALID_KEY_CHAR, '_')}=${text === '' || NEEDS_QUOTING.test(text) ? Formatter.formatJson(text) : text}`;
             }),
     ].join(' ');
 
@@ -139,31 +106,37 @@ const formatText = ({ body, attributes }: { readonly body: string; readonly attr
 
 const reportedErrors = new WeakSet<Cause.Cause<unknown> | object>();
 
+const emitReason = (context: Context.Context<never>, reason: Cause.Reason<unknown>, original: unknown, objectEntry: object | undefined): void => {
+    const track = objectEntry === undefined ? Function.constVoid : () => reportedErrors.add(objectEntry);
+    track();
+    const rawSeverity = Predicate.hasProperty(original, ErrorReporter.severity) ? original[ErrorReporter.severity] : undefined;
+    const severity = Schema.is(ConcreteSeverity)(rawSeverity) ? rawSeverity : 'Error';
+    const attributes = objectEntry === undefined ? {} : ErrorReporter.getAttributes(objectEntry);
+    Cause.fromReasons([reason]).pipe(Effect.logWithLevel(severity), Effect.annotateLogs(attributes), Effect.runSyncExitWith(context));
+};
+
+const reportReason =
+    (context: Context.Context<never>) =>
+    (reason: Cause.Reason<unknown>): void => {
+        const original = Match.value(reason).pipe(
+            Match.tag('Fail', ({ error }) => error),
+            Match.tag('Die', ({ defect }) => defect),
+            Match.orElse(Function.constUndefined),
+        );
+        const objectEntry = Predicate.isObjectOrArray(original) ? original : undefined;
+        const alreadyReported = objectEntry !== undefined && reportedErrors.has(objectEntry);
+        const shouldReport = reason._tag !== 'Interrupt' && !alreadyReported && !ErrorReporter.isIgnored(original);
+        (shouldReport ? emitReason : Function.constVoid)(context, reason, original, objectEntry);
+    };
+
+const emitCause = (cause: Cause.Cause<unknown>, context: Context.Context<never>): void => {
+    reportedErrors.add(cause);
+    cause.reasons.forEach(reportReason(context));
+};
+
 const errorReporter: ErrorReporter.ErrorReporter = {
     [ErrorReporter.TypeId]: ErrorReporter.TypeId,
-    report({ cause, fiber }) {
-        if (reportedErrors.has(cause)) {
-            return;
-        }
-        reportedErrors.add(cause);
-        cause.reasons.forEach((reason) => {
-            if (reason._tag === 'Interrupt') {
-                return;
-            }
-            const original = reason._tag === 'Fail' ? reason.error : reason.defect;
-            const isObject = Predicate.isObjectOrArray(original);
-            if ((isObject && reportedErrors.has(original)) || ErrorReporter.isIgnored(original)) {
-                return;
-            }
-            if (isObject) {
-                reportedErrors.add(original);
-            }
-            const rawSeverity = Predicate.hasProperty(original, ErrorReporter.severity) ? original[ErrorReporter.severity] : undefined;
-            const severity = Schema.is(ConcreteSeverity)(rawSeverity) ? rawSeverity : 'Error';
-            const attributes = isObject ? ErrorReporter.getAttributes(original) : {};
-            Cause.fromReasons([reason]).pipe(Effect.logWithLevel(severity), Effect.annotateLogs(attributes), Effect.runSyncExitWith(fiber.context));
-        });
-    },
+    report: ({ cause, fiber }) => (reportedErrors.has(cause) ? undefined : emitCause(cause, fiber.context)),
 };
 
 const withoutDefaultLogger = Effect.map(Logger.CurrentLoggers, (loggers) => new Set(loggers).difference(new Set([Logger.defaultLogger]))).pipe(Layer.effect(Logger.CurrentLoggers));
