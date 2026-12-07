@@ -96,7 +96,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 [STATE]: Editor components use `effect/ui/kit` (`Dialog`, `AlertDialog`, `Tabs`, `Toolbar`, `Form`, `Field`, `Input`, `Slider`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Select`, `Menu`, `SortableList`, `FileDrop`, `Progress`) and `@rasm/web-ui` (`icons/lucide`, `validation/schema`, `interaction/confirm-dialog`, `interaction/action-menu`, `interaction/reorderable`):
 - Editor async operations in `editor/state.ts` run `HttpApiClient.make(Api)` inside `Command.make`, returning `Schema.TaggedUnion` outcomes
 - Draft edits are `Optic` modifications returning a new portfolio; identity against last saved or loaded snapshot marks unsaved work
-- Save failures keep their submitted snapshot; `SchemaValidation.summary` renders issues, and `FormFocusInvalid` focuses via `HtmlCommand.focus`
+- Save failures keep edits; `SchemaValidation.lines` and `SchemaValidation.fieldErrors` report issues; `FormFocusInvalid` uses `HtmlCommand.focus`
 - `workspace` holds the entries panel as one `Workspace` case (list, entry with composition, or placement with file) and `tab` holds the active panel
 - Discard and upload mutations return `Schema.TaggedUnion` outcomes so the editor refreshes recovery state directly after completion
 - Precondition failures keep local edits and offer confirmed reload (`ConfirmDialog`) or overwrite of stored revision
@@ -131,7 +131,8 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - `siteAssets` (`@rasm/web-hosting/vite/site-assets`) reads `icons/mark.svg` and `site/theme.css` to emit ICO, touch icon, SVG, and theme meta
 - `server/documents.ts` serves production CSP merging storage origin into `connect-src` for allowed sessions via `Security.csp.merge`
 - `Renderer.render` sets `script-src` nonces; `style-src-elem` nonces apply only when `styleNonce: true` (`documents.ts` uses `'unsafe-inline'`)
-- Suites verify SSR (`HtmlValidation`), UI (`effect/ui/html/testing` `HtmlPlay`, `HtmlLocator`, `BrowserCase`, `TestHost`, `Locator`), and a11y
+- Suites verify SSR (`HtmlValidation`) and WCAG 2.2 AA accessibility (`Accessibility`)
+- UI suites use `TestHost` and `Locator` (`effect/ui/testing`) with `HtmlPlay`, `HtmlLocator`, and `BrowserCase` (`effect/ui/html/testing`)
 
 [IDENTITY]: Handlers read signed-in users via `Identity` (`@rasm/web-hosting/auth/identity`), and views read `Session` (`@rasm/web-hosting/auth/session`):
 - `ACCESS` holds JSON config for `ForwardAuth` headers or `CloudflareAccess` (`CF_Authorization` cookie or header)
