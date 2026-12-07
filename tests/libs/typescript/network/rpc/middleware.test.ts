@@ -5,7 +5,7 @@ import { withCircuitBreaker } from '@rasm/rpc/middleware/circuit-breaker';
 import { Deadline } from '@rasm/rpc/middleware/deadline';
 import { RateLimit } from '@rasm/rpc/middleware/rate-limit';
 import { Telemetry } from '@rasm/rpc/middleware/telemetry';
-import { Context, Duration, Effect, Fiber, Layer, Metric, Option, Ref, Schema, Stream } from 'effect';
+import { Context, Duration, Effect, Fiber, Layer, Metric, Number, Option, Ref, Schema, Stream } from 'effect';
 import { Headers } from 'effect/http';
 import { CircuitBreaker, RateLimiter } from 'effect/persistence';
 import { Rpc, RpcClient, RpcGroup, RpcTest } from 'effect/rpc';
@@ -43,8 +43,7 @@ describe('Middleware', () => {
                 ticks: ({ intervalMs }) => Effect.sleep(Duration.millis(intervalMs)).pipe(Effect.as(1), Stream.fromEffectRepeat),
                 failUnavailable: () => RpcError.of({ _tag: 'Unavailable', detail: 'down' }, 'failUnavailable'),
             });
-            const raw = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, Deadline.server({ max: Duration.seconds(5) })]));
-            const client = Deadline.wrapClient(raw, Duration.millis(100));
+            const client = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, Deadline.server({ max: Duration.seconds(5) }), Deadline.client(Duration.millis(100))]));
 
             const echoed = yield* RpcClient.withHeaders(client.echo({ value: 'ok' }), { 'x-trace': 'keep-me' });
             assert.strictEqual(echoed, 'ok');
@@ -76,18 +75,18 @@ describe('Middleware', () => {
     );
 
     it.effect(
-        'trips CircuitBreaker.wrapClient on RpcError(Unavailable) and opens circuit with retryAfter',
+        'trips withCircuitBreaker on RpcError(Unavailable) and opens circuit with retryAfter',
         Effect.fnUntraced(function* () {
             const calls = yield* Ref.make(0);
             const handlers = SlowRpcs.toLayer({
                 echo: ({ value }) => Effect.succeed(value),
                 slow: () => Effect.succeed('ok'),
                 ticks: () => Stream.empty,
-                failUnavailable: () => Ref.update(calls, (count) => count + 1).pipe(Effect.andThen(RpcError.of({ _tag: 'Unavailable', detail: 'backend down', retryAfter: Duration.seconds(2) }, 'failUnavailable'))),
+                failUnavailable: () => Ref.update(calls, Number.increment).pipe(Effect.andThen(RpcError.of({ _tag: 'Unavailable', detail: 'backend down', retryAfter: Duration.seconds(2) }, 'failUnavailable'))),
             });
             const raw = yield* RpcTest.makeClient(SlowRpcs).pipe(Effect.provide(handlers));
             const breakerLayer = CircuitBreaker.layer({ tripPolicy: CircuitBreaker.consecutive(2), openDuration: Duration.seconds(5) }).pipe(Layer.provide(CircuitBreaker.layerStoreMemory()));
-            const client = yield* withCircuitBreaker(raw).pipe(Effect.provide(breakerLayer));
+            const client = yield* withCircuitBreaker(SlowRpcs, raw).pipe(Effect.provide(breakerLayer));
 
             yield* Effect.flip(client.failUnavailable());
             yield* Effect.flip(client.failUnavailable());
@@ -127,8 +126,7 @@ describe('Middleware', () => {
         Effect.fnUntraced(function* () {
             const Group = RpcGroup.make(Rpc.make('hello', { success: Schema.String })).middleware(Telemetry);
             const handlers = Group.toLayer({ hello: () => Effect.succeed('world') });
-            const raw = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, Telemetry.server]));
-            const client = Telemetry.wrapClient(raw);
+            const client = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, Telemetry.server, Telemetry.client]));
             assert.strictEqual(yield* client.hello(), 'world');
             const snapshot = yield* Metric.snapshot;
             const names = new Set(snapshot.map((entry) => entry.id));

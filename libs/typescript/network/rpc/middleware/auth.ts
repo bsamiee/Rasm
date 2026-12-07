@@ -21,19 +21,20 @@ interface AuthId<I, Name extends string> extends Context.ServiceClass.Shape<Name
     };
 }
 
-interface AuthMiddleware<I, S, Name extends string> extends RpcMiddleware.ServiceClass<AuthId<I, Name>, Name, I, typeof RpcError, never, never, false> {
-    readonly server: <R = never>(verify: (context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) => Layer.Layer<AuthId<I, Name>, never, R>;
-    readonly bearer: <R = never>(verify: (token: string, context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) => Layer.Layer<AuthId<I, Name>, never, R>;
-    readonly client: <R = never>(token: string | Effect.Effect<string, RpcError, R>, options?: AuthClientOptions) => Layer.Layer<RpcMiddleware.ForClient<AuthId<I, Name>>, never, R>;
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BEARER_PATTERN = /^[ \t]*Bearer[ \t]+(?<token>[\u0021-\u007E]+)[ \t]*$/iu;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const makeAuth = <I, S, const Name extends string>(tag: Context.Key<I, S>, id: Name): AuthMiddleware<I, S, Name> => {
+const makeAuth = <I, S, const Name extends string>(
+    tag: Context.Key<I, S>,
+    id: Name,
+): RpcMiddleware.ServiceClass<AuthId<I, Name>, Name, I, typeof RpcError, never, never, false> & {
+    readonly server: <R = never>(verify: (context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) => Layer.Layer<AuthId<I, Name>, never, R>;
+    readonly bearer: <R = never>(verify: (token: string, context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) => Layer.Layer<AuthId<I, Name>, never, R>;
+    readonly client: <R = never>(token: string | Effect.Effect<string, RpcError, R>, options?: AuthClientOptions) => Layer.Layer<RpcMiddleware.ForClient<AuthId<I, Name>>, never, R>;
+} => {
     class Auth extends RpcMiddleware.Service<AuthId<I, Name>, { readonly provides: I }>()(id, { error: RpcError }) {
         static readonly server = <R = never>(verify: (context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) =>
             Layer.effect(

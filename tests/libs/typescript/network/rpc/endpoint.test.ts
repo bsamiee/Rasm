@@ -6,7 +6,7 @@ import { assertTrue } from '@effect/vitest/utils';
 import { Endpoint } from '@rasm/rpc/endpoint';
 import { RpcError } from '@rasm/rpc/errors';
 import { Serialization } from '@rasm/rpc/serialization';
-import { Context, Effect, Layer, Metric, Schema, Stream } from 'effect';
+import { Context, Effect, Layer, Schema, Stream } from 'effect';
 import { HttpBody, HttpClient, HttpIncomingMessage, HttpRouter, HttpServer } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { OpenRpc, Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
@@ -52,7 +52,6 @@ describe(Endpoint, () => {
             const api = Endpoint.make(ApiRpcs, {
                 info: { title: 'Catalog', version: '1.0.0', description: undefined },
                 serialization: RpcSerialization.layerNdJsonRpc(),
-                telemetry: true,
             });
             const routes = api.serveHttp({ path: '/rpc', discoveryPath: '/openrpc.json', discoverMethod: true }).pipe(Layer.provide(ApiHandlers));
             const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port: 0 })), Layer.build);
@@ -78,7 +77,7 @@ describe(Endpoint, () => {
     it.live(
         'serves WebSocket RPC over MessagePack and connects via clientWebSocket',
         Effect.fnUntraced(function* () {
-            const api = Endpoint.make(ApiRpcs, { serialization: Layer.succeed(RpcSerialization.RpcSerialization, Serialization.msgpack()), telemetry: true });
+            const api = Endpoint.make(ApiRpcs, { serialization: Layer.succeed(RpcSerialization.RpcSerialization, Serialization.msgpack()) });
             const routes = api.serveHttp({ path: '/ws', protocol: 'websocket' }).pipe(Layer.provide(ApiHandlers));
             const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port: 0 })), Layer.build);
             const { address } = Context.get(services, HttpServer.HttpServer);
@@ -90,19 +89,6 @@ describe(Endpoint, () => {
                 { id: 'item-0', count: 0 },
                 { id: 'item-1', count: 1 },
             ]);
-        }, Effect.scoped),
-    );
-
-    it.effect(
-        'records both server and client telemetry histograms in testClient',
-        Effect.fnUntraced(function* () {
-            const api = Endpoint.make(ApiRpcs, { telemetry: true });
-            const client = yield* api.testClient().pipe(Effect.provide(ApiHandlers));
-            assert.strictEqual(yield* client.ping(), 'pong');
-            const snapshot = yield* Metric.snapshot;
-            const ids = new Set(snapshot.map((entry) => entry.id));
-            assert.isTrue(ids.has('rpc.server.call.duration'));
-            assert.isTrue(ids.has('rpc.client.call.duration'));
         }, Effect.scoped),
     );
 });
