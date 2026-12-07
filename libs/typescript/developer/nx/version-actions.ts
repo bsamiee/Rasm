@@ -1,7 +1,11 @@
+import { dirname, join } from 'node:path';
 import type { NodeServices } from '@effect/platform-node/NodeServices';
 import { joinPathFragments, type ProjectGraph, type ProjectGraphDependency, type Tree } from '@nx/devkit';
-import { Cause, Effect, Match, Option, Predicate, type Record, Result, Schema, type Scope, SemVer, Struct } from 'effect';
-import { type ResolveVersionForDependency, VersionActions } from 'nx/release';
+import { globWithWorkspaceContext } from '@nx/devkit/internal';
+import { run } from '@rasm/process/run';
+import { Array, Cause, Effect, FileSystem, Match, Option, Predicate, type Record, Result, Schema, type Scope, SemVer, Struct } from 'effect';
+import { type AfterAllProjectsVersioned, type ResolveVersionForDependency, VersionActions } from 'nx/release';
+import { NxError } from '#/errors';
 import { runtime } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -76,6 +80,20 @@ const requireStableSemver = (version: string, file: string) =>
             onFailure: (cause) => new Cause.UnknownError(cause, `${file} takes a major.minor.patch version alone, not ${version}`),
         }),
     );
+
+const updateLocks =
+    (lockfile: string, argv: Array.NonEmptyReadonlyArray<string>): AfterAllProjectsVersioned =>
+    (cwd, { dryRun, rootVersionActionsOptions }) =>
+        dryRun === true || rootVersionActionsOptions?.['skipLockFileUpdate'] === true
+            ? Promise.resolve({ changedFiles: [], deletedFiles: [] })
+            : runtime(
+                  Effect.gen(function* () {
+                      const fs = yield* FileSystem.FileSystem;
+                      const found = yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(cwd, [lockfile, `**/${lockfile}`]), catch: NxError.of({ _tag: 'Failed' }, `${lockfile} files under ${cwd}`) });
+                      const changed = yield* Effect.filter(Array.dedupe(found), (lock) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(run(argv, { cwd: dirname(join(cwd, lock)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
+                      return { changedFiles: [...changed], deletedFiles: Array.empty<string>() };
+                  }),
+              );
 
 const asRecord = (raw: unknown): Record<string, unknown> => (Predicate.isObject(raw) ? raw : {});
 
@@ -205,6 +223,7 @@ const versionActions = Object.assign(createVersionActions, {
     detectJsonFormatting,
     preservedDependencyCollections,
     requireStableSemver,
+    updateLocks,
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

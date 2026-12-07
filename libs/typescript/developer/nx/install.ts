@@ -1,22 +1,14 @@
 import { constants, cp } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import process from 'node:process';
-import { isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { parentPort, workerData } from 'node:worker_threads';
 import { Array, Cause, Effect, Exit, FileSystem, Function, Option, Record, Schema, Struct } from 'effect';
+import { NxError } from '#/errors';
 import { evaluate } from '#/worker';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface PlatformSwap {
-    readonly library: string;
-    readonly symbol: string;
-    readonly atCwd: number;
-    readonly flag: number;
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PLATFORM_SWAPS: Record.ReadonlyRecord<string, PlatformSwap> = {
+const PLATFORM_SWAPS: Record.ReadonlyRecord<string, { readonly library: string; readonly symbol: string; readonly atCwd: number; readonly flag: number }> = {
     darwin: { library: 'libSystem.B.dylib', symbol: 'renameatx_np', atCwd: -2, flag: 2 },
     linux: { library: 'libc.so.6', symbol: 'renameat2', atCwd: -100, flag: 2 },
 };
@@ -28,8 +20,6 @@ const SwapReply = Schema.Array(Schema.Boolean);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const swapPairs = (pairs: readonly (readonly [from: string, to: string])[]) => (pairs.length === 0 ? Effect.succeed(Array.empty<boolean>()) : evaluate.once(new URL(import.meta.url), pairs, 'Atomic install swap worker failed').pipe(Effect.flatMap(Schema.decodeUnknownEffect(SwapReply))));
-
 const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string, to: string])[], prepare: (staged: string) => Effect.Effect<unknown, E, R> = () => Effect.void) {
     const fs = yield* FileSystem.FileSystem;
     const staged = yield* Effect.forEach(
@@ -37,17 +27,23 @@ const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         Effect.fnUntraced(function* ([from, to]) {
             yield* fs.makeDirectory(dirname(to), { recursive: true });
             const at = join(yield* fs.makeTempDirectoryScoped({ directory: dirname(to), prefix: `.${basename(to)}-` }), basename(to));
-            yield* Effect.tryPromise({
-                try: () => cp(from, at, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }),
-                catch: (cause) => new Cause.UnknownError(cause, `Failed to stage ${from} at ${at}`),
-            });
+            yield* Effect.tryPromise({ try: () => cp(from, at, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }), catch: NxError.of({ _tag: 'Failed' }, `staging ${from} at ${at}`) });
             yield* prepare(at);
             return { from: at, to, replaced: yield* fs.exists(to) };
         }),
         { concurrency: 'unbounded' },
     );
     const existing = staged.filter(Struct.get('replaced'));
-    const swapped = yield* swapPairs(existing.map(({ from, to }) => [from, to] as const));
+    const swapped =
+        Record.has(PLATFORM_SWAPS, process.platform) && Array.isReadonlyArrayNonEmpty(existing)
+            ? yield* evaluate
+                  .once(
+                      new URL(import.meta.url),
+                      existing.map(({ from, to }) => [from, to] as const),
+                      'Atomic install swap worker failed',
+                  )
+                  .pipe(Effect.flatMap(Schema.decodeUnknownEffect(SwapReply)))
+            : existing.map(Function.constFalse);
     const refused = Array.zip(existing, swapped)
         .filter(([, ok]) => !ok)
         .map(([pair]) => pair);
@@ -55,45 +51,31 @@ const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
     yield* Effect.forEach([...refused, ...staged.filter(({ replaced }) => !replaced)], ({ from, to }) => fs.rename(from, to), { discard: true });
 }, Effect.scoped);
 
-const executeSwaps = Effect.fnUntraced(function* (raw: unknown) {
-    const pairs = yield* Schema.decodeUnknownEffect(SwapPairs)(raw);
-    return yield* Option.match(Record.get(PLATFORM_SWAPS, process.platform), {
-        onNone: () => Effect.succeed(pairs.map(Function.constFalse)),
-        onSome: Effect.fnUntraced(function* (platformSwap) {
-            const { DynamicLibrary } = yield* Effect.tryPromise({
-                try: () => import('node:ffi'),
-                catch: (cause) => new Cause.UnknownError(cause, 'Failed to load node:ffi'),
-            });
-            const library = yield* Effect.acquireDisposable(
-                Effect.try({
-                    try: () => new DynamicLibrary(platformSwap.library),
-                    catch: (cause) => new Cause.UnknownError(cause, `Failed to open ${platformSwap.library}`),
-                }),
-            );
-            const swap = yield* Effect.try({
-                try: () => library.getFunction(platformSwap.symbol, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' }),
-                catch: (cause) => new Cause.UnknownError(cause, `Failed to resolve ${platformSwap.symbol} in ${platformSwap.library}`),
-            });
-            return pairs.map(([from, to]) => swap(platformSwap.atCwd, from, platformSwap.atCwd, to, platformSwap.flag) === 0);
-        }),
-    });
-}, Effect.scoped);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-Option.match(isMainThread ? Option.none() : Option.fromNullishOr(parentPort), {
+Option.match(Option.fromNullishOr(parentPort), {
     onNone: Function.constVoid,
     onSome: (port) => {
-        Effect.runCallback(executeSwaps(workerData), {
-            onExit: Exit.match({
-                onSuccess: (results) => {
-                    port.postMessage(results);
-                },
-                onFailure: (cause) => {
-                    throw Cause.prettyErrors(cause)[0] ?? new Error(Cause.pretty(cause));
-                },
-            }),
-        });
+        Effect.runCallback(
+            Effect.gen(function* () {
+                const pairs = yield* Schema.decodeUnknownEffect(SwapPairs)(workerData);
+                const platformSwap = yield* Effect.fromOption(Record.get(PLATFORM_SWAPS, process.platform));
+                const { DynamicLibrary } = yield* Effect.tryPromise({ try: () => import('node:ffi'), catch: NxError.of({ _tag: 'Failed' }, 'node:ffi') });
+                const library = yield* Effect.acquireDisposable(Effect.try({ try: () => new DynamicLibrary(platformSwap.library), catch: NxError.of({ _tag: 'Failed' }, platformSwap.library) }));
+                const swap = yield* Effect.try({ try: () => library.getFunction(platformSwap.symbol, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' }), catch: NxError.of({ _tag: 'Missing' }, `${platformSwap.symbol} in ${platformSwap.library}`) });
+                return pairs.map(([from, to]) => swap(platformSwap.atCwd, from, platformSwap.atCwd, to, platformSwap.flag) === 0);
+            }).pipe(Effect.scoped),
+            {
+                onExit: Exit.match({
+                    onSuccess: (results) => {
+                        port.postMessage(results);
+                    },
+                    onFailure: (cause) => {
+                        throw Cause.prettyErrors(cause)[0] ?? new Error(Cause.pretty(cause));
+                    },
+                }),
+            },
+        );
     },
 });
 

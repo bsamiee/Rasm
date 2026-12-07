@@ -10,7 +10,6 @@ import { runCommands } from '@rasm/nx/executors/run';
 import { install } from '@rasm/nx/install';
 import { newest } from '@rasm/nx/newest';
 import { runtime } from '@rasm/nx/runtime';
-import { updateLocks } from '@rasm/nx/update-locks';
 import { versionActions } from '@rasm/nx/version-actions';
 import { evaluate } from '@rasm/nx/worker';
 import { it, versionActions as loadVersionActions } from '@rasm/testing/nx';
@@ -279,7 +278,7 @@ describe('worker evaluate pool', () => {
     });
 });
 
-describe(updateLocks, () => {
+describe(versionActions.updateLocks, () => {
     it('updates matching lockfiles and returns only those whose content changed, honoring dryRun and skipLockFileUpdate', async ({ workspace }) => {
         workspace.write({
             'nx.json': '{}',
@@ -287,7 +286,7 @@ describe(updateLocks, () => {
             'b/tool.lock': 'v2',
             'tools/bump.mjs': "import { readFileSync, writeFileSync } from 'node:fs';\n\nif (readFileSync('tool.lock', 'utf-8') === 'v1') { writeFileSync('tool.lock', 'v2'); }\n",
         });
-        const hook = updateLocks('tool.lock', [execPath, join(workspace.root, 'tools/bump.mjs')]);
+        const hook = versionActions.updateLocks('tool.lock', [execPath, join(workspace.root, 'tools/bump.mjs')]);
 
         const dry = await hook(workspace.root, { dryRun: true });
         const skipped = await hook(workspace.root, { dryRun: false, rootVersionActionsOptions: { skipLockFileUpdate: true } });

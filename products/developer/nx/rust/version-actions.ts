@@ -1,7 +1,6 @@
 import { join, posix } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type Tree } from '@nx/devkit';
-import { updateLocks } from '@rasm/nx/update-locks';
 import { versionActions } from '@rasm/nx/version-actions';
 import { Array, Cause, Effect, Option, Predicate, Record, Result, Schema, SemVer, SemVerRange, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
@@ -223,7 +222,7 @@ const RustVersionActions: versionActions['Class'] = versionActions({
     }),
 });
 
-const afterAllProjectsVersioned = updateLocks('Cargo.lock', ['cargo', 'update', '--workspace']);
+const afterAllProjectsVersioned = versionActions.updateLocks('Cargo.lock', ['cargo', 'update', '--workspace']);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

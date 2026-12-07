@@ -1,7 +1,6 @@
 import { dirname, join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type ProjectGraphProjectNode, type Tree } from '@nx/devkit';
-import { updateLocks } from '@rasm/nx/update-locks';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/run';
 import { clean, eq, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
@@ -217,7 +216,7 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
         }),
 });
 
-const afterAllProjectsVersioned = updateLocks('uv.lock', ['uv', 'lock', '--no-locked', '--project', '.']);
+const afterAllProjectsVersioned = versionActions.updateLocks('uv.lock', ['uv', 'lock', '--no-locked', '--project', '.']);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -2,24 +2,14 @@ import { homedir } from 'node:os';
 import { posix } from 'node:path';
 import { escapeGlob, getOutputsForTargetAndConfiguration } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { run } from '@rasm/process/run';
-import { Array, Cause, Config, Console, Effect, FileSystem, Option, Order, Path, PathFilter, Predicate, Record, Schema } from 'effect';
-import { CommandLine } from 'effect/process';
+import { Array, Cause, Config, Console, Effect, FileSystem, Option, Order, Path, PathFilter, Record, Schema } from 'effect';
 import { expandOutputs } from 'nx/src/native';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { Command } from '#/command';
 import { executor } from '#/executor';
 import { paths } from '#/paths';
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-const CommandEntry = Schema.Union([
-    Schema.NonEmptyArray(Schema.String),
-    Schema.Struct({
-        command: Schema.NonEmptyArray(Schema.String),
-        cwd: Schema.optionalKey(Schema.String),
-        env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-    }),
-]);
 
 const FolderEntry = Schema.Struct({
     variable: Schema.String,
@@ -34,7 +24,7 @@ const parentDirs = (at: string) => paths.ancestors(at).filter((dir) => dir !== '
 
 const clean = executor(
     Schema.Struct({
-        commands: Schema.Array(CommandEntry)
+        commands: Schema.Array(Command.Entry)
             .annotate({ description: 'Commands run in order up to the first failure before any removal, each accepting an argv list or an object with per-command cwd and env', default: [] })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
         cwd: Schema.String.annotate({ description: 'Default folder commands run in, relative to the workspace root', default: '.' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed('.'))),
@@ -45,7 +35,7 @@ const clean = executor(
             .annotate({ description: 'Globs removed beside declared target outputs, relative to the workspace root', default: [] })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
         cache: Schema.Boolean.annotate({ description: 'Includes cacheCommands, cacheFolders, and cachePatterns when true', default: false }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-        cacheCommands: Schema.Array(CommandEntry)
+        cacheCommands: Schema.Array(Command.Entry)
             .annotate({ description: 'Additional commands run when cache is true', default: [] })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
         cacheFolders: Schema.Array(FolderEntry)
@@ -58,20 +48,10 @@ const clean = executor(
     }).annotate({
         description: 'Runs clean commands up to the first failure, then removes declared outputs of every target of the project and glob matches except tracked files, and empties configured folders',
     }),
-    function* ({ commands, cwd, folders, patterns, cache, cacheCommands, cacheFolders, cachePatterns, dryRun, __unparsed__: words }, { project, root }) {
+    function* ({ commands, cwd, folders, patterns, cache, cacheCommands, cacheFolders, cachePatterns, dryRun, __unparsed__ }, { project, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const activeCommands = cache ? [...commands, ...cacheCommands] : commands;
-        const activeFolders = cache ? [...folders, ...cacheFolders] : folders;
         const activePatterns = cache ? [...patterns, ...cachePatterns] : patterns;
-        yield* Effect.forEach(
-            activeCommands,
-            (entry) => {
-                const { command, cwd: entryCwd = cwd, env } = Predicate.hasProperty(entry, 'command') ? entry : { command: entry, cwd, env: undefined };
-                const argv = Array.appendAll(command, words);
-                return dryRun ? Console.log(`would run: ${CommandLine.display(argv)}`) : run(argv, { cwd: path.resolve(root, entryCwd), ...(env !== undefined && { env }) });
-            },
-            { discard: true },
-        );
+        yield* Effect.forEach(cache ? [...commands, ...cacheCommands] : commands, (entry) => Command.run(entry, { root, cwd, dryRun, __unparsed__ }), { discard: true });
         const targetOutputs = Record.toEntries(project.data.targets ?? {})
             .filter(([, { outputs }]) => outputs !== undefined && outputs.length > 0)
             .map(([target, config]) => {
@@ -90,7 +70,7 @@ const clean = executor(
         const held = new Set(tracked.flatMap((at) => [at, ...parentDirs(at)]));
         const matched = Array.dedupe([...targetOutputs.flatMap(({ positive, negated }) => positive.flatMap((output) => expandOutputs(root, [output, ...negated]))), ...activePatterns.flatMap((pattern) => expandOutputs(root, [pattern]))]);
         const removed = Array.dedupe(matched.flatMap((at) => (held.has(at) ? expandOutputs(root, [posix.join(escapeGlob(at), '**')]) : [at])).filter((at) => !held.has(at)));
-        const named = yield* Effect.forEach(activeFolders, ({ variable, home }) => Config.option(home === undefined ? Config.NonEmptyString(variable) : Config.withDefault(Config.NonEmptyString(variable), path.join(homedir(), home))));
+        const named = yield* Effect.forEach(cache ? [...folders, ...cacheFolders] : folders, ({ variable, home }) => Config.option(home === undefined ? Config.NonEmptyString(variable) : Config.withDefault(Config.NonEmptyString(variable), path.join(homedir(), home))));
         const workspaceData = workspaceDataDirectoryForWorkspace(root);
         const [emptied, unread] = yield* Effect.partition(Array.dedupe(Array.getSomes(named)), (folder) => fs.glob(PathFilter.select('*', { dot: true }), { root: folder }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry)))), { concurrency: 'unbounded' });
         const cached = emptied.flat().filter((entry) => Option.isNone(path.resolveWithin(entry, path.relative(entry, workspaceData))));
@@ -103,15 +83,10 @@ const clean = executor(
                   return resolved !== projectDir && Option.isSome(path.resolveWithin(projectDir, path.relative(projectDir, resolved)));
               });
         const [, unpruned] = yield* Effect.partition(Array.sort(parents, Order.flip(Order.String)), (parent) =>
-            fs.readDirectory(path.join(root, parent)).pipe(
-                Effect.flatMap((entries) => (entries.length > 0 ? Effect.void : Effect.andThen(fs.remove(path.join(root, parent), { recursive: true }), Console.log(`removed: ${parent}, empty`)))),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.void),
-            ),
+            Effect.when(fs.remove(path.join(root, parent), { recursive: true }).pipe(Effect.andThen(Console.log(`removed: ${parent}, empty`))), Effect.map(fs.readDirectory(path.join(root, parent)), Array.isReadonlyArrayEmpty)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void)),
         );
-        return yield* Array.match([...unread, ...unremoved, ...unpruned], {
-            onEmpty: () => Effect.void,
-            onNonEmpty: (failed) => Effect.fail(failed),
-        });
+        const failed = [...unread, ...unremoved, ...unpruned];
+        yield* Effect.when(Effect.fail(failed), Effect.succeed(Array.isReadonlyArrayNonEmpty(failed)));
     },
 );
 

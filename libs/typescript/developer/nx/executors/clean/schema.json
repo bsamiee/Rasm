@@ -44,6 +44,9 @@
                                 "additionalProperties": {
                                     "type": "string"
                                 }
+                            },
+                            "forwardAllArgs": {
+                                "type": "boolean"
                             }
                         },
                         "required": ["command"],
@@ -129,6 +132,9 @@
                                 "additionalProperties": {
                                     "type": "string"
                                 }
+                            },
+                            "forwardAllArgs": {
+                                "type": "boolean"
                             }
                         },
                         "required": ["command"],

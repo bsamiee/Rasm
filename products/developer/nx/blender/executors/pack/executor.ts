@@ -1,5 +1,6 @@
 import { patch } from '@decimalturn/toml-patch';
 import { createProjectFileMapUsingProjectGraph, type ProjectGraph } from '@nx/devkit';
+import type { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { paths } from '@rasm/nx/paths';
 import { run } from '@rasm/process/run';
@@ -21,7 +22,7 @@ interface PackInput {
     readonly root: string;
     readonly projectName: string;
     readonly projectGraph: ProjectGraph;
-    readonly upstreamFiles: Effect.Effect<readonly string[], Error>;
+    readonly upstreamFiles: Effect.Effect<readonly string[], NxError>;
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -91,7 +92,7 @@ const packWithPyproject = Effect.fnUntraced(function* ({ manifestFile, text, par
         ({ full, rel }) => Effect.flatMap(fs.realPath(full), (from) => fs.copy(from, path.join(source, rel))),
         { concurrency: 'unbounded', discard: true },
     );
-    const upstreamWheels = (yield* upstreamFiles.pipe(Effect.catchIf(Cause.isNoSuchElementError, () => Effect.succeed(Array.empty<string>())))).filter((file) => file.endsWith('.whl')).map((file) => path.resolve(root, file));
+    const upstreamWheels = (yield* upstreamFiles.pipe(Effect.catchReason('NxError', 'Missing', () => Effect.succeed(Array.empty<string>())))).filter((file) => file.endsWith('.whl')).map((file) => path.resolve(root, file));
     const matchedWheels = whole.packages.flatMap(({ name: pkgName, directory }) =>
         directory === undefined
             ? []

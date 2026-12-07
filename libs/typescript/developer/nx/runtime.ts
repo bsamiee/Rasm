@@ -38,11 +38,12 @@ const services = spawn.layer.pipe(Layer.provideMerge(trackedSpawner), Layer.prov
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isList = (value: unknown): value is readonly unknown[] => Array.isArray(value);
-
 const normalizeError = (error: unknown): Error =>
     Match.value(error).pipe(
-        Match.when(isList, (errors) => new AggregateError(errors, errors.map((each) => (Error.isError(each) ? each.message : Formatter.format(each))).join('\n'))),
+        Match.when(
+            (value: unknown) => Array.isArray(value),
+            (errors) => new AggregateError(errors, errors.map((each) => (Error.isError(each) ? each.message : Formatter.format(each))).join('\n')),
+        ),
         Match.when(Error.isError, (caught) => caught),
         Match.orElse((other) => new Cause.UnknownError(other, Formatter.format(other))),
     );

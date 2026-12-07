@@ -1,62 +1,21 @@
 import { hash } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { run } from '@rasm/process/run';
-import { Array, Cause, Console, Effect, FileSystem, Option, Schema, Struct } from 'effect';
+import { Array, Cause, Console, Effect, FileSystem, Function, Option, Result, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
+import { NxError } from '#/errors';
 import { executor } from '#/executor';
 import { releaseTag } from '#/release-tag';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const JsonString = Schema.fromJsonString(Schema.String);
-class ReleaseAsset extends Schema.Opaque<ReleaseAsset>()(Schema.Struct({ name: Schema.String, digest: Schema.NullOr(Schema.String) })) {}
-const ReleaseResponse = Schema.fromJsonString(
+const Release = Schema.fromJsonString(
     Schema.Struct({
         data: Schema.Struct({
-            repository: Schema.NullOr(Schema.Struct({ release: Schema.NullOr(Schema.Struct({ tagName: Schema.String, releaseAssets: Schema.Struct({ nodes: Schema.Array(ReleaseAsset) }) })) })),
+            repository: Schema.NullOr(Schema.Struct({ release: Schema.NullOr(Schema.Struct({ releaseAssets: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ name: Schema.String, digest: Schema.NullOr(Schema.String) })) }) })) })),
         }),
     }),
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const checkAssetDigest = Effect.fnUntraced(function* (cwd: string, tag: string, assets: ReadonlyMap<string, string | null>, file: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const name = basename(file);
-    const remote = assets.get(name);
-    return remote === undefined
-        ? { kind: 'upload' as const, file, name, detail: '' }
-        : yield* Effect.map(fs.readFile(join(cwd, file)), (bytes) => {
-              const local = `sha256:${hash('sha256', bytes)}`;
-              return remote === local ? { kind: 'skip' as const, file, name, detail: '' } : { kind: 'conflict' as const, file, name, detail: `${name} on ${tag} holds ${remote ?? 'no digest'}, local is ${local}` };
-          });
-});
-
-const uploadMissingAssets = Effect.fnUntraced(function* (cwd: string, tag: string, packed: readonly string[], nodes: readonly ReleaseAsset[], upload: (items: readonly string[]) => Array.NonEmptyReadonlyArray<string>) {
-    const assets = new Map(nodes.map((asset) => [asset.name, asset.digest] as const));
-    const checks = yield* Effect.forEach(packed, (file) => checkAssetDigest(cwd, tag, assets, file), { concurrency: 'unbounded' });
-    const { conflict = [], skip = [], upload: missing = [] } = Array.groupBy(checks, Struct.get('kind'));
-    yield* Array.match(conflict, {
-        onEmpty: () => Effect.void,
-        onNonEmpty: (rows) => Effect.fail(new Cause.IllegalArgumentError(`Release asset digest mismatch: ${rows.map(Struct.get('detail')).join('; ')}`)),
-    });
-    yield* Effect.forEach(skip, ({ name }) => Console.log(`skipped ${name} on ${tag}: digest matches`), { discard: true });
-    yield* Array.match(missing, {
-        onEmpty: () => Effect.void,
-        onNonEmpty: (rows) => run(upload(rows.map(Struct.get('file'))), { cwd }),
-    });
-});
-
-const publishReleaseAssets = Effect.fnUntraced(function* (cwd: string, tag: string, packed: readonly string[], upload: (items: readonly string[]) => Array.NonEmptyReadonlyArray<string>, create: Array.NonEmptyReadonlyArray<string>) {
-    const encodedTag = yield* Schema.encodeEffect(JsonString)(tag);
-    const query = `{ repository(owner: "{owner}", name: "{repo}") { release(tagName: ${encodedTag}) { tagName releaseAssets(first: 100) { nodes { name digest } } } } }`;
-    const { stdout } = yield* run(['gh', 'api', 'graphql', '-F', `query=${query}`], { cwd });
-    const { data } = yield* Schema.decodeEffect(ReleaseResponse)(stdout);
-    return yield* Option.match(Option.fromNullishOr(data.repository?.release), {
-        onNone: () => run(create, { cwd }),
-        onSome: (release) => uploadMissingAssets(cwd, tag, packed, release.releaseAssets.nodes, upload),
-    });
-});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -66,15 +25,37 @@ const attach = executor(
     }).annotate({
         description: 'Uploads release files to the GitHub release of the project tag at HEAD, skipping matching digests, failing on differing digests, creating a missing release, and skipping without a tag',
     }),
-    function* ({ dryRun, __unparsed__: words }, context) {
-        const { files, project, root: cwd } = context;
+    function* ({ dryRun, __unparsed__ }, context) {
+        const { files, project, root } = context;
         const released = yield* releaseTag(context);
-        yield* !dryRun && Option.isNone(released) ? Cause.done(`skipped ${project.name}: no tag at HEAD`) : Effect.void;
-        const packed = yield* files;
+        yield* Effect.when(Cause.done(`skipped ${project.name}: no tag at HEAD`), Effect.succeed(!dryRun && Option.isNone(released)));
+        const [fs, packed] = yield* Effect.all([FileSystem.FileSystem, files]);
         const tag = Option.match(released, { onNone: () => '<tag>', onSome: Struct.get('tag') });
-        const upload = (items: readonly string[]): Array.NonEmptyReadonlyArray<string> => ['gh', 'release', 'upload', tag, ...items, ...words];
-        const create: Array.NonEmptyReadonlyArray<string> = ['gh', 'release', 'create', tag, '--verify-tag', ...packed, ...words];
-        return yield* dryRun ? Console.log(`would run: ${CommandLine.display(upload(packed))}\nwould run with no release of the tag: ${CommandLine.display(create)}`) : publishReleaseAssets(cwd, tag, packed, upload, create);
+        const upload = (items: readonly string[]) => ['gh', 'release', 'upload', tag, ...items, ...__unparsed__] as const;
+        const create = ['gh', 'release', 'create', tag, '--verify-tag', ...packed, ...__unparsed__] as const;
+        yield* Effect.when(Cause.done(`would run: ${CommandLine.display(upload(packed))}\nwould run with no release of the tag: ${CommandLine.display(create)}`), Effect.succeed(dryRun));
+        const { stdout } = yield* run(
+            ['gh', 'api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', 'query=query($owner: String!, $name: String!, $tag: String!) { repository(owner: $owner, name: $name) { release(tagName: $tag) { releaseAssets(first: 100) { nodes { name digest } } } } }'],
+            { cwd: root },
+        );
+        const { data } = yield* Schema.decodeEffect(Release)(stdout);
+        const release = Option.fromNullishOr(data.repository?.release);
+        const assets = new Map(Option.toArray(release).flatMap(({ releaseAssets }) => releaseAssets.nodes.map(({ name, digest }) => [name, digest] as const)));
+        const [present, missing] = Array.partition(packed, (file) => Result.liftPredicate(file, (held) => assets.has(basename(held)), Function.identity));
+        const digests = yield* Effect.forEach(present, (file) => Effect.map(fs.readFile(join(root, file)), (bytes) => ({ name: basename(file), local: `sha256:${hash('sha256', bytes)}` })), { concurrency: 'unbounded' });
+        const [matched, conflicts] = Array.partition(digests, (digest) =>
+            Result.liftPredicate(
+                digest,
+                ({ name, local }) => assets.get(name) === local,
+                ({ name, local }) => NxError.of({ _tag: 'Refused', received: local, accepted: assets.get(name) ?? 'no digest' }, `${name} digest on ${tag}`)(),
+            ),
+        );
+        yield* Effect.when(Effect.fail(conflicts), Effect.succeed(Array.isReadonlyArrayNonEmpty(conflicts)));
+        yield* Effect.forEach(matched, ({ name }) => Console.log(`skipped ${name} on ${tag}: digest matches`), { discard: true });
+        return yield* Option.match(release, {
+            onNone: () => run(create, { cwd: root }),
+            onSome: () => Effect.when(run(upload(missing), { cwd: root }), Effect.succeed(Array.isReadonlyArrayNonEmpty(missing))),
+        });
     },
 );
 
