@@ -1,5 +1,5 @@
 import { addCodecSizePrefix, combineCodec, createDecoderThatConsumesEntireByteArray, Endian, fixCodecSize, getArrayCodec, getBytesCodec, getConstantCodec, getHiddenPrefixCodec, getStructCodec, getU32Codec, getUtf8Encoder, type ReadonlyUint8Array, transformCodec } from '@solana/codecs';
-import { Array, Boolean, Effect, Formatter, Match, Number, Option, Predicate, Record, Result, Schema, String, Struct, pipe } from 'effect';
+import { Array, Boolean, Effect, Formatter, Match, Number, Option, Predicate, Record, Result, Schema, Struct, pipe } from 'effect';
 import { Png } from '#/containers/png';
 import { IconographyError } from '#/error';
 
@@ -25,8 +25,8 @@ const MAX_UINT32 = 0xff_ff_ff_ff;
 
 type IcnsType = keyof typeof OSTYPES;
 
-const TypeSchema = Schema.Literals(Struct.keys(OSTYPES));
-const isIcnsType = Schema.is(TypeSchema);
+const Type = Schema.Literals(Struct.keys(OSTYPES));
+const isIcnsType = Schema.is(Type);
 const FOURCC = fixCodecSize(getBytesCodec(), 4);
 const encodeTag = getUtf8Encoder();
 const TOC_TAG = encodeTag.encode('TOC ');
@@ -34,12 +34,15 @@ const ChunkLength = transformCodec(
     getU32Codec({ endian: Endian.Big }),
     (payloadSize: number) => payloadSize + HEADER_SIZE,
     (chunkLength: number) =>
-        Boolean.match(chunkLength < HEADER_SIZE, {
-            onTrue: () => {
+        Match.value(chunkLength).pipe(
+            Match.when(
+                (length) => length >= HEADER_SIZE,
+                (length) => length - HEADER_SIZE,
+            ),
+            Match.orElse(() => {
                 throw new RangeError('chunk length smaller than header');
-            },
-            onFalse: () => chunkLength - HEADER_SIZE,
-        }),
+            }),
+        ),
 );
 const IcnsChunk = getStructCodec([
     ['tag', FOURCC],
@@ -57,8 +60,6 @@ const RawTocEntries = getArrayCodec(
 const TocEntries = combineCodec(RawTocEntries, createDecoderThatConsumesEntireByteArray(RawTocEntries));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const labelOf = (subject?: string, fallback: Option.Option<string> = Option.none()): string => Option.getOrElse(Option.firstSomeOf([Option.filter(Option.fromUndefinedOr(subject?.trim()), String.isNonEmpty), fallback]), () => 'icns');
 
 const decodePrintableTag = (bytes: ReadonlyUint8Array): Option.Option<string> => (bytes.length === 4 && bytes.every((byte) => Number.between(byte, { minimum: 0x20, maximum: 0x7e })) ? Option.some(globalThis.String.fromCodePoint(...bytes)) : Option.none());
 
@@ -85,7 +86,7 @@ const requireUniqueTypes = (types: readonly IcnsType[], detailKind: 'type' | 'ch
     );
 
 const encode = Effect.fn('Icns.encode')(function* (entries: readonly { readonly type: IcnsType; readonly png: Uint8Array }[], subject?: string) {
-    const label = labelOf(subject);
+    const label = IconographyError.label('icns', subject);
     yield* Effect.filterOrFail(Effect.succeed(entries), (list) => list.length > 0, IconographyError.of({ _tag: 'Unsupported', detail: 'icns requires at least one entry' }, label));
     yield* Option.match(
         Array.findFirst(entries, ({ type }) => !isIcnsType(type)),
@@ -116,7 +117,7 @@ const encode = Effect.fn('Icns.encode')(function* (entries: readonly { readonly 
 });
 
 const decode = Effect.fn('Icns.decode')(function* (bytes: Uint8Array, subject?: string) {
-    const label = labelOf(subject);
+    const label = IconographyError.label('icns', subject);
     const rawChunks = yield* Effect.try({
         try: () => IcnsFile.decode(bytes),
         catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid icns container' }, label),
@@ -146,7 +147,7 @@ const decode = Effect.fn('Icns.decode')(function* (bytes: Uint8Array, subject?: 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Icns = {
-    Type: TypeSchema,
+    Type,
     types: OSTYPES,
     formatTag,
     encode,

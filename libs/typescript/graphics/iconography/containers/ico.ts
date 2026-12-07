@@ -1,5 +1,5 @@
 import { getArrayCodec, getConstantCodec, getHiddenPrefixCodec, getI32Codec, getStructCodec, getU8Codec, getU16Codec, getU32Codec, transformCodec } from '@solana/codecs';
-import { Array, Boolean, Bytes, Effect, Option, Order, Record, Schema, String, Struct, pipe } from 'effect';
+import { Array, Bytes, Effect, Option, Order, Record, Schema, Struct, pipe } from 'effect';
 import * as FastPng from 'fast-png';
 import { Png } from '#/containers/png';
 import { IconographyError } from '#/error';
@@ -45,13 +45,12 @@ const DibHeader = getStructCodec([
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const labelOf = (subject?: string, fallback: Option.Option<string> = Option.none()): string => Option.getOrElse(Option.firstSomeOf([Option.filter(Option.fromUndefinedOr(subject?.trim()), String.isNonEmpty), fallback]), () => 'ico');
-
 const checkDimension = (subject: string, expected?: { readonly index: number; readonly width: number; readonly height: number }) => (width: number, height: number) =>
-    Boolean.match(width > MAX_DIMENSION || height > MAX_DIMENSION, {
-        onTrue: IconographyError.of({ _tag: 'Unsupported', detail: `ico entry ${width}x${height} outside 1..${MAX_DIMENSION}` }, subject),
-        onFalse: () => (expected !== undefined && (width !== expected.width || height !== expected.height) ? IconographyError.of({ _tag: 'Unreadable', detail: `ico entry ${expected.index} dimension mismatch` }, subject)() : Effect.void),
-    });
+    Effect.succeed({ width, height }).pipe(
+        Effect.filterOrFail((dims) => dims.width <= MAX_DIMENSION && dims.height <= MAX_DIMENSION, IconographyError.of({ _tag: 'Unsupported', detail: `ico entry ${width}x${height} outside 1..${MAX_DIMENSION}` }, subject)),
+        Effect.filterOrFail((dims) => expected === undefined || (dims.width === expected.width && dims.height === expected.height), IconographyError.of({ _tag: 'Unreadable', detail: `ico entry ${expected?.index ?? 0} dimension mismatch` }, subject)),
+        Effect.asVoid,
+    );
 
 const requireUniqueDimensions = (entries: readonly { readonly width: number; readonly height: number }[], subject: string) =>
     pipe(
@@ -110,7 +109,7 @@ const decodeBmpEntry = Effect.fnUntraced(function* (bytes: Uint8Array, subject: 
 });
 
 const encode = Effect.fn('Ico.encode')(function* (images: readonly Uint8Array[], subject?: string) {
-    const label = labelOf(subject);
+    const label = IconographyError.label('ico', subject);
     yield* Effect.succeed(images).pipe(
         Effect.filterOrFail((list) => list.length > 0, IconographyError.of({ _tag: 'Unsupported', detail: 'ico requires at least one image' }, label)),
         Effect.filterOrFail((list) => list.length <= MAX_COUNT, IconographyError.of({ _tag: 'Unsupported', detail: `ico entry count ${images.length} exceeds ${MAX_COUNT}` }, label)),
@@ -138,7 +137,7 @@ const encode = Effect.fn('Ico.encode')(function* (images: readonly Uint8Array[],
 });
 
 const decode = Effect.fn('Ico.decode')(function* (bytes: Uint8Array, subject?: string) {
-    const label = labelOf(subject);
+    const label = IconographyError.label('ico', subject);
     const invalidHeader = IconographyError.of({ _tag: 'Unreadable', detail: 'invalid ico header' }, label);
     const [rawEntries, directoryEnd] = yield* Effect.try({ try: () => IcoDirectory.read(bytes, 0), catch: invalidHeader });
     const nonEmptyEntries = yield* Effect.filterOrFail(Effect.succeed(rawEntries), Array.isReadonlyArrayNonEmpty, invalidHeader);

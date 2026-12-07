@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Predicate, Schema, String } from 'effect';
+import { Array, Effect, Option, Predicate, Schema } from 'effect';
 import * as IcoCodec from '#/containers/ico';
 import { IconographyError } from '#/error';
 import { Frame } from '#/frame';
@@ -12,8 +12,6 @@ import type { Theme } from '#/theme';
 const isDimension = Schema.is(IcoCodec.Ico.Dimension);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const labelOf = (subject?: string, fallback: Option.Option<string> = Option.none()): string => Option.getOrElse(Option.firstSomeOf([Option.filter(Option.fromUndefinedOr(subject?.trim()), String.isNonEmpty), fallback]), () => 'ico');
 
 const frameWithinLimit = Frame.matchOrElse(
     {
@@ -36,7 +34,8 @@ const render = Effect.fn('Ico.render')(function* (
     const renderer = yield* Renderer;
     const { sizes = [16, 32, 48], theme, frame: buildFrame, dpi, subject } = options ?? {};
     const master = Icon.resolve(source);
-    const label = labelOf(
+    const label = IconographyError.label(
+        'ico',
         subject,
         Option.orElse(master.sourcePath, () => master.baseDir),
     );

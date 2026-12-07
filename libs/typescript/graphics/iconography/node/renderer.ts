@@ -1,14 +1,14 @@
 import type { Color } from '@rasm/color/color';
 import { Box } from '@rasm/vector/box';
 import { Transform } from '@rasm/vector/transform';
-import { Array, Boolean, Cache, Context, Duration, Effect, Exit, Function, Layer, Number, Option, Record, Schema, Stream } from 'effect';
+import { Array, Cache, Context, Duration, Effect, Exit, Layer, Number, Option, Record, Schema, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
 import { resvg, tiny_skia, usvg } from 'resvg-napi';
 import { optimize, type PluginConfig } from 'svgo';
 import { IconographyError } from '#/error';
 import { Frame } from '#/frame';
 import { Icon } from '#/icon';
-import type { Master } from '#/master';
+import { Master } from '#/master';
 import { Theme } from '#/theme';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -87,38 +87,36 @@ const readInkBounds = (tree: usvg.Tree): Option.Option<Box> => {
 const clampByte = Number.clamp({ minimum: 0, maximum: 255 });
 
 const fillBackground = (pixmap: tiny_skia.Pixmap, background: Option.Option<Color>) => {
-    Option.match(background, {
-        onNone: Function.constVoid,
-        onSome: (bg) => {
+    background.pipe(
+        Option.map((bg) => {
             const srgb = bg.to('srgb');
-            const alpha = Math.round((srgb.alpha ?? 1) * 255);
-            Boolean.match(alpha > 0, {
-                onFalse: Function.constVoid,
-                onTrue: () => {
-                    const [r, g, b] = srgb.coords.map((channel) => clampByte(Math.round((channel ?? 0) * 255)));
-                    using color = tiny_skia.Color.fromRgba8(r ?? 0, g ?? 0, b ?? 0, alpha);
-                    pixmap.fill(color);
-                },
-            });
-        },
-    });
+            return { srgb, alpha: Math.round((srgb.alpha ?? 1) * 255) };
+        }),
+        Option.filter(({ alpha }) => alpha > 0),
+        Option.map(({ srgb, alpha }) => {
+            const [r, g, b] = srgb.coords.map((channel) => clampByte(Math.round((channel ?? 0) * 255)));
+            using color = tiny_skia.Color.fromRgba8(r ?? 0, g ?? 0, b ?? 0, alpha);
+            pixmap.fill(color);
+            return true;
+        }),
+    );
 };
+
+const renderTransformedSvg = Effect.fnUntraced(function* (master: Master, frame: Frame, subject: string, theme: Theme | undefined, optimizeFlag: boolean) {
+    const tree = yield* acquireTree(master, theme, undefined);
+    const svg = yield* Effect.tryPromise({
+        try: (signal) => tree.toStringAsync(undefined, signal),
+        catch: IconographyError.of({ _tag: 'Render', tool: 'resvg' }, subject),
+    });
+    const framed = frame._tag === 'Intrinsic' ? svg : yield* rewriteSvg(svg, subject, { viewport: Frame.viewport(frame, readTreeSize(tree), frame._tag === 'OpticalPad' ? readInkBounds(tree) : Option.none()) });
+    return optimizeFlag ? yield* optimizeSvg(framed, subject, false) : framed;
+});
 
 const renderSvg = Effect.fn('Renderer.svg')(function* (source: Master | Icon, options?: { readonly theme?: Theme; readonly frame?: Frame; readonly optimize?: boolean }) {
     const { frame, master, subject } = selectMaster(source, options?.frame);
     const optimizeFlag = options?.optimize === true;
-    return yield* Boolean.match(frame._tag === 'Intrinsic' && options?.theme === undefined, {
-        onTrue: () => (optimizeFlag ? optimizeSvg(master.source, subject, false) : Effect.succeed(master.source)),
-        onFalse: Effect.fnUntraced(function* () {
-            const tree = yield* acquireTree(master, options?.theme, undefined);
-            const svg = yield* Effect.tryPromise({
-                try: (signal) => tree.toStringAsync(undefined, signal),
-                catch: IconographyError.of({ _tag: 'Render', tool: 'resvg' }, subject),
-            });
-            const framed = frame._tag === 'Intrinsic' ? svg : yield* rewriteSvg(svg, subject, { viewport: Frame.viewport(frame, readTreeSize(tree), frame._tag === 'OpticalPad' ? readInkBounds(tree) : Option.none()) });
-            return optimizeFlag ? yield* optimizeSvg(framed, subject, false) : framed;
-        }),
-    });
+    const passthrough = () => (optimizeFlag ? optimizeSvg(master.source, subject, false) : Effect.succeed(master.source));
+    return yield* frame._tag === 'Intrinsic' && options?.theme === undefined ? passthrough() : renderTransformedSvg(master, frame, subject, options?.theme, optimizeFlag);
 }, Effect.scoped);
 
 const renderPixmap = Effect.fnUntraced(function* (source: Master | Icon, options?: { readonly theme?: Theme; readonly frame?: Frame; readonly dpi?: number }) {
@@ -238,12 +236,7 @@ const rewriteSvg = (
         readonly css?: string;
     },
 ) =>
-    Stream.make(svg).pipe(
-        Stream.pipeThroughChannel(Xml.decodeString({ namespaces: 'strict' })),
-        Stream.pipeThroughChannel(Xml.elements(['{http://www.w3.org/2000/svg}svg'])),
-        Stream.runCollect,
-        Effect.mapBoth({ onSuccess: Array.head, onFailure: IconographyError.of({ _tag: 'Unreadable', detail: 'malformed svg' }, subject) }),
-        Effect.flatMap(Effect.fromOption(IconographyError.of({ _tag: 'Unreadable', detail: 'missing svg root element' }, subject))),
+    Master.parseSvgRoot(svg, subject).pipe(
         Effect.flatMap((root) => {
             const prefix = root.name.slice(0, root.name.indexOf(':') + 1);
             const { attributes, backgroundNodes } = viewport === undefined ? { attributes: root.attributes, backgroundNodes: Array.empty<Xml.Element>() } : applyViewport(root.attributes, prefix, viewport);

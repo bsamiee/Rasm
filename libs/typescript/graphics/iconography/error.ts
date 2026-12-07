@@ -26,6 +26,8 @@ class IconographyError extends Schema.TaggedError<IconographyError, { readonly b
         });
     };
 
+    static readonly label = (fallback: string, subject?: string, secondary: Option.Option<string> = Option.none()): string => Option.getOrElse(Option.firstSomeOf([Option.filter(Option.fromUndefinedOr(subject?.trim()), String.isNonEmpty), secondary]), () => fallback);
+
     // --- [REPORTING]
 
     override readonly [ErrorReporter.severity]: LogLevel.Severity = this.reason._tag === 'Render' ? 'Warn' : 'Info';

@@ -1,4 +1,4 @@
-import { Array, Cache, Effect, Option, Predicate, Schema, String } from 'effect';
+import { Array, Cache, Effect, Option, Predicate, Schema } from 'effect';
 import * as IcnsCodec from '#/containers/icns';
 import { IconographyError } from '#/error';
 import { Frame } from '#/frame';
@@ -14,8 +14,6 @@ const isIcnsType = Schema.is(IcnsCodec.Icns.Type);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const labelOf = (subject?: string, fallback: Option.Option<string> = Option.none()): string => Option.getOrElse(Option.firstSomeOf([Option.filter(Option.fromUndefinedOr(subject?.trim()), String.isNonEmpty), fallback]), () => 'icns');
-
 const render = Effect.fn('Icns.render')(function* (
     source: Master | Icon,
     options?: {
@@ -28,7 +26,8 @@ const render = Effect.fn('Icns.render')(function* (
 ) {
     const renderer = yield* Renderer;
     const master = Icon.resolve(source);
-    const subject = labelOf(
+    const subject = IconographyError.label(
+        'icns',
         options?.subject,
         Option.orElse(master.sourcePath, () => master.baseDir),
     );

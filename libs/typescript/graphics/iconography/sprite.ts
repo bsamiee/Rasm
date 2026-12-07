@@ -1,10 +1,10 @@
 import { Box } from '@rasm/vector/box';
 import { type Atrule, type CssNode, type Declaration, find, generate, type Identifier, ident, keyword, lexer, parse, property, type Selector, type StringNode, walk, type WalkContext } from 'css-tree';
-import { Array, Boolean, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Stream } from 'effect';
+import { Array, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String } from 'effect';
 import { Xml } from 'effect/encoding';
 import { _collections, type CustomPlugin, optimize, type PluginConfig } from 'svgo';
 import { IconographyError } from '#/error';
-import type { Master } from '#/master';
+import { Master } from '#/master';
 import { SpriteRef } from '#/sprite-ref';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -91,9 +91,7 @@ const collectNamespaces = (entries: readonly (readonly [string, string, string])
     return conflict === undefined ? Effect.succeed(namespaces) : IconographyError.of({ _tag: 'Unsupported', detail: `conflicting namespace '${conflict[1]}'` }, conflict[0])();
 };
 
-const isXmlElement = (child: Xml.Element | string): child is Xml.Element => typeof child !== 'string';
-
-const descendants = (element: Xml.Element): readonly Xml.Element[] => [element, ...element.children.filter(isXmlElement).flatMap(descendants)];
+const isXmlElement = (child: Xml.Element | string): child is Xml.Element => !Predicate.isString(child);
 
 const normalizeSvgElement = (element: Xml.Element): Xml.Element => {
     const isSvg = element.namespace === SVG_NS && element.localName !== undefined;
@@ -112,48 +110,31 @@ const normalizeUrlRefsPlugin = (internalPrefix: string): CustomPlugin => ({
     fn: () => {
         const knownIds = new Set<string>();
         const ariaNodes: Xml.Element['attributes'][] = [];
+        const prefixToken = (token: string) => (knownIds.has(token) && !token.startsWith(internalPrefix) ? `${internalPrefix}${token}` : token);
         return {
             element: {
                 enter: (node) => {
-                    const { id } = node.attributes;
-                    Boolean.match(id !== undefined && id.length > 0, {
-                        onFalse: Function.constVoid,
-                        onTrue: () => {
-                            knownIds.add(id ?? '');
-                        },
-                    });
-                    Record.toEntries(node.attributes).forEach(([key, value]) => {
-                        Boolean.match(key !== 'style' && value.includes('url('), {
-                            onFalse: Function.constVoid,
-                            onTrue: () => {
-                                const compacted = value.replaceAll(URL_SPACE_REF, (_match, _quote, target: string) => `url(#${target})`);
-                                Object.assign(node.attributes, { [key]: compacted });
-                            },
-                        });
-                    });
-                    Boolean.match(
-                        ARIA_ID_ATTRS.some((attr) => node.attributes[attr] !== undefined),
-                        {
-                            onFalse: Function.constVoid,
-                            onTrue: () => {
-                                ariaNodes.push(node.attributes);
-                            },
-                        },
+                    Option.fromUndefinedOr(node.attributes['id']).pipe(
+                        Option.filter(String.isNonEmpty),
+                        Option.map((id) => knownIds.add(id)),
                     );
+                    Record.toEntries(node.attributes)
+                        .filter(([key, value]) => key !== 'style' && value.includes('url('))
+                        .forEach(([key, value]) => {
+                            const compacted = value.replaceAll(URL_SPACE_REF, (_match, _quote, target: string) => `url(#${target})`);
+                            Object.assign(node.attributes, { [key]: compacted });
+                        });
+                    Option.liftPredicate(node.attributes, (attrs) => ARIA_ID_ATTRS.some((attr) => attrs[attr] !== undefined)).pipe(Option.map((attrs) => ariaNodes.push(attrs)));
                 },
             },
             root: {
                 exit: () => {
-                    ariaNodes.forEach((attrs) => {
-                        ARIA_ID_ATTRS.forEach((attr) => {
-                            const value = attrs[attr];
-                            Boolean.match(value !== undefined, {
-                                onFalse: Function.constVoid,
-                                onTrue: () => {
-                                    const rewritten = (value ?? '').replaceAll(/\S+/gu, (token) => (knownIds.has(token) && !token.startsWith(internalPrefix) ? `${internalPrefix}${token}` : token));
-                                    Object.assign(attrs, { [attr]: rewritten });
-                                },
-                            });
+                    Array.cartesian(ariaNodes, ARIA_ID_ATTRS).forEach(([attrs, attr]) => {
+                        Option.match(Option.fromUndefinedOr(attrs[attr]), {
+                            onNone: Function.constVoid,
+                            onSome: (value) => {
+                                Object.assign(attrs, { [attr]: value.replaceAll(/\S+/gu, prefixToken) });
+                            },
                         });
                     });
                 },
@@ -181,45 +162,37 @@ const writeKeyframeName = (node: Identifier | StringNode, renamed: string) => {
 
 const rewriteAnimation = (declaration: Declaration, names: ReadonlyMap<string, string>) => {
     const { basename, custom } = property(declaration.property);
-    const { value } = declaration;
-    Boolean.match(value.type === 'Value' && !custom && (basename === 'animation' || basename === 'animation-name'), {
-        onFalse: Function.constVoid,
-        onTrue: () => {
-            const match = lexer.matchDeclaration(declaration);
-            const hasVar = value.type === 'Value' && find(value, (node) => node.type === 'Function' && ident.decode(node.name).toLowerCase() === 'var') !== null;
-            Boolean.match(match.matched !== null || hasVar, {
-                onFalse: Function.constVoid,
-                onTrue: () => {
-                    const tokens = value.type === 'Value' ? Iterator.from(value.children).filter(isKeyframeToken).toArray() : [];
-                    Array.filterMap(tokens, (token) => {
-                        const renamed = names.get(readKeyframeName(token));
-                        return renamed !== undefined && (match.matched === null ? lexer.matchProperty(declaration.property, token) : match).isType(token, 'keyframes-name') ? Result.succeed([token, renamed] as const) : Result.failVoid;
-                    }).forEach(([token, renamed]) => {
-                        writeKeyframeName(token, renamed);
-                    });
-                },
-            });
-        },
-    });
+    Match.value(declaration.value).pipe(
+        Match.when({ type: 'Value' }, (value) => {
+            Option.liftPredicate(value, () => !custom && (basename === 'animation' || basename === 'animation-name')).pipe(
+                Option.match({
+                    onNone: Function.constVoid,
+                    onSome: (val) => {
+                        const match = lexer.matchDeclaration(declaration);
+                        const hasVar = find(val, (node) => node.type === 'Function' && ident.decode(node.name).toLowerCase() === 'var') !== null;
+                        const tokens = match.matched !== null || hasVar ? Iterator.from(val.children).filter(isKeyframeToken).toArray() : [];
+                        Array.filterMap(tokens, (token) => {
+                            const renamed = names.get(readKeyframeName(token));
+                            return renamed !== undefined && (match.matched === null ? lexer.matchProperty(declaration.property, token) : match).isType(token, 'keyframes-name') ? Result.succeed([token, renamed] as const) : Result.failVoid;
+                        }).forEach(([token, renamed]) => {
+                            writeKeyframeName(token, renamed);
+                        });
+                    },
+                }),
+            );
+        }),
+        Match.orElse(() => undefined),
+    );
 };
 
 const scopeSelector = ({ children }: Selector, symbol: string) => {
-    const { first } = children;
-    Boolean.match(first === null || (first.type === 'IdSelector' && first.name === symbol), {
-        onTrue: Function.constVoid,
-        onFalse: () => {
-            const replacesRoot = first !== null && ((first.type === 'TypeSelector' && first.name.toLowerCase() === 'svg') || (first.type === 'PseudoClassSelector' && first.name.toLowerCase() === 'root'));
-            Boolean.match(replacesRoot, {
-                onTrue: () => {
-                    children.shift();
-                },
-                onFalse: () => {
-                    children.prependData({ type: 'Combinator', name: ' ' });
-                },
-            });
-            children.prependData({ type: 'IdSelector', name: symbol });
-        },
-    });
+    Option.fromNullishOr(children.first).pipe(
+        Option.filter((first) => !(first.type === 'IdSelector' && first.name === symbol)),
+        Option.map((first) => {
+            const replacesRoot = (first.type === 'TypeSelector' && first.name.toLowerCase() === 'svg') || (first.type === 'PseudoClassSelector' && first.name.toLowerCase() === 'root');
+            return [replacesRoot ? children.shift() : children.prependData({ type: 'Combinator', name: ' ' }), children.prependData({ type: 'IdSelector', name: symbol })] as const;
+        }),
+    );
 };
 
 const rewriteCssNode = (context: WalkContext, node: CssNode, symbol: string, prefixedRootId: Option.Option<string>, names: ReadonlyMap<string, string>) => {
@@ -229,27 +202,32 @@ const rewriteCssNode = (context: WalkContext, node: CssNode, symbol: string, pre
                 Option.flatMap((token) => Option.fromUndefinedOr(names.get(readKeyframeName(token))).pipe(Option.map((renamed) => [token, renamed] as const))),
                 Option.match({
                     onNone: Function.constVoid,
-                    onSome: ([token, renamed]) => writeKeyframeName(token, renamed),
+                    onSome: ([token, renamed]) => {
+                        writeKeyframeName(token, renamed);
+                    },
                 }),
             );
         }),
         Match.when({ type: 'IdSelector' }, (selector) => {
-            Option.match(prefixedRootId, {
-                onNone: Function.constVoid,
-                onSome: (rootId) =>
-                    Boolean.match(ident.decode(selector.name) === rootId, {
-                        onFalse: Function.constVoid,
-                        onTrue: () => {
-                            Object.assign(selector, { name: symbol });
-                        },
-                    }),
-            });
+            prefixedRootId.pipe(
+                Option.filter((rootId) => ident.decode(selector.name) === rootId),
+                Option.match({
+                    onNone: Function.constVoid,
+                    onSome: () => {
+                        Object.assign(selector, { name: symbol });
+                    },
+                }),
+            );
         }),
         Match.when({ type: 'Declaration' }, (declaration) => {
-            Boolean.match(names.size > 0, {
-                onFalse: Function.constVoid,
-                onTrue: () => rewriteAnimation(declaration, names),
-            });
+            Option.liftPredicate(declaration, () => names.size > 0).pipe(
+                Option.match({
+                    onNone: Function.constVoid,
+                    onSome: (decl) => {
+                        rewriteAnimation(decl, names);
+                    },
+                }),
+            );
         }),
         Match.when({ type: 'Rule' }, (rule) => {
             const selectors = rule.prelude.type === 'SelectorList' && context.rule === null && (context.atrule === null || !isKeyframes(context.atrule)) ? Iterator.from(rule.prelude.children).filter(isSelector).toArray() : [];
@@ -278,52 +256,51 @@ const rewriteElementTree = (element: Xml.Element, symbol: string, prefixedRootId
     });
 };
 
-const partitionRoot = (node: Xml.Element, symbolId: string, viewBox: Box, internalPrefix: string) => {
-    const prefixedRootId = Option.filter(Option.fromUndefinedOr(node.attributes['id']), (id) => id.length > 0);
-    const elements = node.children.filter(isXmlElement).flatMap(descendants);
-    const styleAsts = new Map<Xml.Element, CssNode>(
-        Array.filterMap(elements, (element) =>
-            Boolean.match(element.name === 'style', {
-                onFalse: () => Result.failVoid,
-                onTrue: () => {
-                    const text = element.children.filter(Predicate.isString).join('');
-                    return text.length > 0 ? Result.succeed([element, parse(text, { context: 'stylesheet' })] as const) : Result.failVoid;
-                },
-            }),
+const partitionChild = (child: Xml.Element | string) =>
+    Match.value(child).pipe(
+        Match.when(isXmlElement, (element) =>
+            Match.value(element).pipe(
+                Match.when({ name: 'defs' }, (defsElement) => Result.succeed({ defs: defsElement.children, namespaces: Record.toEntries(defsElement.attributes).filter(([key]) => key.startsWith('xmlns:')) })),
+                Match.when(
+                    ({ name }) => DEFINITION_ELEMENTS.has(name),
+                    (defElement) => Result.succeed({ defs: [defElement], namespaces: Array.empty<readonly [string, string]>() }),
+                ),
+                Match.orElse((retained) => Result.fail<Xml.Element | string>(retained)),
+            ),
         ),
+        Match.orElse((text) => Result.fail<Xml.Element | string>(text)),
+    );
+
+const partitionRoot = (node: Xml.Element, symbolId: string, viewBox: Box, internalPrefix: string) => {
+    const prefixedRootId = Option.filter(Option.fromUndefinedOr(node.attributes['id']), String.isNonEmpty);
+    const elements = node.children.filter(isXmlElement).flatMap(Master.descendants);
+    const styleAsts = new Map<Xml.Element, CssNode>(
+        Array.filterMap(elements, (element) => {
+            const text = element.name === 'style' ? element.children.filter(Predicate.isString).join('') : '';
+            return text.length > 0 ? Result.succeed([element, parse(text, { context: 'stylesheet' })] as const) : Result.failVoid;
+        }),
     );
     const keyframeNames = new Map<string, string>();
     [...styleAsts.values()].forEach((sheet) => {
         walk(sheet, {
             visit: 'Atrule',
             enter(rule) {
-                Option.match(Option.fromNullishOr(keyframeToken(rule)), {
-                    onNone: Function.constVoid,
-                    onSome: (token) => {
+                Option.fromNullishOr(keyframeToken(rule)).pipe(
+                    Option.map((token) => {
                         const name = readKeyframeName(token);
-                        keyframeNames.getOrInsert(name, `${internalPrefix}${name}`);
-                    },
-                });
+                        return keyframeNames.getOrInsert(name, `${internalPrefix}${name}`);
+                    }),
+                );
             },
         });
     });
     const encodedSymbol = ident.encode(symbolId);
     const rewrittenChildren = node.children.map((child) => (isXmlElement(child) ? rewriteElementTree(child, encodedSymbol, prefixedRootId, keyframeNames, styleAsts) : child));
-    const attributes = Record.filterMap(node.attributes, (value, key) =>
-        Boolean.match(SYMBOL_ATTRIBUTES.has(key), {
-            onFalse: () => Result.failVoid,
-            onTrue: () => Result.succeed(key === 'style' ? rewriteCssAst(parse(value, { context: 'declarationList' }), encodedSymbol, prefixedRootId, keyframeNames) : value),
-        }),
-    );
-    const [hoisted, children] = Array.partition(rewrittenChildren, (child) =>
-        Boolean.match(isXmlElement(child) && child.name === 'defs', {
-            onTrue: () => {
-                const defsElement = isXmlElement(child) ? child : node;
-                return Result.succeed({ defs: defsElement.children, namespaces: Record.toEntries(defsElement.attributes).filter(([key]) => key.startsWith('xmlns:')) });
-            },
-            onFalse: () => (isXmlElement(child) && DEFINITION_ELEMENTS.has(child.name) ? Result.succeed({ defs: [child], namespaces: [] }) : Result.fail(child)),
-        }),
-    );
+    const attributes = Record.filterMap(node.attributes, (value, key) => {
+        const rewritten = key === 'style' ? rewriteCssAst(parse(value, { context: 'declarationList' }), encodedSymbol, prefixedRootId, keyframeNames) : value;
+        return SYMBOL_ATTRIBUTES.has(key) ? Result.succeed(rewritten) : Result.failVoid;
+    });
+    const [hoisted, children] = Array.partition(rewrittenChildren, partitionChild);
     const namespaces = [...Record.toEntries(node.attributes).filter(([key]) => key.startsWith('xmlns:')), ...hoisted.flatMap(({ namespaces: ns }) => ns)];
     const symbol: Xml.Element = {
         name: 'symbol',
@@ -347,13 +324,7 @@ const extractSymbol = Effect.fnUntraced(function* ({ name, symbolId, master }: E
         try: () => optimize(master.source, { multipass: optimizeFlag, plugins }).data,
         catch: IconographyError.of({ _tag: 'Render', tool: 'svgo' }, name),
     });
-    const root = yield* Stream.make(source).pipe(
-        Stream.pipeThroughChannel(Xml.decodeString({ namespaces: 'strict' })),
-        Stream.pipeThroughChannel(Xml.elements([`{${SVG_NS}}svg`])),
-        Stream.runCollect,
-        Effect.mapBoth({ onSuccess: Array.head, onFailure: IconographyError.of({ _tag: 'Unreadable', detail: 'malformed svg' }, name) }),
-        Effect.flatMap(Effect.fromOption(IconographyError.of({ _tag: 'Unreadable', detail: 'missing svg root element' }, name))),
-    );
+    const root = yield* Master.parseSvgRoot(source, name);
     const normalized = normalizeSvgElement(root);
     const partitioned = yield* Effect.try({
         try: () => partitionRoot(normalized, symbolId, master.viewBox, internalPrefix),

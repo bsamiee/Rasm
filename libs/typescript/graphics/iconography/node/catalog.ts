@@ -1,4 +1,4 @@
-import { Array, Effect, FileSystem, Function, Option, Order, Path, Record, Result, Schema } from 'effect';
+import { Array, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Struct } from 'effect';
 import { IconographyError } from '#/error';
 import { Icon } from '#/icon';
 import { Master } from '#/master';
@@ -23,15 +23,7 @@ class Catalog extends Schema.Class<Catalog, { readonly brand: unique symbol }>('
             const stem = match?.groups?.['stem'];
             return stem !== undefined && stem.length > 0 ? Result.succeed({ stem, filePath: path.join(directory, file) }) : Result.failVoid;
         });
-        const regularFiles = yield* Effect.filter(
-            matched,
-            ({ filePath }) =>
-                fs.stat(filePath).pipe(
-                    Effect.map(({ type }) => type === 'File'),
-                    Effect.catchReason('PlatformError', 'NotFound', Function.constant(Effect.succeed(false))),
-                ),
-            { concurrency: 'unbounded' },
-        );
+        const regularFiles = yield* Icon.filterRegularFiles(matched, Struct.get('filePath'));
         const grouped = Array.sortWith(Record.toEntries(Array.groupBy(regularFiles, ({ stem }) => stem)), ([stem]) => stem, Order.String);
         const loaded = yield* Effect.forEach(
             grouped,

@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/box';
 import * as CssTree from 'css-tree';
-import { Array, Boolean, Effect, FileSystem, Function, Match, Option, Order, Path, pipe, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Function, Match, Option, Order, Path, Predicate, pipe, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Xml } from 'effect/encoding';
 import { _collections, type CustomPlugin, optimize, type PluginConfig } from 'svgo';
@@ -51,33 +51,38 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
 
     // --- [CONSTRUCTORS]
 
+    static readonly parseSvgRoot = (source: string, subject: string, missingDetail = 'missing svg root element') =>
+        Stream.make(source).pipe(
+            Stream.pipeThroughChannel(Xml.decodeString({ namespaces: 'strict' })),
+            Stream.pipeThroughChannel(Xml.elements(['{http://www.w3.org/2000/svg}svg'])),
+            Stream.runCollect,
+            Effect.mapBoth({ onSuccess: Array.head, onFailure: IconographyError.of({ _tag: 'Unreadable', detail: 'malformed svg' }, subject) }),
+            Effect.flatMap(Effect.fromOption(IconographyError.of({ _tag: 'Unreadable', detail: missingDetail }, subject))),
+        );
+
+    static readonly descendants = (root: Xml.Element): readonly Xml.Element[] => [root, ...root.children.flatMap((child) => (Predicate.isString(child) ? [] : Master.descendants(child)))];
+
     static readonly parse = Effect.fn('Master.parse')(function* (input: string | Uint8Array, options?: { readonly baseDir?: string; readonly sourcePath?: string; readonly subject?: string }) {
         const digestService = yield* Digest.Digest;
         const baseDir = nonEmptyOption(options?.baseDir);
         const sourcePath = nonEmptyOption(options?.sourcePath);
         const subject = Option.getOrElse(Option.firstSomeOf([nonEmptyOption(options?.subject), sourcePath, baseDir]), () => 'svg');
-        const decoded = yield* (typeof input === 'string' ? Effect.succeed(input.replace(/^\uFEFF/u, '')) : Effect.try({ try: () => DECODER.decode(input), catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid utf-8' }, subject) })).pipe(
+        const decoded = yield* (Predicate.isString(input) ? Effect.succeed(input.replace(/^\uFEFF/u, '')) : Effect.try({ try: () => DECODER.decode(input), catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid utf-8' }, subject) })).pipe(
             Effect.filterOrFail(String.hasNonWhitespace, IconographyError.of({ _tag: 'Unreadable', detail: 'empty svg' }, subject)),
         );
-        const root = yield* Stream.make(decoded).pipe(
-            Stream.pipeThroughChannel(Xml.decodeString({ namespaces: 'strict' })),
-            Stream.pipeThroughChannel(Xml.elements(['{http://www.w3.org/2000/svg}svg'])),
-            Stream.runCollect,
-            Effect.mapBoth({ onSuccess: Array.head, onFailure: IconographyError.of({ _tag: 'Unreadable', detail: 'malformed svg' }, subject) }),
-            Effect.flatMap(Effect.fromOption(IconographyError.of({ _tag: 'Unreadable', detail: 'root element is not svg' }, subject))),
-        );
+        const root = yield* Master.parseSvgRoot(decoded, subject, 'root element is not svg');
         const rawViewBox = root.attributes['viewBox'];
         const explicitViewBox = rawViewBox === undefined ? undefined : yield* parsePositiveViewBox(rawViewBox, subject);
         const explicitWidth = yield* parseLength(root.attributes['width'], 'width', subject);
         const explicitHeight = yield* parseLength(root.attributes['height'], 'height', subject);
         const resolved = yield* resolveGeometry(explicitViewBox, explicitWidth, explicitHeight, subject);
-        const nodes = descendants(root);
+        const nodes = Master.descendants(root);
         const classes = pipe(
             nodes.flatMap((element) => (element.attributes['class'] ?? '').split(/\s+/u).filter(String.isNonEmpty)),
             Array.dedupe,
             Array.sort(Order.String),
         );
-        const title = Array.findFirst(root.children, (child) => (typeof child !== 'string' && child.localName === 'title' ? Option.some(textOf(child).trim()) : Option.none())).pipe(Option.filter(String.isNonEmpty));
+        const title = Array.findFirst(root.children, (child) => (!Predicate.isString(child) && child.localName === 'title' ? Option.some(textOf(child).trim()) : Option.none())).pipe(Option.filter(String.isNonEmpty));
         const findings: (typeof Finding.Type)[] = [...(explicitViewBox === undefined ? [Finding.cases.MissingViewBox.make({})] : []), ...(resolved.size.width === resolved.size.height ? [] : [Finding.cases.NonSquare.make(resolved.size)]), ...nodes.flatMap(auditElement)];
         const digest = yield* digestService.digestHex(Digest.sha256, ENCODER.encode(decoded));
         return Master.make({
@@ -124,16 +129,8 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
             fn: () => ({
                 element: {
                     enter: (node, parentNode) => {
-                        Boolean.match(parentNode.type === 'root' && node.attributes['viewBox'] === undefined, {
-                            onFalse: Function.constVoid,
-                            onTrue: () => {
-                                Object.assign(node.attributes, { viewBox });
-                            },
-                        });
-                        Boolean.match(String.hasNonWhitespace(node.attributes['class'] ?? ''), {
-                            onTrue: Function.constVoid,
-                            onFalse: () => normalizeElementPaints(node.attributes),
-                        });
+                        Object.assign(node.attributes, parentNode.type === 'root' && node.attributes['viewBox'] === undefined ? { viewBox } : {});
+                        Option.liftPredicate(node.attributes, (attrs) => !String.hasNonWhitespace(attrs['class'] ?? '')).pipe(Option.map(normalizeElementPaints));
                     },
                 },
             }),
@@ -192,9 +189,7 @@ const resolveGeometry = (explicitViewBox: Box | undefined, explicitWidth: number
         Effect.fromOption(IconographyError.of({ _tag: 'Unreadable', detail: 'missing positive dimensions' }, subject)),
     );
 
-const descendants = (root: Xml.Element): readonly Xml.Element[] => [root, ...root.children.flatMap((child) => (typeof child === 'string' ? [] : descendants(child)))];
-
-const textOf = (element: Xml.Element): string => element.children.map((child) => (typeof child === 'string' ? child : textOf(child))).join('');
+const textOf = (element: Xml.Element): string => element.children.map((child) => (Predicate.isString(child) ? child : textOf(child))).join('');
 
 const attrLocalName = (name: string): string => name.slice(name.indexOf(':') + 1);
 
@@ -206,10 +201,10 @@ const parseLength = (raw: string | undefined, axis: 'width' | 'height', subject:
                 onNone: IconographyError.of({ _tag: 'Unreadable', detail: `invalid ${axis}` }, subject),
                 onSome: ([amount, unit]) => {
                     const pixels = unit === '%' ? amount : amount * (unit === undefined ? 1 : CSS_UNITS[unit]);
-                    return Boolean.match(isPositive(pixels), {
-                        onFalse: IconographyError.of({ _tag: 'Unreadable', detail: `non-positive ${axis}` }, subject),
-                        onTrue: () => (unit === '%' ? Effect.undefined : Effect.succeed(pixels)),
-                    });
+                    return Effect.succeed(pixels).pipe(
+                        Effect.filterOrFail(isPositive, IconographyError.of({ _tag: 'Unreadable', detail: `non-positive ${axis}` }, subject)),
+                        Effect.map((value) => (unit === '%' ? undefined : value)),
+                    );
                 },
             }),
     });
@@ -233,12 +228,7 @@ const normalizeElementPaints = (attributes: Record<string, string>) => {
                 CssTree.walk(ast, {
                     visit: 'Declaration',
                     enter: (node) => {
-                        Boolean.match(isPaintAttribute(node.property.toLowerCase()) && isFixedPaint(CssTree.generate(node.value)), {
-                            onFalse: Function.constVoid,
-                            onTrue: () => {
-                                Object.assign(node, { value: CssTree.parse('currentColor', { context: 'value' }) });
-                            },
-                        });
+                        Object.assign(node, isPaintAttribute(node.property.toLowerCase()) && isFixedPaint(CssTree.generate(node.value)) ? { value: CssTree.parse('currentColor', { context: 'value' }) } : {});
                     },
                 });
                 Object.assign(attributes, { style: CssTree.generate(ast) });
