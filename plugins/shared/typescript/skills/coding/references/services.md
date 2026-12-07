@@ -129,7 +129,8 @@ Hosts run their composed graph at an entry point, and each host's lifecycle sele
 |  [02]   | Host calling effects on its events  | `ManagedRuntime.make(layer)`, one `runPromise` per event     |
 |  [03]   | Host awaiting one typed callback    | `Effect.fnUntraced(body, Effect.provide(layer), runPromise)` |
 |  [04]   | Platform calling a fetch handler    | `HttpRouter.toWebHandler(layer)` at module scope             |
-|  [05]   | React tree reading effects as state | `Atom.runtime(layer)` from `effect/reactivity`               |
+|  [05]   | Browser UI reading effects as state | `BrowserHost.mount` or `HtmlHydrate.hydrate` with `UiAtom`   |
+|  [06]   | Terminal UI over OpenTUI            | `OpenTuiHost.run` with `NodeRuntime.runMain`                 |
 
 ```ts
 const teardown: Runtime.Teardown = (exit, onExit) => (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? onExit(0) : Runtime.defaultTeardown(exit, onExit));

@@ -19,15 +19,16 @@ Tests use each module below before a hand form:
 |  [06]   | Cluster, workflow           | `Entity.makeTestClient`, `TestRunner.layer`, `WorkflowEngine.layerMemory`                              |
 |  [07]   | Platform doubles            | `FileSystem.make`, `Stdio.layerTest`, `Terminal.make`, `ChildProcessSpawner.make`                      |
 |  [08]   | Services in containers      | `testcontainers`, `@testcontainers/*`                                                                  |
-|  [09]   | Chromium                    | `@vitest/browser-playwright`, `vitest-browser-react`, `@playwright/test`, `@axe-core/playwright`       |
-|  [10]   | Firefox                     | `selenium-webdriver`                                                                                   |
-|  [11]   | Workers runtime             | `@cloudflare/vitest-plugin` (`cloudflare:test`, `cloudflare:workers`)                                  |
+|  [09]   | UI and TUI testing          | `effect/ui/testing`, `effect/ui/html/testing`, `@effect/ui-opentui` (`OpenTuiPlay`)                    |
+|  [10]   | Chromium and accessibility  | `@vitest/browser-playwright`, `@playwright/test`, `html-validate`, `axe-core`, `@axe-core/playwright`  |
+|  [11]   | Firefox                     | `selenium-webdriver`                                                                                   |
+|  [12]   | Workers runtime             | `@cloudflare/vitest-plugin` (`cloudflare:test`, `cloudflare:workers`)                                  |
 
 [REFERENCES]:
 - [01]-[CLIENTS](references/clients.md): In-memory contract clients, servers on an ephemeral port, routed `fetch`, and what each client encodes
 - [02]-[DOUBLES](references/doubles.md): Platform service doubles, command runs over given arguments, model doubles, and module mocks
 - [03]-[GENERATED](references/generated.md): Schema-derived arbitraries, property checks, seeds, replay tokens, shrinking, and codec round trips
-- [04]-[BROWSER](references/browser.md): Vitest browser mode, Storybook, Playwright fixtures, extensions, accessibility, store media, and WebDriver
+- [04]-[BROWSER](references/browser.md): Vitest browser mode, `effect/ui/testing`, DevTools Workbench, HTML/axe checks, Playwright, WebDriver
 - [05]-[ENVIRONMENTS](references/environments.md): Containers, Workers bindings, conformance programs, reference implementations, and Nx workspaces
 - [06]-[VITEST](references/vitest.md): Isolation options, type tests, and benchmarks
 
@@ -42,12 +43,11 @@ Tests use each module below before a hand form:
 
 Workspace roots build one Vitest project per manifest naming `vitest`, its dev dependencies selecting the environment, first row winning:
 
-| [INDEX] | [DEPENDENCY]                | [ENVIRONMENT]                                       |
-| :-----: | :-------------------------- | :-------------------------------------------------- |
-|  [01]   | `@storybook/addon-vitest`   | Stories as tests in headless Chromium               |
-|  [02]   | `vitest-browser-react`      | Components in headless Chromium through Playwright  |
-|  [03]   | `@cloudflare/vitest-plugin` | `*.workers.test.ts` in workerd, other files in Node |
-|  [04]   | `vitest`                    | Node                                                |
+| [INDEX] | [DEPENDENCY]                 | [ENVIRONMENT]                                         |
+| :-----: | :--------------------------- | :---------------------------------------------------- |
+|  [01]   | `@vitest/browser-playwright` | Components and `effect/ui` cases in headless Chromium |
+|  [02]   | `@cloudflare/vitest-plugin`  | `*.workers.test.ts` in workerd, other files in Node   |
+|  [03]   | `vitest`                     | Node                                                  |
 
 ## [02]-[EFFECT_TESTS]
 
@@ -63,7 +63,7 @@ Workspace roots build one Vitest project per manifest naming `vitest`, its dev d
 |  [06]   | `makeMethods(test.extend(...))`        | Vitest fixtures                    | Effect tests reading fixtures             |
 |  [07]   | `beforeAll`, `beforeEach`              | Hook scope                         | Effect setup released after suite or test |
 
-- Blocks of `layer` offer `it.effect` and no `it.live`, and `excludeTestServices: true` runs their tests on live services, the form for sockets, containers, and processes
+- Blocks of `layer` expose `it.effect` alone; `excludeTestServices: true` runs live services for sockets, containers, and processes
 - Layer builds die on failure, failing every test of a block, and `{ buildPerTest: true }` builds per test, so a failure fails that test alone
 - Nested `it.layer` blocks build into a fork of their parent's memo map, reusing services the parent built
 - Bodies are `Effect.fnUntraced(function* () { ... })` generators, and `describe(<function>, ...)` titles a block with the function under test
@@ -71,10 +71,10 @@ Workspace roots build one Vitest project per manifest naming `vitest`, its dev d
 
 Assertions compare observed facts against values written in the test:
 - `assert.deepStrictEqual(<facts>, <want>)` compares one tuple or record of facts against a literal, printing both sides
-- Absence and failure compare against a constructed case (`Option.none()`, `Exit.fail(error)`), and `@effect/vitest/utils` members (`assertSome`, `assertFailure`, `assertExitFailure`) narrow the type beside the comparison
-- `Effect.flip` returns an expected failure, and the test asserts its `reason._tag` and subject, as an assertion that something failed passes for every wrong failure
+- Absence and failure compare against cases (`Option.none()`, `Exit.fail(error)`); `@effect/vitest/utils` (`assertSome`, `assertFailure`) narrows
+- `Effect.flip` returns expected failures; assert `reason._tag` and subject so wrong failures cannot pass
 - `Effect.exit` keeps defects and interruptions for an `Exit` or `Cause` assertion
-- `addEqualityTesters()` registers no tester in 4.1.6, so no assertion reads `Equal`, and values `Equal` compares (`HashSet`, `HashMap`) convert to sorted arrays first
+- `addEqualityTesters()` registers no tester in 4.1.6, so values `Equal` compares (`HashSet`, `HashMap`) convert to sorted arrays first
 - `expect.schemaMatching(Schema.toStandardSchemaV1(S))` accepts any value `S` decodes, for a field holding a value of one run (a span's instants)
 
 ## [03]-[TIME]
@@ -102,7 +102,7 @@ Async tests await each event they assert and observe absence after its source en
 Tests own what they create under a name no other test uses, released when their scope ends:
 - Files sit under `fs.makeTempDirectoryScoped()` in Effect and `mkdtempDisposableSync` outside it, and servers listen on port 0
 - Handles release through `Effect.acquireDisposable` or `Effect.acquireRelease` in the test's scope, and through `onTestFinished` outside Effect
-- Variables `vi.stubEnv` sets reset through `vi.unstubAllEnvs`
+- Variables `vi.stubEnv` sets reset automatically under root `unstubEnvs: true` (or `vi.unstubAllEnvs` inside a test)
 - `test.extend('<name>', { scope }, fn)` declares a fixture returning its value with `onCleanup` releasing it, scope `'test'`, `'file'`, or `'worker'`
 - Fixtures and tests reading fixtures destructure their first parameter, `({}, use)` reading none, as Vitest and Playwright refuse other forms
 
@@ -111,5 +111,5 @@ Tests own what they create under a name no other test uses, released when their 
 Suites are private packages, one per tested project:
 - Manifests name in `devDependencies` every package a suite imports, its product through `workspace:*`
 - `"imports": { "#/*": "./*.ts" }` reaches a suite's own helpers as `#/<file>`, and products import by package name
-- Rows and fixtures one suite shares across its files sit beside them (`fixtures.ts`, `rows.ts`), and a harness a second suite needs moves to a shared test package
-- Files end `.test.ts` or `.test.tsx` for Vitest, `.workers.test.ts` for workerd, `.spec.ts` for Playwright, and `.media.ts` for store media
+- Shared rows and fixtures sit beside their suite (`fixtures.ts`, `rows.ts`); multi-suite harnesses move to a shared test package
+- Files end `.test.ts` for Vitest, `.cases.ts` for workbench scenes, `.workers.test.ts` for workerd, `.spec.ts` for Playwright, `.media.ts` for media

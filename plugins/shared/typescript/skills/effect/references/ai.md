@@ -17,8 +17,8 @@ Annotations state behavior to MCP clients and model providers, and `annotateMerg
 - `Tool.Readonly` and `Tool.Idempotent` default `false`, `Tool.OpenWorld` `true`, and an unset `Tool.Destructive` lists as `!Readonly`
 - `Tool.Title` sets the listed title, and `Tool.Meta` the listed `_meta` (`{ 'anthropic/alwaysLoad': true }`)
 - `Tool.getDescription` returns `description` or the description annotation on `parameters`
-- Tool lists send that description and the `title`, `description`, `default`, and `examples` annotations of `parameters`, `expected` and `message` reaching no client
-- Handlers add a next call to a library failure where the toolkit is declared, built from the tool (`tool.name`, `parametersSchema`, `Tool.Parameters<typeof tool>`)
+- Tool lists send description and `title`, `description`, `default`, and `examples` of `parameters`; `expected` and `message` stay internal
+- Handlers add next calls to library failures where declared, built from `tool.name`, `parametersSchema`, and `Tool.Parameters<typeof tool>`
 - `Tool.Strict` set `true` makes `McpServer` refuse excess keys and list `additionalProperties: false`, a raw JSON Schema tool dying at registration
 - `Tool.Strict` left `undefined` defers to the provider's setting, and `false` sends `strict: false`
 
@@ -30,7 +30,7 @@ Annotations state behavior to MCP clients and model providers, and `annotateMerg
 - `LanguageModel.generateObject({ prompt, schema })` decodes `response.value` through `schema`, failing `AiError` with reason `StructuredOutputError`
 - `allowEmpty: true` on `generateObject` returns `Option.none()` for empty output
 - `LanguageModel.streamText` streams response parts, each narrowed on `part.type`
-- `Chat.empty` and `Chat.fromPrompt` start a session keeping history
+- `Chat.empty` and `Chat.fromPrompt` start a session keeping history; alias `Chat as AiChat` when importing beside `effect/chat`
 - `Chat.layerPersisted({ storeId })` provides `Chat.Persistence`, whose `getOrCreate(chatId)` returns a chat saved each turn
 - `chat.streamText({ maxSteps })` runs tool rounds until a round needs no tool, finishes incomplete, leaves a call unanswered, or `maxSteps` ends
 - `Model.make(provider, name, layer)` names a provider's model layer for an `ExecutionPlan` to fall back across
@@ -55,11 +55,12 @@ Annotations state behavior to MCP clients and model providers, and `annotateMerg
 
 ## [04]-[CHAT_PLATFORMS]
 
-`effect/chat` drives chat platforms through adapters, and its `Chat` service routes each call by the platform a `ChatThread` names:
+`effect/chat` drives chat platforms through `@effect/chat-{discord,slack,teams,telegram,whatsapp}` adapters, and its `Chat` service routes each call by the platform a `ChatThread` names:
 - `Chat.layer` provides the router and an empty `ChatAdapter.Registry`, each adapter layer stacking on it through `Layer.provideMerge`
 - `chat.post(ChatThread.make(platform, id), { markdown })` posts one message, a platform lacking an operation failing with an `Unsupported` reason
-- `ChatError` reasons classify retry as `'retry'`, `'uncertain'`, or `'denied'`, and `ChatAdapter.retrySafe` retries `'retry'` alone
-- `ChatMarkdown.post` splits Markdown outgrowing one message
-- `ChatMarkdown.stream(thread, deltas)` writes a `LanguageModel` text stream as it arrives
-- Adapters deliver inbound events to `ChatHandler` at least once, `NotAccepted` refusing one and `ChatEvent.dedupeKey` keying its deliveries
-- `ChatInteraction.button`, `select`, `modal`, and `command` declare interactions, `ChatInteraction.group` binding their handlers
+- `ChatError` retry classes are `'retry'`, `'uncertain'`, `'denied'`; `retrySafe` retries `'retry'`, `Chat.withoutRetries` disables retries
+- `ChatMarkdown.post` splits long Markdown; `ChatMarkdown.stream(thread, deltas)` writes `LanguageModel` text deltas as they arrive
+- Adapters deliver inbound events to `ChatHandler` at least once, `NotAccepted` refusing one and `ChatEvent.dedupeKey` keying deliveries
+- `ChatInteraction.button`, `select`, `modal`, and `command` declare static IDs (`Defer` and `followUp` answer within 3s), bound by `group`
+- Teams and Telegram webhooks require manual-redirect `FetchHttpClient` guards so redirects never leak bearer tokens or bot secrets
+- `ChatTest` supplies a 70-rule adapter conformance suite for validating platform implementations

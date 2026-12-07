@@ -196,7 +196,7 @@ Every function returns an explicit outcome type, and one type serves one concern
 |  [05]   | `Exit<A, E>`      | Completed outcome a host reads                       |
 |  [06]   | `Cause<E>`        | Every failure, defect, and interruption of one fiber |
 
-Input boundaries select the outcome type, functions preserve it, and one conversion point uses the function named for its target (`Effect.fromOption`, `Effect.fromResult`, `Option.fromNullishOr`, `Result.fromOption`). `null` and `undefined` appear at a host API alone, a host field whose absence means a default reads `field ?? default` at the read, an optional value passes directly to a host prop accepting `undefined` and through a conditional spread to one refusing it, and `Option` stands where a consumer acts on absence. Absent text stays `undefined` or `Option`, never `''`, and text with an optional part is one expression choosing between complete values (``Option.match(tag, { onNone: () => name, onSome: (suffix) => `${name}-${suffix}` })``); `''` stands only where a host input spells unset as `''` (a JSX `value`, a `<select>` placeholder), decoded back to absence at that input. Cases sharing an absent spelling are a tagged enum compared through `Equal`, as a session and an agent both keyed `''` collide. Casts and `!` never stand in for a presence proof, a decode or `Effect.fromNullishOr` supplying it. Empty arrays are values, `Option<readonly A[]>` stands where a consumer treats no collection and an empty one differently.
+Input boundaries select the outcome type, functions preserve it, and one conversion point uses the function named for its target (`Effect.fromOption`, `Effect.fromResult`, `Option.fromNullishOr`, `Result.fromOption`). `null` and `undefined` appear at a host API alone, a host field whose absence means a default reads `field ?? default` at the read, an optional value passes directly to a host prop accepting `undefined` and through a conditional spread to one refusing it, and `Option` stands where a consumer acts on absence. Absent text stays `undefined` or `Option`, never `''`, and text with an optional part is one expression choosing between complete values (``Option.match(tag, { onNone: () => name, onSome: (suffix) => `${name}-${suffix}` })``); `''` stands only where a host input spells unset as `''` (an HTML `<input>` value, a `<select>` placeholder), decoded back to absence at that input. Cases sharing an absent spelling are a tagged enum compared through `Equal`, as a session and an agent both keyed `''` collide. Casts and `!` never stand in for a presence proof, a decode or `Effect.fromNullishOr` supplying it. Empty arrays are values, `Option<readonly A[]>` stands where a consumer treats no collection and an empty one differently.
 
 Each package declares one error class for the expected failures its producers report, holding a `reason` case for each response a caller gives with the data that response reads, the `subject` that failed, and a foreign `cause` where one exists. One static derives `message` from subject, reason tag, and reason fields, and no call site, `match` arm, or table spells a sentence:
 
@@ -223,10 +223,10 @@ class HostError extends Schema.TaggedError<HostError, { readonly brand: unique s
 - Codecs over a value the program built die through `Effect.orDie`
 - Absences and refused arguments fail with the `Cause` error naming them (`NoSuchElementError`, `IllegalArgumentError`)
 - Refusal messages name received and accepted kinds and a bound's range solved from the operation's relation
-- Names in text read their owner (a reason's `_tag`, a constructor's `name`, `Struct.keys(X.fields)`, `X.literals`, a tool's `name`), a literal copy drifting
-- Hosts printing `message` alone (Nx without `--verbose`, an MCP `isError` result) take the cause from one boundary printing `Formatter.format(error)` or `Cause.pretty`
+- Names in text read their owner (reason `_tag`, constructor `name`, `Struct.keys(X.fields)`, `X.literals`, tool `name`), never a literal copy
+- Hosts printing `message` alone (Nx without `--verbose`, MCP `isError`) format cause once at the boundary via `Formatter.format` or `Cause.pretty`
 - Values no package error owns (an entry script's refusal) fail with `new Cause.UnknownError(value, message)`, the message naming the refusal
-- Messages render a field through its module's format member and a schema-typed record through `Schema.encodeResult(Schema.fromJsonString(Schema.toCodecJson(S)))`, never `String`
+- Messages format fields via module formatters and schema records via `Schema.encodeResult(Schema.fromJsonString(Schema.toCodecJson(S)))`
 - Pure checks return finding lists joined into one error over `Schema.NonEmptyArray(Finding)`, its `raise` static failing on a non-empty list
 - Foreign failures become a `cause` under a subject a caller acts on, a `String(cause)` or `error.message` detail flattening its chain
 
@@ -339,8 +339,8 @@ Quantities with a unit are values of their module, a plain number holds a count 
 - `Duration` holds elapsed times, a millisecond number at an API taking one, and text typed `` `${number} ${Duration.Unit}` `` is an undecoded input
 - `DateTime` holds instants and zoned times, `Date` appears at an API taking one
 - `BigDecimal` holds money and exact decimal arithmetic and `ByteSize` sizes
-- Text renders a value through its module's member: `Duration.format` and `ByteSize.format` in fixed English, `DateTime.formatIso`, `CommandLine.display`
-- Paths render through `fileURLToPath`, foreign values through `Formatter.format`, and a template spelling a unit, plural, range, or list restates an `Intl` member
+- Text renders via module members: `Duration.format` and `ByteSize.format` in fixed English, `DateTime.formatIso`, `CommandLine.display`
+- Paths render via `fileURLToPath`, foreign values via `Formatter.format`; templates spelling units, plurals, ranges, or lists restate `Intl`
 - `SecureRandom.SecureRandom` service's `uuidV7` creates identifiers, module `uuidV7Unsafe` where code reads no service (an event handler)
 - `Intl` instances built once outside their reader segment words and format numbers, lists, plurals, and times in a caller locale, else the host's
 - `Intl` `format` and `compare` are bound getters a step takes by reference (`Array.makeBy(n, formatter.format)`)
@@ -370,7 +370,7 @@ Classes hold their data with operations reading one instance as methods and gett
 - Models of a tool's config search, regexes over its human output, and tests of its error wording restate that resolution
 - Host process-global defaults (`GlobalWorkerOptions.workerSrc`) stay unset, each instance taking the value through its constructor option
 - Resources a caller passes to a host handle release with the caller
-- Values a renderer escapes for its context pass unescaped, a hand `<` escape in React `<style>` text restating it
+- Values a renderer escapes for its context pass unescaped, a hand `<` escape in `<style>` or `effect/ui/html` text restating it
 - JSON fixed at build (a repository or dependency manifest) imports `with { type: 'json' }`, a read and decode standing for files changing after build
 - Modules loaded by name are a table of `() => import('<path>')` thunks typed by the import, a schema over the loaded module restating it
 - Programs started per call import only what their verdict reads, heavy subsystems behind `import()`

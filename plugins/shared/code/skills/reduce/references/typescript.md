@@ -1,6 +1,6 @@
 # [TYPESCRIPT]
 
-TypeScript targets hold `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, and `.mjs` files, read by `rg -t ts -t js`. Placeholders: `<project>` names project folder holding `package.json`, `<tsconfig>` project tsconfig with `include` holding target (`tsconfig.app.json` beside `tsconfig.json` of `references` alone), `<paths>` files each pass edits, `<dir>` session scratch folder, `<exports>` the export-listing script of `search:code`, `<scope>` the workspace's package scope, and `<config>` the folder holding the repository's checker configuration.
+TypeScript targets hold `.ts`, `.mts`, `.cts`, `.js`, and `.mjs` files, read by `rg -t ts -t js`. Placeholders: `<project>` names project folder holding `package.json`, `<tsconfig>` project tsconfig with `include` holding target (`tsconfig.app.json` beside `tsconfig.json` of `references` alone), `<paths>` files each pass edits, `<dir>` session scratch folder, `<exports>` the export-listing script of `search:code`, `<scope>` the workspace's package scope, and `<config>` the folder holding the repository's checker configuration.
 
 ## [01]-[SKILLS]
 
@@ -67,12 +67,12 @@ ast-grep outline <paths> --items exports --json=stream | jq -r '.items[].name' |
 ast-grep outline <paths> --items exports --json=stream | jq -r '.path as $p | .items[] | select(.name | test("^[A-Z][A-Z0-9_]+$")) | "\($p)\t\(.name)"'
 knip --config <config>/knip.json --trace-file <file> --no-progress --no-config-hints
 rg -nw '<name>' .
-jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format typescript,tsx,javascript,jsx --reporters json --output <dir>/jscpd <roots>;
+jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format typescript,javascript --reporters json --output <dir>/jscpd <roots>;
     jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[]
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 oxlint -c <dir>/nesting.json --format json <paths> |
     jq -r '.diagnostics[] | select(.code | test("max-(nested-callbacks|depth)")) | [(.message | capture("\\((?<n>[0-9]+)\\)").n), .filename, .labels[0].span.line, .code] | @tsv' | sort -rn
-jq -r '.name as $n | .exports | to_entries[] | select(.value | test("\\.tsx?$")) | "\($n)/\(.key | ltrimstr("./"))\t\(.value)"' <project>/package.json
+jq -r '.name as $n | .exports | to_entries[] | select(.value | test("\\.ts$")) | "\($n)/\(.key | ltrimstr("./"))\t\(.value)"' <project>/package.json
 rg -oNI --no-filename "from '<package>/[^']+'|import (?:type )?\{[^}]+\} from '<package>/[^']+'" -g '!<project>/**' -g '!**/node_modules/**' . | sort | uniq -c
 ```
 
@@ -84,11 +84,11 @@ Command outputs read by their own rules:
 - Entries: knip counts every entry export as used, so entry names no outside import line, doc, or skill reads are exports findings
 - Clones: jscpd exits 1 whenever a pair prints, and the ranking reads its report regardless
 - Nesting: `nesting.json` holds `{"rules": {"max-nested-callbacks": ["error", {"max": 1}], "max-depth": ["error", {"max": 1}]}}`, exit 1 on any site
-- Limits: `max-nested-callbacks` and `max-depth` of the repository's oxlint configuration bound each site, and both count `Effect.gen` and `Effect.fn` generators
+- Limits: `max-nested-callbacks` and `max-depth` of oxlint config bound each site, counting `Effect.gen` and `Effect.fn` generators
 
 ## [04]-[MECHANISMS]
 
-TypeScript keeps separate value and type spaces, merges declarations sharing a name, and computes types from values. Most cuts delete a declaration by deriving it from the declaration that states its fact. Compiler options decide which forms compile: `erasableSyntaxOnly` rejects `enum`, value `namespace`, and parameter properties, `noUncheckedIndexedAccess` types each read through a `string` key as `V | undefined`, and `tsc` under the `@effect/language-service` patch fails on every diagnostic its `diagnosticSeverity` lists.
+TypeScript keeps separate value and type spaces, merges declarations sharing a name, and computes types from values. Most cuts delete a declaration by deriving it from the declaration that states its fact. Compiler options and Oxlint decide which forms pass: `erasableSyntaxOnly` rejects `enum`, value `namespace`, and parameter properties, `noUncheckedIndexedAccess` types each read through a `string` key as `V | undefined`, and `oxlint --type-aware` under `@effect/tsgo` (`effecttsgo` plugin) fails on Effect lint rules while `tsc` keeps `"diagnostics": false` for LSP inlays alone.
 
 [NAMES]:
 - Value and type: `const` and `type` of one concept share one name (`const Notice = Data.taggedEnum<Notice>()` beside its `type Notice`)
@@ -126,7 +126,7 @@ TypeScript keeps separate value and type spaces, merges declarations sharing a n
 - Inferred shapes naming a type no export reaches fail TS2883 (dependency internal) or TS4020 (another file's private type)
 - Stated shapes and exports those errors need stay until the type's owner exports it
 - Parameters typed `{ readonly [K in C]?: Row<K> }` read `table[c]` as `Row<C>`, and an intersection holding that mapped type fails TS2345
-- Distributive host types (`RenderInput<C>`) read their discriminant as the whole union under a generic `C`, so a helper taking `c: C` beside the input stays
+- Distributive host types (`RenderInput<C>`) widen discriminants under generic `C`, so a helper taking `c: C` beside input stays
 - Optional tuple elements (`[A, A, A?, A?]`) type each element `A | undefined` when iterated, so a length range keeps its tuple union
 
 [SCHEMA]:
@@ -141,7 +141,7 @@ TypeScript keeps separate value and type spaces, merges declarations sharing a n
 - ES modules export nothing by default, and declarations absent from the file's one `export { }` list under `[EXPORTS]` stay file-private
 - Package `exports` in `package.json` decides what other packages import, and module exports no entry lists stay package-internal through `#/` imports
 - Entries list files of public concepts alone, and builders, hook bodies, and dispatch other files of the package read sit in files no entry lists
-- `import/no-cycle` refuses value import cycles and skips `import type`, so a tag deriving its shape from a builder in another file keeps a type edge alone
+- `import/no-cycle` refuses value cycles and skips `import type`, so a tag deriving its shape from another file keeps a type edge alone
 
 [EFFECT]:
 - Functions: `Effect.fnUntraced(function* (args) { })` or `Effect.fn('name')` replaces `(args) => Effect.gen(function* () { })`

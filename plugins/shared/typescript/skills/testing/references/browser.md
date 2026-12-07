@@ -1,6 +1,6 @@
 # [BROWSER]
 
-Suites in a browser: Vitest browser mode over components, Storybook stories as tests, Playwright over built products, extensions, and store media, and WebDriver over Firefox.
+Suites in a browser: Vitest browser mode over `effect/ui` components, `effect/ui/testing` scenes and DevTools Workbench, Playwright over built products, extensions, and store media, and WebDriver over Firefox.
 
 ## [01]-[VITEST_BROWSER]
 
@@ -14,46 +14,30 @@ Browser projects share one `test.browser` option set:
 |  [04]   | `screenshotDirectory`   | `<artifacts>/<name>/screenshots`               | Screenshots of failing tests                        |
 |  [05]   | `trace`                 | `{ mode: 'retain-on-failure', tracesDir }`     | Trace of each failing test                          |
 
-Suites listing `vitest-browser-react` compile through `@vitejs/plugin-react` with `compiler: { panicThreshold: 'all_errors' }`, so a component React Compiler refuses fails its suite:
+Suites mount `effect/ui` components through `BrowserHost.mount`, `HtmlHydrate.hydrate`, or `effect/ui/html/testing` (`HtmlScene`, `HtmlPlay`, `BrowserCase`, `Ssr`):
+- Pure component logic runs synchronously in Node via `effect/ui/testing` (`TestHost`, `Scene`, `Play`, `Story`) without launching Chromium
+- Real layout, focus, popover, and accessibility checks run in Vitest browser mode (`@vitest/browser-playwright`) with `userEvent` and locators
+- Locators take a role and accessible name (`getByRole(role, { name })`) and chain inside a container (`alert.getByRole(...)`)
+- Matchers read accessibility state: `toHaveAccessibleDescription`, `toHaveFocus`, `toBeDisabled`, `toHaveTextContent`, `not.toBeInTheDocument()`
+- `userEvent` of `vitest/browser` drives real input through Playwright (`tab()`, `keyboard(...)`, `dragAndDrop(...)`)
+- `@rasm/web-ui/testing/html-validate` (`HtmlValidation.assertValid`) verifies SSR markup from `HtmlServer.renderToHtml` and `HtmlServer.document`
+- `@rasm/web-ui/testing/axe` (`Accessibility.assertAccessible`) scans mounted browser trees against WCAG 2.2 AA tags (`wcag2a` through `wcag22aa`)
 
-```tsx
-it('confirms through an alert dialog titled by its label, focusing cancel first', async () => {
-    const onConfirm = vi.fn<() => void>();
-    const screen = await render(<ModalDialog.Confirm cancel="Keep" description="Deletion is permanent" label="Delete item" onConfirm={onConfirm} />);
-    await screen.getByRole('button', { name: 'Delete item' }).click();
-    const alert = screen.getByRole('alertdialog', { name: 'Delete item' });
-    await expect.element(alert).toHaveAccessibleDescription('Deletion is permanent');
-    await expect.element(alert.getByRole('button', { name: 'Keep' })).toHaveFocus();
-});
-```
+## [02]-[WORKBENCH_AND_CASES]
 
-- `render` of `vitest-browser-react` returns a promise of its result, awaited before the first locator
-- Locators take a role and accessible name (`getByRole(role, { name })`) and chain inside a container (`alert.getByRole(...)`), as a role locator fails when a control loses its name
-- Matchers read accessibility state: `toHaveAccessibleDescription`, `toHaveFocus`, `toBeDisabled`, `toHaveTextContent`
-- `expect.element(locator).not.toBeInTheDocument()` retries until the element leaves, the form for a dialog that closes
-- `userEvent` of `vitest/browser` sends input through Playwright: `tab()`, `keyboard('{ControlOrMeta>}a{/ControlOrMeta}')`, `dragAndDrop(source, target, { targetPosition })`
-- `locator.element()` returns one match for synchronous reads (`getBoundingClientRect`), and `expect.poll` over `locator.elements()` asserts an order
-- Callbacks are `vi.fn<Signature>()` spies asserted after the act (`toHaveBeenCalledOnce`)
-- Controlled components render inside a test component holding `useState`, so a test reads what `onChange` produced
-
-## [02]-[STORYBOOK]
-
-Packages listing `@storybook/addon-vitest` keep stories beside their components, and `storybookTest({ configDir })` runs each story as a test:
-- `.storybook/main.ts` passes `framework`, `stories`, and addons `@storybook/addon-vitest`, `addon-a11y`, and `addon-docs` to `defineMain`
-- `core: { disableTelemetry: true }` turns telemetry off, and `viteFinal` merges the suites' React plugin into Storybook's Vite config
-- `.storybook/preview.ts` passes `addons: [addonA11y(), addonDocs()]` and `parameters` (`layout: 'fullscreen'`) to `definePreview`
-- Preview `parameters` set `a11y.test: 'error'` over `runOnly` tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`, and `best-practice`, so an axe violation fails its story
-- Violations are fixed in the component, as `a11y.test` at `'todo'` or `'off'` and `a11y.disable` turn a story green over a defect
-- Stories are CSF factories: `preview.meta({ component, args })` and `meta.story({ args, render, play })`, with `preview` imported from `#/.storybook/preview`
-- `play` receives `canvas`, `userEvent`, and `args`, and `storybook/test` supplies `expect`, `waitFor`, `within`, and `fn`
+`Case.make` from `effect/ui/testing` declares reusable component cases in `*.cases.ts` files that drive both Vitest tests and `@effect/ui-devtools/node` `DevToolsVite.plugin`:
+- `DevToolsVite.plugin({ workbench: { cases, setup } })` serves interactive scenes at `/__workbench/` during `vite dev` alone
+- `Story` and `HtmlPlay` run exported `Case` records deterministically in Vitest, keeping workbench scenes and assertions synchronized
+- Terminal UI components run zero-FFI cases in Node via `@effect/ui-opentui` (`OpenTuiPlay`, `TestOpenTuiEvents`) and `@rasm/tui/testing/harness`
 
 Each kind of case takes the form that observes it:
 
-| [INDEX] | [CASE]                                       | [FORM]                                    |
-| :-----: | :------------------------------------------- | :---------------------------------------- |
-|  [01]   | State a reader sees (open, empty, signed in) | Story with `args`, scanned without `play` |
-|  [02]   | Interaction inside one state                 | Story `play`                              |
-|  [03]   | Row tables, callback spies, pointer geometry | `*.test.tsx` under `vitest-browser-react` |
+| [INDEX] | [CASE]                                       | [FORM]                                                      |
+| :-----: | :------------------------------------------- | :---------------------------------------------------------- |
+|  [01]   | Visual state a reader inspects (empty, open) | `Case.make` in `*.cases.ts` served at `/__workbench/`       |
+|  [02]   | Deterministic message and state transitions  | `Story`, `HtmlScene`, `HtmlPlay` in Node Vitest             |
+|  [03]   | SSR document conformance                     | `HtmlServer.renderToHtml` + `HtmlValidation.assertValid`    |
+|  [04]   | Layout, focus, popovers, and WCAG 2.2 AA     | Vitest browser suite (`@vitest/browser-playwright` + `axe`) |
 
 ## [03]-[PLAYWRIGHT_CONFIG]
 
@@ -86,12 +70,12 @@ const blank = site.extend<{ readonly blank: void }>({ blank: [({ site: { reset }
 
 `served` and `platform` are the suite's scoped effect and layer starting the product, and `Site` names the `{ origin, reset }` handle `served` returns:
 - `resource` runs its effect in a scope, hands the value to `use`, and closes the scope at fixture teardown, releasing every acquisition there
-- New worker fixtures take the tuple `[fn, { scope: 'worker' }]`, and `auto: true` runs a new fixture for every test or worker, whether or not one names it
+- New worker fixtures take `[fn, { scope: 'worker' }]`, and `auto: true` runs a fixture for every test or worker without naming it
 - Overrides of built-ins (`baseURL`, `context`) are plain functions, as `Fixtures` refuses `auto` and `option` on a key Playwright declares
 - `baseURL` derived from a worker fixture points `page.goto('/')` and `request` at the served product
 - Resets are `auto` fixtures: `blank` empties state before each test, and `shown` publishes content once per worker
-- `served` acquires what the product reads (a temporary folder, a storage bucket, a free port) and the product's process, racing readiness against its exit
-- Fixture contexts acquire through `Effect.acquireDisposable(Effect.promise(() => browser.newContext(...)))`, and contexts a test opens take `await using`, as `BrowserContext` implements `Symbol.asyncDispose`
+- `served` acquires what the product reads (temp folder, bucket, free port) and the product process, racing readiness against exit
+- Context fixtures use `Effect.acquireDisposable` over `browser.newContext(...)`; per-test contexts use `await using` (`Symbol.asyncDispose`)
 - `mergeTests(it, blank)` joins fixture sets of separate modules into one test function
 - Variants extend one set per variant in place of a branch, each binding its own fixture (`viewed` to `page` or `owner`)
 
@@ -111,7 +95,7 @@ it('serves the published site with its landmarks and no WCAG A or AA violation',
 
 - Scans follow a wait on rendered landmarks, as a scan of a page still loading passes over content it never saw
 - Violations map to rule `id` and `targets` compared with `[]`, so a failure prints each rule and its selectors
-- Playwright scans omit `best-practice`, which Storybook scans include
+- Browser Vitest suites share the same five WCAG 2.2 AA tags through `@rasm/web-ui/testing/axe` (`Accessibility.assertAccessible`)
 
 ## [06]-[EXTENSIONS]
 
@@ -124,10 +108,10 @@ Extension suites load the built extension into a persistent Chromium context thr
 |  [03]   | `context`   | Test    | `Extensions.loadUnpacked` at acquisition, `Extensions.uninstall`, unrouting, and page closing at release |
 |  [04]   | `extension` | Test    | `worker`, `act`, `toolbar`, `stop`, and `evaluate` once the service worker is `activated`                |
 
-- Extensions take full Chromium, which adds a Dock tile at each launch on macOS, and scripts loading none take no `channel`, as the headless shell adds no tile
-- `launched` drops Playwright's `--disable-extensions` through `ignoreDefaultArgs` and adds `--enable-unsafe-extension-debugging` to `launchOptions.args`
-- `extension` waits for an `activated` service worker, as Chrome drops an action pressed before the worker registers listeners, and fails a test whose worker turns `redundant`
-- `launched` passes `viewport`, `deviceScaleFactor`, `colorScheme`, `locale`, `timezoneId`, and `contextOptions` of project `use` to the launch, as the extension `context` replaces the built-in one
+- Extensions require full Chromium (adding a macOS Dock tile); scripts loading none omit `channel` so the headless shell runs without a tile
+- `launched` drops Playwright's `--disable-extensions` via `ignoreDefaultArgs` and adds `--enable-unsafe-extension-debugging` to `launchOptions.args`
+- `extension` waits for an `activated` service worker (Chrome drops early actions) and fails a test whose worker turns `redundant`
+- `launched` forwards `viewport`, `deviceScaleFactor`, `colorScheme`, `locale`, `timezoneId`, and `contextOptions` from project `use`
 - Suites extend these fixtures with routed pages, stubs, and settings writes, each released in its fixture
 
 ## [07]-[MEDIA]
@@ -144,7 +128,7 @@ Extension suites load the built extension into a persistent Chromium context thr
 
 - Viewports take 1280 by 800 divided by `deviceScaleFactor`, and `screenshot({ scale: 'device' })` writes 1280 by 800 pixels
 - Captures wait for transitions of the `shows` element to end, pause its animations, then wait for fonts and images
-- Tiles `small-promo-tile` (440 by 280) and `marquee-promo-tile` (1400 by 560) draw the built manifest's name, resolving `__MSG_<key>__` through `default_locale`, over the product's brand color and mark
+- Promo tiles (`small-promo-tile` 440x280, `marquee-promo-tile` 1400x560) resolve `__MSG_<key>__` via `default_locale` over brand color and mark
 - Scene bodies load fonts from a local file served at a routed origin (`https://files.test/<path>`)
 
 ## [08]-[WEBDRIVER]
@@ -164,9 +148,9 @@ const drawn = Effect.fnUntraced(function* ({ viewer, path, width, read, expected
 
 Suites run `drawn` per row, `Site` mapping each viewer to an origin and `Session` holding the driver and its BiDi browsing context:
 - Suites are Vitest `node` projects building the product they load before a run
-- `new Builder().disableEnvironmentOverrides()` over `firefox.Options` with `-headless` and `enableBidi()` starts one session per `layer` block, quit at its release
+- `new Builder().disableEnvironmentOverrides()` over `firefox.Options` (`-headless`, `enableBidi()`) starts one session per `layer` block
 - Selenium Manager finds an installed Firefox and `geckodriver`, and downloads the stable release of each a machine lacks
-- Rows are `cases` the Chromium suite exports (viewer, path, width, in-page `read`, `expected`), filtered to rows holding `gecko: true`, which Gecko can render differently
+- Rows filter Chromium suite `cases` (`viewer`, `path`, `width`, `read`, `expected`) to `gecko: true` where Gecko renders differently
 - Viewports take BiDi `browsingContext.setViewport` at the case's width by 900, as a Firefox window stops at 500px wide
 - Loads through `about:blank` start each case in a new document, and `executeScript(read)` repeats until it equals `expected`
 - Signed-in rows load through a proxy on port 0 that sets the user's request headers, as WebDriver sets no request header
