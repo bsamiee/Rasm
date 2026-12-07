@@ -1,12 +1,12 @@
 import { once } from 'node:events';
 import { createServer, request } from 'node:http';
-import { layer as served } from '@effect/platform-node/NodeHttpServer';
+import { layer } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { RpcError } from '@rasm/rpc/errors';
 import { Peer } from '@rasm/rpc/peer';
 import { Subprocess } from '@rasm/rpc/subprocess';
-import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Function, flow, Layer, MutableRef, Number, Option, Predicate, Queue, Ref, Result, Schedule, Schema, Scope, Sink, Stdio, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Function, flow, Layer, MutableRef, Number, Option, Predicate, Queue, Ref, Schedule, Schema, Scope, Sink, Stdio, Stream, Struct } from 'effect';
 import { Headers, HttpRouter, HttpServer } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { ChildProcessSpawner } from 'effect/process';
@@ -20,7 +20,6 @@ const ORIGIN = 'http://suite.test';
 const PATH = '/link';
 const REDIAL = Duration.millis(1);
 const ROUND_TRIPS = 5;
-const ENCODER = new TextEncoder();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -40,7 +39,7 @@ const listening = Effect.fnUntraced(function* <A, R>(listener: Effect.Effect<A, 
         Effect.flatMap((links) => Deferred.succeed(ready, links)),
         Layer.effectDiscard,
     );
-    const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(served(createServer, { port })), Layer.build);
+    const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layer(createServer, { port })), Layer.build);
     const { address } = Context.get(services, HttpServer.HttpServer);
     assertTrue(NetAddress.isInetAddress(address), 'the peer listener must bind to an IP address');
     return { links: yield* Deferred.await(ready), port: address.port };
@@ -89,23 +88,23 @@ const answering = (links: Pick<Effect.Success<typeof linked>, 'peers' | 'changes
         Stream.runHead,
         Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(instance, `peer ${instance} never answered over the link within 5 seconds`)) }),
     );
-const encodeFrame = (frame: unknown) => {
-    const encoded = RpcSerialization.ndjson.makeUnsafe().encode(frame);
-    return Predicate.isString(encoded) ? ENCODER.encode(encoded) : (encoded ?? new Uint8Array());
-};
-const decodeRequest = Schema.decodeUnknownResult(RequestFrame);
-const replies = (frames: readonly unknown[], value: string) => Array.filterMap(frames, (frame) => Result.map(decodeRequest(frame), ({ id }) => encodeFrame({ _tag: 'Exit', requestId: id, exit: { _tag: 'Success', value } })));
 const makeResponder = Effect.fnUntraced(function* (answer: (n: number) => string) {
     const [spawns, killFirst] = yield* Effect.all([Ref.make(0), Deferred.make<void>()]);
     const spawn = Effect.gen(function* () {
         const count = yield* Ref.updateAndGet(spawns, Number.increment);
-        const [stdout, exit] = yield* Effect.all([Queue.unbounded<Uint8Array, Cause.Done>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
-        if (count === 1) {
-            yield* Deferred.await(killFirst).pipe(Effect.andThen(Deferred.succeed(exit, ChildProcessSpawner.ExitCode(1))), Effect.andThen(Queue.end(stdout)), Effect.forkScoped);
-        }
+        const [requests, exit] = yield* Effect.all([Queue.unbounded<unknown, Cause.Done>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
+        yield* Deferred.await(killFirst).pipe(Effect.andThen(Deferred.succeed(exit, ChildProcessSpawner.ExitCode(1))), Effect.andThen(Queue.end(requests)), Effect.forkScoped, Effect.when(Effect.succeed(count === 1)));
         const parser = RpcSerialization.ndjson.makeUnsafe();
-        const stdin = Sink.forEach((bytes: Uint8Array) => Queue.offerAll(stdout, replies(parser.decode(bytes), answer(count))));
-        return { stdin, stdout: Stream.fromQueue(stdout), exitCode: Deferred.await(exit) };
+        return {
+            stdin: Sink.forEach((bytes: Uint8Array) => Queue.offerAll(requests, parser.decode(bytes))),
+            stdout: Stream.fromQueue(requests).pipe(
+                Stream.filterMap(Schema.decodeUnknownResult(RequestFrame)),
+                Stream.map(({ id }) => parser.encode({ _tag: 'Exit', requestId: id, exit: { _tag: 'Success', value: answer(count) } })),
+                Stream.filter(Predicate.isString),
+                Stream.encodeText,
+            ),
+            exitCode: Deferred.await(exit),
+        };
     });
     return { spawns: Ref.get(spawns), spawn, crashFirst: Deferred.succeed(killFirst, undefined) };
 });
@@ -198,7 +197,7 @@ describe(Peer.listen, () => {
                 origin: ORIGIN,
                 peer: Identity,
                 key: Struct.get('name'),
-                authorize: (req) => (Option.contains(Headers.get(req.headers, 'x-token'), 'valid') ? Effect.void : RpcError.of({ _tag: 'Unauthorized', detail: 'bad token' }, PATH)),
+                authorize: (req) => RpcError.of({ _tag: 'Unauthorized', detail: 'bad token' }, PATH).pipe(Effect.when(Effect.succeed(!Option.contains(Headers.get(req.headers, 'x-token'), 'valid'))), Effect.asVoid),
                 onConnect: (peer) =>
                     peer.client.instance().pipe(
                         Effect.flatMap((value) => Deferred.succeed(greeted, value)),
@@ -296,7 +295,7 @@ describe(Subprocess.socket, () => {
             const spawn = Effect.succeed({
                 stdin: Sink.drain,
                 stdout: Stream.empty,
-                stderr: Stream.make(ENCODER.encode('fatal: boom')),
+                stderr: Stream.make(new TextEncoder().encode('fatal: boom')),
                 exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(2)),
             });
             const sock = yield* Subprocess.socket(spawn, {
