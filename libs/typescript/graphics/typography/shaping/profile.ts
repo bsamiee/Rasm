@@ -109,12 +109,14 @@ const appendCurve = (contour: Point[] | undefined, ...controls: readonly Point[]
         }),
     );
 const crossing = (band: number, entry: number, exit: number) => ({ band, left: Math.min(entry, exit), right: Math.max(entry, exit) });
-const crossings = ([from, to]: readonly [Point, Point]) => {
-    const [low, high] = [Math.min(from[1], to[1]), Math.max(from[1], to[1])];
+const crossingBands = (from: Point, to: Point, low: number, high: number) => {
     const at = (y: number) => from[0] + ((to[0] - from[0]) * (y - from[1])) / (to[1] - from[1]);
     const [first, last] = [Math.floor(low), Math.ceil(high) - 1];
-    const bands = first <= last ? Array.range(first, last).map((band) => crossing(band, at(Math.max(low, band)), at(Math.min(high, band + 1)))) : [];
-    return low === high ? [crossing(Math.floor(low), from[0], to[0])] : bands;
+    return first <= last ? Array.range(first, last).map((band) => crossing(band, at(Math.max(low, band)), at(Math.min(high, band + 1)))) : [];
+};
+const crossings = ([from, to]: readonly [Point, Point]) => {
+    const [low, high] = [Math.min(from[1], to[1]), Math.max(from[1], to[1])];
+    return low === high ? [crossing(Math.floor(low), from[0], to[0])] : crossingBands(from, to, low, high);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

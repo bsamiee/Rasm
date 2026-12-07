@@ -199,6 +199,30 @@ const distribute = (line: Array.NonEmptyReadonlyArray<Justification>, rank: numb
 
 // --- [FINISHING]
 
+const finishMark = (previous: { readonly cluster: number; readonly addedAdvance: number }, each: ShapedText['glyphs'][number], scaled: ShapedText['glyphs'][number]) => [previous, { ...scaled, xOffset: scaled.xOffset - (each.cluster >= previous.cluster ? previous.addedAdvance : 0) }] as const;
+
+const finishAdvance = (
+    each: ShapedText['glyphs'][number],
+    scaled: ShapedText['glyphs'][number],
+    at: number,
+    context: {
+        readonly text: string;
+        readonly scale: number;
+        readonly wordRatio: number;
+        readonly slot: number;
+        readonly slots: ReadonlySet<number>;
+    },
+) => {
+    const letter = isLetter(context.text, each);
+    const ratio = letter ? context.scale : 1;
+    const adjusted = !letter && isWordSpace(context.text, each.cluster) ? context.wordRatio : ratio;
+    const xAdvance = each.xAdvance * adjusted + (context.slots.has(at) ? context.slot : 0);
+    return [
+        { cluster: each.cluster, addedAdvance: xAdvance - each.xAdvance * context.scale },
+        { ...scaled, xAdvance },
+    ] as const;
+};
+
 const finish = (justification: Justification) => {
     const [original, spacing] = [justification.base, justification.settings.spacing];
     const { word: spaces, letter: letterWidth, glyph: glyphWidth } = widths(justification);
@@ -210,19 +234,10 @@ const finish = (justification: Justification) => {
     const wordRatio = Option.getOrElse(Number.divide(spaces, base.word), Function.constant(spacing.word.desired));
     const slot = Option.getOrElse(Number.divide(letterWidth, base.slots.size), Function.constant(0));
     const { text } = set.shaped;
+    const context = { text, scale, wordRatio, slot, slots: base.slots };
     const [, glyphs] = Array.mapAccum(set.shaped.glyphs, { cluster: 0, addedAdvance: 0 }, (previous, each, at) => {
         const scaled = rescaled(each, scale);
-        const markOffset = each.cluster >= previous.cluster ? previous.addedAdvance : 0;
-        const letter = isLetter(text, each);
-        const ratio = letter ? scale : 1;
-        const adjusted = !letter && isWordSpace(text, each.cluster) ? wordRatio : ratio;
-        const xAdvance = each.xAdvance * adjusted + (base.slots.has(at) ? slot : 0);
-        return each.xAdvance === 0 || each.class === 'MARK'
-            ? ([previous, { ...scaled, xOffset: scaled.xOffset - markOffset }] as const)
-            : ([
-                  { cluster: each.cluster, addedAdvance: xAdvance - each.xAdvance * scale },
-                  { ...scaled, xAdvance },
-              ] as const);
+        return each.xAdvance === 0 || each.class === 'MARK' ? finishMark(previous, each, scaled) : finishAdvance(each, scaled, at, context);
     });
     const added: Record.ReadonlyRecord<string, number> = { ...justification.added, word: spaces - original.word, letter: letterWidth, glyph: glyphWidth - original.glyph };
     return {

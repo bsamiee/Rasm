@@ -177,6 +177,10 @@ const position = ({ font }: Pick<Face, 'font'>, run: typeof ShapedText.Run.Type,
     shape(font, BUFFER, [...Record.collect(style.features, (tag, value) => new Feature(tag, value)), ...features]);
     return { ...formatted, span, characters, infos: BUFFER.getGlyphInfos(), positions: BUFFER.getGlyphPositions() };
 };
+const offsetMark = (glyph: ShapedText['glyphs'][number], baseCenterByCluster: ReadonlyMap<number, Option.Option<number>>, marks: TextStyle['marks']): ShapedText['glyphs'][number] => {
+    const below = Option.exists(Option.all([glyph.extents, baseCenterByCluster.get(glyph.cluster) ?? Option.none()]), ([own, base]) => glyph.yOffset + own.yBearing + own.height / 2 < base);
+    return { ...glyph, xOffset: glyph.xOffset + marks.x, yOffset: glyph.yOffset + (below ? -marks.y : marks.y) };
+};
 const applyMarkOffsets = (glyphs: ShapedText['glyphs'], marks: TextStyle['marks']): ShapedText['glyphs'] => {
     const baseByCluster = new Map(
         glyphs
@@ -190,10 +194,7 @@ const applyMarkOffsets = (glyphs: ShapedText['glyphs'], marks: TextStyle['marks'
         return [next, [cluster, next] as const] as const;
     });
     const baseCenterByCluster = new Map(nearest);
-    return glyphs.map((glyph) => {
-        const below = Option.exists(Option.all([glyph.extents, baseCenterByCluster.get(glyph.cluster) ?? Option.none()]), ([own, base]) => glyph.yOffset + own.yBearing + own.height / 2 < base);
-        return glyph.class === 'MARK' ? { ...glyph, xOffset: glyph.xOffset + marks.x, yOffset: glyph.yOffset + (below ? -marks.y : marks.y) } : glyph;
-    });
+    return glyphs.map((glyph) => (glyph.class === 'MARK' ? offsetMark(glyph, baseCenterByCluster, marks) : glyph));
 };
 const offsetMarks = (glyphs: ShapedText['glyphs'], marks: TextStyle['marks']): ShapedText['glyphs'] => (marks.x === 0 && marks.y === 0 ? glyphs : applyMarkOffsets(glyphs, marks));
 const applyKerns = (glyphs: ShapedText['glyphs'], kerns: (typeof ShapedText.Run.Type)['kerns'], item: Span, backward: boolean): ShapedText['glyphs'] => {
