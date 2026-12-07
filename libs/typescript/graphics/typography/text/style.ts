@@ -1,5 +1,5 @@
 import { Digits } from '@rasm/format/digits';
-import { Effect, flow, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Effect, flow, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { JoiningGroup } from 'icu';
 import { Tag } from '#/font/tag';
 import { ArabicJoins } from '#/script-families/perso-arabic/joins';
@@ -141,7 +141,12 @@ class TextStyle extends Schema.Class<TextStyle, { readonly brand: unique symbol 
         }).pipe(Effect.mapError((issue) => new Schema.SchemaError(issue)));
 
     formatDigits(text: string) {
-        return Option.match(this.numberingSystem, { onNone: () => text, onSome: (digits) => digits.format(text) });
+        const [end, pieces] = Array.mapAccum(text, 0, (target, character) => {
+            const value = Option.match(this.numberingSystem, { onNone: () => character, onSome: (digits) => digits.format(character) });
+            return [target + value.length, { value, offsets: Array.makeBy(character.length, (unit) => target + Number.clamp(value.length - 1, { minimum: 0, maximum: unit })) }] as const;
+        });
+        const offsets = [...pieces.flatMap(Struct.get('offsets')), end];
+        return { text: pieces.map(Struct.get('value')).join(''), offset: (at: number) => offsets[at] ?? at };
     }
     resolveLineAlignment(line: { readonly last: boolean; readonly single: boolean }) {
         return Alignment.match(this.alignment, {

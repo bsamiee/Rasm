@@ -29,7 +29,7 @@ const Riwayah = Schema.Literals(['Bazzi', 'Douri', 'Hafs', 'Qalun', 'Qunbul', 'S
 class Bounds extends Schema.Opaque<Bounds>()(Schema.Struct({ from: Schema.OptionFromOptionalKey(Ordinal.annotate({ description: 'First ayah, counted within the surah or division' })), to: Schema.OptionFromOptionalKey(Ordinal.annotate({ description: 'Last ayah, counted within the surah or division' })) })) {}
 class Ayah extends Schema.Class<Ayah, { readonly brand: unique symbol }>('Ayah')({ number: Schema.Int, text: Schema.String, basmalah: Schema.OptionFromOptionalKey(Schema.String) }) {
     forms(settings: Pick<TextStyle, 'formatDigits'>) {
-        const mark = settings.formatDigits(ayahMark(this.number));
+        const mark = settings.formatDigits(ayahMark(this.number)).text;
         return [mark, `\u{FD3F}${mark.slice(AYAH_MARK.length)}\u{FD3E}`] as const;
     }
     marked(separator: string, face: Pick<Face, 'draws'>, settings: Pick<TextStyle, 'formatDigits'>): Effect.Effect<string, Unmatched> {

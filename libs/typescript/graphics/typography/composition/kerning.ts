@@ -9,7 +9,6 @@ import { Bidi } from '#/shaping/bidi';
 import { Profile } from '#/shaping/profile';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Direction } from '#/text/direction';
-import { rewriteText } from '#/text/rewrite';
 import { Span } from '#/text/span';
 import type { TextStyle } from '#/text/style';
 
@@ -48,7 +47,7 @@ class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('
 }
 class Session extends Data.Class<{ readonly text: string; readonly runs: Array.NonEmptyReadonlyArray<Run>; readonly settings: Kerning }> {
     readonly #bidi = new Map<Direction | undefined, Bidi>();
-    readonly #rewrites = new Map<number, { readonly text: string; readonly offsets: readonly number[]; readonly offset: (at: number) => number }>();
+    readonly #rewrites = new Map<number, ReturnType<TextStyle['formatDigits']>>();
     readonly #visuals = new Map<Bidi, { readonly order: readonly number[]; readonly position: ReadonlyMap<number, number>; readonly nearest: Record<'left' | 'right', readonly Option.Option<OwnedAt>[]> }>();
     readonly #profiles = new Map<string, Profile>();
     readonly #seen = new Map<Face, Set<ScriptFamily>>();
@@ -60,7 +59,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     rewritten(index: number) {
         return this.#rewrites.getOrInsertComputed(index, () => {
             const { span, settings } = Array.getUnsafe(this.runs, index);
-            return rewriteText(span.slice(this.text), (character) => settings.formatDigits(character));
+            return settings.formatDigits(span.slice(this.text));
         });
     }
     units(index: number): readonly Placed[] {

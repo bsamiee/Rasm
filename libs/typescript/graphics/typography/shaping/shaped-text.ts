@@ -3,7 +3,6 @@ import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, Glyph
 import type { Face } from '#/font/face';
 import { Tag } from '#/font/tag';
 import { Bidi } from '#/shaping/bidi';
-import { rewriteText } from '#/text/rewrite';
 import { Span } from '#/text/span';
 import { TextStyle } from '#/text/style';
 
@@ -65,12 +64,12 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         Option.match(style.numberingSystem, {
             onNone: () => run,
             onSome: () => {
-                const { text, offset } = rewriteText(run.text, (character) => style.formatDigits(character));
+                const { text, offset } = style.formatDigits(run.text);
                 return {
                     ...run,
                     text,
-                    item: Option.map(run.item, ({ start, end: finish }) => Span.make({ start: offset(start), end: offset(finish) })),
-                    features: run.features.map(({ tag, value, start, end: finish }) => new Feature(tag, value, offset(start), offset(finish))),
+                    item: Option.map(run.item, (span) => Span.make({ start: offset(span.start), end: offset(span.end) })),
+                    features: run.features.map((feature) => new Feature(feature.tag, feature.value, offset(feature.start), offset(feature.end))),
                     kerns: run.kerns.map(({ index, length, ...row }) => ({ ...row, index: offset(index), length: offset(index + length) - offset(index) })),
                 };
             },
@@ -78,18 +77,60 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
     static readonly of = ({ font, em }: Pick<Face, 'font' | 'em'>, run: Run, style = UNSTYLED) => {
         const { text, kerns, direction, vertical, span, characters, infos, positions } = position({ font }, run, style);
         const unmapped = new Set(infos.filter(({ codepoint }) => codepoint === 0).map(Struct.get('cluster')));
-        const shaped = Array.zipWith(infos, positions, ({ codepoint, cluster, flags: glyphFlags }, placed) => ({
-            glyph: codepoint,
-            cluster,
+        const shaped = Array.zipWith(infos, positions, (info, placed) => ({
+            glyph: info.codepoint,
+            cluster: info.cluster,
             ...Record.map(placed, em),
-            extents: Option.map(Option.fromUndefinedOr(font.glyphExtents(codepoint)), Record.map(em)),
+            extents: Option.map(Option.fromUndefinedOr(font.glyphExtents(info.codepoint)), Record.map(em)),
             scale: 1,
-            class: GLYPH_CLASS_BY_VALUE.get(font.face.getGlyphClass(codepoint)) ?? 'UNCLASSIFIED',
-            flags: Array.getUnsafe(GLYPH_FLAGS_BY_MASK, glyphFlags & GlyphFlag.DEFINED),
+            class: GLYPH_CLASS_BY_VALUE.get(font.face.getGlyphClass(info.codepoint)) ?? 'UNCLASSIFIED',
+            flags: Array.getUnsafe(GLYPH_FLAGS_BY_MASK, info.flags & GlyphFlag.DEFINED),
         }));
         const [first, last] = [infos.at(0)?.cluster ?? 0, infos.at(-1)?.cluster ?? 0];
         const backward = !vertical && Option.match(direction, { onSome: (given) => given === 'RTL', onNone: () => (first === last ? Bidi.resolve(span.slice(text), Option.none()).base === 'RTL' : first > last) });
-        return ShapedText.make({ text, glyphs: applyKerns(offsetMarks(shaped, style.marks), kerns, span, backward), missing: Array.dedupe(characters.filter(({ cluster }) => unmapped.has(cluster)).map(({ codepoint }) => String.fromCodePoint(codepoint))) });
+        const marked = Option.liftPredicate(style.marks, (marks) => marks.x !== 0 || marks.y !== 0).pipe(
+            Option.match({
+                onNone: () => shaped,
+                onSome: (marks) => {
+                    const bases = new Map(
+                        shaped
+                            .toReversed()
+                            .filter((glyph) => glyph.class !== 'MARK')
+                            .map(({ cluster, yOffset, extents }) => [cluster, Option.map(extents, (raw) => yOffset + raw.yBearing + raw.height / 2)] as const),
+                    );
+                    const [, nearest] = Array.mapAccum(Array.dedupe(shaped.map(Struct.get('cluster'))).toSorted(Order.Number), Option.none<number>(), (current, cluster) => {
+                        const next = bases.get(cluster) ?? current;
+                        return [next, [cluster, next] as const] as const;
+                    });
+                    const centers = new Map(nearest);
+                    return shaped.map((glyph) => {
+                        const sign = Option.exists(Option.all([glyph.extents, centers.get(glyph.cluster) ?? Option.none()]), ([own, base]) => glyph.yOffset + own.yBearing + own.height / 2 < base) ? -1 : 1;
+                        return glyph.class === 'MARK' ? { ...glyph, xOffset: glyph.xOffset + marks.x, yOffset: glyph.yOffset + sign * marks.y } : glyph;
+                    });
+                },
+            }),
+        );
+        const glyphs = Option.liftPredicate(kerns, Array.isReadonlyArrayNonEmpty).pipe(
+            Option.match({
+                onNone: () => marked,
+                onSome: () => {
+                    const indexed = marked.map(({ cluster }, at) => ({ cluster, at }));
+                    const ordered = Array.sortWith(backward ? indexed.toReversed() : indexed, Struct.get('cluster'), Order.Number);
+                    const trailing = new Map(
+                        Array.window([...ordered, { cluster: span.end, at: -1 }], 2)
+                            .filter(([own, next]) => next.cluster > own.cluster)
+                            .map(([own, next]) => [next.cluster, own.at] as const),
+                    );
+                    const advances = new Map(Array.filterMap(kerns, ({ index, kerning, stated }) => Option.match(Option.fromUndefinedOr(trailing.get(index)), { onNone: () => Result.failVoid, onSome: (at) => Result.succeed([at, kerning - (span.contains(index) ? stated : 0)] as const) })));
+                    const shifts = new Map(kerns.flatMap(({ index, length, baselineShift }) => Array.cartesian(Array.range(index, index + length - 1), [baselineShift])));
+                    return marked.map((glyph, at) => {
+                        const advance = advances.get(at) ?? 0;
+                        return { ...glyph, xAdvance: glyph.xAdvance + advance, xOffset: glyph.xOffset + (backward ? advance : 0), yOffset: glyph.yOffset + (shifts.get(glyph.cluster) ?? 0) };
+                    });
+                },
+            }),
+        );
+        return ShapedText.make({ text, glyphs, missing: Array.dedupe(characters.filter(({ cluster }) => unmapped.has(cluster)).map(({ codepoint }) => String.fromCodePoint(codepoint))) });
     };
     static readonly measureKerning = (face: Pick<Face, 'font' | 'em'>, run: Run) => {
         const kerned = position(face, run, UNSTYLED);
@@ -175,40 +216,6 @@ const position = ({ font }: Pick<Face, 'font'>, run: Run, style: TextStyle) => {
     shape(font, buffer, [...Record.collect(style.features, (tag, value) => new Feature(tag, value)), ...features]);
     return { ...formatted, span, characters, infos: buffer.getGlyphInfos(), positions: buffer.getGlyphPositions() };
 };
-const shiftMarks = (glyphs: ShapedText['glyphs'], marks: TextStyle['marks']): ShapedText['glyphs'] => {
-    const baseByCluster = new Map(
-        glyphs
-            .toReversed()
-            .filter((glyph) => glyph.class !== 'MARK')
-            .map(({ cluster, yOffset, extents }) => [cluster, Option.map(extents, (raw) => yOffset + raw.yBearing + raw.height / 2)] as const),
-    );
-    const [, nearest] = Array.mapAccum(Array.dedupe(glyphs.map(Struct.get('cluster'))).toSorted(Order.Number), Option.none<number>(), (current, cluster) => {
-        const next = baseByCluster.get(cluster) ?? current;
-        return [next, [cluster, next] as const] as const;
-    });
-    const baseCenter = new Map(nearest);
-    return glyphs.map((glyph) => {
-        const sign = Option.exists(Option.all([glyph.extents, baseCenter.get(glyph.cluster) ?? Option.none()]), ([own, base]) => glyph.yOffset + own.yBearing + own.height / 2 < base) ? -1 : 1;
-        return glyph.class === 'MARK' ? { ...glyph, xOffset: glyph.xOffset + marks.x, yOffset: glyph.yOffset + sign * marks.y } : glyph;
-    });
-};
-const offsetMarks = (glyphs: ShapedText['glyphs'], marks: TextStyle['marks']): ShapedText['glyphs'] => (marks.x === 0 && marks.y === 0 ? glyphs : shiftMarks(glyphs, marks));
-const kernGlyphs = (glyphs: ShapedText['glyphs'], kerns: Run['kerns'], item: Span, backward: boolean): ShapedText['glyphs'] => {
-    const placed = glyphs.map(({ cluster }, at) => ({ cluster, at }));
-    const ordered = Array.sortWith(backward ? placed.toReversed() : placed, Struct.get('cluster'), Order.Number);
-    const trailing = new Map(
-        Array.window([...ordered, { cluster: item.end, at: -1 }], 2)
-            .filter(([own, next]) => next.cluster > own.cluster)
-            .map(([own, next]) => [next.cluster, own.at] as const),
-    );
-    const advances = new Map(Array.filterMap(kerns, ({ index, kerning, stated }) => Option.match(Option.fromUndefinedOr(trailing.get(index)), { onNone: () => Result.failVoid, onSome: (at) => Result.succeed([at, kerning - (item.contains(index) ? stated : 0)] as const) })));
-    const shifts = new Map(kerns.flatMap(({ index, length, baselineShift }) => Array.cartesian(Array.range(index, index + length - 1), [baselineShift])));
-    return glyphs.map((glyph, at) => {
-        const advance = advances.get(at) ?? 0;
-        return { ...glyph, xAdvance: glyph.xAdvance + advance, xOffset: glyph.xOffset + (backward ? advance : 0), yOffset: glyph.yOffset + (shifts.get(glyph.cluster) ?? 0) };
-    });
-};
-const applyKerns = (glyphs: ShapedText['glyphs'], kerns: Run['kerns'], item: Span, backward: boolean): ShapedText['glyphs'] => (Array.isReadonlyArrayEmpty(kerns) ? glyphs : kernGlyphs(glyphs, kerns, item, backward));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
