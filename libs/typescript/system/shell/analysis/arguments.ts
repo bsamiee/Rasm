@@ -207,12 +207,12 @@ const substituteWord = (word: CommandWord, pattern: RegExp, origin: Origin): { r
             return Array.isReadonlyArrayNonEmpty(found) ? { word: new CommandWord({ field: Field.substitute(text, found, origin), exact: word.exact, node: word.node }), fed: found.some(({ groups }) => groups?.['literal'] === undefined) } : { word, fed: false };
         },
         onNone: () => {
-            const parts = word.field.pieces.map((piece) => {
+            const parts = word.field.pieces.map((piece): { readonly pieces: Field['pieces']; readonly matched: boolean; readonly fed: boolean } => {
                 if (piece._tag !== 'Text') {
-                    return { pieces: [piece] as Field['pieces'], matched: false, fed: false };
+                    return { pieces: [piece], matched: false, fed: false };
                 }
                 const found = piece.text.matchAll(pattern).toArray();
-                return Array.isReadonlyArrayNonEmpty(found) ? { pieces: Field.substitute(piece.text, found, origin).pieces, matched: true, fed: found.some(({ groups }) => groups?.['literal'] === undefined) } : { pieces: [piece] as Field['pieces'], matched: false, fed: false };
+                return Array.isReadonlyArrayNonEmpty(found) ? { pieces: Field.substitute(piece.text, found, origin).pieces, matched: true, fed: found.some(({ groups }) => groups?.['literal'] === undefined) } : { pieces: [piece], matched: false, fed: false };
             });
             return parts.some(({ matched }) => matched) ? { word: new CommandWord({ field: new Field({ pieces: parts.flatMap(({ pieces }) => pieces), matching: Option.none() }), exact: word.exact, node: word.node }), fed: parts.some(({ fed }) => fed) } : { word, fed: false };
         },

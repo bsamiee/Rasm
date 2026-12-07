@@ -15,7 +15,6 @@ interface Encoded {
     readonly interspersed?: boolean;
     readonly commands?: readonly Encoded[];
 }
-type Flag = typeof Flag.Type;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,14 +23,16 @@ const Default = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema
 const List = <S extends Schema.Top>(item: S) => Default(Schema.Array(item), []);
 const Optional = <S extends Schema.Top>(schema: S) => Schema.OptionFromOptionalKey(schema).pipe(Schema.withConstructorDefault(Effect.succeedNone));
 const Arity = Schema.Literals(['none', 'one', 'optional', 'rest']);
-const Slot = Schema.Struct({
-    roles: List(Schema.Literals(['read', 'write', 'create', 'delete', 'execute', 'copy', 'directory', 'host', 'user', 'container', 'assignment', 'variable', 'unset', 'command', 'shell', 'script', 'code', 'placeholder'])),
-    count: Default(Arity.pick(['one', 'optional', 'rest']), 'one'),
-    ...Struct.Record(['tree', 'appends'], Default(Schema.Boolean, false)),
-    ...Struct.Record(['ends', 'when', 'unless'], List(Schema.String)),
-    holes: Optional(Schema.RegExp),
-});
-const Flag = Schema.Struct({ spellings: Schema.NonEmptyArray(Schema.String), arity: Arity });
+class Slot extends Schema.Opaque<Slot>()(
+    Schema.Struct({
+        roles: List(Schema.Literals(['read', 'write', 'create', 'delete', 'execute', 'copy', 'directory', 'host', 'user', 'container', 'assignment', 'variable', 'unset', 'command', 'shell', 'script', 'code', 'placeholder'])),
+        count: Default(Arity.pick(['one', 'optional', 'rest']), 'one'),
+        ...Struct.Record(['tree', 'appends'], Default(Schema.Boolean, false)),
+        ...Struct.Record(['ends', 'when', 'unless'], List(Schema.String)),
+        holes: Optional(Schema.RegExp),
+    }),
+) {}
+class Flag extends Schema.Opaque<Flag>()(Schema.Struct({ spellings: Schema.NonEmptyArray(Schema.String), arity: Arity })) {}
 const FlagFromTuple = Schema.TupleWithRest(Schema.Tuple([Arity, Schema.String]), [Schema.String]).pipe(
     Schema.decodeTo(Flag, {
         decode: SchemaGetter.transform(([arity, first, ...rest]) => ({ spellings: Array.make(first, ...rest), arity })),
@@ -78,7 +79,7 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
         return commands.pipe(HashMap.get(word), Option.map(descend));
     }
 
-    value(flag: Pick<Flag, 'spellings'>): Option.Option<typeof Slot.Type> {
+    value(flag: Pick<Flag, 'spellings'>): Option.Option<Slot> {
         return Array.findFirst(flag.spellings, (spelling) => Record.get(this.values, spelling));
     }
 

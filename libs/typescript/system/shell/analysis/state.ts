@@ -91,7 +91,7 @@ class State extends Data.Class<{
     }
 
     absorb(before: Scope, after: Scope): State {
-        return HashMap.reduce(after.variables, this as State, (state, binding, name) => (Equal.equals(Option.some(binding), HashMap.get(before.variables, name)) ? state : state.bind(name, binding)));
+        return HashMap.reduce<string, Binding, State>(after.variables, this, (state, binding, name) => (Equal.equals(Option.some(binding), HashMap.get(before.variables, name)) ? state : state.bind(name, binding)));
     }
 
     define(names: readonly string[], body: Stmt, script: Script): State {
