@@ -2,21 +2,7 @@ import { Array, Effect, Equal, Filter, Function, HashMap, Option, Predicate, pip
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type EncodedFlag = typeof FlagFromTuple.Encoded;
-type EncodedSlot = typeof Slot.Encoded;
-type Encoded = {
-    readonly name: string;
-    readonly aliases?: readonly string[];
-    readonly flags?: readonly EncodedFlag[];
-    readonly inherited?: readonly EncodedFlag[];
-    readonly values?: Record.ReadonlyRecord<string, EncodedSlot>;
-    readonly operands?: readonly EncodedSlot[];
-    readonly input?: EncodedSlot;
-    readonly output?: EncodedSlot;
-    readonly abbreviates?: boolean;
-    readonly interspersed?: boolean;
-    readonly commands?: readonly Encoded[];
-};
+type Encoded = Schema.Struct.Encoded<typeof fields> & { readonly commands?: readonly Encoded[] };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -41,18 +27,18 @@ const FlagFromTuple = Schema.TupleWithRest(Schema.Tuple([Arity, Schema.String]),
         encode: SchemaGetter.transform(({ spellings, arity }) => [arity, ...spellings] as const),
     }),
 );
+const fields = {
+    name: Schema.String,
+    aliases: List(Schema.String),
+    ...Struct.Record(['flags', 'inherited'], List(FlagFromTuple)),
+    values: Default(Schema.Record(Schema.String, Slot), {}),
+    operands: Slot.pipe(Schema.Array, Optional),
+    ...Struct.Record(['input', 'output'], Optional(Slot)),
+    ...Struct.Record(['abbreviates', 'interspersed'], Optional(Schema.Boolean)),
+};
 
 class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@rasm/shell/Usage')(
-    Schema.Struct({
-        name: Schema.String,
-        aliases: List(Schema.String),
-        ...Struct.Record(['flags', 'inherited'], List(FlagFromTuple)),
-        values: Default(Schema.Record(Schema.String, Slot), {}),
-        operands: Slot.pipe(Schema.Array, Optional),
-        ...Struct.Record(['input', 'output'], Optional(Slot)),
-        ...Struct.Record(['abbreviates', 'interspersed'], Optional(Schema.Boolean)),
-        commands: List(Schema.suspend((): Schema.Codec<Usage, Encoded> => Usage)),
-    }).check(
+    Schema.Struct({ ...fields, commands: List(Schema.suspend((): Schema.Codec<Usage, Encoded> => Usage)) }).check(
         Schema.makeFilter(({ flags, inherited }) => {
             const spellings = [...flags, ...inherited].flatMap(Struct.get('spellings'));
             return new Set(spellings).size === spellings.length || 'each spelling belongs to one flag';
