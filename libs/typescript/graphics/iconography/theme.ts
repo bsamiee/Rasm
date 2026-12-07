@@ -19,7 +19,13 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     static readonly adaptiveCss = ({ light, dark }: { readonly light: Theme; readonly dark: Theme }): string => `${light.toCss()}\n@media (prefers-color-scheme: dark) {\n${dark.toCss()}\n}`;
 
     toCss(): string {
-        const rules = Array.sortWith(Record.toEntries(this.parts), ([name]) => name, Order.String).map(([name, part]) => `.${name} { ${formatDeclarations(part)} }`);
+        const rules = Array.sortWith(Record.toEntries(this.parts), ([name]) => name, Order.String).map(
+            ([name, part]) =>
+                `.${name} { ${Array.filterMap(Struct.keys(Part.fields), (key) => {
+                    const value = part[key];
+                    return value === undefined ? Result.failVoid : Result.succeed(`${String.kebabCase(key)}: ${Predicate.isNumber(value) ? value : formatSrgb(value)}`);
+                }).join('; ')} }`,
+        );
         return [`svg { color: ${formatSrgb(this.color)} }`, ...rules].join('\n');
     }
 
@@ -31,12 +37,6 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const formatSrgb = (color: Color): string => color.to('srgb').toCss({ format: color.alpha !== null && color.alpha < 1 ? 'rgba_number' : 'rgb_number', inGamut: true });
-
-const formatDeclarations = (part: Part): string =>
-    Array.filterMap(Struct.keys(Part.fields), (key) => {
-        const value = part[key];
-        return value === undefined ? Result.failVoid : Result.succeed(`${String.kebabCase(key)}: ${Predicate.isNumber(value) ? value : formatSrgb(value)}`);
-    }).join('; ');
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

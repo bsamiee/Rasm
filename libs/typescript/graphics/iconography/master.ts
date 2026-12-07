@@ -10,7 +10,6 @@ import { IconographyError } from '#/errors';
 
 const DECODER = new TextDecoder('utf-8', { fatal: true });
 const ENCODER = new TextEncoder();
-const XLINK_NS = 'http://www.w3.org/1999/xlink';
 const CSS_UNITS = { px: 1, pt: 96 / 72, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4 } as const;
 const EXECUTABLE_URL = /^(?:(?:javascript|vbscript):|data:\s*(?:text\/html|image\/svg\+xml|application\/xhtml\+xml)\s*[;,])/u;
 const CURRENT_COLOR = /\bcurrentcolor\b/iu;
@@ -60,11 +59,25 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         const subject = Master.subject({ sourcePath });
         const decoded = yield* Effect.try({ try: () => (Predicate.isString(input) ? input.replace(/^\uFEFF/u, '') : DECODER.decode(input)), catch: IconographyError.of({ _tag: 'Unreadable', detail: 'invalid utf-8' }, subject) });
         const root = yield* Master.parseSvgRoot(decoded, subject);
-        const rawViewBox = Option.getOrUndefined(Xml.attribute(root, '', 'viewBox'));
-        const explicitViewBox = rawViewBox === undefined ? undefined : yield* parsePositiveViewBox(rawViewBox, subject);
+        const explicitViewBox = yield* Xml.attribute(root, '', 'viewBox').pipe(
+            Option.map((raw) =>
+                Effect.fromResult(Box.parseViewBox(raw)).pipe(
+                    Effect.filterOrFail((box) => !box.isEmpty),
+                    Effect.mapError(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid viewBox' }, subject)),
+                ),
+            ),
+            Effect.transposeOption,
+        );
         const explicitWidth = yield* parseLength(Option.getOrUndefined(Xml.attribute(root, '', 'width')), 'width', subject);
         const explicitHeight = yield* parseLength(Option.getOrUndefined(Xml.attribute(root, '', 'height')), 'height', subject);
-        const resolved = yield* resolveGeometry(explicitViewBox, explicitWidth, explicitHeight, subject);
+        const resolved = yield* Match.value({ viewBox: Option.getOrUndefined(explicitViewBox), width: explicitWidth, height: explicitHeight }).pipe(
+            Match.when({ width: Match.number, height: Match.number }, ({ width, height, viewBox }) => ({ size: { width, height }, viewBox: viewBox ?? Box.make({ x: 0, y: 0, width, height }) })),
+            Match.when({ viewBox: Match.defined, width: Match.number }, ({ viewBox, width }) => ({ size: { width, height: (width * viewBox.height) / viewBox.width }, viewBox })),
+            Match.when({ viewBox: Match.defined, height: Match.number }, ({ viewBox, height }) => ({ size: { width: (height * viewBox.width) / viewBox.height, height }, viewBox })),
+            Match.when({ viewBox: Match.defined }, ({ viewBox }) => ({ size: viewBox.size, viewBox })),
+            Match.option,
+            Effect.fromOption(IconographyError.of({ _tag: 'Unreadable', detail: 'missing positive dimensions' }, subject)),
+        );
         const nodes = Master.descendants(root);
         const classes = pipe(
             nodes.flatMap((element) =>
@@ -76,9 +89,50 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
             Array.sort(Order.String),
         );
         const title = Array.findFirst(root.children, (child) => (!Predicate.isString(child) && child.localName === 'title' ? Option.some(textOf(child).trim()) : Option.none())).pipe(Option.filter(String.isNonEmpty));
-        const findings = [...(explicitViewBox === undefined ? [Finding.cases.MissingViewBox.make({})] : []), ...(resolved.size.width === resolved.size.height ? [] : [Finding.cases.NonSquare.make(resolved.size)]), ...nodes.flatMap(auditElement)];
+        const findings = [
+            ...(Option.isNone(explicitViewBox) ? [Finding.cases.MissingViewBox.make({})] : []),
+            ...(resolved.size.width === resolved.size.height ? [] : [Finding.cases.NonSquare.make(resolved.size)]),
+            ...nodes.flatMap((element): Master['findings'] => {
+                const isImage = element.localName === 'image' || element.localName === 'feImage';
+                const hrefFindings = Array.getSomes([Xml.attribute(element, '', 'href'), Xml.attribute(element, 'http://www.w3.org/1999/xlink', 'href')]).flatMap((value): Master['findings'] => {
+                    const cleaned = value
+                        .replaceAll(/[\t\n\r]/gu, '')
+                        .trimStart()
+                        .toLowerCase();
+                    const trimmed = value.trim();
+                    return [
+                        ...(EXECUTABLE_URL.test(cleaned) ? [Finding.cases.Scripted.make({ detail: `href:${cleaned.slice(0, cleaned.indexOf(':'))}` })] : []),
+                        ...(isImage && String.isNonEmpty(trimmed) && !trimmed.toLowerCase().startsWith('data:') && !(element.localName === 'feImage' && trimmed.startsWith('#')) ? [Finding.cases.ExternalImage.make({ href: trimmed })] : []),
+                    ];
+                });
+                const eventFindings = Record.keys(element.attributes).flatMap((name): Master['findings'] => (!name.includes(':') && EVENT_ATTRIBUTES.has(name.toLowerCase()) ? [Finding.cases.Scripted.make({ detail: name })] : []));
+                const hasClass = Option.exists(Xml.attribute(element, '', 'class'), String.hasNonWhitespace);
+                const attrPaints = hasClass ? [] : PaintAttribute.literals.map((attribute) => [attribute, Option.getOrElse(Xml.attribute(element, '', attribute), () => '')] as const);
+                const stylePaints = Option.match(hasClass ? Option.none() : parseStyle(Xml.attribute(element, '', 'style')), {
+                    onNone: Array.empty<readonly [string, string]>,
+                    onSome: (ast) =>
+                        Array.filterMap(
+                            findAll(ast, (node) => node.type === 'Declaration'),
+                            (node) => (node.type === 'Declaration' ? Result.succeed([node.property.toLowerCase(), generate(node.value)] as const) : Result.failVoid),
+                        ),
+                });
+                const colorFindings = Array.filterMap([...attrPaints, ...stylePaints], ([attribute, raw]) => (isPaintAttribute(attribute) && isFixedPaint(raw) ? Result.succeed(Finding.cases.FixedColor.make({ attribute, value: raw.trim() })) : Result.failVoid));
+                return [...(element.localName === 'script' ? [Finding.cases.Scripted.make({ detail: 'script' })] : []), ...hrefFindings, ...eventFindings, ...colorFindings];
+            }),
+        ];
         const digest = yield* digestService.digestHex(Digest.sha256, ENCODER.encode(decoded));
-        return Master.make({ source: decoded, viewBox: resolved.viewBox, size: resolved.size, classes, usesCurrentColor: nodes.some(hasCurrentColor), title, digest, baseDir, sourcePath, findings });
+        return Master.make({
+            source: decoded,
+            viewBox: resolved.viewBox,
+            size: resolved.size,
+            classes,
+            usesCurrentColor: nodes.some((element) => (element.localName === 'style' && CURRENT_COLOR.test(textOf(element))) || COLOR_ATTRIBUTES.some((attr) => Option.exists(Xml.attribute(element, '', attr), (value) => CURRENT_COLOR.test(value)))),
+            title,
+            digest,
+            baseDir,
+            sourcePath,
+            findings,
+        });
     });
 
     static readonly fromFile = Effect.fn('Master.fromFile')(function* (filePath: string) {
@@ -103,7 +157,27 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
                         Object.assign(node.attributes, parentNode.type === 'root' && node.attributes['viewBox'] === undefined ? { viewBox } : {});
                         Option.match(
                             Option.liftPredicate(node.attributes, (attrs) => !String.hasNonWhitespace(attrs['class'] ?? '')),
-                            { onNone: Function.constVoid, onSome: normalizeElementPaints },
+                            {
+                                onNone: Function.constVoid,
+                                onSome: (attributes) => {
+                                    Object.assign(attributes, Record.fromEntries(PaintAttribute.literals.filter((key) => isFixedPaint(attributes[key] ?? '')).map((key) => [key, 'currentColor'] as const)));
+                                    Option.fromUndefinedOr(attributes['style']).pipe(
+                                        parseStyle,
+                                        Option.match({
+                                            onNone: Function.constVoid,
+                                            onSome: (ast) => {
+                                                walk(ast, {
+                                                    visit: 'Declaration',
+                                                    enter: (declaration) => {
+                                                        Object.assign(declaration, isPaintAttribute(declaration.property.toLowerCase()) && isFixedPaint(generate(declaration.value)) ? { value: parse('currentColor', { context: 'value' }) } : {});
+                                                    },
+                                                });
+                                                Object.assign(attributes, { style: generate(ast) });
+                                            },
+                                        }),
+                                    );
+                                },
+                            },
                         );
                     },
                 },
@@ -127,20 +201,6 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
 
 const runTransform = (master: Master, plugins: readonly PluginConfig[]) =>
     Effect.try({ try: () => optimize(master.source, { multipass: true, plugins: [...plugins] }).data, catch: IconographyError.of({ _tag: 'Render', tool: 'svgo' }, Master.subject(master)) }).pipe(Effect.flatMap((transformed) => Master.parse(transformed, Struct.pick(master, ['baseDir', 'sourcePath']))));
-const parsePositiveViewBox = (raw: string, subject: string) =>
-    Effect.fromResult(Box.parseViewBox(raw)).pipe(
-        Effect.mapError(IconographyError.of({ _tag: 'Unreadable', detail: 'invalid viewBox' }, subject)),
-        Effect.filterOrFail((box) => !box.isEmpty, IconographyError.of({ _tag: 'Unreadable', detail: 'invalid viewBox' }, subject)),
-    );
-const resolveGeometry = (explicitViewBox: Box | undefined, explicitWidth: number | undefined, explicitHeight: number | undefined, subject: string) =>
-    Match.value({ viewBox: explicitViewBox, width: explicitWidth, height: explicitHeight }).pipe(
-        Match.when({ width: Match.number, height: Match.number }, ({ width, height, viewBox }) => ({ size: { width, height }, viewBox: viewBox ?? Box.make({ x: 0, y: 0, width, height }) })),
-        Match.when({ viewBox: Match.defined, width: Match.number }, ({ viewBox, width }) => ({ size: { width, height: (width * viewBox.height) / viewBox.width }, viewBox })),
-        Match.when({ viewBox: Match.defined, height: Match.number }, ({ viewBox, height }) => ({ size: { width: (height * viewBox.width) / viewBox.height, height }, viewBox })),
-        Match.when({ viewBox: Match.defined }, ({ viewBox }) => ({ size: viewBox.size, viewBox })),
-        Match.option,
-        Effect.fromOption(IconographyError.of({ _tag: 'Unreadable', detail: 'missing positive dimensions' }, subject)),
-    );
 const textOf = (element: Xml.Element): string => element.children.map((child) => (Predicate.isString(child) ? child : textOf(child))).join('');
 const parseLength = (raw: string | undefined, axis: 'width' | 'height', subject: string): Effect.Effect<number | undefined, IconographyError> =>
     Option.match(Option.fromUndefinedOr(raw), {
@@ -154,7 +214,6 @@ const parseLength = (raw: string | undefined, axis: 'width' | 'height', subject:
                 },
             }),
     });
-const hasCurrentColor = (element: Xml.Element): boolean => (element.localName === 'style' && CURRENT_COLOR.test(textOf(element))) || COLOR_ATTRIBUTES.some((attr) => Option.exists(Xml.attribute(element, '', attr), (value) => CURRENT_COLOR.test(value)));
 const isFixedPaint = (raw: string): boolean => {
     const lower = raw.trim().toLowerCase();
     return String.isNonEmpty(lower) && !DYNAMIC_PAINTS.has(lower) && !lower.startsWith('url(') && !lower.startsWith('var(');
@@ -164,53 +223,6 @@ const parseStyle = (raw: Option.Option<string>): Option.Option<CssNode> =>
         Option.filter(String.hasNonWhitespace),
         Option.flatMap((style) => Result.getSuccess(Result.try(() => parse(style, { context: 'declarationList' })))),
     );
-
-const normalizeElementPaints = (attributes: Record<string, string>) => {
-    Object.assign(attributes, Record.fromEntries(PaintAttribute.literals.filter((key) => isFixedPaint(attributes[key] ?? '')).map((key) => [key, 'currentColor'] as const)));
-    Option.fromUndefinedOr(attributes['style']).pipe(
-        parseStyle,
-        Option.match({
-            onNone: Function.constVoid,
-            onSome: (ast) => {
-                walk(ast, {
-                    visit: 'Declaration',
-                    enter: (node) => {
-                        Object.assign(node, isPaintAttribute(node.property.toLowerCase()) && isFixedPaint(generate(node.value)) ? { value: parse('currentColor', { context: 'value' }) } : {});
-                    },
-                });
-                Object.assign(attributes, { style: generate(ast) });
-            },
-        }),
-    );
-};
-
-const auditElement = (element: Xml.Element): Master['findings'] => {
-    const isImage = element.localName === 'image' || element.localName === 'feImage';
-    const hrefFindings = Array.getSomes([Xml.attribute(element, '', 'href'), Xml.attribute(element, XLINK_NS, 'href')]).flatMap((value): Master['findings'] => {
-        const cleaned = value
-            .replaceAll(/[\t\n\r]/gu, '')
-            .trimStart()
-            .toLowerCase();
-        const trimmed = value.trim();
-        return [
-            ...(EXECUTABLE_URL.test(cleaned) ? [Finding.cases.Scripted.make({ detail: `href:${cleaned.slice(0, cleaned.indexOf(':'))}` })] : []),
-            ...(isImage && String.isNonEmpty(trimmed) && !trimmed.toLowerCase().startsWith('data:') && !(element.localName === 'feImage' && trimmed.startsWith('#')) ? [Finding.cases.ExternalImage.make({ href: trimmed })] : []),
-        ];
-    });
-    const eventFindings = Record.keys(element.attributes).flatMap((name): Master['findings'] => (!name.includes(':') && EVENT_ATTRIBUTES.has(name.toLowerCase()) ? [Finding.cases.Scripted.make({ detail: name })] : []));
-    const hasClass = Option.exists(Xml.attribute(element, '', 'class'), String.hasNonWhitespace);
-    const attrPaints = hasClass ? [] : PaintAttribute.literals.map((attribute) => [attribute, Option.getOrElse(Xml.attribute(element, '', attribute), () => '')] as const);
-    const stylePaints = Option.match(hasClass ? Option.none() : parseStyle(Xml.attribute(element, '', 'style')), {
-        onNone: Array.empty<readonly [string, string]>,
-        onSome: (ast) =>
-            Array.filterMap(
-                findAll(ast, (node) => node.type === 'Declaration'),
-                (node) => (node.type === 'Declaration' ? Result.succeed([node.property.toLowerCase(), generate(node.value)] as const) : Result.failVoid),
-            ),
-    });
-    const colorFindings = Array.filterMap([...attrPaints, ...stylePaints], ([attribute, raw]) => (isPaintAttribute(attribute) && isFixedPaint(raw) ? Result.succeed(Finding.cases.FixedColor.make({ attribute, value: raw.trim() })) : Result.failVoid));
-    return [...(element.localName === 'script' ? [Finding.cases.Scripted.make({ detail: 'script' })] : []), ...hrefFindings, ...eventFindings, ...colorFindings];
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
