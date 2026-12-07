@@ -50,7 +50,6 @@ const bundleScript: (entry: string, name?: string) => Promise<string> = function
                 ],
                 build: {
                     write: false,
-                    minify: false,
                     rolldownOptions: {
                         input: named ? entry : VIRTUAL_ENTRY,
                         platform: 'neutral',
