@@ -58,7 +58,7 @@ class PdfDocument extends Context.Service<PdfDocument>()('@rasm/pdf/document/Pdf
                         Effect.flatMap((page) => acquire(() => page.toPixmap(Matrix.scale(dpi / 72, dpi / 72), colorspace, alpha, true, undefined, box), mupdf('PdfDocument.render'))),
                     );
                 return {
-                    document,
+                    use: <A>(read: (pdf: PDFDocument) => A) => Effect.try({ try: () => read(document), catch: mupdf('PdfDocument.use') }),
                     metadata: readMetadata(document, bytes, options),
                     page: (pageIndex: number) => withPage(document, pageIndex, readPage),
                     inventory: (pageIndex: number, hairline?: number) => withPage(document, pageIndex, (page) => readInventory(page, hairline)),
