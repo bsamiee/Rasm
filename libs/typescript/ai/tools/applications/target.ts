@@ -23,13 +23,15 @@ type Hold = Data.TaggedEnum<{
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Hold = Data.taggedEnum<Hold>();
-const Stored = Schema.Struct({
-    held: Schema.OptionFromOptionalKey(Schema.Struct({ bundle: Schema.String, instance: Instance.fields.instance })),
-    named: Schema.OptionFromOptionalKey(Schema.String),
-    attached: Schema.Array(Schema.String),
-    seen: Schema.Array(Schema.Struct({ instance: Instance.fields.instance, bundle: Schema.String })),
-    opened: Instance.fields.instance.pipe(Schema.Array),
-});
+class Stored extends Schema.Opaque<Stored>()(
+    Schema.Struct({
+        held: Schema.OptionFromOptionalKey(Schema.Struct({ bundle: Schema.String, instance: Instance.fields.instance })),
+        named: Schema.OptionFromOptionalKey(Schema.String),
+        attached: Schema.Array(Schema.String),
+        seen: Schema.Array(Schema.Struct({ instance: Instance.fields.instance, bundle: Schema.String })),
+        opened: Instance.fields.instance.pipe(Schema.Array),
+    }),
+) {}
 class State extends Data.Class<{
     readonly held: Option.Option<{ readonly bundle: string; readonly instance: Instance['instance'] }>;
     readonly named: Option.Option<string>;
@@ -89,9 +91,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
                 Key,
                 Stored.pipe(
                     Schema.decodeTo(Schema.instanceOf(State), {
-                        decode: SchemaGetter.transform(
-                            ({ held, named, attached, seen, opened }: typeof Stored.Type) => new State({ held, named, attached: HashSet.fromIterable(attached), seen: HashMap.fromIterable(seen.map(({ instance, bundle }) => [instance, bundle] as const)), holds: [], opened: HashSet.fromIterable(opened) }),
-                        ),
+                        decode: SchemaGetter.transform(({ held, named, attached, seen, opened }: Stored) => new State({ held, named, attached: HashSet.fromIterable(attached), seen: HashMap.fromIterable(seen.map(({ instance, bundle }) => [instance, bundle] as const)), holds: [], opened: HashSet.fromIterable(opened) })),
                         encode: SchemaGetter.transform(({ held, named, attached, seen, opened }: State) => ({
                             held,
                             named,
