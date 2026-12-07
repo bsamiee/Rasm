@@ -1,42 +1,41 @@
-import { Array, Function, Option, pipe, Record, Schema, SchemaGetter } from 'effect';
+import { Array, Function, Option, pipe, Record, Schema, SchemaGetter, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DECIMAL_DIGITS = 10;
 const DECIMAL = /\p{Nd}/gu;
-const NON_ASCII_DECIMAL = /[\p{Nd}--[0-9]]/gv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Digits extends Schema.Class<Digits, { readonly brand: unique symbol }>('Digits')({ system: Schema.String, table: Schema.Array(Schema.String.check(Schema.isPattern(/^\p{Nd}$/u))).check(Schema.isBetweenLength(DECIMAL_DIGITS, DECIMAL_DIGITS)) }) {
-    // --- [CACHES]
+class Digits extends Schema.Class<Digits, { readonly brand: unique symbol }>('Digits')({
+    system: Schema.String,
+    table: Schema.Array(Schema.String.check(Schema.isPattern(/^\p{Nd}$/u))).check(Schema.isBetweenLength(10, 10)),
+}) {
+    // --- [LOOKUP]
 
-    static readonly #bySystem = Function.memoize((self: typeof Digits) => {
-        const decode = Schema.decodeResult(self);
-        return pipe(
-            Intl.supportedValuesOf('numberingSystem'),
-            Record.fromIterableWith((system) => [system, Array.makeBy(DECIMAL_DIGITS, new Intl.NumberFormat(undefined, { numberingSystem: system }).format)]),
+    static readonly #tables = Function.memoize((intl: typeof Intl) => {
+        const decode = Schema.decodeResult(Digits);
+        const bySystem = pipe(
+            intl.supportedValuesOf('numberingSystem'),
+            Record.fromIterableWith((system) => [system, Array.makeBy(10, new intl.NumberFormat(undefined, { numberingSystem: system }).format)]),
             Record.filterMap((table, system) => decode({ system, table })),
         );
+        return { bySystem, values: new Map(Record.values(bySystem).flatMap(({ table }) => table.map((digit, value) => [digit, value] as const))) };
     });
-    static readonly #values = Function.memoize((self: typeof Digits) => new Map(Record.values(Digits.#bySystem(self)).flatMap(({ table }) => table.map((digit, value) => [digit, value] as const))));
-    static readonly #replace = (text: string, pattern: RegExp, written: (value: number) => string) => text.replaceAll(pattern, (digit) => Option.match(Option.fromUndefinedOr(Digits.#values(Digits).get(digit)), { onNone: () => digit, onSome: written }));
+    static readonly of = (system: string): Option.Option<Digits> => Record.get(Digits.#tables(Intl).bySystem, system);
 
-    // --- [OPERATIONS]
+    // --- [REWRITE]
 
-    static readonly fold = (text: string): string => Digits.#replace(text, NON_ASCII_DECIMAL, String);
-    static readonly of = (system: string): Option.Option<Digits> => Record.get(Digits.#bySystem(Digits), system);
+    static readonly #latin = Digits.make({ system: 'latn', table: Array.makeBy(10, String) });
+    static readonly fold = (text: string): string => Digits.#latin.format(text);
+
+    format(text: string): string {
+        return text.replaceAll(DECIMAL, (digit) => UndefinedOr.match(Digits.#tables(Intl).values.get(digit), { onUndefined: () => digit, onDefined: (value) => Array.getUnsafe(this.table, value) }));
+    }
 
     // --- [SCHEMAS]
 
-    static readonly System = Schema.suspend(() => Schema.Literals(Record.keys(Digits.#bySystem(Digits))).pipe(Schema.decodeTo(Schema.instanceOf(Digits), { decode: SchemaGetter.transformOptional(Option.flatMap(Digits.of)), encode: SchemaGetter.transform((digits) => digits.system) })));
+    static readonly System = Schema.suspend(() => Schema.Literals(Record.keys(Digits.#tables(Intl).bySystem)).pipe(Schema.decodeTo(Schema.instanceOf(Digits), { decode: SchemaGetter.transformOptional(Option.flatMap(Digits.of)), encode: SchemaGetter.transform((digits) => digits.system) })));
     static readonly Numeral = Schema.String.check(Schema.isPattern(/^\s*[+-]?\p{Nd}+\s*$/u)).pipe(Schema.decodeTo(Schema.NumberFromString.check(Schema.isInt()), { decode: SchemaGetter.transform(Digits.fold), encode: SchemaGetter.passthrough() }));
-
-    // --- [INSTANCE]
-
-    format(text: string): string {
-        return Digits.#replace(text, DECIMAL, (value) => Array.getUnsafe(this.table, value));
-    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const english = new Format({ locales: 'en', byteDigits: 3 });
+const english = new Format({ locales: 'en', numberFormat: { maximumSignificantDigits: 3, roundingPriority: 'auto' } });
 const files = { one: 'file', other: 'files' };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -17,8 +17,8 @@ it.for([
     { format: english, size: '999499 B', shown: '999kB' },
     { format: english, size: '999500 B', shown: '1MB' },
     { format: english, size: '1499 TB', shown: '1.5PB' },
-    { format: new Format({ locales: 'en', byteDigits: 2 }), size: '1050 B', shown: '1.1kB' },
-])('formats $size as $shown in the largest decimal unit its value rounded to $format.byteDigits digits reaches', ({ format, size, shown }) => {
+    { format: new Format({ locales: 'en', numberFormat: { maximumSignificantDigits: 2, roundingPriority: 'auto' } }), size: '1050 B', shown: '1.1kB' },
+])('formats $size as $shown in the largest decimal unit its value rounded to $format.numberFormat.maximumSignificantDigits digits reaches', ({ format, size, shown }) => {
     expect(format.bytes(ByteSize.fromStringUnsafe(size))).toBe(shown);
 });
 

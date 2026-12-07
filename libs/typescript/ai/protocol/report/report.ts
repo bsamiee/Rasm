@@ -32,7 +32,7 @@ class ToolCall extends Data.Class<{ readonly tool: string; readonly arguments: S
 
 class Report extends Data.Class<{ readonly rows: readonly Row[]; readonly next?: ToolCall; readonly budget?: number }> {
     static readonly page: number = BUDGET.page;
-    static readonly format = new Format({ locales: 'en', useGrouping: false, listType: 'unit', durationStyle: 'narrow' });
+    static readonly format = new Format({ locales: 'en', numberFormat: { useGrouping: false }, listFormat: { type: 'unit' }, durationFormat: { style: 'narrow' } });
     static readonly quoted = (text: string) => (AMBIGUOUS.test(text) ? `"${text}"` : text);
     static readonly of = (value: unknown): Report => new Report({ rows: describe(value, Option.none()) });
     static readonly schema: Schema.Codec<Report, string> = Schema.String.pipe(Schema.decodeTo(Schema.instanceOf(Report), { decode: SchemaGetter.forbidden(() => 'report text is encode-only'), encode: SchemaGetter.transform((report) => report.render()) }));
