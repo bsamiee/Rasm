@@ -26,7 +26,16 @@ const sync = Effect.fnUntraced(function* (tree: Tree, dumped: ReturnType<typeof 
     const select = (...path: readonly string[]) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.elements(['Scheme', ...path])), Stream.runCollect);
     const entries = yield* select('BuildAction', 'BuildActionEntries', 'BuildActionEntry');
     const built = Schema.decodeUnknownOption(BuildableReferences)(yield* select('BuildAction', 'BuildActionEntries', 'BuildActionEntry', 'BuildableReference'));
-    const members = Array.zipWith(entries, Option.getOrElse(built, Array.empty), (entry, { attributes: { BlueprintIdentifier: name, ReferencedContainer: container } }) => ({ entry, id: join(base, container[1], name), container: container.join(''), folder: join(base, container[1]) }));
+    const members = Iterator.zip([entries, Option.getOrElse(built, Array.empty)])
+        .map(
+            ([
+                entry,
+                {
+                    attributes: { BlueprintIdentifier: name, ReferencedContainer: container },
+                },
+            ]) => ({ entry, id: join(base, container[1], name), container: container.join(''), folder: join(base, container[1]) }),
+        )
+        .toArray();
     if (members.length === 0 || members.length !== entries.length || !members.every(({ folder }) => tree.exists(join(folder, 'Package.swift')))) {
         return [];
     }
@@ -45,10 +54,12 @@ const sync = Effect.fnUntraced(function* (tree: Tree, dumped: ReturnType<typeof 
     const planned = yield* select('TestAction', 'TestPlans', 'TestPlanReference');
     const located = Array.filterMap(planned, (reference) => Schema.decodeUnknownResult(TestPlanReference)(reference)).map(({ attributes }) => ({ at: join(base, attributes.reference[1]), primary: attributes.default === 'YES' }));
     const read = yield* Effect.forEach(located, ({ at }) => Schema.decodeEffect(Plan)(readJson<typeof Plan.Encoded>(tree, at)));
-    const plans = Array.zipWith(located, read, ({ at, primary }, { testTargets }) => {
-        const owned = testTargets.map((entry) => ({ entry, tested: Option.getOrUndefined(Schema.decodeUnknownOption(TestTarget)(entry))?.target }));
-        return { at, primary, rows: owned.map(({ entry, tested }) => ({ entry, id: tested && join(base, tested.containerPath[1], tested.name) })) };
-    });
+    const plans = Iterator.zip([located, read])
+        .map(([{ at, primary }, { testTargets }]) => {
+            const owned = testTargets.map((entry) => ({ entry, tested: Option.getOrUndefined(Schema.decodeUnknownOption(TestTarget)(entry))?.target }));
+            return { at, primary, rows: owned.map(({ entry, tested }) => ({ entry, id: tested && join(base, tested.containerPath[1], tested.name) })) };
+        })
+        .toArray();
     const claimed = new Set(plans.flatMap(({ primary, rows }) => (primary ? [] : rows.map(Struct.get('id')))));
     const tests = declared.filter(({ type, id }) => type === 'test' && !claimed.has(id));
     const folders = new Set(packages.map(Struct.get('folder')));

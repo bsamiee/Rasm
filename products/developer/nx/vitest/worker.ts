@@ -26,10 +26,12 @@ interface ActiveRun {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const ProjectDir = Schema.Struct({ dir: Schema.NonEmptyString });
-const ReporterOptions = Schema.Struct({
-    outputFile: Schema.OptionFromOptionalKey(Schema.String),
-    outputDir: Schema.OptionFromOptionalKey(Schema.String),
-});
+class ReporterOptions extends Schema.Opaque<ReporterOptions>()(
+    Schema.Struct({
+        outputFile: Schema.OptionFromOptionalKey(Schema.String),
+        outputDir: Schema.OptionFromOptionalKey(Schema.String),
+    }),
+) {}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -53,7 +55,7 @@ const clearWorkspaceRequireCache = (cache: NodeJS.Dict<NodeJS.Module>, run: Acti
     });
 };
 
-const resolveReportPaths = (root: string, entries: readonly (readonly [unknown, Option.Option<typeof ReporterOptions.Type>])[], outputFile: unknown, keyed: Readonly<Record<string, unknown>>): readonly string[] =>
+const resolveReportPaths = (root: string, entries: readonly (readonly [unknown, Option.Option<ReporterOptions>])[], outputFile: unknown, keyed: Readonly<Record<string, unknown>>): readonly string[] =>
     entries.flatMap(([named, decoded]) => {
         const fileTarget = Option.firstSomeOf([Option.flatMap(decoded, Struct.get('outputFile')), Option.liftPredicate(outputFile, Predicate.isString), Option.flatMap(Option.liftPredicate(named, Predicate.isString), (key) => Option.filter(Record.get(keyed, key), Predicate.isString))]);
         return Array.getSomes([fileTarget, Option.flatMap(decoded, Struct.get('outputDir'))]).map((at) => resolve(root, at));

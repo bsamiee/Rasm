@@ -10,7 +10,7 @@ import { fileApi } from '#/file-api';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Platform = 'darwin' | 'linux' | 'win32';
-type PluginContext = Parameters<Parameters<typeof createPlugin<typeof Options.Type>>[0]['nodes']>[2];
+type PluginContext = Parameters<Parameters<typeof createPlugin<Options, unknown>>[0]['nodes']>[2];
 type EvaluatedTree = Extract<Effect.Success<ReturnType<typeof evaluate>>, { readonly present: true }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -26,12 +26,14 @@ const TRIPLET_INCLUDE = /include\(\s*"?(?:\$\{CMAKE_CURRENT_LIST_DIR\}\/)?(?<fil
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct(
-    Struct.Record(
-        ['outputPath', 'configureTargetName', 'buildTargetName', 'checkTargetName', 'checkCppTargetName', 'checkClangTidyTargetName', 'fixTargetName', 'testTargetName', 'packTargetName', 'installTargetName', 'upgradeTargetName', 'upgradeVcpkgTargetName', 'cleanTargetName', 'attachTargetName'],
-        Schema.optionalKey(Schema.NonEmptyString),
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct(
+        Struct.Record(
+            ['outputPath', 'configureTargetName', 'buildTargetName', 'checkTargetName', 'checkCppTargetName', 'checkClangTidyTargetName', 'fixTargetName', 'testTargetName', 'packTargetName', 'installTargetName', 'upgradeTargetName', 'upgradeVcpkgTargetName', 'cleanTargetName', 'attachTargetName'],
+            Schema.optionalKey(Schema.NonEmptyString),
+        ),
     ),
-);
+) {}
 
 const Tests = Schema.fromJsonString(Schema.Struct({ backtraceGraph: fileApi.BacktraceGraph, tests: Schema.Array(Schema.Struct({ backtrace: Schema.optionalKey(Schema.Int) })) }));
 const Overlays = Schema.Struct({ 'overlay-ports': Schema.String.pipe(Schema.Array, Schema.optionalKey), 'overlay-triplets': Schema.String.pipe(Schema.Array, Schema.optionalKey) });
@@ -201,7 +203,7 @@ const readTree = Effect.fnUntraced(function* (tree: string, preset: string, vari
         directory: source(directory),
         manifest: posix.join(source(root), 'vcpkg.json'),
         install: false,
-        directories: [] as readonly { readonly root: string; readonly directory: string; readonly install: boolean }[],
+        directories: Array.empty<{ readonly root: string; readonly directory: string; readonly install: boolean }>(),
         artifacts: artifacts.map(source),
     }));
     const portByFile = new Map(normalizedPorts.flatMap(({ root, artifacts }) => artifacts.map((artifact) => [artifact, root] as const)));
@@ -209,7 +211,7 @@ const readTree = Effect.fnUntraced(function* (tree: string, preset: string, vari
         importedTargets.flatMap((target) => {
             const matched = [...(target.artifacts ?? []).map(({ path }) => built(path)), ...target.backtraceGraph.files.map(source)].find((path) => portByFile.has(path));
             const portRoot = matched === undefined ? undefined : portByFile.get(matched);
-            return portRoot === undefined ? [] : [[target.id, { root: portRoot, interfaceSources: [] as readonly { readonly path: string; readonly isGenerated?: boolean }[], dependencies: target.dependencies }] as const];
+            return portRoot === undefined ? [] : [[target.id, { root: portRoot, interfaceSources: Array.empty<{ readonly path: string; readonly isGenerated?: boolean }>(), dependencies: target.dependencies }] as const];
         }),
     );
     const rooted = [...projects.map((project) => ({ ...project, manifest: posix.join(project.root, cmakeLists.filename), artifacts: Array.empty<string>() })), ...normalizedPorts];
@@ -378,7 +380,7 @@ const inferTarget = <R extends { readonly configuration: { readonly name: string
         ],
     });
 
-const inferProjects = (entry: EvaluatedTree, options: typeof Options.Type, context: PluginContext) => {
+const inferProjects = (entry: EvaluatedTree, options: Options, context: PluginContext) => {
     const { tree, name: top, presets, planned, configures, families, presetPlatforms, readings } = entry;
     const cmakeExecutor = context.executor('cmake');
     const buildTarget = context.targetName('build');

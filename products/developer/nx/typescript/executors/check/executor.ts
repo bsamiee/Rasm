@@ -55,9 +55,11 @@ const TscOptions = Schema.Struct({
     cwd: Schema.optionalKey(Schema.String),
 });
 
-const AttwOptions = Schema.Struct({
-    profile: Schema.optionalKey(Schema.Literals(['strict', 'node16', 'esm-only'])),
-});
+class AttwOptions extends Schema.Opaque<AttwOptions>()(
+    Schema.Struct({
+        profile: Schema.optionalKey(Schema.Literals(['strict', 'node16', 'esm-only'])),
+    }),
+) {}
 
 const KnipOptions = Schema.Struct({
     config: Schema.optionalKey(Schema.String),
@@ -95,20 +97,21 @@ const resolveBatchLintUrl = Effect.fnUntraced(function* (workspaceRoot: string) 
     return pathToFileURL(resolve(dirname(manifestPath), target.endsWith('.js') ? target : `${target}.js`)).href;
 });
 
-const runOxlintInWorker = (batchUrl: string, taskGraph: TaskGraph, inputs: Readonly<Record<string, Record<string, unknown>>>, root: string) =>
-    Effect.callback<readonly BatchExecutorTaskResult[], Cause.UnknownError>((resume) => {
-        const worker = new Worker(OXLINT_WORKER_SOURCE, { eval: true, workerData: { batchUrl, taskGraph, inputs, root } });
-        worker.once('message', (results: readonly BatchExecutorTaskResult[]) => {
-            resume(Effect.succeed(results));
+const runOxlintInWorker = Effect.fnUntraced(function* (batchUrl: string, taskGraph: TaskGraph, inputs: Readonly<Record<string, Record<string, unknown>>>, root: string) {
+    const worker = yield* Effect.acquireDisposable(Effect.sync(() => new Worker(OXLINT_WORKER_SOURCE, { eval: true, workerData: { batchUrl, taskGraph, inputs, root } })));
+    return yield* Effect.callback<readonly BatchExecutorTaskResult[], Cause.UnknownError>((resume) => {
+        const settle = (outcome: Effect.Effect<readonly BatchExecutorTaskResult[], Cause.UnknownError>) => {
+            worker.removeAllListeners();
+            resume(outcome);
+        };
+        worker.once('message', (results: readonly BatchExecutorTaskResult[]) => settle(Effect.succeed(results)));
+        worker.once('error', (cause: Error) => new Cause.UnknownError(cause, '@nx/oxlint worker execution failed').pipe(Effect.fail, settle));
+        worker.once('exit', (code: number) => new Cause.UnknownError(code, `@nx/oxlint worker exited with code ${code}`).pipe(Effect.fail, settle));
+        return Effect.sync(() => {
+            worker.removeAllListeners();
         });
-        worker.once('error', (cause) => {
-            resume(Effect.fail(new Cause.UnknownError(cause, '@nx/oxlint worker execution failed')));
-        });
-        worker.once('exit', (code) => {
-            resume(Effect.fail(new Cause.UnknownError(code, `@nx/oxlint worker exited with code ${code}`)));
-        });
-        return Effect.promise(() => worker.terminate().then(() => undefined));
     });
+}, Effect.scoped);
 
 const runCaptured = (argv: Array.NonEmptyReadonlyArray<string>, cwd: string, workspaceRoot: string) =>
     run(argv, { cwd, env: withLocalBins(workspaceRoot, cwd) }).pipe(
@@ -144,19 +147,23 @@ const runOxlintBatch = Effect.fnUntraced(function* (tasks: readonly CheckTask[],
     return new Map(results.map(({ task, result }) => [task, result] as const));
 });
 
-const runAttw = Effect.fnUntraced(function* (projectDir: string, workspaceRoot: string, attw: typeof AttwOptions.Type, passthrough: readonly string[]) {
+const runTarballChecks = Effect.fnUntraced(function* (projectDir: string, workspaceRoot: string, hasPublint: boolean, attw: AttwOptions | undefined, passthrough: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
     const tempDir = yield* fs.makeTempDirectoryScoped();
     const packed = yield* runCaptured(packCommand(detectPackageManager(workspaceRoot), tempDir), projectDir, workspaceRoot);
     if (!packed.success) {
-        return packed;
+        return [packed] as const;
     }
     const [tarball] = yield* fs.glob(['*.tgz'], { root: tempDir });
     if (tarball === undefined) {
-        return { success: false, output: `${projectDir}: package manager wrote no tarball` } satisfies SubcheckOutcome;
+        return [{ success: false, output: `${projectDir}: package manager wrote no tarball` } satisfies SubcheckOutcome] as const;
     }
-    const args: Array.NonEmptyReadonlyArray<string> = ['attw', join(tempDir, tarball), ...(attw.profile === undefined ? [] : ['--profile', attw.profile])];
-    return yield* runCaptured(Array.appendAll(args, passthrough), projectDir, workspaceRoot);
+    const archive = join(tempDir, tarball);
+    const checks = [
+        ...(hasPublint ? [runCaptured(Array.appendAll(['publint', 'run', archive, '--strict'] as const, passthrough), projectDir, workspaceRoot)] : []),
+        ...(attw === undefined ? [] : [runCaptured(Array.appendAll(['attw', archive, ...(attw.profile === undefined ? [] : ['--profile', attw.profile])] as const, passthrough), projectDir, workspaceRoot)]),
+    ];
+    return yield* Effect.all(checks, { concurrency: 'unbounded' });
 }, Effect.scoped);
 
 const runTaskSubchecks = Effect.fnUntraced(function* ({ options, project }: CheckTask, workspaceRoot: string) {
@@ -173,8 +180,7 @@ const runTaskSubchecks = Effect.fnUntraced(function* ({ options, project }: Chec
                       return runCaptured(Array.appendAll(command, passthrough), cwd, workspaceRoot);
                   }),
               ]),
-        ...(options.publint ? [Effect.map(runCaptured(Array.appendAll(['publint', '--strict'] as const, passthrough), projectDir, workspaceRoot), Array.of)] : []),
-        ...(options.attw === undefined ? [] : [Effect.map(runAttw(projectDir, workspaceRoot, options.attw, passthrough), Array.of)]),
+        ...(options.publint || options.attw !== undefined ? [runTarballChecks(projectDir, workspaceRoot, options.publint, options.attw, passthrough)] : []),
         ...(options.knip === undefined
             ? []
             : [Effect.map(runCaptured(Array.appendAll(['knip', ...(options.knip.config === undefined ? [] : ['--config', options.knip.config]), ...options.knip.workspaces.flatMap((workspace) => ['--workspace', workspace])] as const, passthrough), workspaceRoot, workspaceRoot), Array.of)]),

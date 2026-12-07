@@ -13,7 +13,7 @@ import type { execute as cargoExecutor } from '#/executors/cargo/executor';
 type CargoWorkspace = Effect.Success<ReturnType<typeof readWorkspace>>;
 type CargoTargetOptions = typeof cargoExecutor.options.Encoded;
 type CargoCommandOption = CargoTargetOptions['commands'][number];
-type PluginContextArg = Parameters<NonNullable<Parameters<typeof createPlugin<typeof Options.Type, Prepared>>[0]['prepare']>>[2];
+type PluginContextArg = Parameters<NonNullable<Parameters<typeof createPlugin<Options, Prepared>>[0]['prepare']>>[2];
 
 interface Prepared {
     readonly byRoot: ReadonlyMap<string, Result.Result<CargoWorkspace, Error>>;
@@ -57,21 +57,23 @@ const CONFIGS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({
-    buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    checkTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    fixTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    testTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    packTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    installTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    attachTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    checkRustTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    fixRustTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradeCargoTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    moduleFilesEnvPrefix: Schema.optionalKey(Schema.NonEmptyString),
-});
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        checkTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        fixTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        testTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        packTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        installTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        attachTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        checkRustTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        fixRustTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradeCargoTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        moduleFilesEnvPrefix: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+) {}
 
 const Metadata = <S extends Schema.Decoder<string>>(WorkspacePath: S) =>
     Schema.fromJsonString(
@@ -585,7 +587,7 @@ const readProjects = (cargo: CargoWorkspace, context: PluginContextArg, memberRo
     };
 };
 
-const prepareWorkspaces = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>, _options: typeof Options.Type, context: PluginContextArg) {
+const prepareWorkspaces = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>, _options: Options, context: PluginContextArg) {
     const { run } = yield* Effect.tryPromise({
         try: () => import('@rasm/process/run'),
         catch: (cause) => new Cause.UnknownError(cause, 'Failed to load @rasm/process/run'),

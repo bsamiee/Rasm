@@ -70,7 +70,23 @@ const patchMarketplaceEntry = (text: string, index: number, url: string) => {
     return applyEdits(withoutSha, modify(withoutSha, ['plugins', index, 'version'], undefined, { formattingOptions }));
 };
 
-const planMarketplaceEdit = Effect.fnUntraced(function* (tree: Tree, marketplacePath: string, pluginName: string | undefined, projectName: string, releaseGroupName: string, releaseTagPattern: string, version: string) {
+const planMarketplaceEdit = Effect.fnUntraced(function* ({
+    tree,
+    marketplacePath,
+    pluginName,
+    projectName,
+    releaseGroupName,
+    releaseTagPattern,
+    version,
+}: {
+    readonly tree: Tree;
+    readonly marketplacePath: string;
+    readonly pluginName: string | undefined;
+    readonly projectName: string;
+    readonly releaseGroupName: string;
+    readonly releaseTagPattern: string;
+    readonly version: string;
+}) {
     const marketplaceText = tree.read(marketplacePath, 'utf-8');
     if (marketplaceText === null || pluginName === undefined) {
         return Option.none<{ readonly file: string; readonly updated: string }>();
@@ -106,7 +122,7 @@ const ClaudeCodeVersionActions = versionActions({
             }),
         );
         const marketplacePath = posix.normalize(normalizePath(options.marketplace ?? DEFAULT_MARKETPLACE)).replaceAll(/^\/+|\/+$/gu, '');
-        const marketplaceEdit = yield* planMarketplaceEdit(tree, marketplacePath, edits[0]?.name, projectGraphNode.name, releaseGroup.name, releaseGroup.releaseTag.pattern, version);
+        const marketplaceEdit = yield* planMarketplaceEdit({ tree, marketplacePath, pluginName: edits[0]?.name, projectName: projectGraphNode.name, releaseGroupName: releaseGroup.name, releaseTagPattern: releaseGroup.releaseTag.pattern, version });
         return [...edits, ...Option.toArray(marketplaceEdit)].map(({ file, updated }) => {
             tree.write(file, updated);
             return `wrote: ${file}`;

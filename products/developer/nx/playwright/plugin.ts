@@ -25,29 +25,33 @@ const WEB_SERVER_ENV = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'h
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({
-    outputPath: Schema.optionalKey(Schema.String),
-    testTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    packTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
-});
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        outputPath: Schema.optionalKey(Schema.String),
+        testTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        packTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+) {}
 
 const PackageManifest = Schema.Struct({
     dependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     devDependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 
-const Target = Schema.Struct({ project: Schema.String, target: Schema.String });
+class Target extends Schema.Opaque<Target>()(Schema.Struct({ project: Schema.String, target: Schema.String })) {}
 
-const Suite = Schema.Struct({
-    name: Schema.String,
-    outputDir: Schema.String,
-    testDir: Schema.String,
-    default: Schema.Boolean,
-    closure: Schema.Array(Schema.String),
-    files: Schema.Array(Schema.String),
-});
+class Suite extends Schema.Opaque<Suite>()(
+    Schema.Struct({
+        name: Schema.String,
+        outputDir: Schema.String,
+        testDir: Schema.String,
+        default: Schema.Boolean,
+        closure: Schema.Array(Schema.String),
+        files: Schema.Array(Schema.String),
+    }),
+) {}
 
 const Reply = Schema.Struct({
     environment: Schema.Array(Schema.String),
@@ -71,7 +75,7 @@ const normalizeOutputTemplate = (raw: string | undefined): string | undefined =>
     return String.isNonEmpty(cleaned) ? cleaned : undefined;
 };
 
-const partitionSuites = (suites: readonly (typeof Suite.Type)[], resolvedOutput: string | undefined, apart: (at: string) => boolean) => {
+const partitionSuites = (suites: readonly Suite[], resolvedOutput: string | undefined, apart: (at: string) => boolean) => {
     const packed = suites.filter(({ files, outputDir }) => files.length > 0 && resolvedOutput !== undefined && isUnder(outputDir, resolvedOutput) && apart(outputDir));
     const reached = new Set(packed.flatMap(Struct.get('closure')));
     const tested = packed.length > 0 ? suites.filter(({ name, default: selectable, files }) => selectable && files.length > 0 && !reached.has(name)) : suites;
@@ -83,9 +87,9 @@ const partitionSuites = (suites: readonly (typeof Suite.Type)[], resolvedOutput:
     return { packed, reached, tested, excludeFromTest, excludeFromPack };
 };
 
-const buildServerDependsOn = (servers: readonly (typeof Target.Type)[]) => Record.collect(Array.groupBy(servers, Struct.get('target')), (target, rows) => ({ projects: Array.dedupe(rows.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }));
+const buildServerDependsOn = (servers: readonly Target[]) => Record.collect(Array.groupBy(servers, Struct.get('target')), (target, rows) => ({ projects: Array.dedupe(rows.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }));
 
-const evaluateConfig = Effect.fnUntraced(function* (file: string, options: typeof Options.Type, context: Context, prepared: Prepared) {
+const evaluateConfig = Effect.fnUntraced(function* (file: string, options: Options, context: Context, prepared: Prepared) {
     const { workspaceRoot, configFiles, exec, targetName, isProject, isContained, input, relativize, readJson, resolveOutput, unregistered } = context;
     const home = posix.dirname(file);
     if (!isProject(home)) {
@@ -122,7 +126,7 @@ const evaluateConfig = Effect.fnUntraced(function* (file: string, options: typeo
     const outputFolders = outputTemplate === undefined ? [] : ['test-results', ...resolved.routes].map((leaf) => posix.join(outputTemplate, leaf));
     const apart = (at: string): boolean => !resolvedFolders.some((folder) => isUnder(at, folder));
     const { packed, reached, tested, excludeFromTest, excludeFromPack } = partitionSuites(suites, resolvedOutput, apart);
-    const command = (chosen: readonly (typeof Suite.Type)[], ...flags: readonly string[]) => ['playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags];
+    const command = (chosen: readonly Suite[], ...flags: readonly string[]) => ['playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags];
     const configInput = yield* evaluate.configInputs({
         workspaceRoot,
         root: home,

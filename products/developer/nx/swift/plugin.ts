@@ -14,7 +14,6 @@ import { analyzer } from '#/analyzer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type PluginOptions = typeof Options.Type;
 type DescribedPackage = ReturnType<typeof describePackage>;
 type RelatedPackages = ReturnType<typeof relatePackages>;
 type RunProcess = (argv: Array.NonEmptyReadonlyArray<string>, options?: { readonly cwd?: string }) => Effect.Effect<{ readonly stdout: string }, Error, ChildProcessSpawner.ChildProcessSpawner>;
@@ -63,7 +62,7 @@ interface AnalyzedContainer {
     readonly located: string | undefined;
 }
 
-type SwiftPluginContext = Parameters<Parameters<typeof createPlugin<PluginOptions>>[0]['nodes']>[2];
+type SwiftPluginContext = Parameters<Parameters<typeof createPlugin<Options, unknown>>[0]['nodes']>[2];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -83,19 +82,21 @@ const MERGE_SPECS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({
-    outputPath: Schema.optionalKey(Schema.NonEmptyString),
-    exportOptions: Schema.optionalKey(Schema.NonEmptyString),
-    buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    checkTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    fixTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    testTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    packTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    installTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    attachTargetName: Schema.optionalKey(Schema.NonEmptyString),
-});
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        outputPath: Schema.optionalKey(Schema.NonEmptyString),
+        exportOptions: Schema.optionalKey(Schema.NonEmptyString),
+        buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        checkTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        fixTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        testTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        packTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        installTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        attachTargetName: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+) {}
 
 const Strings = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 const PackageFiles = Schema.fromJsonString(Schema.Struct({ files: Strings }));
@@ -106,50 +107,52 @@ const Setting = Schema.Struct({
     kind: Schema.Struct({ define: Payload(Schema.String), headerSearchPath: Payload(Schema.String), unsafeFlags: Payload(Strings) }),
 });
 
-const RawSwiftPackage = Schema.Struct({ described: Schema.String, dumped: Schema.String, debug: Schema.String, release: Schema.String });
+class RawSwiftPackage extends Schema.Opaque<RawSwiftPackage>()(Schema.Struct({ described: Schema.String, dumped: Schema.String, debug: Schema.String, release: Schema.String })) {}
 
-const SwiftPackage = Schema.Struct({
-    described: Schema.Struct({
-        name: Schema.String,
-        dependencies: Schema.Array(
-            Schema.Struct({
-                url: Schema.optionalKey(Schema.String),
-                requirement: Schema.optionalKey(Schema.Struct({ range: Schema.Struct({ lower_bound: Schema.SemVerFromString, upper_bound: Schema.SemVerFromString }).pipe(Schema.Array, Schema.optionalKey) })),
-            }),
-        ),
-        targets: Schema.Array(
-            Schema.Struct({
-                name: Schema.String,
-                type: Schema.String,
-                module_type: Schema.String,
-                path: Schema.String,
-                sources: Strings,
-                target_dependencies: Strings,
-                product_dependencies: Strings,
-                resources: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey),
-            }),
-        ),
-        products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
-    }).pipe(Schema.fromJsonString),
-    dumped: Schema.Struct({
-        dependencies: Schema.Array(
-            Schema.Struct({
-                fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
-            }),
-        ),
-        targets: Schema.Array(
-            Schema.Struct({
-                name: Schema.String,
-                exclude: Strings,
-                publicHeadersPath: Schema.optionalKey(Schema.String),
-                settings: Schema.Array(Setting),
-                dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })),
-            }),
-        ),
-    }).pipe(Schema.fromJsonString),
-    debug: Schema.String,
-    release: Schema.String,
-});
+class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
+    Schema.Struct({
+        described: Schema.Struct({
+            name: Schema.String,
+            dependencies: Schema.Array(
+                Schema.Struct({
+                    url: Schema.optionalKey(Schema.String),
+                    requirement: Schema.optionalKey(Schema.Struct({ range: Schema.Struct({ lower_bound: Schema.SemVerFromString, upper_bound: Schema.SemVerFromString }).pipe(Schema.Array, Schema.optionalKey) })),
+                }),
+            ),
+            targets: Schema.Array(
+                Schema.Struct({
+                    name: Schema.String,
+                    type: Schema.String,
+                    module_type: Schema.String,
+                    path: Schema.String,
+                    sources: Strings,
+                    target_dependencies: Strings,
+                    product_dependencies: Strings,
+                    resources: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey),
+                }),
+            ),
+            products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
+        }).pipe(Schema.fromJsonString),
+        dumped: Schema.Struct({
+            dependencies: Schema.Array(
+                Schema.Struct({
+                    fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
+                }),
+            ),
+            targets: Schema.Array(
+                Schema.Struct({
+                    name: Schema.String,
+                    exclude: Strings,
+                    publicHeadersPath: Schema.optionalKey(Schema.String),
+                    settings: Schema.Array(Setting),
+                    dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })),
+                }),
+            ),
+        }).pipe(Schema.fromJsonString),
+        debug: Schema.String,
+        release: Schema.String,
+    }),
+) {}
 
 const Stamp = Schema.fromJsonString(Schema.Struct({ sources: Schema.Array(Schema.String), files: Schema.Record(Schema.String, Schema.String) }));
 
@@ -209,7 +212,7 @@ const pruneExclusions = (inputs: NonNullable<TargetConfiguration['inputs']>, anc
 
 // --- [SWIFT_PACKAGES]
 
-const describePackage = (file: string, { described, dumped, ...bins }: typeof SwiftPackage.Type, published: readonly string[], bundled: readonly string[], builder: { readonly name: string; readonly root: string } | undefined) => {
+const describePackage = (file: string, { described, dumped, ...bins }: SwiftPackage, published: readonly string[], bundled: readonly string[], builder: { readonly name: string; readonly root: string } | undefined) => {
     const folder = dirname(file);
     const { name, root } = builder ?? { name: described.name, root: folder };
     const stated = new Map(dumped.targets.map((target) => [target.name, target] as const));
@@ -284,7 +287,7 @@ const relatePackages = (workspaceRoot: string, packages: readonly DescribedPacka
     };
 };
 
-const buildPackageParts = (local: DescribedPackage, related: RelatedPackages, options: PluginOptions, { executor, targetName, ancestors, resolveOutput }: SwiftPluginContext): readonly ProjectPart[] => {
+const buildPackageParts = (local: DescribedPackage, related: RelatedPackages, options: Options, { executor, targetName, ancestors, resolveOutput }: SwiftPluginContext): readonly ProjectPart[] => {
     const { file, folder, name, root, title, built, products, published, targets, requirements, ...bins } = local;
     const buildTarget = targetName('build');
     const runExecutor = executor('run');
@@ -373,7 +376,9 @@ const buildPackageParts = (local: DescribedPackage, related: RelatedPackages, op
             { verb: 'fix', technology: 'swift', target: { executor: runExecutor, options: lint('--fix', '--warnings-as-errors=-*') } },
         ];
     };
-    const modules = targets.filter((target) => target.type !== 'test' && target.name !== title).map((target) => ({ name: target.name, root: target.at, target, rows: [] as readonly TargetPart[], clean: undefined as CleanPart | undefined }));
+    const modules = targets
+        .filter((target) => target.type !== 'test' && target.name !== title)
+        .map((target): { readonly name: string; readonly root: string; readonly target: typeof target | undefined; readonly rows: readonly TargetPart[]; readonly clean: CleanPart | undefined } => ({ name: target.name, root: target.at, target, rows: [], clean: undefined }));
     return [{ name, root, target: targets.find((target) => target.name === title), rows: packageTargets, clean: packageClean }, ...modules].map(({ target, rows, clean, ...part }): ProjectPart => {
         const [product, plist, entitlements = []] = [target?.product, target?.plist, target?.entitlements];
         const tidy = target !== undefined && target.headers.length > 0 ? tidyTargets(target) : [];
@@ -472,7 +477,7 @@ const containerEdges = ({ root, projects, products }: AnalyzedContainer, { packa
         (left, right) => left.source === right.source && left.target === right.target,
     );
 
-const buildXcodePart = (options: PluginOptions, container: AnalyzedContainer, { packageAt, members, buildMembers }: RelatedPackages, { workspaceRoot, executor, nxExecutor, targetName, isContained, resolveOutput }: SwiftPluginContext): ProjectPart => {
+const buildXcodePart = (options: Options, container: AnalyzedContainer, { packageAt, members, buildMembers }: RelatedPackages, { workspaceRoot, executor, nxExecutor, targetName, isContained, resolveOutput }: SwiftPluginContext): ProjectPart => {
     const { path, schemes, projects, products, file, root, name, built, located } = container;
     const resolvedOutput = options.outputPath === undefined ? undefined : resolveOutput(options.outputPath, root, name);
     const [buildTarget, packTarget, upgradeTarget] = [targetName('build'), targetName('pack'), targetName('upgrade')];
@@ -790,7 +795,7 @@ const emptyJson = () => Effect.succeed('{}');
 
 const readPackagesCached = Effect.fnUntraced(function* (run: RunProcess, workspaceRoot: string, manifests: readonly string[], installed: readonly string[], toolchains: Option.Option<string>) {
     const fs = yield* FileSystem.FileSystem;
-    const cache = new PluginCache<{ readonly stamp: string; readonly raw: typeof RawSwiftPackage.Type }>(join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'rasm-nx-swift-packages.hash'));
+    const cache = new PluginCache<{ readonly stamp: string; readonly raw: RawSwiftPackage }>(join(workspaceDataDirectoryForWorkspace(workspaceRoot), 'rasm-nx-swift-packages.hash'));
     const envGeneration = getDaemonClientEnvGeneration();
     const installedStamp = hashObject([...installed.map((at) => [at, hashFile(at)]), ['TOOLCHAINS', Option.getOrNull(toolchains)]]);
     const sourceHashes = yield* Effect.tryPromise({
@@ -878,7 +883,7 @@ const findProducers = (projects: Readonly<Record<string, ProjectConfiguration>>)
 
 // --- [PREPARE]
 
-const prepareWorkspace = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>, options: PluginOptions, context: SwiftPluginContext) {
+const prepareWorkspace = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>, options: Options, context: SwiftPluginContext) {
     if (platform !== 'darwin') {
         return {
             byFile: new Map(missed.map((file) => [file, { projects: {}, edges: Array.empty<RawProjectGraphDependency>(), sources: [escapeGlob(file)], installed: Array.empty<string>(), environment: Array.empty<string>(), warnings: Array.empty<string>() }] as const)),
@@ -1076,7 +1081,7 @@ const base = createPlugin({
     },
 });
 
-const plugin: NxPlugin<PluginOptions> = {
+const plugin: NxPlugin<Options> = {
     ...base,
     createDependencies: (options, context) => Promise.resolve(base.createDependencies?.(options, context) ?? []).then((edges) => [...edges, ...findProducers(context.projects)]),
 };

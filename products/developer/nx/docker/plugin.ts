@@ -21,34 +21,38 @@ const DEFAULT_TAG = 'docker';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({
-    clients: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
-    tag: Schema.optionalKey(Schema.NonEmptyString),
-    memory: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-    disk: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-    installTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradeDockerTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
-});
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        clients: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey),
+        tag: Schema.optionalKey(Schema.NonEmptyString),
+        memory: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+        disk: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+        installTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradeDockerTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+) {}
 
-const PackageManifest = Schema.Struct({
-    dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-    devDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-    nx: Schema.optionalKey(
-        Schema.Struct({
-            metadata: Schema.optionalKey(
-                Schema.Struct({
-                    docker: Schema.optionalKey(
-                        Schema.Struct({
-                            images: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-                        }),
-                    ),
-                }),
-            ),
-        }),
-    ),
-});
+class PackageManifest extends Schema.Opaque<PackageManifest>()(
+    Schema.Struct({
+        dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        devDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        nx: Schema.optionalKey(
+            Schema.Struct({
+                metadata: Schema.optionalKey(
+                    Schema.Struct({
+                        docker: Schema.optionalKey(
+                            Schema.Struct({
+                                images: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+                            }),
+                        ),
+                    }),
+                ),
+            }),
+        ),
+    }),
+) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -64,7 +68,7 @@ const dockerfileGlobs = (root: string): readonly string[] => {
 
 const readEnv = (name: string) => Option.fromNullishOr(env[name]).pipe(Option.filter(String.isNonEmpty));
 
-const buildEngineProject = (workspaceRoot: string, relativize: (at: string) => string, isContained: (rel: string) => boolean, options: typeof Options.Type) => {
+const buildEngineProject = (workspaceRoot: string, relativize: (at: string) => string, isContained: (rel: string) => boolean, options: Options) => {
     const flags = [...(options.memory === undefined ? [] : [`--memory ${options.memory} `]), ...(options.disk === undefined ? [] : [`--disk ${options.disk} `])].join('');
     const start = (args: string) =>
         `mkdir -p "$COLIMA_HOME" && { colima status > /dev/null 2>&1 || { colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${flags}--cpus "$(c=$(getconf _NPROCESSORS_ONLN); [ "$c" -gt 1 ] && echo $((c / 2)) || echo 1)"${args} && colima update && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'; }; }`;
@@ -130,9 +134,9 @@ const buildUpgradeRow = (upgradeExecutor: string, hasImages: boolean, dockerfile
     } satisfies TargetConfiguration,
 });
 
-const inspectPackageManifest = (file: string, options: typeof Options.Type, workspaceRoot: string, readJson: <A>(at: string, schema: Schema.Decoder<A, never>) => Option.Option<A>, upgradeExecutor: string, prepared: Prepared) => {
+const inspectPackageManifest = (file: string, options: Options, workspaceRoot: string, readJson: <A>(at: string, schema: Schema.Decoder<A, never>) => Option.Option<A>, upgradeExecutor: string, prepared: Prepared) => {
     const root = posix.dirname(file);
-    const parsed = Option.getOrElse(readJson(file, PackageManifest), (): typeof PackageManifest.Type => ({}));
+    const parsed = Option.getOrElse(readJson(file, PackageManifest), (): PackageManifest => ({}));
     const names = Record.keys({ ...parsed.dependencies, ...parsed.devDependencies });
     const resolveModule = Option.liftThrowable(readModulePackageJson);
     const resolvedModules = Array.getSomes(names.map((name) => resolveModule(name, [join(workspaceRoot, root)])));

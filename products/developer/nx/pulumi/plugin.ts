@@ -8,7 +8,7 @@ import { Array, Cause, Effect, FileSystem, Option, Order, Predicate, Record, Sch
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type PluginContext = Parameters<NonNullable<Parameters<typeof createPlugin<typeof Options.Type>>[0]['nodes']>>[2];
+type PluginContext = Parameters<NonNullable<Parameters<typeof createPlugin<Options, unknown>>[0]['nodes']>>[2];
 type ClosureInspection = Effect.Success<ReturnType<typeof inspectClosure>>;
 type ProgramInfo = Effect.Success<ReturnType<typeof analyzeProgram>>;
 
@@ -28,16 +28,18 @@ const RUN_CONFIGURATIONS = { release: { args: '--production' }, converged: { arg
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({
-    codegenTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    installTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    deployTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    dryRunTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradePulumiTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
-});
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        codegenTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        installTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        deployTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        dryRunTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradePulumiTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+) {}
 
 const Package = Schema.Struct({
     source: Schema.NonEmptyString,
@@ -45,10 +47,12 @@ const Package = Schema.Struct({
     parameters: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 
-const Hosts = Schema.Struct({
-    config: Schema.NonEmptyString,
-    buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
-});
+class Hosts extends Schema.Opaque<Hosts>()(
+    Schema.Struct({
+        config: Schema.NonEmptyString,
+        buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+) {}
 
 const PulumiMetadata = Schema.Struct({
     hosts: Schema.optionalKey(Hosts),
@@ -98,7 +102,23 @@ const resolveConditionTarget = (target: unknown): string | undefined => {
 
 const resolveExportEntry = (exportsField: unknown, mainField: string | undefined): string | undefined => resolveConditionTarget(Predicate.isObject(exportsField) && '.' in exportsField ? exportsField['.'] : exportsField) ?? mainField;
 
-const inspectClosure = Effect.fnUntraced(function* (workspaceRoot: string, entry: string, root: string, input: 'production' | 'default', codegen: string, seedPackages: readonly string[], task: Readonly<Record<string, unknown>>) {
+const inspectClosure = Effect.fnUntraced(function* ({
+    workspaceRoot,
+    entry,
+    root,
+    input,
+    codegen,
+    seedPackages,
+    task,
+}: {
+    readonly workspaceRoot: string;
+    readonly entry: string;
+    readonly root: string;
+    readonly input: 'production' | 'default';
+    readonly codegen: string;
+    readonly seedPackages: readonly string[];
+    readonly task: Readonly<Record<string, unknown>>;
+}) {
     const closure = yield* evaluate(WORKER_PATH, workspaceRoot, entry, ClosureReply, task);
     const found = evaluate.findPackages(workspaceRoot, entry, seedPackages, closure.loaded);
     const packages = Array.dedupe([...closure.packages, ...found.packages]);
@@ -131,10 +151,18 @@ const readManifest = Effect.fnUntraced(function* (workspaceRoot: string, file: s
 
 const analyzeProgram = Effect.fnUntraced(function* (manifest: Effect.Success<ReturnType<typeof readManifest>>, workspaceRoot: string, workspacePackages: Readonly<Record<string, { readonly root: string; readonly entry?: string | undefined }>>, codegenName: string, input: 'production' | 'default') {
     const entry = posix.join(manifest.root, manifest.commands[0] ?? '');
-    const inspected = yield* inspectClosure(workspaceRoot, entry, manifest.root, input, codegenName, ['@pulumi/pulumi'], {
-        projectRoot: join(workspaceRoot, manifest.root),
-        sdksRoot: join(workspaceRoot, manifest.root, 'sdks'),
-        workspacePackages,
+    const inspected = yield* inspectClosure({
+        workspaceRoot,
+        entry,
+        root: manifest.root,
+        input,
+        codegen: codegenName,
+        seedPackages: ['@pulumi/pulumi'],
+        task: {
+            projectRoot: join(workspaceRoot, manifest.root),
+            sdksRoot: join(workspaceRoot, manifest.root, 'sdks'),
+            workspacePackages,
+        },
     });
     const declaredCompilers = COMPILER_PACKAGES.filter((pkg) => pkg in manifest.deps);
     return {
@@ -273,7 +301,7 @@ const preparePrograms = Effect.fnUntraced(function* (missed: Array.NonEmptyReado
     const programManifests = manifests.filter(({ deps, commands }) => '@pulumi/pulumi' in deps && commands.length === 1);
     const programs = yield* Effect.forEach(programManifests, (manifest) => analyzeProgram(manifest, workspaceRoot, workspacePackages, codegenName, input(manifest.root)), { concurrency: 'unbounded' });
     const programsByFile = new Map(programs.map((program) => [program.file, program] as const));
-    const hostingPrograms = programs.filter((program): program is ProgramInfo & { readonly hosts: typeof Hosts.Type } => program.hosts !== undefined);
+    const hostingPrograms = programs.filter((program): program is ProgramInfo & { readonly hosts: Hosts } => program.hosts !== undefined);
     const hostConfigGlobs = hostingPrograms.map(({ hosts }) => `**/${escapeGlob(hosts.config)}`);
     const hostMatches =
         hostConfigGlobs.length === 0
@@ -293,7 +321,7 @@ const preparePrograms = Effect.fnUntraced(function* (missed: Array.NonEmptyReado
     const hostedEntries = yield* Effect.forEach(
         hostedPairs,
         Effect.fnUntraced(function* ({ file, root, configFile, program }) {
-            const inspected = yield* inspectClosure(workspaceRoot, configFile, root, input(root), codegenName, [], { projectRoot: join(workspaceRoot, root), workspacePackages });
+            const inspected = yield* inspectClosure({ workspaceRoot, entry: configFile, root, input: input(root), codegen: codegenName, seedPackages: [], task: { projectRoot: join(workspaceRoot, root), workspacePackages } });
             return [file, { configFile, program, ...inspected } satisfies HostInfo] as const;
         }),
         { concurrency: 'unbounded' },

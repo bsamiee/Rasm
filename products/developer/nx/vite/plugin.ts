@@ -21,10 +21,12 @@ const Options = Schema.Struct({
     cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
 });
 
-const ServerEndpoint = Schema.Struct({
-    port: Schema.Int,
-    host: Schema.optionalKey(Schema.String),
-});
+class ServerEndpoint extends Schema.Opaque<ServerEndpoint>()(
+    Schema.Struct({
+        port: Schema.Int,
+        host: Schema.optionalKey(Schema.String),
+    }),
+) {}
 
 const Reply = Schema.Struct({
     page: Schema.String,
@@ -53,7 +55,7 @@ const WORKER = fileURLToPath(WORKER_URL);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readyWhenFor = (signals: boolean, endpoint: typeof ServerEndpoint.Type): NonNullable<TargetConfiguration['readyWhen']> => {
+const readyWhenFor = (signals: boolean, endpoint: ServerEndpoint): NonNullable<TargetConfiguration['readyWhen']> => {
     if (signals) {
         return { signal: true };
     }

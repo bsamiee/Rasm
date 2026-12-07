@@ -12,8 +12,7 @@ import which from 'which';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Node = typeof Node.Type;
-type PluginContext = Parameters<Parameters<typeof createPlugin<typeof Options.Type>>[0]['nodes']>[2];
+type PluginContext = Parameters<Parameters<typeof createPlugin<Options, unknown>>[0]['nodes']>[2];
 
 interface YakInfo {
     readonly name: string;
@@ -37,30 +36,32 @@ const HOST_ENV = ['PATH', 'DOTNET_ROOT', 'DOTNET_MULTILEVEL_LOOKUP', 'NX_DOTNET_
 
 const EnvVarName = Schema.NonEmptyString.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/u));
 
-const Options = Schema.Struct({
-    ...Struct.Record(
-        [
-            'buildTargetName',
-            'checkTargetName',
-            'fixTargetName',
-            'testTargetName',
-            'testHostTargetName',
-            'benchTargetName',
-            'packTargetName',
-            'installTargetName',
-            'cleanTargetName',
-            'attachTargetName',
-            'checkDotnetTargetName',
-            'upgradeTargetName',
-            'upgradeDotnetTargetName',
-            'formatTempDir',
-            'yakOutputPath',
-            'yakSource',
-        ],
-        Schema.optionalKey(Schema.NonEmptyString),
-    ),
-    ...Struct.Record(['yakCredential', 'nugetCredential'], Schema.optionalKey(EnvVarName)),
-});
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        ...Struct.Record(
+            [
+                'buildTargetName',
+                'checkTargetName',
+                'fixTargetName',
+                'testTargetName',
+                'testHostTargetName',
+                'benchTargetName',
+                'packTargetName',
+                'installTargetName',
+                'cleanTargetName',
+                'attachTargetName',
+                'checkDotnetTargetName',
+                'upgradeTargetName',
+                'upgradeDotnetTargetName',
+                'formatTempDir',
+                'yakOutputPath',
+                'yakSource',
+            ],
+            Schema.optionalKey(Schema.NonEmptyString),
+        ),
+        ...Struct.Record(['yakCredential', 'nugetCredential'], Schema.optionalKey(EnvVarName)),
+    }),
+) {}
 
 const Mode = Schema.Struct({
     configuration: Schema.String,
@@ -71,36 +72,38 @@ const Mode = Schema.Struct({
     testFrameworks: Schema.Array(Schema.String),
 });
 
-const Node = Schema.Struct({
-    file: Schema.String,
-    name: Schema.String,
-    projectType: Schema.Literals(['application', 'library']),
-    language: Schema.String,
-    platform: Schema.String,
-    frameworks: Schema.Array(Schema.String),
-    test: Schema.Boolean,
-    testHost: Schema.NullOr(Schema.String),
-    benchmarks: Schema.Array(Schema.String),
-    packable: Schema.Boolean,
-    publishable: Schema.Boolean,
-    versioned: Schema.Boolean,
-    evaluated: Mode,
-    declared: Schema.Array(Mode),
-    references: Schema.Array(Schema.Struct({ root: Schema.String, declared: Schema.String, linked: Schema.Boolean })),
-    inputs: Schema.Array(Schema.String),
-    testInputs: Schema.Array(Schema.String),
-    bases: Schema.Array(Schema.String),
-    packages: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, hash: Schema.String, direct: Schema.Boolean, dependencies: Schema.Array(Schema.String) })),
-    locks: Schema.Array(Schema.String),
-    restored: Schema.Array(Schema.String),
-    assetsFile: Schema.String,
-    testResults: Schema.String,
-    platforms: Schema.Array(Schema.String),
-    implicit: Schema.Array(Schema.String),
-    environment: Schema.Array(Schema.String),
-    runtime: Schema.Array(Schema.String),
-    releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
-});
+class Node extends Schema.Opaque<Node>()(
+    Schema.Struct({
+        file: Schema.String,
+        name: Schema.String,
+        projectType: Schema.Literals(['application', 'library']),
+        language: Schema.String,
+        platform: Schema.String,
+        frameworks: Schema.Array(Schema.String),
+        test: Schema.Boolean,
+        testHost: Schema.NullOr(Schema.String),
+        benchmarks: Schema.Array(Schema.String),
+        packable: Schema.Boolean,
+        publishable: Schema.Boolean,
+        versioned: Schema.Boolean,
+        evaluated: Mode,
+        declared: Schema.Array(Mode),
+        references: Schema.Array(Schema.Struct({ root: Schema.String, declared: Schema.String, linked: Schema.Boolean })),
+        inputs: Schema.Array(Schema.String),
+        testInputs: Schema.Array(Schema.String),
+        bases: Schema.Array(Schema.String),
+        packages: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, hash: Schema.String, direct: Schema.Boolean, dependencies: Schema.Array(Schema.String) })),
+        locks: Schema.Array(Schema.String),
+        restored: Schema.Array(Schema.String),
+        assetsFile: Schema.String,
+        testResults: Schema.String,
+        platforms: Schema.Array(Schema.String),
+        implicit: Schema.Array(Schema.String),
+        environment: Schema.Array(Schema.String),
+        runtime: Schema.Array(Schema.String),
+        releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
+    }),
+) {}
 
 const Report = Schema.fromJsonString(
     Schema.Struct({
@@ -321,7 +324,25 @@ const buildNodeEdges = (node: Node, rootsByName: ReadonlyMap<string, string>): r
     ];
 };
 
-const inferTargets = (node: Node, closure: readonly Node[], yak: YakInfo | undefined, platforms: Option.Option<readonly NodeJS.Platform[]>, versioned: boolean, replay: NonNullable<TargetConfiguration['inputs']>, options: typeof Options.Type, context: PluginContext) => {
+const inferTargets = ({
+    node,
+    closure,
+    yak,
+    platforms,
+    versioned,
+    replay,
+    options,
+    context,
+}: {
+    readonly node: Node;
+    readonly closure: readonly Node[];
+    readonly yak: YakInfo | undefined;
+    readonly platforms: Option.Option<readonly NodeJS.Platform[]>;
+    readonly versioned: boolean;
+    readonly replay: NonNullable<TargetConfiguration['inputs']>;
+    readonly options: Options;
+    readonly context: PluginContext;
+}) => {
     const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
     const root = posix.dirname(node.file);
     const verb = node.publishable ? 'publish' : 'build';
@@ -357,7 +378,7 @@ const inferTargets = (node: Node, closure: readonly Node[], yak: YakInfo | undef
     });
     const selections = node.frameworks.length > 1 ? node.frameworks.map((framework) => ['--framework', framework] as const) : [[] as const];
     const formatEnv = options.formatTempDir === undefined ? undefined : { TMPDIR: options.formatTempDir };
-    const formatPrep = options.formatTempDir === undefined ? [] : [{ command: ['node', '-e', 'require("node:fs").mkdirSync(process.argv[1], { recursive: true })', options.formatTempDir] as Array.NonEmptyReadonlyArray<string>, forwardAllArgs: false }];
+    const formatPrep = options.formatTempDir === undefined ? [] : [{ command: Array.make('node', '-e', 'require("node:fs").mkdirSync(process.argv[1], { recursive: true })', options.formatTempDir), forwardAllArgs: false }];
     const formatInputs = readInputs(inputs, 'default', '^default');
     const configuredYakDir = UndefinedOr.map(options.yakOutputPath, (at) => context.resolveOutput(at, root, node.name));
     const packDir = (mode: Node['evaluated']) => configuredYakDir ?? (mode.packed === '' ? root : mode.packed);
@@ -578,7 +599,7 @@ const plugin = createPlugin({
             const cleanPatterns = Array.dedupe([...node.bases, ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
             const closure = reach(data.references, index);
             const releases = reach(data.unreleased, index).flatMap(({ releases: tracking }) => Array.fromNullishOr(tracking));
-            const targets = inferTargets(node, closure, yak, platforms, versioned, data.replay, options, context);
+            const targets = inferTargets({ node, closure, yak, platforms, versioned, replay: data.replay, options, context });
             const externalNodes = Record.fromIterableWith(node.packages, (reference): readonly [string, ProjectGraphExternalNode] => [formatExternalName(reference), { type: 'nuget', name: formatExternalName(reference), data: { version: reference.version, packageName: reference.id, hash: reference.hash } }]);
             const literalSources = [file, ...data.evaluated, ...node.locks, ...closure.flatMap((each) => [each.file, posix.join(posix.dirname(each.file), 'manifest.yml')]), ...data.absentProbed].map(escapeGlob);
             const sources = Array.dedupe([CONFIG_GLOB, ...literalSources, ...data.analyzerSources]);

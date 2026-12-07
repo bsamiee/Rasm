@@ -91,11 +91,13 @@ const execute = executor.batch(
                     const output = Result.merge(built);
                     const unattributed = Result.isFailure(built) && projects.every((project) => outcomes[project]?.success === true);
                     const batchOutput = batchErrors || (unattributed ? output : '');
-                    return Array.zipWith(group, projects, ({ id: task }, project) => {
-                        const outcome = outcomes[project];
-                        const result = String.isNonEmpty(batchOutput) ? { ...outcome, success: false, terminalOutput: [outcome?.terminalOutput ?? '', batchOutput].filter(String.isNonEmpty).join('\n') } : (outcome ?? { success: false, terminalOutput: output });
-                        return { task, result };
-                    });
+                    return Iterator.zip([group, projects])
+                        .map(([{ id: task }, project]) => {
+                            const outcome = outcomes[project];
+                            const result = String.isNonEmpty(batchOutput) ? { ...outcome, success: false, terminalOutput: [outcome?.terminalOutput ?? '', batchOutput].filter(String.isNonEmpty).join('\n') } : (outcome ?? { success: false, terminalOutput: output });
+                            return { task, result };
+                        })
+                        .toArray();
                 }, Effect.scoped),
             ),
             Stream.flattenIterable,

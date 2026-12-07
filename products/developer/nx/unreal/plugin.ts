@@ -27,7 +27,7 @@ interface PluginItem {
     readonly version?: string;
     readonly engineVersion?: string;
     readonly references: typeof References.Type;
-    readonly modules: readonly (typeof ModuleManifest.Type)[];
+    readonly modules: readonly ModuleManifest[];
     readonly packages: (typeof PluginManifest.Type)['nx']['packages'];
 }
 
@@ -68,12 +68,14 @@ const ProjectManifest = Schema.fromJsonString(
     }),
 );
 
-const ModuleManifest = Schema.Struct({
-    Name: Schema.String,
-    Type: Schema.optionalKey(Schema.String),
-    PlatformAllowList: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    PlatformDenyList: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-});
+class ModuleManifest extends Schema.Opaque<ModuleManifest>()(
+    Schema.Struct({
+        Name: Schema.String,
+        Type: Schema.optionalKey(Schema.String),
+        PlatformAllowList: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+        PlatformDenyList: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+    }),
+) {}
 
 const PluginManifest = Schema.fromJsonString(
     Schema.Struct({

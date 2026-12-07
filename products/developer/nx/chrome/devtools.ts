@@ -2,20 +2,6 @@ import { run } from '@rasm/process/run';
 import { Array, Cause, Duration, Effect, Option, Schema, Struct } from 'effect';
 import { Chrome } from '#/manifest';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Control {
-    readonly id: string;
-    readonly role: string;
-    readonly name?: string;
-    readonly value?: string | number;
-    readonly url?: string;
-    readonly checked?: boolean;
-    readonly required?: boolean;
-    readonly modal?: boolean;
-    readonly children?: readonly Control[];
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEVCONSOLE = new URLPattern({ pathname: '/webstore/devconsole/:publisher{/:item([a-p]{32})}?{/edit/:tab}?' });
@@ -25,17 +11,19 @@ const EXPANDED = '[role=combobox][aria-expanded=true]';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Control: Schema.Codec<Control> = Schema.Struct({
-    id: Schema.String,
-    role: Schema.String,
-    name: Schema.optionalKey(Schema.String),
-    value: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
-    url: Schema.optionalKey(Schema.String),
-    checked: Schema.optionalKey(Schema.Boolean),
-    required: Schema.optionalKey(Schema.Boolean),
-    modal: Schema.optionalKey(Schema.Boolean),
-    children: Schema.suspend((): Schema.Codec<Control> => Control).pipe(Schema.Array, Schema.optionalKey),
-});
+class Control extends Schema.Opaque<Control>()(
+    Schema.Struct({
+        id: Schema.String,
+        role: Schema.String,
+        name: Schema.optionalKey(Schema.String),
+        value: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
+        url: Schema.optionalKey(Schema.String),
+        checked: Schema.optionalKey(Schema.Boolean),
+        required: Schema.optionalKey(Schema.Boolean),
+        modal: Schema.optionalKey(Schema.Boolean),
+        children: Schema.suspend((): Schema.Codec<Control> => Control).pipe(Schema.Array, Schema.optionalKey),
+    }),
+) {}
 
 const Answer = Schema.fromJsonString(
     Schema.Struct({
@@ -47,7 +35,7 @@ const Answer = Schema.fromJsonString(
 );
 
 const Header = Schema.TemplateLiteralParser(['Status: ', Schema.String]);
-const Want = Schema.Struct({ kind: Schema.Literals(['said', 'present', 'absent', 'item']), value: Schema.String });
+class Want extends Schema.Opaque<Want>()(Schema.Struct({ kind: Schema.Literals(['said', 'present', 'absent', 'item']), value: Schema.String })) {}
 const Settling = Schema.Tuple([Want, Schema.String]).pipe(Schema.fromJsonString);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,7 +46,7 @@ const alarms = () =>
         .map((node) => node.textContent.trim())
         .filter((text) => text.length > 0);
 
-const settle = (raised: typeof alarms, want: typeof Want.Type, key: string) => {
+const settle = (raised: typeof alarms, want: Want, key: string) => {
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     const before = raised();
     const showing = () => new Set([...document.querySelectorAll('[role=status], [aria-live]')].filter((node) => node.textContent.trim() === want.value));
@@ -120,14 +108,14 @@ const named = (page: string, role: string, name: string) =>
         ),
     );
 
-const act = Effect.fnUntraced(function* (page: string, want: typeof Want.Type, trigger: ReturnType<typeof call>) {
+const act = Effect.fnUntraced(function* (page: string, want: Want, trigger: ReturnType<typeof call>) {
     const settling = yield* Schema.encodeEffect(Settling)([want, settle.name]);
     yield* call('evaluate_script', `() => (${settle.toString()})(${alarms.toString()}, ...${settling})`, '--pageId', page, '--waitForStableDom', 'false');
     yield* trigger;
     return yield* call('evaluate_script', `() => ((_, key) => Reflect.get(globalThis, Symbol.for(key)))(...${settling})`, '--pageId', page, '--waitForStableDom', 'false');
 });
 
-const press = (page: string, role: string, name: string, want?: typeof Want.Type) => Effect.flatMap(named(page, role, name), ({ id }) => (want === undefined ? call('click', page, id) : act(page, want, call('click', page, id))));
+const press = (page: string, role: string, name: string, want?: Want) => Effect.flatMap(named(page, role, name), ({ id }) => (want === undefined ? call('click', page, id) : act(page, want, call('click', page, id))));
 
 const fill = (page: string, name: string, value: string) => Effect.flatMap(named(page, 'textbox', name), ({ id }) => call('fill', page, id, value));
 

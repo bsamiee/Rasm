@@ -13,10 +13,12 @@ const MANIFEST = 'Cargo.toml';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({
-    workspace: Schema.optionalKey(Schema.NonEmptyString),
-    registry: Schema.optionalKey(Schema.NonEmptyString),
-});
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        workspace: Schema.optionalKey(Schema.NonEmptyString),
+        registry: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+) {}
 
 const DependencyRow = Schema.Union([
     Schema.String,
@@ -135,7 +137,7 @@ const writePatched = (tree: Tree, edits: readonly { readonly file: string; reado
         return [`Updated ${file}`];
     }).flat();
 
-const readCrate = Effect.fnUntraced(function* (tree: Tree, file: string, root: string, { workspace = file, registry }: typeof Options.Type) {
+const readCrate = Effect.fnUntraced(function* (tree: Tree, file: string, root: string, { workspace = file, registry }: Options) {
     const own = yield* readManifest(tree, file, root);
     const shared = workspace === file ? own : yield* readManifest(tree, workspace, posix.dirname(workspace));
     const version = own.crate?.version ?? '0.0.0';

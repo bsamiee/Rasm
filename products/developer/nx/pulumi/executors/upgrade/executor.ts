@@ -31,7 +31,7 @@ const ManifestMetadata = Schema.fromJsonString(
 
 const Provider = Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^/]+\/)?[^/]+\/[^/]+$/u)), Schema.String]);
 const Discovery = Schema.Struct({ 'providers.v1': Schema.String });
-const Asset = Schema.Struct({ name: Schema.String, url: Schema.String, digest: Schema.String });
+class Asset extends Schema.Opaque<Asset>()(Schema.Struct({ name: Schema.String, url: Schema.String, digest: Schema.String })) {}
 const Listing = Schema.Struct({
     versions: Schema.Array(
         Schema.Struct({
@@ -59,7 +59,7 @@ const execute = executor(Options, function* ({ dryRun }, { project, root }) {
             path: ['assets', key],
             from,
             subject,
-            edits: (to: string, files: readonly (typeof Asset.Type)[]) => files.filter((other) => other.name === name.replaceAll(from, to)).flatMap(({ url, digest }) => Record.toEntries({ url, digest })),
+            edits: (to: string, files: readonly Asset[]) => files.filter((other) => other.name === name.replaceAll(from, to)).flatMap(({ url, digest }) => Record.toEntries({ url, digest })),
         })),
     ].map((pin) => ({
         ...pin,

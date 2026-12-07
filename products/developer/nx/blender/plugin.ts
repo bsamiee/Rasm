@@ -66,7 +66,25 @@ const caseModes = (files: readonly string[]) => {
     };
 };
 
-const suiteTargets = (executor: string, manifestFile: string, workspaceRoot: string, packTarget: string, dependsOn: NonNullable<TargetConfiguration['dependsOn']>, testSupport: string, artifactsPath: string | undefined, modes: ReturnType<typeof caseModes>) => {
+const suiteTargets = ({
+    executor,
+    manifestFile,
+    workspaceRoot,
+    packTarget,
+    dependsOn,
+    testSupport,
+    artifactsPath,
+    modes,
+}: {
+    readonly executor: string;
+    readonly manifestFile: string;
+    readonly workspaceRoot: string;
+    readonly packTarget: string;
+    readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']>;
+    readonly testSupport: string;
+    readonly artifactsPath: string | undefined;
+    readonly modes: ReturnType<typeof caseModes>;
+}) => {
     const inputs: NonNullable<TargetConfiguration['inputs']> = [
         'default',
         { dependentTasksOutputFiles: ARCHIVE_OUTPUTS },
@@ -233,7 +251,7 @@ const plugin = createPlugin({
                     },
                 } satisfies TargetConfiguration,
             },
-            ...(isProbe && ownerWorkspace !== undefined && testSupport !== undefined ? suiteTargets(executor('test-host'), file, ownerWorkspace.root, packTarget, [packTarget], testSupport, options.artifactsPath, ownModes) : []),
+            ...(isProbe && ownerWorkspace !== undefined && testSupport !== undefined ? suiteTargets({ executor: executor('test-host'), manifestFile: file, workspaceRoot: ownerWorkspace.root, packTarget, dependsOn: [packTarget], testSupport, artifactsPath: options.artifactsPath, modes: ownModes }) : []),
             ...(isProbe
                 ? []
                 : [
@@ -283,7 +301,7 @@ const plugin = createPlugin({
                                   name: prepared.projectNames.get(suiteDir) ?? `${parsed.id}-tests`,
                                   implicitDependencies: [ownerRef],
                                   ...(platforms !== undefined && { metadata: { platforms } }),
-                                  targets: suiteTargets(executor('test-host'), file, suiteWorkspace.root, packTarget, [{ projects: [ownerRef], target: packTarget }], testSupport, options.artifactsPath, modes),
+                                  targets: suiteTargets({ executor: executor('test-host'), manifestFile: file, workspaceRoot: suiteWorkspace.root, packTarget, dependsOn: [{ projects: [ownerRef], target: packTarget }], testSupport, artifactsPath: options.artifactsPath, modes }),
                               },
                           ];
                       },

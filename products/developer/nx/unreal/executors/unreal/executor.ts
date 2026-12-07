@@ -40,7 +40,7 @@ const PluginPackages = Schema.fromJsonString(
         }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({ packages: {} }))),
     }),
 );
-const Filter = Schema.Struct({ FilterPlugin: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
+class Filter extends Schema.Opaque<Filter>()(Schema.Struct({ FilterPlugin: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,7 +55,7 @@ const listCrashesUnder = Effect.fnUntraced(function* (at: string) {
     return (yield* fs.glob('Crashes/*', { root: at })).map((entry) => join(at, entry));
 });
 
-const checkFabRules = ({ FabURL, Modules }: typeof FabManifest.Type, dependencies: readonly string[], packages: readonly string[], code: readonly { readonly file: string; readonly text: string }[], archived: readonly string[], { FilterPlugin }: typeof Filter.Type) => {
+const checkFabRules = ({ FabURL, Modules }: typeof FabManifest.Type, dependencies: readonly string[], packages: readonly string[], code: readonly { readonly file: string; readonly text: string }[], archived: readonly string[], { FilterPlugin }: Filter) => {
     const segments = archived.map((file) => file.split('/'));
     const names = segments.filter(([, folder, nested]) => !(folder === 'Source' && nested === 'ThirdParty')).flat();
     return [
@@ -105,7 +105,29 @@ const installNativePackage = Effect.fnUntraced(function* (root: string, projectR
     yield* fs.writeFileString(join(prefix, '.gitignore'), '*\n');
 });
 
-const evaluateFabArchiveEntries = Effect.fnUntraced(function* (root: string, descriptor: string, folder: string, base: string, name: string, text: string, builds: string, packages: Readonly<Record<string, unknown>>, dependencies: readonly string[], engines: readonly Effect.Success<ReturnType<typeof engine>>[]) {
+const evaluateFabArchiveEntries = Effect.fnUntraced(function* ({
+    root,
+    descriptor,
+    folder,
+    base,
+    name,
+    text,
+    builds,
+    packages,
+    dependencies,
+    engines,
+}: {
+    readonly root: string;
+    readonly descriptor: string;
+    readonly folder: string;
+    readonly base: string;
+    readonly name: string;
+    readonly text: string;
+    readonly builds: string;
+    readonly packages: Readonly<Record<string, unknown>>;
+    readonly dependencies: readonly string[];
+    readonly engines: readonly Effect.Success<ReturnType<typeof engine>>[];
+}) {
     const fs = yield* FileSystem.FileSystem;
     const descriptorDir = posix.dirname(descriptor);
     const descriptorGlob = descriptorDir === '.' ? '**' : posix.join(escapeGlob(descriptorDir), '**');
@@ -232,7 +254,7 @@ const execute = executor(
             );
         }
         if (checkFab === true || archive !== undefined) {
-            const evaluated = yield* evaluateFabArchiveEntries(root, descriptor, folder, base, name, text, builds, packages, dependencies, engines);
+            const evaluated = yield* evaluateFabArchiveEntries({ root, descriptor, folder, base, name, text, builds, packages, dependencies, engines });
             const firstViolation = evaluated.find(({ findings }) => findings.length > 0);
             if (firstViolation !== undefined) {
                 return yield* new Cause.UnknownError(firstViolation.findings, `${descriptor} fails Fab store checks:\n${firstViolation.findings.join('\n')}`);

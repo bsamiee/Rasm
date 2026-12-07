@@ -18,16 +18,18 @@ const YAK_PLAIN_VERSION = /^(?<bom>\uFEFF?)(?<prefix>version:[ \t]*)(?<value>[^#
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ManifestOptions = Schema.Struct({
-    manifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-    releases: Schema.Array(Schema.Struct({ shipped: Schema.NonEmptyString, unshipped: Schema.NonEmptyString })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-    yak: Schema.optionalKey(
-        Schema.Struct({
-            name: Schema.NonEmptyString,
-            source: Schema.optionalKey(Schema.NonEmptyString),
-        }),
-    ),
-});
+class ManifestOptions extends Schema.Opaque<ManifestOptions>()(
+    Schema.Struct({
+        manifests: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        releases: Schema.Array(Schema.Struct({ shipped: Schema.NonEmptyString, unshipped: Schema.NonEmptyString })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        yak: Schema.optionalKey(
+            Schema.Struct({
+                name: Schema.NonEmptyString,
+                source: Schema.optionalKey(Schema.NonEmptyString),
+            }),
+        ),
+    }),
+) {}
 
 const YakManifest = Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString });
 
@@ -42,7 +44,7 @@ const Search = Schema.fromJsonString(Schema.Struct({ searchResult: Schema.Array(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeOptions = (raw: unknown): typeof ManifestOptions.Type => Option.getOrElse(Schema.decodeUnknownOption(ManifestOptions)(raw), () => ({ manifests: [], releases: [] }));
+const decodeOptions = (raw: unknown): ManifestOptions => Option.getOrElse(Schema.decodeUnknownOption(ManifestOptions)(raw), () => ({ manifests: [], releases: [] }));
 const lineStarts = (text: string): readonly number[] => [text.startsWith('\uFEFF') ? 1 : 0, ...[...text.matchAll(/\r\n|\r|\n/gu)].map((match) => match.index + match[0].length)];
 
 const findVersionElements = (events: readonly Xml.Event[]) =>
@@ -108,7 +110,7 @@ const writeYakVersion = Effect.fnUntraced(function* (text: string, version: stri
     return updated;
 });
 
-const moveRules = Effect.fnUntraced(function* (tree: Tree, release: string, { shipped, unshipped }: (typeof ManifestOptions.Type)['releases'][number]) {
+const moveRules = Effect.fnUntraced(function* (tree: Tree, release: string, { shipped, unshipped }: ManifestOptions['releases'][number]) {
     const [released, pending] = yield* Effect.all([versionActions.readText(tree, shipped), versionActions.readText(tree, unshipped)]);
     const [rows, comments] = Array.partition(
         pending.replaceAll('\r\n', '\n').split('\n'),

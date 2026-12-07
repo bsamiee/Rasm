@@ -46,13 +46,15 @@ const Revision = Schema.Struct({
 const Ended = Schema.Literals(['REJECTED', 'CANCELLED']);
 const Flag = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
 
-const Status = Schema.Struct({
-    publishedItemRevisionStatus: Revision,
-    submittedItemRevisionStatus: Revision,
-    takenDown: Flag,
-    warned: Flag,
-    lastAsyncUploadState: Schema.optionalKey(Schema.String),
-});
+class Status extends Schema.Opaque<Status>()(
+    Schema.Struct({
+        publishedItemRevisionStatus: Revision,
+        submittedItemRevisionStatus: Revision,
+        takenDown: Flag,
+        warned: Flag,
+        lastAsyncUploadState: Schema.optionalKey(Schema.String),
+    }),
+) {}
 
 const Upload = Schema.Struct({
     uploadState: Schema.optionalKey(Schema.String),
@@ -121,7 +123,7 @@ const highestChromeVersion = (versions: readonly string[]): string | null =>
         onNonEmpty: (parsed) => Array.max(parsed, Order.mapInput(ORDER_PARTS, Struct.get('parts'))).version,
     });
 
-const summarizeStatus = ({ publishedItemRevisionStatus, submittedItemRevisionStatus, takenDown, warned }: typeof Status.Type) => {
+const summarizeStatus = ({ publishedItemRevisionStatus, submittedItemRevisionStatus, takenDown, warned }: Status) => {
     const revisions = [publishedItemRevisionStatus, submittedItemRevisionStatus].filter(Predicate.isNotUndefined);
     const liveVersions = revisions.filter(({ state }) => !Schema.is(Ended)(state)).flatMap(({ distributionChannels }) => distributionChannels.map(Struct.get('crxVersion')));
     const flags = [...(takenDown ? ['takenDown'] : []), ...(warned ? ['warned'] : [])];

@@ -10,7 +10,7 @@ import which from 'which';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type PluginContext = Parameters<Parameters<typeof createPlugin<typeof Options.Type>>[0]['nodes']>[2];
+type PluginContext = Parameters<Parameters<typeof createPlugin<Options, unknown>>[0]['nodes']>[2];
 type PixiDetection = Effect.Success<ReturnType<typeof detectPixi>>;
 type LoadedWorkspace = Effect.Success<ReturnType<typeof readWorkspace>>;
 type MemberPlan = ReturnType<typeof buildMemberPlan>;
@@ -65,12 +65,14 @@ const STUBS_CLASSIFIER = 'Typing :: Stubs Only';
 const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
 const PackageNxName = Schema.Struct({ nx: ProjectName });
 
-const Options = Schema.Struct(
-    Struct.Record(
-        ['outputPath', 'environmentPath', 'benchmarkPath', 'buildTargetName', 'checkTargetName', 'checkPythonTargetName', 'testTargetName', 'benchTargetName', 'installTargetName', 'upgradeTargetName', 'upgradeUvTargetName', 'upgradePixiTargetName', 'attachTargetName', 'cleanTargetName'],
-        Schema.optionalKey(Schema.NonEmptyString),
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct(
+        Struct.Record(
+            ['outputPath', 'environmentPath', 'benchmarkPath', 'buildTargetName', 'checkTargetName', 'checkPythonTargetName', 'testTargetName', 'benchTargetName', 'installTargetName', 'upgradeTargetName', 'upgradeUvTargetName', 'upgradePixiTargetName', 'attachTargetName', 'cleanTargetName'],
+            Schema.optionalKey(Schema.NonEmptyString),
+        ),
     ),
-);
+) {}
 
 const ProjectManifest = Schema.Struct({
     version: Schema.String,
@@ -81,7 +83,7 @@ const ProjectManifest = Schema.Struct({
     'entry-points': Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
 }).mapFields(Struct.map(Schema.optionalKey));
 
-const Indexes = Schema.Struct({ name: Schema.String, 'publish-url': Schema.String }).mapFields(Struct.map(Schema.optionalKey)).pipe(Schema.Array);
+class Indexes extends Schema.Opaque<Indexes>()(Schema.Struct({ name: Schema.String, 'publish-url': Schema.String }).mapFields(Struct.map(Schema.optionalKey)).pipe(Schema.Array)) {}
 const Patterns = Schema.Struct({ python_files: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])) });
 const Settings = Patterns.mapFields(Struct.assign({ ini_options: Schema.optionalKey(Patterns), pytest: Schema.optionalKey(Patterns) }));
 const Links = Schema.Struct({ name: Schema.String, id: Schema.String }).pipe(Schema.Array, Schema.optionalKey);
@@ -139,16 +141,19 @@ const detectPixi = Effect.fnUntraced(function* (context: PluginContext) {
         const manifest = context.relativize(resolve(context.workspaceRoot, stated.value));
         const lock = posix.join(posix.dirname(manifest), 'pixi.lock');
         const [found = []] = yield* glob(context, [escapeGlob(lock)], `Failed to probe Pixi lockfile ${lock}`);
-        return { workspace: found.includes(lock) ? { lock, manifest } : undefined, watch: [escapeGlob(lock), escapeGlob(manifest)] as readonly string[] };
+        const watch: readonly string[] = [escapeGlob(lock), escapeGlob(manifest)];
+        return { workspace: found.includes(lock) ? { lock, manifest } : undefined, watch };
     }
     const [locks = [], manifests = []] = yield* glob(context, ['{pixi.lock,.config/pixi.lock}', '{pixi.toml,.config/pixi.toml,pyproject.toml}'], 'Failed to probe Pixi lockfiles');
     const lock = locks.find((at) => at === '.config/pixi.lock') ?? locks[0];
     if (lock === undefined) {
-        return { workspace: undefined, watch: ['{pixi.lock,.config/pixi.lock}'] as readonly string[] };
+        const watch: readonly string[] = ['{pixi.lock,.config/pixi.lock}'];
+        return { workspace: undefined, watch };
     }
     const folder = posix.dirname(lock);
     const manifest = manifests.find((at) => at === posix.join(folder, 'pixi.toml')) ?? manifests.find((at) => at === posix.join(folder, 'pyproject.toml')) ?? posix.join(folder, 'pixi.toml');
-    return { workspace: { lock, manifest }, watch: [escapeGlob(lock), escapeGlob(manifest)] as readonly string[] };
+    const watch: readonly string[] = [escapeGlob(lock), escapeGlob(manifest)];
+    return { workspace: { lock, manifest }, watch };
 });
 
 const buildDependencyGraph = (resolution: (typeof Metadata.Type)['resolution'], follow: Predicate.Predicate<string> = Function.constTrue) => {
@@ -240,7 +245,7 @@ const readWorkspace = Effect.fnUntraced(function* (lock: string, pixi: PixiDetec
         lock,
         root,
         sources,
-        index: Option.getOrElse(Schema.decodeUnknownOption(Indexes)(read(posix.join(root, MANIFEST), ['tool', 'uv', 'index'])), Array.empty<(typeof Indexes.Type)[number]>).find((row) => row['publish-url'] !== undefined)?.name,
+        index: Option.getOrElse(Schema.decodeUnknownOption(Indexes)(read(posix.join(root, MANIFEST), ['tool', 'uv', 'index'])), Array.empty<Indexes[number]>).find((row) => row['publish-url'] !== undefined)?.name,
         leaves: memberRoots.filter((at) => !projects.some((other) => other.root !== at && selfAndAncestors(other.root, context).includes(at))),
         manifests: [...tables.keys()].filter((at) => posix.basename(at) === MANIFEST),
         warnings: Result.isFailure(reply) ? [`no checker, test, or build target from ${lock}, uv lock rewrites it: ${reply.failure.message}`] : [],
@@ -308,7 +313,7 @@ const lowestPythonMinor = (range: string): readonly string[] => {
     return Array.fromNullishOr(minSatisfying(nearest, range)).flatMap((lowest) => ['--python-version', `${major(lowest)}.${minor(lowest)}`]);
 };
 
-const buildMemberPlan = (workspace: LoadedWorkspace, member: LoadedWorkspace['projects'][number], options: typeof Options.Type, pixi: PixiDetection['workspace'], context: PluginContext) => {
+const buildMemberPlan = (workspace: LoadedWorkspace, member: LoadedWorkspace['projects'][number], options: Options, pixi: PixiDetection['workspace'], context: PluginContext) => {
     const { name, root, base, owner, needsPixi, project: { 'requires-python': range = '' } = {} } = member;
     const namedInput = context.input(root);
     const resolvePath = (template: string | undefined) => UndefinedOr.map(template, (at) => context.resolveOutput(at, root, name));
@@ -646,7 +651,7 @@ const buildProjectDefinition = (workspace: LoadedWorkspace, plan: MemberPlan, fo
     ] as const;
 };
 
-const prepareWorkspaces = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>, options: typeof Options.Type, context: PluginContext) {
+const prepareWorkspaces = Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>, options: Options, context: PluginContext) {
     const missedSet = new Set<string>(missed);
     const [uvBinary, pixi] = yield* Effect.all(
         [

@@ -14,7 +14,7 @@ interface PlannedTask {
     readonly project: string;
     readonly at: string;
     readonly cwd: string;
-    readonly commands: Array.NonEmptyReadonlyArray<typeof CargoCommand.Type>;
+    readonly commands: Array.NonEmptyReadonlyArray<CargoCommand>;
     readonly packages: Readonly<Record<string, string>>;
     readonly batchGroup?: string | undefined;
     readonly moduleFilesEnvPrefix?: string | undefined;
@@ -25,12 +25,14 @@ interface PlannedTask {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const CargoCommand = Schema.Struct({
-    args: Schema.NonEmptyArray(Schema.String),
-    passthroughArgs: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-    expectTestSuites: Schema.optionalKey(Schema.Boolean),
-});
+class CargoCommand extends Schema.Opaque<CargoCommand>()(
+    Schema.Struct({
+        args: Schema.NonEmptyArray(Schema.String),
+        passthroughArgs: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+        env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+        expectTestSuites: Schema.optionalKey(Schema.Boolean),
+    }),
+) {}
 
 const CompilerMessage = Schema.Struct({
     reason: Schema.Literal('compiler-message'),

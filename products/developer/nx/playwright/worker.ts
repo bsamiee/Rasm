@@ -18,35 +18,41 @@ const Server = Schema.Struct({
     wait: Schema.optional(Schema.Struct({ stdout: Schema.optional(Schema.Unknown), stderr: Schema.optional(Schema.Unknown) })),
 });
 
-const Project = Schema.Struct({
-    default: Schema.Boolean,
-    project: Schema.Struct({
-        name: Schema.String,
-        outputDir: Schema.String,
-        testDir: Schema.String,
-        webServer: Schema.Array(Server),
-    }),
-}).pipe(Schema.is, Schema.declare);
+class Project extends Schema.Opaque<Project>()(
+    Schema.Struct({
+        default: Schema.Boolean,
+        project: Schema.Struct({
+            name: Schema.String,
+            outputDir: Schema.String,
+            testDir: Schema.String,
+            webServer: Schema.Array(Server),
+        }),
+    }).pipe(Schema.is, Schema.declare),
+) {}
 
-const Full = Schema.Struct({
-    configDir: Schema.String,
-    globalSetups: Schema.Array(Schema.String),
-    globalTeardowns: Schema.Array(Schema.String),
-    webServers: Schema.Array(Server),
-    config: Schema.Struct({ reporter: Schema.Array(Schema.Tuple([Schema.String, Schema.optionalKey(Schema.Unknown)])) }),
-    projects: Schema.Array(Project),
-});
+class Full extends Schema.Opaque<Full>()(
+    Schema.Struct({
+        configDir: Schema.String,
+        globalSetups: Schema.Array(Schema.String),
+        globalTeardowns: Schema.Array(Schema.String),
+        webServers: Schema.Array(Server),
+        config: Schema.Struct({ reporter: Schema.Array(Schema.Tuple([Schema.String, Schema.optionalKey(Schema.Unknown)])) }),
+        projects: Schema.Array(Project),
+    }),
+) {}
 
-const Loader = Schema.Struct({
-    configLoader: Schema.Struct({
-        loadConfigFromFile: Schema.declare((input: unknown): input is (file: string) => Promise<unknown> => Predicate.isFunction(input)),
+class Loader extends Schema.Opaque<Loader>()(
+    Schema.Struct({
+        configLoader: Schema.Struct({
+            loadConfigFromFile: Schema.declare((input: unknown): input is (file: string) => Promise<unknown> => Predicate.isFunction(input)),
+        }),
+        resolveReporterOutputPath: Schema.declare((input: unknown): input is (defaultValue: string, configDir: string, configValue: string | undefined) => string => Predicate.isFunction(input)),
+        projectUtils: Schema.Struct({
+            collectFilesForProject: Schema.declare((input: unknown): input is (project: Project, fsCache: Map<string, unknown>) => Promise<readonly string[]> => Predicate.isFunction(input)),
+            buildProjectsClosure: Schema.declare((input: unknown): input is (projects: readonly Project[]) => ReadonlyMap<Project, unknown> => Predicate.isFunction(input)),
+        }),
     }),
-    resolveReporterOutputPath: Schema.declare((input: unknown): input is (defaultValue: string, configDir: string, configValue: string | undefined) => string => Predicate.isFunction(input)),
-    projectUtils: Schema.Struct({
-        collectFilesForProject: Schema.declare((input: unknown): input is (project: typeof Project.Type, fsCache: Map<string, unknown>) => Promise<readonly string[]> => Predicate.isFunction(input)),
-        buildProjectsClosure: Schema.declare((input: unknown): input is (projects: readonly (typeof Project.Type)[]) => ReadonlyMap<typeof Project.Type, unknown> => Predicate.isFunction(input)),
-    }),
-});
+) {}
 
 const ReporterOptions = Schema.Struct({
     outputFile: Schema.optionalKey(Schema.String),
@@ -64,7 +70,7 @@ const isUserCaller = () => {
     return isAbsolute(caller) && !caller.split(/[/\\]/u).includes('node_modules');
 };
 
-const summarizeReports = (reporters: (typeof Full.Type)['config']['reporter'], configDir: string, outputPath: string | undefined, resolveReporterOutputPath: (typeof Loader.Type)['resolveReporterOutputPath']) =>
+const summarizeReports = (reporters: Full['config']['reporter'], configDir: string, outputPath: string | undefined, resolveReporterOutputPath: Loader['resolveReporterOutputPath']) =>
     reporters.map(([name, options]) => {
         const { outputFile, outputFolder, outputDir = outputFolder } = Option.getOrElse(Schema.decodeUnknownOption(ReporterOptions)(options), () => ReporterOptions.make({}));
         const preset = Record.get(REPORTS, name);
@@ -77,16 +83,18 @@ const summarizeReports = (reporters: (typeof Full.Type)['config']['reporter'], c
         };
     });
 
-const summarizeSuites = (projects: readonly (typeof Project.Type)[], found: readonly (readonly string[])[], buildProjectsClosure: (typeof Loader.Type)['projectUtils']['buildProjectsClosure']) =>
-    Array.zipWith(projects, found, (project, files) => ({
-        ...Struct.pick(project.project, ['name', 'outputDir', 'testDir']),
-        default: project.default,
-        closure: buildProjectsClosure([project])
-            .keys()
-            .map(({ project: { name } }) => name)
-            .toArray(),
-        files: [...files],
-    }));
+const summarizeSuites = (projects: readonly Project[], found: readonly (readonly string[])[], buildProjectsClosure: Loader['projectUtils']['buildProjectsClosure']) =>
+    Iterator.zip([projects, found])
+        .map(([project, files]) => ({
+            ...Struct.pick(project.project, ['name', 'outputDir', 'testDir']),
+            default: project.default,
+            closure: buildProjectsClosure([project])
+                .keys()
+                .map(({ project: { name } }) => name)
+                .toArray(),
+            files: [...files],
+        }))
+        .toArray();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

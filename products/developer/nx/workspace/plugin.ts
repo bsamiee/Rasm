@@ -37,15 +37,17 @@ const TargetMap = Schema.Record(Schema.String, Schema.Unknown);
 const ProjectTargets = Schema.Struct({ targets: Schema.optionalKey(TargetMap) });
 const PackageTargets = Schema.Struct({ nx: Schema.optionalKey(ProjectTargets) });
 
-const Options = Schema.Struct({
-    checkTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    checkMiseTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    fixTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradeMiseTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradeJactionlintTargetName: Schema.optionalKey(Schema.NonEmptyString),
-});
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        checkTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        checkMiseTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        fixTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradeMiseTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradeJactionlintTargetName: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -111,7 +113,7 @@ const scanRoot = Effect.fnUntraced(function* (missed: readonly string[], configF
     } satisfies RootState;
 });
 
-const afterRun = Effect.fnUntraced(function* (options: typeof Options.Type, { taskResults, workspaceRoot }: Parameters<PostTasksExecution>[1]) {
+const afterRun = Effect.fnUntraced(function* (options: Options, { taskResults, workspaceRoot }: Parameters<PostTasksExecution>[1]) {
     const results = Record.values(taskResults);
     const unsuccessful = (yield* ANNOTATED) ? results.filter(({ status }) => status === 'failure' || status === 'stopped') : [];
     yield* Effect.forEach(unsuccessful, ({ task: { id }, status, code }) => Console.log(`::error title=${id.replaceAll(/[%\r\n:,]/gu, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[%\r\n]/gu, encodeURIComponent)}`), { discard: true });

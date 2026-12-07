@@ -376,17 +376,15 @@ const evaluate = Effect.fnUntraced(function* ({ entry, workspaceRoot, projectRoo
         const source = CODE_EXTENSIONS.has(extname(current)) ? Result.try(() => readFileSync(current, 'utf-8')) : Result.failVoid;
         if (Result.isSuccess(source)) {
             const parentURL = pathToFileURL(current).href;
-            for (const specifier of extractSpecifiers(source.success)) {
-                if (!isBuiltin(specifier)) {
-                    Option.match(resolveSpecifier(specifier, current, parentURL), {
-                        onSome: (filePath) => {
-                            visitResolvedFile(filePath, specifier, current);
-                        },
-                        onNone: () => {
-                            visitUnresolved(specifier, current);
-                        },
-                    });
-                }
+            for (const specifier of extractSpecifiers(source.success).filter((item) => !isBuiltin(item))) {
+                Option.match(resolveSpecifier(specifier, current, parentURL), {
+                    onSome: (filePath) => {
+                        visitResolvedFile(filePath, specifier, current);
+                    },
+                    onNone: () => {
+                        visitUnresolved(specifier, current);
+                    },
+                });
             }
         }
     }

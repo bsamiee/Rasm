@@ -20,11 +20,13 @@ const Options = Schema.Struct({
     cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
 });
 
-const BenchmarkGlobs = Schema.Struct({
-    include: Schema.Array(Schema.String),
-    exclude: Schema.Array(Schema.String),
-    includeSource: Schema.Array(Schema.String),
-});
+class BenchmarkGlobs extends Schema.Opaque<BenchmarkGlobs>()(
+    Schema.Struct({
+        include: Schema.Array(Schema.String),
+        exclude: Schema.Array(Schema.String),
+        includeSource: Schema.Array(Schema.String),
+    }),
+) {}
 
 const SuiteProject = Schema.Struct({
     project: Schema.String,
@@ -77,7 +79,7 @@ const scopePattern = (home: string, pattern: string, relativize: (at: string) =>
     return posix.join(prefix, rest);
 };
 
-const resolveBenchGlobs = (home: string, benchmark: typeof BenchmarkGlobs.Type, relativize: (at: string) => string, isContained: (rel: string) => boolean) => {
+const resolveBenchGlobs = (home: string, benchmark: BenchmarkGlobs, relativize: (at: string) => string, isContained: (rel: string) => boolean) => {
     const [positive, negated] = Array.partition(
         Array.filterMap([...benchmark.include, ...benchmark.includeSource], (raw) => {
             const isNegated = raw.startsWith('!');

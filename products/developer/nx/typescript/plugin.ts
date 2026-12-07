@@ -23,7 +23,7 @@ interface AttwCheckOptions {
     readonly profile?: 'strict' | 'node16' | 'esm-only';
 }
 
-type PluginContextArg = Parameters<NonNullable<Parameters<typeof createPlugin<typeof Options.Type, Prepared>>[0]['prepare']>>[2];
+type PluginContextArg = Parameters<NonNullable<Parameters<typeof createPlugin<Options, Prepared>>[0]['prepare']>>[2];
 
 interface ProgramInfo {
     readonly included: readonly string[];
@@ -105,37 +105,39 @@ const MANAGERS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({
-    outputPath: Schema.optionalKey(Schema.NonEmptyString),
-    compiler: Schema.optionalKey(Schema.NonEmptyString),
-    patches: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-    oxlintConfig: Schema.optionalKey(Schema.NonEmptyString),
-    knipConfig: Schema.optionalKey(Schema.NonEmptyString),
-    supported: Schema.optionalKey(
-        Schema.Record(
-            Schema.String,
-            Schema.Struct({
-                package: Schema.String,
-                file: Schema.String,
-                path: Schema.Array(Schema.String),
-            }),
+class Options extends Schema.Opaque<Options>()(
+    Schema.Struct({
+        outputPath: Schema.optionalKey(Schema.NonEmptyString),
+        compiler: Schema.optionalKey(Schema.NonEmptyString),
+        patches: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+        oxlintConfig: Schema.optionalKey(Schema.NonEmptyString),
+        knipConfig: Schema.optionalKey(Schema.NonEmptyString),
+        supported: Schema.optionalKey(
+            Schema.Record(
+                Schema.String,
+                Schema.Struct({
+                    package: Schema.String,
+                    file: Schema.String,
+                    path: Schema.Array(Schema.String),
+                }),
+            ),
         ),
-    ),
-    buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    checkTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    fixTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    packTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    typegenTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    attachTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    checkTypescriptTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    checkJscpdTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradePnpmTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradeNpmTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradeYarnTargetName: Schema.optionalKey(Schema.NonEmptyString),
-    upgradeBunTargetName: Schema.optionalKey(Schema.NonEmptyString),
-});
+        buildTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        checkTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        fixTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        packTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        typegenTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        attachTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        cleanTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        checkTypescriptTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        checkJscpdTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradeTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradePnpmTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradeNpmTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradeYarnTargetName: Schema.optionalKey(Schema.NonEmptyString),
+        upgradeBunTargetName: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+) {}
 
 const PackageExports = Schema.fromJsonString(Schema.Struct({ exports: Schema.Struct({ '.': Schema.Struct({ import: Schema.String }) }) }));
 
@@ -439,6 +441,10 @@ const readOxlint = Effect.fnUntraced(function* ({ workspaceRoot, exec, ancestors
     return { forProject, unowned, installed: [oxlintManifest], help };
 });
 
+const hasTypesExport = (value: unknown): boolean => Predicate.isObject(value) && ('types' in value || Object.values(value).some(hasTypesExport));
+
+const hasDeclarations = (manifest: PackageManifest): boolean => manifest.types !== undefined || manifest.typings !== undefined || hasTypesExport(manifest.exports);
+
 const attwOptionsFor = (manifest: PackageManifest | undefined): AttwCheckOptions => (manifest?.type === 'module' ? { profile: 'esm-only' } : {});
 
 const makePackageCheckTarget = (hasPublint: boolean, attwOptions: AttwCheckOptions | undefined, { executor, targetName, exec }: PluginContextArg, packInputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({
@@ -454,7 +460,27 @@ const makePackageCheckTarget = (hasPublint: boolean, attwOptions: AttwCheckOptio
     },
 });
 
-const makeMemberCheckTarget = (root: string, program: ProgramInfo, isEmitting: boolean, hasPublint: boolean, attwOptions: AttwCheckOptions | undefined, oxlintData: OxlintTaskData | undefined, inputs: NonNullable<TargetConfiguration['inputs']>, context: PluginContextArg, prepared: Prepared): TargetConfiguration => {
+const makeMemberCheckTarget = ({
+    root,
+    program,
+    isEmitting,
+    hasPublint,
+    attwOptions,
+    oxlintData,
+    inputs,
+    context,
+    prepared,
+}: {
+    readonly root: string;
+    readonly program: ProgramInfo;
+    readonly isEmitting: boolean;
+    readonly hasPublint: boolean;
+    readonly attwOptions: AttwCheckOptions | undefined;
+    readonly oxlintData: OxlintTaskData | undefined;
+    readonly inputs: NonNullable<TargetConfiguration['inputs']>;
+    readonly context: PluginContextArg;
+    readonly prepared: Prepared;
+}): TargetConfiguration => {
     const hasPackageCheck = hasPublint || attwOptions !== undefined;
     return {
         executor: context.executor('check'),
@@ -542,7 +568,7 @@ const buildTsconfigNode = Effect.fnUntraced(function* (file: string, root: strin
     const oxlintData = oxlint?.forProject(root);
     const targets = [
         ...(isEmitting ? [{ verb: 'build', technology: 'typescript', target: buildTarget }] : []),
-        ...(!isEmitting || oxlintData !== undefined || hasPublint || attwOptions !== undefined ? [{ verb: 'check', target: makeMemberCheckTarget(root, program, isEmitting, hasPublint, attwOptions, oxlintData, inputs, context, prepared) }] : []),
+        ...(!isEmitting || oxlintData !== undefined || hasPublint || attwOptions !== undefined ? [{ verb: 'check', target: makeMemberCheckTarget({ root, program, isEmitting, hasPublint, attwOptions, oxlintData, inputs, context, prepared }) }] : []),
         ...(oxlint !== undefined && oxlintData !== undefined
             ? [
                   {
@@ -573,7 +599,7 @@ const buildMemberPackageNode = Effect.fnUntraced(function* (file: string, root: 
     const platforms = (manifest.os ?? []).filter((system) => !system.startsWith('!'));
     const hasTs = prepared.tsRoots.has(root);
     const publintManifest = publishable && !hasTs ? prepared.publintAt(file) : undefined;
-    const attwManifest = publishable && !hasTs ? prepared.attwAt(file) : undefined;
+    const attwManifest = publishable && !hasTs && hasDeclarations(manifest) ? prepared.attwAt(file) : undefined;
     const hasPublint = publintManifest !== undefined;
     const attwOptions = attwManifest === undefined ? undefined : attwOptionsFor(manifest);
     const worker = yield* readCloudflareTarget(file, root, context, prepared);
@@ -646,7 +672,7 @@ const makeRootCheckTarget = (noEmitProgram: ProgramInfo | undefined, rootOxlint:
     };
 };
 
-const collectRootSources = (options: typeof Options.Type, tsRoots: ReadonlySet<string>, rootProgram: ProgramInfo | undefined, rootOxlint: OxlintTaskData | undefined, oxlint: Prepared['oxlint']) => {
+const collectRootSources = (options: Options, tsRoots: ReadonlySet<string>, rootProgram: ProgramInfo | undefined, rootOxlint: OxlintTaskData | undefined, oxlint: Prepared['oxlint']) => {
     const discoveredOxlint = oxlint === undefined ? [] : [OXLINT_GLOB];
     const oxlintSources = options.oxlintConfig === undefined ? discoveredOxlint : [options.oxlintConfig];
     const memberExclusions = [...tsRoots].filter((at) => at !== '.').map((at) => `!${posix.join(escapeGlob(at), '**')}`);

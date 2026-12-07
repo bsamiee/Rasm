@@ -12,11 +12,13 @@ const PLATFORMS = ['darwin', 'win32'] as const;
 
 const Version = Schema.SemVerFromString.check(Schema.makeFilter((version) => !(SemVer.isPrerelease(version) || SemVer.hasBuild(version)), { expected: 'major.minor.patch' }));
 
-const HostSpec = Schema.Struct({
-    app: Schema.NonEmptyString,
-    minVersion: Version,
-    maxVersion: Schema.optionalKey(Version),
-});
+class HostSpec extends Schema.Opaque<HostSpec>()(
+    Schema.Struct({
+        app: Schema.NonEmptyString,
+        minVersion: Version,
+        maxVersion: Schema.optionalKey(Version),
+    }),
+) {}
 
 const ManifestObject = Schema.Struct({
     manifestVersion: Schema.Literals([4, 5, 6]),
@@ -31,7 +33,7 @@ const Manifest = Schema.fromJsonString(ManifestObject);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hostsOf = (manifest: typeof Manifest.Type): Array.NonEmptyReadonlyArray<typeof HostSpec.Type> => ('app' in manifest.host ? [manifest.host] : manifest.host);
+const hostsOf = (manifest: typeof Manifest.Type): Array.NonEmptyReadonlyArray<HostSpec> => ('app' in manifest.host ? [manifest.host] : manifest.host);
 
 const adobeFolder = Effect.gen(function* () {
     const path = yield* Path.Path;

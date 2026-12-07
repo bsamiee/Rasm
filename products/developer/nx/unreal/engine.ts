@@ -54,21 +54,25 @@ const readCompilerIdentity = Effect.fnUntraced(function* (hostPlatform: UnrealPl
         const developerDir = yield* Config.option(Config.NonEmptyString('DEVELOPER_DIR'));
         if (Option.isSome(developerDir)) {
             const plist = resolve(developerDir.value, '..', 'version.plist');
-            return { text: yield* readOptionalString(plist), stampFiles: [plist] as readonly string[] };
+            const stampFiles: readonly string[] = [plist];
+            return { text: yield* readOptionalString(plist), stampFiles };
         }
         const plist = yield* fs.readLink(XCODE_SELECT_LINK).pipe(
             Effect.map((target) => resolve(dirname(XCODE_SELECT_LINK), target, '..', 'version.plist')),
             Effect.orElseSucceed(() => DEFAULT_XCODE_PLIST),
         );
-        return { text: yield* readOptionalString(plist), stampFiles: [XCODE_SELECT_LINK, plist] as readonly string[] };
+        const stampFiles: readonly string[] = [XCODE_SELECT_LINK, plist];
+        return { text: yield* readOptionalString(plist), stampFiles };
     }
     const multiarch = yield* Config.option(Config.NonEmptyString('LINUX_MULTIARCH_ROOT'));
     if (Option.isSome(multiarch)) {
         const toolchainFile = join(multiarch.value, 'ToolchainVersion.txt');
-        return { text: (yield* readOptionalString(toolchainFile)) || basename(multiarch.value), stampFiles: [toolchainFile] as readonly string[] };
+        const stampFiles: readonly string[] = [toolchainFile];
+        return { text: (yield* readOptionalString(toolchainFile)) || basename(multiarch.value), stampFiles };
     }
     const sdkFile = join(engineRoot, 'Engine', 'Config', 'Linux', 'Linux_SDK.json');
-    return { text: yield* readOptionalString(sdkFile), stampFiles: [sdkFile] as readonly string[] };
+    const stampFiles: readonly string[] = [sdkFile];
+    return { text: yield* readOptionalString(sdkFile), stampFiles };
 });
 
 const loadHostRegistry = Effect.fnUntraced(function* (): Effect.fn.Return<Option.Option<HostRegistry>, never, FileSystem.FileSystem> {
@@ -116,7 +120,8 @@ const resolveLocation = Effect.fnUntraced(function* (descriptor: string, associa
     }
     if (/[/\\]/u.test(association)) {
         const location = resolve(dirname(descriptor), association);
-        return { folder: Option.some(location), candidateStamps: [versionFile(location)] as readonly string[] };
+        const candidateStamps: readonly string[] = [versionFile(location)];
+        return { folder: Option.some(location), candidateStamps };
     }
     const location = registry.installations[association] ?? registry.installations[`UE_${association}`] ?? (association.startsWith('UE_') ? registry.installations[association.slice(3)] : undefined);
     return { folder: Option.fromUndefinedOr(location), candidateStamps: location === undefined ? registry.stampFiles : [...registry.stampFiles, versionFile(location)] };
