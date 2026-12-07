@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Predicate, Struct } from 'effect';
+import { Config, Context, Effect, Layer, Predicate, Struct } from 'effect';
 import { binaryPath, check, type CheckOnlyLevel, convert, type KuraOptions, type Level } from 'kura-pdf';
 import { PdfError } from '#/errors';
 
@@ -6,28 +6,29 @@ import { PdfError } from '#/errors';
 
 class Kura extends Context.Service<Kura>()('@rasm/pdf/kura', {
     make: Effect.gen(function* () {
-        const wasm = yield* Effect.cached(
-            Effect.tryPromise({ try: () => import('kura-pdf-wasm'), catch: PdfError.of({ _tag: 'Engine', engine: 'kura-pdf-wasm' }, 'Kura.load') }).pipe(Effect.tap((module) => Effect.tryPromise({ try: module.load, catch: PdfError.of({ _tag: 'Engine', engine: 'kura-pdf-wasm' }, 'Kura.load') }))),
-        );
-        const engines = {
+        const engine = yield* Config.Literals(['kura-pdf', 'kura-pdf-wasm'], 'engine').pipe(Config.nested('kura'), Config.withDefault(binaryPath() === null ? 'kura-pdf-wasm' : 'kura-pdf'));
+        const load = {
             'kura-pdf': Effect.succeed({ check, convert }),
-            'kura-pdf-wasm': Effect.map(wasm, (module) => ({
-                check: module.check,
-                convert: (input: Uint8Array, level: Level, { attachXml, ...options }: KuraOptions) =>
-                    module.convert(input, level, { ...Struct.omit(options, ['embedSource', 'imageMaxPpi', 'sign', 'ocr', 'ocrEngine', 'fontFolder', 'timeoutMs']), ...(attachXml === undefined ? {} : { attachXml: Predicate.isString(attachXml) ? new TextEncoder().encode(attachXml) : attachXml }) }),
-            })),
-        };
-        const fallback = binaryPath() === null ? 'kura-pdf-wasm' : 'kura-pdf';
+            'kura-pdf-wasm': yield* Effect.cached(
+                Effect.tryPromise({ try: () => import('kura-pdf-wasm'), catch: PdfError.of({ _tag: 'Engine', engine }, 'Kura.load') }).pipe(
+                    Effect.tap((module) => Effect.tryPromise({ try: module.load, catch: PdfError.of({ _tag: 'Engine', engine }, 'Kura.load') })),
+                    Effect.map((module) => ({
+                        check: module.check,
+                        convert: (input: Uint8Array, level: Level, { attachXml, ...options }: KuraOptions) =>
+                            module.convert(input, level, { ...Struct.omit(options, ['embedSource', 'imageMaxPpi', 'sign', 'ocr', 'ocrEngine', 'fontFolder', 'timeoutMs']), ...(attachXml === undefined ? {} : { attachXml: Predicate.isString(attachXml) ? new TextEncoder().encode(attachXml) : attachXml }) }),
+                    })),
+                ),
+            ),
+        }[engine];
         return {
-            check: Effect.fn('Kura.check')(function* (input: Uint8Array, level: Level | CheckOnlyLevel, { engine = fallback, ...options }: Pick<KuraOptions, 'password'> & { readonly engine?: keyof typeof engines } = {}) {
-                const runtime = yield* engines[engine];
-                const result = yield* Effect.tryPromise({ try: () => runtime.check(input, level, { ...options, analyze: true }), catch: PdfError.of({ _tag: 'Engine', engine }, 'Kura.check') });
-                return { engine, result };
+            engine,
+            check: Effect.fn('Kura.check')(function* (input: Uint8Array, level: Level | CheckOnlyLevel, options: Pick<KuraOptions, 'password'> = {}) {
+                const runtime = yield* load;
+                return yield* Effect.tryPromise({ try: () => runtime.check(input, level, { ...options, analyze: true }), catch: PdfError.of({ _tag: 'Engine', engine }, 'Kura.check') });
             }),
-            convert: Effect.fn('Kura.convert')(function* (input: Uint8Array, level: Level, { engine = fallback, ...options }: Omit<KuraOptions, 'analyze'> & { readonly engine?: keyof typeof engines } = {}) {
-                const runtime = yield* engines[engine];
-                const result = yield* Effect.tryPromise({ try: () => runtime.convert(input, level, options), catch: PdfError.of({ _tag: 'Engine', engine }, 'Kura.convert') });
-                return { engine, result };
+            convert: Effect.fn('Kura.convert')(function* (input: Uint8Array, level: Level, options: Omit<KuraOptions, 'analyze'> = {}) {
+                const runtime = yield* load;
+                return yield* Effect.tryPromise({ try: () => runtime.convert(input, level, options), catch: PdfError.of({ _tag: 'Engine', engine }, 'Kura.convert') });
             }),
         };
     }),

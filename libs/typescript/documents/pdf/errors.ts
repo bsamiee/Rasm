@@ -18,8 +18,6 @@ class PdfError extends Schema.TaggedError<PdfError, { readonly brand: unique sym
     cause: Schema.optionalKey(Schema.Defect()),
     message: Schema.String,
 }) {
-    static readonly Engine = Engine;
-
     static readonly of =
         (reason: PdfError['reason'], operation: string) =>
         (cause?: unknown): PdfError =>

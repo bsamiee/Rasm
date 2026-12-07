@@ -1,11 +1,12 @@
-import { Array, Match, Number, Order, Result, Schema, Struct } from 'effect';
-import { buildPrinterMarksOps, type PrinterMarksOptions, type PrintOptions, resolvePrintBoxes, validatePrintOptions } from 'pdfnative';
-import { get_custom_dimensions, get_service, type GetBindingTypesArgs, type GetCustomDimensionsArgs, type GetDimensionsArgs, type GetInkTypesArgs, type GetPaperTypesArgs, type GetSizesArgs } from 'printing-services';
+import { Array, Match, Number, Order, Result, Schema } from 'effect';
+import type { FindOptions } from 'papersizes-guide';
+import { type PageBox, type PrintOptions, resolvePrintBoxes, validatePrintOptions } from 'pdfnative';
+import { get_custom_dimensions, get_service, type GetBindingTypesArgs, type GetCustomDimensionsArgs, type GetDimensionsArgs, type GetInkTypesArgs, type GetPaperTypesArgs, type GetSizesArgs, type ServicePublic } from 'printing-services';
 import { PdfError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const POINTS_PER_UNIT = { pt: 1, in: 72, mm: 72 / 25.4, cm: 72 / 2.54 } as const;
+const POINTS_PER_UNIT = { pt: 1, in: 72, mm: 72 / 25.4, cm: 72 / 2.54 } satisfies Record<Required<FindOptions>['unit'], number>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -23,14 +24,13 @@ class Paper extends Schema.Class<Paper, { readonly brand: unique symbol }>('Pape
 }) {
     // --- [CONSTRUCTORS]
 
-    static readonly Unit = Schema.Literals(Struct.keys(POINTS_PER_UNIT));
     static readonly Bounds = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]);
 
-    static readonly fromBounds = ([x0, y0, x1, y1]: typeof Paper.Bounds.Type): Paper => Paper.make({ x0: Number.min(x0, x1), y0: Number.min(y0, y1), x1: Number.max(x0, x1), y1: Number.max(y0, y1) });
+    static readonly fromBounds = ([x0, y0, x1, y1]: PageBox): Paper => Paper.make({ x0: Number.min(x0, x1), y0: Number.min(y0, y1), x1: Number.max(x0, x1), y1: Number.max(y0, y1) });
 
-    static readonly fromSize = (width: number, height: number, unit: typeof Paper.Unit.Type = 'pt'): Paper => Paper.fromBounds([0, 0, Paper.convert(width, unit, 'pt'), Paper.convert(height, unit, 'pt')]);
+    static readonly fromSize = (width: number, height: number, unit: Required<FindOptions>['unit'] = 'pt'): Paper => Paper.fromBounds([0, 0, Paper.convert(width, unit, 'pt'), Paper.convert(height, unit, 'pt')]);
 
-    static readonly convert = (value: number, from: typeof Paper.Unit.Type, to: typeof Paper.Unit.Type): number => (value * POINTS_PER_UNIT[from]) / POINTS_PER_UNIT[to];
+    static readonly convert = (value: number, from: Required<FindOptions>['unit'], to: Required<FindOptions>['unit']): number => (value * POINTS_PER_UNIT[from]) / POINTS_PER_UNIT[to];
 
     // --- [PRODUCTION]
 
@@ -44,9 +44,6 @@ class Paper extends Schema.Class<Paper, { readonly brand: unique symbol }>('Pape
             },
             catch: PdfError.of({ _tag: 'Engine', engine: 'pdfnative' }, 'Paper.resolveBoxes'),
         });
-
-    static readonly printerMarks = (trim: Paper, media: Paper, { registrationColour, artifact, ...marks }: PrinterMarksOptions & { readonly registrationColour?: boolean; readonly artifact?: boolean } = {}) =>
-        Result.try({ try: () => buildPrinterMarksOps(trim.bounds, media.width, media.height, marks, registrationColour, artifact), catch: PdfError.of({ _tag: 'Engine', engine: 'pdfnative' }, 'Paper.printerMarks') });
 
     static readonly fitOnSheet = (trim: Paper, sheet: Paper, options: Partial<Imposition> = {}) =>
         Schema.decodeResult(Imposition)({ bleed: 0, gutter: 0, margin: 0, rotate: true, ...options }).pipe(
@@ -82,11 +79,11 @@ class Paper extends Schema.Class<Paper, { readonly brand: unique symbol }>('Pape
         return { provider, sizes: provider.get_sizes({ ...query, numbers: 'number' }), bindings: provider.get_binding_types(query), papers: provider.get_paper_types(query), inks: provider.get_ink_types(query), covers: provider.get_cover_types(query) };
     };
 
-    static readonly bookCover = (request: ({ readonly _tag: 'Service'; readonly service: Parameters<typeof get_service>[0] } & Omit<GetDimensionsArgs, 'numbers'>) | ({ readonly _tag: 'Custom' } & Omit<GetCustomDimensionsArgs, 'numbers'>)) =>
+    static readonly bookCover = (request: ({ readonly _tag: 'Service'; readonly provider: ServicePublic } & Omit<GetDimensionsArgs, 'numbers'>) | ({ readonly _tag: 'Custom' } & Omit<GetCustomDimensionsArgs, 'numbers'>)) =>
         Result.try({
             try: () =>
                 Match.valueTags(request, {
-                    Service: (book) => get_service(book.service).get_dimensions({ ...book, numbers: 'number' }),
+                    Service: (book) => book.provider.get_dimensions({ ...book, numbers: 'number' }),
                     Custom: (book) => get_custom_dimensions({ ...book, numbers: 'number' }),
                 }),
             catch: PdfError.of({ _tag: 'Engine', engine: 'printing-services' }, 'Paper.bookCover'),

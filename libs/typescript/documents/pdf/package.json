@@ -20,6 +20,7 @@
     "exports": {
         "./document": "./document.ts",
         "./errors": "./errors.ts",
+        "./kura": "./kura.ts",
         "./paper": "./paper.ts",
         "./preflight": "./preflight.ts",
         "./separation": "./separation.ts",
@@ -32,6 +33,7 @@
         "exports": {
             "./document": "./dist/document.js",
             "./errors": "./dist/errors.js",
+            "./kura": "./dist/kura.js",
             "./paper": "./dist/paper.js",
             "./preflight": "./dist/preflight.js",
             "./separation": "./dist/separation.js",

@@ -1,10 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { compileFunction } from 'node:vm';
 import { Array, Context, Effect, Function, Layer, Option, Predicate, Record, String, Struct } from 'effect';
-import { buildSyntheticCmykProfile, buildSyntheticGrayProfile } from 'pdfnative/tools';
+import { ColorSpace } from 'mupdf';
 import { PdfDocument } from '#/document';
 import { PdfError } from '#/errors';
-import { Kura } from '#/kura';
 import { Paper } from '#/paper';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,14 +32,13 @@ const STANDARDS = {
 class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separation/PdfSeparation', {
     make: Effect.gen(function* () {
         const documents = yield* PdfDocument;
-        const kura = yield* Kura;
         const ghostscript = yield* Effect.cached(loadGhostscript);
         return {
             inkCoverage: Effect.fn('PdfSeparation.inkCoverage')(function* (bytes: Uint8Array, { dpi = 150, limit = 300, pages, ...options }: { readonly dpi?: number; readonly limit?: number; readonly pages?: readonly number[]; readonly password?: string } = {}) {
                 const document = yield* documents.open(bytes, options);
                 const indices = pages ?? Array.allocate(document.pageCount).keys().toArray();
-                const renders = yield* Effect.forEach(indices, (pageIndex) => document.render(pageIndex, { dpi, colorspace: 'cmyk', format: 'raw' }));
-                return Array.zipWith(indices, renders, (pageIndex, { data }) => ({ pageIndex, ...readCoverage(data, limit) }));
+                const pixmaps = yield* Effect.forEach(indices, (pageIndex) => document.render(pageIndex, { dpi, colorspace: ColorSpace.DeviceCMYK }));
+                return Array.zipWith(indices, pixmaps, (pageIndex, pixmap) => ({ pageIndex, ...readCoverage(pixmap.getPixels(), limit) }));
             }, Effect.scoped),
             separatePlates: Effect.fn('PdfSeparation.separatePlates')(function* (bytes: Uint8Array, { dpi = 150, firstPage = 1, lastPage }: { readonly dpi?: number; readonly firstPage?: number; readonly lastPage?: number } = {}) {
                 yield* Effect.fromResult(Paper.resolution(dpi));
@@ -64,7 +62,7 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separati
                 );
                 return readPlates(outputs, firstPage);
             }),
-            convertGhostscript: Effect.fn('PdfSeparation.convertGhostscript')(function* (
+            convert: Effect.fn('PdfSeparation.convert')(function* (
                 bytes: Uint8Array,
                 {
                     colorStrategy = 'CMYK',
@@ -91,14 +89,12 @@ class PdfSeparation extends Context.Service<PdfSeparation>()('@rasm/pdf/separati
                     ],
                     Record.getSomes({ '/work/input.pdf': Option.some(bytes), '/work/output.icc': profile }),
                 );
-                return yield* Effect.fromOption(Array.findFirst(outputs, ({ name }) => name === 'converted.pdf')).pipe(Effect.mapBoth({ onSuccess: (output) => output.bytes, onFailure: PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'PdfSeparation.convertGhostscript') }));
+                return yield* Effect.fromOption(Array.findFirst(outputs, ({ name }) => name === 'converted.pdf')).pipe(Effect.mapBoth({ onSuccess: (output) => output.bytes, onFailure: PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, 'PdfSeparation.convert') }));
             }),
-            convert: kura.convert,
-            syntheticProfile: { cmyk: buildSyntheticCmykProfile, gray: buildSyntheticGrayProfile },
         };
     }),
 }) {
-    static readonly layer = Layer.effect(PdfSeparation, PdfSeparation.make).pipe(Layer.provide([Kura.layer, PdfDocument.layer]));
+    static readonly layer = Layer.effect(PdfSeparation, PdfSeparation.make).pipe(Layer.provide(PdfDocument.layer));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -176,7 +172,7 @@ const readPlates = (outputs: readonly { readonly name: string; readonly bytes: U
         ),
     );
 
-const readCoverage = (data: Uint8Array, limit: number) => {
+const readCoverage = (data: Uint8ClampedArray, limit: number) => {
     const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
     const pixels = Math.max(1, data.length / 4);
     const total = Uint16Array.from({ length: data.length / 4 }, (...[, pixel]) => view.getUint8(pixel * 4) + view.getUint8(pixel * 4 + 1) + view.getUint8(pixel * 4 + 2) + view.getUint8(pixel * 4 + 3));

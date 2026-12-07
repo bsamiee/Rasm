@@ -1,5 +1,5 @@
-import { Array, Context, Effect, Layer, Option, Record, Schema, Struct } from 'effect';
-import type { CheckOnlyLevel, KuraCheckResult, Level } from 'kura-pdf';
+import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
+import { CHECK_ONLY_LEVELS, type KuraCheckResult, LEVELS } from 'kura-pdf';
 import { type SafetyLimitsOptions, type ValidationFailure, validatePdfBytes, ValidationProfile } from 'page-validation-wasm';
 import { validatePdfUA, validatePdfX } from 'pdfnative';
 import { PdfDocument } from '#/document';
@@ -11,7 +11,7 @@ import { Paper } from '#/paper';
 
 type Inspection = Effect.Success<ReturnType<PdfDocument['Service']['inspect']>>;
 
-type Rule<Subject> = Pick<PreflightFinding, 'code' | 'severity' | 'category' | 'guidance'> & { readonly find: (subject: Subject, rules: typeof BASE_RULES) => readonly string[] };
+type Rule<Subject> = Pick<PreflightFinding, 'code' | 'severity' | 'category' | 'guidance'> & { readonly find: (subject: Subject, rules: Rules) => readonly string[] };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -32,12 +32,12 @@ const BASE_RULES = {
     minBleedPoints: 0,
     minImageDpi: 0,
     minBitmapDpi: 0,
-    maxSpotColors: Infinity,
+    maxSpotColors: Option.none(),
     minHairlinePoints: 0,
-    structural: Option.none<keyof typeof STRUCTURAL>(),
-    pageValidation: Option.none<ValidationProfile>(),
-    kuraLevel: Option.none<Level | CheckOnlyLevel>(),
-};
+    structural: Option.none(),
+    pageValidation: Option.none(),
+    kuraLevel: Option.none(),
+} satisfies Rules;
 
 const PRINT_RULES = { ...BASE_RULES, requireTrimOrArtBox: true, minBleedPoints: Paper.convert(3, 'mm', 'pt'), minImageDpi: 300, requireOutputIntent: true, minHairlinePoints: 0.25, forbidUnflattenedWidgets: true, warnAnnotations: true, warnOverprint: true };
 
@@ -58,30 +58,82 @@ const PROFILES = {
     'pdfa-4': { ...BASE_RULES, kuraLevel: Option.some('4') },
     'pdfua-1': { ...BASE_RULES, structural: Option.some('PDFUA'), pageValidation: Option.some(ValidationProfile.PDF_UA_1) },
     custom: BASE_RULES,
-} satisfies Record<string, typeof BASE_RULES>;
+} satisfies Record<string, Rules>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+class Rules extends Schema.Opaque<Rules>()(
+    Schema.Struct({
+        requireTrimOrArtBox: Schema.Boolean,
+        requireEmbeddedFonts: Schema.Boolean,
+        warnUnsubsettedFonts: Schema.Boolean,
+        forbidDeviceRgb: Schema.Boolean,
+        requireOutputIntent: Schema.Boolean,
+        forbidTransparency: Schema.Boolean,
+        forbidUnflattenedWidgets: Schema.Boolean,
+        warnAnnotations: Schema.Boolean,
+        warnOverprint: Schema.Boolean,
+        minBleedPoints: NonNegative,
+        minImageDpi: NonNegative,
+        minBitmapDpi: NonNegative,
+        maxSpotColors: Schema.Option(Count),
+        minHairlinePoints: NonNegative,
+        structural: Schema.Option(Schema.Literals(Struct.keys(STRUCTURAL))),
+        pageValidation: Schema.Option(Schema.Enum(ValidationProfile)),
+        kuraLevel: Schema.Option(Schema.Literals([...LEVELS, ...CHECK_ONLY_LEVELS])),
+    }),
+) {}
 
 class PreflightFinding extends Schema.Opaque<PreflightFinding>()(
     Schema.Struct({
         code: Schema.NonEmptyString,
         severity: Schema.Literals(['error', 'warning', 'info']),
         category: Schema.Literals(['boxes', 'bleed', 'fonts', 'images', 'color', 'transparency', 'hairlines', 'conformance', 'metadata', 'structure']),
-        source: PdfError.Engine,
+        source: PdfError.fields.reason.cases.Engine.fields.engine,
         page: Schema.optionalKey(Count),
         message: Schema.String,
         guidance: Schema.optionalKey(Schema.String),
     }),
 ) {}
 
-class PreflightReport extends Schema.Class<PreflightReport, { readonly brand: unique symbol }>('PreflightReport')({
+class PdfPreflight extends Schema.Class<PdfPreflight, { readonly brand: unique symbol }>('PdfPreflight')({
     profile: Schema.Literals(Struct.keys(PROFILES)),
+    rules: Rules,
     pageCount: Count,
-    engines: Schema.Array(PdfError.Engine),
+    engines: Schema.Array(PdfError.fields.reason.cases.Engine.fields.engine),
     findings: Schema.Array(PreflightFinding),
 }) {
+    static readonly run = Effect.fn('PdfPreflight.run')(function* (bytes: Uint8Array, { profile = 'pdfx-4', ...options }: { readonly profile?: PdfPreflight['profile']; readonly rules?: Partial<Rules>; readonly limits?: Partial<SafetyLimitsOptions>; readonly password?: string } = {}) {
+        const documents = yield* PdfDocument;
+        const kura = yield* Kura;
+        const rules = yield* Schema.decodeEffect(Rules)({ ...PROFILES[profile], ...options.rules });
+        const { inspection, structural, validation, conformance } = yield* Effect.all(
+            {
+                inspection: documents.inspect(bytes, { ...Struct.pick(options, ['password']), hairline: rules.minHairlinePoints }),
+                structural: validateStructure(bytes, rules.structural),
+                validation: rules.pageValidation.pipe(
+                    Option.toArray,
+                    Effect.forEach((validationProfile) => Effect.tryPromise({ try: () => validatePdfBytes(bytes, { profile: validationProfile, ...Struct.pick(options, ['limits']) }), catch: PdfError.of({ _tag: 'Engine', engine: 'page-validation-wasm' }, 'PdfPreflight.run') })),
+                ),
+                conformance: rules.kuraLevel.pipe(
+                    Option.toArray,
+                    Effect.forEach((level) => kura.check(bytes, level, Struct.pick(options, ['password']))),
+                ),
+            },
+            { concurrency: 'unbounded' },
+        );
+        return PdfPreflight.make({
+            profile,
+            rules,
+            pageCount: inspection.metadata.pageCount,
+            engines: ['mupdf', ...rules.structural.pipe(Option.as('pdfnative' as const), Option.toArray), ...rules.pageValidation.pipe(Option.as('page-validation-wasm' as const), Option.toArray), ...rules.kuraLevel.pipe(Option.as(kura.engine), Option.toArray)],
+            findings: [...evaluate(inspection, rules), ...structural, ...validation.flatMap(({ failures }) => failures.map(readFailure)), ...conformance.flatMap((result) => readConformance(result, kura.engine))],
+        });
+    });
+
     get passed(): boolean {
         return this.findings.every(({ severity }) => severity !== 'error');
     }
@@ -91,50 +143,9 @@ class PreflightReport extends Schema.Class<PreflightReport, { readonly brand: un
     }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class PdfPreflight extends Context.Service<PdfPreflight>()('@rasm/pdf/preflight/PdfPreflight', {
-    make: Effect.gen(function* () {
-        const documents = yield* PdfDocument;
-        const kura = yield* Kura;
-        return {
-            run: Effect.fn('PdfPreflight.run')(function* (
-                bytes: Uint8Array,
-                { profile = 'pdfx-4', ...options }: { readonly profile?: keyof typeof PROFILES; readonly rules?: Partial<typeof BASE_RULES>; readonly limits?: Partial<SafetyLimitsOptions>; readonly password?: string; readonly engine?: 'kura-pdf' | 'kura-pdf-wasm' } = {},
-            ) {
-                const rules = { ...PROFILES[profile], ...options.rules };
-                const { inspection, structural, validation, conformance } = yield* Effect.all(
-                    {
-                        inspection: documents.inspect(bytes, { ...Struct.pick(options, ['password']), hairline: rules.minHairlinePoints }),
-                        structural: rules.structural.pipe(Option.toArray, Effect.forEach(validateStructure(bytes))),
-                        validation: rules.pageValidation.pipe(
-                            Option.toArray,
-                            Effect.forEach((validationProfile) => Effect.tryPromise({ try: () => validatePdfBytes(bytes, { profile: validationProfile, ...Struct.pick(options, ['limits']) }), catch: PdfError.of({ _tag: 'Engine', engine: 'page-validation-wasm' }, 'PdfPreflight.run') })),
-                        ),
-                        conformance: rules.kuraLevel.pipe(
-                            Option.toArray,
-                            Effect.forEach((level) => kura.check(bytes, level, Struct.pick(options, ['engine', 'password']))),
-                        ),
-                    },
-                    { concurrency: 'unbounded' },
-                );
-                return PreflightReport.make({
-                    profile,
-                    pageCount: inspection.metadata.pageCount,
-                    engines: ['mupdf', ...rules.structural.pipe(Option.as('pdfnative' as const), Option.toArray), ...rules.pageValidation.pipe(Option.as('page-validation-wasm' as const), Option.toArray), ...conformance.map(({ engine }) => engine)],
-                    findings: [...evaluate(inspection, rules), ...structural.flat(), ...validation.flatMap(({ failures }) => failures.map(readFailure)), ...conformance.flatMap(readConformance)],
-                });
-            }),
-        };
-    }),
-}) {
-    static readonly Report = PreflightReport;
-    static readonly layer = Layer.effect(PdfPreflight, PdfPreflight.make).pipe(Layer.provide([Kura.layer, PdfDocument.layer]));
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const lowResolution = (page: Inspection['pages'][number], rules: typeof BASE_RULES, severe: boolean) =>
+const lowResolution = (page: Inspection['pages'][number], rules: Rules, severe: boolean) =>
     page.images.flatMap((image) => {
         const dpi = Math.min(image.dpiX, image.dpiY);
         const threshold = ((image.bitsPerComponent === 1 || image.imageMask) && rules.minBitmapDpi) || rules.minImageDpi;
@@ -206,7 +217,10 @@ const PAGE_RULES: readonly Rule<Inspection['pages'][number]>[] = [
         code: 'SPOT_COLOR_LIMIT_EXCEEDED',
         severity: 'warning',
         category: 'color',
-        find: ({ spotColors }, rules) => [`Page uses ${spotColors.length} spot colors, above the limit of ${rules.maxSpotColors}: ${spotColors.join(', ')}.`].filter(() => spotColors.length > rules.maxSpotColors),
+        find: ({ spotColors }, rules) =>
+            Option.toArray(rules.maxSpotColors)
+                .filter((limit) => spotColors.length > limit)
+                .map((limit) => `Page uses ${spotColors.length} spot colors, above the limit of ${limit}: ${spotColors.join(', ')}.`),
     },
     {
         code: 'TRANSPARENCY_FORBIDDEN',
@@ -256,25 +270,31 @@ const DOCUMENT_RULES: readonly Rule<Inspection['metadata']>[] = [
     { code: 'REPAIRED_XREF', severity: 'warning', category: 'structure', guidance: 'Rewrite the PDF before print or archival submission.', find: ({ repaired }) => ['Cross-reference table needed repair on open.'].filter(() => repaired) },
 ];
 
-const evaluate = (inspection: Inspection, rules: typeof BASE_RULES): readonly PreflightFinding[] => [
+const evaluate = (inspection: Inspection, rules: Rules): readonly PreflightFinding[] => [
     ...DOCUMENT_RULES.flatMap(({ find, ...rule }) => find(inspection.metadata, rules).map((message) => PreflightFinding.make({ ...rule, source: 'mupdf', message }))),
     ...Array.cartesian(inspection.pages, PAGE_RULES).flatMap(([page, { find, ...rule }]) => find(page, rules).map((message) => PreflightFinding.make({ ...rule, source: 'mupdf', page: page.pageIndex, message }))),
 ];
 
-const validateStructure = (bytes: Uint8Array) => (standard: keyof typeof STRUCTURAL) =>
-    Effect.try({ try: () => STRUCTURAL[standard].validate(bytes), catch: PdfError.of({ _tag: 'Engine', engine: 'pdfnative' }, 'PdfPreflight.run') }).pipe(
-        Effect.map(({ errors, warnings }) => [
-            ...errors.map((message) => PreflightFinding.make({ code: `${standard}_STRUCTURAL_ERROR`, severity: 'error', category: STRUCTURAL[standard].category, source: 'pdfnative', message })),
-            ...warnings.map((message) => PreflightFinding.make({ code: `${standard}_STRUCTURAL_WARNING`, severity: 'warning', category: STRUCTURAL[standard].category, source: 'pdfnative', message })),
-        ]),
+const validateStructure = (bytes: Uint8Array, structural: Rules['structural']) =>
+    structural.pipe(
+        Option.toArray,
+        Effect.forEach((standard) =>
+            Effect.try({ try: () => STRUCTURAL[standard].validate(bytes), catch: PdfError.of({ _tag: 'Engine', engine: 'pdfnative' }, 'PdfPreflight.run') }).pipe(
+                Effect.map(({ errors, warnings }) => [
+                    ...errors.map((message) => PreflightFinding.make({ code: `${standard}_STRUCTURAL_ERROR`, severity: 'error', category: STRUCTURAL[standard].category, source: 'pdfnative', message })),
+                    ...warnings.map((message) => PreflightFinding.make({ code: `${standard}_STRUCTURAL_WARNING`, severity: 'warning', category: STRUCTURAL[standard].category, source: 'pdfnative', message })),
+                ]),
+            ),
+        ),
+        Effect.map(Array.flatten),
     );
 
 const readFailure = ({ ruleId, category, message, guidance }: ValidationFailure) =>
     PreflightFinding.make({ code: ruleId, severity: 'error', category, source: 'page-validation-wasm', message, ...Option.fromNullOr(guidance).pipe(Option.match({ onNone: () => ({}), onSome: ({ possibleCause, suggestedFix }) => ({ guidance: `${possibleCause} ${suggestedFix}` }) })) });
 
-const readConformance = ({ engine, result }: { readonly engine: PreflightFinding['source']; readonly result: KuraCheckResult }) => [
-    ...result.issues.map((issue) => PreflightFinding.make({ code: issue.code, severity: result.compliant ? 'info' : 'error', category: 'conformance', source: engine, message: issue.detail, ...(issue.fixed ? { guidance: 'Kura conversion to this level repairs it.' } : {}) })),
-    ...result.analysis.map((entry) => PreflightFinding.make({ code: entry.code, severity: 'info', category: 'metadata', source: engine, message: entry.detail })),
+const readConformance = (result: KuraCheckResult, source: Kura['Service']['engine']) => [
+    ...result.issues.map((issue) => PreflightFinding.make({ code: issue.code, severity: result.compliant ? 'info' : 'error', category: 'conformance', source, message: issue.detail, ...(issue.fixed ? { guidance: 'Kura conversion to this level repairs it.' } : {}) })),
+    ...result.analysis.map((entry) => PreflightFinding.make({ code: entry.code, severity: 'info', category: 'metadata', source, message: entry.detail })),
 ];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
