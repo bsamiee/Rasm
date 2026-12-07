@@ -1,4 +1,4 @@
-import { Array, Data, DateTime, Duration, Effect, FileSystem, Function, Graph, Option, Order, pipe, Result, String, Struct } from 'effect';
+import { Array, Boolean, Data, DateTime, Duration, Effect, FileSystem, Filter, Function, Graph, Option, Order, pipe, Record, Result, String, Struct } from 'effect';
 import { run } from '#/run';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -10,25 +10,10 @@ const PS_ROW = /^\s*(?<pid>\d+)\s+(?<parent>\d+)\s+(?:(?<days>\d+)-)?(?:(?<hours
 class ProcessTree extends Data.Class<{
     readonly processes: readonly { readonly pid: number; readonly parent: number; readonly cpu: Duration.Duration; readonly command: string }[];
 }> {
+    // --- [CONSTRUCTION]
+
     static readonly read = run(['ps', '-Aww', '-o', 'pid=,ppid=,time=,args='], { env: { LC_ALL: 'C' } }).pipe(
-        Effect.map(
-            ({ stdout }) =>
-                new ProcessTree({
-                    processes: Array.filterMap(stdout.split('\n'), (line) => {
-                        const groups = PS_ROW.exec(line)?.groups;
-                        if (groups === undefined) {
-                            return Result.failVoid;
-                        }
-                        const { pid = '', parent = '', days = '0', hours = '0', minutes = '', seconds = '', command = '' } = groups;
-                        return Result.succeed({
-                            pid: Number(pid),
-                            parent: Number(parent),
-                            cpu: Duration.fromInputUnsafe({ days: Number(days), hours: Number(hours), minutes: Number(minutes), seconds: Number(seconds) }),
-                            command,
-                        });
-                    }),
-                }),
-        ),
+        Effect.map(({ stdout }) => new ProcessTree({ processes: Array.filterMap(stdout.split('\n'), parseProcessRow) })),
         Effect.withSpan('ProcessTree.read'),
     );
 
@@ -37,6 +22,8 @@ class ProcessTree extends Data.Class<{
         const existing = yield* Effect.filter(Array.dedupe(paths), fs.exists, { concurrency: 'unbounded' });
         return yield* pipe(existing, Option.liftPredicate(Array.isReadonlyArrayNonEmpty), Option.map(Array.prepend('--')), readOpenWrites);
     });
+
+    // --- [QUERIES]
 
     get cpu() {
         return Duration.ReducerSum.combineAll(this.processes.map(Struct.get('cpu')));
@@ -63,6 +50,15 @@ class ProcessTree extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const parseProcessRow = Filter.fromPredicateOption((line: string) =>
+    Option.map(Option.fromUndefinedOr(PS_ROW.exec(line)?.groups), ({ pid = '', parent = '', days = '0', hours = '0', minutes = '', seconds = '', command = '' }) => ({
+        pid: Number(pid),
+        parent: Number(parent),
+        cpu: Duration.fromInputUnsafe({ days: Number(days), hours: Number(hours), minutes: Number(minutes), seconds: Number(seconds) }),
+        command,
+    })),
+);
+
 const indexOf = Function.memoize((tree: ProcessTree) => {
     const byPid = new Map(tree.processes.map((entry) => [entry.pid, entry] as const));
     return Graph.fromSnapshot({
@@ -76,28 +72,24 @@ const indexOf = Function.memoize((tree: ProcessTree) => {
     });
 });
 
+const parseLsofFields = (line: string): Record.ReadonlyRecord<string, string> => Record.fromEntries(Array.filterMap(line.split('\0'), (token) => (String.isNonEmpty(token) ? Result.succeed([token.charAt(0), token.slice(1)] as const) : Result.failVoid)));
+
 const readOpenWrites = Option.match({
     onNone: () => Effect.succeed(Array.empty<{ readonly pid: number; readonly parent: number; readonly path: string; readonly modified: DateTime.Utc }>()),
     onSome: Effect.fnUntraced(function* (words: Array.NonEmptyReadonlyArray<string>) {
         const fs = yield* FileSystem.FileSystem;
         const { stdout } = yield* run(['lsof', '-w', '-n', '-P', '-F', 'pRftan0', ...words]).pipe(Effect.catchReason('ExitError', 'Exited', (reason, exited) => (reason.code === 1 && exited.stderr === '' ? Effect.succeed(exited) : exited)));
         const [, listed] = Array.mapAccum(stdout.split('\n').filter(String.isNonEmpty), Option.none<{ readonly pid: number; readonly parent: number }>(), (owner, line) => {
-            const fields = new Map(
-                line
-                    .split('\0')
-                    .values()
-                    .filter(String.isNonEmpty)
-                    .map((token) => [token.charAt(0), token.slice(1)] as const),
-            );
-            if (line.startsWith('p')) {
-                const pid = fields.get('p');
-                const parent = fields.get('R');
-                return [pid !== undefined && parent !== undefined ? Option.some({ pid: Number(pid), parent: Number(parent) }) : Option.none(), Option.none()];
-            }
-            const access = fields.get('a');
-            const path = fields.get('n');
-            const writable = (access === 'w' || access === 'u') && fields.get('t') === 'REG' && path !== undefined && String.isNonEmpty(path);
-            return [owner, writable ? Option.map(owner, (held) => ({ ...held, path })) : Option.none()];
+            const fields = parseLsofFields(line);
+            return Boolean.match(line.startsWith('p'), {
+                onTrue: () => [Option.all({ pid: Record.get(fields, 'p'), parent: Record.get(fields, 'R') }).pipe(Option.map(({ pid, parent }) => ({ pid: Number(pid), parent: Number(parent) }))), Option.none<{ readonly pid: number; readonly parent: number; readonly path: string }>()] as const,
+                onFalse: () => {
+                    const writable = Option.exists(Record.get(fields, 'a'), (mode) => mode === 'w' || mode === 'u') && Option.contains(Record.get(fields, 't'), 'REG');
+                    const path = Option.filter(Record.get(fields, 'n'), String.isNonEmpty);
+                    const entry = Option.filter(Option.all({ held: owner, path }), () => writable).pipe(Option.map(({ held, path: file }) => ({ ...held, path: file })));
+                    return [owner, entry] as const;
+                },
+            });
         });
         const entries = Array.dedupe(Array.getSomes(listed));
         const skipMissing = Function.constant(Effect.succeed(Result.failVoid));
@@ -107,11 +99,13 @@ const readOpenWrites = Option.match({
                 fs.stat(path).pipe(Effect.map(Struct.get('mtime')), Effect.map(Option.match({ onNone: Function.constant(Result.failVoid), onSome: (date) => Result.succeed([path, DateTime.fromDateUnsafe(date)] as const) })), Effect.catchReasons('PlatformError', { NotFound: skipMissing, PermissionDenied: skipMissing })),
             { concurrency: 'unbounded' },
         );
-        const modifiedByPath = new Map(stated);
-        const open = Array.filterMap(entries, (entry) => {
-            const modified = modifiedByPath.get(entry.path);
-            return modified === undefined ? Result.failVoid : Result.succeed({ ...entry, modified });
-        });
+        const modifiedByPath = Record.fromEntries(stated);
+        const open = Array.filterMap(entries, (entry) =>
+            Record.get(modifiedByPath, entry.path).pipe(
+                Option.map((modified) => ({ ...entry, modified })),
+                Result.fromOption(Function.constVoid),
+            ),
+        );
         return Array.sortWith(open, Struct.get('modified'), Order.flip(DateTime.Order));
     }),
 });

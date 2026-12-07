@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, type PlatformError, Record, References, type Scope, String, Tracer } from 'effect';
+import { Boolean, Context, Effect, Layer, Option, type PlatformError, Record, References, type Scope, String, Tracer } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 
@@ -16,23 +16,34 @@ const hasExternalAncestor = (span: Tracer.AnySpan): boolean => span._tag === 'Ex
 
 const traceEnv = Effect.fnUntraced(function* () {
     const [tracer, enabled, disabled, parent, baggage] = yield* Effect.all([Tracer.Tracer, References.TracerEnabled, Tracer.DisablePropagation, Effect.serviceOption(Tracer.ParentSpan), HttpTraceContext.CurrentBaggage]);
-    if (!enabled || disabled) {
-        return Record.empty<string, string>();
-    }
-    const span = Option.filter(parent, (current) => !Context.get(current.annotations, Tracer.DisablePropagation) && (tracer !== Tracer.nativeTracer || hasExternalAncestor(current)));
-    return Record.getSomes({ TRACEPARENT: Option.map(span, ({ traceId, spanId, sampled }) => `00-${traceId.padStart(32, '0')}-${spanId}-${sampled ? '01' : '00'}`), BAGGAGE: Option.liftPredicate(HttpTraceContext.baggageToHeader(baggage), String.isNonEmpty) });
+    return Boolean.match(enabled && !disabled, {
+        onFalse: () => Record.empty<string, string>(),
+        onTrue: () => {
+            const span = Option.filter(parent, (current) => !Context.get(current.annotations, Tracer.DisablePropagation) && (tracer !== Tracer.nativeTracer || hasExternalAncestor(current)));
+            return Record.getSomes({
+                TRACEPARENT: Option.map(span, ({ traceId, spanId, sampled }) => `00-${traceId.padStart(32, '0')}-${spanId}-${sampled ? '01' : '00'}`),
+                BAGGAGE: Option.liftPredicate(HttpTraceContext.baggageToHeader(baggage), String.isNonEmpty),
+            });
+        },
+    });
 });
 
-const injectTrace = (command: ChildProcess.Command, traced: Record.ReadonlyRecord<string, string>): ChildProcess.Command => {
-    if (Record.isEmptyReadonlyRecord(traced)) {
-        return command;
-    }
-    if (ChildProcess.isStandardCommand(command)) {
-        const inherits = command.options.extendEnv === true || (command.options.extendEnv === undefined && command.options.env === undefined);
-        return inherits ? ChildProcess.make(command.command, command.args, { ...command.options, extendEnv: true, env: { ...traced, ...command.options.env } }) : command;
-    }
-    return ChildProcess.pipeTo(injectTrace(command.left, traced), injectTrace(command.right, traced), command.options);
+const injectStandardTrace = (stage: ChildProcess.StandardCommand, traced: Record.ReadonlyRecord<string, string>): ChildProcess.Command => {
+    const inherits = stage.options.extendEnv === true || (stage.options.extendEnv === undefined && stage.options.env === undefined);
+    return Boolean.match(inherits, {
+        onFalse: () => stage,
+        onTrue: () => ChildProcess.make(stage.command, stage.args, { ...stage.options, extendEnv: true, env: { ...traced, ...stage.options.env } }),
+    });
 };
+
+const injectTraceStage = (command: ChildProcess.Command, traced: Record.ReadonlyRecord<string, string>): ChildProcess.Command =>
+    ChildProcess.isStandardCommand(command) ? injectStandardTrace(command, traced) : ChildProcess.pipeTo(injectTraceStage(command.left, traced), injectTraceStage(command.right, traced), command.options);
+
+const injectTrace = (command: ChildProcess.Command, traced: Record.ReadonlyRecord<string, string>): ChildProcess.Command =>
+    Boolean.match(Record.isEmptyReadonlyRecord(traced), {
+        onTrue: () => command,
+        onFalse: () => injectTraceStage(command, traced),
+    });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

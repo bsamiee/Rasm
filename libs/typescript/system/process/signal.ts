@@ -1,4 +1,4 @@
-import { type Option, type Record, Schema, Struct } from 'effect';
+import { type Option, pipe, type Record, Schema, String, Struct } from 'effect';
 import type { ChildProcess } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -51,10 +51,7 @@ const SIGNALS = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Signal = Object.assign(Schema.Literals(Struct.keys(SIGNALS)), {
-    parse: (raw: string): Option.Option<Signal> => {
-        const upper = raw.trim().toUpperCase();
-        return decodeSignal(upper.startsWith('SIG') ? upper : `SIG${upper}`);
-    },
+    parse: (raw: string): Option.Option<Signal> => pipe(raw, String.trim, String.toUpperCase, (upper) => (upper.startsWith('SIG') ? upper : `SIG${upper}`), decodeSignal),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

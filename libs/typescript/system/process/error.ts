@@ -1,4 +1,4 @@
-import { Array, Option, Schema, String } from 'effect';
+import { Array, ErrorReporter, Option, Schema, String } from 'effect';
 import { Signal } from '#/signal';
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -24,6 +24,10 @@ class ExitError extends Schema.TaggedError<ExitError, { readonly brand: unique s
                 ...Option.toArray(Array.findFirst([exited.stderr, exited.stdout], (output) => Option.liftPredicate(output.trim(), String.isNonEmpty))),
             ].join(': '),
         });
+
+    override get [ErrorReporter.attributes]() {
+        return { command: this.command, reason: this.reason._tag };
+    }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

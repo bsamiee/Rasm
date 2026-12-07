@@ -1,4 +1,4 @@
-import { layer as nodeServices } from '@effect/platform-node/NodeServices';
+import * as NodeServices from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertTrue } from '@effect/vitest/utils';
 import { run } from '@rasm/process/run';
@@ -145,7 +145,7 @@ describe(run, () => {
         }),
     );
 
-    it.layer(nodeServices, { excludeTestServices: true })('live OS processes', (suite) => {
+    it.layer(NodeServices.layer, { excludeTestServices: true })('live OS processes', (suite) => {
         suite.effect(
             'captures stdout on exit 0, non-zero exit, self-signal, and ChildProcess.pipeTo pipeline',
             Effect.fnUntraced(function* () {

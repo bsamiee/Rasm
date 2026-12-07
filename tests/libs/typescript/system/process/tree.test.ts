@@ -1,4 +1,4 @@
-import { layer as nodeServices } from '@effect/platform-node/NodeServices';
+import * as NodeServices from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertNone, assertTrue } from '@effect/vitest/utils';
 import { ProcessTree } from '@rasm/process/tree';
@@ -256,7 +256,7 @@ describe(ProcessTree, () => {
         }),
     );
 
-    it.layer(nodeServices, { excludeTestServices: true })('live OS tree', (suite) => {
+    it.layer(NodeServices.layer, { excludeTestServices: true })('live OS tree', (suite) => {
         suite.effect(
             'finds the current process in the live OS process table',
             Effect.fnUntraced(function* () {
