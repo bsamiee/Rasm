@@ -2,7 +2,7 @@
     "name": "@rasm/media",
     "version": "0.1.0",
     "private": true,
-    "description": "Browser media for web apps: image renditions, S3 multipart uploads, and pdf.js and panzoom viewers over effect/ui",
+    "description": "Browser media for web apps: image renditions, S3 multipart uploads, and pdf.js and gesture panzoom viewers over effect/ui",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -47,7 +47,6 @@
         "access": "public"
     },
     "dependencies": {
-        "@panzoom/panzoom": "catalog:",
         "@rasm/object-storage": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@use-gesture/vanilla": "catalog:",
