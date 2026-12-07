@@ -370,7 +370,7 @@ const clickhouseDialect = (client: ClickhouseClient.ClickhouseClient, names: Eng
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Clickhouse = Engine.driver(ClickhouseClient.ClickhouseClient, (config: ClickhouseClient.ClickhouseClientConfig) => ClickhouseClient.make(config), clickhouseDialect);
+const Clickhouse = Engine.driver(ClickhouseClient.ClickhouseClient, ClickhouseClient.make, clickhouseDialect);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

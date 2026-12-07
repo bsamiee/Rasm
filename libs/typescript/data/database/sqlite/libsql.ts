@@ -4,11 +4,7 @@ import { sqliteDialect } from '#/sqlite/dialect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Libsql = Engine.driver(
-    LibsqlClient.LibsqlClient,
-    (config: LibsqlClient.LibsqlClientConfig) => LibsqlClient.make(config),
-    (_, names) => sqliteDialect(names, { reserved: ['libsql_*', '_litestream_*'], batchAtomic: true }),
-);
+const Libsql = Engine.driver(LibsqlClient.LibsqlClient, LibsqlClient.make, (_, names) => sqliteDialect(names, { reserved: ['libsql_*', '_litestream_*'], batchAtomic: true }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

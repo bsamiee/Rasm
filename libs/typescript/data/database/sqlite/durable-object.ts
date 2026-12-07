@@ -4,11 +4,7 @@ import { sqliteDialect } from '#/sqlite/dialect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const SqliteDo = Engine.driver(
-    SqliteClient.SqliteClient,
-    (config: SqliteClient.SqliteClientConfig) => SqliteClient.make(config),
-    (_, names) => sqliteDialect(names, { reserved: ['_cf_*'], streaming: true }),
-);
+const SqliteDo = Engine.driver(SqliteClient.SqliteClient, SqliteClient.make, (_, names) => sqliteDialect(names, { reserved: ['_cf_*'], streaming: true }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
