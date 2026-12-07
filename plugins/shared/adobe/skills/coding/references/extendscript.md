@@ -6,13 +6,13 @@ ExtendScript runs an ES3 engine (with `const`, `toSource`, and `uneval`) across 
 
 ExtendScript sources live in `*.es5.ts` files compiled under `lib: ["es5"]` with zero Effect runtime imports (type-only imports erase at build):
 
-| [INDEX] | [STAGE]       | [CONFIGURATION]                                               | [PURPOSE]                                            |
-| :-----: | :------------ | :------------------------------------------------------------ | :--------------------------------------------------- |
-|  [01]   | Type check    | `lib: ["es5"]`, `include: ["**/*.es5.ts"]`                    | Enforces ES5 library surface without runtime imports |
-|  [02]   | Bundle        | Rolldown `iife`, `neutral`, `generatedCode.symbols: false`    | Produces standalone IIFE without `Symbol` tags       |
-|  [03]   | Lower         | `@swc/wasm` `ie: "6"`, `exclude: ["transform-typeof-symbol"]` | Lowers to ES3; `charset: "ascii"` escapes U+2028/29  |
-|  [04]   | ES5 polyfills | `if (typeof Object.keys !== 'function') { ... }`              | Loads `es5-shim`/`es5-sham` on ES3, skipped on ES5   |
-|  [05]   | AST rewrites  | Acorn pass over logicals, ternaries, and reserved names       | Fixes ExtendScript parser bugs swc strips or misses  |
+| [INDEX] | [STAGE]       | [CONFIGURATION]                                               | [PURPOSE]                                           |
+| :-----: | :------------ | :------------------------------------------------------------ | :-------------------------------------------------- |
+|  [01]   | Type check    | `lib: ["es5"]`, `include: ["**/*.es5.ts"]`                    | Enforces ES5 library APIs without runtime imports   |
+|  [02]   | Bundle        | Rolldown `iife`, `neutral`, `generatedCode.symbols: false`    | Produces standalone IIFE without `Symbol` tags      |
+|  [03]   | Lower         | `@swc/wasm` `ie: "6"`, `exclude: ["transform-typeof-symbol"]` | Lowers to ES3; `charset: "ascii"` escapes U+2028/29 |
+|  [04]   | ES5 polyfills | `if (typeof Object.keys !== 'function') { ... }`              | Loads `es5-shim`/`es5-sham` on ES3, skipped on ES5  |
+|  [05]   | AST rewrites  | Acorn pass over logicals, ternaries, and reserved names       | Fixes ExtendScript parser bugs swc strips or misses |
 
 Mandatory Acorn post-swc AST rewrites:
 1. Logical precedence: wrap `b && c` in `a || b && c` as `a || (b && c)`; ExtendScript parses `(a || b) && c`, and swc strips parentheses
