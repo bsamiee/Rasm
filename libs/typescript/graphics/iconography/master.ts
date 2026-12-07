@@ -1,5 +1,5 @@
 import { Box } from '@rasm/vector/box';
-import * as CssTree from 'css-tree/dist/csstree.esm';
+import { type CssNode, findAll, generate, parse, walk } from 'css-tree/dist/csstree.esm';
 import { Array, Effect, FileSystem, Function, Match, Option, Order, Path, Predicate, pipe, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Xml } from 'effect/encoding';
@@ -173,10 +173,10 @@ const isFixedPaint = (raw: string): boolean => {
     const lower = raw.trim().toLowerCase();
     return String.isNonEmpty(lower) && !DYNAMIC_PAINTS.has(lower) && !lower.startsWith('url(') && !lower.startsWith('var(');
 };
-const parseStyle = (raw: Option.Option<string>): Option.Option<CssTree.CssNode> =>
+const parseStyle = (raw: Option.Option<string>): Option.Option<CssNode> =>
     raw.pipe(
         Option.filter(String.hasNonWhitespace),
-        Option.flatMap((style) => Result.getSuccess(Result.try(() => CssTree.parse(style, { context: 'declarationList' })))),
+        Option.flatMap((style) => Result.getSuccess(Result.try(() => parse(style, { context: 'declarationList' })))),
     );
 
 const normalizeElementPaints = (attributes: Record<string, string>) => {
@@ -186,13 +186,13 @@ const normalizeElementPaints = (attributes: Record<string, string>) => {
         Option.match({
             onNone: Function.constVoid,
             onSome: (ast) => {
-                CssTree.walk(ast, {
+                walk(ast, {
                     visit: 'Declaration',
                     enter: (node) => {
-                        Object.assign(node, isPaintAttribute(node.property.toLowerCase()) && isFixedPaint(CssTree.generate(node.value)) ? { value: CssTree.parse('currentColor', { context: 'value' }) } : {});
+                        Object.assign(node, isPaintAttribute(node.property.toLowerCase()) && isFixedPaint(generate(node.value)) ? { value: parse('currentColor', { context: 'value' }) } : {});
                     },
                 });
-                Object.assign(attributes, { style: CssTree.generate(ast) });
+                Object.assign(attributes, { style: generate(ast) });
             },
         }),
     );
@@ -218,8 +218,8 @@ const auditElement = (element: Xml.Element): readonly Finding[] => {
         onNone: Array.empty<readonly [string, string]>,
         onSome: (ast) =>
             Array.filterMap(
-                CssTree.findAll(ast, (node) => node.type === 'Declaration'),
-                (node) => (node.type === 'Declaration' ? Result.succeed([node.property.toLowerCase(), CssTree.generate(node.value)] as const) : Result.failVoid),
+                findAll(ast, (node) => node.type === 'Declaration'),
+                (node) => (node.type === 'Declaration' ? Result.succeed([node.property.toLowerCase(), generate(node.value)] as const) : Result.failVoid),
             ),
     });
     const colorFindings = Array.filterMap([...attrPaints, ...stylePaints], ([attribute, raw]) => (isPaintAttribute(attribute) && isFixedPaint(raw) ? Result.succeed(Finding.cases.FixedColor.make({ attribute, value: raw.trim() })) : Result.failVoid));
