@@ -50,44 +50,6 @@ const toLogger = Effect.fnUntraced(function* <Message>(
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Option.none<FileSystem.File.Info>())),
         );
     const release = (held: FileSystem.File.Info) => files.remove(lock, { force: true }).pipe(Effect.when(stat(lock).pipe(Effect.map(Option.exists((info) => same(held, info))))), Effect.ignore);
-    const evict = Effect.all([stat(lock), olderThan(LOCK.staleAge)]).pipe(
-        Effect.flatMap(([existing, stale]) =>
-            existing.pipe(
-                Option.filter((info) => Option.exists(info.mtime, stale)),
-                Option.map(release),
-                Effect.transposeOption,
-            ),
-        ),
-    );
-    const rotate = (shifting: boolean, expired: Predicate.Predicate<Date>) =>
-        Effect.forEach(
-            Array.makeBy(shifting ? policy.backups + 1 : policy.backups, (step) => policy.backups - step),
-            (index) =>
-                stat(slot(index)).pipe(
-                    Effect.map(Option.map((entry) => ((shifting && index === policy.backups) || Option.exists(entry.mtime, expired) ? files.remove(slot(index), { force: true }) : files.rename(slot(index), slot(index + 1)).pipe(Effect.when(Effect.succeed(shifting)))))),
-                    Effect.flatMap(Effect.transposeOption),
-                ),
-            { discard: true },
-        );
-    const reopen = (due: Predicate.Predicate<FileSystem.File.Info>, expired: Predicate.Predicate<Date>) =>
-        files.makeDirectory(dirname(file), { recursive: true, mode: 0o700 }).pipe(
-            Effect.andThen(
-                Effect.acquireRelease(
-                    files.open(lock, { flag: 'wx', mode: 0o600 }).pipe(
-                        Effect.flatMap((created) => created.stat),
-                        Effect.scoped,
-                        Effect.catchReason('PlatformError', 'AlreadyExists', (_reason, error) => Effect.andThen(evict, error)),
-                        Effect.retry({ while: (error) => Predicate.isTagged(error.reason, 'AlreadyExists'), times: LOCK.attempts - 1, schedule: Schedule.spaced(LOCK.retryWait) }),
-                    ),
-                    release,
-                ),
-            ),
-            Effect.andThen(stat(file)),
-            Effect.flatMap((active) => rotate(Option.exists(active, due), expired)),
-            Effect.scoped,
-            Effect.andThen(files.open(file, { flag: 'a', mode: 0o600 })),
-            Effect.flatMap((writer) => Effect.map(writer.stat, (info) => Option.some({ writer, info }))),
-        );
     return yield* Logger.batched(self, {
         window: options?.batchWindow ?? DEFAULTS.batchWindow,
         flush: Effect.fnUntraced(
@@ -97,7 +59,46 @@ const toLogger = Effect.fnUntraced(function* <Message>(
                 const due = (info: FileSystem.File.Info) =>
                     ByteSize.isGreaterThan(info.size, ByteSize.zero) && (ByteSize.isGreaterThan(ByteSize.sum(info.size, ByteSize.bytes(payload.byteLength)), policy.size) || Option.exists(Option.firstSomeOf([Option.filter(info.birthtime, (date) => date.getTime() > 0), info.mtime]), expired));
                 const current = yield* Effect.all([ScopedRef.get(handle), stat(file)]);
-                yield* ScopedRef.set(handle, reopen(due, expired)).pipe(Effect.when(Effect.succeed(!Option.exists(Option.all(current), ([{ info }, active]) => same(info, active) && !due(active)))));
+                yield* ScopedRef.set(
+                    handle,
+                    Effect.gen(function* () {
+                        yield* files.makeDirectory(dirname(file), { recursive: true, mode: 0o700 });
+                        yield* Effect.acquireRelease(
+                            files.open(lock, { flag: 'wx', mode: 0o600 }).pipe(
+                                Effect.flatMap((created) => created.stat),
+                                Effect.scoped,
+                                Effect.catchReason('PlatformError', 'AlreadyExists', (_reason, error) =>
+                                    Effect.all([stat(lock), olderThan(LOCK.staleAge)]).pipe(
+                                        Effect.flatMap(([existing, stale]) =>
+                                            existing.pipe(
+                                                Option.filter((info) => Option.exists(info.mtime, stale)),
+                                                Option.map(release),
+                                                Effect.transposeOption,
+                                            ),
+                                        ),
+                                        Effect.andThen(error),
+                                    ),
+                                ),
+                                Effect.retry({ while: (error) => Predicate.isTagged(error.reason, 'AlreadyExists'), times: LOCK.attempts - 1, schedule: Schedule.spaced(LOCK.retryWait) }),
+                            ),
+                            release,
+                        );
+                        const shifting = Option.exists(yield* stat(file), due);
+                        yield* Effect.forEach(
+                            Array.makeBy(shifting ? policy.backups + 1 : policy.backups, (step) => policy.backups - step),
+                            (index) =>
+                                stat(slot(index)).pipe(
+                                    Effect.map(Option.map((entry) => ((shifting && index === policy.backups) || Option.exists(entry.mtime, expired) ? files.remove(slot(index), { force: true }) : files.rename(slot(index), slot(index + 1)).pipe(Effect.when(Effect.succeed(shifting)))))),
+                                    Effect.flatMap(Effect.transposeOption),
+                                ),
+                            { discard: true },
+                        );
+                    }).pipe(
+                        Effect.scoped,
+                        Effect.andThen(files.open(file, { flag: 'a', mode: 0o600 })),
+                        Effect.flatMap((writer) => Effect.map(writer.stat, (info) => Option.some({ writer, info }))),
+                    ),
+                ).pipe(Effect.when(Effect.succeed(!Option.exists(Option.all(current), ([{ info }, active]) => same(info, active) && !due(active)))));
                 yield* ScopedRef.get(handle).pipe(Effect.map(Option.map(({ writer }) => writer.writeAll(payload))), Effect.flatMap(Effect.transposeOption));
                 yield* Ref.set(failed, false);
             },

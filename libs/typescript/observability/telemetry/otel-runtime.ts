@@ -1,5 +1,5 @@
 import { context, logs, metrics, propagation, type TracerProvider, trace } from '@opentelemetry/api';
-import { Cause, type Duration, Effect, Function, Match, Option, Predicate, Record } from 'effect';
+import { Cause, type Duration, Effect, Function, Option, Predicate, Record, Result } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -29,12 +29,9 @@ const writeGlobal = (key: string, value: unknown): void => {
 const slots = {
     trace: {
         read: () =>
-            Match.value(trace.getTracerProvider()).pipe(
-                Match.when(
-                    (provider): provider is TracerProvider & { readonly getDelegate: () => TracerProvider } => Predicate.hasProperty(provider, 'getDelegate') && Predicate.isFunction(provider.getDelegate),
-                    (proxy) => proxy.getDelegate(),
-                ),
-                Match.orElse(Function.identity),
+            Result.liftPredicate(trace.getTracerProvider(), (provider): provider is TracerProvider & { readonly getDelegate: () => TracerProvider } => Predicate.hasProperty(provider, 'getDelegate') && Predicate.isFunction(provider.getDelegate), Function.identity).pipe(
+                Result.map((proxy) => proxy.getDelegate()),
+                Result.merge,
             ),
         disable: () => trace.disable(),
     },
@@ -51,14 +48,17 @@ const claim = <Sdk>(claimed: Record.ReadonlyRecord<string, (typeof slots)[keyof 
         Record.map(claimed, (slot) => ({ slot, value: slot.read() })),
         ({ value }, key) => value !== undefined && value !== before[key],
     );
-    const release = (): void => {
-        Record.values(owned)
-            .filter(({ slot, value }) => slot.read() === value)
-            .forEach(({ slot }) => {
-                slot.disable();
-            });
+    return {
+        sdk,
+        owned,
+        release: (): void => {
+            Record.values(owned)
+                .filter(({ slot, value }) => slot.read() === value)
+                .forEach(({ slot }) => {
+                    slot.disable();
+                });
+        },
     };
-    return { sdk, owned, release };
 };
 
 const shutdown = (sdk: { readonly shutdown: () => Promise<void> }, timeout: Duration.Input, subject: string) =>

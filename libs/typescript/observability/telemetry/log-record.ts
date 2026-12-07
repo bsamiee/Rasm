@@ -32,7 +32,11 @@ const resolveStack = (stack: string) =>
     sourceMaps.pipe(
         Option.map((lookup) =>
             stack.replaceAll(STACK_FRAME, (location, file: string, line: string, column: string) =>
-                Option.liftThrowable(() => lookup(file)?.findOrigin(Number(line), Number(column)))().pipe(Option.flatMap(Schema.decodeUnknownOption(SourceOrigin)), Option.match({ onNone: Function.constant(location), onSome: ({ fileName, lineNumber, columnNumber }) => `${fileName}:${lineNumber}:${columnNumber}` })),
+                Option.liftThrowable(() => lookup(file)?.findOrigin(Number(line), Number(column)))().pipe(
+                    Option.flatMap(Schema.decodeUnknownOption(SourceOrigin)),
+                    Option.map(({ fileName, lineNumber, columnNumber }) => `${fileName}:${lineNumber}:${columnNumber}`),
+                    Option.getOrElse(Function.constant(location)),
+                ),
             ),
         ),
         Option.getOrElse(Function.constant(stack)),
@@ -112,34 +116,40 @@ const layer = <A, E, R>(
                 .join('|')})(?=\\.|$)`,
             'u',
         );
-        const threshold = (fiber: Logger.Options<unknown>['fiber']) =>
-            Array.findFirst(
-                [
-                    ...Record.get(fiber.getRef(References.CurrentLogAnnotations), 'scope').pipe(Option.filter(Predicate.isString), Option.toArray),
-                    ...Array.unfold(Context.getOption(fiber.context, Tracer.ParentSpan), (current) => Option.filterMap(current, Filter.tagged('Span')).pipe(Option.map(({ name, parent }) => Tuple.make(name, parent)))),
-                ],
-                (name) => Option.fromNullishOr(pattern.exec(name)?.[1]),
-            ).pipe(Option.flatMap((key) => Record.get(filter, key)));
-        const allows = (entry: Logger.Options<unknown>) =>
-            LogLevel.isGreaterThanOrEqualTo(
-                entry.logLevel,
-                Option.liftPredicate(entry.fiber, () => !Record.isEmptyRecord(filter)).pipe(
-                    Option.flatMap(threshold),
-                    Option.getOrElse(() => floor),
-                ),
-            );
         const loggers = yield* Logger.CurrentLoggers;
         return Layer.merge(
             Layer.succeed(References.MinimumLogLevel, Array.min([floor, ...Record.values(filter)], LogLevel.Order)),
             Layer.succeed(
                 Logger.CurrentLoggers,
-                new Set(
-                    loggers.values().map((logger) =>
-                        Logger.make((entry: Logger.Options<unknown>) => {
-                            Option.match(Option.liftPredicate(entry, allows), { onNone: Function.constVoid, onSome: logger.log });
-                        }),
-                    ),
-                ),
+                new Set([
+                    Logger.make((entry: Logger.Options<unknown>) => {
+                        const threshold = Option.liftPredicate(entry.fiber, () => !Record.isEmptyRecord(filter)).pipe(
+                            Option.flatMap((fiber) =>
+                                Array.findFirst(
+                                    [
+                                        ...Record.get(fiber.getRef(References.CurrentLogAnnotations), 'scope').pipe(Option.filter(Predicate.isString), Option.toArray),
+                                        ...Array.unfold(
+                                            Context.getOption(fiber.context, Tracer.ParentSpan),
+                                            Function.flow(
+                                                Option.filterMap(Filter.tagged<Tracer.AnySpan, 'Span'>('Span')),
+                                                Option.map(({ name, parent }) => Tuple.make(name, parent)),
+                                            ),
+                                        ),
+                                    ],
+                                    (name) => Option.fromNullishOr(pattern.exec(name)?.[1]),
+                                ),
+                            ),
+                            Option.flatMap((key) => Record.get(filter, key)),
+                            Option.getOrElse(() => floor),
+                        );
+                        loggers
+                            .values()
+                            .filter(() => LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold))
+                            .forEach((logger) => {
+                                logger.log(entry);
+                            });
+                    }),
+                ]),
             ),
         );
     }).pipe(
