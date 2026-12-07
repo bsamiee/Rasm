@@ -1,4 +1,4 @@
-import * as NodeServices from '@effect/platform-node/NodeServices';
+import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertTrue } from '@effect/vitest/utils';
 import { run } from '@rasm/process/run';
@@ -31,17 +31,17 @@ const makeHandle = (options: { readonly stdout?: Uint8Array; readonly stderr?: U
 
 describe(run, () => {
     it.effect(
-        'returns displayed command, stdout, and stderr without code on exit 0 for both text and raw bytes',
+        'returns displayed command, stdout text and bytes, and stderr without code on exit 0',
         Effect.fnUntraced(function* () {
             const binary = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]);
             const textSpawner = ChildProcessSpawner.make(() => Effect.succeed(makeHandle({ stdout: encode('hello'), stderr: encode('warn'), exitStatus: Effect.succeed({ _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }) })));
             const binarySpawner = ChildProcessSpawner.make(() => Effect.succeed(makeHandle({ stdout: binary, stderr: encode('note'), exitStatus: Effect.succeed({ _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) }) })));
             const textResult = yield* run(['curl', '-H', Redacted.make('secret-token'), 'two words']).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, textSpawner));
-            const bytesResult = yield* run.bytes(['render', '-']).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, binarySpawner));
-            assert.deepStrictEqual(textResult, { command: "curl -H <redacted> 'two words'", stdout: 'hello', stderr: 'warn' });
+            const bytesResult = yield* run(['render', '-']).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, binarySpawner));
+            assert.deepStrictEqual(textResult, { command: "curl -H <redacted> 'two words'", stdout: 'hello', bytes: encode('hello'), stderr: 'warn' });
             assert.isFalse('code' in textResult);
             assert.strictEqual(bytesResult.command, 'render -');
-            assert.deepStrictEqual(bytesResult.stdout, binary);
+            assert.deepStrictEqual(bytesResult.bytes, binary);
             assert.strictEqual(bytesResult.stderr, 'note');
             assert.isFalse('code' in bytesResult);
         }),
@@ -53,7 +53,7 @@ describe(run, () => {
             const exitedSpawner = ChildProcessSpawner.make(() => Effect.succeed(makeHandle({ stdout: encode('partial'), stderr: encode('boom'), exitStatus: Effect.succeed({ _tag: 'Exited', code: ChildProcessSpawner.ExitCode(3) }) })));
             const signaledSpawner = ChildProcessSpawner.make(() => Effect.succeed(makeHandle({ stdout: encode('before kill'), stderr: encode('killed'), exitStatus: Effect.succeed({ _tag: 'Signaled', signal: 'SIGTERM' }) })));
             const exited = yield* Effect.flip(run(['tool', '--token', Redacted.make('top-secret')]).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, exitedSpawner)));
-            const signaled = yield* Effect.flip(run.bytes(['worker']).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, signaledSpawner)));
+            const signaled = yield* Effect.flip(run(['worker']).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, signaledSpawner)));
             assertTrue(exited._tag === 'ExitError');
             assert.deepStrictEqual({ command: exited.command, reason: exited.reason, stdout: exited.stdout, stderr: exited.stderr }, { command: 'tool --token <redacted>', reason: { _tag: 'Exited', code: 3 }, stdout: 'partial', stderr: 'boom' });
             assert.notInclude(exited.message, 'top-secret');
@@ -145,7 +145,7 @@ describe(run, () => {
         }),
     );
 
-    it.layer(NodeServices.layer, { excludeTestServices: true })('live OS processes', (suite) => {
+    it.layer(layer, { excludeTestServices: true })('live OS processes', (suite) => {
         suite.effect(
             'captures stdout on exit 0, non-zero exit, self-signal, and ChildProcess.pipeTo pipeline',
             Effect.fnUntraced(function* () {
