@@ -1,7 +1,7 @@
 {
     "executors": {
         "unreal": {
-            "implementation": "./dist/executors/unreal/executor#execute",
+            "implementation": "./dist/executors/unreal/executor#unreal",
             "schema": "./executors/unreal/schema.json",
             "description": "Runs Unreal Engine builds, clang database generation, static analysis, Fab checks, automation tests, packaging, and installation across each host engine"
         }

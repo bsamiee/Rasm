@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import plugin from '@rasm/nx-unreal';
-import { execute as unreal } from '@rasm/nx-unreal/executors/unreal';
+import { unreal } from '@rasm/nx-unreal/executors/unreal';
 import { it } from '@rasm/testing/nx';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -28,7 +28,7 @@ describe('@rasm/nx-unreal host platforms', () => {
         const targetNames = async (platform: NodeJS.Platform) => {
             host.platform = platform;
             const { nodes } = await workspace.graph(plugin);
-            return Record.map(nodes, ({ data }) => Object.keys(data.targets ?? {}).toSorted());
+            return Record.map(nodes, ({ data }) => Record.keys(data.targets ?? {}).toSorted());
         };
         workspace.write({ ...FILES, ...ENGINE });
         const engined = await targetNames('darwin');

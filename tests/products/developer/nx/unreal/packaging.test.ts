@@ -2,7 +2,7 @@ import { chmodSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-unreal';
-import { execute as unreal } from '@rasm/nx-unreal/executors/unreal';
+import { unreal } from '@rasm/nx-unreal/executors/unreal';
 import { it, prependPath, type Workspace } from '@rasm/testing/nx';
 import { describe, expect, vi } from 'vitest';
 

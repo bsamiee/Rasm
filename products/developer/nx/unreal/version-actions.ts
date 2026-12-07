@@ -4,7 +4,7 @@ import { applyEdits, modify } from 'jsonc-parser';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({ manifest: Schema.optionalKey(Schema.NonEmptyString) });
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ manifest: Schema.optionalKey(Schema.NonEmptyString) })) {}
 
 const PluginManifest = Schema.fromJsonString(
     Schema.Struct({
@@ -19,7 +19,7 @@ const decodeManifest = (text: string, file: string) => Schema.decodeEffect(Plugi
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const UnrealVersionActions: ReturnType<typeof versionActions> = versionActions({
+const UnrealVersionActions: versionActions['Class'] = versionActions({
     options: Options,
     manifests: (actions, { manifest }) => [manifest ?? `${actions.projectGraphNode.name}.uplugin`],
     readVersion: (text, file) => Effect.map(decodeManifest(text, file), ({ VersionName }) => VersionName),
@@ -30,12 +30,8 @@ const UnrealVersionActions: ReturnType<typeof versionActions> = versionActions({
         const withName = applyEdits(text, modify(text, ['VersionName'], newVersion, options));
         const updated = applyEdits(withName, modify(withName, ['Version'], nextBuild, options));
         const { Version: rereadBuild, VersionName: reread } = yield* decodeManifest(updated, file);
-        if (reread !== newVersion) {
-            return yield* new Cause.UnknownError(reread, `${file} states version ${reread} once ${newVersion} is written`);
-        }
-        if (rereadBuild !== nextBuild) {
-            return yield* new Cause.UnknownError(rereadBuild, `${file} states build ${rereadBuild} once ${nextBuild} is written`);
-        }
+        yield* reread === newVersion ? Effect.void : Effect.fail(new Cause.UnknownError(reread, `${file} states version ${reread} once ${newVersion} is written`));
+        yield* rereadBuild === nextBuild ? Effect.void : Effect.fail(new Cause.UnknownError(rereadBuild, `${file} states build ${rereadBuild} once ${nextBuild} is written`));
         return updated;
     }),
 });

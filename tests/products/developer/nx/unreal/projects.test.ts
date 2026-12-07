@@ -1,6 +1,7 @@
 import plugin from '@rasm/nx-unreal';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => {
@@ -36,10 +37,10 @@ describe('@rasm/nx-unreal projects and metadata', () => {
             .graph(plugin, { outputPath: '.artifacts/unreal/{projectName}' });
 
         expect({
-            names: Object.keys(graph.nodes).toSorted(),
-            gameTargets: Object.keys(graph.nodes['Game']?.data.targets ?? {}).toSorted(),
-            macOnlyTargets: Object.keys(graph.nodes['MacOnly']?.data.targets ?? {}).toSorted(),
-            draftTargets: Object.keys(graph.nodes['Draft']?.data.targets ?? {}).toSorted(),
+            names: Record.keys(graph.nodes).toSorted(),
+            gameTargets: Record.keys(graph.nodes['Game']?.data.targets ?? {}).toSorted(),
+            macOnlyTargets: Record.keys(graph.nodes['MacOnly']?.data.targets ?? {}).toSorted(),
+            draftTargets: Record.keys(graph.nodes['Draft']?.data.targets ?? {}).toSorted(),
             nativeEdges: graph.dependencies['MacOnly']?.map(({ target }) => target).toSorted(),
         }).toStrictEqual({
             names: ['Draft', 'Game', 'MacOnly', 'native_lib'],
