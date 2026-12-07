@@ -5,11 +5,10 @@ import { ErrorReporter, type LogLevel, Record, Schema, String, Struct } from 'ef
 class ColorError extends Schema.TaggedError<ColorError, { readonly brand: unique symbol }>()('ColorError', {
     reason: Schema.TaggedUnion({
         Parse: {},
-        Space: { space: Schema.String },
         Profile: {},
         Transform: {},
         Range: { expected: Schema.Int, received: Schema.Int },
-        Codec: { format: Schema.Literals(['ase', 'aco', 'dtcg']), part: Schema.String },
+        Codec: {},
     }),
     subject: Schema.String,
     cause: Schema.optionalKey(Schema.Defect()),

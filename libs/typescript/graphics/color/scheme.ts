@@ -1,8 +1,5 @@
 import { Array, Function, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
 import { Color } from '#/color';
-import { Contrast } from '#/contrast';
-import { Gamut } from '#/gamut';
-import { Mix } from '#/mix';
 import { Palette } from '#/palette';
 import { Scale } from '#/scale';
 
@@ -107,20 +104,20 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         return derived(SEEDS);
     }
 
-    static readonly derive = (seeds?: { readonly [Role in keyof Seeds]?: Seeds[Role] | undefined }, { gamut = 'srgb', algorithm = 'WCAG21', ...overrides }: Targets & { readonly gamut?: Gamut['Name'] } = {}): ColorScheme => {
+    static readonly derive = (seeds?: { readonly [Role in keyof Seeds]?: Seeds[Role] | undefined }, { gamut = 'srgb', algorithm = 'WCAG21', ...overrides }: Targets & { readonly gamut?: Color['space'] } = {}): ColorScheme => {
         const minimum = { ...TARGETS[algorithm], ...overrides };
         const resolved = Record.map(SEEDS, (fallback, role) => seeds?.[role] ?? fallback);
-        const scales = Record.map(SCALES, ({ steps, lightness }, role) => new Map(Scale.tonal(resolved[role], { steps, lightness, gamut }).stops.map(({ key, color }) => [key, color] as const)));
-        const mapped = (color: Color) => Gamut.map(color, { space: gamut });
-        const tone = (role: keyof Seeds, step: number) => scales[role].get(`${step}`) ?? mapped(resolved[role]);
+        const scales = Record.map(SCALES, ({ steps, lightness }, role) => new Map(Scale.tonal(resolved[role], { steps, lightness, gamut }).stops.map(({ step, color }) => [step, color])));
+        const mapped = (color: Color) => color.toGamut({ space: gamut });
+        const tone = (role: keyof Seeds, step: number) => scales[role].get(step) ?? mapped(resolved[role]);
         const [, chroma, hue] = resolved.neutral.to('oklch').coords;
         return ColorScheme.make(
             Record.map(MODES, (mode) => {
-                const tinted = (role: 'accent' | 'danger', alpha: number, base: Color) => mapped(Mix.compositeOver(tone(role, 500).withAlpha(alpha), base));
+                const tinted = (role: 'accent' | 'danger', alpha: number, base: Color) => mapped(tone(role, 500).withAlpha(alpha).compositeOver(base));
                 const surfaces = { ...Record.map(mode.surfaces, (step) => tone('neutral', step)), elevated: Option.match(mode.elevated, { onNone: () => mapped(Color.of('oklch', [1, 0, null])), onSome: (step) => tone('neutral', step) }) };
                 const backdrop = { ...surfaces, selected: tinted('accent', mode.tints.selected, surfaces.surface), dangerSurface: tinted('danger', mode.tints.dangerSurface, surfaces.surface), highlight: tinted('accent', mode.tints.highlight, surfaces.panel) };
                 const solve = (role: Exclude<keyof typeof CONTRAST, 'inverse' | 'accentForeground'>, seed: Color, target = minimum[CONTRAST[role].level]) =>
-                    CONTRAST[role].backdrops.reduce((current: Color, key) => Contrast.ensure(current, backdrop[key], { target, algorithm, space: gamut, prefer: mode.prefer }), mapped(seed));
+                    CONTRAST[role].backdrops.reduce((current: Color, key) => current.withContrast(backdrop[key], { target, algorithm, space: gamut, prefer: mode.prefer }), mapped(seed));
                 const foreground = solve('foreground', tone('neutral', mode.text.foreground), Math.max(minimum.text, minimum.foreground));
                 const accent = solve('accent', tone('accent', mode.tone));
                 const danger = solve('danger', tone('danger', mode.tone));
@@ -129,18 +126,14 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
                     foreground,
                     secondary: solve('secondary', tone('neutral', mode.text.secondary), Math.max(minimum.text, minimum.secondary)),
                     muted: solve('muted', tone('neutral', mode.text.muted)),
-                    inverse: Contrast.ensure(mapped(backdrop.canvas), foreground, { target: minimum.text, algorithm, space: gamut, prefer: mode.inverse }),
+                    inverse: mapped(backdrop.canvas).withContrast(foreground, { target: minimum.text, algorithm, space: gamut, prefer: mode.inverse }),
                     accent,
-                    accentForeground: Contrast.ensure(
-                        mapped(
-                            Array.max(
-                                [backdrop.canvas, foreground],
-                                Order.mapInput(Number.Order, (color) => Math.abs(Contrast.measure(color, accent, algorithm))),
-                            ),
+                    accentForeground: mapped(
+                        Array.max(
+                            [backdrop.canvas, foreground],
+                            Order.mapInput(Number.Order, (color) => Math.abs(color.contrast(accent, algorithm))),
                         ),
-                        accent,
-                        { target: minimum.text, algorithm, space: gamut },
-                    ),
+                    ).withContrast(accent, { target: minimum.text, algorithm, space: gamut }),
                     success: solve('success', tone('success', mode.tone)),
                     warning: solve('warning', tone('warning', mode.tone)),
                     danger,
@@ -174,7 +167,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
     toCssVariables({ prefix = 'color', space = 'oklch', roles = ROLES }: { readonly prefix?: string; readonly space?: Color['space']; readonly roles?: readonly (keyof Roles)[] } = {}): Record.ReadonlyRecord<string, string> {
         const { isPolar, coords } = Color.describe(space);
         const stem = prefix.replace(/^-+/u, '');
-        const format = (color: Color) => Gamut.map(color, { space }).toCss({ precision: 4, inGamut: true, ...(isPolar ? { coords: Record.values(coords).map(({ type }) => (type === 'angle' ? '<angle>' : '<number>')) } : {}) });
+        const format = (color: Color) => color.toGamut({ space }).toCss({ precision: 4, inGamut: true, ...(isPolar ? { coords: Record.values(coords).map(({ type }) => (type === 'angle' ? '<angle>' : '<number>')) } : {}) });
         return Record.fromIterableWith(roles, (role) => [String.isEmpty(stem) ? `--${String.kebabCase(role)}` : `--${stem}-${String.kebabCase(role)}`, `light-dark(${format(this.light[role])}, ${format(this.dark[role])})`] as const);
     }
 
@@ -186,7 +179,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
 
     verify({ algorithm = 'WCAG21', ...overrides }: Targets = {}): boolean {
         const minimum = { ...TARGETS[algorithm], ...overrides };
-        return [this.light, this.dark].every((roles) => Struct.keys(CONTRAST).every((role) => CONTRAST[role].backdrops.every((key: keyof Roles) => Math.abs(Contrast.measure(roles[role], roles[key], algorithm)) >= minimum[CONTRAST[role].level])));
+        return [this.light, this.dark].every((roles) => Struct.keys(CONTRAST).every((role) => CONTRAST[role].backdrops.every((key: keyof Roles) => Math.abs(roles[role].contrast(roles[key], algorithm)) >= minimum[CONTRAST[role].level])));
     }
 }
 

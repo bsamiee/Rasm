@@ -1,37 +1,22 @@
-import { Formatter, Match, Option, Result } from 'effect';
+import { Array, Formatter, Option, Result } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { ColorError } from '#/errors';
 import type { IccProfile } from '#/icc/profile';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface Pipeline extends jsColorEngine.TransformOptions {
-    readonly intent?: keyof typeof jsColorEngine.eIntent;
-    readonly proofingIntent?: Pipeline['intent'];
-}
-
-type Plan =
-    | { readonly _tag: 'Pair'; readonly input: IccProfile; readonly output: IccProfile }
-    | { readonly _tag: 'DeviceLink'; readonly profile: IccProfile }
-    | { readonly _tag: 'Proof'; readonly source: IccProfile; readonly target: IccProfile; readonly display: IccProfile }
-    | { readonly _tag: 'PortableLut'; readonly json: string; readonly verify?: boolean };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class IccTransform {
     // --- [STATE]
 
-    readonly #plan: Plan;
-    readonly #options: Pipeline;
+    private readonly build: (dataFormat: 'device' | 'int8' | 'int16') => Result.Result<jsColorEngine.Transform, ColorError>;
     readonly #device: jsColorEngine.Transform;
     readonly #luts: Map<'int8' | 'int16', jsColorEngine.Transform>;
     readonly inputChannels: number;
     readonly outputChannels: number;
     readonly usesBpc: boolean;
 
-    private constructor(plan: Plan, options: Pipeline, device: jsColorEngine.Transform, luts: ReadonlyMap<'int8' | 'int16', jsColorEngine.Transform>) {
-        this.#plan = plan;
-        this.#options = options;
+    private constructor(build: IccTransform['build'], device: jsColorEngine.Transform, luts: ReadonlyMap<'int8' | 'int16', jsColorEngine.Transform>) {
+        this.build = build;
         this.#device = device;
         this.#luts = new Map(luts);
         this.inputChannels = device.inputChannels;
@@ -45,19 +30,29 @@ class IccTransform {
 
     // --- [CONSTRUCTORS]
 
-    static readonly #of = (plan: Plan, options: Pipeline) =>
+    static readonly #of = (build: IccTransform['build'], buildLut: boolean | undefined) =>
         Result.gen(function* () {
-            const device = yield* engine(plan, options, 'device');
-            return new IccTransform(plan, options, device, new Map(options.buildLut === true ? [['int8', yield* engine(plan, options, 'int8')] as const] : []));
+            const device = yield* build('device');
+            return new IccTransform(build, device, new Map(buildLut === true ? [['int8', yield* build('int8')] as const] : []));
         });
 
-    static readonly create = (input: IccProfile, output: IccProfile, options?: Pipeline) => IccTransform.#of({ _tag: 'Pair', input, output }, { BPC: true, ...options });
+    static readonly create = (profiles: Array.NonEmptyReadonlyArray<IccProfile>, { intent = 'relative', proofingIntent = 'relative', ...options }: jsColorEngine.TransformOptions & Partial<Record<'intent' | 'proofingIntent', keyof typeof jsColorEngine.eIntent>> = {}) =>
+        Result.flatMap(Result.all(Array.map(profiles, (profile) => profile.engine())), ([first, ...rest]) =>
+            IccTransform.#of(
+                (dataFormat) =>
+                    Result.try({
+                        try: () => {
+                            const transform = new jsColorEngine.Transform({ BPC: rest.length > 0, ...options, dataFormat, buildLut: dataFormat !== 'device', roundOutput: dataFormat !== 'device' });
+                            transform.createMultiStage([first, ...rest.flatMap((profile, stage) => [jsColorEngine.eIntent[stage === 0 ? intent : proofingIntent], profile])]);
+                            return transform;
+                        },
+                        catch: ColorError.of({ _tag: 'Transform' }, 'create'),
+                    }),
+                options.buildLut,
+            ),
+        );
 
-    static readonly deviceLink = (profile: IccProfile, options?: Pipeline) => IccTransform.#of({ _tag: 'DeviceLink', profile }, { BPC: false, ...options });
-
-    static readonly proof = (source: IccProfile, target: IccProfile, display: IccProfile, options?: Pipeline) => IccTransform.#of({ _tag: 'Proof', source, target, display }, { BPC: true, ...options });
-
-    static readonly fromPortableLut = (json: string, options?: { readonly verify?: boolean }) => IccTransform.#of({ _tag: 'PortableLut', json, ...options }, { BPC: false });
+    static readonly fromPortableLut = (json: string, options?: { readonly verify?: boolean }) => IccTransform.#of((dataFormat) => Result.try({ try: () => jsColorEngine.Transform.fromJSON(json, { dataFormat, ...options }), catch: ColorError.of({ _tag: 'Transform' }, 'fromPortableLut') }), false);
 
     // --- [OPERATIONS]
 
@@ -65,7 +60,7 @@ class IccTransform {
         return Option.match(Option.fromUndefinedOr(this.#luts.get(format) ?? (either ? this.#luts.get(format === 'int16' ? 'int8' : 'int16') : undefined)), {
             onSome: Result.succeed,
             onNone: () =>
-                Result.map(engine(this.#plan, this.#options, format), (built) => {
+                Result.map(this.build(format), (built) => {
                     this.#luts.set(format, built);
                     return built;
                 }),
@@ -99,28 +94,6 @@ class IccTransform {
         this.#luts.clear();
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const engine = (plan: Plan, { intent = 'relative', proofingIntent = 'relative', ...options }: Pipeline, dataFormat: 'device' | 'int8' | 'int16') => {
-    const built = (create: (transform: jsColorEngine.Transform) => void) =>
-        Result.try({
-            try: () => {
-                const transform = new jsColorEngine.Transform({ ...options, dataFormat, buildLut: dataFormat !== 'device', roundOutput: dataFormat !== 'device' });
-                create(transform);
-                return transform;
-            },
-            catch: ColorError.of({ _tag: 'Transform' }, plan._tag),
-        });
-    return Match.value(plan).pipe(
-        Match.tagsExhaustive({
-            PortableLut: ({ json, verify }) => Result.try({ try: () => jsColorEngine.Transform.fromJSON(json, { dataFormat, ...(verify === undefined ? {} : { verify }) }), catch: ColorError.of({ _tag: 'Transform' }, plan._tag) }),
-            DeviceLink: ({ profile }) => Result.flatMap(profile.engine(), (resolved) => built((transform) => transform.create(resolved))),
-            Pair: ({ input, output }) => Result.flatMap(Result.all([input.engine(), output.engine()]), ([source, target]) => built((transform) => transform.create(source, target, jsColorEngine.eIntent[intent]))),
-            Proof: ({ source, target, display }) => Result.flatMap(Result.all([source.engine(), target.engine(), display.engine()]), ([first, second, third]) => built((transform) => transform.createMultiStage([first, jsColorEngine.eIntent[intent], second, jsColorEngine.eIntent[proofingIntent], third]))),
-        }),
-    );
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

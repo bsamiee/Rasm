@@ -1,8 +1,4 @@
 import { Color } from '@rasm/color/color';
-import { Contrast } from '@rasm/color/contrast';
-import { Gamut } from '@rasm/color/gamut';
-import { Mix } from '@rasm/color/mix';
-import { Scale } from '@rasm/color/scale';
 import { Array, Function, Match, Option, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -58,13 +54,13 @@ const xterm240 = Function.memoize((levels: readonly number[]): Array.NonEmptyRea
 ]);
 
 const quantizeTruecolor = (color: Color, options?: QuantizeOptions): Quantized => {
-    const mapped = Gamut.map(Mix.compositeOver(color, options?.background), { space: 'srgb', method: 'css' });
-    const resolved = options?.background !== undefined && options.minContrast !== undefined ? Contrast.ensure(mapped, options.background, { target: options.minContrast, space: 'srgb' }) : mapped;
+    const mapped = color.compositeOver(options?.background).toGamut({ space: 'srgb', method: 'css' });
+    const resolved = options?.background !== undefined && options.minContrast !== undefined ? mapped.withContrast(options.background, { target: options.minContrast, space: 'srgb' }) : mapped;
     return Quantized.make({ depth: 'truecolor', color: resolved, hex: resolved.toHex({ collapse: false }) });
 };
 
 const quantizeIndexed = (color: Color, depth: 'ansi16' | 'ansi256', palette: Array.NonEmptyReadonlyArray<Color>, indexOffset: number, options?: QuantizeOptions): Quantized => {
-    const { color: matched, index } = Array.headNonEmpty(Scale.nearest(palette, color, options));
+    const { color: matched, index } = Array.headNonEmpty(color.nearest(palette, options));
     return Quantized.make({ depth, color: matched, hex: matched.toHex({ collapse: false }), index: index + indexOffset });
 };
 

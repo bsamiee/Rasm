@@ -19,15 +19,11 @@
     },
     "exports": {
         "./color": "./color.ts",
-        "./contrast": "./contrast.ts",
-        "./gamut": "./gamut.ts",
         "./icc/profile": "./icc/profile.ts",
         "./icc/transform": "./icc/transform.ts",
-        "./mix": "./mix.ts",
         "./palette": "./palette.ts",
         "./scale": "./scale.ts",
         "./scheme": "./scheme.ts",
-        "./vision": "./vision.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -36,15 +32,11 @@
         },
         "exports": {
             "./color": "./dist/color.js",
-            "./contrast": "./dist/contrast.js",
-            "./gamut": "./dist/gamut.js",
             "./icc/profile": "./dist/icc/profile.js",
             "./icc/transform": "./dist/icc/transform.js",
-            "./mix": "./dist/mix.js",
             "./palette": "./dist/palette.js",
             "./scale": "./dist/scale.js",
             "./scheme": "./dist/scheme.js",
-            "./vision": "./dist/vision.js",
             "./package.json": "./package.json"
         },
         "access": "public"

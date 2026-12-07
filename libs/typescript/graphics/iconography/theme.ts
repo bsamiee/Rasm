@@ -1,5 +1,4 @@
 import { Color } from '@rasm/color/color';
-import { Contrast } from '@rasm/color/contrast';
 import { Array, Effect, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -25,7 +24,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     }
 
     contrast(background: Color): number {
-        return Contrast.measure(this.color, background);
+        return this.color.contrast(background);
     }
 }
 

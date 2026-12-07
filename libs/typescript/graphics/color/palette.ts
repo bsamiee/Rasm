@@ -21,7 +21,7 @@ const text = (prefix: FixedSizeCodec<number>) =>
                 (units: number) => units * 2,
             ),
         ),
-        (value: string) => getArrayCodec(U16, { size: 'remainder' }).encode([...Array.makeBy(value.length, (index) => value.charCodeAt(index)), 0]),
+        (value: string) => getArrayCodec(U16, { size: 'remainder' }).encode([...Array.makeBy(value.length, (index) => value.at(index)?.codePointAt(0) ?? 0), 0]),
         (bytes: ReadonlyUint8Array) => UTF16.decode(bytes).replace(/\0$/u, ''),
     );
 
@@ -111,56 +111,66 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
 
     // --- [DECODERS]
 
-    static readonly fromAse = (bytes: Uint8Array, subject = 'ase') => {
-        const fail = (part: string) => ColorError.of({ _tag: 'Codec', format: 'ase', part }, subject);
+    static readonly fromAse = (bytes: Uint8Array) => {
+        const fail = ColorError.of({ _tag: 'Codec' }, 'ase');
         const entry = (body: ReadonlyUint8Array) =>
             Result.gen(function* () {
-                const [{ name, model }, start] = yield* Result.try({ try: () => ASE.head.read(body, 0), catch: fail('name') });
-                const { count, value } = yield* Result.fromOption(Record.get(ASE_MODELS, model), () => fail('model')());
-                const [channels, end] = yield* Result.try({ try: () => getArrayCodec(F32, { size: count }).read(body, start), catch: fail('channels') });
-                const [code, final] = yield* Result.try({ try: () => U16.read(body, end), catch: fail('kind') });
+                const [{ name, model }, start] = yield* Result.try({ try: () => ASE.head.read(body, 0), catch: fail });
+                const { count, value } = yield* Result.fromOption(Record.get(ASE_MODELS, model), fail);
+                const [channels, end] = yield* Result.try({ try: () => getArrayCodec(F32, { size: count }).read(body, start), catch: fail });
+                const [code, final] = yield* Result.try({ try: () => U16.read(body, end), catch: fail });
                 const kind = yield* Array.get(Kind.literals, code).pipe(
                     Option.filter(() => final === body.byteLength && channels.every(Number.Number.isFinite)),
-                    Result.fromOption(() => fail('kind')()),
+                    Result.fromOption(fail),
                 );
                 return Swatch.make({ name, value: value(channels), kind });
             });
-        return Result.gen(function* () {
-            const blocks = yield* Result.try({ try: () => ASE.file.decode(bytes), catch: fail('header') });
-            const events = yield* Result.all(
-                blocks.map(({ type, body }) =>
-                    Match.value(type).pipe(
-                        Match.when(ASE.block.open, () => Result.try({ try: () => ASE.name.decode(body), catch: fail('name') })),
-                        Match.when(ASE.block.close, () => Result.succeed(undefined)),
-                        Match.when(ASE.block.color, () => entry(body)),
-                        Match.orElse(() => Result.fail(fail('block')())),
+        const nest = (state: Result.Result<{ readonly swatches: readonly Swatch[]; readonly groups: readonly Group[]; readonly open: Option.Option<Group> }, ColorError>, event: Swatch | string | undefined) =>
+            Result.flatMap(state, ({ swatches, groups, open }) =>
+                Match.value(event).pipe(
+                    Match.when(Predicate.isString, (name) => Option.match(open, { onNone: () => Result.succeed({ swatches, groups, open: Option.some(Group.make({ name, swatches: [] })) }), onSome: () => Result.fail(fail()) })),
+                    Match.when(Predicate.isUndefined, () => Option.match(open, { onNone: () => Result.fail(fail()), onSome: (group) => Result.succeed({ swatches, groups: [...groups, group], open: Option.none<Group>() }) })),
+                    Match.orElse((swatch) =>
+                        Option.match(open, {
+                            onNone: () => Result.succeed({ swatches: [...swatches, swatch], groups, open }),
+                            onSome: (group) => Result.succeed({ swatches, groups, open: Option.some(Group.make({ name: group.name, swatches: [...group.swatches, swatch] })) }),
+                        }),
                     ),
                 ),
             );
-            const nested = yield* events.reduce(nest, Option.some({ swatches: [], groups: [], open: Option.none() })).pipe(
-                Option.filter(({ open }) => Option.isNone(open)),
-                Result.fromOption(() => fail('group')()),
+        return Result.gen(function* () {
+            const blocks = yield* Result.try({ try: () => ASE.file.decode(bytes), catch: fail });
+            const events = yield* Result.all(
+                blocks.map(({ type, body }) =>
+                    Match.value(type).pipe(
+                        Match.when(ASE.block.open, () => Result.try({ try: () => ASE.name.decode(body), catch: fail })),
+                        Match.when(ASE.block.close, () => Result.succeed(undefined)),
+                        Match.when(ASE.block.color, () => entry(body)),
+                        Match.orElse(() => Result.fail(fail())),
+                    ),
+                ),
             );
+            const nested = yield* events.reduce(nest, Result.succeed({ swatches: [], groups: [], open: Option.none() })).pipe(Result.filterOrFail(({ open }) => Option.isNone(open), fail));
             return Palette.make({ groups: nested.groups, swatches: nested.swatches });
         });
     };
 
-    static readonly fromAco = (bytes: Uint8Array, subject = 'aco') => {
-        const fail = (part: string) => ColorError.of({ _tag: 'Codec', format: 'aco', part }, subject);
+    static readonly fromAco = (bytes: Uint8Array) => {
+        const fail = ColorError.of({ _tag: 'Codec' }, 'aco');
         return Result.gen(function* () {
-            const named = yield* Result.orElse(Result.try({ try: () => ACO.v2.decode(bytes), catch: fail('entries') }), () =>
+            const named = yield* Result.orElse(Result.try({ try: () => ACO.v2.decode(bytes), catch: fail }), () =>
                 Result.try({
                     try: () => {
                         const [entries, offset] = ACO.v1.read(bytes, 0);
                         return offset < bytes.byteLength ? ACO.v2.read(bytes, offset)[0] : entries.map((entry) => ({ entry, name: '' }));
                     },
-                    catch: fail('entries'),
+                    catch: fail,
                 }),
             );
             const swatches = yield* Result.all(
                 named.map(({ entry: { space, channels }, name }) =>
                     Option.fromUndefinedOr(ACO_SPACES.get(space)).pipe(
-                        Result.fromOption(() => fail('space')()),
+                        Result.fromOption(fail),
                         Result.map((decode) => Swatch.make({ name, value: decode(channels) })),
                     ),
                 ),
@@ -169,23 +179,24 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
         });
     };
 
-    static readonly fromDtcg = (json: string, { subject = 'dtcg', extensionKey }: { readonly subject?: string; readonly extensionKey?: string } = {}) => {
-        const fail = (part: string) => ColorError.of({ _tag: 'Codec', format: 'dtcg', part }, subject);
-        const token = (name: string, value: unknown, type: string | undefined) =>
-            Match.value({ record: Predicate.isReadonlyObject(value), type }).pipe(
+    static readonly fromDtcg = (json: string, extensionKey?: string) => {
+        const token = (name: string, value: unknown, type: string | undefined) => {
+            const fail = ColorError.of({ _tag: 'Codec' }, name);
+            return Match.value({ record: Predicate.isReadonlyObject(value), type }).pipe(
                 Match.when({ record: true, type: 'color' }, () =>
                     Result.gen(function* () {
-                        const { $value, $extensions } = yield* Result.mapError(Schema.decodeUnknownResult(Token)(value), fail(name));
-                        const space = yield* Result.fromOption(Record.get(DTCG, $value.colorSpace), () => fail(name)());
-                        const extension = yield* Result.mapError(Schema.decodeUnknownResult(Schema.UndefinedOr(Extension))(extensionKey === undefined ? undefined : $extensions?.[extensionKey]), fail(name));
+                        const { $value, $extensions } = yield* Result.mapError(Schema.decodeUnknownResult(Token)(value), fail);
+                        const space = yield* Result.fromOption(Record.get(DTCG, $value.colorSpace), fail);
+                        const extension = yield* Result.mapError(Schema.decodeUnknownResult(Schema.UndefinedOr(Extension))(extensionKey === undefined ? undefined : $extensions?.[extensionKey]), fail);
                         return Option.some(Swatch.make({ name, value: extension?.device ?? { _tag: 'Color', color: Color.of(space, $value.components, $value.alpha ?? 1) }, ...(extension?.kind === undefined ? {} : { kind: extension.kind }) }));
                     }),
                 ),
                 Match.when({ record: true, type: Predicate.isString }, () => Result.succeed(Option.none<Swatch>())),
-                Match.orElse(() => Result.fail(fail(name)())),
+                Match.orElse(() => Result.fail(fail())),
             );
+        };
         return Result.gen(function* () {
-            const document = yield* Result.mapError(Schema.decodeResult(Document)(json), fail('document'));
+            const document = yield* Result.mapError(Schema.decodeResult(Document)(json), ColorError.of({ _tag: 'Codec' }, 'dtcg'));
             const type = typed(document, undefined);
             const [groups, tokens] = Array.partition(
                 Record.toEntries(document).filter(([key]) => !key.startsWith('$')),
@@ -212,7 +223,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
     toAse() {
         return Result.try({
             try: () => new Uint8Array(ASE.file.encode([...this.swatches.map(colorEntry), ...this.groups.flatMap((group) => [{ type: ASE.block.open, body: ASE.name.encode(group.name) }, ...group.swatches.map(colorEntry), { type: ASE.block.close, body: new Uint8Array(0) }])])),
-            catch: ColorError.of({ _tag: 'Codec', format: 'ase', part: 'encode' }, this.name ?? 'ase'),
+            catch: ColorError.of({ _tag: 'Codec' }, this.name ?? 'ase'),
         });
     }
 
@@ -232,7 +243,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
         );
         return Result.try({
             try: () => Bytes.concat([new Uint8Array(ACO.v1.encode(entries)), ...(version === 1 ? [] : [new Uint8Array(ACO.v2.encode(entries.map((entry, index) => ({ entry, name: swatches[index]?.name ?? '' }))))])]),
-            catch: ColorError.of({ _tag: 'Codec', format: 'aco', part: 'encode' }, this.name ?? 'aco'),
+            catch: ColorError.of({ _tag: 'Codec' }, this.name ?? 'aco'),
         });
     }
 
@@ -255,7 +266,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
         return Result.liftPredicate(
             { ...(this.name === undefined ? {} : { $description: this.name }), ...tokens(this.swatches), ...Record.fromIterableWith(this.groups, (group) => [group.name, { $type: 'color', ...tokens(group.swatches) }] as const) },
             () => [[...this.swatches, ...this.groups].map(({ name }) => name), ...this.groups.map((group) => group.swatches.map(({ name }) => name))].every((names) => names.every((name) => String.isNonEmpty(name) && !name.startsWith('$')) && new Set(names).size === names.length),
-            () => ColorError.of({ _tag: 'Codec', format: 'dtcg', part: 'name' }, this.name ?? 'dtcg')(),
+            () => ColorError.of({ _tag: 'Codec' }, this.name ?? 'dtcg')(),
         ).pipe(Result.map((document) => Formatter.formatJson(document, { space })));
     }
 }
@@ -297,23 +308,6 @@ const leaves = (prefix: string, node: Record.ReadonlyRecord<string, unknown>, ty
             const name = key === '$root' && String.isNonEmpty(prefix) ? prefix : [prefix, key].filter(String.isNonEmpty).join('.');
             return Predicate.isReadonlyObject(value) && !Record.has(value, '$value') ? leaves(name, value, typed(value, type)) : [{ name, value, type: typed(value, type) }];
         });
-
-const nest = (state: Option.Option<{ readonly swatches: readonly Swatch[]; readonly groups: readonly Group[]; readonly open: Option.Option<Group> }>, event: Swatch | string | undefined) =>
-    Option.flatMap(state, ({ swatches, groups, open }) =>
-        Match.value(event).pipe(
-            Match.when(Predicate.isString, (name) => open.pipe(Option.liftPredicate(Option.isNone), Option.as({ swatches, groups, open: Option.some(Group.make({ name, swatches: [] })) }))),
-            Match.when(Predicate.isUndefined, () => Option.map(open, (group) => ({ swatches, groups: [...groups, group], open: Option.none<Group>() }))),
-            Match.orElse((swatch) =>
-                open.pipe(
-                    Option.match({
-                        onNone: () => ({ swatches: [...swatches, swatch], groups, open }),
-                        onSome: (group) => ({ swatches, groups, open: Option.some(Group.make({ name: group.name, swatches: [...group.swatches, swatch] })) }),
-                    }),
-                    Option.some,
-                ),
-            ),
-        ),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
