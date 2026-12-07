@@ -5,7 +5,7 @@ import process, { env } from 'node:process';
 import { paths } from '@rasm/nx/paths';
 import * as NxWorker from '@rasm/nx/worker';
 import { Array, Cause, Effect, MutableRef, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
-import type * as Vite from 'vite';
+import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ interface Task {
     readonly outDir?: string;
 }
 
-type ViteModule = Pick<typeof Vite, 'resolveConfig' | 'resolveEnvPrefix'>;
+type ViteModule = { readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -45,14 +45,14 @@ const resolveMode = Effect.fnUntraced(function* ({ vite, entry, outDir, command,
                 MutableRef.set(serves, server !== undefined || preview !== undefined);
             },
         },
-    } satisfies Vite.Plugin;
+    } satisfies Plugin;
     const inline = {
         configFile: entry,
         configLoader: 'native',
         plugins: [capture],
         ...(command === 'serve' && { logLevel: 'silent' }),
         ...(outDir !== undefined && { build: { outDir } }),
-    } satisfies Vite.InlineConfig;
+    } satisfies InlineConfig;
     const mode = command === 'build' ? 'production' : undefined;
     yield* bustCache(workspaceRoot, undefined, include);
     const config = yield* Effect.tryPromise({
