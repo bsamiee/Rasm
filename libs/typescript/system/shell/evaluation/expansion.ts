@@ -335,7 +335,6 @@ const expandParameter = (exp: ParamExp, trailing: readonly string[], scope: Scop
 
 // --- [WORDS]
 
-const assignment = /^[A-Za-z_]\w*=/u;
 const escapes: Record.ReadonlyRecord<string, string> = { a: '\u0007', b: '\b', e: '\u001B', E: '\u001B', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' };
 const unescape = (escapable: RegExp) => (text: string) => text.replaceAll(escapable, (_, held: string) => (held === '\n' ? '' : held));
 const byte = (value: number) => `%${value.toString(16).padStart(2, '0')}`;
@@ -469,7 +468,7 @@ const expandPart = (part: WordPart, trailing: readonly string[], scope: Scope, f
 const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame, start: boolean): Step => {
     const { site, quoted } = frame;
     const head = Option.filter(Array.head(parts), (part): part is Lit => start && !quoted && part.type === 'Lit');
-    const colons = !quoted && (site.colons || (site.named && Option.exists(head, ({ value }) => assignment.test(value))));
+    const colons = !quoted && (site.colons || (site.named && Option.exists(head, ({ value }) => Scope.assignment.test(value))));
     const items = colons ? parts.flatMap((part) => (part.type === 'Lit' ? part.value.split(/(?<=:|^[A-Za-z_]\w*=)(?=~)/u).map((value): WordPart => ({ ...part, value })) : [part])) : parts;
     const trails = items.map((part, at) => {
         const next = items[at + 1];

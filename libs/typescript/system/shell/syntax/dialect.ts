@@ -4,6 +4,7 @@ import type { ChildProcessSpawner } from 'effect/process';
 import { type CallExpr, type CmdSubst, type DblQuoted, type File, LangVariant, type ParamExp, walk, type Word, type WordPart } from 'sh-syntax';
 import { ShellError } from '#/errors';
 import { Expansion } from '#/evaluation/expansion';
+import { Scope } from '#/evaluation/scope';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,7 +17,6 @@ type Listing = (call: CallExpr, literal: (word: Word | null | undefined) => Opti
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const identifier = /^[A-Za-z_]\w*$/u;
 const sentinel = { format: globalThis.String.raw`\0shell-probe\n\0`, text: '\0shell-probe\n\0' } as const;
 const report = `[ -z "$1" ] || . "$1"
 printf "$2"
@@ -123,7 +123,7 @@ class Dialect extends Data.Class<{
         at: { readonly shell: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly source?: string; readonly timeout?: Duration.Input },
         parse: (source: string, dialect: Dialect) => Effect.Effect<File, ShellError>,
     ): Effect.fn.Return<Dialect, ShellError, ChildProcessSpawner.ChildProcessSpawner> {
-        const printed = yield* run([at.shell, '-c', report, at.shell, at.source ?? '', sentinel.format, ...Record.values(features).map(([snippet]) => snippet), '', ...Array.dedupe(['IFS', 'OLDPWD', ...Record.keys(at.environment).filter((name) => identifier.test(name))])], {
+        const printed = yield* run([at.shell, '-c', report, at.shell, at.source ?? '', sentinel.format, ...Record.values(features).map(([snippet]) => snippet), '', ...Array.dedupe(['IFS', 'OLDPWD', ...Record.keys(at.environment).filter((name) => Scope.identifier.test(name))])], {
             env: at.environment,
             extendEnv: false,
             within: at.timeout,
@@ -260,7 +260,7 @@ const listings: Record.ReadonlyRecord<string, Listing> = {
                 Option.map((cut): Pair => [pair.slice(0, cut), pair.slice(cut + 1)]),
             ),
         );
-        return Option.toArray(Option.firstSomeOf([...assigned, spelled])).filter(([name]) => identifier.test(name));
+        return Option.toArray(Option.firstSomeOf([...assigned, spelled])).filter(([name]) => Scope.identifier.test(name));
     },
 };
 

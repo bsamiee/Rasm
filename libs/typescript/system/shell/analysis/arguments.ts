@@ -3,6 +3,7 @@ import type { Word } from 'sh-syntax';
 import { Binding } from '#/evaluation/binding';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
+import { Scope } from '#/evaluation/scope';
 import { Usage } from '#/programs/usage';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,7 +19,6 @@ type Reading = Pick<Arguments, 'subcommands' | 'flags' | 'ambiguous'> & { readon
 const arities = { none: { attached: 0, following: 0 }, optional: { attached: 1, following: 0 }, one: { attached: 1, following: 1 }, rest: { attached: 1, following: Number.POSITIVE_INFINITY } } as const;
 const counts = { one: { least: 1, most: 1 }, optional: { least: 0, most: 1 }, rest: { least: 0, most: Number.POSITIVE_INFINITY } } as const;
 const effects = { reads: ['read', 'execute'], writes: ['write', 'create'], deletes: ['delete'] } as const;
-const assignment = /^[A-Za-z_]\w*=/u;
 const valued = /^--?[^-=][^=]*=/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -81,7 +81,7 @@ class Arguments extends Data.Class<{
             .reduce(step, { usage: Option.getOrElse(usage, () => Usage.blank), subcommands: [], flags: [], operands: [], dashed: Option.none(), ended: false, ambiguous: false, doubted: false, taking: 0, ends: [] });
         const slots = Option.getOrElse(read.usage.operands, () => []).filter(meets(read.flags));
         const [extras, positional] = Array.mapAccum(slots, read.operands, (left, slot, at) => {
-            const fitting = slot.roles.includes('assignment') ? Array.takeWhile(left, (word) => word.test(assignment)) : left;
+            const fitting = slot.roles.includes('assignment') ? Array.takeWhile(left, (word) => word.test(Scope.assignment)) : left;
             const reserved = slots.slice(at + 1).filter(({ count }) => counts[count].least > 0).length;
             const taken = Math.min(fitting.length, counts[slot.count].most, Math.max(counts[slot.count].least, left.length - reserved));
             return [left.slice(taken), { slot, words: left.slice(0, taken) }];

@@ -3,7 +3,7 @@ import { Integer } from '#/evaluation/arithmetic';
 import { Binding } from '#/evaluation/binding';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
-import type { Scope } from '#/evaluation/scope';
+import { Scope } from '#/evaluation/scope';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -11,7 +11,6 @@ type Change = (text: string) => Option.Option<string>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const identifier = /^[A-Za-z_]\w*$/u;
 const closing: Record.ReadonlyRecord<string, string> = { '(': ')', '[': ']', '{': '}', '<': '>' };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -27,7 +26,7 @@ class Parameter extends Data.Class<{ readonly origin: Origin; readonly content: 
     }
 
     get named(): boolean {
-        return this.origin._tag === 'Variable' && identifier.test(this.origin.name);
+        return this.origin._tag === 'Variable' && Scope.identifier.test(this.origin.name);
     }
 
     empty(colon: boolean): Option.Option<boolean> {

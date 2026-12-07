@@ -6,6 +6,7 @@ import { ShellError } from '#/errors';
 import { Expansion } from '#/evaluation/expansion';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
+import { Scope } from '#/evaluation/scope';
 import type { Usage } from '#/programs/usage';
 import type { Dialect } from '#/syntax/dialect';
 import { Script } from '#/syntax/script';
@@ -28,7 +29,6 @@ type Unit = { readonly start: number; readonly end: number; readonly container: 
 const positionError = (): Refused => ({ kind: 'Position' });
 const hole = '\0';
 const opaque = '\u0001';
-const identifier = /^[A-Za-z_]\w*$/u;
 const escaping = /(?<!\\)(?:\\\\)*[\\$]$/u;
 const braces = /\{[\s\S]*(?:,|\.\.)[\s\S]*\}/u;
 const verbatim = /(?<plain>[\s\S])/gu;
@@ -155,7 +155,7 @@ class Editor {
                 const word = yield* Result.fromOption(head, positionError);
                 const named = yield* Result.liftPredicate(
                     name,
-                    (given) => identifier.test(given),
+                    (given) => Scope.identifier.test(given),
                     (): Refused => ({ kind: 'Value' }),
                 );
                 const fragment = yield* quote(Option.some(Quoting.Unquoted({ whole: false, command: false })), Content.Words({ words: [value], listed: false }), dialect);

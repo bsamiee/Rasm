@@ -18,6 +18,9 @@ class Scope extends Data.Class<{
 }> {
     // --- [READING]
 
+    static readonly identifier = /^[A-Za-z_]\w*$/u;
+    static readonly assignment = /^[A-Za-z_]\w*=/u;
+
     get(name: string): Binding {
         return Match.value(name).pipe(
             Match.when('0', () => Binding.Known({ value: this.name })),

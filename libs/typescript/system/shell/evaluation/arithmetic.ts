@@ -2,7 +2,7 @@ import { Array, Data, Equal, HashMap, HashSet, Match, Number, Option, Predicate,
 import { type ArithmExpr, BinAritOperator, type BinaryArithm, UnAritOperator, type UnaryArithm, type Word } from 'sh-syntax';
 import { Binding } from '#/evaluation/binding';
 import { Origin } from '#/evaluation/origin';
-import type { Scope } from '#/evaluation/scope';
+import { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,7 +16,6 @@ type Operands = { readonly dialect: Dialect; readonly text: (word: Word, scope: 
 
 const bits = 64;
 const digits = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ@_';
-const identifier = /^[A-Za-z_]\w*$/u;
 const arithmetic = HashSet.make(Origin.Arithmetic());
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -93,7 +92,7 @@ const read = (text: string, scope: Scope, dialect: Dialect, visited: HashSet.Has
     return Match.value(text).pipe(
         Match.when('', () => wrap(0n)),
         Match.when(
-            (written) => identifier.test(written),
+            (written) => Scope.identifier.test(written),
             (held) =>
                 Binding.$match(scope.get(held), {
                     Unset: () => wrap(0n),
@@ -107,7 +106,7 @@ const read = (text: string, scope: Scope, dialect: Dialect, visited: HashSet.Has
 };
 const name = (expression: ArithmExpr | null): Option.Option<string> => {
     const part = expression?.type === 'Word' && expression.parts.length === 1 ? expression.parts[0] : undefined;
-    return part?.type === 'Lit' && identifier.test(part.value) ? Option.some(part.value) : Option.none();
+    return part?.type === 'Lit' && Scope.identifier.test(part.value) ? Option.some(part.value) : Option.none();
 };
 const join = (start: Scope, ends: readonly Scope[]): Scope => ends.reduce((scope, end) => HashMap.reduce(end.variables, scope, (merged, value, held) => (Equal.equals(Option.some(value), HashMap.get(start.variables, held)) ? merged : merged.set(held, Binding.Unknown({ origins: arithmetic })))), start);
 const store = (target: Option.Option<string>, [scope, value]: Outcome): Outcome => {
