@@ -1,4 +1,4 @@
-import { assert, describe, it, layer as withLayer } from '@effect/vitest';
+import { assert, describe, it, layer } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { Frame } from '@rasm/iconography/frame';
 import { Master } from '@rasm/iconography/master';
@@ -7,19 +7,12 @@ import { Theme } from '@rasm/iconography/theme';
 import { Box } from '@rasm/vector/box';
 import { Effect, Layer, Option, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
-import { decode as decodePngBytes } from 'fast-png';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const ACCENTED_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect width="12" height="24"/><rect class="accent" x="12" width="12" height="24"/></svg>';
-const OUTLINE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12"/></svg>';
-const PHYSICAL_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10" fill="currentColor"><rect width="10" height="10"/></svg>';
-const EMPTY_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>';
+import { decode } from 'fast-png';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readPng = (bytes: Uint8Array) => {
-    const decoded = decodePngBytes(bytes, { checkCrc: true });
+    const decoded = decode(bytes, { checkCrc: true });
     return {
         width: decoded.width,
         height: decoded.height,
@@ -63,16 +56,16 @@ describe('Theme & Frame', () => {
     );
 });
 
-withLayer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices: true })('Renderer', (live) => {
+layer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices: true })('Renderer', (live) => {
     live.effect(
         'measures, rasterizes straight RGBA/ARGB in-process via resvg-napi, scales DPI, and projects preserveAspectRatio',
         Effect.fnUntraced(function* () {
             const [renderer, accented, outline, physical, empty, parMaster] = yield* Effect.all([
                 Renderer,
-                Master.parse(ACCENTED_SVG),
-                Master.parse(OUTLINE_SVG),
-                Master.parse(PHYSICAL_SVG),
-                Master.parse(EMPTY_SVG),
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect width="12" height="24"/><rect class="accent" x="12" width="12" height="24"/></svg>'),
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12"/></svg>'),
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10" fill="currentColor"><rect width="10" height="10"/></svg>'),
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>'),
                 Master.parse('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24" viewBox="0 0 24 24" preserveAspectRatio="xMinYMin meet" fill="currentColor"><rect x="2" y="2" width="20" height="20"/></svg>'),
             ]);
             const [emptyBox, outlineBox] = yield* Effect.all([renderer.measure(empty), renderer.measure(outline)]);

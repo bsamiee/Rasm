@@ -1,4 +1,4 @@
-import { assert, describe, it, layer as withLayer } from '@effect/vitest';
+import { assert, describe, it, layer } from '@effect/vitest';
 import { Frame } from '@rasm/iconography/frame';
 import { Icns } from '@rasm/iconography/icns';
 import { Ico } from '@rasm/iconography/ico';
@@ -6,82 +6,21 @@ import { Master } from '@rasm/iconography/master';
 import { Renderer } from '@rasm/iconography/node/renderer';
 import { Sprite } from '@rasm/iconography/sprite';
 import { Box } from '@rasm/vector/box';
-import { Array, Effect, Layer, Option, Stream } from 'effect';
+import { Effect, Layer, Option, Predicate } from 'effect';
 import { Digest } from 'effect/crypto';
-import { Xml } from 'effect/encoding';
-import { decode as decodePngBytes } from 'fast-png';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SQUARE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16"/></svg>';
-const WIDE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24" fill="currentColor"><rect width="48" height="24"/></svg>';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isElement = (child: Xml.Element | string): child is Xml.Element => typeof child !== 'string';
-
-const parseSvg = (svg: string) => Stream.make(svg).pipe(Stream.pipeThroughChannel(Xml.decodeString({ namespaces: 'strict' })), Stream.pipeThroughChannel(Xml.elements(['{http://www.w3.org/2000/svg}svg'])), Stream.runHead, Effect.flatMap(Effect.fromOption));
-
-const descendants = (root: Xml.Element): readonly Xml.Element[] => [root, ...root.children.filter(isElement).flatMap(descendants)];
-
-const textOf = (element: Xml.Element): string => element.children.map((child) => (typeof child === 'string' ? child : textOf(child))).join('');
-
-const buildBmpIco = (entries: readonly { readonly width: number; readonly height: number; readonly bpp: 24 | 32; readonly topToBottomRgba: readonly (readonly [number, number, number, number])[]; readonly andMaskTopRowBits?: readonly number[] }[]) => {
-    const dibs = entries.map(({ width, height, bpp, topToBottomRgba, andMaskTopRowBits }) => {
-        const xorStride = Math.ceil((width * (bpp / 8)) / 4) * 4;
-        const andStride = Math.ceil(width / 32) * 4;
-        const dib = new Uint8Array(40 + xorStride * height + andStride * height);
-        const view = new DataView(dib.buffer);
-        view.setUint32(0, 40, true);
-        view.setInt32(4, width, true);
-        view.setInt32(8, height * 2, true);
-        view.setUint16(12, 1, true);
-        view.setUint16(14, bpp, true);
-        for (let y = 0; y < height; y += 1) {
-            const bottomRow = height - 1 - y;
-            for (let x = 0; x < width; x += 1) {
-                const [r, g, b, a] = topToBottomRgba[y * width + x] ?? [0, 0, 0, 255];
-                const offset = 40 + bottomRow * xorStride + x * (bpp / 8);
-                dib[offset] = b;
-                dib[offset + 1] = g;
-                dib[offset + 2] = r;
-                if (bpp === 32) {
-                    dib[offset + 3] = a;
-                }
-            }
-            const maskBit = andMaskTopRowBits?.[y] ?? 0;
-            dib[40 + xorStride * height + bottomRow * andStride] = maskBit;
-        }
-        return dib;
-    });
-    const dirSize = 6 + entries.length * 16;
-    const total = dirSize + dibs.reduce((sum, dib) => sum + dib.byteLength, 0);
-    const ico = new Uint8Array(total);
-    const view = new DataView(ico.buffer);
-    view.setUint16(2, 1, true);
-    view.setUint16(4, entries.length, true);
-    let offset = dirSize;
-    for (const [index, [entry, dib]] of Array.zip(entries, dibs).entries()) {
-        const base = 6 + index * 16;
-        view.setUint8(base, entry.width === 256 ? 0 : entry.width);
-        view.setUint8(base + 1, entry.height === 256 ? 0 : entry.height);
-        view.setUint16(base + 4, 1, true);
-        view.setUint16(base + 6, entry.bpp, true);
-        view.setUint32(base + 8, dib.byteLength, true);
-        view.setUint32(base + 12, offset, true);
-        ico.set(dib, offset);
-        offset += dib.byteLength;
-    }
-    return ico;
-};
+import { decode } from 'fast-png';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-withLayer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices: true })('Containers', (live) => {
+layer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServices: true })('Containers', (live) => {
     live.effect(
         'round-trips PNG and 24/32-bit BMP-in-ICO, emits ICNS TOC, and rejects corrupt containers',
         Effect.fnUntraced(function* () {
-            const [renderer, square, wide] = yield* Effect.all([Renderer, Master.parse(SQUARE_SVG), Master.parse(WIDE_SVG)]);
+            const [renderer, square, wide] = yield* Effect.all([
+                Renderer,
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16"/></svg>'),
+                Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24" fill="currentColor"><rect width="48" height="24"/></svg>'),
+            ]);
             const [ico, wideIco] = yield* Effect.all([renderer.ico(square, { sizes: [16, 32, 256] }), renderer.ico(wide, { sizes: [16, 32] })]);
             const icoView = new DataView(ico.buffer, ico.byteOffset, ico.byteLength);
             assert.deepStrictEqual([icoView.getUint8(6 + 2 * 16), icoView.getUint8(6 + 2 * 16 + 1), icoView.getUint16(6 + 2 * 16 + 6, true)], [0, 0, 32]);
@@ -102,32 +41,13 @@ withLayer(Layer.merge(Renderer.layer, Digest.layerWebCrypto), { excludeTestServi
                 ],
             );
 
-            const bmpIco = buildBmpIco([
-                {
-                    width: 2,
-                    height: 2,
-                    bpp: 32,
-                    topToBottomRgba: [
-                        [0x10, 0x20, 0x30, 0x80],
-                        [0x40, 0x50, 0x60, 0xff],
-                        [0x70, 0x80, 0x90, 0x40],
-                        [0xa0, 0xb0, 0xc0, 0xff],
-                    ],
-                },
-                {
-                    width: 1,
-                    height: 2,
-                    bpp: 24,
-                    topToBottomRgba: [
-                        [0xff, 0x00, 0x00, 0xff],
-                        [0x00, 0xff, 0x00, 0xff],
-                    ],
-                    andMaskTopRowBits: [0x80, 0x00],
-                },
-            ]);
-            const decoded = yield* Ico.decode(bmpIco);
+            const decoded = yield* Ico.decode(
+                Uint8Array.fromHex(
+                    '00000100020002020000010020004000000026000000010200000100180038000000660000002800000002000000040000000100200000000000000000000000000000000000000000000000000090807040c0b0a0ff30201080605040ff00000000000000002800000001000000040000000100180000000000000000000000000000000000000000000000000000ff00000000ff000000000080000000',
+                ),
+            );
             assert.deepStrictEqual(
-                decoded.map(({ png }) => [...decodePngBytes(png, { checkCrc: true }).data]),
+                decoded.map(({ png }) => [...decode(png, { checkCrc: true }).data]),
                 [
                     [0x10, 0x20, 0x30, 0x80, 0x40, 0x50, 0x60, 0xff, 0x70, 0x80, 0x90, 0x40, 0xa0, 0xb0, 0xc0, 0xff],
                     [0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0xff],
@@ -187,8 +107,8 @@ describe(Sprite, () => {
             assert.deepStrictEqual(sprite.symbols['a'], Box.make({ x: 0, y: 0, width: 24, height: 24 }));
             assert.strictEqual(sprite.svg.includes('<svg:') || sprite.svg.includes('display:none'), false);
             assert.strictEqual(sprite.svg.includes('aria-hidden="true"'), true);
-            const root = yield* parseSvg(sprite.svg);
-            const nodes = descendants(root);
+            const root = yield* Master.parseSvgRoot(sprite.svg, 'sprite');
+            const nodes = Master.descendants(root);
             const [defsEl, extraDefs] = nodes.filter((el) => el.localName === 'defs');
             assert.strictEqual(defsEl !== undefined && extraDefs === undefined && root.children.includes(defsEl), true);
             const symbols = nodes.filter((el) => el.localName === 'symbol');
@@ -196,13 +116,13 @@ describe(Sprite, () => {
             const allIds = nodes.map((el) => el.attributes['id']).filter((id): id is string => id !== undefined && id.length > 0);
             assert.strictEqual(new Set(allIds).size, allIds.length);
             const symA = symbols.find((el) => el.attributes['id'] === 'ic-a');
-            const pathA = symA === undefined ? undefined : descendants(symA).find((el) => el.localName === 'path');
+            const pathA = symA === undefined ? undefined : Master.descendants(symA).find((el) => el.localName === 'path');
             assert.deepStrictEqual([symA?.attributes['overflow'], symA?.attributes['stroke']], ['visible', 'currentColor']);
             assert.deepStrictEqual([pathA?.attributes['fill'], pathA?.attributes['marker-end'], pathA?.attributes['aria-labelledby']], ['url(#_s0_b-c)', 'url(#_s0_m)', '_s0_b']);
             assert.strictEqual(allIds.includes('_s0_b-c') && allIds.includes('_s0_m') && allIds.includes('_s0_b'), true);
             const styles = nodes
                 .filter((el) => el.localName === 'style')
-                .map(textOf)
+                .map((element) => element.children.filter(Predicate.isString).join(''))
                 .join('\n');
             assert.strictEqual(styles.includes('#ic-a{') && styles.includes(String.raw`#ic-v1\.2`) && styles.includes('@keyframes _s0_pulse') && styles.includes('animation:_s0_pulse 1s') && !styles.includes('svg{'), true);
 
