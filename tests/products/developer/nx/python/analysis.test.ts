@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import python from '@rasm/nx-python';
-import { execute as runExecutor } from '@rasm/nx/executors/run';
+import { runCommands } from '@rasm/nx/executors/run';
 import { refused } from '@rasm/testing/errors';
 import { prependPath, type Workspace } from '@rasm/testing/nx';
+import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { BUILT, it } from '#/fixtures';
 
@@ -93,13 +94,13 @@ describe('uv workspace metadata', () => {
 
         const graph = await workspace.write(UNLOCKED).graph(python);
         const checked = await workspace
-            .execute(runExecutor, graph, 'root', 'check--python')
+            .execute(runCommands, graph, 'root', 'check--python')
             .then(() => true)
             .catch(() => false);
         locked(workspace, '.');
         const relocked = await workspace.graph(python);
 
-        expect(Object.keys(graph.nodes).toSorted()).toStrictEqual(['added', 'library', 'root']);
+        expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['added', 'library', 'root']);
         expect([checked, 'build' in (graph.nodes['library']?.data.targets ?? {}), 'build' in (relocked.nodes['library']?.data.targets ?? {})]).toStrictEqual([false, false, true]);
         expect(warned.mock.calls).toStrictEqual([[expect.stringMatching(/^no checker, test, or build target from uv\.lock, uv lock rewrites it: /u)]]);
     });
@@ -124,8 +125,8 @@ describe('uv workspace metadata', () => {
             'nested/other/pyproject.toml': '[tool.uv.workspace]\nmembers = ["pkg", "stale"]\n',
             'nested/other/stale/pyproject.toml': '[project]\nname = "stale"\nversion = "0.1.0"\n',
         });
-        const rootCheck = await workspace.execute(runExecutor, graph, 'root', 'check--python');
+        const rootCheck = await workspace.execute(runCommands, graph, 'root', 'check--python');
 
-        expect([Object.keys(graph.nodes).toSorted(), rootCheck.success]).toStrictEqual([['library', 'other', 'pkg', 'root'], true]);
+        expect([Record.keys(graph.nodes).toSorted(), rootCheck.success]).toStrictEqual([['library', 'other', 'pkg', 'root'], true]);
     });
 });

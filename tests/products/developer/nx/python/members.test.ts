@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { basename, join, posix } from 'node:path';
 import python from '@rasm/nx-python';
-import { execute as runExecutor } from '@rasm/nx/executors/run';
+import { runCommands } from '@rasm/nx/executors/run';
 import type { Workspace } from '@rasm/testing/nx';
 import { Record, Struct } from 'effect';
 import { describe, expect } from 'vitest';
@@ -43,7 +43,7 @@ describe('uv roots without a project table', () => {
         locked(workspace.write({ ...Record.mapKeys(VIRTUAL, (file) => posix.join(folder, file)), ...files }), folder);
 
         const graph = await workspace.graph(python);
-        const result = await workspace.execute(runExecutor, graph, name, checkTarget);
+        const result = await workspace.execute(runCommands, graph, name, checkTarget);
 
         expect([graph.nodes[name]?.data.root, result.success, 'upgrade--uv' in (graph.nodes[name]?.data.targets ?? {})]).toStrictEqual([folder, true, true]);
     });
@@ -109,7 +109,7 @@ describe('uv workspace members', () => {
         const graph = await workspace.write(edit).graph(python);
 
         const ran = await workspace
-            .execute(runExecutor, graph, 'uv-tutorial', 'check')
+            .execute(runCommands, graph, 'uv-tutorial', 'check')
             .then(() => true)
             .catch(() => false);
 

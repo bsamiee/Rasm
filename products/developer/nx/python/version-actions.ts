@@ -5,12 +5,8 @@ import { updateLocks } from '@rasm/nx/update-locks';
 import { versionActions } from '@rasm/nx/version-actions';
 import { run } from '@rasm/process/run';
 import { clean, eq, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
-import { Array, Cause, Effect, Option, Predicate, Result, Schema, SchemaGetter, SchemaIssue, SemVer, Stream, String, Struct } from 'effect';
+import { Array, Cause, Effect, Option, Predicate, Record, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, SemVer, Stream, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type DependencyCollection = ReturnType<typeof versionActions.preservedDependencyCollections> extends ReadonlySet<infer K> ? K : never;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -18,7 +14,7 @@ const MANIFEST = 'pyproject.toml';
 const CLAUSE = new RegExp(RANGE_PATTERN, 'iu');
 const LOWER_BOUNDS = new Set(['==', '===', '~=', '>=']);
 const EXACT_OPERATORS = new Set(['==', '===']);
-const PRERELEASES: Readonly<Record<string, string>> = { a: 'alpha', b: 'beta', rc: 'rc' };
+const PRERELEASES: Record.ReadonlyRecord<string, string> = { a: 'alpha', b: 'beta', rc: 'rc' };
 const NOT_FOUND_IN_REGISTRY = /\bwas\s+not\s+found\s+in\s+the\b/u;
 const NONE = { currentVersion: null, dependencyCollection: null } as const;
 
@@ -92,58 +88,69 @@ const readManifest = (tree: Tree, { data }: ProjectGraphProjectNode) => {
             version,
             requirements: [
                 ...dependencies.map((row) => ({ collection: 'dependencies', ...parseRequirement(row) })),
-                ...Object.entries(extras).flatMap(([extra, rows]) => rows.map((row) => ({ collection: `optional-dependencies.${extra}`, ...parseRequirement(row) }))),
-                ...Object.entries(groups).flatMap(([group, rows]) => rows.filter(Predicate.isString).map((row) => ({ collection: `dependency-groups.${group}`, ...parseRequirement(row) }))),
+                ...Record.toEntries(extras).flatMap(([extra, rows]) => rows.map((row) => ({ collection: `optional-dependencies.${extra}`, ...parseRequirement(row) }))),
+                ...Record.toEntries(groups).flatMap(([group, rows]) => rows.filter(Predicate.isString).map((row) => ({ collection: `dependency-groups.${group}`, ...parseRequirement(row) }))),
             ],
         })),
     );
 };
 
-const rewriteRequirement = (collection: DependencyCollection, file: string, preserved: ReadonlySet<DependencyCollection>, floors: ReadonlyMap<string, string>) =>
+const checkPreservedRange = (collection: versionActions['DependencyCollection'], file: string, row: string, specifier: string, version: string, options: SchemaAST.ParseOptions) =>
+    satisfies(version, specifier)
+        ? Effect.succeed(row)
+        : Effect.fail(new SchemaIssue.InvalidValue({ message: `"preserveMatchingDependencyRanges" is enabled for "${collection}" and the new version "${version}" is outside the current range "${row}" in manifest "${file}". Update the range before releasing.` }, row, options));
+
+const rewriteClause = (clause: string, version: string, release: readonly number[], isPrerelease: boolean): string => {
+    const { operator = '', version: bound = version, prefix } = CLAUSE.exec(clause)?.groups ?? {};
+    const { length } = explain(bound)?.release ?? release;
+    const replacement = prefix !== undefined || (!EXACT_OPERATORS.has(operator) && !isPrerelease && length < release.length) ? release.slice(0, length).join('.') : version;
+    return LOWER_BOUNDS.has(operator) ? clause.replace(bound, replacement) : clause;
+};
+
+const rewriteLowerBounds = (row: string, head: string, specifier: string, marker: string, version: string, options: SchemaAST.ParseOptions) => {
+    const parsed = explain(version);
+    const next = specifier
+        .split(',')
+        .map((clause) => rewriteClause(clause, version, parsed?.release ?? [], parsed?.is_prerelease === true))
+        .join(',');
+    return satisfies(version, next) ? Effect.succeed(`${head}${next}${marker}`) : Effect.fail(new SchemaIssue.InvalidValue({ message: `${row}: excludes the released ${version} once each lower bound moves to it` }, row, options));
+};
+
+const rewriteRequirement = (collection: versionActions['DependencyCollection'], file: string, preserved: ReadonlySet<versionActions['DependencyCollection']>, floors: ReadonlyMap<string, string>) =>
     Schema.String.pipe(
         Schema.decode({
             decode: SchemaGetter.transformEffect((row: string, options) => {
                 const { head, name, specifier, marker, bounded, isRange } = parseRequirement(row);
-                const version = floors.get(name);
-                if (version === undefined || !bounded) {
-                    return Effect.succeed(row);
-                }
-                if (isRange && preserved.has(collection)) {
-                    return satisfies(version, specifier)
-                        ? Effect.succeed(row)
-                        : Effect.fail(
-                              new SchemaIssue.InvalidValue(
-                                  {
-                                      message: `"preserveMatchingDependencyRanges" is enabled for "${collection}" and the new version "${version}" is outside the current range "${row}" in manifest "${file}". Update the range before releasing.`,
-                                  },
-                                  row,
-                                  options,
-                              ),
-                          );
-                }
-                const parsed = explain(version);
-                const release = parsed?.release ?? [];
-                const next = specifier
-                    .split(',')
-                    .map((clause) => {
-                        const { operator = '', version: bound = version, prefix } = CLAUSE.exec(clause)?.groups ?? {};
-                        if (!LOWER_BOUNDS.has(operator)) {
-                            return clause;
-                        }
-                        const { length } = explain(bound)?.release ?? release;
-                        const keepPrefix = prefix !== undefined || (!EXACT_OPERATORS.has(operator) && parsed?.is_prerelease !== true && length < release.length);
-                        return clause.replace(bound, keepPrefix ? release.slice(0, length).join('.') : version);
-                    })
-                    .join(',');
-                return satisfies(version, next) ? Effect.succeed(`${head}${next}${marker}`) : Effect.fail(new SchemaIssue.InvalidValue({ message: `${row}: excludes the released ${version} once each lower bound moves to it` }, row, options));
+                return Option.fromUndefinedOr(floors.get(name)).pipe(
+                    Option.filter(() => bounded),
+                    Option.match({
+                        onNone: () => Effect.succeed(row),
+                        onSome: (version) => (isRange && preserved.has(collection) ? checkPreservedRange(collection, file, row, specifier, version, options) : rewriteLowerBounds(row, head, specifier, marker, version, options)),
+                    }),
+                );
             }),
             encode: SchemaGetter.passthrough(),
         }),
     );
 
+const applyDependencyUpdates = (tree: Tree, manifestsToUpdate: readonly string[], preserved: ReadonlySet<versionActions['DependencyCollection']>, floors: ReadonlyMap<string, string>) =>
+    Effect.forEach(
+        manifestsToUpdate,
+        Effect.fnUntraced(function* (file) {
+            const text = yield* versionActions.readText(tree, file);
+            const updated = yield* parseManifest(text, rewriteRequirement('dependencies', file, preserved, floors), rewriteRequirement('optionalDependencies', file, preserved, floors), rewriteRequirement('devDependencies', file, preserved, floors));
+            const patched = patch(text, updated);
+            const write = () => {
+                tree.write(file, patched);
+                return `Updated ${floors.size} dependencies in ${file}`;
+            };
+            return patched === text ? `No dependency updates needed in ${file}` : write();
+        }),
+    );
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const PythonVersionActions: ReturnType<typeof versionActions> = versionActions({
+const PythonVersionActions: versionActions['Class'] = versionActions({
     manifests: [MANIFEST],
     options: Options,
     readVersion: (text) => parseManifest(text).pipe(Effect.flatMap(({ project: { version } }) => toSemver(version))),
@@ -152,15 +159,16 @@ const PythonVersionActions: ReturnType<typeof versionActions> = versionActions({
         const cwd = join(tree.root, options.lock === undefined ? root : dirname(options.lock));
         const compile = ['uv', '--color', 'never', 'pip', 'compile', '--project', '.', '-', '--no-deps', '--quiet', '--format', 'pylock.toml'] as const;
         const outcome = yield* Effect.result(run(compile, { cwd, stdin: Stream.encodeText(Stream.make(name)) }));
-        if (Result.isFailure(outcome)) {
-            const caught = outcome.failure;
-            if (caught._tag === 'ExitError' && NOT_FOUND_IN_REGISTRY.test(caught.stderr)) {
-                return { currentVersion: null, logText: compile.join(' ') };
-            }
-            return yield* caught;
-        }
-        const { packages } = yield* Toml.parse(outcome.success.stdout).pipe(Effect.fromResult, Effect.flatMap(Schema.decodeUnknownEffect(Pylock)));
-        return { currentVersion: yield* toSemver(packages[0].version), logText: compile.join(' ') };
+        return yield* Result.match(outcome, {
+            onFailure: (caught) => (caught._tag === 'ExitError' && NOT_FOUND_IN_REGISTRY.test(caught.stderr) ? Effect.succeed({ currentVersion: null, logText: compile.join(' ') }) : Effect.fail(caught)),
+            onSuccess: ({ stdout }) =>
+                Toml.parse(stdout).pipe(
+                    Effect.fromResult,
+                    Effect.flatMap(Schema.decodeUnknownEffect(Pylock)),
+                    Effect.flatMap(({ packages }) => toSemver(packages[0].version)),
+                    Effect.map((currentVersion) => ({ currentVersion, logText: compile.join(' ') })),
+                ),
+        });
     }),
     readDependencies: Effect.fnUntraced(function* ({ actions, tree }, projectGraph) {
         const { requirements } = yield* readManifest(tree, actions.projectGraphNode);
@@ -177,15 +185,9 @@ const PythonVersionActions: ReturnType<typeof versionActions> = versionActions({
     }),
     readDependency: Effect.fnUntraced(
         function* ({ actions, tree }, projectGraph, dependencyProjectName) {
-            const dependencyNode = projectGraph.nodes[dependencyProjectName];
-            if (dependencyNode === undefined) {
-                return NONE;
-            }
+            const dependencyNode = yield* Effect.fromNullishOr(projectGraph.nodes[dependencyProjectName]);
             const [{ requirements }, dependency] = yield* Effect.all([readManifest(tree, actions.projectGraphNode), readManifest(tree, dependencyNode)], { concurrency: 'unbounded' });
-            const bounded = requirements.find((entry) => entry.name === dependency.name && entry.bounded);
-            if (bounded === undefined) {
-                return NONE;
-            }
+            const bounded = yield* Effect.fromOption(Array.findFirst(requirements, (entry) => entry.name === dependency.name && entry.bounded));
             return { currentVersion: yield* toSemver(dependency.version), dependencyCollection: bounded.collection };
         },
         Effect.catchTags({
@@ -194,40 +196,28 @@ const PythonVersionActions: ReturnType<typeof versionActions> = versionActions({
         }),
     ),
     writeVersion: (text, newVersion) => Effect.all([toPep440(newVersion), parseManifest(text)]).pipe(Effect.map(([version, parsed]) => patch(text, { ...parsed, project: { ...parsed.project, version } }))),
-    updateDependencies: Effect.fnUntraced(function* ({ actions, tree, manifestsToUpdate }, projectGraph, dependenciesToUpdate) {
-        const entries = Object.entries(dependenciesToUpdate);
-        if (entries.length === 0) {
-            return [];
-        }
-        const floors = new Map(
-            yield* Effect.forEach(
-                entries,
-                Effect.fnUntraced(function* ([dependencyName, nextVersion]) {
-                    const node = yield* Effect.fromNullishOr(projectGraph.nodes[dependencyName]);
-                    const [{ name }, pep] = yield* Effect.all([readManifest(tree, node), toPep440(nextVersion)], { concurrency: 'unbounded' });
-                    return [name, pep] as const;
-                }),
-                { concurrency: 'unbounded' },
-            ),
-        );
-        const preserved = versionActions.preservedDependencyCollections(actions.finalConfigForProject.preserveMatchingDependencyRanges);
-        return yield* Effect.forEach(
-            manifestsToUpdate,
-            Effect.fnUntraced(function* (file) {
-                const text = yield* versionActions.readText(tree, file);
-                const updated = yield* parseManifest(text, rewriteRequirement('dependencies', file, preserved, floors), rewriteRequirement('optionalDependencies', file, preserved, floors), rewriteRequirement('devDependencies', file, preserved, floors));
-                const patched = patch(text, updated);
-                if (patched === text) {
-                    return `No dependency updates needed in ${file}`;
-                }
-                tree.write(file, patched);
-                return `Updated ${floors.size} dependencies in ${file}`;
+    updateDependencies: ({ actions, tree, manifestsToUpdate }, projectGraph, dependenciesToUpdate) =>
+        Array.match(Record.toEntries(dependenciesToUpdate), {
+            onEmpty: () => Effect.succeed(Array.empty<string>()),
+            onNonEmpty: Effect.fnUntraced(function* (entries) {
+                const floors = new Map(
+                    yield* Effect.forEach(
+                        entries,
+                        Effect.fnUntraced(function* ([dependencyName, nextVersion]) {
+                            const node = yield* Effect.fromNullishOr(projectGraph.nodes[dependencyName]);
+                            const [{ name }, pep] = yield* Effect.all([readManifest(tree, node), toPep440(nextVersion)], { concurrency: 'unbounded' });
+                            return [name, pep] as const;
+                        }),
+                        { concurrency: 'unbounded' },
+                    ),
+                );
+                const preserved = versionActions.preservedDependencyCollections(actions.finalConfigForProject.preserveMatchingDependencyRanges);
+                return yield* applyDependencyUpdates(tree, manifestsToUpdate, preserved, floors);
             }),
-        );
-    }),
+        }),
 });
 
-const afterAllProjectsVersioned: ReturnType<typeof updateLocks> = updateLocks('uv.lock', ['uv', 'lock', '--no-locked', '--project', '.']);
+const afterAllProjectsVersioned = updateLocks('uv.lock', ['uv', 'lock', '--no-locked', '--project', '.']);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

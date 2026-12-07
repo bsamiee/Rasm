@@ -1,6 +1,6 @@
 import python from '@rasm/nx-python';
-import { execute as clean } from '@rasm/nx/executors/clean';
-import { execute as runExecutor } from '@rasm/nx/executors/run';
+import { clean } from '@rasm/nx/executors/clean';
+import { runCommands } from '@rasm/nx/executors/run';
 import { describe, expect, vi } from 'vitest';
 import { it, LIBRARY, locked, TESTED } from '#/fixtures';
 
@@ -25,7 +25,7 @@ describe('python clean', () => {
         vi.stubEnv('PYTHONPYCACHEPREFIX', undefined);
         const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });
         const before = workspace.files();
-        const checked = await workspace.execute(runExecutor, graph, 'library', 'check');
+        const checked = await workspace.execute(runCommands, graph, 'library', 'check');
         const tested = await workspace.run(graph, 'library', 'test');
         const written = [...workspace.files().difference(before)].filter(kept);
 

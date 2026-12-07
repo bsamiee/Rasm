@@ -4,24 +4,24 @@ import python from '@rasm/nx-python';
 import { targetOptions } from '@rasm/testing/nx';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { APPLICATION, BUILT, it as base, LIBRARY, locked, runCheck, TESTED, workspacedUv } from '#/fixtures';
+import * as fixtures from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const WORDS = {
-    'proj/words/pyproject.toml': `[project]\nname = "words"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${BUILT}`,
+    'proj/words/pyproject.toml': `[project]\nname = "words"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${fixtures.BUILT}`,
     'proj/words/src/words/__init__.py': 'WORD = "one"\n',
 };
 const HELPER = {
-    'proj/helper/pyproject.toml': `[project]\nname = "helper"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["words"]\n\n[tool.uv.sources]\nwords = { workspace = true }\n${BUILT}`,
+    'proj/helper/pyproject.toml': `[project]\nname = "helper"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["words"]\n\n[tool.uv.sources]\nwords = { workspace = true }\n${fixtures.BUILT}`,
     'proj/helper/src/helper/__init__.py': 'from words import WORD\n',
 };
 const CHECKS = {
-    'proj/checks/pyproject.toml': `[project]\nname = "checks"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[project.entry-points."refurb.plugins"]\nchecks = "checks"\n${BUILT}`,
+    'proj/checks/pyproject.toml': `[project]\nname = "checks"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[project.entry-points."refurb.plugins"]\nchecks = "checks"\n${fixtures.BUILT}`,
     'proj/checks/src/checks/__init__.py': 'NAME = "checks"\n',
 };
 const STUBS = {
-    'proj/words-stubs/pyproject.toml': `[project]\nname = "words-stubs"\nversion = "0.1.0"\nrequires-python = ">=3.13"\nclassifiers = ["Typing :: Stubs Only"]\n${BUILT}`,
+    'proj/words-stubs/pyproject.toml': `[project]\nname = "words-stubs"\nversion = "0.1.0"\nrequires-python = ">=3.13"\nclassifiers = ["Typing :: Stubs Only"]\n${fixtures.BUILT}`,
     'proj/words-stubs/src/words-stubs/__init__.pyi': 'WORD: str\n',
 };
 
@@ -33,8 +33,8 @@ const BatchedCommands = Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = base.extend('allTools', { scope: 'file' }, async ({ fileWorkspace }) => {
-    locked(fileWorkspace, { ...workspacedUv(['mypy', 'refurb', 'ty', 'pytest>=8']), ...TESTED });
+const it = fixtures.it.extend('allTools', { scope: 'file' }, async ({ fileWorkspace }) => {
+    fixtures.locked(fileWorkspace, { ...fixtures.workspacedUv(['mypy', 'refurb', 'ty', 'pytest>=8']), ...fixtures.TESTED });
     return { workspace: fileWorkspace, graph: await fileWorkspace.graph(python) };
 });
 
@@ -44,7 +44,7 @@ describe('python task hashing', () => {
         { file: '.python-version', content: '3.13\n' },
         { file: '.python-versions', content: '3.13\n' },
     ])('changes the hash of check, check--python, and build after $file appears at the uv root', async ({ file, content }, { workspace }) => {
-        locked(workspace, { ...workspacedUv(['mypy']), ...APPLICATION });
+        fixtures.locked(workspace, { ...fixtures.workspacedUv(['mypy']), ...fixtures.APPLICATION });
         const tasks = [
             { project: 'application', target: 'check' },
             { project: 'uv-tutorial', target: 'check--python' },
@@ -64,7 +64,7 @@ describe('python task hashing', () => {
     });
 
     it('keeps the check hash of a member after a .python-version in the member root, whose minor uv run never picks', async ({ workspace }) => {
-        locked(workspace, workspacedUv(['mypy']));
+        fixtures.locked(workspace, fixtures.workspacedUv(['mypy']));
         const picked = () => execFileSync(...workspace.spawned('uv', ['run', '--no-active', '--quiet', 'python', '-c', 'import sys; print(sys.version_info[:2])'], { cwd: join(workspace.root, 'proj/library'), encoding: 'utf-8' }));
         const [before, interpreter] = [await workspace.hashed(await workspace.graph(python), 'library', 'check'), picked()];
 
@@ -74,17 +74,17 @@ describe('python task hashing', () => {
     });
 
     it.for([
-        { case: 'a mypy.ini appears in the folder refurb builds mypy from', project: 'library', target: 'check', files: workspacedUv(['refurb']), edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
+        { case: 'a mypy.ini appears in the folder refurb builds mypy from', project: 'library', target: 'check', files: fixtures.workspacedUv(['refurb']), edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
         {
             case: 'an edit to a member manifest, which ty reads through uv and no createNodes pattern matches',
             project: 'uv-tutorial',
             target: 'check--python',
-            files: workspacedUv(['ty']),
-            edited: { 'proj/library/pyproject.toml': `${LIBRARY['proj/library/pyproject.toml']}\n[project.urls]\nSource = "https://example.invalid"\n` },
+            files: fixtures.workspacedUv(['ty']),
+            edited: { 'proj/library/pyproject.toml': `${fixtures.LIBRARY['proj/library/pyproject.toml']}\n[project.urls]\nSource = "https://example.invalid"\n` },
         },
-        { case: 'an edit to a dependency of a workspace member its dependency group installs', project: 'library', target: 'test', files: { ...workspacedUv(['pytest>=8', 'helper'], ['helper']), ...WORDS, ...HELPER, ...TESTED }, edited: { 'proj/words/src/words/__init__.py': 'WORD = "two"\n' } },
+        { case: 'an edit to a dependency of a workspace member its dependency group installs', project: 'library', target: 'test', files: { ...fixtures.workspacedUv(['pytest>=8', 'helper'], ['helper']), ...WORDS, ...HELPER, ...fixtures.TESTED }, edited: { 'proj/words/src/words/__init__.py': 'WORD = "two"\n' } },
     ])('changes the hash of $project:$target after $case', async ({ project, target, files, edited }, { workspace }) => {
-        locked(workspace, files);
+        fixtures.locked(workspace, files);
         const before = await workspace.hashed(await workspace.graph(python), project, target);
 
         const after = await workspace.hashed(await workspace.write(edited).graph(python), project, target);
@@ -112,7 +112,7 @@ describe('python task hashing', () => {
             changes: true,
         },
     ])('applies the <tool>.plugins entry-point filter: $case', async ({ dev, edited, changes }, { workspace }) => {
-        locked(workspace, { ...workspacedUv(dev, ['checks', 'words-stubs']), ...CHECKS, ...STUBS });
+        fixtures.locked(workspace, { ...fixtures.workspacedUv(dev, ['checks', 'words-stubs']), ...CHECKS, ...STUBS });
         const graph = await workspace.graph(python);
         const before = await workspace.hashed(graph, 'library', 'check');
 
@@ -125,10 +125,10 @@ describe('python task hashing', () => {
     it('passes mypy the lowest Python minor the requires-python range of each member admits, as packaging.specifiers works it', async ({ workspace }) => {
         const ranges = { floored: '>=3.13', wildcard: '==3.13.*', compatible: '~=3.13.1', above: '>3.12', bounded: '>=3.13,<3.16', excluding: '!=3.14,>=3.13' };
         const members = Record.toEntries(ranges).flatMap(([name, range]): readonly (readonly [string, string])[] => [
-            [`proj/${name}/pyproject.toml`, `[project]\nname = "${name}"\nversion = "0.1.0"\nrequires-python = "${range}"\n${BUILT}`],
+            [`proj/${name}/pyproject.toml`, `[project]\nname = "${name}"\nversion = "0.1.0"\nrequires-python = "${range}"\n${fixtures.BUILT}`],
             [`proj/${name}/src/${name}/__init__.py`, ''],
         ]);
-        locked(workspace, { ...workspacedUv(['mypy']), ...Record.fromEntries(members) });
+        fixtures.locked(workspace, { ...fixtures.workspacedUv(['mypy']), ...Record.fromEntries(members) });
 
         const graph = await workspace.graph(python);
 
@@ -146,16 +146,16 @@ describe('python task hashing', () => {
 
     it.for([
         { case: 'a mypy.ini in the member root', project: 'library', target: 'check', source: 'def one():\n    return 1\n', edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
-        { case: 'a mypy table in the member manifest', project: 'library', target: 'check', source: 'def one():\n    return 1\n', edited: { 'proj/library/pyproject.toml': `${LIBRARY['proj/library/pyproject.toml']}\n[tool.mypy]\ndisallow_untyped_defs = true\n` } },
+        { case: 'a mypy table in the member manifest', project: 'library', target: 'check', source: 'def one():\n    return 1\n', edited: { 'proj/library/pyproject.toml': `${fixtures.LIBRARY['proj/library/pyproject.toml']}\n[tool.mypy]\ndisallow_untyped_defs = true\n` } },
         { case: 'a ty.toml at the uv root', project: 'uv-tutorial', target: 'check--python', source: 'def one() -> float:\n    return 1 / 0\n', edited: { 'ty.toml': '[rules]\ndivision-by-zero = "error"\n' } },
     ])('changes the $target hash and result of $project in the graph built before $case', async ({ project, target, source, edited }, { workspace }) => {
-        locked(workspace, { ...workspacedUv(['mypy', 'ty']), 'proj/library/src/library/__init__.py': source });
+        fixtures.locked(workspace, { ...fixtures.workspacedUv(['mypy', 'ty']), 'proj/library/src/library/__init__.py': source });
         const graph = await workspace.graph(python);
-        const [before, passed] = [await workspace.hashed(graph, project, target), await runCheck(workspace, graph, project, target)];
+        const [before, passed] = [await workspace.hashed(graph, project, target), await fixtures.runCheck(workspace, graph, project, target)];
 
         await workspace.write(edited).graph(python);
 
-        const [after, failed] = [await workspace.hashed(graph, project, target), await runCheck(workspace, graph, project, target)];
+        const [after, failed] = [await workspace.hashed(graph, project, target), await fixtures.runCheck(workspace, graph, project, target)];
 
         expect([passed, failed, after === before]).toStrictEqual([true, false, false]);
     });
@@ -174,7 +174,7 @@ describe('python task hashing', () => {
     });
 
     it('changes the pytest hash of a member in the graph built before a conftest.py in a folder above it', async ({ workspace }) => {
-        locked(workspace, { ...workspacedUv(['pytest>=8']), ...TESTED });
+        fixtures.locked(workspace, { ...fixtures.workspacedUv(['pytest>=8']), ...fixtures.TESTED });
         const graph = await workspace.graph(python);
         const before = await workspace.hashed(graph, 'library', 'test');
 
@@ -189,7 +189,7 @@ describe('python task hashing', () => {
         workspace.write({
             'nx.json': '{"namedInputs":{"default":["{projectRoot}/**/*","!{projectRoot}/README.md"]}}',
             'nested/owner/pyproject.toml': '[project]\nname = "owner"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[dependency-groups]\ndev = ["ty"]\n\n[tool.uv.workspace]\nmembers = ["child"]\n',
-            'nested/owner/child/pyproject.toml': `[project]\nname = "child"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${BUILT}`,
+            'nested/owner/child/pyproject.toml': `[project]\nname = "child"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${fixtures.BUILT}`,
             'nested/owner/child/src/child/__init__.py': 'VALUE = 1\n',
             'nested/owner/child/README.md': '# child\n',
         });
@@ -208,7 +208,7 @@ describe('python task hashing', () => {
     });
 
     it('excludes nested foreign uv workspaces from member mypy, vulture, and pytest inputs', async ({ workspace }) => {
-        locked(workspace, { ...workspacedUv(['mypy', 'vulture', 'pytest>=8']), ...TESTED });
+        fixtures.locked(workspace, { ...fixtures.workspacedUv(['mypy', 'vulture', 'pytest>=8']), ...fixtures.TESTED });
         workspace.write({
             'proj/library/foreign/pyproject.toml': '[project]\nname = "foreign"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[tool.uv.workspace]\nmembers = []\n',
             'proj/library/foreign/src/foreign/__init__.py': 'X = 1\n',
@@ -226,7 +226,7 @@ describe('python task hashing', () => {
     });
 
     it('ignores Typing :: Stubs Only packages in pytest inputs while keeping them in mypy inputs', async ({ workspace }) => {
-        locked(workspace, { ...workspacedUv(['mypy', 'pytest>=8', 'words-stubs'], ['words-stubs']), ...STUBS, ...TESTED });
+        fixtures.locked(workspace, { ...fixtures.workspacedUv(['mypy', 'pytest>=8', 'words-stubs'], ['words-stubs']), ...STUBS, ...fixtures.TESTED });
         const graph = await workspace.graph(python);
         const [beforeCheck, beforeTest] = await Promise.all([workspace.hashed(graph, 'library', 'check'), workspace.hashed(graph, 'library', 'test')]);
 

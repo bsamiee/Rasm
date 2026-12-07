@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
-import { execute as runExecutor } from '@rasm/nx/executors/run';
-import { type Workspace, it as workspaced } from '@rasm/testing/nx';
+import { runCommands } from '@rasm/nx/executors/run';
+import * as nx from '@rasm/testing/nx';
+import type { Record } from 'effect';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -30,17 +31,17 @@ const workspacedUv = (dev: readonly string[], sourced: readonly string[] = [], t
     ...LIBRARY,
 });
 
-const locked = (workspace: Workspace, files: Readonly<Record<string, string>>, folder = '.') => execFileSync(...workspace.write(files).spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) }));
+const locked = (workspace: nx.Workspace, files: Record.ReadonlyRecord<string, string>, folder = '.') => execFileSync(...workspace.write(files).spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) }));
 
-const runCheck = (workspace: Workspace, graph: ProjectGraph, project: string, target: string) =>
+const runCheck = (workspace: nx.Workspace, graph: ProjectGraph, project: string, target: string) =>
     workspace
-        .execute(runExecutor, graph, project, target)
+        .execute(runCommands, graph, project, target)
         .then(() => true)
         .catch(() => false);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = workspaced.extend('temporary', { auto: true }, ({ workspace }) => {
+const it = nx.it.extend('temporary', { auto: true }, ({ workspace }) => {
     const folder = join(workspace.root, 'tmp', 'temporary');
     mkdirSync(folder, { recursive: true });
     vi.stubEnv('TMPDIR', folder);

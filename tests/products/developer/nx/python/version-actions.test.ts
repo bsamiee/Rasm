@@ -3,7 +3,7 @@ import type { NxJsonConfiguration, ProjectGraph, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import PythonVersionActions from '@rasm/nx-python/version-actions';
 import { versionActions } from '@rasm/testing/nx';
-import { Arbitrary, Array, Effect, Schema, Struct } from 'effect';
+import { Arbitrary, Array, Effect, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,9 +33,9 @@ const RELEASES = Arbitrary.schema(Release).pipe(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const versioned = async (files: Readonly<Record<string, string>>, release?: NxJsonConfiguration['release']) => {
+const versioned = async (files: Record.ReadonlyRecord<string, string>, release?: NxJsonConfiguration['release']) => {
     const tree: Tree = createTreeWithEmptyWorkspace();
-    Object.entries(files).forEach(([path, text]) => tree.write(path, text));
+    Record.toEntries(files).forEach(([path, text]) => tree.write(path, text));
     return { tree, actions: await versionActions(PythonVersionActions, tree, GRAPH, 'my-lib', release) };
 };
 
