@@ -1,5 +1,6 @@
 import { OtelLogger, OtelMetrics, OtelTracer, Resource } from '@effect/opentelemetry';
-import type { Instrumentation, InstrumentationDeps, LogsConfig, RootConfig, TracesConfig } from '@opentelemetry/browser-sdk';
+import type { Instrumentation, InstrumentationDeps } from '@opentelemetry/browser-api';
+import type { LogsConfig, RootConfig, TracesConfig } from '@opentelemetry/browser-sdk';
 import type { LocationDocumentProviderConfig } from '@opentelemetry/browser-sdk/document';
 import type { SessionIdGenerator, SessionStore } from '@opentelemetry/browser-sdk/session';
 import { Array, Cause, Context, Duration, Effect, Function, Layer, Logger, Match, Metric, MutableRef, Option, Predicate, Record, Semaphore, String, Struct } from 'effect';
