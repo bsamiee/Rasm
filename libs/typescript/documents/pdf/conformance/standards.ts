@@ -37,10 +37,7 @@ const validate = Effect.fn('Standards.validate')(function* (bytes: Uint8Array, s
                 ),
                 Effect.transposeOption,
             ),
-            conformance: kura.check(bytes, Option.some(standard), Struct.pick(options, ['password'])).pipe(
-                Effect.asSome,
-                Effect.catchReason('PdfError', 'Unsupported', (_reason: unknown, unsupported: PdfError) => Effect.when(unsupported, Effect.succeed(Option.isNone(profile)))),
-            ),
+            conformance: Effect.catchReason(kura.check(bytes, Option.some(standard), Struct.pick(options, ['password'])).pipe(Effect.asSome), 'PdfError', 'Unsupported', (_, unsupported) => Effect.when(unsupported, Effect.succeed(Option.isNone(profile)))),
         },
         { concurrency: 'unbounded' },
     );
