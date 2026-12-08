@@ -5,7 +5,7 @@ import { Egress } from '@rasm/http/policy/egress';
 import { type Array, Cause, Context, Duration, Effect, Option, Predicate, type Record, type Result, Schedule, Schema, type Types } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
-import { type Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
+import { type Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, type HttpMethod } from 'effect/http';
 import type { CircuitBreaker } from 'effect/persistence';
 import { Delivery } from '#/delivery';
 import type { Endpoint } from '#/endpoint';
@@ -199,7 +199,7 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
     preflight(
         url: string | URL,
         options?: (typeof Preflight)['Encoded'] & { readonly egress?: Egress | undefined },
-    ): Effect.Effect<{ readonly allowedOrigin: string; readonly allowedRate: Option.Option<number> }, Cause.IllegalArgumentError | Schema.SchemaError | HttpClientError.HttpClientError | WebhookError, HttpClient.HttpClient> {
+    ): Effect.Effect<{ readonly allowedOrigin: string; readonly allowedRate: Option.Option<number>; readonly allow: Option.Option<readonly HttpMethod.HttpMethod[]> }, Cause.IllegalArgumentError | Schema.SchemaError | HttpClientError.HttpClientError | WebhookError, HttpClient.HttpClient> {
         return Effect.gen({ self: this }, function* () {
             const { origin = this.#config.origin, rate, callback, timeout = this.#config.timeout } = yield* Schema.decodeEffect(Preflight)(options ?? {});
             const requestOrigin = yield* Effect.fromOption(Option.fromUndefinedOr(origin), () => new Cause.IllegalArgumentError('origin: abuse protection preflight requires an origin'));
@@ -209,13 +209,19 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
             const allowance = yield* Schema.decodeUnknownEffect(HttpBinding.ValidationResponse)(response.headers).pipe(Effect.mapError(disallowedRate));
             const answeredOrigin = Option.fromUndefinedOr(allowance['webhook-allowed-origin']);
             const allowedRate = Option.fromUndefinedOr(allowance['webhook-allowed-rate']);
+            const allow = Option.fromUndefinedOr(allowance.allow);
+            yield* allow.pipe(
+                Option.filter((methods) => !methods.includes('POST')),
+                Option.map((methods) => WebhookError.of({ _tag: 'DisallowedMethod', allow: methods }, 'allow')()),
+                Effect.transposeOption,
+            );
             const allowedOrigin = yield* answeredOrigin.pipe(
                 Option.filter((allowed) => allowed === '*' || Option.contains(Schema.decodeOption(HttpBinding.Origin)(allowed), requestOrigin)),
                 Option.map((allowed) => (allowed === '*' ? allowed : requestOrigin)),
                 Effect.fromOption(WebhookError.of({ _tag: 'DisallowedOrigin', origin: answeredOrigin }, 'webhook-allowed-origin')),
             );
             yield* Effect.when(disallowedRate(), Effect.succeed(Option.isNone(allowedRate) && rate !== undefined));
-            return { allowedOrigin, allowedRate: Option.filter(allowedRate, Predicate.isNumber) };
+            return { allowedOrigin, allowedRate: Option.filter(allowedRate, Predicate.isNumber), allow };
         });
     }
 

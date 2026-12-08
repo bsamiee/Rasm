@@ -1,7 +1,7 @@
 import { EventSource } from '@rasm/http/event-source';
-import { Array, ByteSize, Effect, Function, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream } from 'effect';
+import { Array, ByteSize, Effect, Function, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream, String } from 'effect';
 import { Sse } from 'effect/encoding';
-import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpIncomingMessage, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpIncomingMessage, HttpMethod, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { Host } from 'effect/net';
 import { MIMEType } from 'whatwg-mimetype';
 import { ProtocolBinding } from '#/binding/protocol';
@@ -29,7 +29,8 @@ const ValidationRequest = Schema.Struct({
     'webhook-request-rate': Schema.optional(RequestRate.pipe(Schema.catchDecoding(() => Effect.succeedNone))),
     'webhook-request-callback': Schema.optional(Schema.String),
 });
-const ValidationResponse = Schema.Struct({ 'webhook-allowed-origin': Schema.optional(Schema.String), 'webhook-allowed-rate': Schema.optional(AllowedRate) });
+const Allow = Schema.String.pipe(Schema.decodeTo(Schema.Array(Schema.Literals([...HttpMethod.all])), SchemaTransformation.transform({ decode: (text): readonly HttpMethod.HttpMethod[] => text.split(',').map(String.trim).filter(HttpMethod.isHttpMethod), encode: (methods) => methods.join(', ') })));
+const ValidationResponse = Schema.Struct({ 'webhook-allowed-origin': Schema.optional(Schema.String), 'webhook-allowed-rate': Schema.optional(AllowedRate), allow: Schema.optional(Allow) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

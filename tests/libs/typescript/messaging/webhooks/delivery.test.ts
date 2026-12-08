@@ -351,8 +351,8 @@ it.effect(
 
         const preflightGranted = yield* Effect.provide(sender.preflight(url, { rate: 60 }), client);
         const preflightClamped = yield* Effect.provide(sender.preflight(url, { rate: 200 }), client);
-        assert.deepStrictEqual(preflightGranted, { allowedOrigin: 'events.sender.example', allowedRate: Option.some(60) });
-        assert.deepStrictEqual(preflightClamped, { allowedOrigin: 'events.sender.example', allowedRate: Option.some(120) });
+        assert.deepStrictEqual(preflightGranted, { allowedOrigin: 'events.sender.example', allowedRate: Option.some(60), allow: Option.some(['POST', 'OPTIONS']) });
+        assert.deepStrictEqual(preflightClamped, { allowedOrigin: 'events.sender.example', allowedRate: Option.some(120), allow: Option.some(['POST', 'OPTIONS']) });
 
         const deniedPreflight = yield* Effect.provide(HttpClientRequest.options(url, { headers: { 'webhook-request-origin': 'evil.example' } }).pipe(HttpClient.execute, Effect.map(Struct.get('status'))), client);
         const disallowedMethod = yield* Effect.provide(

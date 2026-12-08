@@ -11,6 +11,7 @@ class WebhookError
             DisallowedOrigin: { origin: Schema.OptionFromOptionalKey(Schema.String) },
             DisallowedRate: {},
             DisallowedCallback: { callback: Schema.String },
+            DisallowedMethod: { allow: Schema.Array(Schema.String) },
         }),
         subject: Schema.String,
         cause: Schema.optionalKey(Schema.Defect()),
@@ -31,6 +32,7 @@ class WebhookError
                 DisallowedOrigin: ({ origin }) => origin.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty), Option.toArray),
                 DisallowedRate: () => [],
                 DisallowedCallback: ({ callback }) => [callback],
+                DisallowedMethod: ({ allow }) => [`allow ${allow.join(', ')}`],
             })
             .join(', ');
         const summary = `${subject}: ${String.noCase(reason._tag)}`;
@@ -44,6 +46,7 @@ class WebhookError
         DisallowedOrigin: { status: 'Forbidden', severity: 'Warn' },
         DisallowedRate: { status: 'Forbidden', severity: 'Warn' },
         DisallowedCallback: { status: 'Forbidden', severity: 'Warn' },
+        DisallowedMethod: { status: 'Forbidden', severity: 'Warn' },
     } as const satisfies Record<WebhookError['reason']['_tag'], { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>;
 
     // --- [REPORTING]

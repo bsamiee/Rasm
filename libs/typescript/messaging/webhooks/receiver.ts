@@ -179,6 +179,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                 Option.filter(() => preflight),
                 Option.map((allowed) =>
                     Schema.encodeEffect(HttpBinding.ValidationResponse)({
+                        allow: ['POST', 'OPTIONS'],
                         'webhook-allowed-origin': allowed,
                         'webhook-allowed-rate': Function.pipe(
                             Array.getSomes([Option.fromUndefinedOr(validation['webhook-request-rate']).pipe(Option.filter(() => abuseProtection?.allowedRate !== '*')), Option.liftPredicate(abuseProtection?.allowedRate, Predicate.isNumber)]),
@@ -186,7 +187,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                         ),
                     }).pipe(
                         Effect.orDie,
-                        Effect.flatMap((allowance) => Effect.fail(HttpServerResponse.empty({ status: 200, headers: { allow: 'POST, OPTIONS', ...allowance } }))),
+                        Effect.flatMap((allowance) => Effect.fail(HttpServerResponse.empty({ status: 200, headers: allowance }))),
                     ),
                 ),
                 Effect.transposeOption,
