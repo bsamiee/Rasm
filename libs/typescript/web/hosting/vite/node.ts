@@ -1,8 +1,8 @@
 import { access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Array, Effect, Formatter, Function, Layer, Path, Predicate, Record, Struct } from 'effect';
-import { defaultClientConditions, defaultServerConditions, type Plugin, type Rolldown, type UserConfig } from 'vite';
+import { Array, Effect, Formatter, Function, Layer, Option, Path, Predicate, Record, Struct } from 'effect';
+import { defaultClientConditions, defaultServerConditions, type EnvironmentOptions, type Plugin, type Rolldown, type UserConfig } from 'vite';
 import { WebApp } from '#/app';
 import { HostingError } from '#/errors';
 import { stageAssetTree } from '#/staging';
@@ -32,15 +32,16 @@ const watchStageCloseBundle: Plugin['closeBundle'] = {
     order: 'post',
     handler(error) {
         const { root, environments, build } = this.environment.config;
-        const [client, server] = [environments['client'], environments[WebApp.bundle.environment]];
-        return error === undefined && this.meta.watchMode && build.write && client?.build.write === true && server?.build.write === true
-            ? Effect.when(stageClientAssets(resolve(root, client.build.outDir), resolve(root, server.build.outDir)), fileExists(resolve(root, client.build.outDir))).pipe(Effect.asVoid, Effect.provide(nodePath), Effect.runPromise)
-            : undefined;
+        return Option.all({ client: Option.fromUndefinedOr(environments['client']), server: Option.fromUndefinedOr(environments[WebApp.bundle.environment]) }).pipe(
+            Option.filter(({ client, server }) => error === undefined && this.meta.watchMode && build.write && client.build.write && server.build.write),
+            Option.map(({ client, server }) => Effect.when(stageClientAssets(resolve(root, client.build.outDir), resolve(root, server.build.outDir)), fileExists(resolve(root, client.build.outDir))).pipe(Effect.asVoid, Effect.provide(nodePath), Effect.runPromise)),
+            Option.getOrUndefined,
+        );
     },
 };
 
 const nodeServer = (input: string | { readonly entry: string; readonly external?: readonly (string | RegExp)[] }): Plugin => {
-    const { entry, external } = Predicate.isString(input) ? { entry: input, external: undefined } : input;
+    const { entry, external = [] } = Predicate.isString(input) ? { entry: input, external: undefined } : input;
     return {
         name: '@rasm/web-hosting/vite/node',
         apply: 'build',
@@ -68,42 +69,34 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
         }),
         configEnvironment(name, config, env) {
             const isProduction = env.mode !== 'development';
-            const productionResolve =
-                isProduction && (name === 'client' || name === WebApp.bundle.environment)
-                    ? {
-                          resolve: {
-                              conditions: Array.dedupe([...(config.resolve?.conditions ?? (name === 'client' ? defaultClientConditions : defaultServerConditions)), 'production']),
-                          },
-                      }
-                    : {};
-            if (name !== WebApp.bundle.environment) {
-                return productionResolve;
-            }
             const nodeEnv = Formatter.formatJson(isProduction ? 'production' : 'development');
             const existingExternal = config.build?.rolldownOptions?.external;
-            const addedExternal =
-                external !== undefined && external.length > 0
-                    ? {
-                          external: (Predicate.isFunction(existingExternal)
-                              ? (source, importer, isResolved) => external.some((pattern) => (Predicate.isString(pattern) ? pattern === source : pattern.test(source))) || Boolean(existingExternal(source, importer, isResolved))
-                              : [...(existingExternal === undefined ? [] : Array.ensure(existingExternal)), ...external]) satisfies Rolldown.ExternalOption,
-                      }
-                    : {};
-            return {
-                ...productionResolve,
-                define: {
-                    'process.env.NODE_ENV': nodeEnv,
-                    'global.process.env.NODE_ENV': nodeEnv,
-                    'globalThis.process.env.NODE_ENV': nodeEnv,
-                    ...config.define,
-                },
-                build: {
-                    rolldownOptions: {
-                        input: { [WebApp.bundle.entry]: VIRTUAL_ENTRY_ID },
-                        ...addedExternal,
+            const environments: Record.ReadonlyRecord<string, { readonly conditions: readonly string[]; readonly options: EnvironmentOptions }> = {
+                client: { conditions: defaultClientConditions, options: {} },
+                [WebApp.bundle.environment]: {
+                    conditions: defaultServerConditions,
+                    options: {
+                        define: {
+                            'process.env.NODE_ENV': nodeEnv,
+                            'global.process.env.NODE_ENV': nodeEnv,
+                            'globalThis.process.env.NODE_ENV': nodeEnv,
+                            ...config.define,
+                        },
+                        build: {
+                            rolldownOptions: {
+                                input: { [WebApp.bundle.entry]: VIRTUAL_ENTRY_ID },
+                                external: (Predicate.isFunction(existingExternal)
+                                    ? (source, importer, isResolved) => external.some((pattern) => (Predicate.isString(pattern) ? pattern === source : pattern.test(source))) || Boolean(existingExternal(source, importer, isResolved))
+                                    : [...external]) satisfies Rolldown.ExternalOption,
+                            },
+                        },
                     },
                 },
             };
+            return Record.get(environments, name).pipe(
+                Option.map(({ conditions, options }) => (isProduction ? { ...options, resolve: { conditions: Array.dedupe([...(config.resolve?.conditions ?? conditions), 'production']) } } : options)),
+                Option.getOrUndefined,
+            );
         },
         applyToEnvironment(environment) {
             const plugins: Record.ReadonlyRecord<string, Plugin> = {
@@ -134,19 +127,18 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
             handler: (builder) =>
                 Effect.gen(function* () {
                     const serverEnvironment = yield* Effect.fromOption(Record.get(builder.environments, WebApp.bundle.environment), () => HostingError.of({ _tag: 'Invalid' }, WebApp.bundle.environment)());
-                    if (!serverEnvironment.isBuilt) {
-                        yield* Effect.promise(() => builder.build(serverEnvironment));
-                    }
-                    const { client } = builder.environments;
-                    if (client === undefined) {
-                        return;
-                    }
-                    if (!client.isBuilt && (client.config.build.rolldownOptions.input !== undefined || (yield* fileExists(resolve(client.config.root, 'index.html'))))) {
-                        yield* Effect.promise(() => builder.build(client));
-                    }
-                    if (client.isBuilt && client.config.build.write && serverEnvironment.config.build.write) {
-                        yield* stageClientAssets(resolve(client.config.root, client.config.build.outDir), resolve(serverEnvironment.config.root, serverEnvironment.config.build.outDir));
-                    }
+                    yield* Effect.promise(() => builder.build(serverEnvironment)).pipe(Effect.when(Effect.succeed(!serverEnvironment.isBuilt)));
+                    yield* Record.get(builder.environments, 'client').pipe(
+                        Option.map((client) =>
+                            Effect.promise(() => builder.build(client)).pipe(
+                                Effect.when(Effect.map(fileExists(resolve(client.config.root, 'index.html')), (exists) => !client.isBuilt && (client.config.build.rolldownOptions.input !== undefined || exists))),
+                                Effect.andThen(
+                                    stageClientAssets(resolve(client.config.root, client.config.build.outDir), resolve(serverEnvironment.config.root, serverEnvironment.config.build.outDir)).pipe(Effect.when(Effect.sync(() => client.isBuilt && client.config.build.write && serverEnvironment.config.build.write))),
+                                ),
+                            ),
+                        ),
+                        Effect.transposeOption,
+                    );
                 }).pipe(Effect.provide(nodePath), Effect.runPromise),
         },
     };

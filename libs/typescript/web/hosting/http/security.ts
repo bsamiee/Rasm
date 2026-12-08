@@ -41,55 +41,29 @@ type ContentSecurityPolicy = Partial<
 // --- [MODELS] --------------------------------------------------------------------------
 
 const SourceToken = Schema.String.check(Schema.isPattern(/^[[\u0021-\u007E]--[;,]]+$/v));
+const Nonce = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9+/_-]+={0,2}$/u));
 const ReportGroup = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_!#$%&'*+.^`|~-]+$/u)).pipe(Schema.brand('ReportGroup'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CSP]
 
-const NONCE_VALUE = /^[A-Za-z0-9+/_-]+={0,2}$/u;
 const NONE_KEYWORD = "'none'";
 const isNoneToken = (token: string) => String.toLowerCase(token) === NONE_KEYWORD;
 const isStringList = (value: DirectiveValue): value is readonly string[] => Array.isArray(value);
-const mergeSourceLists = (base: readonly string[], extra: readonly string[]): readonly string[] => {
-    const active = extra.length > 0 && extra.every(isNoneToken) ? [] : Array.dedupe([...base, ...extra]).filter(Predicate.not(isNoneToken));
-    return active.length > 0 ? active : [NONE_KEYWORD];
-};
-const merge = (base: ContentSecurityPolicy, overrides: ContentSecurityPolicy = {}): ContentSecurityPolicy => {
-    const baseDirectives: Record.ReadonlyRecord<string, DirectiveValue> = base;
-    const overrideDirectives: Record.ReadonlyRecord<string, DirectiveValue> = overrides;
-    return {
-        ...base,
-        ...Record.map(overrideDirectives, (value, key) => {
-            const existing = baseDirectives[key];
-            if (isStringList(value) && isStringList(existing)) {
-                return key === 'sandbox' ? Array.dedupe([...existing, ...value]) : mergeSourceLists(existing, value);
-            }
-            return value;
+const mergeSourceLists = (base: readonly string[], extra: readonly string[]): readonly string[] => (extra.length > 0 && extra.every(isNoneToken) ? [] : Array.dedupe([...base, ...extra]).filter(Predicate.not(isNoneToken)));
+const merge = (base: ContentSecurityPolicy, overrides: ContentSecurityPolicy = {}): ContentSecurityPolicy => Record.union<string, DirectiveValue, string, DirectiveValue, DirectiveValue>(base, overrides, (existing, value) => (isStringList(existing) && isStringList(value) ? mergeSourceLists(existing, value) : value));
+const applyNonce = (policy: Record.ReadonlyRecord<string, DirectiveValue>, primary: 'script-src' | 'style-src', nonce: string): Result.Result<Record.ReadonlyRecord<string, DirectiveValue>, HostingError> =>
+    Schema.decodeResult(Nonce)(nonce).pipe(
+        Result.mapBoth({
+            onFailure: HostingError.of({ _tag: 'Invalid' }, `${primary} ${nonce}`),
+            onSuccess: (valid) => {
+                const candidates: Array.NonEmptyReadonlyArray<string> = primary === 'script-src' ? [`${primary}-elem`, primary] : [`${primary}-elem`];
+                const listed = candidates.filter((key) => isStringList(policy[key]));
+                return { ...policy, ...Record.fromIterableWith(Array.isArrayNonEmpty(listed) ? listed : [Array.lastNonEmpty(candidates)], (key) => [key, mergeSourceLists(Option.getOrElse(Array.findFirst([policy[key], policy[primary], policy['default-src']], isStringList), Array.empty), [`'nonce-${valid}'`])]) };
+            },
         }),
-    };
-};
-const applyNonce = (policy: Record.ReadonlyRecord<string, DirectiveValue>, primary: 'script-src' | 'style-src', nonce: string): Result.Result<Record.ReadonlyRecord<string, DirectiveValue>, HostingError> => {
-    if (!NONCE_VALUE.test(nonce)) {
-        return Result.fail(HostingError.of({ _tag: 'Invalid' }, `${primary} ${nonce}`)());
-    }
-    const elem = `${primary}-elem` as const;
-    const token = `'nonce-${nonce}'`;
-    const elemValues = policy[elem];
-    const primaryValues = policy[primary];
-    const fallbackValues = policy['default-src'];
-    const fallback = isStringList(fallbackValues) ? fallbackValues : [];
-    const inherited = isStringList(primaryValues) ? primaryValues : fallback;
-    if (primary === 'style-src') {
-        const base = isStringList(elemValues) ? elemValues : inherited;
-        return Result.succeed({ ...policy, [elem]: mergeSourceLists(base, [token]) });
-    }
-    return Result.succeed({
-        ...policy,
-        ...(isStringList(elemValues) ? { [elem]: mergeSourceLists(elemValues, [token]) } : {}),
-        ...(isStringList(primaryValues) || !isStringList(elemValues) ? { [primary]: mergeSourceLists(inherited, [token]) } : {}),
-    });
-};
+    );
 const serialize = (policy: ContentSecurityPolicy, { scriptNonce, styleNonce }: { readonly scriptNonce?: string | undefined; readonly styleNonce?: string | undefined } = {}): Result.Result<string, HostingError> =>
     Result.gen(function* () {
         const withScript: Record.ReadonlyRecord<string, DirectiveValue> = scriptNonce === undefined ? policy : yield* applyNonce(policy, 'script-src', scriptNonce);
@@ -105,9 +79,9 @@ const serialize = (policy: ContentSecurityPolicy, { scriptNonce, styleNonce }: {
                             onSome: (token) => Result.fail(HostingError.of({ _tag: 'Invalid' }, `${directive} ${token}`)()),
                             onNone: () =>
                                 Result.succeed(
-                                    Array.match(tokens, {
+                                    Array.match(mergeSourceLists(tokens, []), {
                                         onEmpty: () => Match.value(directive).pipe(Match.when('sandbox', Function.constant(directive)), Match.when('require-trusted-types-for', Function.constUndefined), Match.orElse(Function.constant(`${directive} ${NONE_KEYWORD}`))),
-                                        onNonEmpty: (listed) => `${directive} ${mergeSourceLists(listed, []).join(' ')}`,
+                                        onNonEmpty: (listed) => `${directive} ${listed.join(' ')}`,
                                     }),
                                 ),
                         }),
