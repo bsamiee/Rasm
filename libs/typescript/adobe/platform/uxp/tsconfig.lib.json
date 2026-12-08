@@ -16,6 +16,9 @@
             "path": "../object-model/tsconfig.lib.json"
         },
         {
+            "path": "../../../network/http"
+        },
+        {
             "path": "../../../graphics/color"
         },
         {

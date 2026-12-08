@@ -1,5 +1,7 @@
+import type { HttpSecurityError } from '@rasm/http/errors';
+import type { OriginPolicy } from '@rasm/http/policy/origin';
 import { Array, Cause, Context, Deferred, Duration, Effect, Exit, flow, Function, Latch, Layer, MutableRef, Number, Option, Predicate, Record, Ref, Result, Schedule, Schema, Scope, Stream, TxRef, TxSubscriptionRef } from 'effect';
-import { Headers, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerRespondable, HttpServerResponse, Url, UrlParams } from 'effect/http';
+import { HttpRouter, type HttpServerError, HttpServerRequest, HttpServerRespondable, HttpServerResponse, Url, UrlParams } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { type Rpc, RpcClient, type RpcClientError, type RpcGroup, type RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
@@ -19,7 +21,7 @@ type ListenBase<Rpcs extends Rpc.Any, Identity, Flatten extends boolean, EAuth =
     Omit<NonNullable<Parameters<typeof RpcClient.make>[1]>, 'flatten'> & {
         readonly flatten?: Flatten | undefined;
         readonly path: HttpRouter.PathInput;
-        readonly origin?: string | Predicate.Predicate<Option.Option<string>> | undefined;
+        readonly origin?: OriginPolicy | undefined;
         readonly authorize?: ((request: HttpServerRequest.HttpServerRequest) => Effect.Effect<void, EAuth, RAuth | HttpRouter.Provided>) | undefined;
         readonly onConnect?: ((peer: NoInfer<Peer<Rpcs, Identity, Flatten>>) => Effect.Effect<void, EConnect>) | undefined;
         readonly onDisconnect?: ((peer: NoInfer<Peer<Rpcs, Identity, Flatten>>) => Effect.Effect<void, EDisconnect>) | undefined;
@@ -37,7 +39,7 @@ interface Listener<Rpcs extends Rpc.Any, Identity, Flatten extends boolean> {
         (match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>, timeout: Duration.Input): Effect.Effect<Peer<Rpcs, Identity, Flatten>, RpcError>;
     };
 }
-type RouteRequirements<Rpcs extends Rpc.Any, RD = never, EI = never, RAuth = never> = HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | RD | RAuth | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | EI>;
+type RouteRequirements<Rpcs extends Rpc.Any, RD = never, EI = never, RAuth = never> = HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | RD | RAuth | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | HttpSecurityError | EI>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -256,8 +258,6 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
         Effect.transposeOption,
     );
     const { origin, authorize } = options;
-    const matchOrigin = Predicate.isString(origin) ? Option.contains(origin) : origin;
-    const isOriginAllowed = matchOrigin === undefined ? Function.constTrue : (headers: Headers.Headers) => matchOrigin(Headers.get(headers, 'origin'));
     const nextId = counter.pipe(Ref.updateAndGet(Number.increment), Effect.map(String));
     const resolved = identify(nextId);
     yield* router.add(
@@ -267,7 +267,11 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
             const request = yield* HttpServerRequest.HttpServerRequest;
             const proceed = () => upgradePeer(group, options, { links, identify: resolved });
             const authorized = authorize === undefined ? proceed() : authorize(request).pipe(Effect.result, Effect.flatMap(Result.match({ onFailure: (failure) => HttpServerRespondable.toResponseOrElse(failure, HttpServerResponse.empty({ status: 403 })), onSuccess: proceed })));
-            return yield* isOriginAllowed(request.headers) ? authorized : Effect.succeed(HttpServerResponse.empty({ status: 403 }));
+            return yield* Option.fromUndefinedOr(origin).pipe(
+                Option.map((policy) => policy.upgrade()),
+                Effect.transposeOption,
+                Effect.andThen(authorized),
+            );
         }).pipe(Effect.updateContext((context: Context.Context<HttpRouter.Provided>) => Context.merge(services, context))),
     );
     const findMatch = (match: Predicate.Predicate<Peer<Rpcs, Identity, Flatten>>) => TxSubscriptionRef.get(links).pipe(Effect.map(Record.values), Effect.map(Array.findFirst(match)));

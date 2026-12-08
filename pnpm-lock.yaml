@@ -1222,6 +1222,9 @@ importers:
       '@rasm/color':
         specifier: workspace:*
         version: link:../../../graphics/color
+      '@rasm/http':
+        specifier: workspace:*
+        version: link:../../../network/http
       '@rasm/iconography':
         specifier: workspace:*
         version: link:../../../graphics/iconography
@@ -3911,6 +3914,9 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2))(vitest@5.2.0-beta.1)
+      '@rasm/http':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/network/http
       '@rasm/rpc':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/network/rpc

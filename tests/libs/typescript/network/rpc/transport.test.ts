@@ -3,6 +3,7 @@ import { createServer, request } from 'node:http';
 import { layer } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
+import { OriginPolicy } from '@rasm/http/policy/origin';
 import { RpcError } from '@rasm/rpc/errors';
 import { Peer } from '@rasm/rpc/peer';
 import { Subprocess } from '@rasm/rpc/subprocess';
@@ -31,7 +32,7 @@ const RequestFrame = Schema.TaggedStruct('Request', { id: Schema.Union([Schema.S
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const linked = Peer.listen(Asked, { path: PATH, origin: ORIGIN, peer: Identity, key: Struct.get('name') });
+const linked = Peer.listen(Asked, { path: PATH, origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }), peer: Identity, key: Struct.get('name') });
 const listening = Effect.fnUntraced(function* <A, R>(listener: Effect.Effect<A, never, R>, port = 0, serialization = RpcSerialization.layerJson) {
     const ready = yield* Deferred.make<A>();
     const routes = listener.pipe(
@@ -194,7 +195,7 @@ describe(Peer.listen, () => {
             const greeted = yield* Deferred.make<string>();
             const listener = Peer.listen(Asked, {
                 path: PATH,
-                origin: ORIGIN,
+                origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }),
                 peer: Identity,
                 key: Struct.get('name'),
                 authorize: (req) => RpcError.of({ _tag: 'Unauthorized', detail: 'bad token' }, PATH).pipe(Effect.when(Effect.succeed(!Option.contains(Headers.get(req.headers, 'x-token'), 'valid'))), Effect.asVoid),

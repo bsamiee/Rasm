@@ -7,6 +7,9 @@
     "references": [
         {
             "path": "../../../../../libs/typescript/network/rpc"
+        },
+        {
+            "path": "../../../../../libs/typescript/network/http"
         }
     ]
 }

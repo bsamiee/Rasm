@@ -1,3 +1,4 @@
+import { OriginPolicy } from '@rasm/http/policy/origin';
 import { HostError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/errors';
@@ -54,9 +55,9 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
             Effect.map((services) => Dialogs.of((request) => Effect.updateContext(effect, (scope: Context.Context<Scope.Scope>) => Context.merge(services, scope)).pipe(Effect.andThen(request), Effect.scoped))),
             Layer.effect(Dialogs),
         );
-    static readonly listener = (origin: string | Predicate.Predicate<Option.Option<string>> = UxpPeer.origin) => ({
+    static readonly listener = (origin: string = UxpPeer.origin) => ({
         path: UxpPeer.path,
-        origin,
+        origin: OriginPolicy.make({ trustedOrigins: [origin] }),
         peer: UxpPeer,
         key: ({ application, plugin }: UxpPeer) => `${plugin} in ${Predicate.isString(application) ? application : application.href}`,
     });

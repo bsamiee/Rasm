@@ -59,6 +59,7 @@
         "@effect/platform-node": "catalog:",
         "@exodus/bytes": "catalog:",
         "@rasm/color": "workspace:*",
+        "@rasm/http": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/rpc": "workspace:*",
