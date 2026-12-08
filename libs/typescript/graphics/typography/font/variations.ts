@@ -1,71 +1,50 @@
-import { Array, Match, Number, Option, Order, Record, Result, Struct } from 'effect';
+import { Array, Equivalence, Match, Number, Option, Order, Record, Result, Struct } from 'effect';
 import { StyleTag } from 'harfbuzzjs/constants';
 import type { Face } from '#/font/face';
-import { Names } from '#/font/names';
 import { CharacterStyle } from '#/style/character';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Coordinates = Record.ReadonlyRecord<string, number>;
-type Named = Face['stat']['values'][number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const registered = Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH, italic: StyleTag.ITALIC, slant: StyleTag.SLANT_ANGLE, size: StyleTag.OPTICAL_SIZE }, (tag) => String.fromCharCode(tag >>> 24, (tag >>> 16) & 0xff, (tag >>> 8) & 0xff, tag & 0xff));
 const SIGNS = { clockwise: 1, counterclockwise: -1 } as const;
 const SHEAR = CharacterStyle.fields.slope.schema.cases.Oblique.make({}).angle;
-const OPTICAL_SIZING = {
-    auto: (size: number): Coordinates => ({ [registered.size]: size }),
-    none: (): Coordinates => ({}),
-} as const satisfies Record<CharacterStyle['opticalSizing'], (size: number) => Coordinates>;
-const PRECEDENCE = Order.Tuple([Order.Number, Order.flip(Order.Number), Order.Number]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const same = Equivalence.mapInput(Equivalence.Number, (value: number) => Math.round(value * 0x1_00_00));
 const resolve = (face: Face, style: CharacterStyle): Coordinates => {
     const axes = Record.fromIterableWith(face.axes, (axis) => [axis.tag, axis]);
     const slope = CharacterStyle.fields.slope.schema.match(style.slope, {
         Normal: (): Coordinates => ({ [registered.italic]: 0, [registered.slant]: 0 }),
-        Italic: ({ slant }): Coordinates =>
-            Record.has(axes, registered.italic)
-                ? { [registered.italic]: 1 }
-                : {
-                      [registered.slant]:
-                          -slant.pipe(
-                              Option.map((side) => SIGNS[side]),
-                              Option.getOrElse(() => 1),
-                          ) * SHEAR,
-                  },
-        Oblique: ({ angle }): Coordinates => (Record.has(axes, registered.slant) ? { [registered.slant]: -angle } : { [registered.italic]: angle > 0 ? 1 : 0 }),
+        Italic: ({ slant }): Coordinates => (Record.has(axes, registered.italic) ? { [registered.italic]: 1 } : { [registered.slant]: -Option.match(slant, { onNone: () => 1, onSome: (side) => SIGNS[side] }) * SHEAR }),
+        Oblique: ({ angle }): Coordinates => (Record.has(axes, registered.slant) ? { [registered.italic]: 0, [registered.slant]: -angle } : { [registered.italic]: angle > 0 ? 1 : 0 }),
     });
-    return Record.filterMap({ [registered.weight]: style.weight, [registered.width]: style.width, ...slope, ...OPTICAL_SIZING[style.opticalSizing](style.size), ...style.variations }, (value, tag) =>
+    return Record.filterMap({ [registered.weight]: style.weight, [registered.width]: style.width, ...slope, ...{ auto: { [registered.size]: style.size }, none: {} }[style.opticalSizing], ...style.variations }, (value, tag) =>
         Option.match(Record.get(axes, tag), { onNone: () => Result.failVoid, onSome: ({ min, max }) => Result.succeed(Number.clamp(value, { minimum: min, maximum: max })) }),
     );
 };
-const same = (left: number, right: number) => Names.spelled(left) === Names.spelled(right);
 const name = (face: Face, coordinates: Coordinates): Option.Option<string> => {
-    const at = (axis: string) =>
-        Option.getOrElse(Record.get(coordinates, axis), () =>
-            face.font.style(
-                Iterator.from(axis)
-                    .map((character) => character.codePointAt(0) ?? 0)
-                    .reduce((code, point) => code * 0x1_00 + point, 0),
-            ),
-        );
+    const at = (axis: string) => Option.getOrElse(Record.get(coordinates, axis), () => face.font.style(Iterator.from(axis).reduce((code, character) => code * 0x1_00 + character.charCodeAt(0), 0)));
+    const stated = face.stat.values.filter((named) => !named.olderSibling).map((named) => ({ named, spans: Record.map(named.values, (location) => Match.valueTags(location, { Point: ({ value }) => ({ min: value, nominal: value, max: value }), Range: (range) => range })) }));
     const [combined, single] = Array.partition(
-        face.stat.values.filter((named) => !named.olderSibling && Record.every(named.values, (location, axis) => Match.valueTags(location, { Point: ({ value }) => same(value, at(axis)), Range: ({ min, max }) => Number.between(at(axis), { minimum: min, maximum: max }) || same(min, at(axis)) || same(max, at(axis)) }))),
-        (named) => (Record.size(named.values) > 1 ? Result.succeed(named) : Result.fail(named)),
+        stated.filter(({ spans }) => Record.every(spans, ({ min, max }, axis) => Number.between(at(axis), { minimum: min, maximum: max }) || same(min, at(axis)) || same(max, at(axis)))),
+        (entry) => (Record.size(entry.spans) > 1 ? Result.succeed(entry) : Result.fail(entry)),
     );
     const [covered, chosen] = Array.mapAccum(
-        Array.sortWith(combined, (named) => Record.size(named.values), Order.flip(Order.Number)),
+        Array.sortWith(combined, ({ spans }) => Record.size(spans), Order.flip(Order.Number)),
         new Set<string>(),
-        (taken, named) => {
-            const axes = new Set(Record.keys(named.values));
-            return taken.isDisjointFrom(axes) ? ([taken.union(axes), Option.some(named)] as const) : ([taken, Option.none<Named>()] as const);
+        (taken, { named, spans }) => {
+            const axes = new Set(Record.keys(spans));
+            const free = taken.isDisjointFrom(axes);
+            return [free ? taken.union(axes) : taken, Option.liftPredicate(named, () => free)] as const;
         },
     );
     const candidates = Array.groupBy(
-        single.flatMap((named) => Record.toEntries(named.values).map(([axis, location]) => ({ axis, location, named }))),
+        single.flatMap(({ named, spans }) => Record.toEntries(spans).map(([axis, span]) => ({ axis, span, named }))),
         Struct.get('axis'),
     );
     const selected = [
@@ -75,11 +54,9 @@ const name = (face: Face, coordinates: Coordinates): Option.Option<string> => {
             (axis, held) =>
                 Array.min(
                     held,
-                    Order.mapInput(PRECEDENCE, ({ location }: { readonly location: Named['values'][string] }) =>
-                        Match.valueTags(location, {
-                            Point: () => [1, 0, 0] as const,
-                            Range: ({ nominal, min, max }) => [same(nominal, at(axis)) ? 0 : 2, max, min] as const,
-                        }),
+                    Order.mapInput(
+                        Order.Tuple([Order.Boolean, Order.Boolean, Order.flip(Order.Number)]),
+                        ({ span }) => [span.min < span.max && held.some((other) => other.span.min <= span.min && span.max <= other.span.max && other.span.max - other.span.min > span.max - span.min), !same(span.nominal, at(axis)), span.max] as const,
                     ),
                 ).named,
         ),
@@ -89,23 +66,21 @@ const name = (face: Face, coordinates: Coordinates): Option.Option<string> => {
         Struct.get('ordering'),
         Order.Number,
     ).map(Struct.get('name'));
-    return Array.findFirst(face.namedInstances, (instance) => face.axes.every(({ tag }) => Option.exists(Record.get(instance.variations, tag), (stated) => same(stated, at(tag))))).pipe(
+    return Array.findFirst(face.namedInstances, (instance) => face.axes.every(({ tag }) => Option.exists(Record.get(instance.variations, tag), (value) => same(value, at(tag))))).pipe(
         Option.flatMap(Struct.get('style')),
         Option.orElse(() =>
-            Array.match(selected, {
-                onEmpty: Option.none,
-                onNonEmpty: (picked) =>
-                    Array.match(labels, {
-                        onEmpty: () =>
-                            Option.orElse(face.stat.fallback, () =>
-                                Option.map(
-                                    Array.findFirst(picked, (named) => Record.has(named.values, registered.weight)),
-                                    Struct.get('name'),
-                                ),
-                            ),
-                        onNonEmpty: (named) => Option.some(named.join(' ')),
-                    }),
-            }),
+            Array.isArrayNonEmpty(stated) && stated.every(({ spans }) => Record.keys(spans).every((axis) => covered.has(axis) || Record.has(candidates, axis)))
+                ? Array.match(labels, {
+                      onEmpty: () =>
+                          Option.orElse(face.stat.fallback, () =>
+                              Option.map(
+                                  Array.findFirst(selected, (named) => Record.has(named.values, registered.weight)),
+                                  Struct.get('name'),
+                              ),
+                          ),
+                      onNonEmpty: (named) => Option.some(named.join(' ')),
+                  })
+                : Option.none(),
         ),
     );
 };
