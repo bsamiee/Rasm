@@ -16,10 +16,10 @@ const MANIFEST = 'pyproject.toml';
 const BLENDER_MANIFEST = 'blender_manifest.toml';
 const PYTEST = { 'pytest.toml': [], '.pytest.toml': [], 'pytest.ini': [], '.pytest.ini': [], [MANIFEST]: ['tool', 'pytest'], 'tox.ini': ['pytest'], 'setup.cfg': ['tool:pytest'] } as const;
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
-const PYTHON: readonly string[] = ['*.py', '*.pyi'];
+const STUBS = '*.pyi';
+const PYTHON: readonly string[] = ['*.py', STUBS];
 const BENCHMARKS = 'bench_*.py';
 const UV_VERSION = { runtime: 'uv --color never --project . self version --short' } as const;
-const TYPE_CHECKERS = new Set(['mypy', 'ty', 'refurb']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -248,7 +248,7 @@ const plugin = createPlugin({
                         const namedInput = context.input(member.root);
                         const nxName = context.readProjectName(member.root, member.name);
                         const rootPixi = Option.filter(pixi, () => member.root === '.');
-                        const environment = (tool: string, groupName?: string) => {
+                        const environment = (tool: string, matches: readonly string[], groupName?: string) => {
                             const providers = new Set(Record.keys(Record.filter(resolution, (row, id) => row.name === tool && !(id in locals))));
                             const included = !declaredClosure.isDisjointFrom(providers);
                             const eligible = [...own, ...shared].filter((candidate) => (groupName === undefined ? candidate.name !== 'bench' : candidate.name === groupName));
@@ -259,7 +259,7 @@ const plugin = createPlugin({
                                 .flatMap((held) => dependencies(held.id))
                                 .filter((id) => {
                                     const declared = project(id);
-                                    return (TYPE_CHECKERS.has(tool) || !(declared?.classifiers ?? []).includes('Typing :: Stubs Only')) && Array.match(Record.keys(declared?.['entry-points'] ?? {}), { onEmpty: Function.constTrue, onNonEmpty: loads });
+                                    return (matches.includes(STUBS) || !(declared?.classifiers ?? []).includes('Typing :: Stubs Only')) && Array.match(Record.keys(declared?.['entry-points'] ?? {}), { onEmpty: Function.constTrue, onNonEmpty: loads });
                                 });
                             return Result.fromNullishOr((groupName === undefined && included) || group !== undefined ? { group: group?.name, selection: owner || shadowed ? ['--all-packages'] : ['--package', member.name], plugins: names(plugins).filter((name) => name !== nxName) } : undefined, Function.constVoid);
                         };
@@ -274,20 +274,20 @@ const plugin = createPlugin({
                                 list = identity<readonly string[]>,
                                 matches = PYTHON,
                                 ignore = Array.empty<string>(),
-                                inputGlobs = PYTHON,
+                                inputGlobs = matches,
                                 configs = ['mypy.ini', '.mypy.ini', MANIFEST, 'setup.cfg'],
                                 variables = ['MYPYPATH'],
                                 env = Record.empty<string, string>(),
                                 resolves = true,
                                 locked = false,
                                 scoped = false,
-                                select = () => environment(Array.headNonEmpty(command)),
+                                select = (globs: readonly string[]) => environment(Array.headNonEmpty(command), globs),
                                 cacheable = true,
                             } = {},
                         ) =>
                             Result.gen(function* () {
                                 yield* Result.liftPredicate(folders, Array.isReadonlyArrayNonEmpty, Function.constVoid);
-                                const { group, selection, plugins } = yield* select();
+                                const { group, selection, plugins } = yield* select(matches);
                                 const venv = UndefinedOr.map(environmentPath, (at) => posix.join(at, group ?? '.venv'));
                                 const entryEnv = { ...env, ...(venv !== undefined && { UV_PROJECT_ENVIRONMENT: posix.relative(root, venv) }) };
                                 const globs = Array.cartesianWith(folders, matches, (at, file) => posix.join(escapeGlob(at), '**', file));
@@ -389,7 +389,7 @@ const plugin = createPlugin({
                                     : []),
                                 check(['mypy'], { list: (folders) => [...folders, ...python, ...option('--cache-dir', cache('mypy'))] }),
                                 check(['refurb'], { list: (folders) => [...option('--config-file', configuration('refurb')), ...python, ...folders, ...Array.fromNullishOr(cache('refurb')).flatMap((at) => ['--', '--cache-dir', at])] }),
-                                check(['vulture'], { list: (folders) => [...option('--config', configuration('vulture')), ...folders], matches: ['*.py'], inputGlobs: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),
+                                check(['vulture'], { list: (folders) => [...option('--config', configuration('vulture')), ...folders], matches: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),
                             ]),
                             tasks: Record.getSuccesses({
                                 test: check(['pytest'], {
@@ -402,15 +402,15 @@ const plugin = createPlugin({
                                             return [`--ignore-glob=${posix.join(directory, BENCHMARKS)}`, `--ignore-glob=${posix.join(directory, '*', BENCHMARKS)}`];
                                         }),
                                     ],
-                                    matches: Predicate.isString(patterns) ? patterns.split(/\s+/u).filter(String.isNonEmpty) : patterns,
+                                    matches: patterns,
                                     ignore: [BENCHMARKS],
-                                    select: () => Result.orElse(environment('pytest', 'test'), () => environment('pytest')),
+                                    select: (globs) => Result.orElse(environment('pytest', globs, 'test'), () => environment('pytest', globs)),
                                 }),
                                 bench: check(['pytest', '-p', 'benchmark', '-o', `python_files=${BENCHMARKS}`, ...Array.fromNullishOr(resolvePath(options.benchmarkPath)).flatMap((at) => ['--benchmark-autosave', '--benchmark-storage', posix.relative(root, at)])], {
                                     ...pytest,
                                     list: (folders) => [...folders, ...pytestCache],
                                     matches: [BENCHMARKS],
-                                    select: () => environment('pytest-benchmark', 'bench'),
+                                    select: (globs) => environment('pytest-benchmark', globs, 'bench'),
                                     cacheable: false,
                                 }),
                             }),
