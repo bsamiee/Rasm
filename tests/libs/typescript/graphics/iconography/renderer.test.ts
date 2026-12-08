@@ -6,6 +6,7 @@ import { Theme } from '@rasm/iconography/rendition/theme';
 import { Icon } from '@rasm/iconography/source/icon';
 import { Master } from '@rasm/iconography/source/master';
 import { Box } from '@rasm/vector/box';
+import { Point } from '@rasm/vector/point';
 import { spaces } from 'colorjs.io/fn';
 import { Effect, Layer, Option, Path, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
@@ -29,7 +30,7 @@ const readPng = (bytes: Uint8Array) => {
 
 describe('Theme & Frame', () => {
     it.effect(
-        'decodes Color inputs, computes WCAG contrast, and solves viewports with Option<Box> ink bounds',
+        'decodes Color inputs, computes WCAG contrast, and solves viewports around the ink centroid',
         Effect.fnUntraced(function* () {
             const light = yield* Schema.decodeEffect(Theme)({
                 color: 'rgba(0, 0, 0, 0.5)',
@@ -41,14 +42,17 @@ describe('Theme & Frame', () => {
             const invalid = yield* Effect.exit(Schema.decodeEffect(Theme)({ color: 'not-a-color' }));
             assert.strictEqual(invalid._tag, 'Failure');
 
-            const canvas = Box.make({ x: -10, y: -10, width: 20, height: 20 });
-            const grid = Frame.viewport(Frame.cases.PixelGrid.make({ width: 48 }), canvas);
-            const optical = Frame.viewport(Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8 }), canvas, Option.some(Box.make({ x: -5, y: 0, width: 10, height: 0 })));
-            const emptyOptical = Frame.viewport(Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8 }), canvas, Option.none());
-            const tallDown = Frame.viewport(Frame.cases.PixelGrid.make({ width: 16 }), { width: 24, height: 48 });
+            const canvas = { viewBox: Box.make({ x: -10, y: -10, width: 20, height: 20 }), size: { width: 20, height: 20 } };
+            const triangle = { bounds: Box.make({ x: 0, y: 0, width: 9 / 2, height: 9 / 2 }), centroid: Point.of(3 / 2, 3 / 2), radius: Math.hypot(3, 3 / 2) };
+            const [grid, optical, emptyOptical, tallDown] = yield* Effect.all([
+                Frame.viewport(Frame.cases.PixelGrid.make({ width: 48 }), canvas, Effect.succeedNone),
+                Frame.viewport(Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8 }), canvas, Effect.succeedSome(triangle)),
+                Frame.viewport(Frame.cases.OpticalPad.make({ width: 32, padding: 1 / 8 }), canvas, Effect.succeedNone),
+                Frame.viewport(Frame.cases.PixelGrid.make({ width: 16 }), { viewBox: Box.make({ x: 0, y: 0, width: 24, height: 48 }), size: { width: 24, height: 48 } }, Effect.succeedNone),
+            ]);
             const invalidPad = yield* Effect.exit(Schema.decodeEffect(Frame)({ _tag: 'OpticalPad', width: 16, padding: 1 / 2 }));
-            assert.deepStrictEqual(grid, { viewBox: Box.make({ x: -12, y: -12, width: 24, height: 24 }), size: { width: 48, height: 48 }, background: Option.none() });
-            assert.deepStrictEqual(optical.viewBox, Box.make({ x: -20 / 3, y: -20 / 3, width: 40 / 3, height: 40 / 3 }));
+            assert.deepStrictEqual(grid, { viewBox: Box.make({ x: -12, y: -12, width: 24, height: 24 }), size: { width: 48, height: 48 }, background: Option.none(), placement: Option.some({ scale: 2, origin: Point.of(-12, -12) }) });
+            assert.deepStrictEqual(optical.viewBox, Box.make({ x: -5 / 2, y: -5 / 2, width: 8, height: 8 }));
             assert.deepStrictEqual(emptyOptical.viewBox, Box.make({ x: -40 / 3, y: -40 / 3, width: 80 / 3, height: 80 / 3 }));
             assert.deepStrictEqual(tallDown.size, { width: 8, height: 16 });
             assert.strictEqual(invalidPad._tag, 'Failure');

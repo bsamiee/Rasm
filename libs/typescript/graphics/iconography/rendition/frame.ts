@@ -1,56 +1,76 @@
 import { Color } from '@rasm/color/color';
 import { Box } from '@rasm/vector/box';
-import { Effect, Option, Schema } from 'effect';
+import { Point } from '@rasm/vector/point';
+import { Effect, Option, Schema, Struct } from 'effect';
+import type { Ink } from '#/source/ink';
 import type { Master } from '#/source/master';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Frame = typeof FrameUnion.Type;
+type Viewport = { readonly viewBox: Box; readonly size: Box['size']; readonly background: Option.Option<Color>; readonly placement: Option.Option<{ readonly scale: number; readonly origin: Point }> };
+type Canvas = Pick<Viewport, 'viewBox' | 'size'>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
 const Padding = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThan(1 / 2));
-const Framed = { width: Pixels, background: Schema.optionalKey(Color.FromInput) };
-const FrameUnion = Schema.Union([
-    Schema.TaggedStruct('Intrinsic', {}),
-    Schema.TaggedStruct('PixelGrid', Framed),
-    Schema.TaggedStruct('OpticalPad', { ...Framed, padding: Padding }),
-    Schema.TaggedStruct('Contain', { ...Framed, height: Pixels, padding: Padding.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))) }),
-]).pipe(Schema.toTaggedUnion('_tag'));
-
-type Frame = typeof FrameUnion.Type;
+const Fit = Schema.TaggedUnion({
+    Exact: {},
+    Snapped: { minimum: Pixels.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1))) },
+});
+const exact = Effect.succeed(Fit.cases.Exact.make({}));
+const Raster = { width: Pixels, background: Schema.optionalKey(Color.FromInput), fit: Fit.pipe(Schema.withDecodingDefaultKey(exact), Schema.withConstructorDefault(exact)) };
+const FrameUnion = Schema.TaggedUnion({
+    Intrinsic: {},
+    PixelGrid: Raster,
+    OpticalPad: { ...Raster, padding: Padding },
+    Contain: { ...Raster, height: Pixels, padding: Padding.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))) },
+    Inscribed: { ...Raster, radius: Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(1 / 2)) },
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const targetWidth = (frame: Frame): Option.Option<number> =>
-    FrameUnion.match(frame, { Intrinsic: () => Option.none(), PixelGrid: ({ width }) => Option.some(width), OpticalPad: ({ width, padding }) => Option.some(width * (1 - 2 * padding)), Contain: ({ width, height, padding }) => Option.some(Math.min(width, height) * (1 - 2 * padding)) });
+    FrameUnion.match(frame, {
+        Intrinsic: () => Option.none(),
+        PixelGrid: ({ width }) => Option.some(width),
+        OpticalPad: ({ width, padding }) => Option.some(width * (1 - 2 * padding)),
+        Contain: ({ width, height, padding }) => Option.some(Math.min(width, height) * (1 - 2 * padding)),
+        Inscribed: ({ width, radius }) => Option.some(2 * radius * width),
+    });
 
 const square = (master: Master, size: number): Frame => (master.size.width === master.size.height ? FrameUnion.cases.PixelGrid.make({ width: size }) : FrameUnion.cases.Contain.make({ width: size, height: size }));
 
-const viewport = (frame: Frame, canvas: Box | Box['size'], inkBounds: Option.Option<Box> = Option.none()): { readonly viewBox: Box; readonly size: Box['size']; readonly background: Option.Option<Color> } => {
-    const box = Box.make({ x: 0, y: 0, ...canvas });
-    const geometry = FrameUnion.match(frame, {
-        Intrinsic: () => ({ viewBox: box, size: box.size }),
-        PixelGrid: ({ width }) => {
-            const scale = width / Math.max(box.width, box.height);
-            return scale >= 1 ? { viewBox: Box.centered(box, width / Math.floor(scale)), size: { width, height: width } } : { viewBox: box, size: { width: box.width * scale, height: box.height * scale } };
+const around = (center: Point, side: number): Box => Box.centered(Box.make({ ...center, width: 0, height: 0 }), side);
+
+const placed = ({ background }: { readonly background?: Color }, { viewBox, size }: Canvas): Viewport => ({ viewBox, size, background: Option.fromUndefinedOr(background), placement: Option.some({ scale: size.width / viewBox.width, origin: Point.of(viewBox.x, viewBox.y) }) });
+
+const viewport = <E, R>(frame: Frame, { viewBox, size }: Canvas, ink: Effect.Effect<Option.Option<typeof Ink.Extent.Type>, E, R>): Effect.Effect<Viewport, E, R> => {
+    const extent = Effect.map(
+        ink,
+        Option.getOrElse((): typeof Ink.Extent.Type => ({ bounds: viewBox, centroid: viewBox.center, radius: Math.hypot(viewBox.width, viewBox.height) / 2 })),
+    );
+    return FrameUnion.match(frame, {
+        Intrinsic: () => Effect.succeed({ viewBox, size, background: Option.none(), placement: Option.none() }),
+        PixelGrid: (grid) => {
+            const longest = Math.max(size.width, size.height);
+            const scale = grid.width / longest;
+            return Effect.succeed(placed(grid, scale >= 1 ? { viewBox: Box.centered(viewBox, (Math.max(viewBox.width, viewBox.height) * grid.width) / (longest * Math.floor(scale))), size: { width: grid.width, height: grid.width } } : { viewBox, size: { width: size.width * scale, height: size.height * scale } }));
         },
-        OpticalPad: ({ width, padding }) => {
-            const bounds = inkBounds.pipe(
-                Option.filter((rect) => Math.max(rect.width, rect.height) > 0),
-                Option.getOrElse(() => box),
-            );
-            return { viewBox: Box.centered(bounds, Math.max(bounds.width, bounds.height) / (1 - 2 * padding)), size: { width, height: width } };
+        OpticalPad: (pad) => Effect.map(extent, ({ bounds, centroid }) => placed(pad, { viewBox: around(centroid, (2 * Math.max(centroid.x - bounds.minX, bounds.maxX - centroid.x, centroid.y - bounds.minY, bounds.maxY - centroid.y)) / (1 - 2 * pad.padding)), size: { width: pad.width, height: pad.width } })),
+        Contain: (contain) => {
+            const inset = 2 * contain.padding * Math.min(contain.width, contain.height);
+            const scale = Math.min((contain.width - inset) / viewBox.width, (contain.height - inset) / viewBox.height);
+            return Effect.succeed(placed(contain, { viewBox: Box.centered(viewBox, contain.width / scale, contain.height / scale), size: Struct.pick(contain, ['width', 'height']) }));
         },
-        Contain: ({ width, height, padding }) => {
-            const inset = 2 * padding * Math.min(width, height);
-            const scale = Math.min((width - inset) / box.width, (height - inset) / box.height);
-            return { viewBox: Box.centered(box, width / scale, height / scale), size: { width, height } };
-        },
+        Inscribed: (inscribed) => Effect.map(extent, ({ centroid, radius }) => placed(inscribed, { viewBox: around(centroid, radius / inscribed.radius), size: { width: inscribed.width, height: inscribed.width } })),
     });
-    return { ...geometry, background: frame._tag === 'Intrinsic' ? Option.none() : Option.fromUndefinedOr(frame.background) };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Frame = Object.assign(FrameUnion, { targetWidth, square, viewport } as const);
+const Frame = Object.assign(FrameUnion, { Fit, targetWidth, square, viewport } as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
