@@ -415,6 +415,7 @@
                 "**/libs/typescript/web/extension/**/*.ts",
                 "**/libs/typescript/web/media/**/*.ts",
                 "**/libs/typescript/documents/pdf/viewer/pdfjs.ts",
+                "**/libs/typescript/documents/pdf/viewer/reader.ts",
                 "**/libs/typescript/web/ui/**/*.ts",
                 "**/products/web/*/site/**/*.ts",
                 "**/products/web/*/media/**/*.ts",

@@ -682,6 +682,7 @@ catalogs:
         effect: ^4.2.1
         html-validate: ^11.27.0
         lightningcss: ^1.33.0
+        lucide: ^1.88.0
         mime-types: ^3.0.2
         miniflare: ^5.0.0-0
         nx: '~24.2.0-0'

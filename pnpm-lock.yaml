@@ -1726,6 +1726,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=81ad768bb7261b72be25fc4185812e4a52ced9fd4031da79b07f9ca379fcdb68)
+      lucide:
+        specifier: 'catalog:'
+        version: 1.88.0
       onnxruntime-node:
         specifier: 'catalog:'
         version: 1.33.0-dev.20261112-74f861c52

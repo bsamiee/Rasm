@@ -1,7 +1,6 @@
-import type { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Array, type Cause, Duration, Effect, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Ref, Result, Schema, Stream, String, Struct, type Types } from 'effect';
 import { Atom } from 'effect/reactivity';
-import { getDocument, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist';
+import { AnnotationEditorType, getDocument, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist';
 import type { DocumentInitParameters } from 'pdfjs-dist/types/src/display/api.js';
 import type { PDFViewerOptions } from 'pdfjs-dist/types/web/pdf_viewer.js';
 import type { DEFAULT_SCALE_VALUE, MAX_SCALE, MIN_SCALE, TextLayerMode } from 'pdfjs-dist/types/web/ui_utils.js';
@@ -17,11 +16,15 @@ const textLayer = { Off: 0, Selectable: 1, SelectableByPermission: 2 } as const 
 
 const findTypes = { Find: '', Again: 'again', HighlightAll: 'highlightallchange' } as const;
 
+const editors = { DISABLE: 'Disabled', NONE: 'None', FREETEXT: 'Text', HIGHLIGHT: 'Highlight', STAMP: 'Image', INK: 'Drawing', POPUP: 'Popup', SIGNATURE: 'Signature', COMMENT: 'Comment' } as const satisfies Record<keyof typeof AnnotationEditorType, string>;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const ScaleValue = Schema.Union([Schema.Literals(['auto', 'page-actual', 'page-fit', 'page-height', 'page-width']), Schema.TemplateLiteral([Schema.Finite])]);
+const Editor = Schema.Literals(Struct.keys(editors).map((key) => AnnotationEditorType[key])).transform(Struct.keys(editors).map((key) => editors[key]));
 class MatchesCount extends Schema.Opaque<MatchesCount>()(Schema.Struct({ current: Schema.Int, total: Schema.Int })) {}
-class Snapshot extends Schema.Opaque<Snapshot>()(Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue })) {}
+class Snapshot extends Schema.Opaque<Snapshot>()(Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, annotationEditorMode: Editor })) {}
+class Gestures extends Schema.Opaque<Gestures>()(Schema.Struct({ wheel: Schema.Finite, bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) })) {}
 const Action = Schema.TaggedUnion({
     StepScale: { delta: Schema.Literals([-1, 1]) },
     SetScale: { value: ScaleValue },
@@ -29,11 +32,12 @@ const Action = Schema.TaggedUnion({
     GoToPage: { page: Schema.Int },
     Rotate: {},
     SetPan: { pan: Schema.Boolean },
+    Edit: { editor: Editor },
     Find: { query: Schema.String, kind: Schema.Literals(Struct.keys(findTypes)), previous: Schema.optional(Schema.Boolean) },
     CloseFind: {},
 });
 const Event = Schema.TaggedUnion({
-    Ready: { pageLabels: Schema.Array(Schema.String), snapshot: Snapshot },
+    Ready: { pageLabels: Schema.NonEmptyArray(Schema.String), snapshot: Snapshot },
     ViewChanged: { snapshot: Snapshot },
     FindUpdated: { matchesCount: MatchesCount },
     PageRendered: { pageNumber: Schema.Int, failed: Schema.Boolean },
@@ -106,7 +110,7 @@ const mount = Effect.fn('Pdf.mount')(function* (
             readonly initialPage?: number | undefined;
             readonly initialScale?: Snapshot['currentScaleValue'] | undefined;
             readonly text?: keyof typeof textLayer | undefined;
-            readonly gestures?: (Pick<typeof Viewport.Options.Type, 'wheel'> & Partial<Pick<typeof Viewport.Options.Type, 'bounds'>> & { readonly drawingDelay?: Duration.Duration | undefined }) | undefined;
+            readonly gestures?: Gestures | undefined;
             readonly pan?: boolean | undefined;
         },
 ) {
@@ -187,13 +191,17 @@ const mount = Effect.fn('Pdf.mount')(function* (
             ),
         { signal },
     );
-    const onViewChange = () =>
-        Queue.offerAllUnsafe(
-            updates,
-            Option.toArray(Schema.decodeUnknownOption(Snapshot)(viewer)).map((snapshot) => Event.cases.ViewChanged.make({ snapshot })),
-        );
-    eventBus.on('pagechanging', onViewChange, { signal });
-    eventBus.on('scalechanging', onViewChange, { signal });
+    ['pagechanging', 'scalechanging', 'annotationeditormodechanged'].forEach((name) =>
+        eventBus.on(
+            name,
+            () =>
+                Queue.offerAllUnsafe(
+                    updates,
+                    Option.toArray(Schema.decodeUnknownOption(Snapshot)(viewer)).map((snapshot) => Event.cases.ViewChanged.make({ snapshot })),
+                ),
+            { signal },
+        ),
+    );
     ['updatefindmatchescount', 'updatefindcontrolstate'].forEach((name) => eventBus.on(name, ({ matchesCount }: { readonly matchesCount: MatchesCount }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.FindUpdated.makeOption({ matchesCount }))), { signal }));
     eventBus.on('pagerendered', ({ pageNumber, error }: { readonly pageNumber: number; readonly error: unknown }) => Queue.offerAllUnsafe(updates, Option.toArray(Event.cases.PageRendered.makeOption({ pageNumber, failed: !Predicate.isNullish(error) }))), { signal });
     linkService.setViewer(viewer);
@@ -209,6 +217,11 @@ const mount = Effect.fn('Pdf.mount')(function* (
                 GoToPage: ({ page }) => Effect.sync(() => Object.assign(viewer, { currentPageNumber: page })),
                 Rotate: () => Effect.sync(() => Object.assign(viewer, { pagesRotation: viewer.pagesRotation + 90 })),
                 SetPan: (action) => Ref.set(panRef, action.pan),
+                Edit: ({ editor }) =>
+                    Schema.encodeEffect(Editor)(editor).pipe(
+                        Effect.orDie,
+                        Effect.flatMap((mode) => Effect.sync(() => Object.assign(viewer, { annotationEditorMode: { mode } }))),
+                    ),
                 Find: ({ query, kind, previous }) => Effect.sync(() => viewer.eventBus.dispatch('find', { source: viewer, query, type: findTypes[kind], highlightAll: true, findPrevious: previous })),
                 CloseFind: () => Effect.sync(() => viewer.eventBus.dispatch('findbarclose', { source: viewer })),
             }),
@@ -220,7 +233,7 @@ const mount = Effect.fn('Pdf.mount')(function* (
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Pdf = { document: Atom.family((source: DocumentInitParameters & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`))), open, pages, mount, Action, Event, Snapshot, MatchesCount, ScaleValue } as const;
+const Pdf = { document: Atom.family((source: DocumentInitParameters & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`))), open, pages, mount, Action, Event, Snapshot, MatchesCount, ScaleValue, Editor, Gestures } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

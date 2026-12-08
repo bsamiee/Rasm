@@ -278,7 +278,7 @@ const drawn = {
                 read: () => {
                     const viewer = document.querySelector('.viewer')?.closest('[role="dialog"]');
                     (viewer === undefined ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
-                    const scroller = viewer?.querySelector('.sheet-scroller');
+                    const scroller = viewer?.querySelector('[role="region"][aria-label="Document"]');
                     const text = scroller?.querySelector('.textLayer span')?.getBoundingClientRect();
                     return scroller === null || scroller === undefined || text === undefined
                         ? null
@@ -296,7 +296,7 @@ const drawn = {
                 read: () => {
                     const viewer = document.querySelector('.viewer')?.closest('[role="dialog"]');
                     (viewer === undefined ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
-                    const scroller = viewer?.querySelector('.sheet-scroller');
+                    const scroller = viewer?.querySelector('[role="region"][aria-label="Document"]');
                     const spare = scroller === null || scroller === undefined || scroller.querySelector('.textLayer span') === null ? undefined : [scroller.scrollWidth - scroller.clientWidth - 40, scroller.scrollHeight - scroller.clientHeight - 30];
                     (spare?.some((gap) => gap < 0) === true ? viewer?.querySelector<HTMLElement>('[aria-label="Zoom in"]') : null)?.click();
                     scroller?.scrollTo({ left: 40, top: 30, behavior: 'instant' });
@@ -311,12 +311,13 @@ const drawn = {
                 read: () => {
                     const viewer = document.querySelector('.viewer')?.closest('[role="dialog"]');
                     (viewer === undefined ? document.querySelector<HTMLElement>('[aria-label="Expand drawing-set.pdf · Sheet 1 of 1"]') : null)?.click();
-                    const scroller = viewer?.querySelector<HTMLElement>('.sheet-scroller');
-                    const tools = [...(viewer?.querySelectorAll('details') ?? [])].find((group) => group.querySelector('summary')?.textContent === 'Tools');
-                    tools?.toggleAttribute('open', true);
-                    (scroller?.dataset['pan'] === undefined ? [...(tools?.querySelectorAll('button') ?? [])].find(({ textContent }) => textContent === 'Pan') : undefined)?.click();
+                    const scroller = viewer?.querySelector('[role="region"][aria-label="Document"]');
+                    const pan = viewer?.querySelector<HTMLElement>('[role="toolbar"] button[aria-label="Pan"]');
+                    (pan?.getAttribute('aria-pressed') === 'true' ? null : pan)?.click();
                     const text = scroller?.querySelector('.textLayer span')?.getBoundingClientRect();
-                    return scroller === null || scroller === undefined || text === undefined ? null : { pans: scroller.dataset['pan'] !== undefined, touch: getComputedStyle(scroller).touchAction, text: document.elementFromPoint(text.left + text.width / 2, text.top + text.height / 2)?.closest('.textLayer') !== null };
+                    return scroller === null || scroller === undefined || text === undefined
+                        ? null
+                        : { pans: pan?.getAttribute('aria-pressed') === 'true', touch: getComputedStyle(scroller).touchAction, text: document.elementFromPoint(text.left + text.width / 2, text.top + text.height / 2)?.closest('.textLayer') !== null };
                 },
                 expected: { pans: true, touch: 'none', text: false },
                 gecko: true,

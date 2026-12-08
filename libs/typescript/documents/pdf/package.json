@@ -10,10 +10,13 @@
     },
     "files": [
         "dist/**/*.js",
-        "dist/**/*.d.ts"
+        "dist/**/*.d.ts",
+        "viewer/*.css"
     ],
     "type": "module",
-    "sideEffects": false,
+    "sideEffects": [
+        "./viewer/*.css"
+    ],
     "imports": {
         "#/*": "./*.ts"
     },
@@ -58,6 +61,8 @@
         "./ocr/paddle.node": "./ocr/paddle.node.ts",
         "./ocr/text-layer": "./ocr/text-layer.ts",
         "./viewer/pdfjs": "./viewer/pdfjs.ts",
+        "./viewer/reader": "./viewer/reader.ts",
+        "./viewer/reader.css": "./viewer/reader.css",
         "./viewer/vite": "./viewer/vite.ts",
         "./package.json": "./package.json"
     },
@@ -106,6 +111,8 @@
             "./ocr/paddle.node": "./dist/ocr/paddle.node.js",
             "./ocr/text-layer": "./dist/ocr/text-layer.js",
             "./viewer/pdfjs": "./dist/viewer/pdfjs.js",
+            "./viewer/reader": "./dist/viewer/reader.js",
+            "./viewer/reader.css": "./viewer/reader.css",
             "./viewer/vite": "./dist/viewer/vite.js",
             "./package.json": "./package.json"
         },
@@ -136,6 +143,7 @@
         "@types/node": "catalog:",
         "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:",
+        "lucide": "catalog:",
         "onnxruntime-node": "catalog:",
         "onnxruntime-web": "catalog:",
         "pdfjs-dist": "catalog:",
@@ -149,6 +157,7 @@
         "@rasm/vite": "workspace:^",
         "@rasm/web-ui": "workspace:^",
         "effect": "catalog:peers",
+        "lucide": "catalog:peers",
         "onnxruntime-node": "catalog:peers",
         "onnxruntime-web": "catalog:peers",
         "pdfjs-dist": "catalog:peers",
@@ -167,6 +176,9 @@
             "optional": true
         },
         "@rasm/web-ui": {
+            "optional": true
+        },
+        "lucide": {
             "optional": true
         },
         "onnxruntime-node": {
