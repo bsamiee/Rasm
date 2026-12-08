@@ -11,18 +11,15 @@ const WebExtension = {
         resolveShadowRoot: (element: Element) => (element instanceof HTMLElement ? browser.dom.openOrClosedShadowRoot(element) : null),
         attributes: () => ({ ...locale(), 'data-incognito': browser.extension.inIncognitoContext }),
         follow: (surface: HTMLElement, signal: AbortSignal): void => {
-            const zoomTo = (factor: number): void => {
-                surface.style.setProperty('--page-zoom', `${factor}`);
-            };
             const zoomed = (message: unknown): void => {
                 if (Predicate.hasProperty(message, 'pageZoom') && Predicate.isNumber(message.pageZoom)) {
-                    zoomTo(message.pageZoom);
+                    surface.style.setProperty('--page-zoom', `${message.pageZoom}`);
                 }
             };
             const stop = (): void => {
                 browser.runtime.onMessage.removeListener(zoomed);
             };
-            zoomTo(zoom);
+            zoomed({ pageZoom: zoom });
             browser.runtime.onMessage.addListener(zoomed);
             signal.addEventListener('abort', stop);
             surface.addEventListener(
