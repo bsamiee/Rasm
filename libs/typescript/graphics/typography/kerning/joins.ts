@@ -43,7 +43,7 @@ class JoinKerning extends Schema.Class<JoinKerning, { readonly brand: unique sym
                 .filter((span, at) => at % 2 === 1 || LONE_PUNCTUATION.test(span.slice(text))),
         separators: /^[\p{Zs}\u{200C}]?$/u,
         calibrate: (face) =>
-            Joining.letters(JoiningType.DualJoining).some((letter) => face.draws(letter) && !new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(3) })).glyphs.map(Struct.get('glyph'))).isSubsetOf(new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter })).glyphs.map(Struct.get('glyph')))))
+            Joining.letters(JoiningType.DualJoining).some((letter) => face.covers(letter) && !new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(3) })).glyphs.map(Struct.get('glyph'))).isSubsetOf(new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter })).glyphs.map(Struct.get('glyph')))))
                 ? Effect.succeed({ fit: Option.none(), kern: (pair, { joins }) => joins.kern(pair) })
                 : TypographyError.unsupported(`cursive joins of ${face.name()}`),
     };

@@ -78,10 +78,10 @@ const LetterKerning: ScriptKerning = {
             const kernings = new Map<string, Map<string, number>>();
             const readStated = (first: string, second: string) =>
                 kernings.getOrInsertComputed(first, () => new Map()).getOrInsertComputed(second, () => ShapedText.measureKerning(face, ShapedText.Run.make({ text: `${first}${second}` }))(Span.make({ start: 0, end: first.length }), Span.make({ start: first.length, end: first.length + second.length })));
-            const drawn = CANDIDATES.filter((character) => face.draws(character));
+            const drawn = CANDIDATES.filter((character) => face.covers(character));
             const pairs = Array.cartesian(drawn, drawn).filter(([first, second]) => LETTER.test(`${first}${second}`));
             const kerned = pairs.filter(([first, second]) => readStated(first, second) !== 0);
-            const standards = STANDARDS.filter(([first, second]) => face.draws(`${first}${second}`));
+            const standards = STANDARDS.filter((pair) => pair.every((letter) => face.covers(letter)));
             const edges = new Map<Profile, Map<'left' | 'right', Map<Zone, Option.Option<Edge>>>>();
             const edgeOf: EdgeOf = (unit, side, zone) =>
                 edges

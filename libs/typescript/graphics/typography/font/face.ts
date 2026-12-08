@@ -3,6 +3,7 @@ import { Query } from '@rasm/search/query';
 import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Function, Hash, Layer, Number, Option, Order, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { AxisFlags, type BaselineTag, type Direction, Font, StyleTag, Variation } from 'harfbuzzjs';
+import { CodePointSetData } from 'icu';
 import { woff2Decode, woffDecode } from 'woff-lib/decode';
 import { TypographyError } from '#/errors';
 import { Layout } from '#/font/layout';
@@ -11,15 +12,32 @@ import { Names } from '#/font/names';
 import { Palettes } from '#/font/palettes';
 import { Tables } from '#/font/tables';
 import { Tag } from '#/font/tag';
+import { CharacterStyle } from '#/style/character';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Presentation = 'text' | 'emoji';
+type Aspect = Option.Option.Value<CharacterStyle['sizeAdjust']>['metric'];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CONTAINERS: Record.ReadonlyRecord<string, (data: Uint8Array) => Promise<Uint8Array>> = { wOFF: woffDecode, wOF2: woff2Decode };
 const IDENTITY = ['digest', 'selection', 'instance'] as const;
+const PRESENTATIONS: ReadonlyMap<number, Presentation> = new Map([
+    [0xfe_0e, 'text'],
+    [0xfe_0f, 'emoji'],
+]);
+const EMBOLDEN = 1 / 24;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Source extends Schema.Opaque<Source>()(Schema.Struct({ data: Schema.Uint8Array, postscriptName: Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeedNone)) })) {}
+class Synthesis extends Schema.Opaque<Synthesis>()(
+    Schema.Struct({
+        bold: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
+        slant: Schema.OptionFromOptionalKey(CharacterStyle.fields.slope.schema.cases.Oblique.fields.angle.schema).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    }),
+) {}
 class Instance extends Schema.Opaque<Instance>()(
     Schema.Struct({
         coordinates: Schema.Array(Schema.Finite).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
@@ -54,6 +72,26 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
 }) {
     static readonly Source = Source;
     static readonly Instance = Instance;
+    static readonly Synthesis = Synthesis;
+    static readonly #aspects: Record.ReadonlyRecord<Aspect, (face: Face) => number> = {
+        'ex-height': (face) =>
+            face.metrics.xHeight.pipe(
+                Option.orElse(() => face.height(0x78)),
+                Option.getOrElse(() => 0.5),
+            ),
+        'cap-height': (face) =>
+            face.metrics.capHeight.pipe(
+                Option.orElse(() => face.height(0x48)),
+                Option.getOrElse(() => face.metrics.extents.horizontal.ascender),
+            ),
+        'ch-width': (face) => Option.getOrElse(face.advance(0x30), () => 0.5),
+        'ic-width': (face) => Option.getOrElse(face.advance(0x6c_34), () => 1),
+        'ic-height': (face) =>
+            face.glyph(0x6c_34).pipe(
+                Option.map((glyph) => face.em(Math.abs(face.font.glyphVAdvance(glyph)))),
+                Option.getOrElse(() => 1),
+            ),
+    };
     static readonly layer = (capacity: number) => Layer.effect(Faces, Effect.all({ digest: Digest.Digest, faces: Cache.makeWith(Face.#read, { capacity, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }) }));
     static readonly open = Effect.fn('Face.open')(function* ({ data, postscriptName }: Source, instance: Instance = Instance.make({})) {
         const { digest, faces } = yield* Faces;
@@ -151,8 +189,34 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     glyph(codePoint: number) {
         return Option.fromUndefinedOr(this.font.nominalGlyph(codePoint));
     }
-    draws(text: string) {
-        return Iterator.from(text).every((character) => Option.isSome(this.glyph(character.codePointAt(0) ?? 0)));
+    covers(cluster: string, presentation?: Presentation) {
+        return Array.match(
+            Iterator.from(cluster)
+                .map((character) => character.codePointAt(0) ?? 0)
+                .toArray(),
+            {
+                onEmpty: Function.constTrue,
+                onNonEmpty: ([base, ...marks]) => {
+                    const { face } = this.font;
+                    const selector = Option.filter(Array.head(marks), (point) => CodePointSetData.variationSelectorForChar(point));
+                    const wanted = selector.pipe(
+                        Option.flatMapNullishOr((point) => PRESENTATIONS.get(point)),
+                        Option.orElse(() => Option.fromUndefinedOr(presentation)),
+                    );
+                    const fits = (glyph: number) => !Option.exists(wanted, (want) => want !== (face.glyphHasColorPaint(glyph) || Array.isArrayNonEmpty(face.getGlyphColorLayers(glyph)) || this.font.getGlyphColorPng(glyph) !== undefined || face.glyphSvg(glyph) !== undefined ? 'emoji' : 'text'));
+                    const resolved = Option.match(selector, {
+                        onNone: () => this.glyph(base),
+                        onSome: (point) => Option.orElse(Option.fromUndefinedOr(this.font.glyph(base, point)), () => (PRESENTATIONS.has(point) ? this.glyph(base) : Option.none())),
+                    });
+                    const composed = cluster.normalize('NFC');
+                    const single = composed.codePointAt(0) ?? 0;
+                    return (
+                        ((CodePointSetData.defaultIgnorableCodePointForChar(base) || Option.exists(resolved, fits)) && marks.every((point) => CodePointSetData.defaultIgnorableCodePointForChar(point) || Option.isSome(this.glyph(point)))) ||
+                        (Array.isArrayNonEmpty(marks) && String.fromCodePoint(single) === composed && Option.exists(this.glyph(single), fits))
+                    );
+                },
+            },
+        );
     }
     advance(codePoint: number) {
         return Option.map(this.glyph(codePoint), (glyph) => this.em(this.font.glyphHAdvance(glyph)));
@@ -163,9 +227,17 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     name() {
         return Option.getOrElse(Option.firstSomeOf([this.postscriptName, this.fullName, this.family]), () => 'unnamed face');
     }
-    instance(variations: Record.ReadonlyRecord<string, number>) {
+    instance(variations: Record.ReadonlyRecord<string, number>, synthesis: Synthesis = Synthesis.make({})) {
         const font = new Font(this.font.face);
+        const strength = synthesis.bold ? EMBOLDEN : 0;
         font.setVariations(this.axes.map(({ tag, value }) => new Variation(tag, Option.getOrElse(Record.get(variations, tag), Function.constant(value)))));
+        font.setSyntheticBold(strength, strength, true);
+        font.setSyntheticSlant(
+            synthesis.slant.pipe(
+                Option.map((angle) => Math.tan((angle * Math.PI) / 180)),
+                Option.getOrElse(() => 0),
+            ),
+        );
         return font;
     }
     height(codePoint: number) {
@@ -178,8 +250,8 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     baseline(tag: BaselineTag, { script, language, direction }: { readonly script: string; readonly language: Option.Option<string>; readonly direction: Direction }) {
         return this.em(this.font.baseline(tag, direction, script, Option.getOrUndefined(language)));
     }
-    sizeRatio(other: Face, metric: { readonly [K in keyof Metrics]: Metrics[K] extends Option.Option<number> ? K : never }[keyof Metrics], codePoint: number) {
-        return Option.map(Option.all([this.height(codePoint), Option.filter(other.metrics[metric], Number.isGreaterThan(0))]), ([own, matched]) => own / matched);
+    aspect(metric: Aspect) {
+        return Face.#aspects[metric](this);
     }
 }
 

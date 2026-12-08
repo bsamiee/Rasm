@@ -14,8 +14,8 @@ class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique
         return yield* Schema.decodeEffect(CharacterSets)({ sets: Record.map(Array.groupBy(rows.flatMap(Record.toEntries), Tuple.get(0)), (entries) => Array.map(entries, Tuple.get(1)).filter(Predicate.isTruthy)) });
     });
 
-    supported(face: Pick<Face, 'draws'>) {
-        return CharacterSets.make({ sets: Record.map(this.sets, (characters) => characters.filter((character) => face.draws(character))) });
+    supported(face: Pick<Face, 'covers'>) {
+        return CharacterSets.make({ sets: Record.map(this.sets, (characters) => characters.filter((character) => face.covers(character))) });
     }
 }
 
