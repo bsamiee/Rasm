@@ -4,8 +4,6 @@ import { Chat, type ChatAdapter, type ChatError } from 'effect/chat';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isUncertainError = (error: ChatError.ChatError) => error.retry === 'uncertain';
-
 const extractAttachFailure = (error: ChatError.ChatError): Option.Option<SlackChat.SlackAttachFailed> => Option.liftPredicate(error.reason.cause, Schema.is(SlackChat.SlackAttachFailed));
 
 const cleanupAttachFailure = Effect.fn('Slack.cleanupAttachFailure')(function* (failure: SlackChat.SlackAttachFailed) {
@@ -44,13 +42,15 @@ const Slack = {
         return yield* chat.post(thread, content).pipe(
             SlackChat.withPostOptions({ ...options.postOptions, metadata: options.metadata }),
             Effect.map((posted) => ({ posted, recovered: false })),
-            Effect.catchIf(isUncertainError, (error) =>
-                slack.findPosts(thread, options.metadata, options.after === undefined ? undefined : { after: options.after }).pipe(
-                    Effect.orElseSucceed(Array.empty),
-                    Effect.map(Array.head),
-                    Effect.flatMap(Effect.fromOption(() => error)),
-                    Effect.map((first) => ({ posted: { id: first.id, thread: first.thread, timestamp: first.timestamp }, recovered: true })),
-                ),
+            Effect.catchIf(
+                (error) => error.retry === 'uncertain',
+                (error) =>
+                    slack.findPosts(thread, options.metadata, options.after === undefined ? undefined : { after: options.after }).pipe(
+                        Effect.orElseSucceed(Array.empty),
+                        Effect.map(Array.head),
+                        Effect.flatMap(Effect.fromOption(() => error)),
+                        Effect.map((first) => ({ posted: { id: first.id, thread: first.thread, timestamp: first.timestamp }, recovered: true })),
+                    ),
             ),
         );
     }),
@@ -85,7 +85,6 @@ const Slack = {
             Effect.map(({ botToken, teamId }) => SlackChat.layer({ botToken, teamId })),
             Layer.unwrap,
         ),
-    isUncertainError,
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
