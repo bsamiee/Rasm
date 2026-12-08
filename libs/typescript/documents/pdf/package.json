@@ -61,6 +61,7 @@
         "./ocr/recognition": "./ocr/recognition.ts",
         "./ocr/recognizer": "./ocr/recognizer.ts",
         "./ocr/paddle.node": "./ocr/paddle.node.ts",
+        "./ocr/vision.node": "./ocr/vision.node.ts",
         "./ocr/text-layer": "./ocr/text-layer.ts",
         "./worker/client": "./worker/client.ts",
         "./worker/runner": "./worker/runner.ts",
@@ -114,6 +115,7 @@
             "./ocr/recognition": "./dist/ocr/recognition.js",
             "./ocr/recognizer": "./dist/ocr/recognizer.js",
             "./ocr/paddle.node": "./dist/ocr/paddle.node.js",
+            "./ocr/vision.node": "./dist/ocr/vision.node.js",
             "./ocr/text-layer": "./dist/ocr/text-layer.js",
             "./worker/client": "./dist/worker/client.js",
             "./worker/runner": "./dist/worker/runner.js",
@@ -148,6 +150,7 @@
         "@effect/platform-browser": "catalog:",
         "@effect/platform-node": "catalog:",
         "@myriaddreamin/typst-ts-node-compiler": "catalog:",
+        "@rasm/darwin": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
@@ -165,6 +168,7 @@
         "@effect/platform-browser": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
         "@myriaddreamin/typst-ts-node-compiler": "catalog:peers",
+        "@rasm/darwin": "workspace:^",
         "@rasm/vite": "workspace:^",
         "@rasm/web-ui": "workspace:^",
         "effect": "catalog:peers",
@@ -184,6 +188,9 @@
             "optional": true
         },
         "@myriaddreamin/typst-ts-node-compiler": {
+            "optional": true
+        },
+        "@rasm/darwin": {
             "optional": true
         },
         "@rasm/vite": {

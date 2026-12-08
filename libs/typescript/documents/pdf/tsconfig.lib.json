@@ -14,6 +14,9 @@
             "path": "../../graphics/vector"
         },
         {
+            "path": "../../macos/darwin"
+        },
+        {
             "path": "../../developer/vite"
         },
         {

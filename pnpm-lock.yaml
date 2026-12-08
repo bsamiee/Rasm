@@ -1721,6 +1721,9 @@ importers:
       '@myriaddreamin/typst-ts-node-compiler':
         specifier: 'catalog:'
         version: 0.8.0-rc4
+      '@rasm/darwin':
+        specifier: workspace:*
+        version: link:../../macos/darwin
       '@rasm/vite':
         specifier: workspace:*
         version: link:../../developer/vite
