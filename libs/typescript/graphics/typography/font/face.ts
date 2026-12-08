@@ -53,6 +53,7 @@ class Identity extends Data.Class<{ readonly digest: string; readonly selection:
         return Hash.structureKeys(this, IDENTITY);
     }
 }
+const unencoded = <S extends Schema.Top>(schema: S) => schema.pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded face omits font data'), encode: SchemaGetter.omit() }));
 class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')({
     ...Record.map(Struct.omit(Names.ids, ['prefix']), () => Schema.OptionFromOptionalKey(Schema.String)),
     ...Struct.Record(['unitsPerEm', 'glyphCount', 'codePoints'], Schema.Int),
@@ -68,7 +69,8 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     axes: Schema.Array(Schema.Struct({ tag: Schema.String, name: Schema.OptionFromOptionalKey(Schema.String), ...Struct.Record(['min', 'default', 'max', 'value'], Schema.Finite), hidden: Schema.Boolean })),
     namedInstances: Schema.Array(Schema.Struct({ ...Struct.Record(['style', 'postscriptName'], Schema.OptionFromOptionalKey(Schema.String)), variations: Schema.Record(Schema.String, Schema.Finite) })),
     extenders: Schema.Record(Schema.String, Schema.Array(Schema.Int)),
-    font: Schema.instanceOf(Font).pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded face omits font data'), encode: SchemaGetter.omit() })),
+    sfnt: unencoded(Schema.Struct({ data: Schema.Uint8Array, index: Schema.Int })),
+    font: unencoded(Schema.instanceOf(Font)),
 }) {
     static readonly Source = Source;
     static readonly Instance = Instance;
@@ -182,6 +184,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             axes,
             namedInstances: member.namedInstances.map((row) => ({ style: row.names.style, postscriptName: row.names.postscriptName, variations: row.variations })),
             extenders: tables.extenders,
+            sfnt: { data: sfnt, index: member.index },
             font,
         });
     });
