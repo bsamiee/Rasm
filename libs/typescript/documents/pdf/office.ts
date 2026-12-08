@@ -1,0 +1,55 @@
+import { Context, Effect, Layer, Match, Option, Record, Schema } from 'effect';
+import { HttpClient, type HttpClientError, HttpClientRequest } from 'effect/http';
+import { PdfError } from '#/errors';
+import { Standard } from '#/standard';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Source = { readonly name: string; readonly bytes: Uint8Array<ArrayBuffer> };
+type Options = { readonly tagged?: true; readonly conformance?: typeof Conformance.Type } | { readonly tagged: false; readonly conformance?: never };
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Conformance = Schema.TaggedUnion({
+    Archive: { standard: Standard.pick(['1b', '2b', '3b', '4']) },
+    Accessible: { archive: Schema.Option(Standard.pick(['1b', '2b', '3b'])) },
+});
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Office extends Context.Service<Office, { readonly convert: (file: Source, options?: Options) => Effect.Effect<Uint8Array, PdfError> }>()('@rasm/pdf/office') {
+    // --- [CONSTRUCTORS]
+
+    static readonly Conformance = Conformance;
+
+    static readonly layerGotenberg = (service: URL) => Layer.effect(Office, HttpClient.HttpClient.pipe(Effect.map((client) => ({ convert: Office.#gotenberg(HttpClient.filterStatusOk(client), service) }))));
+
+    // --- [GOTENBERG]
+
+    static readonly #gotenberg = (http: HttpClient.HttpClient, service: URL) =>
+        Effect.fn('Office.convert')(
+            function* (file: Source, { tagged, conformance }: Options = {}) {
+                const formats = yield* Option.fromUndefinedOr(conformance).pipe(Option.map(Office.#formats), Effect.transposeOption);
+                const response = yield* http.execute(HttpClientRequest.post(service).pipe(HttpClientRequest.appendUrl('/forms/libreoffice/convert'), HttpClientRequest.bodyFormDataRecord({ files: new File([file.bytes], file.name), nativeTaggedPdf: tagged, ...Option.getOrUndefined(formats) })));
+                return new Uint8Array(yield* response.arrayBuffer);
+            },
+            (effect, { name }) => Effect.mapError(effect, (error) => PdfError.of(Office.#reason(error), name)(error)),
+        );
+
+    static readonly #formats = Conformance.match({
+        Archive: ({ standard }) => Effect.all({ nativePdfa: Standard.designation(standard) }),
+        Accessible: ({ archive }) => Effect.all({ nativePdfua: Standard.designation('ua1'), ...Record.getSomes({ nativePdfa: Option.map(archive, Standard.designation) }) }),
+    });
+
+    static readonly #reason = (error: HttpClientError.HttpClientError): PdfError['reason'] =>
+        Match.value(error).pipe(
+            Match.withReturnType<PdfError['reason']>(),
+            Match.when(HttpClient.isTransientError, () => ({ _tag: 'Unavailable' })),
+            Match.when({ reason: { _tag: 'StatusCodeError' } }, () => ({ _tag: 'Malformed' })),
+            Match.orElse(() => ({ _tag: 'Engine', engine: 'gotenberg' })),
+        );
+}
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Office };
