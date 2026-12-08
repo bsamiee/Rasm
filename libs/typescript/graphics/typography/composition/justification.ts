@@ -7,6 +7,7 @@ import { Variations } from '#/font/variations';
 import { ShapedText } from '#/shaping/shaped-text';
 import { CharacterStyle } from '#/style/character';
 import { ParagraphStyle } from '#/style/paragraph';
+import { CharacterClass } from '#/text/character-class';
 import type { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 import type { Words } from '#/text/words';
@@ -14,6 +15,7 @@ import type { Words } from '#/text/words';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Mechanism = typeof Mechanism.Type;
+type Class = typeof CharacterClass.Type;
 type Spacing = keyof ParagraphStyle['spacing'];
 type Item = {
     readonly face: Face;
@@ -33,6 +35,12 @@ const SEPARATORS = new Set([0x20, 0xa0, 0x13_61, 0x1_01_00, 0x1_01_01, 0x1_03_9f
 const SPACE_SEPARATOR = /^\p{Zs}$/u;
 const TOGGLES = [0, 1] as const;
 const F2DOT14 = 2 ** 14;
+const WIDTHS = ['halt', 'hwid', 'palt', 'pwid', 'qwid', 'twid', 'valt', 'vhal', 'vpal'];
+const COLLAPSE: Partial<Record<Class, { readonly beside: number; readonly after: ReadonlySet<Class> }>> = {
+    opening: { beside: -1, after: new Set(['opening', 'middle-dot', 'ideographic-space', 'closing', 'narrow-opening']) },
+    closing: { beside: 1, after: new Set(['closing', 'middle-dot', 'ideographic-space', 'narrow-closing']) },
+};
+const AUTOSPACE: Partial<Record<Class, ReadonlySet<Class>>> = { ideograph: new Set(['letter', 'numeral']), letter: new Set(['ideograph']), numeral: new Set(['ideograph']) };
 const BY_SPAN_START = Order.mapInput(Order.Number, (span: Span) => span.start);
 const BY_GAIN = Order.flip(Order.mapInput(Order.Number, ({ gain }: { readonly gain: number }) => gain));
 const EXTENTS = {
@@ -81,14 +89,15 @@ class Justification extends Data.Class<
 > {
     static readonly Mechanism = Mechanism;
     static readonly capacity = (item: Item, paragraph: ParagraphStyle): Record.ReadonlyRecord<Mechanism, { readonly stretch: number; readonly shrink: number }> => {
-        const state = prepare(item, paragraph);
+        const state = prepare(item, paragraph, { within: extent([item]), reach: item.run.text.length });
         const held = Array.dedupe(state.pipe(ranks, Record.values).flat());
         const pulled = Record.map({ stretch: true, shrink: false }, (stretching) => held.flatMap((rank) => levers(state, stretching, rank)));
         return Record.map(Struct.Record(Mechanism.literals, 0), (_, mechanism) => Record.map(pulled, (direction) => Math.sumPrecise(direction.filter((lever) => lever.mechanism === mechanism).map(Struct.get('capacity')))));
     };
-    static readonly measureWidth = (items: Array.NonEmptyReadonlyArray<Item>, paragraph: ParagraphStyle) => lineWidth(Array.map(items, (item) => prepare(item, paragraph)));
+    static readonly measureWidth = (items: Array.NonEmptyReadonlyArray<Item>, paragraph: ParagraphStyle) => lineWidth(Array.map(items, (item) => prepare(item, paragraph, { within: extent(items), reach: item.run.text.length })));
     static readonly justify = (items: Array.NonEmptyReadonlyArray<Item>, paragraph: ParagraphStyle, { width, justified }: { readonly width: number; readonly justified: boolean }) => {
-        const unjustified = Array.map(items, (item) => prepare(item, paragraph));
+        const within = extent(items);
+        const unjustified = Array.map(items, (item) => prepare(item, paragraph, { within, reach: within.end }));
         const order = Array.dedupe(unjustified.flatMap((state) => state.pipe(ranks, Record.values).flat()).toSorted(Order.Number));
         const fitted =
             justified || width < lineWidth(unjustified)
@@ -275,7 +284,7 @@ const LEVERS = {
         const { font, style, run, words, paragraph } = state;
         const advance = (word: Span, features: typeof run.features) => ShapedText.of(font, { ...run, item: Option.some(word), features }, style).advance();
         const toggles = words
-            .within(Option.getOrElse(run.item, () => Span.of(run.text)))
+            .within(spanOf(run))
             .flatMap(({ span }) => {
                 const plain = advance(span, run.features);
                 return Array.cartesian(paragraph.ligatures, TOGGLES).map(([tag, value]) => {
@@ -306,9 +315,43 @@ const levers = (state: Justification, stretching: boolean, rank: number) =>
             Record.collect((mechanism, held) => (held.includes(rank) ? LEVERS[mechanism](state, stretching, rank) : [])),
         )
         .flat();
-const prepare = (item: Item, paragraph: ParagraphStyle): Justification => {
-    const run = { ...item.run, features: [...alternate(item.style).pipe(Option.as(new Feature(Layout.justificationAlternates, 0)), Option.toArray), ...item.run.features] };
-    const shaped = ShapedText.of(item.font, run, item.style);
+const spanOf = (run: Item['run']) => Option.getOrElse(run.item, () => Span.of(run.text));
+const extent = (items: Array.NonEmptyReadonlyArray<Item>) => Span.make({ start: spanOf(Array.headNonEmpty(items).run).start, end: spanOf(Array.lastNonEmpty(items).run).end });
+const prepare = (item: Item, paragraph: ParagraphStyle, { within, reach }: { readonly within: Span; readonly reach: number }): Justification => {
+    const { face, font, style } = item;
+    const { text } = item.run;
+    const span = spanOf(item.run);
+    const window = Span.make({ start: Math.max(within.start, span.start - 1), end: Math.min(reach, span.end + String.fromCodePoint(text.codePointAt(span.end) ?? 0).length) });
+    const held = (tag: string) => face.layout.features.some((feature) => feature.tag === tag);
+    const trims = held('halt') && !WIDTHS.some((tag) => Option.exists(Record.get(style.features, tag), Number.isGreaterThan(0)));
+    const contextual = trims && held('chws');
+    const glyphs = new Map(trims ? ShapedText.of(font, { ...item.run, item: Option.some(window), kerns: [] }, style).glyphs.map(({ cluster, glyph }) => [cluster, glyph] as const) : []);
+    const units = Span.graphemes(text, window).map((unit) => ({
+        unit,
+        kind: CharacterClass.of(
+            text.codePointAt(unit.start) ?? 0,
+            Option.fromUndefinedOr(glyphs.get(unit.start)).pipe(
+                Option.flatMap((glyph) => Option.fromUndefinedOr(font.font.glyphExtents(glyph)).pipe(Option.map(({ xBearing, width }) => ({ advance: font.font.glyphHAdvance(glyph), left: xBearing, right: xBearing + width })))),
+                Option.getOrUndefined,
+            ),
+        ),
+    }));
+    const trimmed = units.flatMap(({ unit, kind }, at) =>
+        Option.fromUndefinedOr(COLLAPSE[kind]).pipe(
+            Option.flatMap(({ beside, after }) => Option.filter(Array.get(units, at + beside), (next) => trims && span.contains(unit.start) && within.contains(next.unit.start) && after.has(next.kind))),
+            Option.filter((next) => !contextual || !span.contains(next.unit.start)),
+            Option.match({ onNone: Array.empty, onSome: () => [new Feature('halt', 1, unit.start, unit.end)] }),
+        ),
+    );
+    const autospaced = Array.window(units, 2)
+        .filter(([own, next]) => span.contains(own.unit.start) && Option.exists(Option.fromUndefinedOr(AUTOSPACE[own.kind]), (followers) => followers.has(next.kind)))
+        .map(([, next]) => ({ index: next.unit.start, length: 1, kerning: face.aspect('ic-width') * 0.125, stated: 0, baselineShift: 0 }));
+    const run = {
+        ...item.run,
+        features: [...alternate(style).pipe(Option.as(new Feature(Layout.justificationAlternates, 0)), Option.toArray), ...item.run.features, ...(contextual ? [new Feature('chws', 1, span.start, span.end)] : []), ...trimmed],
+        kerns: [...autospaced, ...item.run.kerns],
+    };
+    const shaped = ShapedText.of(font, run, style);
     return CATEGORIES[item.script.spacing].prepare(new Justification({ ...item, paragraph, run, shaped, base: bases({ ...item, paragraph, run }, shaped), scales: new Map(), added: Struct.Record(Mechanism.literals, 0), amounts: Struct.Record(Struct.keys(EXTENTS), 0) }));
 };
 
