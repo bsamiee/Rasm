@@ -12,7 +12,6 @@ import { Placement } from '#/model/placement';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const FigurePresentation = Schema.Literals(['expandable', 'full', 'preview', 'thumbnail']);
 const TransitionPhase = Schema.Literals(['closed', 'arming-open', 'open', 'closing']);
 
 const PanzoomProps = Schema.Struct({ href: Schema.String });
@@ -20,7 +19,7 @@ const MediaFigureProps = Schema.Struct({
     placement: Schema.toType(Placement),
     active: Schema.Boolean,
     priority: Schema.Boolean,
-    presentation: FigurePresentation,
+    presentation: MediaElement.Presentation.pick(['expandable', 'full', 'preview', 'thumbnail']),
     renderMedia: Schema.Boolean,
 });
 
@@ -155,7 +154,7 @@ const MediaFigure = Html.component({
                                                 h.span.class('sr-only').children(' of '),
                                                 h.span(Labels.format.numeral(placement.asset.pages.length)),
                                             ),
-                                            h.span(placement.page.label ?? ''),
+                                            placement.page.label === undefined ? undefined : h.span(placement.page.label),
                                         )
                                   : undefined,
                               viewer === undefined
@@ -168,8 +167,9 @@ const MediaFigure = Html.component({
                                             RequestedClose: () => MediaFigureMessage.RequestedClose(),
                                             Settled: () => undefined,
                                         },
-                                        view: (dialog) =>
-                                            h.div.class('viewer-trigger-host').children(
+                                        view: (dialog) => {
+                                            const expanded = (key: string, shown: typeof MediaElement.Presentation.Type) => MediaElement(h, { key, props: { active: true, placement: viewer, presentation: shown, priority: false } });
+                                            return h.div.class('viewer-trigger-host').children(
                                                 dialog.trigger(h.button.class('icon-button').attrs({ id: `d${h.id('viewer-trigger')}`, 'aria-label': `Expand ${Labels.placementTitle(viewer)}` })).children(Icon(h, Expand, { size: 18, strokeWidth: 1.5 })),
                                                 dialog.portal(h.div)?.children(
                                                     dialog.backdrop(h.div.class('modal-backdrop', 'viewer-backdrop')),
@@ -186,12 +186,7 @@ const MediaFigure = Html.component({
                                                                 ? h.div
                                                                       .class('viewer-media-host')
                                                                       .style(transition(isOpen))
-                                                                      .children(
-                                                                          MediaElement(h, {
-                                                                              key: `expanded-${viewer.asset.id}-${viewer.page.number}`,
-                                                                              props: { active: true, placement: viewer, presentation: 'expanded', priority: false },
-                                                                          }),
-                                                                      )
+                                                                      .children(expanded(`expanded-${viewer.asset.id}-${viewer.page.number}`, 'expanded'))
                                                                 : LazyPanzoom(h, {
                                                                       key: `panzoom-${viewer.asset.id}`,
                                                                       props: { href: assetUrl(viewer.asset.id) },
@@ -199,12 +194,7 @@ const MediaFigure = Html.component({
                                                                           content: h.div
                                                                               .class('viewer-media-frame')
                                                                               .style(transition(isOpen))
-                                                                              .children(
-                                                                                  MediaElement(h, {
-                                                                                      key: `expanded-${viewer.asset.id}`,
-                                                                                      props: { active: true, placement: viewer, presentation: 'expanded', priority: false },
-                                                                                  }),
-                                                                              ),
+                                                                              .children(expanded(`expanded-${viewer.asset.id}`, 'expanded')),
                                                                       },
                                                                       fallback: (result) =>
                                                                           result._tag === 'Failure'
@@ -212,18 +202,14 @@ const MediaFigure = Html.component({
                                                                               : h.div
                                                                                     .class('viewer-stage', 'viewer-stage-fallback')
                                                                                     .style(transition(isOpen))
-                                                                                    .children(
-                                                                                        MediaElement(h, {
-                                                                                            key: `fallback-${viewer.asset.id}`,
-                                                                                            props: { active: true, placement: viewer, presentation: 'preview', priority: false },
-                                                                                        }),
-                                                                                    ),
+                                                                                    .children(expanded(`fallback-${viewer.asset.id}`, 'preview')),
                                                                   }),
                                                             viewer.kind === 'image' ? description : undefined,
                                                         ),
                                                     ),
                                                 ),
-                                            ),
+                                            );
+                                        },
                                     }),
                           ),
                           viewer?.kind === 'image' ? undefined : description,

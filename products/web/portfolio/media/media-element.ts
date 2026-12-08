@@ -43,84 +43,87 @@ const MountVideoPlayback = Mount.make('VideoPlayback', { args: Struct.pick(Media
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const MediaElement = Html.component({
-    name: 'MediaElement',
-    props: MediaElementProps,
-    model: MediaElementModel,
-    message: MediaElementMessage,
-}).make({
-    init: () => ({ attempt: 0, failed: false }),
-    update: {
-        FailedLoad: ($) => $.evolve({ failed: true }),
-        ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1, failed: false }),
-    },
-    view: (h, model) => {
-        const { placement, active, priority, presentation } = h.props;
-        const url = assetUrl(placement.asset.id);
-        const decorative = presentation === 'thumbnail';
-        const label = decorative ? '' : Labels.placementAlt(placement);
-        const thumbnail = presentation === 'preview' || presentation === 'thumbnail';
-        const expanded = presentation === 'expanded';
-        const eager = priority || presentation === 'expandable';
-        return model.failed
-            ? MediaStatus.failure(h, { asset: placement.asset, message: placement.kind === 'video' ? 'Video failed to play' : 'Image failed to load', onRetry: MediaElementMessage.ClickedRetry() })
-            : Match.value(placement).pipe(
-                  Match.discriminatorsExhaustive('kind')({
-                      pdf: ({ asset, page }) =>
-                          LazyPdfSheet(h, {
-                              key: `pdf-${asset.id}-${page.number}-${expanded}`,
-                              props: { asset, page, expanded },
-                              fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset, message: 'PDF viewer failed to load' }) : MediaStatus.loading(h)),
-                          }),
-                      video: ({ poster, asset: { width, height } }) =>
-                          thumbnail && poster !== undefined
-                              ? h.img.attrs({
-                                    alt: label,
-                                    decoding: 'async',
-                                    height: `${height}`,
-                                    loading: 'lazy',
-                                    sizes: 'auto, 100vw',
-                                    src: assetUrl(poster.id),
-                                    srcset: MediaAsset.srcSet(poster, (rendition) => assetUrl(poster.id, rendition)),
-                                    width: `${width}`,
-                                })
-                              : h.video
-                                    .key(`video-${model.attempt}`)
-                                    .attrs({
-                                        ...(decorative ? { 'aria-hidden': 'true' } : { 'aria-label': label }),
-                                        controls: thumbnail ? undefined : '',
+const MediaElement = Object.assign(
+    Html.component({
+        name: 'MediaElement',
+        props: MediaElementProps,
+        model: MediaElementModel,
+        message: MediaElementMessage,
+    }).make({
+        init: () => ({ attempt: 0, failed: false }),
+        update: {
+            FailedLoad: ($) => $.evolve({ failed: true }),
+            ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1, failed: false }),
+        },
+        view: (h, model) => {
+            const { placement, active, priority, presentation } = h.props;
+            const url = assetUrl(placement.asset.id);
+            const decorative = presentation === 'thumbnail';
+            const label = decorative ? '' : Labels.placementAlt(placement);
+            const thumbnail = presentation === 'preview' || presentation === 'thumbnail';
+            const expanded = presentation === 'expanded';
+            const eager = priority || presentation === 'expandable';
+            return model.failed
+                ? MediaStatus.failure(h, { asset: placement.asset, message: placement.kind === 'video' ? 'Video failed to play' : 'Image failed to load', onRetry: MediaElementMessage.ClickedRetry() })
+                : Match.value(placement).pipe(
+                      Match.discriminatorsExhaustive('kind')({
+                          pdf: ({ asset, page }) =>
+                              LazyPdfSheet(h, {
+                                  key: `pdf-${asset.id}-${page.number}-${expanded}`,
+                                  props: { asset, page, expanded },
+                                  fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset, message: 'PDF viewer failed to load' }) : MediaStatus.loading(h)),
+                              }),
+                          video: ({ poster, asset: { width, height } }) =>
+                              thumbnail && poster !== undefined
+                                  ? h.img.attrs({
+                                        alt: label,
+                                        decoding: 'async',
                                         height: `${height}`,
-                                        playsinline: '',
-                                        poster: poster === undefined ? undefined : assetUrl(poster.id),
-                                        preload: active || thumbnail || eager ? 'metadata' : 'none',
-                                        src: url,
+                                        loading: 'lazy',
+                                        sizes: 'auto, 100vw',
+                                        src: assetUrl(poster.id),
+                                        srcset: MediaAsset.srcSet(poster, (rendition) => assetUrl(poster.id, rendition)),
                                         width: `${width}`,
                                     })
-                                    .on('error', MediaElementMessage.FailedLoad())
-                                    .onMount(MountVideoPlayback({ active })),
-                      image: (image) =>
-                          h.img
-                              .key(`image-${model.attempt}`)
-                              .attrs({
-                                  alt: label,
-                                  decoding: 'async',
-                                  fetchpriority: Match.value({ priority, active }).pipe(
-                                      Match.when({ priority: true }, () => 'high'),
-                                      Match.when({ active: true }, () => 'auto'),
-                                      Match.orElse(() => 'low'),
-                                  ),
-                                  height: `${image.asset.height}`,
-                                  loading: expanded || eager ? 'eager' : 'lazy',
-                                  sizes: eager ? '100vw' : 'auto, 100vw',
-                                  src: url,
-                                  srcset: expanded ? undefined : MediaAsset.srcSet(image.asset, (rendition) => assetUrl(image.asset.id, rendition)),
-                                  width: `${image.asset.width}`,
-                              })
-                              .on('error', MediaElementMessage.FailedLoad()),
-                  }),
-              );
-    },
-});
+                                  : h.video
+                                        .key(`video-${model.attempt}`)
+                                        .attrs({
+                                            ...(decorative ? { 'aria-hidden': 'true' } : { 'aria-label': label }),
+                                            controls: thumbnail ? undefined : '',
+                                            height: `${height}`,
+                                            playsinline: '',
+                                            poster: poster === undefined ? undefined : assetUrl(poster.id),
+                                            preload: active || thumbnail || eager ? 'metadata' : 'none',
+                                            src: url,
+                                            width: `${width}`,
+                                        })
+                                        .on('error', MediaElementMessage.FailedLoad())
+                                        .onMount(MountVideoPlayback({ active })),
+                          image: (image) =>
+                              h.img
+                                  .key(`image-${model.attempt}`)
+                                  .attrs({
+                                      alt: label,
+                                      decoding: 'async',
+                                      fetchpriority: Match.value({ priority, active }).pipe(
+                                          Match.when({ priority: true }, () => 'high'),
+                                          Match.when({ active: true }, () => 'auto'),
+                                          Match.orElse(() => 'low'),
+                                      ),
+                                      height: `${image.asset.height}`,
+                                      loading: expanded || eager ? 'eager' : 'lazy',
+                                      sizes: eager ? '100vw' : 'auto, 100vw',
+                                      src: url,
+                                      srcset: expanded ? undefined : MediaAsset.srcSet(image.asset, (rendition) => assetUrl(image.asset.id, rendition)),
+                                      width: `${image.asset.width}`,
+                                  })
+                                  .on('error', MediaElementMessage.FailedLoad()),
+                      }),
+                  );
+        },
+    }),
+    { Presentation },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
