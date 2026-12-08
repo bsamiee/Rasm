@@ -7,6 +7,8 @@ import { Text } from '#/text/records.shared';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+// --- [DOCUMENT]
+
 class Extent extends Schema.Class<Extent, { readonly brand: unique symbol }>('Extent')(Struct.Record(['top', 'left', 'bottom', 'right'], Schema.Finite)) {}
 class Layer extends Schema.TaggedClass<Layer, { readonly brand: unique symbol }>()('Layer', {
     index: Schema.Int,
@@ -73,6 +75,33 @@ class Document extends Schema.TaggedClass<Document, { readonly brand: unique sym
     textDefaults: Schema.Struct(Text.ParagraphAttributes),
 } satisfies Fields<indesign.Document, 'overset'>) {}
 
+// --- [SWATCHES]
+
+const swatchFields = { parentColorGroup: Schema.OptionFromOptionalKey(Specifier.Reference) } satisfies Fields<indesign.AnySwatch>;
+class Swatch extends Schema.TaggedClass<Swatch, { readonly brand: unique symbol }>()('Swatch', swatchFields) {}
+class Color extends Schema.TaggedClass<Color, { readonly brand: unique symbol }>()('Color', { ...swatchFields, model: Schema.String, space: Schema.String, colorValue: Schema.Array(Schema.Finite) } satisfies Fields<indesign.Color>) {}
+class Tint extends Schema.TaggedClass<Tint, { readonly brand: unique symbol }>()('Tint', { ...swatchFields, baseColor: Specifier.Reference, tintValue: Schema.Finite } satisfies Fields<indesign.Tint>) {}
+class Gradient extends Schema.TaggedClass<Gradient, { readonly brand: unique symbol }>()('Gradient', {
+    ...swatchFields,
+    type: Schema.String,
+    gradientStops: Schema.Array(Schema.Struct({ stopColor: Specifier.Reference, location: Schema.Finite, midpoint: Schema.Finite } satisfies Fields<indesign.GradientStop>)),
+} satisfies Fields<indesign.Gradient>) {}
+class MixedInk extends Schema.TaggedClass<MixedInk, { readonly brand: unique symbol }>()('MixedInk', { ...swatchFields, baseColor: Specifier.Reference, inkPercentages: Schema.Array(Schema.Finite) } satisfies Fields<indesign.MixedInk>) {}
+class MixedInkGroup extends Schema.TaggedClass<MixedInkGroup, { readonly brand: unique symbol }>()('MixedInkGroup', swatchFields) {}
+
+// --- [STYLES]
+
+const styleFields = {
+    group: Schema.Array(Schema.String),
+    basedOn: Schema.Array(Specifier.Reference),
+    differing: Schema.JsonObject,
+} satisfies Fields<indesign.ParagraphStyle | indesign.CharacterStyle | indesign.ObjectStyle | indesign.TableStyle | indesign.CellStyle, 'group' | 'differing'>;
+class ParagraphStyle extends Schema.TaggedClass<ParagraphStyle, { readonly brand: unique symbol }>()('ParagraphStyle', { ...styleFields, nextStyle: Specifier.Reference, ...Text.ParagraphAttributes } satisfies Fields<indesign.ParagraphStyle, 'group' | 'differing'>) {}
+class CharacterStyle extends Schema.TaggedClass<CharacterStyle, { readonly brand: unique symbol }>()('CharacterStyle', styleFields) {}
+class ObjectStyle extends Schema.TaggedClass<ObjectStyle, { readonly brand: unique symbol }>()('ObjectStyle', styleFields) {}
+class TableStyle extends Schema.TaggedClass<TableStyle, { readonly brand: unique symbol }>()('TableStyle', styleFields) {}
+class CellStyle extends Schema.TaggedClass<CellStyle, { readonly brand: unique symbol }>()('CellStyle', styleFields) {}
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Document, Extent, Layer, Link, MasterSpread, Page, Spread };
+export { CellStyle, CharacterStyle, Color, Document, Extent, Gradient, Layer, Link, MasterSpread, MixedInk, MixedInkGroup, ObjectStyle, Page, ParagraphStyle, Spread, Swatch, TableStyle, Tint };

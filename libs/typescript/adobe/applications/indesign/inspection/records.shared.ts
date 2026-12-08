@@ -1,12 +1,10 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import type indesign from 'adobe:indesign';
 import { Effect, Number, Option, Schema, Struct } from 'effect';
-import { Color, Gradient, MixedInk, MixedInkGroup, Swatch, Tint } from '#/color/records.shared';
-import { Document, Layer, Link, MasterSpread, Page, Spread } from '#/document/records.shared';
+import { CellStyle, CharacterStyle, Color, Document, Gradient, Layer, Link, MasterSpread, MixedInk, MixedInkGroup, ObjectStyle, Page, ParagraphStyle, Spread, Swatch, TableStyle, Tint } from '#/document/records.shared';
 import { PreflightProcess } from '#/preflight/records.shared';
 import { Collection } from '#/scripting/collection.shared';
 import type { Fields } from '#/scripting/fields.shared';
-import { CellStyle, CharacterStyle, ObjectStyle, ParagraphStyle, TableStyle } from '#/styles/records.shared';
 import { Font, Story, Text } from '#/text/records.shared';
 
 // --- [MODELS] --------------------------------------------------------------------------

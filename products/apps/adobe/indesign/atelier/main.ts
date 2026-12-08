@@ -1,14 +1,13 @@
-import { events } from '@rasm/indesign/events/listeners';
-import { exportPng } from '@rasm/indesign/export/png';
+import { events } from '@rasm/indesign/events';
 import { inspect } from '@rasm/indesign/inspection/readings';
 import { preflight } from '@rasm/indesign/preflight/preflight';
+import { render } from '@rasm/indesign/render';
 import { Handlers } from '@rasm/indesign/requests/handlers';
 import { Adjust, Call, Change, FindChange, Inspect, Preflight } from '@rasm/indesign/requests/records';
 import { InDesign } from '@rasm/indesign/scripting/application';
 import { Properties } from '@rasm/indesign/scripting/properties';
 import { suppressDialogs } from '@rasm/indesign/scripting/script-preferences';
 import { adjust } from '@rasm/indesign/text/kerning';
-import { textOf } from '@rasm/indesign/text/runs';
 import { TextSettings } from '@rasm/indesign/text/settings';
 import { workspace } from '@rasm/indesign/workspace/menus';
 import { toolbar } from '@rasm/indesign/workspace/toolbar';
@@ -34,7 +33,7 @@ const isElongated = TextStyle.fields.kashida.schema.elongated;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const typesetSelection = (settings: Requested) => Effect.flatMap(InDesign.selection.pipe(Effect.flatMap(textOf)), (text) => Option.match(settings, { onNone: () => TextSettings.read(text), onSome: (requested) => TextSettings.change(text, requested) }));
+const typesetSelection = (settings: Requested) => Effect.flatMap(InDesign.selection.pipe(Effect.flatMap(InDesign.textOf)), (text) => Option.match(settings, { onNone: () => TextSettings.read(text), onSome: (requested) => TextSettings.change(text, requested) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -79,7 +78,7 @@ UxpPlugin.serve({
         group: UxpPeer.Render.merge(InterfaceDescription.Rpcs, PeerTools.Rpcs),
         handlers: Layer.mergeAll(
             PeerTools.toLayer(Tools).pipe(Layer.provide(Tools.toLayer({ read: flow(inspect, hosted), change: flow(Handlers.change, hosted), call: flow(Handlers.call, hosted), find_change: flow(Handlers.findChange, hosted), adjust: flow(Handlers.adjust, hosted), preflight: flow(preflight, hosted) }))),
-            UxpPeer.Render.toLayer({ render: ({ target }) => hosted(UxpHost.renderFile((file) => exportPng(target, file.nativePath))) }),
+            UxpPeer.Render.toLayer({ render: ({ target }) => hosted(UxpHost.renderFile((file) => render(target, file.nativePath))) }),
             described.handlers,
         ),
         events: Stream.merge(documentEvents, described.pointer),
@@ -161,7 +160,7 @@ UxpPlugin.serve({
                                     const styled = yield* Effect.fromOption(Option.liftPredicate(item, InDesign.owning('textStyleRanges')), () => new Cause.NoSuchElementError(`text style range in selection ${item.toSpecifier()}`));
                                     const multiple = sign * (metaKey || ctrlKey ? 5 : 1);
                                     const steps = yield* Properties.read(Steps, 'text preferences', () => ({ kerning: multiple * app.textPreferences.kerningKeyIncrement, baselineShift: (multiple * app.textPreferences.baselineShiftKeyIncrement) / styled.textStyleRanges.firstItem().pointSize }));
-                                    yield* adjust(yield* textOf(item), delta(steps));
+                                    yield* adjust(yield* InDesign.textOf(item), delta(steps));
                                     return Option.none();
                                 }),
                             ),

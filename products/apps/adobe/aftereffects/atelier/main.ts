@@ -1,6 +1,6 @@
-import { render } from '@rasm/aftereffects/export/frame';
+import { render } from '@rasm/aftereffects/render';
 import { AfterEffects } from '@rasm/aftereffects/scripting/application';
-import { toolbar } from '@rasm/aftereffects/workspace/toolbar';
+import { toolbar } from '@rasm/aftereffects/toolbar';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';

@@ -1,5 +1,5 @@
-import { events } from '@rasm/premierepro/events/project';
-import { render } from '@rasm/premierepro/export/frame';
+import { events } from '@rasm/premierepro/events';
+import { render } from '@rasm/premierepro/render';
 import { Premiere } from '@rasm/premierepro/scripting/application';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';

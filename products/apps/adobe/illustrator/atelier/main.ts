@@ -1,4 +1,4 @@
-import { render } from '@rasm/illustrator/export/capture';
+import { render } from '@rasm/illustrator/render';
 import { Illustrator } from '@rasm/illustrator/scripting/application';
 import { toolbar } from '@rasm/illustrator/workspace/toolbar';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';

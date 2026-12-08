@@ -3,7 +3,7 @@ import type { UxpPlugin } from '@rasm/uxp/plugin';
 import type { Event } from 'adobe:indesign';
 import { Array, Effect, Option, Result, Stream, String, Struct } from 'effect';
 import { type DefaultTreeAdapterMap, defaultTreeAdapter, html, parseFragment } from 'parse5';
-import { events } from '#/events/listeners';
+import { events } from '#/events';
 import { InDesign } from '#/scripting/application';
 import { Properties } from '#/scripting/properties';
 

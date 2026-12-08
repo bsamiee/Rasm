@@ -9,8 +9,8 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./events/notifications": "./events/notifications.ts",
-        "./export/png": "./export/png.ts",
+        "./notifications": "./notifications.ts",
+        "./render": "./render.ts",
         "./scripting/application": "./scripting/application.ts",
         "./scripting/declarations.node": "./scripting/declarations.node.ts",
         "./workspace/shortcuts.node": "./workspace/shortcuts.node.ts",

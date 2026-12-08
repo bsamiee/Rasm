@@ -12,8 +12,8 @@
         "./scripting/application": "./scripting/application.ts",
         "./scripting/declarations.node": "./scripting/declarations.node.ts",
         "./scripting/reference.node": "./scripting/reference.node.ts",
-        "./export/frame": "./export/frame.ts",
-        "./workspace/toolbar": "./workspace/toolbar.ts",
+        "./render": "./render.ts",
+        "./toolbar": "./toolbar.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

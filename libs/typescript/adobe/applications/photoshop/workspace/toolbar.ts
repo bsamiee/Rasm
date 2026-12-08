@@ -7,7 +7,7 @@ import { Array, Cause, Effect, flow, Formatter, Match, Option, Predicate, Record
 import type { SelectionType } from 'photoshop/dom/Constants';
 import type { Document } from 'photoshop/dom/Document';
 import type { Bounds } from 'photoshop/dom/objects/Bounds';
-import { Notifications } from '#/events/notifications';
+import { Notifications } from '#/notifications';
 import { Photoshop } from '#/scripting/application';
 
 // --- [TYPES] ---------------------------------------------------------------------------

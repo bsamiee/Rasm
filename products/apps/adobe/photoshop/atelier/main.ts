@@ -1,6 +1,6 @@
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Notifications } from '@rasm/photoshop/events/notifications';
-import { render } from '@rasm/photoshop/export/png';
+import { Notifications } from '@rasm/photoshop/notifications';
+import { render } from '@rasm/photoshop/render';
 import { Photoshop } from '@rasm/photoshop/scripting/application';
 import { toolbar } from '@rasm/photoshop/workspace/toolbar';
 import { UxpHost } from '@rasm/uxp/host';

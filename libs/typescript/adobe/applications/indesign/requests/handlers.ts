@@ -8,7 +8,6 @@ import { InDesign } from '#/scripting/application';
 import { Properties } from '#/scripting/properties';
 import { findChange } from '#/search/find-change';
 import { adjust } from '#/text/kerning';
-import { textOf } from '#/text/runs';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -72,7 +71,7 @@ const Handlers = {
     }),
     adjust: Effect.fn('adjust')(function* ({ target, deltas }: Adjust) {
         const [{ app }, specifier] = yield* Effect.all([InDesign, Schema.decodeEffect(Specifier.FromString)(target)]);
-        const text = yield* specifier.root ? Effect.succeed(app.textDefaults) : Effect.flatMap(InDesign.locate(specifier), textOf);
+        const text = yield* specifier.root ? Effect.succeed(app.textDefaults) : Effect.flatMap(InDesign.locate(specifier), InDesign.textOf);
         const written = yield* adjust(text, deltas);
         return Adjust.Result.make({ ...(yield* InDesign.reference(text)), written });
     }),

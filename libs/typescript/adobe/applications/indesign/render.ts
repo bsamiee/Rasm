@@ -8,7 +8,7 @@ import { InDesign } from '#/scripting/application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const exportPng = Effect.fn('exportPng')(function* (target: Specifier, path: string) {
+const render = Effect.fn('render')(function* (target: Specifier, path: string) {
     const [{ app, ExportFormat, PNGExportRangeEnum, PNGColorSpaceEnum, PNGQualityEnum }, { fs }] = yield* Effect.all([InDesign, UxpHost]);
     const found = yield* Effect.filterOrFail(
         InDesign.resolve(target),
@@ -43,4 +43,4 @@ const exportPng = Effect.fn('exportPng')(function* (target: Specifier, path: str
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { exportPng };
+export { render };

@@ -9,8 +9,8 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./export/capture": "./export/capture.ts",
         "./preferences/preferences.node": "./preferences/preferences.node.ts",
+        "./render": "./render.ts",
         "./scripting/alerts.es5": "./scripting/alerts.es5.ts",
         "./scripting/application": "./scripting/application.ts",
         "./scripting/declarations.node": "./scripting/declarations.node.ts",

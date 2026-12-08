@@ -169,6 +169,10 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
         );
     });
     static readonly selection = InDesign.use(({ app }) => Effect.try({ try: () => (app.windows.length === 0 ? [] : app.selection), catch: HostError.refused('selection') }).pipe(Effect.flatMap((selected) => Unmatched.single(selected, { subject: 'selection', names: (item) => [item.toSpecifier()] }))));
+    static readonly textOf = (found: unknown) => {
+        const target: unknown = InDesign.text(found) || InDesign.textDefault(found) || !InDesign.textContainer(found) ? found : found.texts.item(0);
+        return InDesign.text(target) || InDesign.textDefault(target) ? Effect.succeed(target) : Unmatched.of({ subject: 'text', query: Option.map(Option.liftPredicate(found, InDesign.domObject), (each) => each.toSpecifier()) });
+    };
     static readonly resolve = Effect.fn('resolve')(function* (specifier: Specifier) {
         const host = yield* InDesign;
         const query = Option.some(specifier.path);

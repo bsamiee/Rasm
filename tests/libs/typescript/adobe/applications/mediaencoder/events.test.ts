@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { events } from '@rasm/mediaencoder/events/queue';
+import { events } from '@rasm/mediaencoder/events';
 import { HostError } from '@rasm/object-model/errors';
 import { Deferred, Effect, Fiber, Option, Stream } from 'effect';
 import { vi } from 'vitest';

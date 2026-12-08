@@ -15,7 +15,7 @@ const ModalState = Schema.Struct({
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/events/notifications', {
+class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/notifications', {
     make: Effect.gen(function* () {
         const entered = yield* SubscriptionRef.make<Record.ReadonlyRecord<string, string>>({});
         const track = (name: string, descriptor: unknown) =>

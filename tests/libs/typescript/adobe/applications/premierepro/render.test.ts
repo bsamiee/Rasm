@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { HostError } from '@rasm/object-model/errors';
-import { render } from '@rasm/premierepro/export/frame';
+import { render } from '@rasm/premierepro/render';
 import { Unmatched } from '@rasm/search/errors';
 import { Effect } from 'effect';
 import { vi } from 'vitest';

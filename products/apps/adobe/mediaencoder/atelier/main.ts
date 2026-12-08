@@ -1,4 +1,4 @@
-import { events } from '@rasm/mediaencoder/events/queue';
+import { events } from '@rasm/mediaencoder/events';
 import { MediaEncoder } from '@rasm/mediaencoder/scripting/application';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';

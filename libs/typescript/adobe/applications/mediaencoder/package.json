@@ -11,7 +11,7 @@
     "exports": {
         "./scripting/application": "./scripting/application.ts",
         "./scripting/declarations.node": "./scripting/declarations.node.ts",
-        "./events/queue": "./events/queue.ts",
+        "./events": "./events.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
