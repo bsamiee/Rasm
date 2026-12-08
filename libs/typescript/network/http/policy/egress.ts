@@ -1,4 +1,4 @@
-import { Array, Effect, Function, Layer, Match, Option, Record, Result, Schema, SchemaIssue, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Effect, Function, Layer, Match, Option, Record, Result, Schema, SchemaGetter, String, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, Url } from 'effect/http';
 import { Host, IpNetwork, NetAddress } from 'effect/net';
 import ipaddr from 'ipaddr.js';
@@ -11,23 +11,12 @@ const globalUnicast = IpNetwork.fromStringUnsafe('2000::/3');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const HostPattern = Schema.String.check(
-    Schema.makeFilter((pattern) => Result.match(Host.hostFromString(pattern.replace(/^\./u, '')), { onFailure: Function.constFalse, onSuccess: (host) => host !== '.' && (Host.isDomainName(host) || !pattern.startsWith('.')) }), {
-        expected: 'a host, or a domain with a leading dot matching its subdomains alone',
+const HostPattern = Schema.String.pipe(
+    Schema.decodeTo(Schema.Struct({ host: Schema.HostFromString, subdomains: Schema.Boolean }), {
+        decode: SchemaGetter.transform((pattern: string) => ({ host: pattern.replace(/^\./u, ''), subdomains: pattern.startsWith('.') })),
+        encode: SchemaGetter.transform(({ host, subdomains }: { readonly host: string; readonly subdomains: boolean }) => `${subdomains ? '.' : ''}${host}`),
     }),
-);
-const Network = Schema.String.pipe(
-    Schema.decodeTo(
-        Schema.declare(IpNetwork.isIpNetwork, { expected: 'an IP network' }),
-        SchemaTransformation.transformEffect({
-            decode: (value, options) =>
-                IpNetwork.fromString(value).pipe(
-                    Effect.fromResult,
-                    Effect.mapError(() => new SchemaIssue.InvalidValue({ expected: 'an IP network in CIDR notation' }, value, options)),
-                ),
-            encode: (network) => Effect.succeed(IpNetwork.format(network)),
-        }),
-    ),
+    Schema.check(Schema.makeFilter(({ host, subdomains }) => host !== '.' && (Host.isDomainName(host) || !subdomains), { expected: 'a host, or a domain with a leading dot matching its subdomains alone' })),
 );
 
 class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Egress')({
@@ -35,7 +24,7 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
     ports: Schema.Port.pipe(Schema.NonEmptyArray, Schema.optionalKey),
     hosts: HostPattern.pipe(Schema.Array, Schema.optionalKey),
     allowPrivate: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)), Schema.withConstructorDefault(Effect.succeed(false))),
-    blockedNetworks: Schema.Array(Network).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
+    blockedNetworks: Schema.Array(Schema.IpNetworkFromString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
     redirects: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
 }) {
     // --- [CONSTRUCTORS]
@@ -44,7 +33,7 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
 
     static readonly permissive = Egress.make({ protocols: ['https:', 'http:'], allowPrivate: true });
 
-    readonly #hosts = this.hosts?.map((pattern) => ({ host: canonical(Host.hostFromStringUnsafe(pattern.replace(/^\./u, ''))), subdomains: pattern.startsWith('.') }));
+    readonly #hosts = this.hosts?.map(({ host, subdomains }) => ({ host: canonical(host), subdomains }));
 
     // --- [OPERATIONS]
 

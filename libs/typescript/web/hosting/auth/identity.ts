@@ -107,8 +107,8 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             onSome: (provider) =>
                 Provider.match(provider, {
                     CloudflareAccess: Effect.fnUntraced(function* ({ teamDomain, audience }) {
-                        const [client, signature] = yield* Effect.all([HttpClient.HttpClient, Signature.Signature]);
-                        const jwks = yield* Jwks.makeRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Effect.provideService(HttpClient.HttpClient, Egress.make({ hosts: [teamDomain.hostname] }).client(client)));
+                        const [client, signature, egress] = yield* Effect.all([HttpClient.HttpClient, Signature.Signature, Effect.orDie(Schema.decodeEffect(Egress)({ hosts: [teamDomain.hostname] }))]);
+                        const jwks = yield* Jwks.makeRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Effect.provideService(HttpClient.HttpClient, egress.client(client)));
                         const verified = Effect.gen(function* () {
                             const { headers, cookies } = yield* HttpServerRequest.HttpServerRequest;
                             const token = yield* Option.firstSomeOf([Headers.get(headers, CLOUDFLARE.header), Record.get(cookies, CLOUDFLARE.cookie)]).pipe(Option.filter(Function.flow(String.length, Number.isLessThanOrEqualTo(CLOUDFLARE.maxTokenLength))), Effect.fromOption);
