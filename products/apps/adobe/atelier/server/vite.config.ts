@@ -49,5 +49,5 @@ const declarations: Plugin = {
 };
 
 export default defineConfig({
-    plugins: [checks(), withFilter(Macros(), { transform: { id: { include: [/\.[cm]?[jt]sx?$/u], exclude: [/node_modules/u, /\.d\.[cm]?ts$/u] }, code: MACRO_IMPORT } }), declarations, singleExecutable(join(directory, 'main.ts'), 'server')],
+    plugins: [checks(), withFilter(Macros(), { transform: { id: { include: [/\.[cm]?[jt]sx?$/u], exclude: [/node_modules/u, /\.d\.[cm]?ts$/u] }, code: MACRO_IMPORT } }), declarations, singleExecutable('main.ts', 'server')],
 });
