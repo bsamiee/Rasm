@@ -39,7 +39,7 @@ V8 15.6 globals run only in Node-only targets (`*.node.ts`, Nx plugins, CLIs, No
 |  [05]   | Adobe ExtendScript   | ES3 + `es5-shim`        | Compiles under `lib: ["es5"]`; zero ES6+ or V8 15.6 built-ins                       |
 
 - Shared, browser, and Worker packages use `effect` `DateTime`, `Duration`, `Array.zip`, and `effect/encoding` `Zip`
-- Node-only plugins and scripts use `Temporal.Instant`, `Map.getOrInsertComputed`, `Iterator.zip`, `mkdtempDisposableSync`, and `node:zlib` Zip
+- Node-only plugins and scripts use `Temporal.Instant`, `Map.getOrInsertComputed`, `Iterator.zip`, and `mkdtempDisposableSync`
 
 ## [04]-[BUILTINS]
 
@@ -52,12 +52,12 @@ Built-in modules new or promoted in Node 27 (`process.versions.modules = "153"`,
 |  [03]   | `node:vfs`    | Experimental | `VirtualFileSystem`, `MemoryProvider`, `RealFSProvider`, `ZipProvider`, `--vfs-load`  |
 |  [04]   | `node:bench`  | Experimental | `bench`, `suite`, `describe`, `doNotOptimize`, `createRunner`, `--experimental-bench` |
 |  [05]   | `node:sea`    | Experimental | `isSea`, `getAsset`, `getAssetAsBlob`, `getAssetKeys`, `getRawAsset`, `--build-sea`   |
-|  [06]   | `node:zlib`   | Stable + Zip | `ZipFile`, `ZipEntry`, `ZipBuffer`, `createZipArchive`, `createZipArchiveSync`        |
+|  [06]   | `node:zlib`   | Experimental | `ZipFile`, `ZipEntry`, `ZipBuffer`, `createZipArchive`, `createZipArchiveSync`        |
 
 Built-in usage rules:
 - `node:sqlite` (SQLite `3.54.1`) emits no `ExperimentalWarning`, backs `@effect/sql-sqlite-node`, and provides async `Database`
 - `node:ffi` replaces spawned macOS shell tools (`defaults`, `sw_vers`, Cocoa queries) via one service over a `DynamicLibrary` symbol image
-- `node:zlib` `ZipFile` and `createZipArchive` replace ZIP packages in Node-only plugins and tests; web/Workers keep `effect/encoding` `Zip`
+- `effect/encoding` `Zip` builds and reads ZIP archives on every host, as `node:zlib` ZIP members emit `ExperimentalWarning`
 - `node:fs` `mkdtempDisposableSync` integrates with `using` and `Effect.acquireDisposable` to delete temporary test directories automatically
 - `node:module` `findPackageJSON` and `node:crypto` `hash` replace custom manifest walks and third-party hashing packages on Node
 
