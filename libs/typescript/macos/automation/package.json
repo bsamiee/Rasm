@@ -24,6 +24,7 @@
         "./application/instance": "./application/instance.ts",
         "./capture": "./capture.ts",
         "./client": "./client.ts",
+        "./default": "./default.ts",
         "./element": "./element.ts",
         "./event": "./event.ts",
         "./failure": "./failure.ts",

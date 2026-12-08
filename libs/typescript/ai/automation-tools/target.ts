@@ -2,9 +2,10 @@ import { Host } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
+import { Event } from '@rasm/macos-automation/event';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Cause, Context, Data, Effect, Equal, Equivalence, FiberMap, Function, HashMap, HashSet, Layer, Number, Option, PubSub, Record, Result, Schema, SchemaGetter, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Context, Data, Effect, Equal, Equivalence, FiberMap, Function, HashMap, HashSet, Layer, Number, Option, Predicate, PubSub, Record, Result, Schema, SchemaGetter, Stream, Struct, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -195,10 +196,7 @@ const condition = Effect.fnUntraced(function* (instances: readonly Instance['ins
     const strained = troubled || instances.some((instance) => Record.get(listed, instance).pipe(Option.exists(({ state }) => Instance.State.matchOrElse(state, { running: ({ status }) => !Instance.State.Status.isAnyOf(['responding'])(status) }, Function.constTrue))));
     const [screen, strain] = yield* Effect.all([session, pressure.pipe(Effect.result, Effect.when(Effect.succeed(strained)))]);
     return {
-        ...screen.pipe(
-            Option.filter(({ onConsole, locked, asleep, secureInput }) => !onConsole || locked || asleep || secureInput),
-            Option.match({ onNone: () => ({}), onSome: (read) => ({ session: read }) }),
-        ),
+        ...screen.pipe(Option.filter(Predicate.not(Equal.equals(Event.cases.session.fields.read.success.make({})))), Option.match({ onNone: () => ({}), onSome: (read) => ({ session: read }) })),
         ...Option.match(strain, { onNone: () => ({}), onSome: (read) => ({ pressure: read }) }),
     };
 });

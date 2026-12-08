@@ -5,13 +5,14 @@ import { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
+import { Default } from '@rasm/macos-automation/default';
 import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { HandlesApi } from '@rasm/mcp/handles';
 import { Server } from '@rasm/mcp/server';
-import { Array, Context, Effect, Schema, SchemaGetter, Struct } from 'effect';
+import { Array, Context, Effect, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { Tool } from 'effect/ai';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -39,7 +40,15 @@ const timing = {
     count: Action.Timing.count.annotate({ description: 'Presses, 2 a double click' }),
     edge: Action.Timing.edge.annotate({ description: 'Posts that edge alone' }),
 };
-const condition = { session: Schema.optionalKey(Event.cases.session.fields.read.success), pressure: Schema.optionalKey(ApplicationFailure.read(Host.Pressure)) };
+const Strain = Host.Pressure.mapFields(
+    Struct.evolve({
+        memory: (memory) => memory.mapFields(Struct.evolve({ pressure: (level) => Default(level, 'DISPATCH_MEMORYPRESSURE_NORMAL') })),
+        thermal: (level) => Default(level, 'kOSThermalPressureLevelNominal'),
+        advisory: (levels) => Default(levels.pipe(Schema.decodeTo(Schema.toType(levels), { decode: SchemaGetter.passthrough(), encode: SchemaGetter.transform(Record.filter((level) => level === 'kIOSystemLoadAdvisoryLevelBad')) })), {}),
+        lowPowerMode: (flag) => Default(flag, false),
+    }),
+);
+const condition = { session: Schema.optionalKey(Event.cases.session.fields.read.success), pressure: Schema.optionalKey(ApplicationFailure.read(Strain)) };
 const Step = Schema.Union([
     Action.Step.cases.key.mapFields(
         (fields) => ({
@@ -134,13 +143,13 @@ const applications = Tool.make('applications', {
     }),
     success: Schema.Struct({
         target: Schema.optionalKey(Instance.fields.instance),
-        applications: Schema.Struct({ ...Struct.pick(ApplicationCatalog.Application.fields, ['name', 'url', 'drivenBy']), instances: Instance.pipe(Schema.Array), opens: Schema.URL.pipe(Schema.Array, Schema.optionalKey) }).pipe(Schema.Array, Schema.optionalKey),
+        applications: Schema.Struct({ ...Struct.pick(ApplicationCatalog.Application.fields, ['name', 'url', 'drivenBy']), instances: Schema.Array(Instance.mapFields(Struct.omit(['url', 'name']))), opens: Schema.URL.pipe(Schema.Array, Schema.optionalKey) }).pipe(Schema.Array, Schema.optionalKey),
         installed: Schema.optionalKey(Schema.Union([Schema.Natural, Schema.Array(Schema.String)])),
         installation: Schema.optionalKey(ApplicationCatalog.Application),
         opening: Schema.optionalKey(Installation.Dictionary.fields.command.value.fields.parameters),
         maps: Schema.optionalKey(Schema.Record(Schema.String, InterfaceMap.Coverage)),
         instances: Instance.pipe(Schema.Array, Schema.optionalKey),
-        launched: Schema.optionalKey(Schema.Struct({ created: Schema.Boolean, replacedOnDisk: Schema.optionalKey(Schema.Boolean), reply: Schema.optionalKey(Schema.Json), failed: Schema.Array(ApplicationFailure.Stated), otherAgents: Schema.Natural })),
+        launched: Schema.optionalKey(Schema.Struct({ created: Default(Schema.Boolean, false), replacedOnDisk: Schema.optionalKey(Schema.Boolean), reply: Schema.optionalKey(Schema.Json), failed: Default.list(ApplicationFailure.Stated), otherAgents: Default(Schema.Natural, 0) })),
         activation: Schema.optionalKey(ApplicationFailure.read(Instance.ActivationState)),
         tree: Schema.optionalKey(Element.InterfaceTree),
         quit: Schema.Struct({ instance: Instance, outcome: ApplicationFailure.read(Schema.Struct({ released: Schema.optionalKey(ApplicationFailure.Stated) })) }).pipe(Schema.Array, Schema.optionalKey),
@@ -194,10 +203,10 @@ const act = Tool.make('act', {
         record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Returns key frames of the run' })),
     }),
     success: Schema.Struct({
-        steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: Schema.Boolean, outcome: Action.Outcome.fields.outcomes.value })),
+        steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: Default(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
         ...Struct.pick(Action.Outcome.fields, ['state', 'diagnosis', 'written', 'pasteboard', 'released']),
         frames: Schema.optionalKey(ApplicationFailure.read(Schema.Array(Frame))),
-        events: Schema.Array(Event.InstanceEvent),
+        events: Default.list(Event.InstanceEvent),
         ...condition,
     }),
     failure: Schema.ErrorInstance(),

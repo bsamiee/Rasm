@@ -1,0 +1,11 @@
+import { Effect, Equal, Option, Schema, SchemaGetter } from 'effect';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const field = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: S['Encoded'] & S['~type.make.in']) =>
+    schema.pipe(Schema.toEncoded, Schema.optionalKey, Schema.decodeTo(schema, { decode: SchemaGetter.withDefault(Effect.succeed(value)), encode: SchemaGetter.transformOptional(Option.filter((held) => !Equal.equals(held, value))) }), Schema.withConstructorDefault(Effect.succeed(value)));
+const Default = Object.assign(field, { list: <S extends Schema.Top>(item: S) => field(Schema.Array(item), []) });
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Default };

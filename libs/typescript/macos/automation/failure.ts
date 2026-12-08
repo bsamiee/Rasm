@@ -1,5 +1,5 @@
 import { Unmatched } from '@rasm/search/errors';
-import { Schema, SchemaGetter, SchemaTransformation, String } from 'effect';
+import { Effect, Result, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, String } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -87,7 +87,28 @@ class ApplicationFailure extends Schema.TaggedError<ApplicationFailure, { readon
         ),
     );
     static readonly Thrown: Schema.Codec<Unmatched | ApplicationFailure | Error, unknown> = Schema.Union([Unmatched, ApplicationFailure.#applicationThrown, ModuleThrown, Schema.ErrorInstance()]);
-    static readonly read = <A extends Schema.Top>(value: A): Schema.Result<A, typeof ApplicationFailure.Thrown> => Schema.Result(value, ApplicationFailure.Thrown);
+    static readonly read = <A extends Schema.Top>(value: A): Schema.Codec<Result.Result<A['Type'], typeof ApplicationFailure.Thrown.Type>, unknown, A['DecodingServices'], A['EncodingServices']> & { readonly success: A } => {
+        const wire = Schema.Result(value, ApplicationFailure.Thrown);
+        const result = Schema.toType(wire);
+        return Object.assign(
+            Schema.Union([
+                Schema.Struct({ failure: ApplicationFailure.Thrown }).pipe(
+                    Schema.decodeTo(result, {
+                        decode: SchemaGetter.transform(({ failure }) => Result.fail(failure)),
+                        encode: SchemaGetter.transformEffect((held, options) => Result.match(held, { onFailure: (failure) => Effect.succeed({ failure }), onSuccess: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'expected a failure' }, held, options)) })),
+                    }),
+                ),
+                wire.pipe(Schema.decodeTo(result, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.forbiddenEncoding })),
+                value.pipe(
+                    Schema.decodeTo(result, {
+                        decode: SchemaGetter.transform(Result.succeed),
+                        encode: SchemaGetter.transformEffect((held, options) => Result.match(held, { onSuccess: Effect.succeed, onFailure: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'expected a success' }, held, options)) })),
+                    }),
+                ),
+            ]),
+            { success: value },
+        );
+    };
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

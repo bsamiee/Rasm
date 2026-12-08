@@ -1,4 +1,5 @@
-import { Effect, Schema, Struct } from 'effect';
+import { Schema, Struct } from 'effect';
+import { Default } from '#/default';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -61,7 +62,7 @@ const Shortcut = Schema.Struct({
         Schema.String.check(Schema.makeFilter(isSingleGrapheme, { expected: 'one character or a special key name' })),
         KeyCode,
     ]),
-    modifiers: Schema.Array(Modifier).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
+    modifiers: Default.list(Modifier),
 });
 const stated = {
     label: Schema.Struct({ text: Schema.String, source: Schema.optionalKey(Schema.Literals(['value', 'roleDescription', 'recognized'])) }),
@@ -77,7 +78,7 @@ const control = {
     ref: Ref,
     locator: Locator,
     kind: Schema.Literals(['action', 'toggle', 'choice', 'collection', 'row', 'number', 'measure', 'text', 'color', 'date', 'item', 'region', 'label']),
-    positional: Schema.Boolean,
+    positional: Default(Schema.Boolean, false),
     group: Schema.optionalKey(Schema.Boolean),
     ...Struct.map(stated, Schema.optionalKey),
     value: Schema.optionalKey(AttributeValue),
@@ -123,21 +124,21 @@ const container = {
     window: Schema.optionalKey(WindowNumber),
     frame: Schema.optionalKey(Frame),
     layer: Schema.optionalKey(Schema.Int),
-    closed: Schema.Boolean,
-    modal: Schema.Boolean,
-    prompting: Schema.Boolean,
+    closed: Default(Schema.Boolean, false),
+    modal: Default(Schema.Boolean, false),
+    prompting: Default(Schema.Boolean, false),
     focused: Schema.optionalKey(Schema.Boolean),
     default: Schema.optionalKey(Ref),
     cancel: Schema.optionalKey(Ref),
     close: Schema.optionalKey(Ref),
     windowButtons: Ref.pipe(Schema.Array, Schema.optionalKey),
-    text: Schema.Array(Schema.String),
+    text: Default.list(Schema.String),
     runs: control.runs,
-    truncated: Schema.Boolean,
-    opaque: Schema.Boolean,
+    truncated: Default(Schema.Boolean, false),
+    opaque: Default(Schema.Boolean, false),
 };
 const option = { ref: Ref, label: Schema.String, ...Struct.map(Struct.pick(stated, ['help', 'shortcut']), Schema.optionalKey) };
-const children = Schema.Array(Schema.suspend((): Schema.Codec<Element, Schema.Json> => Element));
+const children = Default.list(Schema.suspend((): Schema.Codec<Element, Schema.Json> => Element));
 const Pointer = Schema.Struct({
     tool: Schema.optionalKey(Schema.String),
     shortcut: Schema.optionalKey(Shortcut),

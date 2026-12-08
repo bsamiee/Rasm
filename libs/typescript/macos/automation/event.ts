@@ -1,6 +1,7 @@
 import { Schema, Struct } from 'effect';
 import { Installation } from '#/application/installation';
 import { Instance } from '#/application/instance';
+import { Default } from '#/default';
 import { Element } from '#/element';
 import { ApplicationFailure } from '#/failure';
 
@@ -32,7 +33,7 @@ const Event = Object.assign(
         instances: { read: Instance.pipe(Schema.Array, ApplicationFailure.read) },
         changed: { read: ApplicationFailure.read(InstanceEvent) },
         observed: { instance: Instance.fields.instance, identifier: Schema.optionalKey(Schema.String), language: Schema.String, observation: Element.Observation },
-        session: { read: ApplicationFailure.read(Schema.Struct({ onConsole: Schema.Boolean, locked: Schema.Boolean, asleep: Schema.Boolean, secureInput: Schema.Boolean })) },
+        session: { read: ApplicationFailure.read(Schema.Struct({ onConsole: Default(Schema.Boolean, true), ...Struct.Record(['locked', 'asleep', 'secureInput'], Default(Schema.Boolean, false)) })) },
     }),
     { InstanceEvent },
 );

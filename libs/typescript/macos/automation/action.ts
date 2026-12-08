@@ -1,6 +1,7 @@
 import { Duration, Predicate, Schema, SchemaTransformation, Struct } from 'effect';
 import { Instance } from '#/application/instance';
 import { Capture } from '#/capture';
+import { Default } from '#/default';
 import { Element } from '#/element';
 import { ApplicationFailure } from '#/failure';
 
@@ -84,9 +85,9 @@ const Step = Schema.Union([
 const StepOutcome = Schema.Struct({
     proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged']),
     route: Schema.optionalKey(Route),
-    tried: Schema.Array(Schema.Struct({ route: Kind, failure: ApplicationFailure.Stated })),
+    tried: Default.list(Schema.Struct({ route: Kind, failure: ApplicationFailure.Stated })),
     activation: Schema.optionalKey(Instance.ActivationState),
-    popUps: Schema.Array(Schema.Struct({ window: Element.WindowNumber, closed: Schema.Boolean })),
+    popUps: Default.list(Schema.Struct({ window: Element.WindowNumber, closed: Schema.Boolean })),
     scrolled: Schema.optionalKey(Schema.Struct({ horizontal: Schema.optionalKey(Schema.Finite), vertical: Schema.optionalKey(Schema.Finite), rows: Schema.optionalKey(Schema.Int), showing: Schema.Array(Schema.Struct({ index: Schema.Int, label: Schema.optionalKey(Schema.String) })) })),
     resolved: Schema.optionalKey(Schema.Struct({ ref: Element.Ref, effect: Schema.Literals(['pressed', 'selected', 'focused']) })),
     evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Element.Ref), change: Schema.Literals(['value', 'selection', 'title', 'expanded', 'focused', 'opened', 'closed', 'window', 'drawn']) })),
@@ -97,7 +98,7 @@ const Pasteboard = Schema.Struct({
     locator: Element.Locator,
     types: Schema.Array(Schema.String),
     accessBehavior: Schema.Union([Schema.Literals(['default', 'ask', 'alwaysAllow', 'alwaysDeny']), Schema.Int]),
-    detectedPatterns: Schema.Array(Schema.String),
+    detectedPatterns: Default.list(Schema.String),
     contentType: Schema.optionalKey(Schema.String),
     content: Schema.optionalKey(Schema.TaggedUnion({ text: { value: Schema.String }, withheld: {}, concealed: {} })),
 });
@@ -137,7 +138,7 @@ const Action = {
         written: Schema.optionalKey(Written),
         pasteboard: Schema.optionalKey(ApplicationFailure.read(Pasteboard)),
         frames: Schema.optionalKey(Capture.Frame.pipe(Schema.Array, ApplicationFailure.read)),
-        released: Schema.Array(ApplicationFailure.Stated),
+        released: Default.list(ApplicationFailure.Stated),
     }),
 } as const;
 

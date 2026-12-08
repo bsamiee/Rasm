@@ -1,4 +1,5 @@
 import { Array, Filter, Function, Option, Record, Schema, Struct } from 'effect';
+import { Default } from '#/default';
 import { Element } from '#/element';
 import { ApplicationFailure } from '#/failure';
 
@@ -77,12 +78,12 @@ const State = Object.assign(
                     title: Schema.optionalKey(Schema.String),
                     frame: Element.Frame,
                     onScreen: Schema.Boolean,
-                    minimized: Schema.Boolean,
-                    spaces: Schema.Array(Schema.Struct({ id: Schema.Natural, type: Schema.Natural, shown: Schema.Boolean, display: Schema.optionalKey(Schema.String.check(Schema.isGUID())) })),
+                    minimized: Default(Schema.Boolean, false),
+                    spaces: Default.list(Schema.Struct({ id: Schema.Natural, type: Schema.Natural, shown: Schema.Boolean, display: Schema.optionalKey(Schema.String.check(Schema.isGUID())) })),
                     container: Schema.optionalKey(Element.Ref),
                     kind: Schema.optionalKey(Element.cases.container.fields.kind),
                     document: Schema.optionalKey(Schema.String),
-                    prompting: Schema.Boolean,
+                    prompting: Default(Schema.Boolean, false),
                     presented: Schema.Boolean,
                 }),
             ),
