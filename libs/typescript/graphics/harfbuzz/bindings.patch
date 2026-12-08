@@ -13,30 +13,32 @@ index 218112d..d5d4009 100644
  HARFBUZZ_SUBSET_SRCS = harfbuzz/src/harfbuzz-subset.cc
  HARFBUZZ_SUBSET_DEPS = config-override-subset.h harfbuzz-subset.symbols
 diff --git a/harfbuzz.symbols b/harfbuzz.symbols
-index 00fdc5c..6b6d653 100644
+index 00fdc5c..62fcad3 100644
 --- a/harfbuzz.symbols
 +++ b/harfbuzz.symbols
-@@ -25,8 +25,10 @@ _hb_buffer_set_message_func
+@@ -25,8 +25,11 @@ _hb_buffer_set_message_func
  _hb_buffer_serialize
  _hb_face_create
  _hb_face_collect_unicodes
 +_hb_face_count
  _hb_face_destroy
  _hb_face_get_upem
++_hb_face_get_table_tags
 +_hb_face_get_glyph_count
  _hb_face_reference
  _hb_face_reference_table
  _hb_font_create
-@@ -37,6 +39,8 @@ _hb_font_create_sub_font
+@@ -37,6 +40,9 @@ _hb_font_create_sub_font
  _hb_font_glyph_to_string
  _hb_font_set_scale
  _hb_font_set_variations
 +_hb_font_set_synthetic_bold
 +_hb_font_set_synthetic_slant
++_hb_font_set_ptem
  _hb_font_get_h_extents
  _hb_font_get_v_extents
  _hb_font_get_glyph_extents
-@@ -107,21 +111,39 @@ _hb_ot_color_has_paint
+@@ -107,21 +113,40 @@ _hb_ot_color_has_paint
  _hb_ot_color_glyph_has_paint
  _hb_ot_color_has_png
  _hb_ot_color_glyph_reference_png
@@ -55,6 +57,7 @@ index 00fdc5c..6b6d653 100644
  _hb_ot_layout_get_glyph_class
  _hb_ot_layout_get_ligature_carets
 +_hb_ot_layout_get_baseline_with_fallback2
++_hb_ot_layout_get_extender_glyphs
  _hb_ot_layout_feature_get_name_ids
  _hb_ot_metrics_get_position
  _hb_ot_metrics_get_position_with_fallback
@@ -76,7 +79,7 @@ index 00fdc5c..6b6d653 100644
  _hb_ot_name_list_names
  _hb_ot_name_get_utf16
  _hb_ot_tag_to_language
-@@ -129,6 +151,16 @@ _hb_ot_tag_to_script
+@@ -129,6 +154,16 @@ _hb_ot_tag_to_script
  _hb_ot_tags_from_script_and_language
  _hb_ot_tags_to_script_and_language
  _hb_ot_var_get_axis_infos
@@ -200,12 +203,14 @@ index 0000000..4f3eb71
 +} from "./buffer";
 +export { TracePhase } from "./shape";
 diff --git a/src/face.ts b/src/face.ts
-index 203aa35..4ffcb2b 100644
+index 203aa35..ca6f6c3 100644
 --- a/src/face.ts
 +++ b/src/face.ts
-@@ -9,13 +9,18 @@ import {
+@@ -8,14 +8,20 @@ import {
+   utf16_ptr_to_string,
    language_to_string,
    language_from_string,
++  script_from_string,
    typed_array_from_set,
 +  array_from_blob,
 +  array_from_getter,
@@ -222,7 +227,7 @@ index 203aa35..4ffcb2b 100644
    PaletteColor,
    ColorPalette,
    ColorLayer,
-@@ -23,6 +28,7 @@ import type {
+@@ -23,6 +29,7 @@ import type {
  import type { Blob } from "./blob";
  
  const HB_OT_NAME_ID_INVALID = 0xffff;
@@ -230,7 +235,7 @@ index 203aa35..4ffcb2b 100644
  
  export const GlyphClass = {
    UNCLASSIFIED: 0,
-@@ -61,18 +67,32 @@ export class Face {
+@@ -61,18 +68,45 @@ export class Face {
    }
  
    /**
@@ -268,10 +273,23 @@ index 203aa35..4ffcb2b 100644
 +   */
 +  glyphCount(): number {
 +    return exports.hb_face_get_glyph_count(this.ptr);
++  }
++
++  /**
++   * Return the tags of the tables in the face, without copying them.
++   * @returns An array of 4-character table tag strings.
++   */
++  tableTags(): string[] {
++    return array_from_getter(
++      4,
++      (countPtr, arrayPtr) =>
++        exports.hb_face_get_table_tags(this.ptr, 0, countPtr, arrayPtr),
++      (itemPtr) => hb_untag(Module.HEAPU32[itemPtr / 4]),
++    );
    }
  
    /**
-@@ -102,6 +122,47 @@ export class Face {
+@@ -102,6 +136,47 @@ export class Face {
      return result;
    }
  
@@ -319,7 +337,7 @@ index 203aa35..4ffcb2b 100644
    /**
     * Return unicodes the face supports.
     * @returns A Uint32Array of supported Unicode code points.
-@@ -301,6 +362,79 @@ export class Face {
+@@ -301,6 +376,107 @@ export class Face {
      return lookups;
    }
  
@@ -396,10 +414,38 @@ index 203aa35..4ffcb2b 100644
 +    );
 +  }
 +
++  /**
++   * Return the extender glyphs the face's `JSTF` table lists for a script,
++   * such as the tatweel variants that lengthen Arabic words.
++   * @param script The ISO 15924 script tag.
++   * @param language The BCP 47 language tag, if known.
++   * @returns A Uint32Array of extender glyph IDs.
++   */
++  extenderGlyphs(script: string, language?: string): Uint32Array {
++    const scriptValue = script_from_string(script);
++    const languageValue =
++      language === undefined ? 0 : language_from_string(language);
++    return Uint32Array.from(
++      array_from_getter(
++        4,
++        (countPtr, arrayPtr) =>
++          exports.hb_ot_layout_get_extender_glyphs(
++            this.ptr,
++            scriptValue,
++            languageValue,
++            0,
++            countPtr,
++            arrayPtr,
++          ),
++        (itemPtr) => Module.HEAPU32[itemPtr / 4],
++      ),
++    );
++  }
++
    /**
     * Get the GDEF class of the requested glyph.
     * @param glyph The glyph to get the class of.
-@@ -412,6 +546,96 @@ export class Face {
+@@ -412,6 +588,96 @@ export class Face {
      return names;
    }
  
@@ -496,7 +542,7 @@ index 203aa35..4ffcb2b 100644
    /**
     * Tests whether a face includes a `CPAL` color-palette table.
     * @returns `true` if data found, `false` otherwise.
-@@ -538,4 +762,41 @@ export class Face {
+@@ -538,4 +804,41 @@ export class Face {
    hasColorPng(): boolean {
      return !!exports.hb_ot_color_has_png(this.ptr);
    }
@@ -539,7 +585,7 @@ index 203aa35..4ffcb2b 100644
 +  }
  }
 diff --git a/src/font.ts b/src/font.ts
-index e9c0f79..32acfb6 100644
+index e9c0f79..da604b9 100644
 --- a/src/font.ts
 +++ b/src/font.ts
 @@ -9,9 +9,21 @@ import {
@@ -711,7 +757,7 @@ index e9c0f79..32acfb6 100644
    }
  
    /**
-@@ -613,6 +739,27 @@ export class Font {
+@@ -613,6 +739,36 @@ export class Font {
      exports.hb_font_set_funcs(this.ptr, fontFuncs.ptr);
    }
  
@@ -736,10 +782,19 @@ index e9c0f79..32acfb6 100644
 +    exports.hb_font_set_synthetic_slant(this.ptr, slant);
 +  }
 +
++  /**
++   * Set the font's point size, which sets AAT `trak` tracking and the
++   * optical size style value.
++   * @param ptem The point size, or 0 to unset.
++   */
++  setPtem(ptem: number): void {
++    exports.hb_font_set_ptem(this.ptr, ptem);
++  }
++
    /**
     * Fetches the optical bound of a glyph positioned at the margin of text.
     * The direction identifies which edge of the glyph to query.
-@@ -747,4 +894,190 @@ export class Font {
+@@ -747,4 +903,190 @@ export class Font {
    getMetricYVariation(metricsTag: MetricsTag): number {
      return exports.hb_ot_metrics_get_y_variation(this.ptr, metricsTag);
    }
