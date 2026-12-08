@@ -29,7 +29,6 @@ const MARK = /\p{M}/u;
 const MARKS = new RegExp(MARK, 'gu');
 const SPACE = /\s+/u;
 const AXIS = { rows: ({ minY, maxY }: Box) => ({ start: minY, end: maxY }), columns: ({ minX, maxX }: Box) => ({ start: minX, end: maxX }) } as const;
-const COLUMNS = { LTR: (parts) => parts, RTL: (parts) => Array.reverse(parts) } as const satisfies Record<Direction, <A>(parts: readonly A[]) => readonly A[]>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -439,7 +438,7 @@ const bands = (blocks: readonly (typeof Block.Type)[], extent: (box: Box) => { r
 
 const cut = (blocks: readonly (typeof Block.Type)[], direction: Direction): readonly (typeof Block.Type)[] =>
     pipe(
-        [bands(blocks, AXIS.rows), COLUMNS[direction](bands(blocks, AXIS.columns))],
+        [bands(blocks, AXIS.rows), Direction.reorder(direction, bands(blocks, AXIS.columns))],
         Array.findFirst((parts) => parts.length > 1),
         Option.match({ onNone: () => blocks, onSome: (parts) => parts.flatMap((part) => cut(part, direction)) }),
     );
