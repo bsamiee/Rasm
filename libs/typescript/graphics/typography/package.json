@@ -46,7 +46,7 @@
         "./composition/paragraph": "./composition/paragraph.ts",
         "./composition/text-path": "./composition/text-path.ts",
         "./composition/decoration": "./composition/decoration.ts",
-        "./composition/column": "./composition/column.ts",
+        "./composition/frame": "./composition/frame.ts",
         "./composition/verse": "./composition/verse.ts",
         "./package.json": "./package.json"
     },
@@ -83,7 +83,7 @@
             "./composition/paragraph": "./dist/composition/paragraph.js",
             "./composition/text-path": "./dist/composition/text-path.js",
             "./composition/decoration": "./dist/composition/decoration.js",
-            "./composition/column": "./dist/composition/column.js",
+            "./composition/frame": "./dist/composition/frame.js",
             "./composition/verse": "./dist/composition/verse.js",
             "./package.json": "./package.json"
         },

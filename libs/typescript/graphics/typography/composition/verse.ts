@@ -1,4 +1,4 @@
-import { Array, Effect, flow, Number, Order, Schema, Struct } from 'effect';
+import { Array, Effect, Number, Order, pipe, Schema, Struct } from 'effect';
 import { Line } from '#/composition/line';
 import { Paragraph } from '#/composition/paragraph';
 import { ParagraphStyle } from '#/style/paragraph';
@@ -14,13 +14,14 @@ class Verse extends Schema.Class<Verse, { readonly brand: unique symbol }>('Vers
         Columns: { gap: Length },
         Staggered: { indent: Length, sides: Schema.NonEmptyArray(Schema.Literals(['start', 'center', 'end'])).pipe(Schema.withConstructorDefault(Effect.succeed(['start', 'end'] as const))) },
     });
-    static readonly of = (hemistichs: Array.NonEmptyReadonlyArray<Paragraph>, measure: number) => {
+    static readonly of = (hemistichs: Array.NonEmptyReadonlyArray<Paragraph>, measure: number, setting: typeof Verse.Setting.Type) => {
         const widest = Array.max(
             Array.map(hemistichs, (hemistich) => hemistich.measure(Infinity).width),
             Order.Number,
         );
         const alignment = ParagraphStyle.fields.alignment.schema.cases.Justified.make({ last: 'justified' });
-        return flow(
+        return pipe(
+            setting,
             Verse.Setting.match({
                 Columns: ({ gap }) => {
                     const width = Number.clamp(widest, { minimum: 0, maximum: Math.max(0, (measure - gap) / 2) });
