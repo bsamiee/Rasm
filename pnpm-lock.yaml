@@ -1837,10 +1837,13 @@ importers:
       structured-headers:
         specifier: 'catalog:'
         version: 2.1.1
-    devDependencies:
-      '@types/node':
+      whatwg-mimetype:
         specifier: 'catalog:'
-        version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
+        version: 5.0.0
+    devDependencies:
+      '@types/whatwg-mimetype':
+        specifier: 'catalog:'
+        version: 5.0.0
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)

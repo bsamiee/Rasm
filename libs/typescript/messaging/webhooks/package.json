@@ -67,10 +67,11 @@
         "@rasm/http": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "http-message-sig": "catalog:",
-        "structured-headers": "catalog:"
+        "structured-headers": "catalog:",
+        "whatwg-mimetype": "catalog:"
     },
     "devDependencies": {
-        "@types/node": "catalog:",
+        "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {

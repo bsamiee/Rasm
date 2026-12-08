@@ -1,5 +1,6 @@
-import { Array, Duration, Effect, ErrorReporter, type LogLevel, Option, Record, Schema, String } from 'effect';
-import { HttpServerRespondable, HttpStatus, ProblemDetails } from 'effect/http';
+import { Problem } from '@rasm/http/problem';
+import { Array, Duration, Effect, ErrorReporter, type LogLevel, Option, Schema, String } from 'effect';
+import { HttpServerRespondable, type HttpStatus } from 'effect/http';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -46,18 +47,15 @@ class WebhookError
 
     // --- [SPEC]
 
-    static readonly #byReason = Record.map(
-        {
-            Unsigned: { status: 'Unauthorized', severity: 'Info' },
-            Mismatch: { status: 'Unauthorized', severity: 'Info' },
-            Stale: { status: 'Unauthorized', severity: 'Info' },
-            UnsupportedMediaType: { status: 'UnsupportedMediaType', severity: 'Info' },
-            DisallowedOrigin: { status: 'Forbidden', severity: 'Warn' },
-            DisallowedRate: { status: 'Forbidden', severity: 'Warn' },
-            DisallowedCallback: { status: 'Forbidden', severity: 'Warn' },
-        } as const satisfies Record<WebhookError['reason']['_tag'], { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>,
-        ({ status, severity }) => ({ response: Effect.succeed(ProblemDetails.toResponse({ type: ProblemDetails.blankType, status: HttpStatus.fromLiteral(status), title: String.noCase(status, { transform: String.capitalize }) })), severity }),
-    );
+    static readonly #byReason = {
+        Unsigned: { status: 'Unauthorized', severity: 'Info' },
+        Mismatch: { status: 'Unauthorized', severity: 'Info' },
+        Stale: { status: 'Unauthorized', severity: 'Info' },
+        UnsupportedMediaType: { status: 'UnsupportedMediaType', severity: 'Info' },
+        DisallowedOrigin: { status: 'Forbidden', severity: 'Warn' },
+        DisallowedRate: { status: 'Forbidden', severity: 'Warn' },
+        DisallowedCallback: { status: 'Forbidden', severity: 'Warn' },
+    } as const satisfies Record<WebhookError['reason']['_tag'], { readonly status: HttpStatus.Literal; readonly severity: LogLevel.Severity }>;
 
     // --- [REPORTING]
 
@@ -76,7 +74,7 @@ class WebhookError
     // --- [HTTP]
 
     [HttpServerRespondable.symbol]() {
-        return WebhookError.#byReason[this.reason._tag].response;
+        return Effect.succeed(Problem.blank(WebhookError.#byReason[this.reason._tag].status, { detail: this.message }));
     }
 }
 

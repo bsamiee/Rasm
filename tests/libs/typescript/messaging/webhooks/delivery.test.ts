@@ -162,7 +162,7 @@ it.effect(
             ],
         );
         assert.strictEqual(Option.getOrUndefined(Headers.get(problemResponse.headers, 'content-type'))?.startsWith(ProblemDetails.contentType), true);
-        assert.deepStrictEqual(problemBody, { type: ProblemDetails.blankType, status: 401, title: 'Unauthorized' });
+        assert.deepStrictEqual(problemBody, { type: ProblemDetails.blankType, status: 401, title: 'Unauthorized', detail: 'tailscale-webhook-signature: unsigned' });
         assert.deepStrictEqual(received[0].event, batch);
         assert.strictEqual(Result.isSuccess(Schema.decodeResult(Tailscale.payload.value.cases.Policy.fields.type)('policyUpdate')), true);
         assert.strictEqual(Result.isFailure(Schema.decodeUnknownResult(Tailscale.payload.value.cases.Policy.fields.type)('unknownEvent')), true);

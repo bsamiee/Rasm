@@ -1,7 +1,7 @@
-import { MIMEType } from 'node:util';
-import { type Array, ByteSize, Cause, Data, type DateTime, Duration, Effect, Option, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, SchemaTransformation, String } from 'effect';
+import { type Array, ByteSize, Cause, Data, type DateTime, Duration, Effect, Option, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import type { Headers, HttpServerResponse } from 'effect/http';
+import { MIMEType } from 'whatwg-mimetype';
 import { Delivery } from '#/delivery';
 import type { WebhookError } from '#/errors';
 
@@ -50,15 +50,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 
 const Settings = Schema.Struct({
     tolerance: Delivery.NonNegativeDuration,
-    contentType: Schema.String.pipe(
-        Schema.decodeTo(
-            Schema.instanceOf(MIMEType),
-            SchemaTransformation.transformEffect({
-                decode: (value, options) => Effect.try({ try: () => new MIMEType(value), catch: () => new SchemaIssue.InvalidValue({ expected: 'an RFC 9110 media type' }, value, options) }),
-                encode: (mediaType) => Effect.succeed(mediaType.toString()),
-            }),
-        ),
-    ),
+    contentType: Schema.String.check(Schema.makeFilter((value) => MIMEType.parse(value) !== null, { expected: 'an RFC 9110 media type' })),
 });
 
 class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.Top> extends Data.Class<EndpointFields<P, S>> {
@@ -76,7 +68,7 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
                         ...fields,
                         tolerance: checked.tolerance,
                         maxBodySize: ByteSize.fromInputUnsafe(maxBodySize),
-                        contentType: checked.contentType.toString(),
+                        contentType: checked.contentType,
                         idPrefix,
                     }),
             ),
@@ -87,7 +79,7 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
     // --- [OPERATIONS]
 
     readonly #codec = utf8.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
-    readonly #essence = new MIMEType(this.contentType).essence;
+    readonly #essence = Option.fromNullishOr(MIMEType.parse(this.contentType)?.essence);
 
     with({ tolerance = this.tolerance, maxBodySize = this.maxBodySize, contentType = this.contentType, idPrefix = this.idPrefix, ...callbacks }: EndpointOptions<S>) {
         return Endpoint.make({ ...this, ...callbacks, tolerance, maxBodySize, contentType, idPrefix });
@@ -122,7 +114,7 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
     }
 
     matchesContentType(header: string) {
-        return Option.contains(Option.liftThrowable(() => new MIMEType(header).essence)(), this.#essence);
+        return Option.exists(this.#essence, (essence) => essence === MIMEType.parse(header)?.essence);
     }
 
     generateId() {
