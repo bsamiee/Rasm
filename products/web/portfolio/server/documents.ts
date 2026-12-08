@@ -3,8 +3,9 @@ import { ResponsePolicy } from '@rasm/http/policy/response';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Renderer } from '@rasm/web-hosting/html/renderer';
+import { Appearance } from '@rasm/web-ui/appearance';
 import { Array, Effect, Match, Option, Record, Schema, SchemaGetter } from 'effect';
-import { HttpEffect, HttpRouter } from 'effect/http';
+import { HttpEffect, HttpRouter, HttpServerRequest } from 'effect/http';
 import { HttpApiBuilder, HttpApiSchema } from 'effect/http-api';
 import { AtomRegistry } from 'effect/reactivity';
 import { SqlClient, SqlSchema } from 'effect/sql';
@@ -126,6 +127,7 @@ const Documents = {
         Effect.fn('page')(
             function* () {
                 const [{ data }, session] = yield* Effect.all([readDocument('published'), Identity.session], { concurrency: 'unbounded' });
+                const request = yield* HttpServerRequest.HttpServerRequest;
                 const responses = yield* Option.liftPredicate(session, () => import.meta.env.PROD).pipe(
                     Option.map((held) =>
                         held === 'allowed'
@@ -147,7 +149,7 @@ const Documents = {
                             Option.getOrUndefined,
                         ),
                     },
-                ).pipe(Effect.provide(AtomRegistry.layer));
+                ).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [Appearance.initial(request)] })));
             },
             Effect.catchTag('StorageError', unavailable),
             HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(ResponsePolicy.noStore(response))),
