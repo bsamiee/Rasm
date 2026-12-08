@@ -68,11 +68,37 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
         const fonts = yield* fontsOf(given);
         const measured = yield* Effect.forEach(themes, (theme) => extentsOf(master, { theme, fonts, dpi }));
         const { canvas } = Array.headNonEmpty(measured);
-        const document = yield* frameMaster(master, { canvas, viewport: Frame.viewport(frame, canvas, Box.unionAll(Array.getSomes(measured.map(Struct.get('ink'))))), css });
+        const viewport = Frame.viewport(frame, canvas, Box.unionAll(Array.getSomes(measured.map(Struct.get('ink')))));
+        const root = yield* Master.parseSvgRoot(master.source, Master.subject(master));
+        const document = yield* Stream.fromIterable(
+            Xml.toEvents({
+                name: 'svg',
+                attributes: {
+                    ...Option.fromUndefinedOr(root.namespace).pipe(
+                        Option.map((xmlns) => ({ xmlns })),
+                        Option.getOrUndefined,
+                    ),
+                    ...Record.map(viewport.size, String),
+                    viewBox: viewport.viewBox.toViewBox(),
+                },
+                children: [
+                    ...viewport.background.pipe(
+                        Option.filter(({ alpha }) => alpha !== 0),
+                        Option.map((background) => ({ name: 'rect', attributes: { ...attributesOf(viewport.viewBox), style: `fill:${background.to(spaces.sRGB).toCss({ format: 'rgba_number', inGamut: true })};stroke:none` }, children: [] })),
+                        Option.toArray,
+                    ),
+                    ...css.pipe(
+                        Option.map((sheet) => ({ name: 'style', attributes: {}, children: [sheet] })),
+                        Option.toArray,
+                    ),
+                    { ...root, attributes: { ...root.attributes, ...attributesOf(Box.make({ x: 0, y: 0, ...canvas })), overflow: 'visible' } },
+                ],
+            }),
+        ).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.orDie);
         return { master, document, optionsFor: (theme: Theme | undefined) => optionsOf(master, { theme, fonts, dpi }, path) };
     });
     const rasterize = Effect.fnUntraced(function* <A>(icon: Icon, { theme, dpi, ...options }: RenderOptions, encode: (tree: usvg.Tree, signal: AbortSignal) => Promise<A>) {
-        const decoded = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(dpi), Schema.decodeEffect(Dpi)));
+        const decoded = yield* Option.fromUndefinedOr(dpi).pipe(Option.map(Schema.decodeEffect(Dpi)), Effect.transposeOption);
         const { master, document, optionsFor } = yield* rendition(icon, { ...options, themes: [theme], css: Option.none(), dpi: Option.getOrUndefined(decoded) });
         const tree = yield* parseTree(document, optionsFor(theme), Master.subject(master));
         return yield* Effect.tryPromise({ try: (signal) => encode(tree, signal), catch: IconographyError.of({ _tag: 'Render' }, Master.subject(master)) });
@@ -93,12 +119,16 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
                 Match.orElse((schemes) => ({ themes: Array.make(schemes.light, schemes.dark), paint: Option.none<Theme>(), css: Option.some(Theme.adaptiveCss(schemes)) })),
             );
             const { master, document, optionsFor } = yield* rendition(icon, { ...options, themes: styling.themes, css: styling.css });
-            const vector = yield* Option.match(styling.paint, { onNone: () => Effect.succeed(document), onSome: (painted) => paintTree(document, optionsFor(painted), Master.subject(master)) });
-            return minified ? yield* minify(vector, Master.subject(master)) : vector;
+            const subject = Master.subject(master);
+            const vector = yield* Option.match(styling.paint, {
+                onNone: () => Effect.succeed(document),
+                onSome: (painted) => parseTree(document, optionsFor(painted), subject).pipe(Effect.flatMap((tree) => Effect.tryPromise({ try: (signal) => tree.toStringAsync(undefined, signal), catch: IconographyError.of({ _tag: 'Render' }, subject) }))),
+            });
+            return minified ? yield* Effect.try({ try: () => optimize(vector, { multipass: true, plugins: [{ name: 'preset-default', params: { overrides: { inlineStyles: false } } }, 'removeScripts'] }).data, catch: IconographyError.of({ _tag: 'Optimize' }, subject) }) : vector;
         }, Effect.scoped),
         png,
         pixels: Effect.fn('Renderer.pixels')(function* (icon: Icon, { order, ...options }: RenderOptions & { readonly order?: typeof Raster.Encoded.order } = {}) {
-            const decoded = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(order), Schema.decodeEffect(Raster.fields.order)));
+            const decoded = yield* Option.fromUndefinedOr(order).pipe(Option.map(Schema.decodeEffect(Raster.fields.order)), Effect.transposeOption);
             const { width, height, data } = yield* rasterize(icon, options, (tree, signal) => renderRawAsync(tree, { signal }));
             const raster = Raster.fromImageData({ width, height, data: bytesOf(data) });
             return Option.match(decoded, { onNone: () => raster, onSome: (reordered) => raster.reorder(reordered) });
@@ -120,8 +150,12 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
             const master = icon.select(grid.canvas.width);
             const subject = Master.subject(master);
             const [tree, root] = yield* Effect.all([parseTree(master.source, optionsOf(master, { theme: undefined, fonts: fallback, dpi: undefined }, path), subject), Master.parseSvgRoot(master.source, subject)]);
-            const alignment = Option.getOrUndefined(Option.flatMap(Xml.attribute(root, '', 'preserveAspectRatio'), decodeAlignment));
-            const toDesign = yield* Effect.orDie(Effect.fromOption(Option.flatMap(Transform.viewport(master.viewBox, sizeOf(tree), alignment), (viewport) => viewport.inverse())));
+            const alignment = Xml.attribute(root, '', 'preserveAspectRatio').pipe(Option.flatMap(decodeAlignment), Option.getOrUndefined);
+            const toDesign = yield* Transform.viewport(master.viewBox, sizeOf(tree), alignment).pipe(
+                Option.flatMap((viewport) => viewport.inverse()),
+                Effect.fromOption,
+                Effect.orDie,
+            );
             using design = tiny_skia.Transform.fromRow(toDesign.a, toDesign.b, toDesign.c, toDesign.d, toDesign.e, toDesign.f);
             return [...grid.checkCanvas(master.viewBox), ...Option.match(inkOf(tree), { onNone: () => [], onSome: (ink) => grid.checkInk(toDesign.applyBox(ink)) }), ...auditGroup(tree.root(), design, grid)];
         }, Effect.scoped),
@@ -149,7 +183,10 @@ const load = Fonts.match({
 
 const optionsOf = (master: Master, { theme, fonts, dpi }: Inputs, path: Path.Path): ParseOptions => ({
     fonts,
-    ...Option.getOrUndefined(Option.map(master.sourcePath, (sourcePath) => ({ resourcesDir: path.dirname(sourcePath) }))),
+    ...master.sourcePath.pipe(
+        Option.map((sourcePath) => ({ resourcesDir: path.dirname(sourcePath) })),
+        Option.getOrUndefined,
+    ),
     ...(theme === undefined ? {} : { styleSheet: theme.toCss() }),
     ...(dpi === undefined ? {} : { dpi }),
 });
@@ -166,7 +203,7 @@ const sizeOf = (tree: usvg.Tree): Box['size'] => {
 
 const inkOf = (tree: usvg.Tree): Option.Option<Box> => {
     using root = tree.root();
-    return Option.map(Option.fromNullOr(nodeExtent({ kind: 'group', value: root })), (extent) => Box.make(extent));
+    return Option.fromNullOr(nodeExtent({ kind: 'group', value: root })).pipe(Option.map((extent) => Box.make(extent)));
 };
 
 const measure = (source: string, options: ParseOptions, subject: string) =>
@@ -179,32 +216,6 @@ const measure = (source: string, options: ParseOptions, subject: string) =>
 
 const attributesOf = (box: Box) => Record.map(Struct.pick(box, Struct.keys(Box.fields)), String);
 
-const frameMaster = (master: Master, { canvas, viewport, css }: { readonly canvas: Box['size']; readonly viewport: ReturnType<typeof Frame.viewport>; readonly css: Option.Option<string> }) =>
-    Master.parseSvgRoot(master.source, Master.subject(master)).pipe(
-        Effect.flatMap((root) =>
-            Stream.fromIterable(
-                Xml.toEvents({
-                    name: 'svg',
-                    attributes: { ...Option.getOrUndefined(Option.map(Option.fromUndefinedOr(root.namespace), (xmlns) => ({ xmlns }))), ...Record.map(viewport.size, String), viewBox: viewport.viewBox.toViewBox() },
-                    children: [
-                        ...Option.toArray(
-                            Option.map(
-                                Option.filter(viewport.background, ({ alpha }) => alpha !== 0),
-                                (background) => ({ name: 'rect', attributes: { ...attributesOf(viewport.viewBox), style: `fill:${background.to(spaces.sRGB).toCss({ format: 'rgba_number', inGamut: true })};stroke:none` }, children: [] }),
-                            ),
-                        ),
-                        ...Option.toArray(Option.map(css, (sheet) => ({ name: 'style', attributes: {}, children: [sheet] }))),
-                        { ...root, attributes: { ...root.attributes, ...attributesOf(Box.make({ x: 0, y: 0, ...canvas })), overflow: 'visible' } },
-                    ],
-                }),
-            ).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.orDie),
-        ),
-    );
-
-const paintTree = (document: string, options: ParseOptions, subject: string) => parseTree(document, options, subject).pipe(Effect.flatMap((tree) => Effect.tryPromise({ try: (signal) => tree.toStringAsync(undefined, signal), catch: IconographyError.of({ _tag: 'Render' }, subject) })));
-
-const minify = (svg: string, subject: string) => Effect.try({ try: () => optimize(svg, { multipass: true, plugins: [{ name: 'preset-default', params: { overrides: { inlineStyles: false } } }, 'removeScripts'] }).data, catch: IconographyError.of({ _tag: 'Optimize' }, subject) });
-
 const bytesOf = (view: Uint8Array) => new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
 
 const endpointsOf = Match.type<tiny_skia.PathSegment>().pipe(
@@ -212,8 +223,8 @@ const endpointsOf = Match.type<tiny_skia.PathSegment>().pipe(
         close: () => [],
         moveTo: ({ value }) => [value],
         lineTo: ({ value }) => [value],
-        quadTo: ({ value: [, to] }) => [to],
-        cubicTo: ({ value: [, , to] }) => [to],
+        quadTo: ({ value }) => [Array.lastNonEmpty(value)],
+        cubicTo: ({ value }) => [Array.lastNonEmpty(value)],
     }),
 );
 
