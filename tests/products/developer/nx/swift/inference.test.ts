@@ -27,12 +27,11 @@ const PlatformsMetadata = Schema.Struct({ platforms: Schema.Array(Schema.String)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readPlatforms = (metadata: unknown) => Option.getOrThrow(Schema.decodeUnknownOption(PlatformsMetadata)(metadata)).platforms;
+const readPlatforms = (metadata: unknown) => Schema.decodeUnknownSync(PlatformsMetadata)(metadata).platforms;
 
-const settings = (workspace: Workspace, argv: readonly string[]) => Effect.runSync(Schema.decodeEffect(Settings)(execFileSync(...workspace.spawned('xcodebuild', ['-showBuildSettings', '-json', ...argv], { encoding: 'utf-8', env: { CFFIXED_USER_HOME: workspace.root } }))));
+const settings = (workspace: Workspace, argv: readonly string[]) => Schema.decodeSync(Settings)(execFileSync(...workspace.spawned('xcodebuild', ['-showBuildSettings', '-json', ...argv], { encoding: 'utf-8', env: { CFFIXED_USER_HOME: workspace.root } })));
 
-const compiledBy = (workspace: Workspace, folder: string) =>
-    Effect.runSync(Schema.decodeEffect(Described)(execFileSync(...workspace.spawned('swift', ['package', '--package-path', folder, 'describe', '--type', 'json'], { encoding: 'utf-8' })))).targets.flatMap(({ path, sources }) => sources.map((source) => join(folder, path, source)));
+const compiledBy = (workspace: Workspace, folder: string) => Schema.decodeSync(Described)(execFileSync(...workspace.spawned('swift', ['package', '--package-path', folder, 'describe', '--type', 'json'], { encoding: 'utf-8' }))).targets.flatMap(({ path, sources }) => sources.map((source) => join(folder, path, source)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

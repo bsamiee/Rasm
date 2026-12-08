@@ -4,7 +4,7 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import type { ProjectGraph } from '@nx/devkit';
 import { Workspace } from '@rasm/testing/workspace';
-import { Array, Effect, Formatter, Option, Result, Schema } from 'effect';
+import { Array, Effect, Formatter, Option, Schema } from 'effect';
 import { expect, it } from 'vitest';
 import { Benchmark } from '#/benchmark';
 import budgets from '#/budgets.json' with { type: 'json' };
@@ -78,23 +78,21 @@ const span = ({ project, target, ts, dur }: { readonly project: string; readonly
 
 it('decodes hyperfine 2.0 wall, CPU, and peak RSS summaries', () => {
     const { summary } = Array.headNonEmpty(
-        Result.getOrThrow(
-            Schema.decodeResult(Benchmark.Hyperfine)(
-                Formatter.formatJson({
-                    schema_version: 2,
-                    results: [
-                        {
-                            command: 'nx show projects --json',
-                            summary: {
-                                time_wall_clock: { unit: 'second', count: 5, mean: 0.93, stddev: 0.02, median: 0.92, min: 0.9, max: 0.97 },
-                                time_user: { unit: 'second', count: 5, mean: 1.14, stddev: 0.03, median: 1.13, min: 1.1, max: 1.19 },
-                                time_system: { unit: 'second', count: 5, mean: 0.86, stddev: 0.01, median: 0.86, min: 0.84, max: 0.88 },
-                                memory_peak_resident: { unit: 'byte', count: 5, mean: 440_000_000, stddev: 1_000_000, median: 440_000_000, min: 438_000_000, max: 443_695_104 },
-                            },
+        Schema.decodeSync(Benchmark.Hyperfine)(
+            Formatter.formatJson({
+                schema_version: 2,
+                results: [
+                    {
+                        command: 'nx show projects --json',
+                        summary: {
+                            time_wall_clock: { unit: 'second', count: 5, mean: 0.93, stddev: 0.02, median: 0.92, min: 0.9, max: 0.97 },
+                            time_user: { unit: 'second', count: 5, mean: 1.14, stddev: 0.03, median: 1.13, min: 1.1, max: 1.19 },
+                            time_system: { unit: 'second', count: 5, mean: 0.86, stddev: 0.01, median: 0.86, min: 0.84, max: 0.88 },
+                            memory_peak_resident: { unit: 'byte', count: 5, mean: 440_000_000, stddev: 1_000_000, median: 440_000_000, min: 438_000_000, max: 443_695_104 },
                         },
-                    ],
-                }),
-            ),
+                    },
+                ],
+            }),
         ).results,
     );
 
@@ -102,7 +100,7 @@ it('decodes hyperfine 2.0 wall, CPU, and peak RSS summaries', () => {
 });
 
 it('decodes a single-run hyperfine report with null stddev and no resource summaries', () => {
-    const { summary } = Array.headNonEmpty(Result.getOrThrow(Schema.decodeResult(Benchmark.Hyperfine)(Formatter.formatJson({ results: [{ summary: { time_wall_clock: { count: 1, mean: 0.95, stddev: null, median: 0.95, min: 0.95, max: 0.95 } } }] }))).results);
+    const { summary } = Array.headNonEmpty(Schema.decodeSync(Benchmark.Hyperfine)(Formatter.formatJson({ results: [{ summary: { time_wall_clock: { count: 1, mean: 0.95, stddev: null, median: 0.95, min: 0.95, max: 0.95 } } }] })).results);
 
     expect([summary.time_wall_clock.stddev, summary.memory_peak_resident]).toStrictEqual([null, undefined]);
 });

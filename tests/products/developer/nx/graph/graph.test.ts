@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { workspaceRoot } from '@nx/devkit';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Result, Schema } from 'effect';
+import { Schema } from 'effect';
 import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
 import { expect } from 'vitest';
 
@@ -100,7 +100,7 @@ it('starts no process or thread, reads or writes no files, and imports no heavy 
 
     graph();
 
-    const events = Result.getOrThrow(Schema.decodeResult(Schema.Array(Event))(readFileSync(trace, 'utf-8').split('\n').filter(Boolean)));
+    const events = Schema.decodeSync(Schema.Array(Event))(readFileSync(trace, 'utf-8').split('\n').filter(Boolean));
 
     expect([events.some(({ what }) => what.startsWith(nxProjectGraph)), events.filter(({ owned }) => owned)]).toStrictEqual([true, []]);
 });

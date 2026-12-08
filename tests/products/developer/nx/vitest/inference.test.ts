@@ -153,7 +153,7 @@ describe('test mode', () => {
 
         await workspace.graph(plugin);
 
-        await expect(Schema.decodePromise(Json)(readFileSync(join(workspace.root, 'libs/a/seen.json'), 'utf-8'))).resolves.toStrictEqual(seen);
+        expect(Schema.decodeSync(Json)(readFileSync(join(workspace.root, 'libs/a/seen.json'), 'utf-8'))).toStrictEqual(seen);
     });
 });
 

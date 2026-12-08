@@ -3,7 +3,7 @@ import { dirname, join, relative } from 'node:path';
 import rust from '@rasm/nx-rust';
 import { refused } from '@rasm/testing/errors';
 import { Workspace } from '@rasm/testing/workspace';
-import { Effect, Predicate, Record, Schema, Struct } from 'effect';
+import { Predicate, Record, Schema, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
 
@@ -26,7 +26,7 @@ describe('inferred projects', () => {
     test('infers one project per package cargo metadata lists, rooted at the folder of its manifest', async ({ workspace }) => {
         const graph = await workspace.write(crates).graph(rust);
 
-        const { packages } = await Effect.runPromise(Schema.decodeEffect(Listed)(execFileSync(...workspace.spawned('cargo', ['metadata', '--no-deps', '--format-version', '1'], { encoding: 'utf-8' }))));
+        const { packages } = Schema.decodeSync(Listed)(execFileSync(...workspace.spawned('cargo', ['metadata', '--no-deps', '--format-version', '1'], { encoding: 'utf-8' })));
 
         expect(
             Record.values(graph.nodes)

@@ -4,7 +4,7 @@ import { platform } from 'node:process';
 import plugin from '@rasm/nx-dotnet';
 import { buildDotnet } from '@rasm/nx-dotnet/executors/build';
 import { Workspace } from '@rasm/testing/workspace';
-import { Effect, Formatter, Option, Record, Schema, Struct } from 'effect';
+import { Formatter, Option, Record, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';
 
@@ -29,17 +29,20 @@ const Evaluated = Schema.fromJsonString(Schema.Struct({ properties: Properties, 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const evaluated = (workspace: Workspace, project: string, configuration: string) =>
-    Effect.sync(() => execFileSync(...workspace.spawned('dotnet', ['msbuild', project, `-p:Configuration=${configuration}`, `-getProperty:${Struct.keys(Properties.fields).join(',')}`, '-getItem:ProjectReference'], { encoding: 'utf-8' }))).pipe(Effect.flatMap(Schema.decodeEffect(Evaluated)));
+    Schema.decodeSync(Evaluated)(execFileSync(...workspace.spawned('dotnet', ['msbuild', project, `-p:Configuration=${configuration}`, `-getProperty:${Struct.keys(Properties.fields).join(',')}`, '-getItem:ProjectReference'], { encoding: 'utf-8' })));
 
-const folders = (workspace: Workspace, configuration: string) => evaluated(workspace, 'apps/Tool/Tool.csproj', configuration).pipe(Effect.map(({ properties }) => new Set([properties.OutputPath, properties.PublishDir].map((folder) => posix.join('apps/Tool', folder.replaceAll('\\', '/')).replace(/\/$/u, '')))));
+const folders = (workspace: Workspace, configuration: string) => {
+    const { properties } = evaluated(workspace, 'apps/Tool/Tool.csproj', configuration);
+    return new Set([properties.OutputPath, properties.PublishDir].map((folder) => posix.join('apps/Tool', folder.replaceAll('\\', '/')).replace(/\/$/u, '')));
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test.extend('analyzed', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(FILES).graph(plugin) }));
 
 describe('MsbuildAnalyzer evaluation of a workspace', () => {
-    it.for(PROJECTS)('gives %s the name, projectType, targets, metadata.platforms, bare release tag, and edges MSBuild evaluates it to', async (project, { analyzed: { workspace, graph } }) => {
-        const { properties, items } = await Effect.runPromise(evaluated(workspace, project, 'Debug'));
+    it.for(PROJECTS)('gives %s the name, projectType, targets, metadata.platforms, bare release tag, and edges MSBuild evaluates it to', (project, { analyzed: { workspace, graph } }) => {
+        const { properties, items } = evaluated(workspace, project, 'Debug');
         const name = properties.IsPackable === 'true' ? properties.PackageId : properties.MSBuildProjectName;
         const targets = graph.nodes[name]?.data.targets ?? {};
         const platforms: unknown = graph.nodes[name]?.data.metadata?.['platforms'];
@@ -65,8 +68,8 @@ describe('MsbuildAnalyzer evaluation of a workspace', () => {
         });
     });
 
-    it('declares as build outputs the output and publish folders MSBuild evaluates for each configuration, leaving the intermediate folder to MSBuild as machine state', async ({ analyzed: { workspace, graph } }) => {
-        const evaluations = await Effect.runPromise(Effect.all([folders(workspace, 'Debug'), folders(workspace, 'Release')]));
+    it('declares as build outputs the output and publish folders MSBuild evaluates for each configuration, leaving the intermediate folder to MSBuild as machine state', ({ analyzed: { workspace, graph } }) => {
+        const evaluations = [folders(workspace, 'Debug'), folders(workspace, 'Release')];
 
         expect([new Set(Workspace.outputs({ graph, project: 'Tool', target: 'build' })), new Set(Workspace.outputs({ graph, project: 'Tool', target: 'build', configuration: 'release' }))]).toStrictEqual(evaluations);
     });

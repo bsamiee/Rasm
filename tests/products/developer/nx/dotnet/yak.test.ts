@@ -56,18 +56,18 @@ describe('Yak target inference', () => {
             })
             .graph(plugin);
         const target = graph.nodes['Arches']?.data.targets;
-        const packOptions = Option.getOrUndefined(Schema.decodeUnknownOption(packYak.options)(target?.['pack']?.options));
-        const installOptions = Option.getOrUndefined(Schema.decodeUnknownOption(installYak.options)(target?.['install']?.options));
-        const publishOptions = Option.getOrUndefined(Schema.decodeUnknownOption(PublishOptions)(target?.['nx-release-publish']?.options));
+        const packOptions = Schema.decodeUnknownSync(packYak.options)(target?.['pack']?.options);
+        const installOptions = Schema.decodeUnknownSync(installYak.options)(target?.['install']?.options);
+        const publishOptions = Schema.decodeUnknownSync(PublishOptions)(target?.['nx-release-publish']?.options);
         const declaredPlatforms: unknown = graph.nodes['Arches']?.data.metadata?.['platforms'];
 
         expect({
             technologies: graph.nodes['Arches']?.data.metadata?.technologies,
             platforms: declaredPlatforms,
             tags: graph.nodes['Arches']?.data.tags,
-            packPlatform: packOptions?.platform,
+            packPlatform: packOptions.platform,
             packTech: target?.['pack']?.metadata?.technologies,
-            installName: installOptions?.name,
+            installName: installOptions.name,
             publish: publishOptions,
             publishTech: target?.['nx-release-publish']?.metadata?.technologies,
             hasAttach: 'attach' in (target ?? {}),
@@ -107,8 +107,8 @@ describe('Yak target inference', () => {
                 yakSource: 'https://yak.example.test',
             });
         const targets = graph.nodes['Arches']?.data.targets ?? {};
-        const pack = Option.getOrUndefined(Schema.decodeUnknownOption(packYak.options)(targets['bundle']?.options));
-        const publish = Option.getOrUndefined(Schema.decodeUnknownOption(PublishOptions)(targets['nx-release-publish']?.options));
+        const pack = Schema.decodeUnknownSync(packYak.options)(targets['bundle']?.options);
+        const publish = Schema.decodeUnknownSync(PublishOptions)(targets['nx-release-publish']?.options);
 
         expect({
             pack,

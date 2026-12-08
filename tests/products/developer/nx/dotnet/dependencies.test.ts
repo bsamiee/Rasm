@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
-import { Effect, Formatter, Schema } from 'effect';
+import { Formatter, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';
 
@@ -156,7 +156,7 @@ describe('central package versions', () => {
         const restoreGraph = join(workspace.root, 'restore-graph.json');
         execFileSync(...workspace.spawned('dotnet', ['msbuild', 'First.slnx', '-t:GenerateRestoreGraphFile', `-p:RestoreGraphOutputPath=${restoreGraph}`, '-p:RestoreLockedMode=true'], { cwd: join(workspace.root, 'solutions/First') }));
         const layout = Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Schema.String, Schema.Struct({ restore: Schema.Struct({ configFilePaths: Schema.Array(Schema.String) }) })) }));
-        const decoded = await Effect.runPromise(Schema.decodeEffect(layout)(readFileSync(restoreGraph, 'utf-8')));
+        const decoded = Schema.decodeSync(layout)(readFileSync(restoreGraph, 'utf-8'));
         const configs = decoded.projects[join(workspace.root, projectPath)]?.restore.configFilePaths ?? [];
 
         expect([configs.includes(join(workspace.root, member)), configs.includes(join(workspace.root, solution))]).toStrictEqual([true, false]);

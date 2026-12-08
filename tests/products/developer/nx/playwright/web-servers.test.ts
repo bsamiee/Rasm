@@ -12,7 +12,7 @@ const Json = Schema.fromJsonString(Schema.Unknown);
 const projects = (servers: Record.ReadonlyRecord<string, string>) =>
     Record.fromEntries(
         Record.collect(servers, (name, server): readonly (readonly [string, string])[] => [
-            [`apps/${name}/project.json`, Option.getOrElse(Schema.encodeOption(Json)({ name }), () => '')],
+            [`apps/${name}/project.json`, Schema.encodeSync(Json)({ name })],
             [`apps/${name}/playwright.config.js`, `module.exports = { webServer: ${server} };\n`],
         ]).flat(),
     );

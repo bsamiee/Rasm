@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import blender from '@rasm/nx-blender';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
-import { Effect, Formatter, Option, Record, Schema, Struct } from 'effect';
+import { Effect, Formatter, Record, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -68,7 +68,7 @@ describe('@rasm/nx-blender project inference', () => {
 
         const darkroom = graph.nodes['rasm-darkroom']?.data;
         const marker = graph.nodes['marker_tools']?.data;
-        const check = Option.getOrThrow(Schema.decodeUnknownOption(CheckOptions)(darkroom?.targets?.['check']?.options));
+        const check = Schema.decodeUnknownSync(CheckOptions)(darkroom?.targets?.['check']?.options);
 
         expect({
             darkroom: {
@@ -272,7 +272,7 @@ describe('@rasm/nx-blender project inference', () => {
             })
             .graph(blender);
 
-        const merged = Option.getOrThrow(Schema.decodeUnknownOption(CheckOptions)(graph.nodes['marker_tools']?.data.targets?.['check']?.options));
+        const merged = Schema.decodeUnknownSync(CheckOptions)(graph.nodes['marker_tools']?.data.targets?.['check']?.options);
 
         expect({
             parallel: merged.parallel,
@@ -311,7 +311,7 @@ describe('@rasm/nx-blender project inference', () => {
             .graph(blender);
 
         const { nxReleaseConfig } = await createNxReleaseConfig(graph, await createProjectFileMapUsingProjectGraph(graph), readNxJson(workspace.root).release);
-        const published = Option.getOrThrow(Schema.decodeUnknownOption(Published)(graph.nodes['marker_tools']?.data.targets?.['nx-release-publish']?.options));
+        const published = Schema.decodeUnknownSync(Published)(graph.nodes['marker_tools']?.data.targets?.['nx-release-publish']?.options);
 
         expect(
             Record.values(nxReleaseConfig?.groups ?? {})
@@ -331,7 +331,7 @@ describe('@rasm/nx-blender project inference', () => {
             .graph(blender, { credential: 'CUSTOM_BLENDER_TOKEN', storeUrl: 'https://addons.example.test/' });
 
         const node = graph.nodes['marker_tools']?.data;
-        const published = Option.getOrThrow(Schema.decodeUnknownOption(Published)(node?.targets?.['nx-release-publish']?.options));
+        const published = Schema.decodeUnknownSync(Published)(node?.targets?.['nx-release-publish']?.options);
 
         expect(published.credentials).toStrictEqual(['CUSTOM_BLENDER_TOKEN']);
         expect(published.commands[0]).toContain('--variable %CUSTOM_BLENDER_TOKEN');

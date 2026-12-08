@@ -4,7 +4,7 @@ import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-playwright';
 import { it } from '@rasm/testing/nx';
 import type { Workspace } from '@rasm/testing/workspace';
-import { Option, Record, Schema } from 'effect';
+import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { installPlaywright } from '#/fixtures';
 
@@ -65,7 +65,7 @@ describe('what test hashes', () => {
         writeFileSync(join(outside, 'shared.js'), "require('stray');\n");
         writeFileSync(join(outside, 'node_modules/stray/package.json'), '{"name":"stray","main":"index.js"}');
         writeFileSync(join(outside, 'node_modules/stray/index.js'), '');
-        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': `require(${Option.getOrElse(Schema.encodeOption(Json)(join(outside, 'shared.js')), () => '')});\nmodule.exports = {};\n` }).graph(plugin);
+        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': `require(${Schema.encodeSync(Json)(join(outside, 'shared.js'))});\nmodule.exports = {};\n` }).graph(plugin);
 
         await expect(hashed(workspace, graph)).resolves.toBeTypeOf('string');
     });

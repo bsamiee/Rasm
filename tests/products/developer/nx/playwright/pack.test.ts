@@ -2,14 +2,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import plugin from '@rasm/nx-playwright';
 import { it } from '@rasm/testing/nx';
-import { Option, Record, Schema } from 'effect';
+import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { installPlaywright } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const Json = Schema.fromJsonString(Schema.Unknown);
-const encodeJson = (value: unknown) => Option.getOrElse(Schema.encodeOption(Json)(value), () => '');
+const encodeJson = Schema.encodeSync(Json);
 
 const drawn = (name: string) =>
     `const { mkdirSync, writeFileSync } = require('node:fs');\nconst { dirname } = require('node:path');\nconst { test } = require('@playwright/test');\n\ntest('draws', ({}, info) => {\n    const at = info.outputPath('${name}.png');\n    mkdirSync(dirname(at), { recursive: true });\n    writeFileSync(at, '${name}');\n});\n`;

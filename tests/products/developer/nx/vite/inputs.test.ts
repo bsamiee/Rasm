@@ -6,7 +6,7 @@ import plugin from '@rasm/nx-vite';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Option, Record, Schema } from 'effect';
+import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -183,7 +183,7 @@ describe('resolving the config across graph passes', () => {
         const counter = `${workspace.root}.loads`;
         onTestFinished(() => rmSync(counter, { force: true }));
         const loads = () => (existsSync(counter) ? readFileSync(counter, 'utf-8').length : 0);
-        await workspace.write({ 'apps/web/vite.config.ts': `import { appendFileSync } from 'node:fs';\nimport { outDir } from '../../tools/vite/base.ts';\n\nappendFileSync(${Option.getOrElse(Schema.encodeOption(Json)(counter), () => '')}, 'x');\n\nexport default { build: { outDir } };\n` }).graph(plugin);
+        await workspace.write({ 'apps/web/vite.config.ts': `import { appendFileSync } from 'node:fs';\nimport { outDir } from '../../tools/vite/base.ts';\n\nappendFileSync(${Schema.encodeSync(Json)(counter)}, 'x');\n\nexport default { build: { outDir } };\n` }).graph(plugin);
 
         await workspace.write({ 'docs/guide.md': '# Guide\n\nMore.\n', 'apps/web/main.ts': 'export const changed = 1;\n' }).graph(plugin);
         const reused = loads();

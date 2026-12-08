@@ -1,7 +1,7 @@
 import uxp from '@rasm/nx-uxp';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Option, Record, Schema, String } from 'effect';
+import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:path'), async (actual) => {
@@ -27,7 +27,7 @@ describe('@rasm/nx-uxp under Windows path separators', () => {
     it('states every root, input, output, and cwd as a workspace-relative posix path without leaking workspaceRoot', async ({ workspace }) => {
         const graph = await workspace.write(FILES).graph(uxp, { outputPath: '.artifacts/uxp/{projectName}' });
 
-        const leaked = Record.keys(Record.filter(graph.nodes, ({ data }) => Schema.encodeOption(Json)(data.targets).pipe(Option.exists(String.includes(workspace.root)))));
+        const leaked = Record.keys(Record.filter(graph.nodes, ({ data }) => Schema.encodeSync(Json)(data.targets).includes(workspace.root)));
 
         expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(leaked).toStrictEqual([]);

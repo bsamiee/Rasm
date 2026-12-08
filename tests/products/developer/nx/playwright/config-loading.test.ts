@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { join } from 'node:path';
 import plugin from '@rasm/nx-playwright';
 import { it } from '@rasm/testing/nx';
-import { Option, Predicate, Schema } from 'effect';
+import { Predicate, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 import { installPlaywright } from '#/fixtures';
@@ -10,7 +10,7 @@ import { installPlaywright } from '#/fixtures';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Json = Schema.fromJsonString(Schema.Unknown);
-const encodeJson = (value: unknown) => Option.getOrElse(Schema.encodeOption(Json)(value), () => '');
+const encodeJson = Schema.encodeSync(Json);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

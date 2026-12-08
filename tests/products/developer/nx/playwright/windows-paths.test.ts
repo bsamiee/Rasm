@@ -33,7 +33,7 @@ describe('@rasm/nx-playwright under Windows path separators', () => {
         { case: 'under outputPath', options: { outputPath: '.artifacts/playwright/{projectName}' } },
     ])('hands Nx and Playwright posix paths for outputs $case', async ({ options }, { workspace }) => {
         const graph = await workspace.graph(plugin, options);
-        const { command, env = {} } = await Schema.decodeUnknownPromise(Planned)(graph.nodes['e2e']?.data.targets?.['test']?.options);
+        const { command, env = {} } = Schema.decodeUnknownSync(Planned)(graph.nodes['e2e']?.data.targets?.['test']?.options);
 
         expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect([command, ...Record.values(env)].filter((stated) => stated.includes('\\'))).toStrictEqual([]);

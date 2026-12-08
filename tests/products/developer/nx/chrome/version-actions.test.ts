@@ -78,7 +78,7 @@ describe('@rasm/nx-chrome version actions', () => {
         const observed = await steps.reduce(async (prior, { next }) => {
             const held = await prior;
             await actions.updateProjectVersion(tree, next);
-            const parsed = await Schema.decodePromise(StoredManifest)(tree.read(file, 'utf-8') ?? '{}');
+            const parsed = Schema.decodeSync(StoredManifest)(tree.read(file, 'utf-8') ?? '{}');
             const found = await actions.readCurrentVersionFromSourceManifest(tree);
             return [...held, { read: found?.currentVersion, version: parsed.version, versionName: parsed.version_name }];
         }, Promise.resolve<readonly object[]>([]));

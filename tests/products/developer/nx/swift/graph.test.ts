@@ -6,7 +6,7 @@ import plugin from '@rasm/nx-swift';
 import { refused } from '@rasm/testing/errors';
 import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
-import { Effect, Formatter, Option, Record, Schema } from 'effect';
+import { Formatter, Option, Record, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 import { Fixture } from '#/fixtures';
@@ -107,7 +107,7 @@ describe('graph cache', () => {
         swift.shim('upgraded');
         const upgraded = await workspace.graph(plugin);
         const afterUpgrade = swift.described().length;
-        const { entries } = Effect.runSync(Schema.decodeEffect(Stored)(readFileSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'rasm-nx-swift.hash'), 'utf-8')));
+        const { entries } = Schema.decodeSync(Stored)(readFileSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'rasm-nx-swift.hash'), 'utf-8'));
 
         expect({ afterCold, afterWarm, afterEdit, afterUpgrade, cold: Record.keys(cold.nodes).toSorted(), warm: Record.keys(warm.nodes).toSorted(), upgraded: Record.keys(upgraded.nodes).toSorted(), stored: Record.size(entries) }).toStrictEqual({
             afterCold: 1,

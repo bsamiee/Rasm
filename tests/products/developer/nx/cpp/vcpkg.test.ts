@@ -68,7 +68,7 @@ describe('vcpkg overlay ports', () => {
         };
 
         const graph = await configuredGraph(workspace.write(files));
-        const upgradeOptions = await Schema.decodeUnknownPromise(UpgradeOptions)(graph.nodes['Fixture']?.data.targets?.['upgrade--vcpkg']?.options);
+        const upgradeOptions = Schema.decodeUnknownSync(UpgradeOptions)(graph.nodes['Fixture']?.data.targets?.['upgrade--vcpkg']?.options);
         const appInputs = graph.nodes['fixture_app']?.data.targets?.['build']?.inputs ?? [];
 
         expect([graph.dependencies['fixture_app'], upgradeOptions.commands[0]?.apply, appInputs.includes('{workspaceRoot}/triplets/custom.cmake'), appInputs.includes('{workspaceRoot}/triplets/unused.cmake')]).toStrictEqual([

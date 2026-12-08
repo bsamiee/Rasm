@@ -113,10 +113,9 @@ describe('@rasm/nx-uxp platforms and installation', () => {
         const installedTarget = join(adobe, 'UXP', 'Plugins', 'External', 'com.example.suite_2.0.0');
         const indesignRegistry = join(adobe, 'UXP', 'PluginsInfo', 'v1', 'ID.json');
         const illustratorRegistry = join(adobe, 'UXP', 'PluginsInfo', 'v1', 'AI.json');
-        const decoded = Schema.decodeResult(Registry)(readFileSync(indesignRegistry, 'utf-8'));
 
         expect([existsSync(join(installedTarget, 'main.js')), existsSync(oldExternal), existsSync(oldCep), existsSync(illustratorRegistry)]).toStrictEqual([true, false, false, false]);
-        expect(decoded._tag === 'Success' ? decoded.success.plugins : []).toStrictEqual([
+        expect(Schema.decodeSync(Registry)(readFileSync(indesignRegistry, 'utf-8')).plugins).toStrictEqual([
             {
                 pluginId: 'com.example.suite',
                 path: '$localPlugins/External/com.example.suite_2.0.0',
