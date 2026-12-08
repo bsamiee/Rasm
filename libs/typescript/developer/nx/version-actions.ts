@@ -43,6 +43,10 @@ interface VersionActionsSpec<Options> {
 const ALL_DEPENDENCY_COLLECTIONS: readonly DependencyCollection[] = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 const DEPENDENCY_REASONS: ReadonlySet<string> = new Set<keyof typeof BUMP_TYPE_REASON_TEXT>(['DEPENDENCY_WAS_BUMPED', 'DEPENDENCY_ACROSS_GROUPS_WAS_BUMPED', 'OTHER_PROJECT_IN_FIXED_GROUP_WAS_BUMPED_DUE_TO_DEPENDENCY']);
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const StableVersion = Schema.SemVerFromString.check(Schema.makeFilter((version) => !(SemVer.isPrerelease(version) || SemVer.hasBuild(version)), { expected: 'major.minor.patch' }));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readText = (tree: Tree, file: string) => Effect.fromOption(Option.fromNullishOr(tree.read(file, 'utf-8')), () => new Cause.NoSuchElementError(`${file} does not exist`));
@@ -57,8 +61,7 @@ const preservedDependencyCollections = (setting: boolean | readonly DependencyCo
     );
 
 const requireStableSemver = (version: string, file: string) =>
-    Effect.fromResult(SemVer.parse(version)).pipe(
-        Effect.filterOrFail((parsed) => !(SemVer.isPrerelease(parsed) || SemVer.hasBuild(parsed))),
+    Schema.decodeEffect(StableVersion)(version).pipe(
         Effect.mapBoth({
             onSuccess: SemVer.format,
             onFailure: (cause) => new Cause.UnknownError(cause, `${file} takes a major.minor.patch version alone, not ${version}`),
