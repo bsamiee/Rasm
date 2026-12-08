@@ -3,6 +3,10 @@ import { Array, Cause, Data, Duration, Effect, Formatter, Option, Schema, String
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { ChromeError } from '#/errors';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Want = Data.TaggedEnum<{ Said: { readonly value: string }; Present: { readonly value: string }; Absent: { readonly value: string }; Item: { readonly value: string } }>;
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LOAD = ['--timeout', `${Duration.toMillis(Duration.minutes(1))}`] as const;
@@ -32,8 +36,6 @@ const Answer = Schema.fromJsonString(
     }),
 );
 
-const Want = Schema.TaggedUnion({ Said: { value: Schema.String }, Present: { value: Schema.String }, Absent: { value: Schema.String }, Item: { value: Schema.String } });
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class DevTools extends Data.Class<{ readonly id: number; readonly url: string }> {
@@ -56,7 +58,7 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
             ),
             ({ id }) => Effect.ignore(DevTools.invoke('close_page', `${id}`)),
         );
-    static readonly #settle = (want: typeof Want.Type, key: string, alarm: string) => {
+    static readonly #settle = (want: Want, key: string, alarm: string) => {
         const { promise, resolve, reject } = Promise.withResolvers<void>();
         const raised = () =>
             [...document.querySelectorAll(alarm)]
@@ -123,7 +125,7 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
         );
     }
 
-    act<A, E, R>(want: typeof Want.Type, trigger: Effect.Effect<A, E, R>) {
+    act<A, E, R>(want: Want, trigger: Effect.Effect<A, E, R>) {
         const settling = Formatter.formatJson([want, 'rasm:chrome:devtools:settle', '[role=alert], [aria-live=assertive], [role=dialog] h4']);
         return DevTools.invoke('evaluate_script', `() => (${DevTools.#settle.toString()})(...${settling})`, '--pageId', `${this.id}`, '--waitForStableDom', 'false').pipe(
             Effect.andThen(trigger),
@@ -131,7 +133,7 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
         );
     }
 
-    press(role: string, name: string, want?: typeof Want.Type) {
+    press(role: string, name: string, want?: Want) {
         return Effect.flatMap(this.named(role, name), ({ id }) => Option.match(Option.fromUndefinedOr(want), { onNone: () => DevTools.invoke('click', `${this.id}`, id), onSome: (settled) => this.act(settled, DevTools.invoke('click', `${this.id}`, id)) }));
     }
 

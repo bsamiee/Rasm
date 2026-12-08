@@ -92,7 +92,7 @@ const deployExtension = executor(
                         'Privacy policy URL*': privacy,
                         ...Record.mapKeys(listing.justifications, (permission) => `${permission} justification*`),
                     };
-                    const settings = (controls: Effect.Success<typeof page.read>) =>
+                    const settings = (controls: Effect.Success<DevTools['read']>) =>
                         controls.flatMap(({ role, name = '', value, checked = false }) =>
                             Match.value(role).pipe(
                                 Match.when('checkbox', () => (checked === (!Schema.is(Listing.fields.data.value)(name) || listing.data.includes(name)) ? [] : [{ said: `${checked ? 'clear' : 'check'} "${name}"`, apply: page.press('checkbox', name) }])),
