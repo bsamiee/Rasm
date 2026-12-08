@@ -90,9 +90,10 @@ Rasm styles `effect/ui/kit` exclusively with native CSS cascade layers, `@scope`
 |  [13]   | `./styles/collection.css`          | `@layer components` menu, listbox, option, and sortable rules on kit part attributes         |
 |  [14]   | `./icon`                           | `Icon` drawing a Lucide `IconNode` or an iconography `SpriteRef` as `h.svg(...)`             |
 |  [15]   | `./form`                           | `Form` (`lines`, `fieldErrors`, `rule`, `firstInvalid`, `summary`)                           |
-|  [16]   | `./interaction/viewport`           | `Viewport` pan and zoom over `@use-gesture/vanilla` with keys on the focused surface         |
-|  [17]   | `./interaction/spatial-navigation` | `SpatialNavigation` moving roving focus by arrow key across rendered item geometry           |
-|  [18]   | `./interaction/modifier`           | `holdsModifier` testing an event for a held Alt, Control, or Meta key                        |
+|  [16]   | `./interaction/viewport`           | `Viewport` headless zoom about the pinch point, pan bounded by frame and content, key rows   |
+|  [17]   | `./interaction/spatial-navigation` | `SpatialNavigation` headless APG grid keys over the css-nav-1 distance of item rects         |
+|  [18]   | `./interaction/carousel`           | `Carousel` headless scroll-snap slides with a `scrollend` status and `Messages` labels       |
+|  [19]   | `./styles/interaction.css`         | `@layer components` viewport frame, carousel viewport and slide rules on part attributes     |
 
 Theme and overlay rules:
 - `Theme` runs where the site's Vite config runs, as its engines (colorjs, HarfBuzz, ICU, motion springs) stay out of browser bundles
