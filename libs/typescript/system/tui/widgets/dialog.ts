@@ -1,4 +1,5 @@
 import { OpenTui } from '@effect/ui-opentui';
+import { ColorScheme } from '@rasm/color/scheme';
 import { Array, Context, Effect, flow, Layer, Option, Predicate, Record, Schema, Scope } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Command, Component, UiSchema, Validation } from 'effect/ui';
@@ -44,7 +45,7 @@ const modal = ({ title, placement = Overlay.Placement.cases.Center.make({}) }: {
 
 const answered = <A>({ value }: { readonly value: A }) => Option.some(value);
 
-const actions = <Msg>(h: OpenTui.H<Msg>, theme: Theme, ground: (typeof Theme.Ground)['Type'], rows: ReadonlyArray<Omit<Parameters<Theme['row']>[0], 'ground'> & { readonly label: string; readonly message: Msg }>) =>
+const actions = <Msg>(h: OpenTui.H<Msg>, theme: Theme, ground: (typeof ColorScheme.Ground)['Type'], rows: ReadonlyArray<Omit<Parameters<Theme['row']>[0], 'ground'> & { readonly label: string; readonly message: Msg }>) =>
     h.box.style({ ...theme.stack('row', 'item'), justifyContent: 'flex-end' }).children(
         rows.map(({ label, message, ...state }) => {
             const { box, text } = theme.row({ ...state, ground });
@@ -65,7 +66,7 @@ class Confirm extends Command.Service<Confirm>()('@rasm/tui/Dialog/Confirm', { a
 
     static readonly #content = OpenTui.component({
         name: 'Confirm',
-        props: Schema.Struct({ ...Alert, ground: Theme.Ground }),
+        props: Schema.Struct({ ...Alert, ground: ColorScheme.Ground }),
         model: Confirm.success,
         message: Confirm.#Message,
         events: Confirm.#Message.cases.Answered,
@@ -99,7 +100,7 @@ class Prompt extends Command.Service<Prompt>()('@rasm/tui/Dialog/Prompt', { args
 
     static readonly #content = OpenTui.component({
         name: 'Prompt',
-        props: Schema.Struct({ ...Field, validation: Schema.declare((held): held is typeof Entry => Predicate.hasProperty(held, 'validate')), ground: Theme.Ground }),
+        props: Schema.Struct({ ...Field, validation: Schema.declare((held): held is typeof Entry => Predicate.hasProperty(held, 'validate')), ground: ColorScheme.Ground }),
         model: Entry.State,
         message: Prompt.#Message,
         events: Prompt.#Message.cases.Answered,
@@ -156,7 +157,7 @@ class Choose extends Command.Service<Choose>()('@rasm/tui/Dialog/Choose', { args
 
     static readonly #content = OpenTui.component({
         name: 'Choose',
-        props: Schema.Struct({ ...Listing, ground: Theme.Ground }),
+        props: Schema.Struct({ ...Listing, ground: ColorScheme.Ground }),
         model: Schema.Null,
         message: Choose.#Message,
         events: Choose.#Message,
@@ -190,7 +191,7 @@ const Dialog = {
         ...frame
     }: Command.ArgsOf<typeof Frame> & {
         readonly content: C;
-        readonly props: (layer: { readonly ground: (typeof Theme.Ground)['Type'] }) => Component.Props<C>;
+        readonly props: (layer: { readonly ground: (typeof ColorScheme.Ground)['Type'] }) => Component.Props<C>;
         readonly result: Schema.Codec<A, unknown>;
         readonly settle: (event: Component.Events<C>) => Option.Option<A>;
     }) =>

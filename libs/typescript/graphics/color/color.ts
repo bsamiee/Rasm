@@ -2,7 +2,7 @@ import { A98RGBGamut, type ColorGamut, DisplayP3Gamut, type GamutMapMethod, OKHS
 import colorSpace from 'color-space';
 import { cvd, interpolate, visible } from 'color-space/util';
 import { whitepoint } from 'color-space/whitepoints.js';
-import { type Algorithms, ColorSpace, GamutRelativeColorSpace, type Methods, type PlainColorObject, RGBColorSpace, type RangeOptions, type SerializeOptions, contrast, defaults, deltaE, equals, getColor, getLuminance, inGamut, mix, range, serialize, spaces, to, toGamut, uv, xy } from 'colorjs.io/fn';
+import { type Algorithms, ColorSpace, GamutRelativeColorSpace, type Methods, type PlainColorObject, RGBColorSpace, type RangeOptions, type SerializeOptions, contrast, defaults, deltaE, equals, getColor, getLuminance, inGamut, range, serialize, spaces, to, toGamut, uv, xy } from 'colorjs.io/fn';
 import adapt, { getWhite } from 'colorjs.io/src/adapt.js';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { CATs } from 'colorjs.io/src/CATs.js';
@@ -16,6 +16,8 @@ import { Pigment } from '#/pigment';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Level = Partial<Readonly<Record<Algorithms, number>>>;
+
+type Distance = { readonly method: Methods; readonly minimum: number };
 
 type Interpolation = Omit<RangeOptions, 'space' | 'outputSpace'> & { readonly space?: ColorSpace; readonly spline?: (values: number[]) => (t: number) => number };
 
@@ -204,8 +206,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return Color.of(spaces.sRGB_Linear, [r, g, b], Color.clampUnit(Number.sumAll(stops.map(([color], i) => (color.alpha ?? 1) * (shares[i] ?? 0))))).to(spaces.sRGB);
     };
 
-    mix(other: Color, { ratio = 0.5, space = spaces.OKLab, premultiplied = true, ...options }: Omit<Interpolation, 'progression' | 'spline'> & { readonly ratio?: number } = {}): Color {
-        return Color.fromPlain(mix(this.toPlain(), other.toPlain(), ratio, { space, premultiplied, ...options }));
+    mix(other: Color, { ratio = 0.5, ...options }: Omit<Interpolation, 'progression' | 'spline'> & { readonly ratio?: number } = {}): Color {
+        return Color.interpolate([this, other], options)(ratio);
     }
 
     compositeOver(backdrop?: Color): Color {
@@ -245,8 +247,8 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return serialize(this.toPlain(), options);
     }
 
-    toHex(options?: Pick<SerializeOptions, 'collapse' | 'alpha'>): string {
-        return this.to(spaces.sRGB).toCss({ format: 'hex', inGamut: true, ...options });
+    toHex(): string {
+        return this.to(spaces.sRGB).toCss({ format: 'hex', inGamut: true, collapse: false });
     }
 
     toCctDuv(): { readonly cct: number; readonly duv: number } {
@@ -339,14 +341,20 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         );
     }
 
-    confusable(other: Color, { deficiency, severity = 1, distance = { method: 'OK', minimum: Color.jnd } }: { readonly deficiency?: Parameters<Color['simulate']>[0]; readonly severity?: number; readonly distance?: { readonly method: Methods; readonly minimum: number } } = {}): boolean {
+    confusable(other: Color, { deficiency, severity = 1, distance = { method: 'OK', minimum: Color.jnd } }: { readonly deficiency?: Parameters<Color['simulate']>[0]; readonly severity?: number; readonly distance?: Distance } = {}): boolean {
         return (deficiency === undefined ? Struct.keys(Struct.omit(DEFICIENCIES, ['achromatopsia'])) : [deficiency]).some((target) => this.simulate(target, severity).deltaE(other.simulate(target, severity), distance.method) < distance.minimum);
     }
 
-    nearest(candidates: Array.NonEmptyReadonlyArray<Color>, { method = '2000', background, level = {} }: { readonly method?: Methods; readonly background?: Color | undefined; readonly level?: Level } = {}) {
+    nearest(candidates: Array.NonEmptyReadonlyArray<Color>, { method = '2000', background, level = {}, separation }: { readonly method?: Methods; readonly background?: Color | undefined; readonly level?: Level | undefined; readonly separation?: Distance | undefined } = {}) {
         const effective = this.compositeOver(background);
+        const backdrops = Array.fromNullishOr(background);
         return Array.sortWith(
-            Array.map(candidates, (color, index) => ({ color, index, distance: effective.deltaE(color, method), margin: color.margin(Array.fromNullishOr(background), level) })),
+            Array.map(candidates, (color, index) => ({
+                color,
+                index,
+                distance: effective.deltaE(color, method),
+                margin: Math.min(color.margin(backdrops, level), ...backdrops.flatMap((backdrop) => Array.fromNullishOr(separation).map((required) => color.deltaE(backdrop, required.method) / required.minimum))),
+            })),
             (candidate) => [candidate.margin < 1, candidate.margin >= 1 ? candidate.distance : -candidate.margin] as const,
             Order.Tuple([Order.Boolean, Number.Order]),
         );
@@ -359,7 +367,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     // --- [TRANSITIONS]
 
     withAlpha(alpha: Color['alpha']): Color {
-        return Color.make({ ...this, alpha });
+        return alpha === this.alpha ? this : Color.make({ ...this, alpha });
     }
 
     withCoords(coords: Color['coords']): Color {

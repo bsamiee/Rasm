@@ -70,10 +70,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
                                                 slot,
                                                 Effect.gen(function* () {
                                                     const runFork = yield* FiberSet.makeRuntime<UxpHost | UxpPlugin, unknown, never>();
-                                                    yield* Stream.runForEach(UxpPlugin.theme, (theme) => Effect.try({ try: () => Object.assign(element.style, { color: UxpManifest.fill(manifest.host.app, theme).toHex({ collapse: false }) }), catch: HostError.refused('panel theme') })).pipe(
-                                                        logFailure,
-                                                        Effect.forkScoped,
-                                                    );
+                                                    yield* Stream.runForEach(UxpPlugin.theme, (theme) => Effect.try({ try: () => Object.assign(element.style, { color: UxpManifest.fill(manifest.host.app, theme).toHex() }), catch: HostError.refused('panel theme') })).pipe(logFailure, Effect.forkScoped);
                                                     return yield* body(element, flow(logFailure, Effect.ignoreCause, runFork, Function.constVoid));
                                                 }).pipe(logFailure, Effect.forkScoped, Effect.asVoid),
                                             ),

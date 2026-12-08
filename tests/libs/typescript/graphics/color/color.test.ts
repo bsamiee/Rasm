@@ -324,8 +324,6 @@ describe('@rasm/color', () => {
             const canvasToken = scheme.token('canvas');
             assert.strictEqual(canvasToken.role, 'canvas');
             assert.isTrue(canvasToken.adaptive);
-            assert.strictEqual(canvasToken.lightHex, scheme.light.canvas.toHex({ collapse: false }));
-            assert.strictEqual(canvasToken.darkHex, scheme.dark.canvas.toHex({ collapse: false }));
 
             const layered = scheme.toCss({ layer: 'tokens' });
             assert.include(layered, '@property --color-canvas-light {');

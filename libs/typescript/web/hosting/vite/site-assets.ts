@@ -117,9 +117,12 @@ const resolveThemeColors = Effect.fnUntraced(function* (config: ResolvedConfig, 
     const path = resolve(config.root, stylesheet);
     const failed = HostingError.of({ _tag: 'Failed' }, stylesheet);
     const fs = yield* FileSystem.FileSystem;
-    const [code, [{ Features, transform, transformStyleAttribute }, { Color }, { spaces }]] = yield* Effect.all([fs.readFileString(path).pipe(Effect.mapError(failed)), Effect.tryPromise({ try: () => Promise.all([import('lightningcss'), import('@rasm/color/color'), import('colorjs.io/fn')]), catch: failed })], {
-        concurrency: 'unbounded',
-    });
+    const [code, [{ Features, transform, transformStyleAttribute }, { Color }, { ColorScheme }]] = yield* Effect.all(
+        [fs.readFileString(path).pipe(Effect.mapError(failed)), Effect.tryPromise({ try: () => Promise.all([import('lightningcss'), import('@rasm/color/color'), import('@rasm/color/scheme')]), catch: failed })],
+        {
+            concurrency: 'unbounded',
+        },
+    );
     const preprocessed = yield* Effect.tryPromise({ try: () => preprocessCSS(code, path, config), catch: failed });
     const sheet = yield* Effect.try({ try: () => transform({ filename: path, code: Buffer.from(preprocessed.code), include: Features.Nesting }).code, catch: failed }).pipe(
         Effect.flatMap((lowered) =>
@@ -153,10 +156,15 @@ const resolveThemeColors = Effect.fnUntraced(function* (config: ResolvedConfig, 
                 .trim();
             return next === css || passes === 1 || next.split('var(').length > 65 ? next : expand(next, passes - 1);
         };
-        return Effect.all(Record.map({ fill, background }, (property) => Effect.try({ try: () => Result.getOrThrow(Color.parse(expand(`var(${property})`, 16))), catch: HostingError.of({ _tag: 'Failed' }, `${stylesheet} ${scheme} ${property}`) })));
+        return Effect.all(
+            Record.map({ fill, background }, (property) => {
+                const unresolved = HostingError.of({ _tag: 'Failed' }, `${stylesheet} ${scheme} ${property}`);
+                return Effect.try({ try: () => expand(`var(${property})`, 16), catch: unresolved }).pipe(Effect.flatMap((css) => Color.parse(css).pipe(Effect.fromResult, Effect.mapError(unresolved))));
+            }),
+        );
     };
     const colors = yield* Effect.all({ light: resolveScheme('light'), dark: resolveScheme('dark') });
-    return { colors, hex: Record.map(colors, (pair) => Record.map(pair, (color) => color.toHex({ collapse: false }))), dominant: (colors.light.background.to(spaces.OKLCH).coords[0] ?? 0) < 0.5 ? 'dark' : 'light', deps: preprocessed.deps?.values().map(normalizePath).toArray() ?? [] };
+    return { colors, hex: Record.map(colors, (pair) => Record.map(pair, (color) => color.toHex())), dominant: ColorScheme.mode(colors.light.background), deps: preprocessed.deps?.values().map(normalizePath).toArray() ?? [] };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

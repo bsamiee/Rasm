@@ -1,5 +1,4 @@
 import { Color } from '@rasm/color/color';
-import { spaces } from 'colorjs.io/fn';
 import { Array, Effect, Order, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -24,16 +23,12 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
             ([name, part]) =>
                 `.${name} { ${Array.filterMap(Struct.keys(Part.fields), (key) => {
                     const value = part[key];
-                    return value === undefined ? Result.failVoid : Result.succeed(`${String.kebabCase(key)}: ${Predicate.isNumber(value) ? value : formatSrgb(value)}`);
+                    return value === undefined ? Result.failVoid : Result.succeed(`${String.kebabCase(key)}: ${Predicate.isNumber(value) ? value : value.toHex()}`);
                 }).join('; ')} }`,
         );
-        return [`svg { color: ${formatSrgb(this.color)} }`, ...rules].join('\n');
+        return [`svg { color: ${this.color.toHex()} }`, ...rules].join('\n');
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const formatSrgb = (color: Color): string => color.to(spaces.sRGB).toCss({ format: color.alpha !== null && color.alpha < 1 ? 'rgba_number' : 'rgb_number', inGamut: true });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

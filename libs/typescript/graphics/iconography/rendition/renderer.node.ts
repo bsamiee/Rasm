@@ -1,6 +1,5 @@
 import { Box } from '@rasm/vector/box';
 import { Transform } from '@rasm/vector/transform';
-import { spaces } from 'colorjs.io/fn';
 import { Array, Context, Effect, Layer, Match, Option, Path, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { fontdb, tiny_skia, type usvg } from 'resvg-napi';
@@ -84,7 +83,7 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
                 children: [
                     ...viewport.background.pipe(
                         Option.filter(({ alpha }) => alpha !== 0),
-                        Option.map((background) => ({ name: 'rect', attributes: { ...attributesOf(viewport.viewBox), style: `fill:${background.to(spaces.sRGB).toCss({ format: 'rgba_number', inGamut: true })};stroke:none` }, children: [] })),
+                        Option.map((background) => ({ name: 'rect', attributes: { ...attributesOf(viewport.viewBox), style: `fill:${background.toHex()};stroke:none` }, children: [] })),
                         Option.toArray,
                     ),
                     ...css.pipe(

@@ -70,7 +70,7 @@ class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>
 
     // --- [QUANTIZATION]
 
-    quantize(color: Color, { background, level = {} }: Omit<NonNullable<Parameters<Color['nearest']>[1]>, 'method'> = {}) {
+    quantize(color: Color, { background, level = {}, separation }: Omit<NonNullable<Parameters<Color['nearest']>[1]>, 'method'> = {}) {
         const shown = color.compositeOver(background).toGamut({ space: spaces.sRGB });
         const direct = Option.fromUndefinedOr(background).pipe(
             Option.filter((backdrop) => shown.margin([backdrop], level) < 1),
@@ -90,7 +90,7 @@ class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>
                 const nearest = Array.headNonEmpty(
                     direct.nearest(
                         Array.map(candidates, (candidate) => candidate.color),
-                        { method: 'OK', background, level },
+                        { method: 'OK', background, level, separation },
                     ),
                 );
                 return Terminal.Code.cases.Indexed.make({ index: Array.getUnsafe(candidates, nearest.index).index, color: nearest.color });

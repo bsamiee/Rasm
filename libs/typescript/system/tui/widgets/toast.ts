@@ -18,7 +18,7 @@ class Toast extends Schema.Opaque<Toast>()(
     }),
 ) {}
 
-class Props extends Schema.Opaque<Props>()(Schema.Struct({ ground: Theme.Ground, limit: Schema.Int.check(Schema.isGreaterThan(0)) })) {}
+class Props extends Schema.Opaque<Props>()(Schema.Struct({ ground: ColorScheme.Ground, limit: Schema.Int.check(Schema.isGreaterThan(0)) })) {}
 
 const Action = UiSchema.TaggedEnum({ Pushed: { toast: Toast }, Dismissed: { id: Toast.fields.id } });
 

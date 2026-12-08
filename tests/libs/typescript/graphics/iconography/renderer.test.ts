@@ -36,8 +36,8 @@ describe('Theme & Frame', () => {
                 parts: { accent: { fill: '#339af0' } },
             });
             const dark = yield* Schema.decodeEffect(Theme)({ color: Color.of(spaces.sRGB, [1, 1, 1]) });
-            assert.strictEqual(light.toCss(), 'svg { color: rgba(0, 0, 0, 0.5) }\n.accent { fill: rgb(51, 154, 240) }');
-            assert.strictEqual(Theme.adaptiveCss({ light, dark }), 'svg { color: rgba(0, 0, 0, 0.5) }\n.accent { fill: rgb(51, 154, 240) }\n@media (prefers-color-scheme: dark) {\nsvg { color: rgb(255, 255, 255) }\n}');
+            assert.strictEqual(light.toCss(), 'svg { color: #00000080 }\n.accent { fill: #339af0 }');
+            assert.strictEqual(Theme.adaptiveCss({ light, dark }), 'svg { color: #00000080 }\n.accent { fill: #339af0 }\n@media (prefers-color-scheme: dark) {\nsvg { color: #ffffff }\n}');
             const expectedWcag = (1 + 0.05) / (((0.5 + 0.055) / 1.055) ** 2.4 + 0.05);
             assert.strictEqual(Math.abs(light.color.contrast(Color.of(spaces.sRGB, [1, 1, 1])) - expectedWcag) < 0.02, true);
             const invalid = yield* Effect.exit(Schema.decodeEffect(Theme)({ color: 'not-a-color' }));

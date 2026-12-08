@@ -83,7 +83,6 @@
         "@types/web-app-manifest": "catalog:",
         "@vite-pwa/assets-generator": "catalog:",
         "cf": "catalog:",
-        "colorjs.io": "catalog:",
         "effect": "catalog:",
         "lightningcss": "catalog:",
         "miniflare": "catalog:",

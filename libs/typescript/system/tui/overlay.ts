@@ -1,5 +1,6 @@
 import { OpenTui, OpenTuiSubscription } from '@effect/ui-opentui';
 import { type BaseRenderable, type BoxRenderable, isRenderable, type Renderable } from '@opentui/core';
+import { ColorScheme } from '@rasm/color/scheme';
 import { Array, Context, Deferred, Effect, Function, Layer, Match, Number, Option, Queue, Record, Ref, Schema, Stream } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Command, Component, Mount, UiAtom, UiSchema, type View } from 'effect/ui';
@@ -16,14 +17,14 @@ type Spec<A, P, E> = {
     readonly frame?: { readonly title?: string | undefined; readonly border?: Parameters<Theme['color']>[0] | undefined } | undefined;
     readonly result: Schema.Codec<A, unknown>;
     readonly content: Component.Mountable<P, E, Requirements>;
-    readonly props: (layer: { readonly ground: (typeof Theme.Ground)['Type'] }) => P;
+    readonly props: (layer: { readonly ground: (typeof ColorScheme.Ground)['Type'] }) => P;
     readonly settle: (event: E) => Option.Option<A>;
 };
 
 type Entry = Pick<Spec<unknown, unknown, unknown>, 'kind' | 'placement' | 'frame'> & {
     readonly id: number;
     readonly done: Deferred.Deferred<unknown>;
-    readonly draw: (h: OpenTui.H<(typeof Message)['Type']>, ground: (typeof Theme.Ground)['Type']) => View.Child<(typeof Message)['Type'], Requirements>;
+    readonly draw: (h: OpenTui.H<(typeof Message)['Type']>, ground: (typeof ColorScheme.Ground)['Type']) => View.Child<(typeof Message)['Type'], Requirements>;
 };
 
 // --- [MODELS] --------------------------------------------------------------------------

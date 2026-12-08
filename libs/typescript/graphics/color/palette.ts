@@ -196,7 +196,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
             );
             return {
                 dominant: Array.headNonEmpty(ordered).color,
-                palette: Palette.make({ swatches: ordered.filter(({ weight }) => weight > 0).map(({ color }) => Swatch.make({ name: color.toHex({ collapse: false }), value: { _tag: 'Color', color } })) }),
+                palette: Palette.make({ swatches: ordered.filter(({ weight }) => weight > 0).map(({ color }) => Swatch.make({ name: color.toHex(), value: { _tag: 'Color', color } })) }),
             };
         });
 
@@ -358,7 +358,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                     name,
                     {
                         $type: 'color',
-                        $value: { colorSpace: exported.space.cssId, components: exported.coords.map((coord) => coord ?? 'none'), ...(exported.alpha === null || exported.alpha === 1 ? {} : { alpha: exported.alpha }), hex: exported.toHex({ collapse: false, alpha: false }) },
+                        $value: { colorSpace: exported.space.cssId, components: exported.coords.map((coord) => coord ?? 'none'), ...(exported.alpha === null || exported.alpha === 1 ? {} : { alpha: exported.alpha }), hex: exported.withAlpha(1).toHex() },
                         ...(extensionKey === undefined ? {} : { $extensions: { [extensionKey]: { kind, ...device } } }),
                     },
                 ] as const;
