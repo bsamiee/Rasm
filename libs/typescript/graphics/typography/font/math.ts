@@ -1,24 +1,14 @@
-import { Array, Data, Function, Number, Option, Record, Result, Struct } from 'effect';
-import type { Font, MathGlyphPart, MathGlyphVariant } from 'harfbuzzjs';
+import { Array, Data, Function, Number, Option, Order, Record, Result, Struct } from 'effect';
+import type { GlyphExtents } from 'harfbuzzjs';
 import { Direction, MathConstant, MathKernCorner } from 'harfbuzzjs/constants';
 import type { Face } from '#/font/face';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const AXES = {
-    horizontal: {
-        direction: Direction.LTR,
-        extent(font: Font, glyph: number) {
-            return { start: 0, size: font.glyphHAdvance(glyph) };
-        },
-    },
-    vertical: {
-        direction: Direction.TTB,
-        extent(font: Font, glyph: number) {
-            return Option.match(Option.fromUndefinedOr(font.glyphExtents(glyph)), { onNone: () => ({ start: 0, size: 0 }), onSome: ({ yBearing, height }) => ({ start: yBearing + height, size: -height }) });
-        },
-    },
-} as const satisfies Record.ReadonlyRecord<string, { readonly direction: Direction; extent(font: Font, glyph: number): { readonly start: number; readonly size: number } }>;
+    horizontal: { direction: Direction.LTR, reach: ({ width }) => width, start: Function.constant(0), lift: Function.constant(0), advance: ({ size }) => size },
+    vertical: { direction: Direction.BTT, reach: ({ height }) => -height, start: ({ yBearing, height }) => yBearing + height, lift: Function.identity, advance: ({ widest }) => widest },
+} as const satisfies Record.ReadonlyRecord<string, { readonly direction: Direction; reach(ink: GlyphExtents): number; start(ink: GlyphExtents): number; lift(offset: number): number; advance(extent: Record<'size' | 'widest', number>): number }>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -32,44 +22,51 @@ class MathTable extends Data.Class<{ readonly face: Face; readonly constants: Re
         return this.face.em(this.face.font.mathTopAccentAttachment(glyph));
     }
     kern(glyph: number, corner: keyof typeof MathKernCorner, height: number) {
-        return this.face.em(this.face.font.mathKerning(glyph, MathKernCorner[corner], Math.round(height * this.face.unitsPerEm)));
+        return this.face.em(this.face.font.mathKerning(glyph, MathKernCorner[corner], Number.clamp(Math.floor(height * this.face.unitsPerEm), { minimum: -(2 ** 31), maximum: 2 ** 31 - 1 })));
     }
     stretch(glyph: number, axis: keyof typeof AXES, size: number) {
         const { face } = this;
+        const { direction, reach, start, lift, advance } = AXES[axis];
         const target = size * face.unitsPerEm;
-        const single = ({ glyph: variant, advance }: MathGlyphVariant) => ({ glyphs: [{ glyph: variant, offset: 0 }], advance: face.em(advance), italicCorrection: this.italicCorrection(variant) });
-        const candidates = Array.prepend(face.font.mathVariants(glyph, AXES[axis].direction), { glyph, advance: AXES[axis].extent(face.font, glyph).size });
-        return Array.findFirst(candidates, ({ advance }) => advance >= target).pipe(
+        const ink = (held: number): GlyphExtents => face.font.glyphExtents(held) ?? { xBearing: 0, yBearing: 0, width: 0, height: 0 };
+        const stretched = (glyphs: Array.NonEmptyReadonlyArray<{ readonly glyph: number; readonly offset: number }>, extent: number, italicCorrection: number) => {
+            const boxes = Array.map(glyphs, ({ glyph: held, offset }) => {
+                const { yBearing, height } = ink(held);
+                return { top: lift(offset) + yBearing, bottom: lift(offset) + yBearing + height, width: face.font.glyphHAdvance(held) };
+            });
+            return {
+                glyphs: glyphs.map((placed) => ({ glyph: placed.glyph, offset: face.em(placed.offset) })),
+                advance: face.em(advance({ size: extent, widest: Array.max(Array.map(boxes, Struct.get('width')), Order.Number) })),
+                ascent: face.em(Array.max(Array.map(boxes, Struct.get('top')), Order.Number)),
+                descent: -face.em(Array.min(Array.map(boxes, Struct.get('bottom')), Order.Number)),
+                italicCorrection: face.em(italicCorrection),
+            };
+        };
+        const single = (held: number) => stretched([{ glyph: held, offset: 0 }], face.font.glyphHAdvance(held), face.font.mathItalicsCorrection(held));
+        const candidates = Array.prepend(face.font.mathVariants(glyph, direction).map(Struct.get('glyph')), glyph);
+        return Array.findFirst(candidates, (held) => reach(ink(held)) >= target).pipe(
             Option.map(single),
-            Option.orElse(() => this.#assemble(glyph, axis, target)),
+            Option.orElse(() =>
+                Option.gen(function* () {
+                    const least = face.font.mathMinConnectorOverlap(direction);
+                    const { italicsCorrection, parts } = face.font.mathAssembly(glyph, direction);
+                    const [extenders, fixed] = Array.partition(parts, ({ extender, fullAdvance }) => (extender ? Result.succeed(fullAdvance) : Result.fail(fullAdvance)));
+                    const growth = yield* Option.liftPredicate(Number.sumAll(extenders) - least * extenders.length, Number.isGreaterThan(0));
+                    const connectors = parts.flatMap((part, index) => [...(part.extender || index > 0 ? [part.startConnectorLength] : []), ...(part.extender || index < parts.length - 1 ? [part.endConnectorLength] : [])]);
+                    const joint = yield* Option.liftPredicate(connectors, Array.isArrayNonEmpty).pipe(Option.map(Array.min(Order.Number)), Option.filter(Number.isGreaterThanOrEqualTo(least)));
+                    const repeats = yield* Option.liftPredicate(Math.max(0, Math.ceil((target - Number.sumAll(fixed) + least * (fixed.length - 1)) / growth)), globalThis.Number.isFinite);
+                    const sequence = parts.flatMap((part) => globalThis.Array.from({ length: part.extender ? repeats : 1 }, Function.constant(part)));
+                    const placed = yield* Option.liftPredicate(sequence, Array.isArrayNonEmpty);
+                    const full = Number.sumAll(fixed) + repeats * Number.sumAll(extenders);
+                    const overlap = Number.clamp((full - target) / Math.max(1, placed.length - 1), { minimum: least, maximum: joint });
+                    const [, glyphs] = Array.mapAccum(placed, 0, (edge, part) => [edge + part.fullAdvance - overlap, { glyph: part.glyph, offset: edge - start(ink(part.glyph)) }] as const);
+                    return stretched(glyphs, full - overlap * (placed.length - 1), italicsCorrection);
+                }),
+            ),
             Option.getOrElse(() => single(Array.lastNonEmpty(candidates))),
         );
     }
-    #assemble(glyph: number, axis: keyof typeof AXES, target: number) {
-        const { face } = this;
-        const overlap = face.font.mathMinConnectorOverlap(AXES[axis].direction);
-        const { italicsCorrection, parts } = face.font.mathAssembly(glyph, AXES[axis].direction);
-        const [extenders, fixed] = Array.partition(parts, (part) => (part.extender ? Result.succeed(part) : Result.fail(part)));
-        return Option.liftPredicate(fullAdvance(extenders) - overlap * extenders.length, Number.isGreaterThan(0)).pipe(
-            Option.map((growth) => Math.max(0, Math.ceil((target - fullAdvance(fixed) + overlap * (fixed.length - 1)) / growth))),
-            Option.map((repeats) => parts.flatMap((part) => globalThis.Array.from({ length: part.extender ? repeats : 1 }, Function.constant(part)))),
-            Option.map((placed) => ({ placed, meeting: Array.window(placed, 2).map(([before, after]) => Math.min(before.endConnectorLength, after.startConnectorLength)) })),
-            Option.filter(({ placed, meeting }) => Array.isReadonlyArrayNonEmpty(placed) && meeting.every(Number.isGreaterThanOrEqualTo(overlap))),
-            Option.map(({ placed, meeting }) => {
-                const solved = Array.match(meeting, { onEmpty: () => overlap, onNonEmpty: (lengths) => Math.min((fullAdvance(placed) - target) / lengths.length, ...lengths) });
-                return {
-                    glyphs: Array.mapAccum(placed, 0, (edge, part) => [edge + part.fullAdvance - solved, { glyph: part.glyph, offset: face.em(edge - AXES[axis].extent(face.font, part.glyph).start) }] as const)[1],
-                    advance: face.em(fullAdvance(placed) - solved * meeting.length),
-                    italicCorrection: face.em(italicsCorrection),
-                };
-            }),
-        );
-    }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const fullAdvance = (parts: readonly MathGlyphPart[]) => Number.sumAll(parts.map(Struct.get('fullAdvance')));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
