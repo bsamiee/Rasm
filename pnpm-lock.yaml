@@ -19062,11 +19062,6 @@ snapshots:
       asn1js: 4.1.0
       bytestreamjs: 3.0.0
 
-      bytestreamjs: 2.0.1
-      pvtsutils: 1.3.6
-      pvutils: 1.2.0
-      tslib: 2.9.1
-
   platform@1.3.6: {}
 
   playwright-core@1.66.0-alpha-2026-12-06: {}
