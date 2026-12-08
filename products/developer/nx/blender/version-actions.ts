@@ -8,20 +8,13 @@ import { Manifest } from '#/manifest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        manifest: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(Manifest.file))),
-        storeUrl: Manifest.store,
-    }),
-) {}
-
 const Listing = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const BlenderVersionActions: versionActions['Class'] = versionActions({
-    options: Options,
-    manifests: (_, { manifest }) => [manifest],
+    options: Schema.Struct({ storeUrl: Manifest.store }),
+    manifests: [Manifest.file],
     decode: ({ text, file }) => Manifest.parse(text, file),
 })({
     readVersion: ({ manifest }) => Effect.succeed(manifest.version),
@@ -35,8 +28,8 @@ const BlenderVersionActions: versionActions['Class'] = versionActions({
             Effect.as(updated),
         );
     }),
-    readRegistry: Effect.fnUntraced(function* ({ tree, options, manifestPath, read }, metadata) {
-        const { manifest } = yield* read(manifestPath(Manifest.file));
+    readRegistry: Effect.fnUntraced(function* ({ tree, options, read }, metadata) {
+        const { manifest } = yield* read();
         const { supported = [] } = yield* Option.match(Option.liftPredicate(metadata['file'], Predicate.isString), {
             onNone: () => Effect.succeed(manifest),
             onSome: (archive) => Manifest.extract(resolve(tree.root, archive)),

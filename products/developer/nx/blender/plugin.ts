@@ -6,8 +6,7 @@ import { createPlugin } from '@rasm/nx/plugin';
 import { run } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Predicate, Record, Schema, String, Struct } from 'effect';
 import which from 'which';
-import { Manifest } from '#/manifest';
-import { Pyproject } from '#/pyproject';
+import { Manifest, Pyproject } from '#/manifest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -32,6 +31,7 @@ class Options extends Schema.Opaque<Options>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const located = (dir: string, name: string) => posix.join(escapeGlob(dir), name);
 const locked = (workspace: string) => ['uv.lock', Pyproject.file].map((name) => paths.fileset(posix.join(workspace, name)));
 const help = (verb: string) => ({ command: `uv ${Manifest.builder.map(quoteShellArg).join(' ')} ${verb} --help`, example: {} });
 
@@ -45,7 +45,7 @@ const plugin = createPlugin({
     versionActions: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const fs = yield* FileSystem.FileSystem;
-        const { workspaceRoot, glob, relativize, exec, input, executor, nxExecutor, targetName, resolveOutput, publish, options } = context;
+        const { workspaceRoot, glob, relativize, exec, input, executor, nxExecutor, targetName, resolveOutput, publish, install, options } = context;
         const suiteDirs = new Map(
             missed.map((file) => {
                 const root = paths.normalizeRoot(posix.dirname(file));
@@ -54,9 +54,9 @@ const plugin = createPlugin({
             }),
         );
         const dirs = Array.dedupe([...missed.map((file) => paths.normalizeRoot(posix.dirname(file))), ...[...suiteDirs.values()].flat()]);
-        const [locks = [], ...globbed] = yield* glob(['**/uv.lock', ...dirs.map((dir) => posix.join(escapeGlob(dir), Pyproject.file)), ...dirs.map((dir) => posix.join(escapeGlob(dir), CASES))]);
-        const roots = locks.map((lock) => paths.normalizeRoot(posix.dirname(lock))).toSorted((left, right) => paths.ancestors(left).length - paths.ancestors(right).length);
-        const pyprojects = globbed.slice(0, dirs.length).flat();
+        const globs = ['**/uv.lock', ...Array.cartesianWith(dirs, [Pyproject.file, CASES], located)];
+        const found = new Map(Iterator.zip([globs, yield* glob(globs)]));
+        const roots = (found.get('**/uv.lock') ?? []).map((lock) => paths.normalizeRoot(posix.dirname(lock))).toSorted((left, right) => paths.ancestors(left).length - paths.ancestors(right).length);
         const [tools, listed, declaredNames] = yield* Effect.all(
             [
                 Effect.forEach(['uv', 'blender_ext.py'], (tool) => Effect.promise(() => which(tool, { nothrow: true }))),
@@ -73,12 +73,13 @@ const plugin = createPlugin({
                     { concurrency: 'unbounded' },
                 ),
                 Effect.forEach(
-                    pyprojects,
+                    dirs.flatMap((dir) => found.get(located(dir, Pyproject.file)) ?? []),
                     (file) =>
                         fs.readFileString(join(workspaceRoot, file)).pipe(
                             Effect.flatMap((text) => Pyproject.parse(text, file)),
                             Effect.map(({ project }) => project?.name),
                             Effect.orElseSucceed(() => undefined),
+                            Effect.map((name) => [paths.normalizeRoot(posix.dirname(file)), name] as const),
                         ),
                     { concurrency: 'unbounded' },
                 ),
@@ -87,29 +88,23 @@ const plugin = createPlugin({
         );
         const installed = tools.filter(Predicate.isNotNull);
         const members = new Map(listed.flat());
-        const cases = new Map(Array.zip(dirs, globbed.slice(dirs.length)));
-        const names = new Map(
-            Array.zip(
-                pyprojects.map((file) => paths.normalizeRoot(posix.dirname(file))),
-                declaredNames,
-            ),
-        );
+        const names = new Map(declaredNames);
+        const ownerOf = (dir: string) => members.get(dir) ?? paths.ancestorsOrSelf(dir).find((each) => roots.includes(each));
+        const packTarget = targetName('pack');
         return Effect.fnUntraced(function* (file: string) {
             const root = paths.normalizeRoot(posix.dirname(file));
             const declared = yield* Manifest.parse(yield* fs.readFileString(join(workspaceRoot, file)), file);
-            const isProbe = Array.isReadonlyArrayNonEmpty(cases.get(root) ?? []);
+            const isProbe = Array.isReadonlyArrayNonEmpty(found.get(located(root, CASES)) ?? []);
             const projectName = names.get(root) ?? declared.id;
-            const ownerOf = (dir: string) => members.get(dir) ?? paths.ancestorsOrSelf(dir).find((each) => roots.includes(each));
             const owner = ownerOf(root);
             const ownerRef = paths.projectAt(root);
-            const packTarget = targetName('pack');
             const platforms = declared.nodePlatforms;
             const source = input(root);
             const inputs = [source, `^${source}`, ...Array.fromNullishOr(owner).flatMap(locked), { runtime: Manifest.runtime }];
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             const suites = (dir: string, workspace: string, dependsOn: NonNullable<TargetConfiguration['dependsOn']>) =>
                 Array.fromNullishOr(options.testSupport).flatMap((testSupport) => {
-                    const present = Record.keys(MODES).filter((mode) => (cases.get(dir) ?? []).some((each) => posix.basename(each).startsWith(`${mode}_`)));
+                    const present = Record.keys(MODES).filter((mode) => (found.get(located(dir, CASES)) ?? []).some((each) => posix.basename(each).startsWith(`${mode}_`)));
                     return Record.toEntries(Array.groupBy(present, (mode) => MODES[mode].verb)).map(([verb, [mode, ...rest]]) => ({
                         verb,
                         standalone: true,
@@ -130,7 +125,7 @@ const plugin = createPlugin({
                     [root]: {
                         name: projectName,
                         ...(Array.isReadonlyArrayNonEmpty(platforms) && { metadata: { platforms } }),
-                        ...(!isProbe && { release: { version: { versionActionsOptions: { manifest: Manifest.file, storeUrl: options.storeUrl.href } } } }),
+                        ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href } } } }),
                         targets: [
                             {
                                 verb: 'pack',
@@ -141,7 +136,7 @@ const plugin = createPlugin({
                                     ...(names.has(root) && { dependsOn: [`^${targetName('build')}`] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, ...inputs],
                                     outputs: [paths.fileset(outputPath, '*.zip')],
-                                    options: { outputPath, manifest: file, ...(owner !== undefined && { workspace: owner }), ...(options.wheelStore !== undefined && { wheelStore: options.wheelStore }) },
+                                    options: { outputPath, ...(owner !== undefined && { workspace: owner }), ...(options.wheelStore !== undefined && { wheelStore: options.wheelStore }) },
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: help('build') },
                                 } satisfies TargetConfiguration,
                             },
@@ -160,16 +155,7 @@ const plugin = createPlugin({
                             ...(isProbe
                                 ? []
                                 : [
-                                      {
-                                          verb: 'install',
-                                          target: {
-                                              executor: executor('install'),
-                                              dependsOn: [packTarget],
-                                              inputs: [{ dependentTasksOutputFiles: ARCHIVE_OUTPUTS }],
-                                              options: { manifest: file },
-                                              metadata: { description: 'Installs the built archive through blender --command extension install-file', help: { command: 'blender --command extension install-file --help', example: {} } },
-                                          } satisfies TargetConfiguration,
-                                      },
+                                      install({ dependsOn: [packTarget], metadata: { description: 'Installs the built archive through blender --command extension install-file', help: { command: 'blender --command extension install-file --help', example: {} } } }),
                                       publish({
                                           dependsOn: [packTarget],
                                           files: [ARCHIVE_OUTPUTS],
@@ -190,7 +176,7 @@ const plugin = createPlugin({
                         ({ dir, targets }) => [dir, { name: names.get(dir) ?? `${declared.id}-tests`, implicitDependencies: [ownerRef], ...(Array.isReadonlyArrayNonEmpty(platforms) && { metadata: { platforms } }), targets }],
                     ),
                 },
-                sources: Array.dedupe([escapeGlob(file), '**/uv.lock', ...[root, ...roots].map((dir) => escapeGlob(posix.join(dir, Pyproject.file))), posix.join(escapeGlob(root), CASES), ...(suiteDirs.get(file) ?? []).flatMap((dir) => [posix.join(escapeGlob(dir), CASES), escapeGlob(posix.join(dir, Pyproject.file))])]),
+                sources: Array.dedupe([escapeGlob(file), '**/uv.lock', ...[root, ...roots].map((dir) => located(dir, Pyproject.file)), located(root, CASES), ...(suiteDirs.get(file) ?? []).flatMap((dir) => [located(dir, CASES), located(dir, Pyproject.file)])]),
                 installed,
             };
         });

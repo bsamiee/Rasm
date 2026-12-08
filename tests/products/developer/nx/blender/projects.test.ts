@@ -103,7 +103,7 @@ describe('@rasm/nx-blender project inference', () => {
             executor: '@rasm/nx-blender:pack',
             cache: true,
             dependsOn: ['^build'],
-            options: { manifest: 'products/apps/blender/darkroom/blender_manifest.toml', workspace: 'libs/python/blender' },
+            options: { workspace: 'libs/python/blender' },
         });
     });
 
@@ -336,7 +336,7 @@ describe('@rasm/nx-blender project inference', () => {
         expect(published.credentials).toStrictEqual(['CUSTOM_BLENDER_TOKEN']);
         expect(published.commands[0]).toContain('--variable %CUSTOM_BLENDER_TOKEN');
         expect(published.commands[0]).toContain('https://addons.example.test/api/v1/extensions/marker_tools/versions/upload/');
-        expect(node?.release?.version?.versionActionsOptions).toStrictEqual({ manifest: 'blender_manifest.toml', storeUrl: 'https://addons.example.test/' });
+        expect(node?.release?.version?.versionActionsOptions).toStrictEqual({ storeUrl: 'https://addons.example.test/' });
         expect(Struct.keys(node?.targets ?? {})).toContain('attach');
     });
 });

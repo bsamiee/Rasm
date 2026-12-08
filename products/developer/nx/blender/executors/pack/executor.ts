@@ -1,14 +1,13 @@
+import { fileURLToPath } from 'node:url';
 import { patch } from '@decimalturn/toml-patch';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import { executor } from '@rasm/nx/executor';
-import { paths } from '@rasm/nx/paths';
 import { run } from '@rasm/process/run';
-import { Array, Boolean, Config, Effect, FileSystem, Iterable, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Boolean, Config, Effect, FileSystem, Glob, Iterable, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { BlenderError } from '#/errors';
-import { Manifest } from '#/manifest';
-import { Pyproject } from '#/pyproject';
+import { Manifest, Pyproject } from '#/manifest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -45,24 +44,19 @@ const identifyWheel = (stem: string, tags: readonly string[] = [stem]) => {
 const packBlender = executor(
     Schema.Struct({
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative folder the archives are written to, each earlier archive of the extension in it removed first' }),
-        manifest: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to blender_manifest.toml of the extension' }),
         workspace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root' })),
         wheelStore: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory caching downloaded third-party wheels by SHA-256' })),
     }).annotate({
         description: 'Builds Blender extension archives from blender_manifest.toml via blender_ext.py, vendoring local workspace wheels and resolving per-platform registry wheels through uv',
     }),
-    function* ({ outputPath, manifest, workspace, wheelStore, __unparsed__ }, { files, project, projectGraph, root }) {
+    function* ({ outputPath, workspace, wheelStore, __unparsed__ }, { files, project, projectGraph, root }) {
         const [fs, path, cacheDir] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('CACHE_DIR'))]);
-        const [member, output] = [path.join(root, path.dirname(manifest)), path.resolve(root, outputPath)];
+        const [member, output, manifest] = [path.join(root, project.data.root), path.resolve(root, outputPath), path.join(project.data.root, Manifest.file)];
         const text = yield* fs.readFileString(path.join(root, manifest));
         const declared = yield* Manifest.parse(text, manifest);
         const split = Option.fromUndefinedOr(declared.platforms);
         yield* fs.makeDirectory(output, { recursive: true });
-        yield* Effect.forEach(
-            (yield* fs.readDirectory(output)).filter((entry) => entry.startsWith(`${declared.id}-`) && entry.endsWith('.zip')),
-            (stale) => fs.remove(path.join(output, stale)),
-            { concurrency: 'unbounded', discard: true },
-        );
+        yield* fs.glob(`${Glob.escape(declared.id)}-*.zip`, { root: output }).pipe(Effect.flatMap(Effect.forEach((stale) => fs.remove(path.join(output, stale)), { concurrency: 'unbounded', discard: true })));
         const pyproject = yield* fs.readFileString(path.join(member, Pyproject.file)).pipe(
             Effect.asSome,
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
@@ -70,8 +64,8 @@ const packBlender = executor(
         const sources = yield* Option.match(pyproject, {
             onNone: () => Effect.succeed([member]),
             onSome: Effect.fnUntraced(function* (pyprojectText) {
-                const table = yield* Pyproject.parse(pyprojectText, path.join(path.dirname(manifest), Pyproject.file));
-                const uv = (args: readonly string[], cwd = path.join(root, workspace ?? path.dirname(manifest))) => Effect.map(run(['uv', '--color', 'never', ...args], { cwd }), Struct.get('stdout'));
+                const table = yield* Pyproject.parse(pyprojectText, path.join(project.data.root, Pyproject.file));
+                const uv = (args: readonly string[], cwd = path.join(root, workspace ?? project.data.root)) => Effect.map(run(['uv', '--color', 'never', ...args], { cwd }), Struct.get('stdout'));
                 const pylock = ['export', '--locked', '--format', 'pylock.toml', '--project', '.', ...Array.fromNullishOr(table.project?.name).flatMap((name) => ['--package', name])];
                 const lock = (args: readonly string[]) => uv([...pylock, ...args]).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(Schema.decodeUnknownEffect(Locked)));
                 const selection = ['--no-default-groups', '--no-emit-project'];
@@ -86,11 +80,7 @@ const packBlender = executor(
                         .map((wheel) => [identifyWheel(path.basename(wheel.file, '.whl')), wheel]),
                 );
                 const owned = yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph));
-                yield* Effect.forEach(
-                    (owned[project.name] ?? []).map(({ file }) => ({ file, relative: path.relative(path.dirname(manifest), file) })).filter(({ relative }) => paths.isContained(relative)),
-                    ({ file, relative }) => Effect.flatMap(fs.realPath(path.join(root, file)), (from) => fs.copy(from, path.join(source, relative))),
-                    { concurrency: 'unbounded', discard: true },
-                );
+                yield* Effect.forEach(owned[project.name] ?? [], ({ file }) => Effect.flatMap(fs.realPath(path.join(root, file)), (from) => fs.copy(from, path.join(source, path.relative(project.data.root, file)))), { concurrency: 'unbounded', discard: true });
                 const upstream = Option.getOrElse(yield* Effect.catchNoSuchElement(files), Array.empty<string>)
                     .filter((file) => file.endsWith('.whl'))
                     .map((file) => path.resolve(root, file));
@@ -111,10 +101,7 @@ const packBlender = executor(
                     { concurrency: 'unbounded', discard: true },
                 );
                 const vendored = [...locals.flatMap(({ prebuilt }) => Option.toArray(prebuilt)), ...(yield* fs.glob('*.whl', { root: vendor })).map((wheel) => path.join(vendor, wheel))];
-                yield* path.fromFileUrl(new URL(import.meta.resolve('#/executors/pack/vendored.py'))).pipe(
-                    Effect.flatMap((script) => uv(['run', '--locked', '--script', script, source, ...vendored], root)),
-                    Effect.when(Effect.succeed(Array.isReadonlyArrayNonEmpty(vendored))),
-                );
+                yield* Effect.when(uv(['run', '--locked', '--script', fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py')), source, ...vendored], root), Effect.succeed(Array.isReadonlyArrayNonEmpty(vendored)));
                 const records = yield* Effect.forEach(
                     split.pipe(Option.getOrElse(() => Record.keys(PYTHON_PLATFORMS))),
                     Effect.fnUntraced(function* (platform) {

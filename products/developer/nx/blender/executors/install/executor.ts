@@ -12,13 +12,13 @@ const Status = Schema.Literals(['Installed', 'Reinstalled']);
 
 const installBlender = executor(
     Schema.Struct({
-        manifest: Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to blender_manifest.toml of the extension' }),
         blenderBin: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Path or executable name for Blender, defaulting to BLENDER_BIN or blender' })),
     }).annotate({
         description: 'Installs the packed Blender extension archive matching the host platform through blender --command extension install-file',
     }),
-    function* ({ manifest, blenderBin, __unparsed__ }, { files, project, root, targetName = 'install' }) {
+    function* ({ blenderBin, __unparsed__ }, { files, project, root, targetName = 'install' }) {
         const [fs, path, environment] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_BIN'))]);
+        const manifest = path.join(project.data.root, Manifest.file);
         const declared = yield* Manifest.parse(yield* fs.readFileString(path.resolve(root, manifest)), manifest);
         const binary = blenderBin ?? Option.getOrElse(environment, () => 'blender');
         const installed = Schema.is(Schema.TemplateLiteral(['STATUS ', Status, ' "', declared.id, '"']));

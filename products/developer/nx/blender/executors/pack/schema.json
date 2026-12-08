@@ -8,11 +8,6 @@
             "minLength": 1,
             "description": "Workspace-relative folder the archives are written to, each earlier archive of the extension in it removed first"
         },
-        "manifest": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Workspace-relative path to blender_manifest.toml of the extension"
-        },
         "workspace": {
             "type": "string",
             "minLength": 1,
@@ -35,7 +30,7 @@
             }
         }
     },
-    "required": ["outputPath", "manifest"],
+    "required": ["outputPath"],
     "additionalProperties": true,
     "description": "Builds Blender extension archives from blender_manifest.toml via blender_ext.py, vendoring local workspace wheels and resolving per-platform registry wheels through uv"
 }

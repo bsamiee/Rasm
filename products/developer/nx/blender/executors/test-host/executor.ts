@@ -11,6 +11,10 @@ import { Manifest } from '#/manifest';
 
 const Totals = Schema.Struct({ tests: Schema.FiniteFromString, skipped: Schema.FiniteFromString, failures: Schema.FiniteFromString, errors: Schema.FiniteFromString });
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const named = (nodes: Xml.Element['children'], name: string) => nodes.filter((node): node is Xml.Element => Predicate.isObject(node) && node.name === name);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testBlenderHost = executor(
@@ -60,37 +64,23 @@ const testBlenderHost = executor(
         yield* Effect.when(Console.log(output), Effect.succeed(String.isNonEmpty(output)));
         yield* fs.glob('*/result.json', { root: artifacts }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => BlenderError.of({ _tag: 'Missing', path: path.join(artifacts, '*', 'result.json') }, subject)()));
         const undecodable = BlenderError.of({ _tag: 'Undecodable' }, report);
-        const events = yield* fs.readFileString(report).pipe(
+        const [suite] = yield* fs.readFileString(report).pipe(
             Effect.catchReason('PlatformError', 'NotFound', (cause) => cause.pipe(BlenderError.of({ _tag: 'Missing', path: report }, subject), Effect.fail)),
-            Effect.flatMap((text) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.runCollect, Effect.mapError(undecodable))),
-        );
-        const [suite] = yield* Effect.forEach([['testsuites', 'testsuite'], ['testsuite']], (selector) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.elements(selector)), Stream.runCollect)).pipe(
-            Effect.mapBoth({ onFailure: undecodable, onSuccess: Array.flatten }),
+            Effect.flatMap((text) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['*'])), Stream.runCollect, Effect.mapError(undecodable))),
+            Effect.map(Array.flatMap((top) => named(top.name === 'testsuites' ? top.children : [top], 'testsuite'))),
             Effect.filterOrFail(Predicate.isTupleOf(1), () => undecodable()),
         );
-        yield* Schema.decodeUnknownEffect(Totals)(suite.attributes).pipe(
-            Effect.mapError(undecodable),
-            Effect.filterOrFail(
-                ({ skipped, failures, errors }) => skipped === 0 && failures === 0 && errors === 0,
-                ({ skipped, failures, errors }) => BlenderError.of({ _tag: 'Failed', skipped, failures, errors }, report)(),
-            ),
-            Effect.map(({ tests }) => ({
-                tests,
-                actual: suite.children
-                    .filter((child): child is Xml.Element => Predicate.isObject(child) && child.name === 'testcase')
-                    .map(({ attributes: { name = '' } }) =>
-                        Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.String, '[', Schema.String, ']']))(name).pipe(
-                            Option.map((parts) => parts[2]),
-                            Option.getOrElse(() => name),
-                        ),
-                    )
-                    .toSorted(),
-            })),
-            Effect.filterOrFail(
-                ({ tests, actual }) => tests === expected.length && Array.makeEquivalence(String.Equivalence)(actual, expected),
-                ({ actual }) => BlenderError.of({ _tag: 'Mismatch', expected: expected.join(', '), actual: actual.join(', ') }, report)(),
-            ),
-        );
+        const { tests, skipped, failures, errors } = yield* Schema.decodeUnknownEffect(Totals)(suite.attributes).pipe(Effect.mapError(undecodable));
+        yield* Effect.when(BlenderError.of({ _tag: 'Failed', skipped, failures, errors }, report)(), Effect.succeed([skipped, failures, errors].some((count) => count !== 0)));
+        const actual = named(suite.children, 'testcase')
+            .map(({ attributes: { name = '' } }) =>
+                Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.String, '[', Schema.String, ']']))(name).pipe(
+                    Option.map((parts) => parts[2]),
+                    Option.getOrElse(() => name),
+                ),
+            )
+            .toSorted();
+        yield* Effect.when(BlenderError.of({ _tag: 'Mismatch', expected: expected.join(', '), actual: actual.join(', ') }, report)(), Effect.succeed(tests !== expected.length || !Array.makeEquivalence(String.Equivalence)(actual, expected)));
     },
 );
 

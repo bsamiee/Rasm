@@ -3,11 +3,6 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "manifest": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Workspace-relative path to blender_manifest.toml of the extension"
-        },
         "blenderBin": {
             "type": "string",
             "minLength": 1,
@@ -25,7 +20,6 @@
             }
         }
     },
-    "required": ["manifest"],
     "additionalProperties": true,
     "description": "Installs the packed Blender extension archive matching the host platform through blender --command extension install-file"
 }
