@@ -20,6 +20,7 @@
     "exports": {
         "./box": "./box.ts",
         "./errors": "./errors.ts",
+        "./hatch": "./hatch.ts",
         "./intersection": "./intersection.ts",
         "./length": "./length.ts",
         "./measure": "./measure.ts",
@@ -41,6 +42,7 @@
         "exports": {
             "./box": "./dist/box.js",
             "./errors": "./dist/errors.js",
+            "./hatch": "./dist/hatch.js",
             "./intersection": "./dist/intersection.js",
             "./length": "./dist/length.js",
             "./measure": "./dist/measure.js",
