@@ -2,7 +2,6 @@ import { Array, Effect, Number, Option, Record, Schema, Struct } from 'effect';
 import { TypographyError } from '#/errors';
 import { CharacterSets } from '#/font/character-sets';
 import type { Face } from '#/font/face';
-import { Variations } from '#/font/variations';
 import { CharacterStyle } from '#/style/character';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -13,7 +12,7 @@ class FontFallback extends Schema.Class<FontFallback, { readonly brand: unique s
     ...Struct.Record(['ascentOverride', 'descentOverride', 'lineGapOverride'], Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
 }) {
     static readonly of = Effect.fn('FontFallback.of')(function* (web: Face, local: Face, { language, text, size }: { readonly language: string; readonly text?: string; readonly size: number }) {
-        const [{ ShapedText }, style] = yield* Effect.all([Effect.promise(() => import('#/shaping/shaped-text')), Effect.mapError(CharacterStyle.makeEffect({ language: Option.some(language), size }), TypographyError.unsupported(`language ${language}`))], { concurrency: 'unbounded' });
+        const [{ ShapedText }, { Variations }, style] = yield* Effect.all([Effect.promise(() => import('#/shaping/shaped-text')), Effect.promise(() => import('#/font/variations')), Effect.mapError(CharacterStyle.makeEffect({ language: Option.some(language), size }), TypographyError.unsupported(`language ${language}`))], { concurrency: 'unbounded' });
         const sample = yield* Option.match(Option.fromUndefinedOr(text), {
             onSome: Effect.succeed,
             onNone: () =>
