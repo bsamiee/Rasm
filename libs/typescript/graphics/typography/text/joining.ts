@@ -15,7 +15,7 @@ const closeJoin = ({ offset, open }: { readonly offset: number; readonly open: O
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ArabicJoins = {
+const Joining = {
     Group: Schema.String.annotate({ description: 'ICU joining group (Beh, FarsiYeh)' }).pipe(
         Schema.decodeTo(Schema.instanceOf(JoiningGroup), {
             decode: SchemaGetter.transformEffect((name: string, options) => Option.fromNullishOr(JoiningGroup.tryFromStr(name)).pipe(Effect.fromOption(() => new SchemaIssue.InvalidValue({ expected: 'an ICU joining group' }, name, options)))),
@@ -41,4 +41,4 @@ const ArabicJoins = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ArabicJoins };
+export { Joining };

@@ -1,6 +1,6 @@
 import { Array, Effect, Number, Option, Order, Record, Result, Struct, UndefinedOr } from 'effect';
-import type { ScriptKerning } from '#/script-families/kerning';
-import { Profile } from '#/shaping/profile';
+import { Profile } from '#/kerning/profile';
+import type { ScriptKerning } from '#/kerning/rules';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Span } from '#/text/span';
 
@@ -62,7 +62,7 @@ const sweep = (sides: Map<number, readonly OffsetRow[]>, partners: ReadonlyMap<n
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const LatinKerning: ScriptKerning = {
+const LetterKerning: ScriptKerning = {
     units: Span.graphemes,
     separators: /^$/u,
     calibrate: (face) =>
@@ -178,4 +178,4 @@ const LatinKerning: ScriptKerning = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { LatinKerning };
+export { LetterKerning };

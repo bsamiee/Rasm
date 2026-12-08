@@ -2,11 +2,11 @@ import { Array, Data, Effect, Equal, Option, Order, Record, Result, Schema, Stre
 import { Feature } from 'harfbuzzjs';
 import type { Justification } from '#/composition/justification';
 import type { Face } from '#/font/face';
-import { ScriptKerning } from '#/script-families/kerning';
-import { Joining } from '#/script-families/perso-arabic/joining';
-import { BidiInfo } from '#/shaping/bidi';
-import { Profile } from '#/shaping/profile';
+import { JoinKerning } from '#/kerning/joins';
+import { Profile } from '#/kerning/profile';
+import { ScriptKerning } from '#/kerning/rules';
 import { ShapedText } from '#/shaping/shaped-text';
+import { BidiInfo } from '#/text/bidi';
 import { Direction } from '#/text/direction';
 import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';
@@ -27,8 +27,8 @@ const CALIBRATIONS = new WeakMap<Face, Map<ScriptFamily, Calibration>>();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('Kerning')({
-    joins: Joining.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed(Joining.make({})))),
+class OpticalKerning extends Schema.Class<OpticalKerning, { readonly brand: unique symbol }>('OpticalKerning')({
+    joins: JoinKerning.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed(JoinKerning.make({})))),
 }) {
     kerns(text: string, runs: Array.NonEmptyReadonlyArray<Run>) {
         return Stream.suspend(() => {
@@ -45,7 +45,7 @@ class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('
         });
     }
 }
-class Session extends Data.Class<{ readonly text: string; readonly runs: Array.NonEmptyReadonlyArray<Run>; readonly settings: Kerning }> {
+class Session extends Data.Class<{ readonly text: string; readonly runs: Array.NonEmptyReadonlyArray<Run>; readonly settings: OpticalKerning }> {
     readonly #bidi = new Map<Direction | undefined, BidiInfo>();
     readonly #rewrites = new Map<number, ReturnType<TextStyle['formatDigits']>>();
     readonly #visuals = new Map<BidiInfo, { readonly order: readonly number[]; readonly position: ReadonlyMap<number, number>; readonly nearest: Record<'left' | 'right', readonly Option.Option<OwnedAt>[]> }>();
@@ -208,4 +208,4 @@ const familyOf = (preceding: Placed, following: Placed, separator: string) =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Kerning };
+export { OpticalKerning };

@@ -1,7 +1,7 @@
 import { Array, Function, Option, Result, Schema, Struct } from 'effect';
 import { Justification } from '#/composition/justification';
-import { BidiInfo } from '#/shaping/bidi';
 import { ShapedText } from '#/shaping/shaped-text';
+import { BidiInfo } from '#/text/bidi';
 import { Direction } from '#/text/direction';
 import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';

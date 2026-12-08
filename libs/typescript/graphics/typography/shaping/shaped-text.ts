@@ -2,7 +2,7 @@ import { Array, Effect, Function, Number, Option, Order, Record, Result, Schema,
 import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, type GlyphPosition, otTagToLanguage, otTagToScript, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Tag } from '#/font/tag';
-import { BidiInfo } from '#/shaping/bidi';
+import { BidiInfo } from '#/text/bidi';
 import { Span } from '#/text/span';
 import { TextStyle } from '#/text/style';
 

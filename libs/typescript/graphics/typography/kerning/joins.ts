@@ -1,10 +1,10 @@
 import { Array, Effect, Function, Option, Order, Result, Schema, Struct } from 'effect';
 import { CodePointMapData8, JoiningType } from 'icu';
 import { TypographyError } from '#/errors';
-import type { ScriptKerning } from '#/script-families/kerning';
-import { ArabicJoins } from '#/script-families/perso-arabic/joins';
-import { Profile } from '#/shaping/profile';
+import { Profile } from '#/kerning/profile';
+import type { ScriptKerning } from '#/kerning/rules';
 import { ShapedText } from '#/shaping/shaped-text';
+import { Joining } from '#/text/joining';
 import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';
 
@@ -24,11 +24,11 @@ const Boundary = Schema.Struct({
     .check(Schema.makeFilter(({ top, foot }) => Option.match(Option.all([top, foot]), { onNone: () => true, onSome: ([upper, lower]) => lower < upper }), { expected: 'foot < top' }));
 const Rule = Schema.Struct({
     side: Schema.Literals(['following', 'preceding']).annotate({ description: 'Letters groups match: first two of following join or last of preceding join' }),
-    groups: Schema.Array(ArabicJoins.Group),
+    groups: Schema.Array(Joining.Group),
     boundary: Boundary.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed(Boundary.make({})))),
     correction: Schema.Finite.annotate({ description: 'Em join closes past its boundary, negative leaves a gap' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
 });
-class Joining extends Schema.Class<Joining, { readonly brand: unique symbol }>('Joining')(
+class JoinKerning extends Schema.Class<JoinKerning, { readonly brand: unique symbol }>('JoinKerning')(
     Schema.Struct({
         rows: Schema.Array(Rule).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
         fallback: Rule.mapFields(Struct.omit(['side', 'groups'])).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({ boundary: Boundary.make({}), correction: 0 }))),
@@ -39,7 +39,7 @@ class Joining extends Schema.Class<Joining, { readonly brand: unique symbol }>('
 ) {
     static readonly kerning: ScriptKerning = {
         units: (text, word) =>
-            Array.window([word.start, ...ArabicJoins.find(text, word).flatMap((join) => [join.start, join.end]), word.end], 2)
+            Array.window([word.start, ...Joining.find(text, word).flatMap((join) => [join.start, join.end]), word.end], 2)
                 .map(([start, end]) => Span.make({ start, end }))
                 .filter((span, at) => at % 2 === 1 || LONE_PUNCTUATION.test(span.slice(text))),
         separators: /^[\p{Zs}\u{200C}]?$/u,
@@ -52,7 +52,7 @@ class Joining extends Schema.Class<Joining, { readonly brand: unique symbol }>('
     kern({ text, preceding, following, left, right, side, stated, scale }: Parameters<Effect.Success<ReturnType<ScriptKerning['calibrate']>>['kern']>[0]) {
         return Option.liftPredicate(following.span.slice(text), (unit) => !LONE_PUNCTUATION.test(unit)).pipe(
             Option.flatMap(() => {
-                const named = { following: new Set(Array.take(ArabicJoins.groups(text.slice(following.span.start, following.word.end)), 2).map(Struct.get('group'))), preceding: new Set(Array.takeRight(ArabicJoins.groups(preceding.span.slice(text)), 1).map(Struct.get('group'))) };
+                const named = { following: new Set(Array.take(Joining.groups(text.slice(following.span.start, following.word.end)), 2).map(Struct.get('group'))), preceding: new Set(Array.takeRight(Joining.groups(preceding.span.slice(text)), 1).map(Struct.get('group'))) };
                 const { boundary, correction } = Array.findFirst(this.rows, (row) => !named[row.side].isDisjointFrom(new Set(row.groups))).pipe(Option.getOrElse(() => this.fallback));
                 const { ascender, descender } = preceding.face.metrics.extents.horizontal;
                 const limit = { slant: boundary.slant * scale, top: Option.getOrElse(boundary.top, () => ascender) * scale, foot: Option.getOrElse(boundary.foot, () => descender) * scale };
@@ -85,4 +85,4 @@ const joiningLetters = Function.memoize((type: JoiningType) =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Joining };
+export { JoinKerning };

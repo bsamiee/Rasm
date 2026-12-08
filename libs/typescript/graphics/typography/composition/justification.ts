@@ -1,8 +1,8 @@
 import { Array, Data, Function, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
 import { Feature, type Font } from 'harfbuzzjs';
+import { Kashida } from '#/composition/kashida';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
-import { KashidaJustification } from '#/script-families/perso-arabic/kashida';
 import { ShapedText } from '#/shaping/shaped-text';
 import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';
@@ -22,7 +22,7 @@ interface Item {
 const WORD_SPACE = /^[\u{20}\u{A0}]$/u;
 const SPACE_SEPARATOR = /^\p{Zs}$/u;
 const BY_SPAN_START = Order.mapInput(Order.Number, (span: Span) => span.start);
-const SCRIPTS = { latin: undefined, 'perso-arabic': KashidaJustification } as const satisfies Record<ScriptFamily, unknown>;
+const SCRIPTS = { latin: undefined, 'perso-arabic': Kashida } as const satisfies Record<ScriptFamily, unknown>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

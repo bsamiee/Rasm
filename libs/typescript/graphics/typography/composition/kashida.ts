@@ -4,9 +4,9 @@ import type { JoiningGroup } from 'icu';
 import type { Justification } from '#/composition/justification';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
-import { ArabicJoins } from '#/script-families/perso-arabic/joins';
-import { Profile } from '#/shaping/profile';
+import { Profile } from '#/kerning/profile';
 import { ShapedText } from '#/shaping/shaped-text';
+import { Joining } from '#/text/joining';
 import { ScriptFamily } from '#/text/script-family';
 import { Span } from '#/text/span';
 import { TextStyle } from '#/text/style';
@@ -58,7 +58,7 @@ const eligible = (justification: Justification, { places }: Pick<Elongation, 'pl
     );
     const rows = places.filter((row) => row.stage === (Option.isNone(rank) ? 'text' : 'line'));
     return Span.words(shaped.text)
-        .flatMap((word) => ArabicJoins.find(shaped.text, word).map((join) => ({ word, join, letters: ArabicJoins.groups(join.slice(shaped.text)) })))
+        .flatMap((word) => Joining.find(shaped.text, word).map((join) => ({ word, join, letters: Joining.groups(join.slice(shaped.text)) })))
         .flatMap(({ word, join, letters }) =>
             Array.window(letters, 2).flatMap(([before, after], at) => {
                 const next = Option.map(Array.get(letters, at + 2), Struct.get('group'));
@@ -149,8 +149,8 @@ const elongate = (justification: Justification, elongation: Elongation, { cluste
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const KashidaJustification = {
-    joins: (text: string) => Span.words(text).flatMap((word) => ArabicJoins.find(text, word)),
+const Kashida = {
+    joins: (text: string) => Span.words(text).flatMap((word) => Joining.find(text, word)),
     isSupported: (face: Face, text: string) => {
         const families = Span.words(text).map((word) => ScriptFamily.of(word.slice(text)));
         return Option.isSome(tatweelAdvance(face)) || face.layout.substitutions.has(Layout.justificationAlternates) || (Array.isReadonlyArrayNonEmpty(families) && families.every((family) => Option.contains(family, 'latin')));
@@ -202,4 +202,4 @@ const KashidaJustification = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { KashidaJustification };
+export { Kashida };
