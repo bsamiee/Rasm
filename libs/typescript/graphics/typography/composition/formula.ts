@@ -6,7 +6,6 @@ import { TypographyError } from '#/errors';
 import type { MathTable } from '#/font/math';
 import { ShapedText } from '#/shaping/shaped-text';
 import { CharacterStyle } from '#/style/character';
-import { ParagraphStyle } from '#/style/paragraph';
 import type { Direction } from '#/text/direction';
 import { Span } from '#/text/span';
 import { TextTransform } from '#/text/transform';
@@ -56,7 +55,6 @@ type Laid = { readonly width: number; readonly ascent: number; readonly descent:
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PROSE = ParagraphStyle.make({});
 const OVERLAYS = new Set(['̸', '⃒']);
 const STYLES = {
     normal: {
@@ -188,7 +186,7 @@ const assemble = (scope: Scope, parts: readonly { readonly laid: Laid; readonly 
     };
 };
 const token = (scope: Scope, text: string, transform: CharacterStyle['transform']): Laid => {
-    const mapped = TextTransform.of(text, [{ span: Span.of(text), style: { transform, language: scope.style.language } }], PROSE).text;
+    const mapped = TextTransform.of(text, [{ span: Span.of(text), style: { transform, language: scope.style.language } }]).text;
     const shaped = ShapedText.of(scope.table.face, ShapedText.Run.make({ text: mapped, direction: Option.liftPredicate(scope.direction, () => [...mapped].length === 1) }), CharacterStyle.make({ ...scope.style, size: scope.size, direction: Option.none() }));
     const [, glyphs] = Array.mapAccum(shaped.glyphs, 0, (pen, { glyph, xAdvance, xOffset, yOffset }) => [pen + xAdvance, { glyph, x: pen + xOffset, y: yOffset, size: scope.size }] as const);
     const ink = Option.getOrElse(shaped.extents(), () => Box.zero);

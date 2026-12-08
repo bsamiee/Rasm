@@ -115,7 +115,6 @@ class Paragraph extends Data.Class<{
         const transformed = TextTransform.of(
             spaced.text,
             runs.filter(Styled.$is('Text')).map(({ span, style: character }) => ({ span: Span.make({ start: spaced.offset(span.start), end: spaced.offset(span.end) }), style: character })),
-            style,
         );
         const shifted = flow(spaced.offset, transformed.offset);
         const digits = tiled(
