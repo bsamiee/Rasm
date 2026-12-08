@@ -4,16 +4,14 @@ import { join } from 'node:path';
 import rust from '@rasm/nx-rust';
 import { cargo } from '@rasm/nx-rust/executors/cargo';
 import { releasePublish } from '@rasm/nx/executors/release-publish';
-import * as NxTesting from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { rustPackage, toolchain } from '#/fixtures';
+import { test } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const crates = {
-    ...toolchain,
     'rust/Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n',
     'rust/crates/kit/Cargo.toml': '[package]\nname = "kit"\nversion = "0.1.0"\nedition = "2024"\ndescription = "Doubles"\nlicense = "MIT"\nrepository = "https://example.com/fixture"\n',
     'rust/crates/kit/src/lib.rs': 'pub fn double(value: u32) -> u32 {\n    value * 2\n}\n',
@@ -38,22 +36,23 @@ const PUBLISHED = 'publish --package app --locked';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = NxTesting.it.extend('tagged', ({ workspace }) => async (tags: readonly string[], status: number, written: Readonly<Record<string, string>> = {}) => {
-    workspace
-        .install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx-rust/package.json'))
-        .write({ ...crates, ...written, '.gitignore': '.bin\n*.txt\nnode_modules\n', 'nx.json': JSON.stringify({ release: { projects: ['*'], projectsRelationship: 'independent' } }) })
-        .committed(...tags);
-    const graph = await workspace.graph(rust);
-    Workspace.prependPath(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
-    vi.stubGlobal('fetch', (url: string | URL) => Promise.resolve(String(url) === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status }) : new Response(null, { status: 404 })));
-    vi.stubEnv('CARGO_REGISTRY_TOKEN', 'token');
-    await workspace.execute(releasePublish, { graph, project: 'app', target: 'nx-release-publish' });
-    return existsSync(join(workspace.root, 'cargo.txt')) ? readFileSync(join(workspace.root, 'cargo.txt'), 'utf-8').trim().split('\n') : [];
-});
+const it = test.extend('tagged', ({ workspace }) =>
+    async (tags: readonly string[], status: number, written: Readonly<Record<string, string>> = {}) => {
+        workspace
+            .install(import.meta.resolve('nx/package.json'))
+            .write({ ...crates, ...written, '.gitignore': '.bin\n*.txt\nnode_modules\n', 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }' })
+            .committed(...tags);
+        const graph = await workspace.graph(rust);
+        Workspace.prependPath(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
+        vi.stubGlobal('fetch', (url: string | URL) => Promise.resolve(String(url) === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status }) : new Response(null, { status: 404 })));
+        vi.stubEnv('CARGO_REGISTRY_TOKEN', 'token');
+        await workspace.execute(releasePublish, { graph, project: 'app', target: 'nx-release-publish' });
+        return existsSync(join(workspace.root, 'cargo.txt')) ? readFileSync(join(workspace.root, 'cargo.txt'), 'utf-8').trim().split('\n') : [];
+    });
 
 describe('pack', () => {
     it('packs a crate depending on another workspace crate into the archive its outputs name, holding its manifest and sources, and infers attach', async ({ workspace }) => {
-        const graph = await workspace.install(rustPackage).write(crates).graph(rust);
+        const graph = await workspace.write(crates).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile'], { cwd: join(workspace.root, 'rust') }));
 
         const { success } = await workspace.execute(cargo, { graph, project: 'app', target: 'pack' });
@@ -108,11 +107,11 @@ describe('nx-release-publish', () => {
         const urls: string[] = [];
         const custom = '[package]\nname = "app"\nversion = "0.2.0"\nedition = "2024"\ndescription = "Prints"\nlicense = "MIT"\nrepository = "https://example.com/fixture"\npublish = ["private"]\n\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n';
         workspace
-            .install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx-rust/package.json'))
+            .install(import.meta.resolve('nx/package.json'))
             .write({
                 ...crates,
                 '.gitignore': '.bin\n*.txt\nnode_modules\n',
-                'nx.json': JSON.stringify({ release: { projects: ['*'], projectsRelationship: 'independent' } }),
+                'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }',
                 'rust/.cargo/config.toml': '[registries.private]\nindex = "sparse+https://registry.example.com/api/index"\n',
                 'rust/crates/app/Cargo.toml': custom,
             })

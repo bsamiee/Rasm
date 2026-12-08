@@ -3,14 +3,12 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import rust from '@rasm/nx-rust';
 import { cargo } from '@rasm/nx-rust/executors/cargo';
-import { it } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
-import { rustPackage, toolchain } from '#/fixtures';
+import { test } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const crates = {
-    ...toolchain,
     'rust/Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n',
     'rust/crates/kit/Cargo.toml': '[package]\nname = "kit"\nversion = "0.1.0"\nedition = "2024"\n',
     'rust/crates/kit/src/lib.rs':
@@ -21,10 +19,9 @@ const crates = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('test', () => {
-    it('runs both nextest and documentation tests inside one folded test target', async ({ workspace }) => {
+describe('test target', () => {
+    test('runs both nextest and documentation tests inside one folded test target', async ({ workspace }) => {
         const graph = await workspace
-            .install(rustPackage)
             .write({
                 ...crates,
                 'rust/.config/nextest.toml': '[profile.default]\nfail-fast = false\n',
@@ -37,9 +34,8 @@ describe('test', () => {
         expect([success, existsSync(join(workspace.root, 'rust/crates/kit/unit-ran')), existsSync(join(workspace.root, 'rust/crates/kit/doc-ran'))]).toStrictEqual([true, true, true]);
     });
 
-    it('runs only documentation tests when a crate disables unit tests and keeps doctests enabled', async ({ workspace }) => {
+    test('runs only documentation tests when a crate disables unit tests and keeps doctests enabled', async ({ workspace }) => {
         const graph = await workspace
-            .install(rustPackage)
             .write({
                 ...crates,
                 'rust/.config/nextest.toml': '[profile.default]\nfail-fast = false\n',

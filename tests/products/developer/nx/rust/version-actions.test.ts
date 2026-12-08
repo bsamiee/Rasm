@@ -6,11 +6,10 @@ import { DependencyType, type NxJsonConfiguration, type ProjectGraph, type Tree 
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import rust from '@rasm/nx-rust';
 import RustVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-rust/version-actions';
-import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
 import { Arbitrary, Effect, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
-import { toolchain } from '#/fixtures';
+import { test } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -35,28 +34,6 @@ const written = (files: Readonly<Record<string, string>>) => {
     return tree;
 };
 
-const requiring = (padding: string, comment: string) =>
-    [
-        '[package]',
-        'name = "my-lib"',
-        'version = "1.0.0"',
-        'edition = "2024"',
-        '',
-        '[dependencies]',
-        `dependency${padding}= { path = "../dependency", version = "1.0.0" }${comment}`,
-        `renamed${padding}= { package = "dependency", path = "../dependency", version = "1.0.0" }`,
-        `serde${padding}= "1.0.0"${comment}`,
-        '',
-        '[dev-dependencies.tabled]',
-        'package = "dependency"',
-        'path    = "../dependency"',
-        'version = "1.0.0"',
-        '',
-        "[target.'cfg(unix)'.build-dependencies]",
-        `dependency${padding}= { path = "../dependency", version = "1.0.0" }`,
-        '',
-    ].join('\n');
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('requirement edits', () => {
@@ -64,7 +41,26 @@ describe('requirement edits', () => {
         'moves only the version literal of each requirement on the released crate, whatever its spacing and comments',
         { padding: Schema.Literals([' ', '  ', '    ']), comment: Schema.Union([Schema.Literal(''), Schema.String.check(Schema.isPattern(/^ # [a-z ]{0,12}$/u))]) },
         Effect.fnUntraced(function* ({ padding, comment }) {
-            const before = requiring(padding, comment);
+            const before = [
+                '[package]',
+                'name = "my-lib"',
+                'version = "1.0.0"',
+                'edition = "2024"',
+                '',
+                '[dependencies]',
+                `dependency${padding}= { path = "../dependency", version = "1.0.0" }${comment}`,
+                `renamed${padding}= { package = "dependency", path = "../dependency", version = "1.0.0" }`,
+                `serde${padding}= "1.0.0"${comment}`,
+                '',
+                '[dev-dependencies.tabled]',
+                'package = "dependency"',
+                'path    = "../dependency"',
+                'version = "1.0.0"',
+                '',
+                "[target.'cfg(unix)'.build-dependencies]",
+                `dependency${padding}= { path = "../dependency", version = "1.0.0" }`,
+                '',
+            ].join('\n');
             const tree = written({ 'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n', 'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\n', [MANIFEST]: before });
             const actions = yield* Effect.promise(() => actioned(tree, 'my-lib', { preserveMatchingDependencyRanges: false }));
 
@@ -76,7 +72,7 @@ describe('requirement edits', () => {
         { arbitrary: { size: 15 } },
     );
 
-    it('includes a renamed inherited crate in release and updates the workspace row selected by its alias', async ({ workspace }) => {
+    test('includes a renamed inherited crate in release and updates the workspace row selected by its alias', async ({ workspace }) => {
         const member = '[package]\nname = "my-lib"\nversion = "1.0.0"\nedition = "2024"\n\n[package.metadata.nx]\nimplicitDependencies = ["unrelated"]\n\n[target.\'cfg(unix)\'.dependencies]\nchosen.workspace = true\n';
         const shared = '[workspace]\nmembers = ["packages/*"]\nresolver = "3"\n\n[workspace.dependencies]\nunused = { package = "dependency", path = "packages/dependency", version = "~1.0.0" }\nchosen = { package = "dependency", path = "packages/dependency", version = "^1.0.0" }\n';
         const manifests = {
@@ -100,7 +96,7 @@ describe('requirement edits', () => {
 });
 
 describe('preserveMatchingDependencyRanges', () => {
-    it('preserves satisfied bare and caret ranges, throws on excluded ranges, and always rewrites exact requirements', async () => {
+    test('preserves satisfied bare and caret ranges, throws on excluded ranges, and always rewrites exact requirements', async () => {
         const manifestText = ['[package]', 'name = "my-lib"', 'version = "1.0.0"', '', '[dependencies]', 'dependency = { path = "../dependency", version = "1.0.0" }', 'pinned = { package = "dependency", path = "../dependency", version = "=1.0.0" }', ''].join('\n');
         const tree = written({
             'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n',
@@ -115,7 +111,7 @@ describe('preserveMatchingDependencyRanges', () => {
         await expect(actions.updateProjectDependencies(tree, graph, { dependency: '2.0.0' })).rejects.toThrow(/preserveMatchingDependencyRanges.*outside the current range/u);
     });
 
-    it('honors the array form across dependencies, devDependencies, optionalDependencies, and inherited workspace dependencies', async () => {
+    test('honors the array form across dependencies, devDependencies, optionalDependencies, and inherited workspace dependencies', async () => {
         const member = [
             '[package]',
             'name = "my-lib"',
@@ -144,7 +140,7 @@ describe('preserveMatchingDependencyRanges', () => {
         await expect(actions.updateProjectDependencies(tree, graph, { dependency: '2.0.0' })).rejects.toThrow(/preserveMatchingDependencyRanges/u);
     });
 
-    it('keeps [workspace.dependencies] ranges intact during updateProjectVersion so dependent checks honor preserveMatchingDependencyRanges', async () => {
+    test('keeps [workspace.dependencies] ranges intact during updateProjectVersion so dependent checks honor preserveMatchingDependencyRanges', async () => {
         const rootManifest = '[workspace]\nmembers = ["packages/*"]\n\n[workspace.dependencies]\ndependency = { path = "packages/dependency", version = "^1.0.0" }\n';
         const depManifest = '[package]\nname = "dependency"\nversion = "1.0.0"\n';
         const appManifest = '[package]\nname = "my-lib"\nversion = "1.0.0"\n\n[dependencies]\ndependency.workspace = true\n';
@@ -186,7 +182,7 @@ describe('package versions', () => {
         }),
     );
 
-    it('reads the version a crate inherits from the workspace manifest, and refuses an independent release group for it', async () => {
+    test('reads the version a crate inherits from the workspace manifest, and refuses an independent release group for it', async () => {
         const tree = written({ 'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n\n[workspace.package]\nversion = "3.2.1"\n', [MANIFEST]: '[package]\nname = "my-lib"\nversion.workspace = true\n' });
         const actions = await actioned(tree);
 
@@ -196,8 +192,8 @@ describe('package versions', () => {
 });
 
 describe('lock refresh', () => {
-    it('brings Cargo.lock in line with updated manifests via updateLocks', async ({ workspace }) => {
-        workspace.write({ ...toolchain, 'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["packages/*"]\n', [MANIFEST]: '[package]\nname = "my-lib"\nversion = "1.0.0"\nedition = "2024"\n', 'packages/my-lib/src/lib.rs': '' });
+    test('brings Cargo.lock in line with updated manifests via updateLocks', async ({ workspace }) => {
+        workspace.write({ 'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["packages/*"]\n', [MANIFEST]: '[package]\nname = "my-lib"\nversion = "1.0.0"\nedition = "2024"\n', 'packages/my-lib/src/lib.rs': '' });
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         workspace.write({ [MANIFEST]: '[package]\nname = "my-lib"\nversion = "1.1.0"\nedition = "2024"\n' });
 

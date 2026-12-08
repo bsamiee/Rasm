@@ -4,17 +4,15 @@ import { join } from 'node:path';
 import { stdout } from 'node:process';
 import rust from '@rasm/nx-rust';
 import { cargo } from '@rasm/nx-rust/executors/cargo';
-import { it } from '@rasm/testing/nx';
 import { Workspace } from '@rasm/testing/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { rustPackage, shared, toolchain } from '#/fixtures';
+import { test } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const UNIFIED = '[unstable]\nfeature-unification = true\n\n[resolver]\nfeature-unification = "workspace"\n';
 const crates = {
-    ...toolchain,
     'Cargo.toml': '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n',
     '.config/nextest.toml': '[profile.default]\nfail-fast = false\n',
     '.cargo/config.toml': UNIFIED,
@@ -26,14 +24,13 @@ const crates = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ran = (test: string) => `#[test]\nfn ${test}() {\n    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();\n    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/ran"), at.to_string()).unwrap();\n}\n`;
+const ran = (name: string) => `#[test]\nfn ${name}() {\n    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();\n    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/ran"), at.to_string()).unwrap();\n}\n`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('cargo batch', () => {
-    it('fails the crate that does not compile with its own diagnostic, and skips the dependent whose own build succeeds beside it', async ({ workspace }) => {
+    test('fails the crate that does not compile with its own diagnostic, and skips the dependent whose own build succeeds beside it', async ({ workspace }) => {
         const graph = await workspace
-            .install(rustPackage)
             .write({
                 ...crates,
                 'crates/app/Cargo.toml': '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2024"\n\n[dev-dependencies]\ntwo = { path = "../two", version = "0.1.0" }\n',
@@ -49,14 +46,11 @@ describe('cargo batch', () => {
         expect([results['two:build']?.terminalOutput.includes('absent_function'), existsSync(join(workspace.root, 'target/debug/app'))]).toStrictEqual([true, true]);
     });
 
-    it.for([
+    test.for([
         { case: 'a selected crate', projects: ['app', 'two'] as const },
         { case: 'a dependency no task selects', projects: ['app'] as const },
     ])('prints the diagnostic of $case once, in the output of its task or else as the command ends', async ({ projects }, { workspace }) => {
-        const graph = await workspace
-            .install(rustPackage)
-            .write({ ...crates, 'crates/two/src/lib.rs': 'pub fn two() -> u32 {\n    absent_function()\n}\n' })
-            .graph(rust);
+        const graph = await workspace.write({ ...crates, 'crates/two/src/lib.rs': 'pub fn two() -> u32 {\n    absent_function()\n}\n' }).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const [written, logged] = [vi.spyOn(stdout, 'write').mockReturnValue(true), vi.spyOn(console, 'log').mockReturnValue(undefined)];
 
@@ -67,11 +61,8 @@ describe('cargo batch', () => {
         expect(printed.split('cannot find function').length - 1).toBe(1);
     });
 
-    it('compiles a crate reading the hash of its module files once over a batch of its dependent and a batch of both', async ({ workspace }) => {
-        const graph = await workspace
-            .install(rustPackage)
-            .write({ ...crates, 'crates/two/src/lib.rs': 'pub const MODULES: Option<&str> = option_env!("MODULE_FILES_two");\n\npub fn two() -> u32 {\n    2\n}\n' })
-            .graph(rust, { moduleFilesEnvPrefix: 'MODULE_FILES_' });
+    test('compiles a crate reading the hash of its module files once over a batch of its dependent and a batch of both', async ({ workspace }) => {
+        const graph = await workspace.write({ ...crates, 'crates/two/src/lib.rs': 'pub const MODULES: Option<&str> = option_env!("MODULE_FILES_two");\n\npub fn two() -> u32 {\n    2\n}\n' }).graph(rust, { moduleFilesEnvPrefix: 'MODULE_FILES_' });
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const compiled = () => globSync('target/debug/**/libtwo-*.rlib', { cwd: workspace.root }).map((file) => statSync(join(workspace.root, file)).mtimeMs);
         await workspace.batch(cargo, { graph, projects: ['app'], target: 'build' });
@@ -82,8 +73,8 @@ describe('cargo batch', () => {
         expect([alone.length, compiled()]).toStrictEqual([1, alone]);
     });
 
-    it('stamps each crate from the start of its command to the last message of its own package, the dependency ending before its dependent', async ({ workspace }) => {
-        const graph = await workspace.install(rustPackage).write(crates).graph(rust);
+    test('stamps each crate from the start of its command to the last message of its own package, the dependency ending before its dependent', async ({ workspace }) => {
+        const graph = await workspace.write(crates).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const before = vi.getRealSystemTime();
 
@@ -95,14 +86,11 @@ describe('cargo batch', () => {
         expect((results['app:build']?.endTime ?? 0) - (results['two:build']?.endTime ?? 0)).toBeGreaterThan(0);
     });
 
-    it.for([
+    test.for([
         { case: 'the selected unification cargo defaults to', written: {}, alone: { 'a:build': true, 'b:build': false } },
         { case: 'workspace unification', written: { '.cargo/config.toml': UNIFIED }, alone: { 'a:build': false, 'b:build': false } },
-    ])('decides each crate as cargo builds it alone, where another selected crate turns on a feature of their shared dependency, under $case', async ({ written, alone }, { workspace }) => {
-        const graph = await workspace
-            .install(rustPackage)
-            .write({ ...shared, ...written })
-            .graph(rust);
+    ])('decides each crate as cargo builds it alone, where another selected crate turns on a feature of their shared dependency, under $case', async ({ written, alone }, { workspace, shared }) => {
+        const graph = await workspace.write({ ...shared, ...written }).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const built = Record.fromIterableWith(['a', 'b'], (crate) => [`${crate}:build`, spawnSync(...workspace.spawned('cargo', ['build', '--package', crate, '--quiet'])).status === 0] as const);
 
@@ -113,14 +101,11 @@ describe('cargo batch', () => {
 });
 
 describe('test batch', () => {
-    it.for([
+    test.for([
         { case: 'its own failing test', source: 'pub fn two() -> u32 {\n    2\n}\n\n#[test]\nfn two_is_three() {\n    assert_eq!(two(), 3);\n}\n', said: 'two_is_three' },
         { case: 'no test at all, though it builds', source: 'pub fn two() -> u32 {\n    2\n}\n', said: 'two: no tests to run\n' },
     ])('fails the crate holding $case and passes the crate whose tests pass', async ({ source, said }, { workspace }) => {
-        const graph = await workspace
-            .install(rustPackage)
-            .write({ ...crates, 'crates/two/src/lib.rs': source })
-            .graph(rust);
+        const graph = await workspace.write({ ...crates, 'crates/two/src/lib.rs': source }).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
         const results = await workspace.batch(cargo, { graph, projects: ['app', 'two'], target: 'test' });
@@ -129,9 +114,8 @@ describe('test batch', () => {
         expect([results['two:test']?.terminalOutput.includes(said), results['app:test']?.terminalOutput.includes(said)]).toStrictEqual([true, false]);
     });
 
-    it('stamps each crate from the start of its command to the suite event of its own package, which follows the run of its own test', async ({ workspace }) => {
+    test('stamps each crate from the start of its command to the suite event of its own package, which follows the run of its own test', async ({ workspace }) => {
         const graph = await workspace
-            .install(rustPackage)
             .write({
                 ...crates,
                 'crates/two/Cargo.toml': '[package]\nname = "two"\nversion = "0.1.0"\nedition = "2024"\n\n[lib]\ndoctest = false\n',
