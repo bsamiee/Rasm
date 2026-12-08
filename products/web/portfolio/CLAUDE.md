@@ -29,7 +29,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 [CONTRACT]: `HttpApiBuilder` serves and `HttpApiClient.make(Api)` inside `Command.make` calls one `Api` over `StoredPortfolio`, and editor mutations encode resolved `Portfolio`:
 - Expected failures are `HttpApiError` variants and `Schema.TaggedError` classes with `httpApiStatus`, matched on `_tag`
 - `Session.RequireAllowed` is an `HttpApiMiddleware.Service` accepting allowed sessions on every endpoint except asset `read`
-- `Identity.requireAllowedLayer` refuses cross-origin unsafe requests via `Security.crossOriginProtection`
+- `Identity.requireAllowedLayer` refuses cross-origin unsafe requests via `OriginPolicy` `crossOrigin` from `@rasm/http/policy/origin`
 - Asset `read` types its path and failures in `Api` and answers with a ranged `HttpServerResponse` from `ObjectStorage.serve`
 - Rendered page is the only `HttpRouter` route
 - Asset `begin` records an attempt and keys, `sign` presigns open keys, and `complete` verifies objects and publishes
@@ -132,7 +132,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Workers emit JSON logs and export spans at invocation end; Node uses `NodeTelemetry.layerFromConfig` (`<NAME>_LOG_{LEVEL,FILTER,TARGET,...}`)
 - `vite.config.ts` wires `DevToolsVite.plugin` with `dispatch`, `overlay.webMcp.dispatch`, and `workbench` (`cases: '/site/**/*.cases.ts'`)
 - `siteAssets` (`@rasm/web-hosting/vite/site-assets`) reads `icons/mark.svg` and `site/theme.css` to emit ICO, touch icon, SVG, and theme meta
-- `server/documents.ts` serves production CSP merging storage origin into `connect-src` for allowed sessions via `Security.csp.merge`
+- `server/documents.ts` serves production CSP merging storage origin into `connect-src` for allowed sessions via `ResponsePolicy.mergeContentSecurity`
 - `Renderer.render` sets `script-src` nonces; `style-src-elem` nonces apply only when `styleNonce: true` (`documents.ts` uses `'unsafe-inline'`)
 - Suites verify SSR (`assertValidHtml`) and WCAG 2.2 AA accessibility (`Accessibility`)
 - UI suites use `TestHost` and `Locator` (`effect/ui/testing`) with `HtmlPlay`, `HtmlLocator`, and `BrowserCase` (`effect/ui/html/testing`)

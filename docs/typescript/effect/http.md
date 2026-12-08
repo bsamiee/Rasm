@@ -51,15 +51,14 @@ Runtime behavior:
 | [INDEX] | [SUBPATH]             | [ROLE]                                                                                             |
 | :-----: | :-------------------- | :------------------------------------------------------------------------------------------------- |
 |  [01]   | `./server`            | Conditional export: `./cloudflare/serve.ts` on `workerd`, `./node/serve.ts` on Node                |
-|  [02]   | `./http/mount`        | Composes `HttpApiBuilder` routes, security middleware, and optional HTML SSR mounts                |
-|  [03]   | `./http/security`     | CSP3 builder (`style-src-elem` nonces preserving `style-src-attr 'unsafe-inline'`)                 |
-|  [04]   | `./html/renderer`     | `Renderer` over `HtmlServer.renderToHtml` + `HtmlServer.document` with nonce replacement           |
-|  [05]   | `./html/hydrate`      | `hydrate`, `hydrate.effect`, `hydrate.readState` over `HtmlHydrate.hydrate` + `decodeProps`        |
-|  [06]   | `./auth/identity`     | Identity resolution, signed session cookies, and dev sign-in HTML page built with `HtmlServer`     |
-|  [07]   | `./auth/session`      | `Session` schemas (`User`, `ReturnTo`, `CurrentUser`), `RequireSignedIn`/`RequireAllowed`, `paths` |
-|  [08]   | `./cloudflare/worker` | Cloudflare Worker `fetch` handler composing `HttpRouter` and `Layer` runtime                       |
-|  [09]   | `./vite/node`         | Vite Node server build plugin adding `'production'` resolve condition                              |
-|  [10]   | `./vite/site-assets`  | Generates light/dark favicons and `theme-color` meta tags from `light-dark()` tokens               |
+|  [02]   | `./mount`             | Composes app routes, probes, the `ResponsePolicy` middleware, and Identity for apps listing access |
+|  [03]   | `./html/renderer`     | `Renderer` over `HtmlServer.renderToHtml` + `HtmlServer.document` with nonce replacement           |
+|  [04]   | `./html/hydrate`      | `hydrate`, `hydrate.effect`, `hydrate.readState` over `HtmlHydrate.hydrate` + `decodeProps`        |
+|  [05]   | `./auth/identity`     | Identity resolution, signed session cookies, and dev sign-in HTML page built with `HtmlServer`     |
+|  [06]   | `./auth/session`      | `Session` schemas (`User`, `ReturnTo`, `CurrentUser`), `RequireSignedIn`/`RequireAllowed`, `paths` |
+|  [07]   | `./cloudflare/worker` | Cloudflare Worker `fetch` handler composing `HttpRouter` and `Layer` runtime                       |
+|  [08]   | `./vite/node`         | Vite Node server build plugin adding `'production'` resolve condition                              |
+|  [09]   | `./vite/site-assets`  | Generates light/dark favicons and `theme-color` meta tags from `light-dark()` tokens               |
 
 Server entry contract:
 - Both `node/serve.ts` and `cloudflare/serve.ts` statically import `Renderer` from `#/html/renderer`

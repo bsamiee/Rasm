@@ -66,7 +66,7 @@ SSR, hydration, and CSP3 rules in Rasm:
 - Render with `HtmlServer` through `@rasm/web-hosting/html/renderer`, and hydrate via `@rasm/web-hosting/html/hydrate`
 - Oxlint blocks `effect/ui/html/HtmlServerVite`; plugin build hooks delete `index.html` and collide with Cloudflare and Node builders
 - Replace Vite `noncePlaceholder` on template shells before interpolating `rendered.html` or `rendered.state` to block nonce exfiltration
-- `@rasm/web-hosting/http/security` scopes style nonces to `style-src-elem`, keeping `style-src-attr 'unsafe-inline'` for positioning
+- `@rasm/http/policy/response` scopes style nonces to `style-src-elem`, keeping `style-src-attr 'unsafe-inline'` for positioning
 - Keep `<html lang="...">` as single `lang` owner in shell templates; omit duplicate `HtmlHead.lang` calls
 - `@rasm/color/scheme` (`ColorScheme`) derives contrast-verified light/dark OKLCH palettes; `@rasm/tui/theme/tokens` (`TuiTokens`) quantizes them to a terminal's color depth
 
