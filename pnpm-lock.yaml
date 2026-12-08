@@ -342,6 +342,9 @@ catalogs:
     '@types/emscripten':
       specifier: 1.41.6
       version: 1.41.6
+    '@types/mime-types':
+      specifier: 3.0.1
+      version: 3.0.1
     '@types/node':
       specifier: 26.6.11
       version: 26.6.11
@@ -384,9 +387,6 @@ catalogs:
     '@uswriting/exiftool':
       specifier: 1.0.9
       version: 1.0.9
-    '@vite-pwa/assets-generator':
-      specifier: 2.0.0
-      version: 2.0.0
     '@vitest/browser-playwright':
       specifier: 5.2.0-beta.1
       version: 5.2.0-beta.1
@@ -546,6 +546,9 @@ catalogs:
     mediabunny:
       specifier: 1.66.5
       version: 1.66.5
+    mime-types:
+      specifier: 3.0.2
+      version: 3.0.2
     miniflare:
       specifier: 5.20261201.0-beta
       version: 5.20261201.0-beta
@@ -1809,6 +1812,9 @@ importers:
       fast-png:
         specifier: 'catalog:'
         version: 8.0.0
+      mime-types:
+        specifier: 'catalog:'
+        version: 3.0.2
       opentype.js:
         specifier: 'catalog:'
         version: 2.0.0
@@ -1828,6 +1834,9 @@ importers:
       '@types/css-tree':
         specifier: 'catalog:'
         version: 3.2.0
+      '@types/mime-types':
+        specifier: 'catalog:'
+        version: 3.0.1
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
@@ -2341,15 +2350,15 @@ importers:
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../observability/telemetry
+      '@types/mime-types':
+        specifier: 'catalog:'
+        version: 3.0.1
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)
       '@types/web-app-manifest':
         specifier: 'catalog:'
         version: 1.0.9
-      '@vite-pwa/assets-generator':
-        specifier: 'catalog:'
-        version: 2.0.0(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))
       cf:
         specifier: 'catalog:'
         version: 1.0.0-rc.7(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))
@@ -2359,6 +2368,9 @@ importers:
       lightningcss:
         specifier: 'catalog:'
         version: 1.33.0
+      mime-types:
+        specifier: 'catalog:'
+        version: 3.0.2
       miniflare:
         specifier: 'catalog:'
         version: 5.20261201.0-beta(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))
@@ -3458,9 +3470,6 @@ importers:
       '@types/validator':
         specifier: 'catalog:'
         version: 13.15.11
-      '@vite-pwa/assets-generator':
-        specifier: 'catalog:'
-        version: 2.0.0(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))
       '@vitest/browser-playwright':
         specifier: 'catalog:'
         version: 5.2.0-beta.1(playwright@1.66.0-alpha-2026-12-06)(vite@8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))(vitest@5.2.0-beta.1)
@@ -3470,6 +3479,9 @@ importers:
       lightningcss:
         specifier: 'catalog:'
         version: 1.33.0
+      mime-types:
+        specifier: 'catalog:'
+        version: 3.0.2
       miniflare:
         specifier: 'catalog:'
         version: 5.20261201.0-beta(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))
@@ -5838,9 +5850,6 @@ packages:
 
   '@cacheable/utils@2.5.0':
     resolution: {integrity: sha512-buipgOVDkkPXNR5+xBpDw7Zk2n1EvU7qBJCNUcL7rhQ//kfpOXPAvQ511Os0vpLYJ1pZnvudNytkQt2hst3wqA==}
-
-  '@canvas/image-data@1.1.0':
-    resolution: {integrity: sha512-QdObRRjRbcXGmM1tmJ+MrHcaz1MftF2+W7YI+MsphnsCrmtyfS0d5qJbk0MeSbUeyM/jCb0hmnkXPsy026L7dA==}
 
   '@clack/core@1.4.3':
     resolution: {integrity: sha512-/kr3UWNtdJfxZtPgDqUOmG2pvwlmcLGheex5yiZKdwbzZJxhV+HMNR9QNmyY5cGwTNV6LrR7Jtp+KjhUAP1qBQ==}
@@ -8726,6 +8735,9 @@ packages:
   '@types/json-schema@7.0.15':
     resolution: {integrity: sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA==}
 
+  '@types/mime-types@3.0.1':
+    resolution: {integrity: sha512-xRMsfuQbnRq1Ef+C+RKaENOxXX87Ygl38W1vDfPHRku02TgQr+Qd8iivLtAMcR0KF5/29xlnFihkTlbqFrGOVQ==}
+
   '@types/mime@1.3.5':
     resolution: {integrity: sha512-/pyBZWSLD2n0dcHE3hq8s8ZvcETHtEuF+3E7XVt0Ig2nvsVQXdghHVcEkIWjy9A0wKfTn97a/PSDYohKIlnP/w==}
 
@@ -8979,11 +8991,6 @@ packages:
 
   '@uswriting/exiftool@1.0.9':
     resolution: {integrity: sha512-tziE5oH/Wf4gJ/g/ZVGBxCjnoHz27SxXRZ4KoFa4c0qN/6uBfvBFEQ272dq7LxbzhXkvGqHdmDyNJe/WUZCV5A==}
-
-  '@vite-pwa/assets-generator@2.0.0':
-    resolution: {integrity: sha512-GBjHBLBzOP1GDJTc7MjeDdeJTi+PS9eFjw3HYjNHXnEbkS7vRS/YFwl8VW5/4vWF0Fo35Mji1yXAABvSVzu0Ew==}
-    engines: {node: '>=20.19.0'}
-    hasBin: true
 
   '@vitest/browser-playwright@5.2.0-beta.1':
     resolution: {integrity: sha512-8aUEc/dFul01RMZngH6oNdIwhTADtEvb3o0+gMv+UXPaxcXxznOsRoejwwdZydz5F92PeMNdEzrtHoOvqSrCNQ==}
@@ -9613,10 +9620,6 @@ packages:
   confusing-browser-globals@1.0.11:
     resolution: {integrity: sha512-JsPKdmh8ZkmnHxDk55FZ1TqVLvEQTvoByJZRN9jzI0UjxK/QgAmsphz7PGtqgPieQZ/CQcHWXCR7ATDNhGe+YA==}
 
-  consola@3.4.2:
-    resolution: {integrity: sha512-5IKcdX0nnYavi6G7TtOhwkYzyjfJlatbjMjuLSfE2kYT5pMDOilZ4OvMhi637CcDICTmz3wARPoyhqyX1Y+XvA==}
-    engines: {node: ^14.18.0 || >=16.10.0}
-
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
 
@@ -9697,14 +9700,6 @@ packages:
 
   decimal.js@10.6.0:
     resolution: {integrity: sha512-YpgQiITW3JXGntzdUmyUR1V812Hn8T1YVXhCu+wO3OpS4eU9l4YdD3qjyiKdV6mvV29zapkMeD390UVEf2lkUg==}
-
-  decode-bmp@0.2.1:
-    resolution: {integrity: sha512-NiOaGe+GN0KJqi2STf24hfMkFitDUaIoUU3eKvP/wAbLe8o6FuW5n/x7MHPR0HKvBokp6MQY/j7w8lewEeVCIA==}
-    engines: {node: '>=8.6.0'}
-
-  decode-ico@0.4.1:
-    resolution: {integrity: sha512-69NZfbKIzux1vBOd31al3XnMnH+2mqDhEgLdpygErm4d60N+UwA5Sq5WFjmEDQzumgB9fElojGwWG0vybVfFmA==}
-    engines: {node: '>=8.6'}
 
   deep-is@0.1.4:
     resolution: {integrity: sha512-oIPzksmTg4/MriiaYGO+okXDT7ztn/w3Eptv/+gSIdMdKsJo0u4CfYNFJPy+4SKMuCqGw2wxnA+URMg3t8a/bQ==}
@@ -10344,9 +10339,6 @@ packages:
     resolution: {integrity: sha512-B4FFZ6q/T2jhhksgkbEW3HBvWIfDW85snkQgawt07S7J5QXTk6BkNV+0yAeZrM5QpMAdYlocGoljn0sJ/WQkFw==}
     engines: {node: '>=10.17.0'}
 
-  ico-endec@0.1.6:
-    resolution: {integrity: sha512-ZdLU38ZoED3g1j3iEyzcQj+wAkY2xfWNkymszfJPoxucIUhK7NayQ+/C4Kv0nDFMIsbtbEHldv3V8PU494/ueQ==}
-
   idb-keyval@6.3.0:
     resolution: {integrity: sha512-um+2dgAWmYsu615EXpWVwSmapJhON0G43t3Ka/EVaohzPQXSMqKEqeDK/oIW3Ow+BXaF2PvSc+oBTFp793A5Ow==}
 
@@ -10796,9 +10788,17 @@ packages:
     resolution: {integrity: sha512-sPU4uV7dYlvtWJxwwxHD0PuihVNiE7TyAbQ5SWxDCB9mUYvOgroQOwYQQOKPJ8CIbE+1ETVlOoK1UC2nU3gYvg==}
     engines: {node: '>= 0.6'}
 
+  mime-db@1.54.0:
+    resolution: {integrity: sha512-aU5EJuIN2WDemCcAp2vFBfp/m4EAhWJnUNSSw0ixs7/kXbd6Pg64EmwJkNdFhB8aWt1sH2CTXrLxo/iAGV3oPQ==}
+    engines: {node: '>= 0.6'}
+
   mime-types@2.1.35:
     resolution: {integrity: sha512-ZDY+bPm5zTTF+YpCrAU9nK0UgICYPT0QtT1NZWFv4s++TNkcgVaT0g6+4R2uI4MjQjzysHB1zxuWL50hzaeXiw==}
     engines: {node: '>= 0.6'}
+
+  mime-types@3.0.2:
+    resolution: {integrity: sha512-Lbgzdk0h4juoQ9fCKXW4by0UJqj+nOOrI9MJ1sSj4nI8aI2eo1qmvQEie4VD1glsS250n15LsWsYtCugiStS5A==}
+    engines: {node: '>=18'}
 
   mime@2.6.0:
     resolution: {integrity: sha512-USPkMeET31rOMiarsBNIHZKLGgvKc/LrjofAnBlOttf5ajRvqiRA8QsenbcooctK6d6Ts6aqZXBA+XbkKthiQg==}
@@ -11596,9 +11596,6 @@ packages:
     resolution: {integrity: sha512-zaJUdXFCbDFgtREm3KiqvX3dBlngGY0tumPzHvC5RqX67UuaBLIIZqb16MCbYLGyk5rPYrM+5FlghF+w6WdVUw==}
     engines: {node: '>=18.0.0'}
 
-  sharp-ico@0.1.5:
-    resolution: {integrity: sha512-a3jODQl82NPp1d5OYb0wY+oFaPk7AvyxipIowCHk7pBsZCWgbe0yAkU2OOXdoH0ENyANhyOQbs9xkAiRHcF02Q==}
-
   sharp@0.35.5:
     resolution: {integrity: sha512-Ywn4OnzGukp7CDMrp08RQ50YKmuwG47brZgIVPTvBaaAfQlRlygrRqSrxdCiL9M+LlzLBiJ68IR1QqvzHyjC7g==}
     engines: {node: '>=20.9.0'}
@@ -11909,9 +11906,6 @@ packages:
     resolution: {integrity: sha512-e0votIpp4Uo2AJYSzVHV6xCcawuiez3DzqDAbrTc3YxBkplN6e+dM13ZeIcZnDg/QpSuU2zfZ3rzwY8ukEnaXw==}
     engines: {node: '>=14.14'}
 
-  to-data-view@1.1.0:
-    resolution: {integrity: sha512-1eAdufMg6mwgmlojAx3QeMnzB/BTVp7Tbndi3U7ftcT2zCZadjxkkmLmd97zmaxWi+sgGcgWrokmpEoy0Dn0vQ==}
-
   toad-uri-js@5.0.3:
     resolution: {integrity: sha512-6MLaey3dPtPyoIIKVe1dGvcv0CByWcYDZwdWtesRO5x1lqa7BHdfORfrG54kEK9tBveYopEBN4upVsi6dgT6Og==}
 
@@ -12025,9 +12019,6 @@ packages:
 
   unconfig-core@7.5.0:
     resolution: {integrity: sha512-Su3FauozOGP44ZmKdHy2oE6LPjk51M/TRRjHv2HNCWiDvfvCoxC2lno6jevMA91MYAdCdwP05QnWdWpSbncX/w==}
-
-  unconfig@7.5.0:
-    resolution: {integrity: sha512-oi8Qy2JV4D3UQ0PsopR28CzdQ3S/5A1zwsUwp/rosSbfhJ5z7b90bIyTwi/F7hCLD4SGcZVjDzd4XoUQcEanvA==}
 
   undici-types@7.24.6:
     resolution: {integrity: sha512-WRNW+sJgj5OBN4/0JpHFqtqzhpbnV0GuB+OozA9gCL7a993SmU+1JBZCzLNxYsbMfIeDL+lTsphD5jN5N+n0zg==}
@@ -13659,8 +13650,6 @@ snapshots:
     dependencies:
       hashery: 1.5.1
       keyv: 5.6.0
-
-  '@canvas/image-data@1.1.0': {}
 
   '@clack/core@1.4.3':
     dependencies:
@@ -16122,6 +16111,8 @@ snapshots:
 
   '@types/json-schema@7.0.15': {}
 
+  '@types/mime-types@3.0.1': {}
+
   '@types/mime@1.3.5': {}
 
   '@types/node@25.9.12':
@@ -16326,17 +16317,6 @@ snapshots:
   '@uswriting/exiftool@1.0.9':
     dependencies:
       '@6over3/zeroperl-ts': 1.0.10
-
-  '@vite-pwa/assets-generator@2.0.0(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))':
-    dependencies:
-      cac: 7.1.1
-      consola: 3.4.2
-      picocolors: 1.1.1
-      sharp: 0.35.6(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))
-      sharp-ico: 0.1.5(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))
-      unconfig: 7.5.0
-    transitivePeerDependencies:
-      - '@types/node'
 
   '@vitest/browser-playwright@5.2.0-beta.1(playwright@1.66.0-alpha-2026-12-06)(vite@8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2))(vitest@5.2.0-beta.1)':
     dependencies:
@@ -16932,8 +16912,6 @@ snapshots:
 
   confusing-browser-globals@1.0.11: {}
 
-  consola@3.4.2: {}
-
   convert-source-map@2.0.0: {}
 
   cookie@1.1.1: {}
@@ -17013,17 +16991,6 @@ snapshots:
       supports-color: 10.2.2
 
   decimal.js@10.6.0: {}
-
-  decode-bmp@0.2.1:
-    dependencies:
-      '@canvas/image-data': 1.1.0
-      to-data-view: 1.1.0
-
-  decode-ico@0.4.1:
-    dependencies:
-      '@canvas/image-data': 1.1.0
-      decode-bmp: 0.2.1
-      to-data-view: 1.1.0
 
   deep-is@0.1.4: {}
 
@@ -17744,8 +17711,6 @@ snapshots:
 
   human-signals@2.1.0: {}
 
-  ico-endec@0.1.6: {}
-
   idb-keyval@6.3.0: {}
 
   ieee754@1.2.1: {}
@@ -18136,9 +18101,15 @@ snapshots:
 
   mime-db@1.52.0: {}
 
+  mime-db@1.54.0: {}
+
   mime-types@2.1.35:
     dependencies:
       mime-db: 1.52.0
+
+  mime-types@3.0.2:
+    dependencies:
+      mime-db: 1.54.0
 
   mime@2.6.0: {}
 
@@ -19054,14 +19025,6 @@ snapshots:
 
   sh-syntax@0.8.7: {}
 
-  sharp-ico@0.1.5(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)):
-    dependencies:
-      decode-ico: 0.4.1
-      ico-endec: 0.1.6
-      sharp: 0.35.6(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))
-    transitivePeerDependencies:
-      - '@types/node'
-
   sharp@0.35.5(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d)):
     dependencies:
       '@img/colour': 1.1.0
@@ -19468,8 +19431,6 @@ snapshots:
 
   tmp@0.2.7: {}
 
-  to-data-view@1.1.0: {}
-
   toad-uri-js@5.0.3:
     dependencies:
       punycode: 2.3.1
@@ -19584,14 +19545,6 @@ snapshots:
     dependencies:
       '@quansync/fs': 1.1.0
       quansync: 1.0.0
-
-  unconfig@7.5.0:
-    dependencies:
-      '@quansync/fs': 1.1.0
-      defu: 6.1.7
-      jiti: 2.7.0
-      quansync: 1.0.0
-      unconfig-core: 7.5.0
 
   undici-types@7.24.6: {}
 

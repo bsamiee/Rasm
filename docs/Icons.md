@@ -23,7 +23,9 @@ Builds derive every host form from masters into build output, and no painted or 
 - Build theming writes each host tone over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
 - `@rasm/iconography` loads `Master`/`Icon`, styles `Theme`/`Frame`, renders via `Renderer` (`resvg-napi`), and writes `Raster`, `Ico`, `Icns`, `SpriteSheet`
 - Tones come from host libraries (`UxpManifest.hosts` in `@rasm/uxp/manifest`, `Rasm.Rhino.props`), web themes, or product `config.brand`
-- `@rasm/web-hosting/vite/site-assets` rasterizes web favicons, touch icons, and PWA icons through `@vite-pwa/assets-generator`
+- `WebIcons` (`@rasm/iconography/platforms/web.node`) renders `favicon.ico`, adaptive `icon.svg`, `apple-touch-icon.png`, and manifest icons
+- Maskable icons inscribe ink in the W3C safe zone, a centered circle of radius 2/5, and monochrome entries reuse `any` files
+- `@rasm/web-hosting/vite/site-assets` passes favicon 48, Safari touch 180, any 64, 192, and 512 (Chrome installability), maskable and monochrome 512
 - `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size, from a release archive on Windows and its crate on Linux and macOS
 - Hosts theming at run time (Blender preview tint, Apple template rendering) read an untinted master
 
@@ -37,7 +39,7 @@ Each host form, its build owner, and files it writes:
 |  [04]   | Grasshopper 2 | `Rasm.Grasshopper.targets`                                          | Embedded `<TypeName>.ghicon` and `mark.ghicon`    |
 |  [05]   | Blender       | `rasm.extension.ui` at load and draw                                | Previews tinted per place, turned variants        |
 |  [06]   | Chrome        | `@rasm/vite/chrome-extension`                                       | Manifest PNG sizes                                |
-|  [07]   | Web           | `@rasm/web-hosting/vite/site-assets`                                | ICO, touch and PWA icons, painted SVG, head links |
+|  [07]   | Web           | `@rasm/web-hosting/vite/site-assets`                                | ICO, adaptive SVG, touch and manifest PNGs, links |
 
 ## [03]-[APPLE]
 

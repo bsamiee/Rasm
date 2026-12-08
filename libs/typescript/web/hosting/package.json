@@ -85,12 +85,13 @@
         "@rasm/iconography": "workspace:*",
         "@rasm/object-storage": "workspace:*",
         "@rasm/telemetry": "workspace:*",
+        "@types/mime-types": "catalog:",
         "@types/node": "catalog:",
         "@types/web-app-manifest": "catalog:",
-        "@vite-pwa/assets-generator": "catalog:",
         "cf": "catalog:",
         "effect": "catalog:",
         "lightningcss": "catalog:",
+        "mime-types": "catalog:",
         "miniflare": "catalog:",
         "vite": "catalog:"
     },
@@ -106,10 +107,10 @@
         "@rasm/object-storage": "workspace:^",
         "@rasm/telemetry": "workspace:^",
         "@types/web-app-manifest": "catalog:peers",
-        "@vite-pwa/assets-generator": "catalog:peers",
         "cf": "catalog:peers",
         "effect": "catalog:peers",
         "lightningcss": "catalog:peers",
+        "mime-types": "catalog:peers",
         "miniflare": "catalog:peers",
         "vite": "catalog:peers"
     },
@@ -147,13 +148,13 @@
         "@types/web-app-manifest": {
             "optional": true
         },
-        "@vite-pwa/assets-generator": {
-            "optional": true
-        },
         "cf": {
             "optional": true
         },
         "lightningcss": {
+            "optional": true
+        },
+        "mime-types": {
             "optional": true
         },
         "miniflare": {

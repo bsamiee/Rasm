@@ -41,6 +41,7 @@
         "./containers/font": "./containers/font.ts",
         "./sprite/sheet": "./sprite/sheet.ts",
         "./sprite/symbol": "./sprite/symbol.ts",
+        "./platforms/web.node": "./platforms/web.node.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -71,6 +72,7 @@
             "./containers/font": "./dist/containers/font.js",
             "./sprite/sheet": "./dist/sprite/sheet.js",
             "./sprite/symbol": "./dist/sprite/symbol.js",
+            "./platforms/web.node": "./dist/platforms/web.node.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -83,6 +85,7 @@
         "colorjs.io": "catalog:",
         "css-tree": "catalog:",
         "fast-png": "catalog:",
+        "mime-types": "catalog:",
         "opentype.js": "catalog:",
         "resvg-napi": "catalog:",
         "svgo": "catalog:",
@@ -91,6 +94,7 @@
     "devDependencies": {
         "@types/aria-query": "catalog:",
         "@types/css-tree": "catalog:",
+        "@types/mime-types": "catalog:",
         "@types/node": "catalog:",
         "@types/opentype.js": "catalog:",
         "@types/whatwg-mimetype": "catalog:",

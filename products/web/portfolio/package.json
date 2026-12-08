@@ -41,10 +41,10 @@
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "@types/validator": "catalog:",
-        "@vite-pwa/assets-generator": "catalog:",
         "@vitest/browser-playwright": "catalog:",
         "cf": "catalog:",
         "lightningcss": "catalog:",
+        "mime-types": "catalog:",
         "miniflare": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"

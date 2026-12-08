@@ -70,6 +70,7 @@ catalog:
     '@decimalturn/toml-patch': 3.3.5 # TOML edits keeping layout and comments
     '@e2b/dockerfile-utils': 0.1.2 # BuildKit's Dockerfile parser and shell lexer ported to TypeScript
     '@plist/parse': 1.1.0 # Binary, XML, and OpenStep property-list parser
+    '@types/mime-types': 3.0.1
     '@types/whatwg-mimetype': 5.0.0
     '@types/yargs': 17.0.35
     ag-psd: 34.2.4 # Photoshop action descriptor reader for settings files
@@ -82,6 +83,7 @@ catalog:
     detect-newline: 4.0.1 # Line ending a text states, for edits inserting in its style
     ipaddr.js: 2.5.0 # IANA special-purpose IPv4 and IPv6 address registry read as range names
     jsonc-parser: 4.0.0-next.2 # JSON edits keeping layout
+    mime-types: 3.0.2 # Media type of a file name from the mime-db extension table
     plist: 5.1.2 # Property-list parser and builder
     sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh
     ssh-config: 5.3.2 # OpenSSH client configuration parser and writer
@@ -516,7 +518,6 @@ catalog:
     '@cloudflare/vite-plugin': 2.0.0-rc.9
     '@cloudflare/workers-types': 5.20261203.1
     '@types/web-app-manifest': 1.0.9
-    '@vite-pwa/assets-generator': 2.0.0 # Favicon, Apple touch icon and head links from one painted master
     '@vitejs/devtools': 0.9.1
     '@vitejs/devtools-kit': 0.9.1
     '@vitejs/devtools-oxc': 0.9.1
@@ -663,7 +664,6 @@ catalogs:
         '@pulumi/command': ^1.0.0-0
         '@pulumi/pulumi': ^3.274.0-0
         '@types/web-app-manifest': ^1.0.9
-        '@vite-pwa/assets-generator': ^2.0.0
         avsc: ^6.0.0-0
         axe-core: ^4.14.1
         cf: ^1.0.0-0
@@ -671,6 +671,7 @@ catalogs:
         effect: ^4.2.1
         html-validate: ^11.27.0
         lightningcss: ^1.33.0
+        mime-types: ^3.0.2
         miniflare: ^5.0.0-0
         nx: '~24.2.0-0'
         pdfjs-dist: ^6.0.0
