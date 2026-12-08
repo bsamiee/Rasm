@@ -44,6 +44,7 @@ const APPS = {
 const PACKAGED = (target: string) =>
     `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="container:"/></BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`;
 const CONTAINERS = String.raw`apps/Other/Other\.xcodeproj/project\.xcproj, apps/Viewer/Viewer\.xcodeproj/project\.xcproj`;
+const REBUILD = 'mise deps --force nx-swift builds and stamps it';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -261,7 +262,7 @@ describe('an analyzer built inside the workspace', () => {
         core(join(workspace.root, 'core'), files);
         removed.forEach((at) => rmSync(join(workspace.root, 'core', at)));
 
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(new RegExp(`^nx-swift-analyzer predates ${RegExp.escape(named)}, swift build --package-path core .+ rebuilds it$`, 'u')));
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(new RegExp(`^${RegExp.escape(`nx-swift-analyzer predates ${named}, ${REBUILD}`)}$`, 'u')));
         expect(existsSync(join(workspace.root, 'analyzed'))).toBe(false);
     });
 });
@@ -277,12 +278,12 @@ describe('hosts lacking a tool the plugin reads', () => {
     });
 
     test.for([
-        { case: 'is absent', files: {}, ran: false, reason: /nx-swift-analyzer absent, swift build --package-path .+ builds it/u },
+        { case: 'is absent', files: {}, ran: false, reason: `nx-swift-analyzer absent, ${REBUILD}` },
         {
             case: 'reports in a form the plugin does not read',
             files: { [BINARY]: `#!/bin/sh\ntouch analyzed\nprintf '%s' '{"containers":[{"configurations":[],"inputs":[],"path":"apps/Other/Other.xcodeproj","projects":[],"schemes":[]}],"failures":{}}'\n` },
             ran: true,
-            reason: /nx-swift-analyzer report unreadable, swift build --package-path .+ rebuilds it: Missing key/u,
+            reason: `nx-swift-analyzer report unreadable, ${REBUILD}: Missing key`,
         },
     ])('keeps the Swift targets of each project, compiles nothing, and warns once naming the command where the analyzer $case', async ({ files, ran, reason }, { workspace, swift, warned, core }) => {
         workspace.write(APPS);
@@ -305,7 +306,7 @@ describe('hosts lacking a tool the plugin reads', () => {
             xcodeOnly: false,
             compiles: [],
             ran,
-            warnings: [[expect.stringMatching(new RegExp(`^no Xcode target from ${CONTAINERS}: ${reason.source}`, 'u'))]],
+            warnings: [[expect.stringMatching(new RegExp(`^no Xcode target from ${CONTAINERS}: ${RegExp.escape(reason)}`, 'u'))]],
         });
     });
 });
