@@ -247,7 +247,7 @@ const read = HttpApiBuilder.handler(
             Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make()),
             Effect.succeed(!published),
         );
-        return yield* storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: `private, max-age=${Duration.toSeconds(Duration.days(1))}` }) }, { disposition: 'inline', securityHeaders: () => ({ 'X-Content-Type-Options': 'nosniff' }) });
+        return yield* storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: `private, max-age=${Duration.toSeconds(Duration.days(1))}` }) }, { disposition: 'inline' });
     }),
 );
 const assetGroup = HttpApiBuilder.group(Api, 'assets', (handlers) =>

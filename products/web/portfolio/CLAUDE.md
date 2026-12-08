@@ -46,7 +46,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - Stale `If-Match` answers with stored revision, succeeding when stored draft matches submitted body, else failing with `PreconditionFailed`
 - Draft saves, publishes, and stored revision reads share one `atomic` batch, as do each release sweep and its object list
 - Drafts placing missing, mistyped, or out-of-range files fail with `PlacementConflict` naming each placement path
-- `ObjectStorage.serve` evaluates HTTP preconditions and ranges for media reads, inline with `nosniff` under the asset name
+- `ObjectStorage.serve` evaluates HTTP preconditions and ranges for media reads, inline under the asset name, and the `ResponsePolicy` middleware adds `nosniff`
 - Browsers upload media bytes straight to the bucket via `ObjectStorage.sign`, enforcing content type, size, and `If-None-Match`
 - Uploads are idempotent per asset id; matching metadata repeats succeed while differing metadata conflicts
 - Asset JSON records upload attempts and object keys so interrupted uploads and removals remain available for owner cleanup
