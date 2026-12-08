@@ -25,6 +25,7 @@
         "./ingest/metadata": "./ingest/metadata.ts",
         "./ingest/placeholder": "./ingest/placeholder.ts",
         "./ingest/probe": "./ingest/probe.ts",
+        "./ingest/worker": "./ingest/worker.ts",
         "./metadata": "./metadata.ts",
         "./placeholder": "./placeholder.ts",
         "./rendition": "./rendition.ts",
@@ -43,6 +44,7 @@
             "./ingest/metadata": "./dist/ingest/metadata.js",
             "./ingest/placeholder": "./dist/ingest/placeholder.js",
             "./ingest/probe": "./dist/ingest/probe.js",
+            "./ingest/worker": "./dist/ingest/worker.js",
             "./metadata": "./dist/metadata.js",
             "./placeholder": "./dist/placeholder.js",
             "./rendition": "./dist/rendition.js",
@@ -53,10 +55,12 @@
     },
     "dependencies": {
         "@6over3/zeroperl-ts": "catalog:",
+        "@effect/platform-browser": "catalog:",
         "@jsquash/avif": "catalog:",
         "@jsquash/webp": "catalog:",
         "@rasm/color": "workspace:*",
         "@uswriting/exiftool": "catalog:",
+        "mediabunny": "catalog:",
         "thumbhash": "catalog:"
     },
     "devDependencies": {
