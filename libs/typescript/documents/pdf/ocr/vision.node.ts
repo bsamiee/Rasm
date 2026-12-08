@@ -10,7 +10,7 @@ const line = ({ confidence, words }: { readonly confidence: number; readonly wor
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const RecognizerVision = (options: { readonly request: 'Text'; readonly words?: readonly string[]; readonly level?: Parameters<Vision['Service']['recognizeText']>[1]['level'] } | { readonly request: 'Documents'; readonly words?: readonly string[] }): Layer.Layer<Recognizer, never, Vision> =>
+const RecognizerVision = (options: typeof Recognizer.VisionOptions.Type): Layer.Layer<Recognizer, never, Vision> =>
     Layer.effect(
         Recognizer,
         Vision.useSync((vision) => ({

@@ -1,5 +1,5 @@
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Context, Duration, Effect, Layer, Match, Number, Option, Order, RcMap, Record, Schema, Struct } from 'effect';
+import { Array, Context, Duration, Effect, Layer, Match, Number, Option, Order, RcMap, Record, Schema, Struct, Tuple } from 'effect';
 import type { Box, DocumentBlock, DocumentItem, DocumentOptions, DocumentResult, DocumentScript, LayoutLabel, ModelPathOptions, ModelPreset, PaddleOcrService, PaddleOptions, QuarterTurn } from 'ppu-paddle-ocr/web';
 import type { Raster } from '#/content/raster';
 import { PdfError } from '#/errors';
@@ -134,6 +134,12 @@ class Recognizer extends Context.Service<Recognizer, { readonly recognize: (bitm
         const corner = (forward: number, down: number) => Point.add(center, Point.add(Point.scale(along, (forward * length) / 2), Point.scale(Point.perpendicular(along), (down * thickness) / 2)));
         return { upperLeft: corner(-1, -1), upperRight: corner(1, -1), lowerLeft: corner(-1, 1), lowerRight: corner(1, 1) };
     };
+
+    // --- [VISION]
+
+    static readonly VisionOptions = Schema.Union([Schema.Struct({ request: Schema.Literal('Text'), level: Schema.optionalKey(Schema.Literals(['Accurate', 'Fast'])) }), Schema.Struct({ request: Schema.Literal('Documents') })]).mapMembers(
+        Tuple.map(Schema.fieldsAssign({ words: Schema.String.pipe(Schema.Array, Schema.optionalKey) })),
+    );
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

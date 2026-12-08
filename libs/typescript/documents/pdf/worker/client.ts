@@ -44,7 +44,7 @@ const Model = Schema.Union([Schema.String, Schema.instanceOf(ArrayBuffer).pipe(T
 
 class Settings extends Schema.Opaque<Settings>()(
     Schema.Struct({
-        recognizer: Schema.Option(Schema.TaggedUnion({ Paddle: { model: Schema.StructWithRest(Schema.Struct(Struct.Record(['detection', 'recognition', 'charactersDictionary', 'layout'], Model)), [Schema.Record(Schema.String, Model)]) } })),
+        recognizer: Schema.Option(Schema.TaggedUnion({ Paddle: { model: Schema.StructWithRest(Schema.Struct(Struct.Record(['detection', 'recognition', 'charactersDictionary', 'layout'], Model)), [Schema.Record(Schema.String, Model)]) }, Vision: { options: Recognizer.VisionOptions } })),
     }),
 ) {}
 
@@ -117,14 +117,22 @@ class PdfWorker extends Context.Service<PdfWorker, { readonly open: (source: Uin
 
     // --- [RUNNER]
 
-    static readonly serve = (runtime: { readonly blob?: Opener<Blob>; readonly path?: Opener<string>; readonly paddle: ReturnType<typeof Recognizer.layerPaddle> }) =>
+    static readonly serve = (runtime: { readonly blob?: Opener<Blob>; readonly path?: Opener<string>; readonly paddle: ReturnType<typeof Recognizer.layerPaddle>; readonly vision?: (options: typeof Recognizer.VisionOptions.Type) => Layer.Layer<Recognizer, PdfError> }) =>
         RpcServer.layer(Rpcs, { disableFatalDefects: true }).pipe(
             Layer.provide(
                 Rpcs.toLayer(
                     Effect.gen(function* () {
                         const { recognizer } = yield* Settings.pipe(RpcWorker.initialMessage, Effect.orDie);
                         const recognizers = yield* recognizer.pipe(
-                            Option.map(({ model }) => RcRef.make({ acquire: runtime.paddle({ model }).pipe(Layer.build, Effect.map(Context.get(Recognizer))), idleTimeToLive: Duration.infinity })),
+                            Option.map((chosen) =>
+                                RcRef.make({
+                                    acquire: Match.valueTags(chosen, {
+                                        Paddle: ({ model }) => runtime.paddle({ model }),
+                                        Vision: ({ options }) => runtime.vision?.(options) ?? Layer.effect(Recognizer, PdfError.of({ _tag: 'Unsupported', engine: 'vision' }, 'recognizer')()),
+                                    }).pipe(Layer.build, Effect.map(Context.get(Recognizer))),
+                                    idleTimeToLive: Duration.infinity,
+                                }),
+                            ),
                             Effect.transposeOption,
                         );
                         const documents = yield* RcMap.make({
