@@ -1,4 +1,5 @@
 import { Data, Option, Record, Result, Schema, Struct } from 'effect';
+import { Headers, HttpTraceContext } from 'effect/http';
 import { CloudEventError } from '#/errors';
 import { CloudEvent } from '#/event';
 
@@ -15,7 +16,7 @@ class Extension<
 
     static readonly DistributedTracing = new Extension({
         schema: Schema.Struct({
-            traceparent: Schema.String.check(Schema.isPattern(/^(?!ff)[\da-f]{2}-(?!0{32})[\da-f]{32}-(?!0{16})[\da-f]{16}-[\da-f]{2}$/u, { expected: 'a W3C traceparent' })),
+            traceparent: Schema.String.check(Schema.makeFilter((traceparent) => Option.isSome(HttpTraceContext.w3c(Headers.fromInput({ traceparent }))), { expected: 'a W3C traceparent' })),
             tracestate: Schema.optionalKey(CloudEvent.String),
         }),
     });

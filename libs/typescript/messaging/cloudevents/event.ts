@@ -1,5 +1,5 @@
 import { ATTR_CLOUDEVENTS_EVENT_ID, ATTR_CLOUDEVENTS_EVENT_SOURCE, ATTR_CLOUDEVENTS_EVENT_SPEC_VERSION, ATTR_CLOUDEVENTS_EVENT_SUBJECT, ATTR_CLOUDEVENTS_EVENT_TYPE } from '@opentelemetry/semantic-conventions/incubating';
-import { Context, DateTime, Effect, Function, Match, Number, Option, Predicate, Record, References, Result, Schema, SchemaIssue, SchemaTransformation, Struct, Tracer } from 'effect';
+import { ByteSize, Context, DateTime, Effect, Function, Match, Number, Option, Predicate, Record, References, Result, Schema, SchemaIssue, SchemaTransformation, Struct, Tracer } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Headers, HttpTraceContext } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
@@ -80,6 +80,7 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
     static readonly AttributeName = AttributeName;
     static readonly RecommendedAttributeName = AttributeName.check(Schema.isPattern(/^[a-z]/u), Schema.isMaxLength(20));
     static readonly AttributeValue = AttributeValue;
+    static readonly JsonText = JsonText;
     static readonly encodeAttributes = Schema.encodeResult(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Integer, Text, Schema.Uint8ArrayFromBase64, Schema.DateTimeUtcFromString])));
 
     // --- [MEDIA_TYPES]
@@ -141,18 +142,18 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
         );
     }
 
-    get estimatedWireSize(): number {
+    get estimatedWireSize(): ByteSize.ByteSize {
         const size = Match.type<unknown>().pipe(
             Match.when(Predicate.isUint8Array, (bytes) => bytes.byteLength),
             Match.when(Predicate.isString, (text) => encoder.encode(text).byteLength),
             Match.when(DateTime.isDateTime, (instant) => DateTime.formatIso(instant).length),
             Match.orElse((value) => Result.match(Schema.encodeUnknownResult(JsonText)(value), { onFailure: () => 0, onSuccess: (json) => encoder.encode(json).byteLength })),
         );
-        return Number.sumAll([...Record.collect(this.attributes, (name, value) => name.length + size(value)), ...Option.toArray(this.data).map(size)]);
+        return ByteSize.bytes(Number.sumAll([...Record.collect(this.attributes, (name, value) => name.length + size(value)), ...Option.toArray(this.data).map(size)]));
     }
 
     get withinRecommendedWireSize(): boolean {
-        return this.estimatedWireSize <= 65_536;
+        return ByteSize.isLessThanOrEqualTo(this.estimatedWireSize, ByteSize.kibibytes(64));
     }
 
     // --- [TRANSITIONS]

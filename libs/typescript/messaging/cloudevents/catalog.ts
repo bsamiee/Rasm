@@ -55,8 +55,8 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
     // --- [CONSTRUCTORS]
 
     make<Type extends keyof Definitions & string>(input: Input<Definitions[Type]> & { readonly type: Type }): Result.Result<CloudEvent<Decoded<Definitions[Type]>['data']>, CloudEventError>;
-    make(input: Omit<Input<Definition, { readonly id?: string | undefined }>, 'extensions'> & { readonly extensions?: unknown }): Result.Result<CloudEvent, CloudEventError> {
-        return Result.all([this.#fields(input), Result.fromOption(Option.fromUndefinedOr(input.id), CloudEventError.of({ _tag: 'Malformed' }, 'id'))]).pipe(Result.flatMap(([fields, id]) => CloudEvent.of({ ...fields, id })));
+    make(input: Omit<Input<Definition, { readonly id?: string | undefined }>, 'extensions'> & { readonly id: string; readonly extensions?: unknown }): Result.Result<CloudEvent, CloudEventError> {
+        return Result.flatMap(this.#fields(input), (fields) => CloudEvent.of({ ...fields, id: input.id }));
     }
 
     create<Type extends keyof Definitions & string>(input: Input<Definitions[Type], { readonly id?: string | undefined }> & { readonly type: Type }): Effect.Effect<CloudEvent<Decoded<Definitions[Type]>['data']>, CloudEventError, SecureRandom.SecureRandom>;

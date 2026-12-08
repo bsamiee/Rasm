@@ -13,7 +13,6 @@ const numbered = (...fields: readonly Omit<ProtobufDescriptorProto.FieldDescript
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const JsonText = Schema.fromJsonString(Schema.Unknown);
 const ProtoTimestamp = Schema.Struct({ seconds: Schema.Int.check(Schema.isBetween({ minimum: -62_135_596_800, maximum: 253_402_300_799 })), nanos: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 999_999_999 })) }).pipe(
     Schema.decodeTo(
         Schema.DateTimeUtc,
@@ -89,7 +88,7 @@ const ProtoEvent = Schema.Struct({
 
 const parseJson = (input: string | Uint8Array): Result.Result<unknown, unknown> =>
     Match.value(input).pipe(
-        Match.when(Predicate.isString, Schema.decodeResult(JsonText)),
+        Match.when(Predicate.isString, Schema.decodeResult(CloudEvent.JsonText)),
         Match.orElse((bytes) => CloudEvent.decodeData(bytes, CloudEvent.MediaType.cases.Json.make({}))),
     );
 
@@ -98,7 +97,7 @@ const toProtoEvent = (event: CloudEvent): Result.Result<object, Schema.SchemaErr
         Match.value({ data: value, mediaType: event.mediaType }).pipe(
             Match.when({ data: Predicate.isUint8Array }, ({ data }) => Result.succeed(ProtoData.cases.binary_data.make({ value: data }))),
             Match.when({ data: Schema.is(ProtoAny), mediaType: CloudEvent.MediaType.isAnyOf(['Protobuf', 'Unspecified']) }, ({ data }) => Result.succeed(ProtoData.cases.proto_data.make({ value: data }))),
-            Match.when({ mediaType: CloudEvent.MediaType.isAnyOf(['Json', 'Unspecified']) }, ({ data }) => Result.map(Schema.encodeUnknownResult(JsonText)(data), (text) => ProtoData.cases.text_data.make({ value: text }))),
+            Match.when({ mediaType: CloudEvent.MediaType.isAnyOf(['Json', 'Unspecified']) }, ({ data }) => Result.map(Schema.encodeUnknownResult(CloudEvent.JsonText)(data), (text) => ProtoData.cases.text_data.make({ value: text }))),
             Match.orElse(({ data }) => Result.map(Schema.decodeUnknownResult(Schema.String)(data), (text) => ProtoData.cases.text_data.make({ value: text }))),
         ),
     ).pipe(
@@ -134,7 +133,7 @@ const fromProtoEvent = (message: unknown): Result.Result<CloudEvent, unknown> =>
             Option.fromUndefinedOr(data),
             ProtoData.match({
                 binary_data: ({ value }) => Result.succeed<unknown>(value),
-                text_data: ({ value }) => (json ? Schema.decodeResult(JsonText)(value) : Result.succeed<unknown>(value)),
+                text_data: ({ value }) => (json ? Schema.decodeResult(CloudEvent.JsonText)(value) : Result.succeed<unknown>(value)),
                 proto_data: ({ value }) => Result.succeed<unknown>(value),
             }),
         );
