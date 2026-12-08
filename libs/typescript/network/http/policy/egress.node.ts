@@ -10,14 +10,14 @@ import type { Egress } from '#/policy/egress';
 
 const NodeEgress = {
     layer: (egress: Egress): Layer.Layer<HttpClient.HttpClient, never, Dns.Dns> =>
-        Dns.Dns.pipe(
-            Effect.map((dns) =>
+        Effect.all([Dns.Dns, Effect.context<never>()]).pipe(
+            Effect.map(([dns, context]) =>
                 egress.layer().pipe(
                     Layer.provide(
                         layerUndiciOptions({
                             connect: {
                                 lookup: ((hostname, options, callback) => {
-                                    Effect.runCallback(
+                                    Effect.runCallbackWith(context)(
                                         dns
                                             .lookup(hostname, {
                                                 family: Match.value(options.family).pipe(
