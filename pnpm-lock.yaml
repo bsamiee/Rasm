@@ -801,7 +801,7 @@ patchedDependencies:
   mupdf@1.28.6: 5dae658db69b1203c67aede5a3366745d7e50f820c7c3a0ab87bfd71088669dc
   opentype.js@2.0.0: 171fc692935c8cffbc65783ad8e5a6bf6e0ea730e2faa1136f11c7d672e2d88e
   paper@1.0.0-rc.1: f5dfa69fa388a969aa847540f0c0b6eff798dd556ecfecf2ef29485a5bfc4570
-  ppu-paddle-ocr@6.9.0: 377167a32e085f6c4ee633149f189487bcfe325ffcc0e50ff0529b00782e57e9
+  ppu-paddle-ocr@6.9.0: d9ec2b6af9c14e3d639199c14ac68fdc494c0d8fa4535b02d3ccb7b469c27106
   spectral.js@3.0.0: efbe6c73772ba6bbbe05bcbc572b8ee8f86f6492aeb559f94a37d014792bf800
 
 importers:
@@ -1753,7 +1753,7 @@ importers:
         version: 1.66.0-alpha-2026-12-06
       ppu-paddle-ocr:
         specifier: 'catalog:'
-        version: 6.9.0(patch_hash=377167a32e085f6c4ee633149f189487bcfe325ffcc0e50ff0529b00782e57e9)(onnxruntime-node@1.33.0-dev.20261112-74f861c52)(onnxruntime-web@1.33.0-dev.20261112-74f861c52)
+        version: 6.9.0(patch_hash=d9ec2b6af9c14e3d639199c14ac68fdc494c0d8fa4535b02d3ccb7b469c27106)(onnxruntime-node@1.33.0-dev.20261112-74f861c52)(onnxruntime-web@1.33.0-dev.20261112-74f861c52)
       vite:
         specifier: 'catalog:'
         version: 8.4.1(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -19128,7 +19128,7 @@ snapshots:
       '@napi-rs/canvas': 1.1.1
       '@techstark/opencv-js': 5.0.0-release.1
 
-  ppu-paddle-ocr@6.9.0(patch_hash=377167a32e085f6c4ee633149f189487bcfe325ffcc0e50ff0529b00782e57e9)(onnxruntime-node@1.33.0-dev.20261112-74f861c52)(onnxruntime-web@1.33.0-dev.20261112-74f861c52):
+  ppu-paddle-ocr@6.9.0(patch_hash=d9ec2b6af9c14e3d639199c14ac68fdc494c0d8fa4535b02d3ccb7b469c27106)(onnxruntime-node@1.33.0-dev.20261112-74f861c52)(onnxruntime-web@1.33.0-dev.20261112-74f861c52):
     dependencies:
       ppu-ocv: 4.0.1
     optionalDependencies:
