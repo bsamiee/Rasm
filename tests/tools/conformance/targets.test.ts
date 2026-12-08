@@ -42,7 +42,7 @@ describe('targets', () => {
     });
 
     it('reports a project outside the project schema beside a valid project, and options outside their executor schema under each configuration', async () => {
-        const rows = ['lib | lib data/targets/build/dependsOn', 'lib | lib:build:broken ', 'lib | lib:missing '];
+        const rows = ['lib | project/targets/build/dependsOn', 'lib | lib:build:broken ', 'lib | lib:missing '];
         const lib = project('lib', { targets: { build: run({ dependsOn: [{ target: 'build', projects: ['app'], dependencies: true }], configurations: { broken: { parallel: 'yes' } } }), missing: { executor: '@rasm/absent:run' } } });
 
         expect(reported(await checked(lib, app), rows)).toStrictEqual(rows);

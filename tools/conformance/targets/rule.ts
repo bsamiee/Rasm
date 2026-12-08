@@ -10,12 +10,6 @@ import projectSchema from 'nx/schemas/project-schema.json' with { type: 'json' }
 const PROJECT_VALIDATOR = new Ajv({ strict: false, allErrors: true });
 const VALIDATE_PROJECT = PROJECT_VALIDATOR.compile(projectSchema);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isGlob = (pattern: string) => escapeGlob(pattern) !== pattern;
-
-const formatCause = (cause: unknown) => (Error.isError(cause) ? cause.message : Formatter.format(cause));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const rule = createConformanceRule({
@@ -41,21 +35,21 @@ const rule = createConformanceRule({
             }),
         );
         const violations = [
-            ...Array.filterMap(nodes, ({ name, data }) => (VALIDATE_PROJECT(data) ? Result.failVoid : Result.succeed({ sourceProject: name, message: `${name} ${PROJECT_VALIDATOR.errorsText(VALIDATE_PROJECT.errors)}` }))),
+            ...Array.filterMap(nodes, ({ name, data }) => (VALIDATE_PROJECT(data) ? Result.failVoid : Result.succeed({ sourceProject: name, message: PROJECT_VALIDATOR.errorsText(VALIDATE_PROJECT.errors, { dataVar: 'project' }) }))),
             ...targets.flatMap(({ name, target, configuration }) =>
                 Array.filterMap([undefined, ...Record.keys(configuration.configurations ?? {})], (named) =>
                     Result.try((): unknown => readTargetOptions({ project: name, target, ...(named !== undefined && { configuration: named }) }, executorContext)).pipe(
                         Result.flip,
-                        Result.map((cause) => ({ sourceProject: name, message: `${createTaskId(name, target, named)} ${formatCause(cause)}` })),
+                        Result.map((cause) => ({ sourceProject: name, message: `${createTaskId(name, target, named)} ${Error.isError(cause) ? cause.message : Formatter.format(cause)}` })),
                     ),
                 ),
             ),
             ...dependsOnEntries
-                .filter(({ stated, expanded }) => !expanded.some((selected) => selected.dependencies === true || (stated.projects === undefined && isGlob(stated.target)) || selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))))
+                .filter(({ stated, expanded }) => !expanded.some((selected) => selected.dependencies === true || (stated.projects === undefined && escapeGlob(stated.target) !== stated.target) || selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))))
                 .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target, name an existing one or drop it` })),
             ...targets.filter(({ target, configuration }) => target === 'nx-release-publish' && configuration.cache === true).map(({ name, target }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} is cached, drop cache on a release publish target` })),
         ];
-        return Promise.resolve({ severity: 'high' as const, details: { violations } });
+        return Promise.resolve({ severity: 'high', details: { violations } });
     },
 });
 
