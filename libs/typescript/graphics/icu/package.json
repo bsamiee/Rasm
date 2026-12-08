@@ -1,0 +1,58 @@
+{
+    "name": "@rasm/icu",
+    "version": "0.1.0",
+    "description": "ICU4X compiled to WebAssembly as the icu module, with the Unicode properties, segmenters, locale fallback, exemplar characters, and case mapping over data baked into the module, Southeast Asian scripts segmented by LSTM models in place of dictionaries",
+    "license": "Unicode-3.0",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/graphics/icu"
+    },
+    "files": [
+        "dist"
+    ],
+    "type": "module",
+    "sideEffects": [
+        "./dist/lib/diplomat-wasm.mjs"
+    ],
+    "exports": {
+        ".": {
+            "types": "./dist/lib/index.d.ts",
+            "default": "./dist/lib/index.mjs"
+        },
+        "./dist/*.wasm": "./dist/*.wasm",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "engines": {
+        "node": ">=27.0.0-0"
+    },
+    "nx": {
+        "targets": {
+            "codegen": {
+                "executor": "nx:run-commands",
+                "options": {
+                    "command": "work=$(mktemp -d) && trap 'rm -rf \"$work\"' EXIT && version=$(icu4x-datagen --version) && version=${version##* } && curl -fsSL -o \"$work/icu_capi.crate\" \"https://static.crates.io/crates/icu_capi/icu_capi-$version.crate\" && curl -fsSL https://index.crates.io/ic/u_/icu_capi | jq -r --arg version \"$version\" --arg crate \"$work/icu_capi.crate\" 'select(.vers == $version) | \"\\(.cksum)  \\($crate)\"' | shasum -a 256 -c --status && tar -xzf \"$work/icu_capi.crate\" -C \"$work\" && icu4x-datagen --format baked --markers all --locales full --segmenter-models Thai_codepoints_exclusive_model4_heavy Lao_codepoints_exclusive_model4_heavy Khmer_codepoints_exclusive_model4_heavy Burmese_codepoints_exclusive_model4_heavy cjdict --out \"$work/data\" && mkdir \"$work/dist\" && ICU4X_DATA_DIR=\"$work/data\" RUSTFLAGS='-Zunstable-options -Cpanic=immediate-abort -Copt-level=s -Clink-args=-zstack-size=100000 -Zwasm-c-abi=spec' cargo rustc --manifest-path \"$work/icu_capi-$version/Cargo.toml\" --locked --release --crate-type=cdylib --config 'profile.release.panic=\"abort\"' --config profile.release.codegen-units=1 --config 'profile.release.trim-paths=\"all\"' --no-default-features --features=std,compiled_data,properties,segmenter,locale,casemap -Zbuild-std=std,panic_abort --target=wasm32-unknown-unknown --target-dir \"$work/target\" -- --emit \"link=$work/dist/icu_capi.wasm\" && cp -R \"$work/icu_capi-$version/bindings/js\" \"$work/dist/lib\" && printf '%s\\n' \"export default { wasm_path: new URL('icu_capi.wasm', import.meta.url) };\" > \"$work/dist/diplomat.config.mjs\" && rm -rf dist && mv \"$work/dist\" dist",
+                    "cwd": "{projectRoot}"
+                },
+                "cache": true,
+                "inputs": [
+                    {
+                        "runtime": "icu4x-datagen --version"
+                    },
+                    {
+                        "runtime": "rustc -vV"
+                    }
+                ],
+                "outputs": [
+                    "{projectRoot}/dist"
+                ],
+                "metadata": {
+                    "description": "Bakes ICU4X data with icu4x-datagen and builds icu_capi at the datagen's version to WebAssembly over it with ICU4X's own size flags, in a temporary folder private to the run, then moves the module and the crate's JavaScript bindings into dist"
+                }
+            }
+        }
+    }
+}

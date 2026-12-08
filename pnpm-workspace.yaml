@@ -405,7 +405,7 @@ catalog:
     fontkit: 3.0.0
     harfbuzzjs: 'workspace:@rasm/harfbuzz@*' # HarfBuzz text shaping and glyph extents compiled to WebAssembly, AAT and legacy kern included
     hyphen: 1.14.1 # Liang hyphenation patterns
-    icu: 2.4.0 # ICU4X Unicode properties, joining types, and scripts compiled to WebAssembly
+    icu: 'workspace:@rasm/icu@*' # ICU4X properties, segmenters, locales, and case mapping compiled to WebAssembly over baked data, Southeast Asian dictionaries left to LSTM models
     justif: 0.10.0 # Justified total-fit line breaking with protrusion, expansion, and tracking
     knuth-plass-linebreak: 0.9.6 # Ragged and centered total-fit line breaking
     quran-meta: 7.0.0 # Quran divisions per riwayah

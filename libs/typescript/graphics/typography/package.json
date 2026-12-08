@@ -103,7 +103,8 @@
     },
     "nx": {
         "implicitDependencies": [
-            "@rasm/harfbuzz"
+            "@rasm/harfbuzz",
+            "@rasm/icu"
         ]
     }
 }

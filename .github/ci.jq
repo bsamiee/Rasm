@@ -57,7 +57,7 @@ def triggers: {
         "(^|/)(Package\\.resolved|Info\\.plist|\\.swiftlint\\.yml|\\.swift-format)$",
         "\\.(xcodeproj|xcworkspace|xcconfig|xctestplan|xcscheme|entitlements|icon|xcassets)(/|$)",
         "^\\.config/(ExportOptions\\.plist|mise\\.ci-apple)",
-        "^((products|tests/products)/developer/nx/swift|(libs|tests/libs)/swift|libs/typescript/(macos|ai|adobe|developer/vite|observability|network/rpc|data/search|graphics/harfbuzz)|tests/libs/typescript/(macos|adobe)|products/(macos|apps/adobe))/"
+        "^((products|tests/products)/developer/nx/swift|(libs|tests/libs)/swift|libs/typescript/(macos|ai|adobe|developer/vite|observability|network/rpc|data/search|graphics/(harfbuzz|icu))|tests/libs/typescript/(macos|adobe)|products/(macos|apps/adobe))/"
     ],
     unreal: ["\\.(uproject|uplugin)$", "^products/developer/nx/unreal/", "^\\.config/mise\\.ci-unreal"]
 };

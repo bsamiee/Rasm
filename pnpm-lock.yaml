@@ -493,8 +493,8 @@ catalogs:
       specifier: 0.3.0
       version: 0.3.0
     icu:
-      specifier: 2.4.0
-      version: 2.4.0
+      specifier: workspace:@rasm/icu@*
+      version: workspace:@rasm/icu@*
     idb-keyval:
       specifier: 6.3.0
       version: 6.3.0
@@ -1733,6 +1733,8 @@ importers:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a4e6348fa51c7f3e7223c7ad78f8aba01d320590bdba21bfdbd29582ccdf73c2)
 
+  libs/typescript/graphics/icu: {}
+
   libs/typescript/graphics/typography:
     dependencies:
       '@rasm/format':
@@ -1752,7 +1754,7 @@ importers:
         version: link:../harfbuzz
       icu:
         specifier: 'catalog:'
-        version: 2.4.0
+        version: link:../icu
       justif:
         specifier: 'catalog:'
         version: 0.10.0
@@ -10153,9 +10155,6 @@ packages:
   ico-endec@0.1.6:
     resolution: {integrity: sha512-ZdLU38ZoED3g1j3iEyzcQj+wAkY2xfWNkymszfJPoxucIUhK7NayQ+/C4Kv0nDFMIsbtbEHldv3V8PU494/ueQ==}
 
-  icu@2.4.0:
-    resolution: {integrity: sha512-B/9jieH5xI6Sw5MpXcfA7WtL1nfYTsl7RNzfJ+7BJr54t4KAi3MVMcRMp6/gNQbPgB2V5CQO8p27V2mUD7OZpg==}
-
   idb-keyval@6.3.0:
     resolution: {integrity: sha512-um+2dgAWmYsu615EXpWVwSmapJhON0G43t3Ka/EVaohzPQXSMqKEqeDK/oIW3Ow+BXaF2PvSc+oBTFp793A5Ow==}
 
@@ -17473,8 +17472,6 @@ snapshots:
   human-signals@2.1.0: {}
 
   ico-endec@0.1.6: {}
-
-  icu@2.4.0: {}
 
   idb-keyval@6.3.0: {}
 

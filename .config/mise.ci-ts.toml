@@ -12,6 +12,7 @@ postinstall = ["mise deps install"]
 
 [settings]
 enable_tools = [
+    "cargo:icu4x-datagen",
     "carapace",
     "claude",
     "conda:openssh",
