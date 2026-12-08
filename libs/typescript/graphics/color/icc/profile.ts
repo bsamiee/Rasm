@@ -1,7 +1,7 @@
 import colorSpace from 'color-space';
 import { type IccOptions, profile } from 'color-space/icc';
 import { ColorSpace, RGBColorSpace, spaces } from 'colorjs.io/fn';
-import { Array, Function, Option, Order, Predicate, Record, Result, Schema, Struct, pipe } from 'effect';
+import { Array, Function, Option, Order, Predicate, Record, Result, Schema, String, Struct, pipe } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { embeddedContainerType, extractEmbeddedProfile, findProfileInBytes } from 'jscolorengine/src/embeddedProfile.js';
 import { Color } from '#/color';
@@ -21,7 +21,7 @@ const Source = Schema.TaggedUnion({ Builtin: { name: Schema.String }, Bytes: { b
 
 class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbol }>('IccProfile')({
     source: Source,
-    description: Schema.String,
+    description: Schema.OptionFromUndefinedOr(Schema.NonEmptyString),
     version: Schema.SemVerFromString,
     header: Schema.Union([Schema.Struct({ profileClass: Schema.Literal('link'), dataSpace: Space, pcs: Space }), Schema.Struct({ profileClass: Schema.Literals(['scnr', 'mntr', 'prtr', 'spac', 'abst', 'nmcl']), dataSpace: Space, pcs: Space.pick(['XYZ', 'LAB']) })]),
     fingerprint: Schema.OptionFromUndefinedOr(Schema.String),
@@ -114,7 +114,7 @@ const described = (source: IccProfile['source']) =>
         );
         return IccProfile.make({
             source,
-            description: engine.name,
+            description: Option.liftPredicate(engine.name, String.isNonEmpty),
             version,
             header,
             fingerprint: Option.liftPredicate(engine.profileFingerprint, Predicate.isString),

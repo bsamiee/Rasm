@@ -7,7 +7,7 @@ import { Palette } from '@rasm/color/palette';
 import { ColorScheme } from '@rasm/color/scheme';
 import conformance from 'color-space/conformance.json' with { type: 'json' };
 import { spaces } from 'colorjs.io/fn';
-import { Array, Effect, Order, Result, Schema } from 'effect';
+import { Array, Effect, Option, Order, Result, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -269,14 +269,14 @@ describe('@rasm/color', () => {
             assert.strictEqual(headerView.getUint32(36, false), 0x61_63_73_70);
 
             const decoded = yield* Effect.fromResult(IccProfile.decode(bytes));
-            assert.strictEqual(decoded.description, 'Display P3');
+            assert.deepStrictEqual(decoded.description, Option.some('Display P3'));
             assert.strictEqual(decoded.version.major, 2);
             assert.deepStrictEqual(decoded.header, { profileClass: 'mntr', dataSpace: 'RGB', pcs: 'XYZ' });
 
             const paddedContainer = new Uint8Array(16 + bytes.byteLength);
             paddedContainer.set(bytes, 16);
             const extracted = yield* Effect.fromResult(IccProfile.extract(paddedContainer));
-            assert.strictEqual(extracted.description, 'Display P3');
+            assert.deepStrictEqual(extracted.description, Option.some('Display P3'));
 
             const srgb = yield* Effect.fromResult(IccProfile.builtin('*sRGB'));
             const p3ToSrgb = yield* Effect.fromResult(IccTransform.create([extracted, srgb], { intent: 'relative', BPC: true, buildLut: true }));
