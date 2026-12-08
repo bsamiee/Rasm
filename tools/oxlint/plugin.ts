@@ -24,6 +24,24 @@ const outer = (node: ESTree.Node): ESTree.Node | null =>
         Match.when({ type: Match.is('ParenthesizedExpression', 'TSAsExpression', 'TSSatisfiesExpression', 'TSInstantiationExpression', 'TSNonNullExpression', 'TSTypeAssertion') }, outer),
         Match.orElse((parent) => parent),
     );
+const branches = (sourceCode: SourceCode, node: ESTree.Node): boolean =>
+    Match.value(node).pipe(
+        Match.when({ type: Match.is('ConditionalExpression', 'LogicalExpression', 'IfStatement', 'SwitchStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'WhileStatement', 'DoWhileStatement') }, Function.constTrue),
+        Match.when({ type: Match.is('FunctionExpression', 'ArrowFunctionExpression', 'FunctionDeclaration') }, Function.constFalse),
+        Match.orElse((held) =>
+            (sourceCode.visitorKeys[held.type] ?? [])
+                .flatMap((key) => (Predicate.hasProperty(held, key) ? Array.ensure(held[key]) : []))
+                .filter((child): child is ESTree.Node => Predicate.hasProperty(child, 'type') && Predicate.isString(child.type))
+                .some((child) => branches(sourceCode, child)),
+        ),
+    );
+const suite = (callee: ESTree.Node): boolean =>
+    Match.value(callee).pipe(
+        Match.when({ type: 'Identifier', name: Match.is('describe', 'suite') }, Function.constTrue),
+        Match.when({ type: 'MemberExpression' }, ({ object }) => suite(object)),
+        Match.when({ type: 'CallExpression' }, (call) => suite(call.callee)),
+        Match.orElse(Function.constFalse),
+    );
 const literal = (node: ESTree.Node | null): boolean =>
     Match.value(node).pipe(
         Match.when({ type: 'Literal' }, ({ value }) => Predicate.isString(value) || Predicate.isNumber(value) || Predicate.isBoolean(value) || Predicate.isBigInt(value)),
@@ -103,6 +121,8 @@ export default definePlugin({
                             ({ type, block }) =>
                                 type === 'function' &&
                                 Match.value({ block, call: outer(block) }).pipe(
+                                    Match.when({ call: { type: 'CallExpression', callee: suite } }, Function.constFalse),
+                                    Match.when({ block: { type: 'ArrowFunctionExpression', expression: true }, call: { type: 'CallExpression' } }, ({ block: { body } }) => branches(context.sourceCode, body)),
                                     Match.when({ block: { type: Match.is('FunctionExpression', 'ArrowFunctionExpression'), generator: false }, call: { type: 'CallExpression' } }, Function.constTrue),
                                     Match.when({ block: { type: 'FunctionExpression', generator: true }, call: { type: 'CallExpression' } }, ({ call }) => outer(call)?.type === 'CallExpression'),
                                     Match.orElse(Function.constFalse),
